@@ -86,26 +86,33 @@ nonisolated struct ArticleRoute: Identifiable, Hashable, Sendable {
         }
     }
 
+    private static let cvSourceRegex = try? NSRegularExpression(
+        pattern: #"/read/(?:mobile/)?cv(\d+)"#,
+        options: [.caseInsensitive]
+    )
+    private static let opusSourceRegex = try? NSRegularExpression(
+        pattern: #"/opus/(\d+)"#,
+        options: [.caseInsensitive]
+    )
+
     static func parseSource(from url: URL) -> Source {
         let absolute = url.absoluteString
-        if let cvID = extractInteger(pattern: #"/read/(?:mobile/)?cv(\d+)"#, in: absolute), cvID > 0 {
+        if let cvID = extractInteger(using: cvSourceRegex, in: absolute), cvID > 0 {
             return .cv(id: cvID)
         }
-        if let opusID = extractMatch(pattern: #"/opus/(\d+)"#, in: absolute), !opusID.isEmpty {
+        if let opusID = extractMatch(using: opusSourceRegex, in: absolute), !opusID.isEmpty {
             return .opus(id: opusID)
         }
         return .url(url)
     }
 
-    private static func extractInteger(pattern: String, in text: String) -> Int? {
-        guard let value = extractMatch(pattern: pattern, in: text) else { return nil }
+    private static func extractInteger(using regex: NSRegularExpression?, in text: String) -> Int? {
+        guard let value = extractMatch(using: regex, in: text) else { return nil }
         return Int(value)
     }
 
-    private static func extractMatch(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
-        }
+    private static func extractMatch(using regex: NSRegularExpression?, in text: String) -> String? {
+        guard let regex else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let match = regex.firstMatch(in: text, range: range),
               match.numberOfRanges > 1,

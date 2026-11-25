@@ -324,6 +324,91 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         XCTAssertFalse(snapshot.ranOnMainThread)
     }
 
+    @MainActor
+    func testRefreshRateManagerUsesTrackingModeAndPausesAcrossAppLifecycle() {
+        XCTAssertEqual(RefreshRateManager.displayLinkRunLoopMode, .tracking)
+        let manager = RefreshRateManager(observesApplicationLifecycle: false)
+        defer { manager.disableForce120Hz() }
+
+        XCTAssertFalse(manager.isForce120HzEnabled)
+        XCTAssertFalse(manager.isDisplayLinkActive)
+
+        manager.setForce120HzEnabled(true, persists: false)
+        XCTAssertTrue(manager.isForce120HzEnabled)
+        XCTAssertTrue(manager.isDisplayLinkActive)
+
+        manager.handleAppWillResignActive()
+        XCTAssertTrue(manager.isPausedForAppLifecycle)
+        XCTAssertFalse(manager.isDisplayLinkActive)
+
+        manager.handleAppDidBecomeActive()
+        XCTAssertFalse(manager.isPausedForAppLifecycle)
+        XCTAssertTrue(manager.isDisplayLinkActive)
+
+        manager.setForce120HzEnabled(false, persists: false)
+        XCTAssertFalse(manager.isForce120HzEnabled)
+        XCTAssertFalse(manager.isDisplayLinkActive)
+
+        manager.handleAppDidBecomeActive()
+        XCTAssertFalse(manager.isDisplayLinkActive)
+    }
+
+    func testCachedDateParsersAndRedirectResolutionSession() throws {
+        XCTAssertEqual(
+            AccountMessagePayloadDecoder.date(timeText: "1764084615"),
+            Date(timeIntervalSince1970: 1_764_084_615)
+        )
+        XCTAssertNotNil(AccountMessagePayloadDecoder.date(timeText: "2026-11-25T16:00:00Z"))
+        XCTAssertNotNil(AccountMessagePayloadDecoder.date(timeText: "2026-11-25 12:34:56"))
+        XCTAssertNotNil(AccountMessagePayloadDecoder.date(timeText: "2026-11-25 12:34"))
+        XCTAssertNotNil(AccountMessagePayloadDecoder.date(timeText: "2026/11/25 12:34:56"))
+        XCTAssertNil(AccountMessagePayloadDecoder.date(timeText: "not-a-date"))
+
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let expectedHTTPDate = try XCTUnwrap(
+            utcCalendar.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 16, minute: 0, second: 0))
+        )
+        XCTAssertEqual(
+            RetryAfterHTTPDateParser.parse("Wed, 25 Nov 2026 16:00:00 GMT"),
+            expectedHTTPDate
+        )
+        XCTAssertNil(RetryAfterHTTPDateParser.parse("invalid-http-date"))
+
+        XCTAssertTrue(
+            BiliURLSessionFactory.sharedRedirectResolutionSession
+                === BiliURLSessionFactory.sharedRedirectResolutionSession
+        )
+        XCTAssertNil(BiliURLSessionFactory.sharedRedirectResolutionSession.configuration.urlCache)
+    }
+
+    func testPrecompiledRegexHelpersPreserveImageCacheIdentityHTMLAndLinkParsing() {
+        let resizedCover = "https://i0.hdslb.com/bfs/archive/demo.jpg@480w_270h_75q.webp"
+        XCTAssertEqual(
+            resizedCover.biliImageCacheIdentityURLString(),
+            "https://i0.hdslb.com/bfs/archive/demo.jpg#crop-178#src-480"
+        )
+        let boundedPreview = "https://i0.hdslb.com/bfs/archive/demo.jpg@1080w_1920h_0e.webp"
+        XCTAssertEqual(
+            boundedPreview.biliImageCacheIdentityURLString(),
+            "https://i0.hdslb.com/bfs/archive/demo.jpg#fit@1080w_1920h_0e.webp"
+        )
+        let plainCover = "https://i0.hdslb.com/bfs/archive/demo.jpg"
+        XCTAssertEqual(plainCover.biliImageCacheIdentityURLString(), plainCover)
+        XCTAssertEqual(
+            "https://i0.hdslb.com/bfs/archive/demo.jpg?imageView2/2/w/600/h/400".biliImageURLPixelBucket,
+            640
+        )
+
+        XCTAssertEqual("纯文本标题".removingHTMLTags(), "纯文本标题")
+        XCTAssertEqual("<em class=\"keyword\">测试</em>标题".removingHTMLTags(), "测试标题")
+
+        XCTAssertTrue(BiliTextLinkExtractor.matches(in: "一条没有网址的普通评论").isEmpty)
+        let extracted = BiliTextLinkExtractor.matches(in: "看看这个 https://b23.tv/abc123 挺不错")
+        XCTAssertEqual(extracted.count, 1)
+        XCTAssertEqual(extracted.first?.url.absoluteString, "https://b23.tv/abc123")
+    }
+
     private func makeUserDefaults() -> UserDefaults {
         let suiteName = "cc.bili.tests.resource-loading.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

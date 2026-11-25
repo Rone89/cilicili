@@ -546,7 +546,7 @@ enum BiliMentionTextRenderer {
             }
         }
 
-        if let regex = try? NSRegularExpression(pattern: #"@[^@\s\[\]：:，。！？!?；;、()（）]+"#) {
+        if text.contains("@"), let regex = Self.fallbackMentionRegex {
             for match in regex.matches(in: text, range: fullRange) {
                 append(range: match.range, url: nil, to: &result)
             }
@@ -559,6 +559,10 @@ enum BiliMentionTextRenderer {
             return lhs.range.location < rhs.range.location
         }
     }
+
+    private static let fallbackMentionRegex = try? NSRegularExpression(
+        pattern: #"@[^@\s\[\]：:，。！？!?；;、()（）]+"#
+    )
 
     private static func append(
         range: NSRange,

@@ -3913,3 +3913,41 @@
   - **真机 `RCe2027`（iPhone 18 Pro Max，UDID `00008160-001C311028434036`，共享 `Xcode-27` 缓存）**：使用本地命令行签名覆盖（`G933USCY46` / `882865dd-38a8-4ea7-80c7-e1f3072e784b` / `app.bamboo2779.brussels691`，未改动仓库签名配置）构建 `2.0 (234)` Release 包成功（`** BUILD SUCCEEDED **`），`zsh Scripts/remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `78f1f337afbc6657b5d3b26a2451cce829c832fab064086f57cc0f969bf9e69f`；`xcrun devicectl device install app` 原位更新安装成功（`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 7996`，`installationURL: file:///private/var/containers/Bundle/Application/FC69F80C-0830-492E-8122-1A00533297C7/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已成功拉起。
 - **未验证与待办（明确区分，不推测通过）**：
   - 真机 `RCe2027` 上冷启与首页滚动流畅度、以及长视频/直播经 Keep-Alive 本地代理连续播放体验待用户实机确认；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。
+
+### 2026-11-26（弹幕首帧后并行加速 + 120Hz 滚动刷新率省电化 + 日期解析/短链 Session 热点清理）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6540d252`，本轮改动目前位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **弹幕首帧后并行起拉（[VideoDetailRelatedLoadSchedulingActions.swift](bili/Sources/Features/VideoDetail/VideoDetailRelatedLoadSchedulingActions.swift)）**：
+     - 将 `scheduleDanmakuLoadIfNeeded()` 从 `await loadRelated()` 之后前置到 `scheduleRelatedLoadAfterPlaybackStartIfNeeded()` 入口（并放在 `!detail.isPGCEpisode` 守卫之前），使弹幕依托自身的 `.firstFrame` 门控在首帧后立刻与相关推荐并行加载，消除原先的降频 `700ms` 延迟与相关推荐 RTT 串行等待，同时覆盖番剧 PGC 场景；相关推荐完成后仅在弹幕尚未起拉/加载时兜底补调，保持完全幂等且首帧前零抢占。
+  2. **120Hz 强制滚动刷新率省电生命周期管理（[RefreshRateManager.swift](bili/Sources/Utilities/RefreshRateManager.swift)）**：
+     - 将 `CADisplayLink` 的 RunLoop 模式由常驻 `.common` 收敛为 `.tracking`（`displayLinkRunLoopMode`），仅在滚动拖拽与惯性减速阶段锁定 120Hz，静止阅读与播放 24/30/60fps 视频时允许 ProMotion 自然降频省电。
+     - 增加 `UIApplication.willResignActiveNotification` / `didEnterBackgroundNotification` 自动暂停与 `didBecomeActiveNotification` 按开关状态恢复，避免后台音频/画中画期间无效唤醒。
+  3. **日期解析器缓存与短链展开 Session 收敛（[AccountMessageService.swift](bili/Sources/Services/AccountMessageService.swift)、[ResourceLoadingServices.swift](bili/Sources/Utilities/ResourceLoadingServices.swift)、[AppLinkRouter.swift](bili/Sources/App/AppLinkRouter.swift)）**：
+     - 新增线程安全缓存 `AccountMessageDateParsingCache`（复用 `ISO8601DateFormatter` 与 3 个预配置 `DateFormatter`，跟随 `.autoupdatingCurrent` 时区），消除消息列表逐条解析时间的重复 ICU 分配。
+     - 新增 `RetryAfterHTTPDateParser` 缓存 HTTP-date `DateFormatter`，替代 `BiliNetworkRetry` 临时分配。
+     - 新增轻量共享 `BiliURLSessionFactory.sharedRedirectResolutionSession`（ephemeral、无冗余 `URLCache`、4s/8s 超时），替换 `AppLinkRouter.resolvedRedirectURL(from:)` 中的 `URLSession.shared`。
+  4. **测试补充（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)）**：
+     - 新增 `testRefreshRateManagerUsesTrackingModeAndPausesAcrossAppLifecycle` 与 `testCachedDateParsersAndRedirectResolutionSession`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`AccountMessageModelsTests`、`AppLinkProfileRoutingTests`、`DanmakuParserConcurrencyTests`、`DanmakuSettingsTests`、`PlaybackStartupRequestSchedulingTests`（29/29）、`ResourceLoadingExperimentTests`（13/13）、`ResourceLoadingServicesTests`（32/32）、`VideoDetailInteractionReliabilityTests`（5/5），合计 **115/115 全部通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮改动尚未打本地提交，也尚未安装至真机 `RCe2027`（当前未连接 Mac）实机体验（真机首条弹幕提速、开启 120Hz 滚动后的滑动手感与视频播放/后台省电表现待实机确认）；全量 `biliTests` 回归与远端备份按需安排。
+
+### 2026-11-26（全仓库高频正则预编译清零 + `LibraryStore` 冷启去冗余 `UserDefaults` 写入）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6540d252`，与前序弹幕/120Hz/解析器改动共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **全仓库高频 `NSRegularExpression` 预编译清零（[BiliModels.swift](bili/Sources/Models/BiliModels.swift)、[AppLinkRouter.swift](bili/Sources/App/AppLinkRouter.swift)、[BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift)、[AccountMessageModels.swift](bili/Sources/Features/Mine/AccountMessageModels.swift)、[ArticleContentParser.swift](bili/Sources/Features/Dynamic/ArticleContentParser.swift)、[ArticleDetailModels.swift](bili/Sources/Features/Dynamic/ArticleDetailModels.swift)、[PlayerRenderingEngine.swift](bili/Sources/Features/Player/PlayerRenderingEngine.swift)）**：
+     - 消除全仓库所有运行期动态编译的 `NSRegularExpression(`：集中预编译 `BiliModelCompiledRegex`（覆盖每张图缓存键计算 `biliImageCacheIdentityURLString()` / `biliImageURLAspectRatio` / `biliImageURLPixelBucket` 的 7 条正则、动态文本链接提取、空间 MID、专栏 CVID/BVID、中文时长、HTML 去标签），以及评论链接提取（`BiliTextLinkExtractor`）、@提及扫描（`BiliEmoteText`）、消息富文本（`AccountMessageRichTextParser`）、专栏 HTML 属性与实体解码（`ArticleContentParser` / `ArticleDetailRoute`）和播放器诊断解析/脱敏正则。
+     - 为高频文本分支补充等价字面量快路径（如无 `@` 跳过提及正则、无 `.` 且无 `//` 跳过链接正则、无 `<` 跳过 HTML 去标签正则、无 `/w/` 或 `/h/` 跳过图片路径 `split` 分配、无 `&#` 跳过 HTML 实体正则），大幅降低滚动与列表解码期的 ICU 引擎开销。
+  2. **`LibraryStore` 冷启去冗余 `UserDefaults` 写入（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)）**：
+     - `init()` 中仅在当前存储值与迁移目标不一致时写入 `remoteImageClarityPresetKey`，且仅在退役实验键实际存在时执行 `removeObject(forKey:)`，消除正常冷启动对 `cfprefsd` 的无意义写盘。
+  3. **测试补充与告警清理（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)、[AccountMessageService.swift](bili/Sources/Services/AccountMessageService.swift)、[ResourceLoadingServices.swift](bili/Sources/Utilities/ResourceLoadingServices.swift)）**：
+     - 新增 `testPrecompiledRegexHelpersPreserveImageCacheIdentityHTMLAndLinkParsing` 校验预编译正则与快路径等价性，并清理 `DateFormatter` 常量上两处多余的 `nonisolated(unsafe)` 编译器告警。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0），全仓库 `bili/Sources/` 函数内动态 `NSRegularExpression(` 残留为 `0`。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`AccountMessageModelsTests`、`AppLinkProfileRoutingTests`、`ArticleDetailTests`、`BiliEmoteCacheBudgetTests`、`DynamicInteractionAndDetailTests`、`DynamicRichTextInteractionTests`（18/18）、`PlayerPerformanceDiagnosticsPrivacyTests`（4/4）、`RemoteImageURLClarityTests`、`ResourceLoadingExperimentTests`（14/14）、`VideoDetailCommentDeepLinkResolutionTests`（10/10），合计 **111/111 全部通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 工作区目前包含连续两轮已通过模拟器验证的新优化（弹幕首帧并行 + 120Hz 省电 + 日期解析/短链 Session + 全仓库正则预编译 + `LibraryStore` 冷启去冗余写盘），尚未打本地提交，也尚未安装至真机 `RCe2027`（当前未连接 Mac）实机体验。

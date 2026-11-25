@@ -391,7 +391,7 @@ nonisolated enum AppLinkRouter {
         )
 
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await BiliURLSessionFactory.sharedRedirectResolutionSession.data(for: request)
             return response.url
         } catch {
             return nil
@@ -414,17 +414,25 @@ nonisolated enum AppLinkRouter {
         ].contains(host)
     }
 
+    private static let rawURLTextRegex = try? NSRegularExpression(
+        pattern: #"(?i)^(?:(?:https?:)?//|www\.|b23\.tv/|bili2233\.cn/|bili22\.cn/|bili23\.cn/|bili33\.cn/|bilibili\.com/|m\.bilibili\.com/|live\.bilibili\.com/)"#
+    )
+
     private static func looksLikeRawURLText(_ value: String) -> Bool {
         let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else { return false }
-        return normalized.range(
-            of: #"(?i)^(?:(?:https?:)?//|www\.|b23\.tv/|bili2233\.cn/|bili22\.cn/|bili23\.cn/|bili33\.cn/|bilibili\.com/|m\.bilibili\.com/|live\.bilibili\.com/)"#,
-            options: .regularExpression
-        ) != nil
+        guard !normalized.isEmpty, let regex = rawURLTextRegex else { return false }
+        return regex.firstMatch(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)) != nil
     }
 }
 
 nonisolated struct BiliVideoLink {
+    private static let bvidRegex = try? NSRegularExpression(pattern: #"(?i)\b(BV[0-9A-Za-z]{8,})\b"#)
+    private static let aidRegex = try? NSRegularExpression(pattern: #"(?i)(?:^|/|[?&])av(\d+)"#)
+    private static let normalizedBVIDRegex = try? NSRegularExpression(pattern: #"(?i)^BV[0-9A-Za-z]{8,}$"#)
+    private static let hmsTimeRegex = try? NSRegularExpression(
+        pattern: #"(?i)^\s*(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s?)?\s*$"#
+    )
+
     let bvid: String?
     let aid: Int?
     let resumeTime: TimeInterval?
@@ -463,8 +471,7 @@ nonisolated struct BiliVideoLink {
     }
 
     private static func bvid(in value: String) -> String? {
-        let pattern = #"(?i)\b(BV[0-9A-Za-z]{8,})\b"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let regex = bvidRegex else { return nil }
         let range = NSRange(value.startIndex..<value.endIndex, in: value)
         guard let match = regex.firstMatch(in: value, range: range),
               let matchRange = Range(match.range(at: 1), in: value)
@@ -473,8 +480,7 @@ nonisolated struct BiliVideoLink {
     }
 
     private static func aid(in value: String) -> Int? {
-        let pattern = #"(?i)(?:^|/|[?&])av(\d+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let regex = aidRegex else { return nil }
         let range = NSRange(value.startIndex..<value.endIndex, in: value)
         guard let match = regex.firstMatch(in: value, range: range),
               let matchRange = Range(match.range(at: 1), in: value)
@@ -484,7 +490,9 @@ nonisolated struct BiliVideoLink {
 
     private static func normalizedBVID(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.range(of: #"(?i)^BV[0-9A-Za-z]{8,}$"#, options: .regularExpression) != nil else {
+        guard let regex = normalizedBVIDRegex,
+              regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) != nil
+        else {
             return nil
         }
         let suffix = trimmed.dropFirst(2)
@@ -521,8 +529,7 @@ nonisolated struct BiliVideoLink {
             return seconds
         }
 
-        let pattern = #"(?i)^\s*(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s?)?\s*$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let regex = hmsTimeRegex else { return nil }
         let range = NSRange(value.startIndex..<value.endIndex, in: value)
         guard let match = regex.firstMatch(in: value, range: range) else { return nil }
         let hours = number(at: 1, in: match, source: value) ?? 0
@@ -653,10 +660,14 @@ struct AppLinkButtons: View {
 }
 
 enum BiliTextLinkExtractor {
+    private static let linkMatchRegex = try? NSRegularExpression(
+        pattern: #"(?i)(?:(?:https?:)?//|www\.|b23\.tv/|bili2233\.cn/|bili22\.cn/|bili23\.cn/|bili33\.cn/|bilibili\.com/|m\.bilibili\.com/|live\.bilibili\.com/)[^\s<>"']+"#
+    )
+
     static func matches(in text: String?) -> [BiliTextLinkMatch] {
         guard let text, !text.isEmpty else { return [] }
-        let pattern = #"(?i)(?:(?:https?:)?//|www\.|b23\.tv/|bili2233\.cn/|bili22\.cn/|bili23\.cn/|bili33\.cn/|bilibili\.com/|m\.bilibili\.com/|live\.bilibili\.com/)[^\s<>"']+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard text.contains(".") || text.contains("//") else { return [] }
+        guard let regex = linkMatchRegex else { return [] }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex
             .matches(in: text, range: range)

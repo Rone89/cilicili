@@ -760,8 +760,11 @@ final class LibraryStore: ObservableObject {
         )
         let clarityPreset = RemoteImageClarityPreset.stored(in: userDefaults)
         self.remoteImageClarityPreset = clarityPreset
-        // Persist the migrated value so the one-time legacy fallback settles.
-        userDefaults.set(clarityPreset.rawValue, forKey: Self.remoteImageClarityPresetKey)
+        // Persist the migrated value once so the legacy fallback settles without
+        // dirtying UserDefaults on every subsequent cold launch.
+        if userDefaults.string(forKey: Self.remoteImageClarityPresetKey) != clarityPreset.rawValue {
+            userDefaults.set(clarityPreset.rawValue, forKey: Self.remoteImageClarityPresetKey)
+        }
         self.videoCoverBadgeShadowOpacity = VideoCoverBadgeShadow.normalized(
             userDefaults.object(forKey: Self.videoCoverBadgeShadowOpacityKey) as? Double
                 ?? VideoCoverBadgeShadow.defaultOpacity
@@ -772,7 +775,9 @@ final class LibraryStore: ObservableObject {
         self.showsVideoCoverDurationBadges =
             userDefaults.object(forKey: Self.videoCoverDurationBadgesEnabledKey) as? Bool
             ?? VideoCoverDurationBadgeSettings.defaultIsEnabled
-        Self.retiredExperimentKeys.forEach(userDefaults.removeObject(forKey:))
+        for key in Self.retiredExperimentKeys where userDefaults.object(forKey: key) != nil {
+            userDefaults.removeObject(forKey: key)
+        }
         self.remoteImageDiagnosticsEnabled =
             userDefaults.object(
                 forKey: Self.remoteImageDiagnosticsEnabledKey

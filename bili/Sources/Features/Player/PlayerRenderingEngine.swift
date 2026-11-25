@@ -2295,8 +2295,10 @@ enum PlayerPerformanceCopyTextFormatter {
         }
     }
 
+    private static let diagnosticRedactionURLRegex = try? NSRegularExpression(pattern: #"https?://[^\s]+"#)
+
     static func redactedDiagnosticText(_ text: String) -> String {
-        guard let expression = try? NSRegularExpression(pattern: #"https?://[^\s]+"#) else {
+        guard text.contains("://"), let expression = diagnosticRedactionURLRegex else {
             return text
         }
         let matches = expression.matches(
@@ -3749,9 +3751,13 @@ final class PlayerPerformanceStore: ObservableObject {
         return nil
     }
 
+    private static let qualityTransitionRegex = try? NSRegularExpression(pattern: #"q?(\d+)->q?(\d+)"#)
+    private static let legacyFirstIntegerRegex = try? NSRegularExpression(pattern: #"(\d+)"#)
+    private static let firstMillisecondsRegex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)ms"#)
+    private static let hostTokenRegex = try? NSRegularExpression(pattern: #"host=([^\s]+)"#)
+
     private static func qualityTransition(in message: String) -> (from: Int, to: Int)? {
-        let pattern = #"q?(\d+)->q?(\d+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = qualityTransitionRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)
@@ -3765,8 +3771,7 @@ final class PlayerPerformanceStore: ObservableObject {
     }
 
     private static func legacyFirstInteger(in message: String) -> Int? {
-        let pattern = #"(\d+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = legacyFirstIntegerRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)
@@ -3778,8 +3783,7 @@ final class PlayerPerformanceStore: ObservableObject {
 
     private static func firstMilliseconds(in message: String?) -> Int? {
         guard let message else { return nil }
-        let pattern = #"(\d+(?:\.\d+)?)ms"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = firstMillisecondsRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)
@@ -3791,8 +3795,7 @@ final class PlayerPerformanceStore: ObservableObject {
     }
 
     private static func host(in message: String) -> String? {
-        let pattern = #"host=([^\s]+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard message.contains("host="), let regex = hostTokenRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)

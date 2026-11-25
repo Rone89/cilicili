@@ -474,6 +474,18 @@ nonisolated enum BiliURLSessionFactory {
         return configuration
     }
 
+    static let sharedRedirectResolutionSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        configuration.httpMaximumConnectionsPerHost = 2
+        configuration.waitsForConnectivity = false
+        configuration.networkServiceType = .responsiveData
+        configuration.timeoutIntervalForRequest = 4
+        configuration.timeoutIntervalForResource = 8
+        return URLSession(configuration: configuration, delegate: nil, delegateQueue: nil)
+    }()
+
     static func makePlaybackProbeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -957,6 +969,23 @@ nonisolated struct BiliNetworkRetryPolicy: Sendable {
     }
 }
 
+nonisolated enum RetryAfterHTTPDateParser {
+    private static let lock = NSLock()
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
+        return formatter
+    }()
+
+    static func parse(_ header: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.date(from: header)
+    }
+}
+
 nonisolated enum BiliNetworkRetry {
     static func data(
         session: URLSession,
@@ -1077,11 +1106,7 @@ nonisolated enum BiliNetworkRetry {
             guard integer <= 2 else { return nil }
             seconds = TimeInterval(integer)
         } else {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
-            guard let date = formatter.date(from: header) else { return fallback }
+            guard let date = RetryAfterHTTPDateParser.parse(header) else { return fallback }
             seconds = max(0, date.timeIntervalSince(now))
             guard seconds <= 2 else { return nil }
         }

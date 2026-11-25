@@ -3955,13 +3955,7 @@ nonisolated struct BiliMention: Hashable, Sendable {
             }
         }
 
-        let patterns = [
-            #"(?i)space\.bilibili\.com/(\d+)"#,
-            #"(?i)bilibili://space/(\d+)"#,
-            #"(?i)(?:^|[?&])(?:mid|uid|vmid)=(\d+)"#
-        ]
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+        for regex in BiliModelCompiledRegex.spaceMIDRegexes {
             let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
             guard let match = regex.firstMatch(in: normalized, range: range),
                   let matchRange = Range(match.range(at: 1), in: normalized)
@@ -4294,12 +4288,27 @@ nonisolated private func dynamicPlainTextSegments(_ text: String?) -> [DynamicTe
         .replacingOccurrences(of: "\r\n", with: "\n")
         .replacingOccurrences(of: "\r", with: "\n")
 
-    let pattern = #"(?i)(?:https?:)?//[^\s<>"']+"#
+    guard normalizedText.contains("//"),
+          let regex = BiliModelCompiledRegex.dynamicPlainTextURLRegex
+    else {
+        return [.text(normalizedText)]
+    }
+
+    let matches = regex.matches(
+        in: normalizedText,
+        range: NSRange(normalizedText.startIndex..<normalizedText.endIndex, in: normalizedText)
+    )
+    guard !matches.isEmpty else {
+        return [.text(normalizedText)]
+    }
+
     var result = [DynamicTextSegment]()
     var cursor = normalizedText.startIndex
 
-    while cursor < normalizedText.endIndex,
-          let range = normalizedText.range(of: pattern, options: .regularExpression, range: cursor..<normalizedText.endIndex) {
+    for match in matches {
+        guard let range = Range(match.range, in: normalizedText),
+              range.lowerBound >= cursor
+        else { continue }
         if range.lowerBound > cursor {
             result.append(.text(String(normalizedText[cursor..<range.lowerBound])))
         }
@@ -6360,20 +6369,18 @@ nonisolated struct DynamicPaidContent: Hashable {
 
     private static func bvid(from text: String?) -> String? {
         guard let text,
-              let range = text.range(of: #"BV[A-Za-z0-9]{10,}"#, options: .regularExpression)
+              let regex = BiliModelCompiledRegex.looseBVIDRegex,
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text)
         else { return nil }
         return String(text[range])
     }
 
     private static func cvid(from text: String?) -> Int? {
         guard let text else { return nil }
-        let patterns = [
-            #"cv(\d+)"#,
-            #"read/(?:mobile/)?(\d+)"#
-        ]
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        let fullRange = NSRange(text.startIndex..., in: text)
+        for regex in BiliModelCompiledRegex.cvidRegexes {
+            guard let match = regex.firstMatch(in: text, range: fullRange),
                   match.numberOfRanges >= 2,
                   let range = Range(match.range(at: 1), in: text),
                   let value = Int(text[range])
@@ -7262,8 +7269,7 @@ nonisolated struct DynamicArchive: Decodable, Hashable {
     }
 
     nonisolated private static func chineseDurationSeconds(_ value: String) -> Int? {
-        let pattern = #"(?:(\d+)(?:小时|时|h))?(?:(\d+)(?:分钟|分|m))?(?:(\d+)(?:秒|s))?"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = BiliModelCompiledRegex.chineseDurationRegex,
               let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
               match.range.length > 0
         else { return nil }
@@ -7279,8 +7285,11 @@ nonisolated struct DynamicArchive: Decodable, Hashable {
     }
 
     nonisolated private static func bvid(from text: String?) -> String? {
-        guard let text else { return nil }
-        guard let range = text.range(of: #"BV[A-Za-z0-9]{10,}"#, options: .regularExpression) else { return nil }
+        guard let text,
+              let regex = BiliModelCompiledRegex.looseBVIDRegex,
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text)
+        else { return nil }
         return String(text[range])
     }
 }
@@ -7318,6 +7327,40 @@ nonisolated struct DynamicArchiveStat: Decodable, Hashable {
         favorite = object["favorite"]?.intValueForDynamicParsing
             ?? object["collect"]?.intValueForDynamicParsing
     }
+}
+
+nonisolated private enum BiliModelCompiledRegex {
+    static let spaceMIDRegexes: [NSRegularExpression] = [
+        #"(?i)space\.bilibili\.com/(\d+)"#,
+        #"(?i)bilibili://space/(\d+)"#,
+        #"(?i)(?:^|[?&])(?:mid|uid|vmid)=(\d+)"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    static let dynamicPlainTextURLRegex = try? NSRegularExpression(
+        pattern: #"(?i)(?:https?:)?//[^\s<>"']+"#
+    )
+
+    static let looseBVIDRegex = try? NSRegularExpression(pattern: #"BV[A-Za-z0-9]{10,}"#)
+
+    static let cvidRegexes: [NSRegularExpression] = [
+        #"cv(\d+)"#,
+        #"read/(?:mobile/)?(\d+)"#
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+
+    static let chineseDurationRegex = try? NSRegularExpression(
+        pattern: #"(?:(\d+)(?:小时|时|h))?(?:(\d+)(?:分钟|分|m))?(?:(\d+)(?:秒|s))?"#
+    )
+
+    static let fit0eWebpSuffixRegex = try? NSRegularExpression(pattern: #"@\d+w_\d+h_0e\.webp$"#)
+    static let atWidthResizeRegex = try? NSRegularExpression(pattern: #"@\d+w"#)
+    static let aspectRatioCandidateRegexes: [NSRegularExpression] = [
+        #"(?i)@(\d{2,5})w_(\d{2,5})h"#,
+        #"(?i)[@_/?&](?:w|width)[_=/:-]?(\d{2,5}).{0,18}(?:h|height)[_=/:-]?(\d{2,5})"#,
+        #"(?i)[@_/?&](?:h|height)[_=/:-]?(\d{2,5}).{0,18}(?:w|width)[_=/:-]?(\d{2,5})"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+    static let pixelBucketWidthRegex = try? NSRegularExpression(pattern: #"(\d{2,5})w"#)
+    static let pixelBucketHeightRegex = try? NSRegularExpression(pattern: #"(\d{2,5})h"#)
+    static let htmlTagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
 }
 
 nonisolated extension String {
@@ -7401,13 +7444,16 @@ nonisolated extension String {
         }
 
         let base = normalized.biliImageBaseURL()
+        let fullRange = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
         // Keep bounded viewer previews separate from the original at the same decode size.
         if normalized.hasSuffix("_0e.webp"),
-           let suffix = normalized.range(of: #"@\d+w_\d+h_0e\.webp$"#, options: .regularExpression) {
+           let match = BiliModelCompiledRegex.fit0eWebpSuffixRegex?.firstMatch(in: normalized, range: fullRange),
+           let suffix = Range(match.range, in: normalized) {
             return "\(base)#fit\(normalized[suffix])"
         }
-        guard normalized.contains("imageView2")
-            || normalized.range(of: #"@\d+w"#, options: .regularExpression) != nil else {
+        let hasAtWidthSuffix = normalized.contains("@")
+            && BiliModelCompiledRegex.atWidthResizeRegex?.firstMatch(in: normalized, range: fullRange) != nil
+        guard normalized.contains("imageView2") || hasAtWidthSuffix else {
             return base
         }
 
@@ -7432,15 +7478,9 @@ nonisolated extension String {
 
     var biliImageURLAspectRatio: Double? {
         let normalized = normalizedBiliURL()
-        let candidates = [
-            #"(?i)@(\d{2,5})w_(\d{2,5})h"#,
-            #"(?i)[@_/?&](?:w|width)[_=/:-]?(\d{2,5}).{0,18}(?:h|height)[_=/:-]?(\d{2,5})"#,
-            #"(?i)[@_/?&](?:h|height)[_=/:-]?(\d{2,5}).{0,18}(?:w|width)[_=/:-]?(\d{2,5})"#
-        ]
+        let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
 
-        for (index, pattern) in candidates.enumerated() {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+        for (index, regex) in BiliModelCompiledRegex.aspectRatioCandidateRegexes.enumerated() {
             guard let match = regex.firstMatch(in: normalized, range: range),
                   match.numberOfRanges >= 3,
                   let firstRange = Range(match.range(at: 1), in: normalized),
@@ -7463,28 +7503,34 @@ nonisolated extension String {
 
     var biliImageURLPixelBucket: Int? {
         let normalized = normalizedBiliURL()
-        let pieces = normalized.split(separator: "/")
         var pixelLengths = [Int]()
-        for index in pieces.indices {
-            let key = pieces[index].lowercased()
-            guard key == "w" || key == "h" else { continue }
-            let nextIndex = pieces.index(after: index)
-            guard nextIndex < pieces.endIndex,
-                  let value = Int(pieces[nextIndex]),
-                  value > 0
-            else { continue }
-            pixelLengths.append(value)
+        if normalized.range(of: "/w/", options: .caseInsensitive) != nil
+            || normalized.range(of: "/h/", options: .caseInsensitive) != nil {
+            let pieces = normalized.split(separator: "/")
+            for index in pieces.indices {
+                let key = pieces[index].lowercased()
+                guard key == "w" || key == "h" else { continue }
+                let nextIndex = pieces.index(after: index)
+                guard nextIndex < pieces.endIndex,
+                      let value = Int(pieces[nextIndex]),
+                      value > 0
+                else { continue }
+                pixelLengths.append(value)
+            }
         }
         // Suffix form (`base@480w_270h_75q.webp`): parse the resize digits
         // after '@'. Path-segment parsing above cannot see them.
         if let suffixStart = normalized.firstIndex(of: "@") {
             let suffix = String(normalized[normalized.index(after: suffixStart)...])
-            if let widthRange = suffix.range(of: #"(\d{2,5})w"#, options: .regularExpression),
-                let value = Int(suffix[widthRange].dropLast()), value > 0 {
+            let suffixRange = NSRange(suffix.startIndex..<suffix.endIndex, in: suffix)
+            if let match = BiliModelCompiledRegex.pixelBucketWidthRegex?.firstMatch(in: suffix, range: suffixRange),
+               let valueRange = Range(match.range(at: 1), in: suffix),
+               let value = Int(suffix[valueRange]), value > 0 {
                 pixelLengths.append(value)
             }
-            if let heightRange = suffix.range(of: #"(\d{2,5})h"#, options: .regularExpression),
-                let value = Int(suffix[heightRange].dropLast()), value > 0 {
+            if let match = BiliModelCompiledRegex.pixelBucketHeightRegex?.firstMatch(in: suffix, range: suffixRange),
+               let valueRange = Range(match.range(at: 1), in: suffix),
+               let value = Int(suffix[valueRange]), value > 0 {
                 pixelLengths.append(value)
             }
         }
@@ -7531,7 +7577,14 @@ nonisolated extension String {
     }
 
     func removingHTMLTags() -> String {
-        replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        guard contains("<"), let regex = BiliModelCompiledRegex.htmlTagRegex else {
+            return self
+        }
+        return regex.stringByReplacingMatches(
+            in: self,
+            range: NSRange(startIndex..<endIndex, in: self),
+            withTemplate: ""
+        )
     }
 }
 

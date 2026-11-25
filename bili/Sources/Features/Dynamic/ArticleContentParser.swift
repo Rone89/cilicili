@@ -416,11 +416,14 @@ nonisolated enum ArticleContentParser {
         return tokens
     }
 
+    private static let htmlAttributeRegex = try? NSRegularExpression(
+        pattern: #"([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#
+    )
+    private static let htmlNumericEntityRegex = try? NSRegularExpression(pattern: #"&#(x?[0-9a-fA-F]+);"#)
+
     private static func parseHTMLAttributes(_ raw: String) -> [String: String] {
         var result: [String: String] = [:]
-        guard let regex = try? NSRegularExpression(
-            pattern: #"([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#
-        ) else { return result }
+        guard raw.contains("="), let regex = htmlAttributeRegex else { return result }
         let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
         for match in regex.matches(in: raw, range: range) {
             guard let keyRange = Range(match.range(at: 1), in: raw) else { continue }
@@ -649,7 +652,7 @@ nonisolated enum ArticleContentParser {
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'")
-        guard let regex = try? NSRegularExpression(pattern: #"&#(x?[0-9a-fA-F]+);"#) else {
+        guard output.contains("&#"), let regex = htmlNumericEntityRegex else {
             return output
         }
         let matches = regex.matches(in: output, range: NSRange(output.startIndex..<output.endIndex, in: output))

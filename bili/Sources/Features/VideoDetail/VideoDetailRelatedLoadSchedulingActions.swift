@@ -2,11 +2,14 @@ import Foundation
 
 extension VideoDetailViewModel {
     func scheduleRelatedLoadIfNeeded() {
-        guard !detail.isPGCEpisode else { return }
         scheduleRelatedLoadAfterPlaybackStartIfNeeded()
     }
 
     func scheduleRelatedLoadAfterPlaybackStartIfNeeded() {
+        // Arm danmaku independently behind its own first-frame gate so it starts in
+        // parallel right after first frame instead of waiting for related videos (and
+        // also runs on PGC episodes where related videos are skipped).
+        scheduleDanmakuLoadIfNeeded()
         guard !detail.isPGCEpisode else { return }
         guard related.isEmpty, !relatedState.isLoading, relatedLoadingTask == nil else { return }
         let loadGeneration = advanceRelatedLoadingGeneration()
@@ -38,7 +41,11 @@ extension VideoDetailViewModel {
                   !self.isPlaybackInvalidatedForNavigation,
                   self.relatedLoadingGeneration == loadGeneration
             else { return }
-            self.scheduleDanmakuLoadIfNeeded()
+            if self.danmakuItems.isEmpty,
+               self.danmakuStartupLoadTask == nil,
+               self.danmakuSegmentTasks.isEmpty {
+                self.scheduleDanmakuLoadIfNeeded()
+            }
         }
     }
 }
