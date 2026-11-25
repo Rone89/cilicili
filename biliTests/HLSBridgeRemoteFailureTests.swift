@@ -1169,6 +1169,65 @@ final class LocalHLSProxyServerIntegrationTests: XCTestCase {
         XCTAssertTrue(requests.contains { $0.path == "/fast-init.m4s" })
     }
 
+    @MainActor
+    func testReusesSingleKeepAliveTCPConnectionAcrossStreamingCachedAndFetchedSegments() async throws {
+        let videoSegmentLength = 600 * 1024
+        let audioSegmentLength = 1024
+        let videoData = testData(byteCount: 16 + videoSegmentLength, seed: 31)
+        let audioData = testData(byteCount: 16 + audioSegmentLength, seed: 47)
+        let expectedVideoSegment = videoData.subdata(in: 16..<(16 + videoSegmentLength))
+        let expectedAudioSegment = audioData.subdata(in: 16..<(16 + audioSegmentLength))
+
+        let upstream = try TestHTTPRangeServer(routes: [
+            "/stream-video.m4s": .data(videoData, contentType: "video/mp4"),
+            "/small-audio.m4s": .data(audioData, contentType: "audio/mp4")
+        ])
+        try await upstream.start()
+        defer { upstream.stop() }
+
+        let nonce = UUID().uuidString
+        let bridge = try await LocalHLSBridge.makeForTesting(
+            from: makeRoutePlan(
+                videoURL: upstream.url(path: "/stream-video.m4s").appending(queryItems: [.init(name: "k", value: nonce)]),
+                audioURL: upstream.url(path: "/small-audio.m4s").appending(queryItems: [.init(name: "k", value: nonce)]),
+                videoReferenceRange: HTTPByteRange(start: 16, endInclusive: Int64(16 + videoSegmentLength - 1)),
+                audioReferenceRange: HTTPByteRange(start: 16, endInclusive: Int64(16 + audioSegmentLength - 1))
+            ),
+            headers: ["User-Agent": "LocalHLSProxyServerIntegrationTests/1.0"],
+            metricsID: "keep-alive-streaming-test"
+        )
+        defer { bridge.stop() }
+
+        let port = try XCTUnwrap(bridge.masterPlaylistURL.port)
+        let client = try RawHTTPKeepAliveClient(port: UInt16(port))
+        try await client.connect()
+        defer { client.close() }
+
+        // 1. Streaming remote range (>= 512 KB) over HTTP/1.1 keep-alive.
+        let first = try await client.sendAndReceive(
+            "GET /media/video/segment-0.m4s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: keep-alive\r\n\r\n"
+        )
+        XCTAssertEqual(first.statusLine, "HTTP/1.1 200 OK")
+        XCTAssertEqual(first.headers["connection"]?.lowercased(), "keep-alive")
+        XCTAssertEqual(first.body, expectedVideoSegment)
+
+        // 2. Reuse the exact same TCP socket for the second segment (cache hit path).
+        let second = try await client.sendAndReceive(
+            "GET /media/video/segment-0.m4s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: keep-alive\r\n\r\n"
+        )
+        XCTAssertEqual(second.statusLine, "HTTP/1.1 200 OK")
+        XCTAssertEqual(second.headers["connection"]?.lowercased(), "keep-alive")
+        XCTAssertEqual(second.body, expectedVideoSegment)
+
+        // 3. Reuse the exact same TCP socket for a non-streaming audio segment, then close.
+        let third = try await client.sendAndReceive(
+            "GET /media/audio/segment-0.m4s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: close\r\n\r\n"
+        )
+        XCTAssertEqual(third.statusLine, "HTTP/1.1 200 OK")
+        XCTAssertEqual(third.headers["connection"]?.lowercased(), "close")
+        XCTAssertEqual(third.body, expectedAudioSegment)
+    }
+
     private func makeRoutePlan(
         videoURL: URL,
         videoFallbackURLs: [URL] = [],
@@ -1249,6 +1308,122 @@ final class LocalHLSProxyServerIntegrationTests: XCTestCase {
 
     private func testData(byteCount: Int, seed: Int = 0) -> Data {
         Data((0..<byteCount).map { UInt8(($0 + seed) % 251) })
+    }
+}
+
+nonisolated private final class RawHTTPKeepAliveClient: @unchecked Sendable {
+    struct Response: Sendable {
+        let statusLine: String
+        let headers: [String: String]
+        let body: Data
+    }
+
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "cc.bili.tests.raw-http-keepalive")
+    private var buffer = Data()
+
+    init(port: UInt16) throws {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw URLError(.badURL)
+        }
+        connection = NWConnection(host: .ipv4(.loopback), port: nwPort, using: .tcp)
+    }
+
+    func connect() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let lock = NSLock()
+            var resumed = false
+            connection.stateUpdateHandler = { state in
+                lock.lock()
+                defer { lock.unlock() }
+                guard !resumed else { return }
+                switch state {
+                case .ready:
+                    resumed = true
+                    continuation.resume()
+                case let .failed(error):
+                    resumed = true
+                    continuation.resume(throwing: error)
+                case .cancelled:
+                    resumed = true
+                    continuation.resume(throwing: CancellationError())
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+        }
+    }
+
+    func close() {
+        connection.cancel()
+    }
+
+    func sendAndReceive(_ rawRequest: String) async throws -> Response {
+        try await send(Data(rawRequest.utf8))
+        let headerDelimiter = Data("\r\n\r\n".utf8)
+        while buffer.range(of: headerDelimiter) == nil {
+            let chunk = try await receiveChunk()
+            guard !chunk.isEmpty else {
+                throw URLError(.networkConnectionLost)
+            }
+            buffer.append(chunk)
+        }
+        guard let headerRange = buffer.range(of: headerDelimiter) else {
+            throw URLError(.cannotParseResponse)
+        }
+        let headerData = Data(buffer[..<headerRange.lowerBound])
+        buffer = Data(buffer[headerRange.upperBound...])
+
+        guard let headerString = String(data: headerData, encoding: .utf8) else {
+            throw URLError(.cannotParseResponse)
+        }
+        let lines = headerString.components(separatedBy: "\r\n")
+        let statusLine = lines.first ?? ""
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            headers[parts[0].trimmingCharacters(in: .whitespaces).lowercased()] =
+                parts[1].trimmingCharacters(in: .whitespaces)
+        }
+        let contentLength = Int(headers["content-length"] ?? "") ?? 0
+        while buffer.count < contentLength {
+            let chunk = try await receiveChunk()
+            guard !chunk.isEmpty else {
+                throw URLError(.networkConnectionLost)
+            }
+            buffer.append(chunk)
+        }
+        let body = Data(buffer.prefix(contentLength))
+        buffer = Data(buffer.dropFirst(contentLength))
+        return Response(statusLine: statusLine, headers: headers, body: body)
+    }
+
+    private func send(_ data: Data) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            })
+        }
+    }
+
+    private func receiveChunk() async throws -> Data {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let data, !data.isEmpty {
+                    continuation.resume(returning: data)
+                } else {
+                    continuation.resume(returning: Data())
+                }
+            }
+        }
     }
 }
 

@@ -6,6 +6,11 @@ final class HomeRecommendDiagnosticsStore: ObservableObject {
     static let shared = HomeRecommendDiagnosticsStore()
 
     @Published private(set) var snapshot: HomeRecommendDiagnosticsSnapshot
+    private var mutationGeneration: UInt64 = 0
+    private let persistenceQueue = CoalescedDiskPersistenceQueue(
+        label: "cc.bili.home-recommend-diagnostics",
+        delay: 0.3
+    )
 
     private static let directoryURL = URL.cachesDirectory.appending(
         path: "HomeRecommendDiagnostics",
@@ -14,21 +19,27 @@ final class HomeRecommendDiagnosticsStore: ObservableObject {
     static let latestSnapshotURL = directoryURL.appending(path: "latest.json")
 
     private init() {
-        if let persistedSnapshot = Self.loadPersistedSnapshot() {
-            snapshot = persistedSnapshot
-        } else {
-            snapshot = .empty
-            persist()
-        }
+        snapshot = .empty
+        let latestURL = Self.latestSnapshotURL
+        persistenceQueue.enqueueRead({
+            Self.loadPersistedSnapshot(from: latestURL)
+        }, completion: { [weak self] persistedSnapshot in
+            guard let persistedSnapshot else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.mutationGeneration == 0 else { return }
+                self.snapshot = persistedSnapshot
+            }
+        })
     }
 
     func recordRequest(_ update: HomeRecommendDiagnosticsSnapshot) {
+        mutationGeneration &+= 1
         var updated = update
         updated.keyCounts = HomeRecommendDiagnosticsCounterPolicy.recordingRequest(
             previous: snapshot.keyCounts
         )
         snapshot = updated
-        persist()
+        schedulePersist()
     }
 
     func recordResponse(
@@ -48,6 +59,7 @@ final class HomeRecommendDiagnosticsStore: ObservableObject {
             currentRequestID: snapshot.requestID,
             responseRequestID: requestID
         ) else { return }
+        mutationGeneration &+= 1
         var updated = snapshot.response(
             status: status,
             nextIndex: nextIndex,
@@ -65,29 +77,46 @@ final class HomeRecommendDiagnosticsStore: ObservableObject {
             status: status
         )
         snapshot = updated
-        persist()
+        schedulePersist()
     }
 
     func reset() {
+        mutationGeneration &+= 1
         snapshot = .empty
-        persist()
+        schedulePersist()
     }
 
-    private func persist() {
+    func flushPendingSaves() {
+        persistenceQueue.flush()
+    }
+
+    private func schedulePersist() {
+        let snapshotToWrite = snapshot
+        let directoryURL = Self.directoryURL
+        let latestURL = Self.latestSnapshotURL
+        persistenceQueue.scheduleWrite {
+            Self.writePersistedSnapshot(snapshotToWrite, directoryURL: directoryURL, latestURL: latestURL)
+        }
+    }
+
+    private nonisolated static func writePersistedSnapshot(
+        _ snapshot: HomeRecommendDiagnosticsSnapshot,
+        directoryURL: URL,
+        latestURL: URL
+    ) {
         do {
-            let fileManager = FileManager.default
-            try fileManager.createDirectory(at: Self.directoryURL, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(snapshot)
-            try data.write(to: Self.latestSnapshotURL, options: [.atomic])
+            try data.write(to: latestURL, options: [.atomic])
         } catch {
             return
         }
     }
 
-    private static func loadPersistedSnapshot() -> HomeRecommendDiagnosticsSnapshot? {
-        guard let data = try? Data(contentsOf: latestSnapshotURL) else { return nil }
+    private nonisolated static func loadPersistedSnapshot(from latestURL: URL) -> HomeRecommendDiagnosticsSnapshot? {
+        guard let data = try? Data(contentsOf: latestURL) else { return nil }
         return try? JSONDecoder().decode(HomeRecommendDiagnosticsSnapshot.self, from: data)
     }
 }

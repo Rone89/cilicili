@@ -5,6 +5,7 @@ import QuartzCore
 enum HLSRemoteRangeStreamer {
     struct StreamResult: Sendable {
         let cachePayload: VideoRangeStreamCachePayload?
+        let keptConnectionAlive: Bool
         #if DEBUG
         let bytesReceived: Int
         #endif
@@ -14,6 +15,7 @@ enum HLSRemoteRangeStreamer {
         let sourceURL: URL
         let sourceIndex: Int
         let cachePayload: VideoRangeStreamCachePayload?
+        let keptConnectionAlive: Bool
         #if DEBUG
         let bytesReceived: Int
         #endif
@@ -29,6 +31,7 @@ enum HLSRemoteRangeStreamer {
         cacheLimit: Int64,
         startupChunkSize: Int = 32 * 1024,
         transform: HLSMediaSegmentTransform? = nil,
+        closesConnection: Bool = true,
         onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil,
         onFirstChunkSent: (@Sendable (Int) async -> Void)? = nil
     ) async throws -> StreamResult {
@@ -58,6 +61,7 @@ enum HLSRemoteRangeStreamer {
 
         let cacheCollector = VideoRangeStreamCacheCollector(range: range, cacheLimit: cacheLimit)
         var didStartResponse = false
+        var totalBodyBytesSent: Int64 = 0
         #if DEBUG
         var didNotifyFirstByte = false
         var receivedBytes = 0
@@ -106,6 +110,7 @@ enum HLSRemoteRangeStreamer {
                             didStartResponse = true
                         }
                         try await send(outboundChunk, to: connection)
+                        totalBodyBytesSent += Int64(outboundChunk.count)
                         if !didNotifyFirstChunk {
                             didNotifyFirstChunk = true
                             await onFirstChunkSent?(outboundChunk.count)
@@ -128,6 +133,7 @@ enum HLSRemoteRangeStreamer {
                     didStartResponse = true
                 }
                 try await send(outboundChunk, to: connection)
+                totalBodyBytesSent += Int64(outboundChunk.count)
                 if !didNotifyFirstChunk {
                     didNotifyFirstChunk = true
                     await onFirstChunkSent?(outboundChunk.count)
@@ -143,11 +149,21 @@ enum HLSRemoteRangeStreamer {
             connection.cancel()
             throw HLSRangeStreamError.responseAlreadyStarted(error)
         }
-        connection.cancel()
+        let keptConnectionAlive = !closesConnection && totalBodyBytesSent == range.length
+        if !keptConnectionAlive {
+            connection.cancel()
+        }
         #if DEBUG
-        return StreamResult(cachePayload: try cacheCollector?.finish(), bytesReceived: receivedBytes)
+        return StreamResult(
+            cachePayload: try cacheCollector?.finish(),
+            keptConnectionAlive: keptConnectionAlive,
+            bytesReceived: receivedBytes
+        )
         #else
-        return StreamResult(cachePayload: try cacheCollector?.finish())
+        return StreamResult(
+            cachePayload: try cacheCollector?.finish(),
+            keptConnectionAlive: keptConnectionAlive
+        )
         #endif
     }
 
@@ -160,6 +176,7 @@ enum HLSRemoteRangeStreamer {
         cacheLimit: Int64,
         startupChunkSize: Int = 32 * 1024,
         transform: HLSMediaSegmentTransform? = nil,
+        closesConnection: Bool = true,
         hedgeDelayNanoseconds: UInt64,
         onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil,
         onFirstChunkSent: (@Sendable (Int) async -> Void)? = nil
@@ -179,6 +196,7 @@ enum HLSRemoteRangeStreamer {
                 cacheLimit: cacheLimit,
                 startupChunkSize: startupChunkSize,
                 transform: transform,
+                closesConnection: closesConnection,
                 onFirstByteReceived: onFirstByteReceived,
                 onFirstChunkSent: onFirstChunkSent
             )
@@ -187,6 +205,7 @@ enum HLSRemoteRangeStreamer {
                 sourceURL: firstURL,
                 sourceIndex: 0,
                 cachePayload: result.cachePayload,
+                keptConnectionAlive: result.keptConnectionAlive,
                 bytesReceived: result.bytesReceived,
                 firstChunkElapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: start)
             )
@@ -195,6 +214,7 @@ enum HLSRemoteRangeStreamer {
                 sourceURL: firstURL,
                 sourceIndex: 0,
                 cachePayload: result.cachePayload,
+                keptConnectionAlive: result.keptConnectionAlive,
                 firstChunkElapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: start)
             )
             #endif
@@ -247,9 +267,11 @@ enum HLSRemoteRangeStreamer {
                             candidate,
                             responseHeader: responseHeader,
                             connection: connection,
+                            closesConnection: closesConnection,
                             onFirstChunkSent: onFirstChunkSent
                         )
                         candidate.finishedPayload = payload.cachePayload
+                        candidate.keptConnectionAlive = payload.keptConnectionAlive
                         #if DEBUG
                         candidate.finishedByteCount = payload.bytesReceived
                         #endif
@@ -272,6 +294,7 @@ enum HLSRemoteRangeStreamer {
                 sourceURL: candidate.sourceURL,
                 sourceIndex: candidate.sourceIndex,
                 cachePayload: candidate.finishedPayload,
+                keptConnectionAlive: candidate.keptConnectionAlive,
                 bytesReceived: receivedByteCount,
                 firstChunkElapsedMilliseconds: candidate.firstChunkElapsedMilliseconds
             )
@@ -280,6 +303,7 @@ enum HLSRemoteRangeStreamer {
                 sourceURL: candidate.sourceURL,
                 sourceIndex: candidate.sourceIndex,
                 cachePayload: candidate.finishedPayload,
+                keptConnectionAlive: candidate.keptConnectionAlive,
                 firstChunkElapsedMilliseconds: candidate.firstChunkElapsedMilliseconds
             )
             #endif
@@ -343,13 +367,16 @@ enum HLSRemoteRangeStreamer {
         _ candidate: HLSRemoteRangePreparedCandidate,
         responseHeader: Data,
         connection: NWConnection,
+        closesConnection: Bool,
         onFirstChunkSent: (@Sendable (Int) async -> Void)?
     ) async throws -> StreamResult {
         var didStartResponse = false
+        var totalBodyBytesSent: Int64 = 0
         do {
             try await send(responseHeader, to: connection)
             didStartResponse = true
             try await send(candidate.firstOutboundChunk, to: connection)
+            totalBodyBytesSent += Int64(candidate.firstOutboundChunk.count)
             await onFirstChunkSent?(candidate.firstOutboundChunk.count)
 
             var chunk = Data()
@@ -374,6 +401,7 @@ enum HLSRemoteRangeStreamer {
                     }
                     if let outboundChunk {
                         try await send(outboundChunk, to: connection)
+                        totalBodyBytesSent += Int64(outboundChunk.count)
                         chunk.removeAll(keepingCapacity: true)
                     }
                 }
@@ -388,15 +416,23 @@ enum HLSRemoteRangeStreamer {
                     outboundChunk = chunk
                 }
                 try await send(outboundChunk, to: connection)
+                totalBodyBytesSent += Int64(outboundChunk.count)
             }
-            connection.cancel()
+            let keptConnectionAlive = !closesConnection && totalBodyBytesSent == candidate.range.length
+            if !keptConnectionAlive {
+                connection.cancel()
+            }
             #if DEBUG
             return StreamResult(
                 cachePayload: try candidate.cacheCollector?.finish(),
+                keptConnectionAlive: keptConnectionAlive,
                 bytesReceived: candidate.receivedByteCount
             )
             #else
-            return StreamResult(cachePayload: try candidate.cacheCollector?.finish())
+            return StreamResult(
+                cachePayload: try candidate.cacheCollector?.finish(),
+                keptConnectionAlive: keptConnectionAlive
+            )
             #endif
         } catch {
             candidate.task.cancel()
@@ -445,6 +481,7 @@ nonisolated private final class HLSRemoteRangePreparedCandidate: @unchecked Send
     private var iterator: AsyncThrowingStream<Data, Error>.Iterator
     var didApplyTransform: Bool
     var finishedPayload: VideoRangeStreamCachePayload?
+    var keptConnectionAlive = false
 
     init(
         sourceURL: URL,

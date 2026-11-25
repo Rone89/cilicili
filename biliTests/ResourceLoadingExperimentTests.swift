@@ -296,6 +296,34 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: recentBURL.path))
     }
 
+    func testCoalescedDiskPersistenceQueueCoalescesRapidWritesOffMainThreadAndPreservesFIFO() async {
+        let persistence = CoalescedDiskPersistenceQueue(
+            label: "cc.bili.tests.coalesced-persistence",
+            delay: 0.25
+        )
+        let recorder = PersistenceTestRecorder()
+
+        persistence.enqueueRead({
+            let isMain = Thread.isMainThread
+            return isMain
+        }, completion: { isMain in
+            recorder.recordRead(onMainThread: isMain)
+        })
+
+        for value in 1...5 {
+            persistence.scheduleWrite {
+                recorder.recordWrite(value: value, onMainThread: Thread.isMainThread)
+            }
+        }
+
+        await persistence.waitForPendingOperations()
+        let snapshot = recorder.snapshot()
+
+        XCTAssertEqual(snapshot.events, ["read", "write:5"])
+        XCTAssertEqual(snapshot.writeCount, 1)
+        XCTAssertFalse(snapshot.ranOnMainThread)
+    }
+
     private func makeUserDefaults() -> UserDefaults {
         let suiteName = "cc.bili.tests.resource-loading.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -333,5 +361,33 @@ private actor CoalescerProbe {
 
     func currentPriority() -> Float? {
         handle?.currentPriority
+    }
+}
+
+private final class PersistenceTestRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [String] = []
+    private var writeCount = 0
+    private var ranOnMainThread = false
+
+    func recordRead(onMainThread: Bool) {
+        lock.lock()
+        events.append("read")
+        ranOnMainThread = ranOnMainThread || onMainThread
+        lock.unlock()
+    }
+
+    func recordWrite(value: Int, onMainThread: Bool) {
+        lock.lock()
+        events.append("write:\(value)")
+        writeCount += 1
+        ranOnMainThread = ranOnMainThread || onMainThread
+        lock.unlock()
+    }
+
+    func snapshot() -> (events: [String], writeCount: Int, ranOnMainThread: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (events, writeCount, ranOnMainThread)
     }
 }

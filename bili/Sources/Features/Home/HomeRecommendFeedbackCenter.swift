@@ -19,28 +19,47 @@ final class HomeRecommendFeedbackCenter: ObservableObject {
     private var recentExposureTimes: [String: Date] = [:]
     private var recentHomeClickTimes: [String: Date] = [:]
     private var recentPlayProgressTimes: [String: Date] = [:]
+    private var resetGeneration: UInt64 = 0
+    private let persistenceQueue = CoalescedDiskPersistenceQueue(
+        label: "cc.bili.home-recommend-feedback",
+        delay: 0.4
+    )
 
     private init() {
-        if let persistedSnapshot = Self.loadPersistedSnapshot() {
-            snapshot = persistedSnapshot
-        } else {
-            snapshot = .empty
-            persist()
-        }
+        snapshot = .empty
+        let latestURL = Self.latestSnapshotURL
+        persistenceQueue.enqueueRead({
+            Self.loadPersistedSnapshot(from: latestURL)
+        }, completion: { [weak self] persistedSnapshot in
+            guard let persistedSnapshot else { return }
+            Task { @MainActor [weak self] in
+                self?.mergeLoadedSnapshot(persistedSnapshot)
+            }
+        })
+    }
+
+    private func mergeLoadedSnapshot(_ persistedSnapshot: HomeRecommendFeedbackSnapshot) {
+        guard resetGeneration == 0 else { return }
+        let combinedEvents = Array((persistedSnapshot.events + snapshot.events).suffix(maxEventCount))
+        let latestUpdatedAt = [persistedSnapshot.updatedAt, snapshot.updatedAt]
+            .compactMap { $0 }
+            .max()
+        snapshot = HomeRecommendFeedbackSnapshot(updatedAt: latestUpdatedAt, events: combinedEvents)
+
         let now = Date()
-        recentExposureTimes = snapshot.events.reduce(into: [String: Date]()) { result, event in
-            guard event.kind == .exposure else { return }
-            result[event.bvid] = max(result[event.bvid] ?? .distantPast, event.occurredAt)
-        }
-        recentHomeClickTimes = snapshot.events.reduce(into: [String: Date]()) { result, event in
-            guard event.kind == .click,
-                  now.timeIntervalSince(event.occurredAt) < clickPlaybackWindow else { return }
-            result[event.bvid] = max(result[event.bvid] ?? .distantPast, event.occurredAt)
-        }
-        recentPlayProgressTimes = snapshot.events.reduce(into: [String: Date]()) { result, event in
-            guard event.kind == .playProgress,
-                  now.timeIntervalSince(event.occurredAt) < clickPlaybackWindow else { return }
-            result[event.bvid] = max(result[event.bvid] ?? .distantPast, event.occurredAt)
+        for event in persistedSnapshot.events {
+            switch event.kind {
+            case .exposure:
+                recentExposureTimes[event.bvid] = max(recentExposureTimes[event.bvid] ?? .distantPast, event.occurredAt)
+            case .click:
+                if now.timeIntervalSince(event.occurredAt) < clickPlaybackWindow {
+                    recentHomeClickTimes[event.bvid] = max(recentHomeClickTimes[event.bvid] ?? .distantPast, event.occurredAt)
+                }
+            case .playProgress:
+                if now.timeIntervalSince(event.occurredAt) < clickPlaybackWindow {
+                    recentPlayProgressTimes[event.bvid] = max(recentPlayProgressTimes[event.bvid] ?? .distantPast, event.occurredAt)
+                }
+            }
         }
     }
 
@@ -114,11 +133,16 @@ final class HomeRecommendFeedbackCenter: ObservableObject {
     }
 
     func reset() {
+        resetGeneration &+= 1
         recentExposureTimes.removeAll()
         recentHomeClickTimes.removeAll()
         recentPlayProgressTimes.removeAll()
         snapshot = .empty
-        persist()
+        schedulePersist()
+    }
+
+    func flushPendingSaves() {
+        persistenceQueue.flush()
     }
 
     private func append(_ event: HomeRecommendFeedbackEvent) {
@@ -126,24 +150,36 @@ final class HomeRecommendFeedbackCenter: ObservableObject {
         events.append(event)
         events = Array(events.suffix(maxEventCount))
         snapshot = HomeRecommendFeedbackSnapshot(updatedAt: Date(), events: events)
-        persist()
+        schedulePersist()
     }
 
-    private func persist() {
+    private func schedulePersist() {
+        let snapshotToWrite = snapshot
+        let directoryURL = Self.directoryURL
+        let latestURL = Self.latestSnapshotURL
+        persistenceQueue.scheduleWrite {
+            Self.writePersistedSnapshot(snapshotToWrite, directoryURL: directoryURL, latestURL: latestURL)
+        }
+    }
+
+    private nonisolated static func writePersistedSnapshot(
+        _ snapshot: HomeRecommendFeedbackSnapshot,
+        directoryURL: URL,
+        latestURL: URL
+    ) {
         do {
-            let fileManager = FileManager.default
-            try fileManager.createDirectory(at: Self.directoryURL, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(snapshot)
-            try data.write(to: Self.latestSnapshotURL, options: [.atomic])
+            try data.write(to: latestURL, options: [.atomic])
         } catch {
             return
         }
     }
 
-    private static func loadPersistedSnapshot() -> HomeRecommendFeedbackSnapshot? {
-        guard let data = try? Data(contentsOf: latestSnapshotURL) else { return nil }
+    private nonisolated static func loadPersistedSnapshot(from latestURL: URL) -> HomeRecommendFeedbackSnapshot? {
+        guard let data = try? Data(contentsOf: latestURL) else { return nil }
         return try? JSONDecoder().decode(HomeRecommendFeedbackSnapshot.self, from: data)
     }
 }

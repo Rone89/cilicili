@@ -169,6 +169,113 @@ nonisolated struct StageOneNetworkSummary: Equatable, Sendable {
     }
 }
 
+/// Serial utility-queue coalescing writer for lightweight diagnostics and
+/// feedback stores. Keeps JSON encoding and atomic writes off the main actor
+/// while preserving operation ordering and supporting immediate flush.
+nonisolated final class CoalescedDiskPersistenceQueue: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private let delay: TimeInterval
+    private var revision: UInt64 = 0
+    private var pendingWork: (@Sendable () -> Void)?
+
+    init(label: String, delay: TimeInterval = 0.35) {
+        self.queue = DispatchQueue(label: label, qos: .utility)
+        self.delay = max(0, delay)
+    }
+
+    func enqueueRead<T: Sendable>(
+        _ operation: @escaping @Sendable () -> T,
+        completion: @escaping @Sendable (T) -> Void
+    ) {
+        queue.async {
+            completion(operation())
+        }
+    }
+
+    func scheduleWrite(_ operation: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            revision &+= 1
+            let scheduledRevision = revision
+            pendingWork = operation
+            if delay == 0 {
+                flushOnQueue()
+                return
+            }
+            queue.asyncAfter(deadline: .now() + delay) { [self] in
+                guard revision == scheduledRevision else { return }
+                flushOnQueue()
+            }
+        }
+    }
+
+    func flush() {
+        queue.async { [self] in
+            flushOnQueue()
+        }
+    }
+
+    func waitForPendingOperations() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                flushOnQueue()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func flushOnQueue() {
+        guard let work = pendingWork else { return }
+        pendingWork = nil
+        work()
+    }
+}
+
+/// Confined exclusively to `StageOneBaselineMetricsStore`'s serial persistence queue.
+nonisolated private final class StageOneBaselineDiskHistoryBox: @unchecked Sendable {
+    private var loadedHistory: StageOneBaselineHistory?
+
+    func loadIfNeeded(historyURL: URL, legacyLatestURL: URL) -> StageOneBaselineHistory {
+        if let loadedHistory {
+            return loadedHistory
+        }
+        let decoded = StageOneBaselineHistory.decode(
+            historyData: try? Data(contentsOf: historyURL),
+            legacyLatestData: try? Data(contentsOf: legacyLatestURL)
+        )
+        loadedHistory = decoded
+        return decoded
+    }
+
+    func persist(
+        snapshot: StageOneBaselineSnapshot,
+        legacyDirectoryURL: URL,
+        historyDirectoryURL: URL,
+        latestSnapshotURL: URL,
+        historyURL: URL
+    ) -> StageOneBaselineHistory {
+        var mergedHistory = loadIfNeeded(historyURL: historyURL, legacyLatestURL: latestSnapshotURL)
+        mergedHistory.upsert(snapshot)
+        loadedHistory = mergedHistory
+        do {
+            try FileManager.default.createDirectory(
+                at: legacyDirectoryURL,
+                withIntermediateDirectories: true
+            )
+            try FileManager.default.createDirectory(
+                at: historyDirectoryURL,
+                withIntermediateDirectories: true
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(snapshot).write(to: latestSnapshotURL, options: .atomic)
+            try encoder.encode(mergedHistory).write(to: historyURL, options: .atomic)
+        } catch {
+            // Keep merged in-memory history even if disk write fails.
+        }
+        return mergedHistory
+    }
+}
+
 @MainActor
 final class StageOneBaselineMetricsStore: ObservableObject {
     static let shared = StageOneBaselineMetricsStore()
@@ -184,84 +291,121 @@ final class StageOneBaselineMetricsStore: ObservableObject {
     @Published private(set) var snapshot: StageOneBaselineSnapshot
     @Published private(set) var history: StageOneBaselineHistory
     private var launchStartedUptime: TimeInterval
+    private var hasRecordedCurrentLaunch = false
+    private let persistenceQueue = CoalescedDiskPersistenceQueue(
+        label: "cc.bili.stage-one-baseline-persistence",
+        delay: 0.35
+    )
+    private let diskHistoryBox = StageOneBaselineDiskHistoryBox()
 
     private init() {
         launchStartedUptime = ProcessInfo.processInfo.systemUptime
-        let storedHistory = StageOneBaselineHistory.decode(
-            historyData: try? Data(contentsOf: Self.historyURL),
-            legacyLatestData: try? Data(contentsOf: Self.latestSnapshotURL)
-        )
-        history = storedHistory
-        snapshot = storedHistory.snapshots.last ?? StageOneBaselineSnapshot(launchStartedAt: Date())
+        history = StageOneBaselineHistory()
+        snapshot = StageOneBaselineSnapshot(launchStartedAt: Date())
+        let diskBox = diskHistoryBox
+        let historyURL = Self.historyURL
+        let latestURL = Self.latestSnapshotURL
+        persistenceQueue.enqueueRead({
+            diskBox.loadIfNeeded(historyURL: historyURL, legacyLatestURL: latestURL)
+        }, completion: { [weak self] loadedHistory in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                var merged = loadedHistory
+                if self.hasRecordedCurrentLaunch {
+                    merged.upsert(self.snapshot)
+                } else if let last = loadedHistory.snapshots.last {
+                    self.snapshot = last
+                }
+                self.history = merged
+            }
+        })
     }
 
     func beginLaunch() {
         launchStartedUptime = ProcessInfo.processInfo.systemUptime
+        hasRecordedCurrentLaunch = true
         snapshot = StageOneBaselineSnapshot(launchStartedAt: Date())
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
     }
 
     func markHomeFirstInteractive() {
         guard snapshot.homeFirstInteractiveMilliseconds == nil else { return }
+        hasRecordedCurrentLaunch = true
         snapshot.markHomeFirstInteractive(elapsedMilliseconds: elapsedMilliseconds())
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
     }
 
     func markHomeFirstData() {
         guard snapshot.homeFirstDataMilliseconds == nil else { return }
+        hasRecordedCurrentLaunch = true
         snapshot.markHomeFirstData(elapsedMilliseconds: elapsedMilliseconds())
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
     }
 
     func markDynamicFirstData() {
         guard snapshot.dynamicFirstDataMilliseconds == nil else { return }
+        hasRecordedCurrentLaunch = true
         snapshot.markDynamicFirstData(elapsedMilliseconds: elapsedMilliseconds())
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
     }
 
     func markStartupWarmupStarted() {
         guard snapshot.startupWarmupStartedMilliseconds == nil else { return }
+        hasRecordedCurrentLaunch = true
         snapshot.markStartupWarmupStarted(elapsedMilliseconds: elapsedMilliseconds())
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
     }
 
     func markStartupWarmupFinished() {
         guard snapshot.startupWarmupFinishedMilliseconds == nil else { return }
+        hasRecordedCurrentLaunch = true
         snapshot.markStartupWarmupFinished(elapsedMilliseconds: elapsedMilliseconds())
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
     }
 
     func recordNetworkRawChange() {
+        hasRecordedCurrentLaunch = true
         snapshot.recordNetworkRawChange()
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
     }
 
     func recordNetworkRefreshBatch() {
+        hasRecordedCurrentLaunch = true
         snapshot.recordNetworkRefreshBatch()
-        persist()
+        history.upsert(snapshot)
+        schedulePersist()
+    }
+
+    func flushPendingSaves() {
+        persistenceQueue.flush()
     }
 
     private func elapsedMilliseconds() -> Int {
         max(0, Int(((ProcessInfo.processInfo.systemUptime - launchStartedUptime) * 1_000).rounded()))
     }
 
-    private func persist() {
-        do {
-            history.upsert(snapshot)
-            try FileManager.default.createDirectory(
-                at: Self.legacyDirectoryURL,
-                withIntermediateDirectories: true
+    private func schedulePersist() {
+        let snapshotToWrite = snapshot
+        let diskBox = diskHistoryBox
+        let legacyDirectoryURL = Self.legacyDirectoryURL
+        let historyDirectoryURL = Self.historyDirectoryURL
+        let latestSnapshotURL = Self.latestSnapshotURL
+        let historyURL = Self.historyURL
+        persistenceQueue.scheduleWrite {
+            _ = diskBox.persist(
+                snapshot: snapshotToWrite,
+                legacyDirectoryURL: legacyDirectoryURL,
+                historyDirectoryURL: historyDirectoryURL,
+                latestSnapshotURL: latestSnapshotURL,
+                historyURL: historyURL
             )
-            try FileManager.default.createDirectory(
-                at: Self.historyDirectoryURL,
-                withIntermediateDirectories: true
-            )
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(snapshot).write(to: Self.latestSnapshotURL, options: .atomic)
-            try encoder.encode(history).write(to: Self.historyURL, options: .atomic)
-        } catch {
-            return
         }
     }
 }

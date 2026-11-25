@@ -95,7 +95,12 @@ final class AppDependencies: ObservableObject {
             }
             .store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
-            .sink { _ in HomeFeedSnapshotStorage.shared.flushPendingSaves() }
+            .sink { [weak self] _ in
+                HomeFeedSnapshotStorage.shared.flushPendingSaves()
+                StageOneBaselineMetricsStore.shared.flushPendingSaves()
+                HomeRecommendFeedbackCenter.shared.flushPendingSaves()
+                self?.homeRecommendDiagnosticsStore.flushPendingSaves()
+            }
             .store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in

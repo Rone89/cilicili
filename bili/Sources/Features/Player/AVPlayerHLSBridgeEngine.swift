@@ -6030,8 +6030,12 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                 requestData.append(data)
             }
 
-            if requestData.range(of: Data("\r\n\r\n".utf8)) != nil {
-                self.respond(to: connection, requestData: requestData)
+            if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
+                let singleRequestData = Data(requestData[..<headerEndRange.upperBound])
+                let trailingData = Data(requestData[headerEndRange.upperBound...])
+                self.respond(to: connection, requestData: singleRequestData, trailingData: trailingData)
+            } else if isComplete && requestData.isEmpty {
+                connection.cancel()
             } else if isComplete || requestData.count > 64 * 1024 {
                 self.sendError(400, reason: "Bad Request", to: connection)
             } else {
@@ -6040,7 +6044,21 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         }
     }
 
-    private func respond(to connection: NWConnection, requestData: Data) {
+    private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
+        guard isConnectionActive(ObjectIdentifier(connection)) else {
+            connection.cancel()
+            return
+        }
+        if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
+            let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
+            let remainingData = Data(bufferedData[headerEndRange.upperBound...])
+            respond(to: connection, requestData: singleRequestData, trailingData: remainingData)
+            return
+        }
+        receiveRequest(from: connection, accumulatedData: bufferedData)
+    }
+
+    private func respond(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
         let connectionID = ObjectIdentifier(connection)
         guard let request = HLSProxyRequest(data: requestData) else {
             sendError(400, reason: "Bad Request", to: connection)
@@ -6068,7 +6086,9 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                             playlistData,
                             contentType: "application/vnd.apple.mpegurl",
                             request: request,
-                            to: connection
+                            to: connection,
+                            closesConnection: request.shouldCloseConnection,
+                            trailingData: trailingData
                         )
                     }
                     PlayerMetricsLog.logger.info(
@@ -6127,7 +6147,9 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                         request: request,
                         totalLength: Int64(data.count),
                         servedRange: servedRange,
-                        to: connection
+                        to: connection,
+                        closesConnection: request.shouldCloseConnection,
+                        trailingData: trailingData
                     )
                 }
                 PlayerMetricsLog.logger.info(
@@ -6251,7 +6273,8 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         totalLength: Int64? = nil,
         servedRange: HTTPByteRange? = nil,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         let body = request.method == "HEAD" ? Data() : data
         var headers = [
@@ -6268,7 +6291,14 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         } else {
             statusLine = "HTTP/1.1 200 OK"
         }
-        sendResponse(statusLine: statusLine, headers: headers, body: body, to: connection, closesConnection: closesConnection)
+        sendResponse(
+            statusLine: statusLine,
+            headers: headers,
+            body: body,
+            to: connection,
+            closesConnection: closesConnection,
+            trailingData: trailingData
+        )
     }
 
     private func sendError(_ statusCode: Int, reason: String, to connection: NWConnection) {
@@ -6290,18 +6320,19 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         headers: [String: String],
         body: Data,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         let headerText = ([statusLine] + headers.map { "\($0.key): \($0.value)" })
             .joined(separator: "\r\n") + "\r\n\r\n"
         var response = Data(headerText.utf8)
         response.append(body)
-        connection.send(content: response, completion: .contentProcessed { [weak self] _ in
-            guard !closesConnection, let self else {
+        connection.send(content: response, completion: .contentProcessed { [weak self] error in
+            guard error == nil, !closesConnection, let self else {
                 connection.cancel()
                 return
             }
-            self.receiveRequest(from: connection, accumulatedData: Data())
+            self.continueReceiving(from: connection, bufferedData: trailingData)
         })
     }
 
@@ -7903,8 +7934,12 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 requestData.append(data)
             }
 
-            if requestData.range(of: Data("\r\n\r\n".utf8)) != nil {
-                self.respond(to: connection, requestData: requestData)
+            if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
+                let singleRequestData = Data(requestData[..<headerEndRange.upperBound])
+                let trailingData = Data(requestData[headerEndRange.upperBound...])
+                self.respond(to: connection, requestData: singleRequestData, trailingData: trailingData)
+            } else if isComplete && requestData.isEmpty {
+                connection.cancel()
             } else if isComplete || requestData.count > 64 * 1024 {
                 self.sendError(400, reason: "Bad Request", to: connection)
             } else {
@@ -7913,7 +7948,21 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         }
     }
 
-    nonisolated private func respond(to connection: NWConnection, requestData: Data) {
+    nonisolated private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
+        guard isConnectionActive(ObjectIdentifier(connection)) else {
+            connection.cancel()
+            return
+        }
+        if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
+            let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
+            let remainingData = Data(bufferedData[headerEndRange.upperBound...])
+            respond(to: connection, requestData: singleRequestData, trailingData: remainingData)
+            return
+        }
+        receiveRequest(from: connection, accumulatedData: bufferedData)
+    }
+
+    nonisolated private func respond(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
         let connectionID = ObjectIdentifier(connection)
         let requestStart = CACurrentMediaTime()
         guard let request = HLSProxyRequest(data: requestData) else {
@@ -7953,7 +8002,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 contentType: contentType,
                 request: request,
                 to: connection,
-                closesConnection: request.shouldCloseConnection
+                closesConnection: request.shouldCloseConnection,
+                trailingData: trailingData
             )
             Task.detached(priority: .utility) { [metricsID] in
                 await HLSProxyStartupMetrics.shared.record(
@@ -7975,7 +8025,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     request: request,
                     headers: headers,
                     connectionID: connectionID,
-                    to: connection
+                    to: connection,
+                    trailingData: trailingData
                 )
             }
         }
@@ -7990,7 +8041,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         request: HLSProxyRequest,
         headers: [String: String],
         connectionID: ObjectIdentifier,
-        to connection: NWConnection
+        to connection: NWConnection,
+        trailingData: Data = Data()
     ) async {
         let start = CACurrentMediaTime()
         let resolvedRange = request.range?.clamped(toLength: sourceRange.length)
@@ -8083,7 +8135,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     totalLength: sourceRange.length,
                     servedRange: resolvedRange,
                     to: connection,
-                    closesConnection: true
+                    closesConnection: request.shouldCloseConnection,
+                    trailingData: trailingData
                 )
             }
             return
@@ -8108,6 +8161,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     servedRange: resolvedRange,
                     connectionID: connectionID,
                     to: connection,
+                    trailingData: trailingData,
                     recoveryRequestID: recoveryRequestID
                 )
                 }
@@ -8124,6 +8178,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     servedRange: resolvedRange,
                     connectionID: connectionID,
                     to: connection,
+                    trailingData: trailingData,
                     recoveryRequestID: recoveryRequestID
                 )
                 #endif
@@ -8238,7 +8293,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     totalLength: sourceRange.length,
                     servedRange: resolvedRange,
                     to: connection,
-                    closesConnection: true
+                    closesConnection: request.shouldCloseConnection,
+                    trailingData: trailingData
                 )
             }
         } catch {
@@ -8428,7 +8484,9 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         headers: [String: String],
         totalLength: Int64,
         servedRange: HTTPByteRange?,
+        connectionID: ObjectIdentifier,
         to connection: NWConnection,
+        trailingData: Data = Data(),
         recoveryRequestID: String? = nil
     ) async throws {
         #if DEBUG
@@ -8436,12 +8494,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         #endif
         let networkClass = environment.networkClass
         let streamStart = CACurrentMediaTime()
+        let closesConnection = request.shouldCloseConnection || transform != nil
         let responseHeader = streamingHeaderData(
             contentType: contentType,
             request: request,
             responseLength: range.length,
             totalLength: totalLength,
-            servedRange: servedRange
+            servedRange: servedRange,
+            closesConnection: closesConnection
         )
         let startupMetricsID = metricsID
         #if DEBUG
@@ -8475,6 +8535,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             cacheLimit: Self.maxStreamingCacheBytes,
             startupChunkSize: startupChunkSize(for: request.path, transform: transform),
             transform: transform,
+            closesConnection: closesConnection,
             hedgeDelayNanoseconds: Self.startupHedgeDelayNanoseconds,
             onFirstByteReceived: onFirstByteReceived
         ) { bytes in
@@ -8485,6 +8546,15 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: streamStart),
                 source: "startupHedge"
             )
+        }
+        if result.keptConnectionAlive {
+            queue.async { [weak self] in
+                guard let self, self.isConnectionActive(connectionID) else {
+                    connection.cancel()
+                    return
+                }
+                self.continueReceiving(from: connection, bufferedData: trailingData)
+            }
         }
         #if DEBUG
         recoveryScope.event(recoveryTicket, "rangeComplete", source: "network", bytes: result.bytesReceived)
@@ -8587,6 +8657,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         servedRange: HTTPByteRange?,
         connectionID: ObjectIdentifier,
         to connection: NWConnection,
+        trailingData: Data = Data(),
         recoveryRequestID: String? = nil
     ) async throws {
         #if DEBUG
@@ -8617,7 +8688,9 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 headers: headers,
                 totalLength: totalLength,
                 servedRange: servedRange,
+                connectionID: connectionID,
                 to: connection,
+                trailingData: trailingData,
                 recoveryRequestID: recoveryRequestID
             )
             return
@@ -8648,7 +8721,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                         totalLength: totalLength,
                         servedRange: servedRange,
                         to: connection,
-                        closesConnection: true
+                        closesConnection: request.shouldCloseConnection,
+                        trailingData: trailingData
                     )
                 }
                 PlayerMetricsLog.logger.info(
@@ -8699,7 +8773,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                             totalLength: totalLength,
                             servedRange: servedRange,
                             to: connection,
-                            closesConnection: true
+                            closesConnection: request.shouldCloseConnection,
+                            trailingData: trailingData
                         )
                     }
                     PlayerMetricsLog.logger.info(
@@ -8741,12 +8816,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
 
             do {
                 let streamStart = CACurrentMediaTime()
+                let closesConnection = request.shouldCloseConnection || transform != nil
                 let responseHeader = streamingHeaderData(
                     contentType: contentType,
                     request: request,
                     responseLength: range.length,
                     totalLength: totalLength,
-                    servedRange: servedRange
+                    servedRange: servedRange,
+                    closesConnection: closesConnection
                 )
                 let startupMetricsID = metricsID
                 #if DEBUG
@@ -8780,6 +8857,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     cacheLimit: Self.maxStreamingCacheBytes,
                     startupChunkSize: startupChunkSize(for: request.path, transform: transform),
                     transform: transform,
+                    closesConnection: closesConnection,
                     onFirstByteReceived: onFirstByteReceived
                 ) { bytes in
                     await HLSProxyStartupMetrics.shared.record(
@@ -8789,6 +8867,15 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                         elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: streamStart),
                         source: "stream"
                     )
+                }
+                if streamResult.keptConnectionAlive {
+                    queue.async { [weak self] in
+                        guard let self, self.isConnectionActive(connectionID) else {
+                            connection.cancel()
+                            return
+                        }
+                        self.continueReceiving(from: connection, bufferedData: trailingData)
+                    }
                 }
                 let streamElapsed = PlayerMetricsLog.elapsedMilliseconds(since: streamStart)
                 let cacheData = streamResult.cachePayload
@@ -8922,7 +9009,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         request: HLSProxyRequest,
         responseLength: Int64,
         totalLength: Int64,
-        servedRange: HTTPByteRange?
+        servedRange: HTTPByteRange?,
+        closesConnection: Bool = true
     ) -> Data {
         HLSProxyHTTPResponseBuilder.dataResponse(
             contentType: contentType,
@@ -8930,7 +9018,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             responseLength: responseLength,
             totalLength: totalLength,
             servedRange: servedRange,
-            closesConnection: true
+            closesConnection: closesConnection
         ).headerData
     }
 
@@ -8941,7 +9029,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         totalLength: Int64? = nil,
         servedRange: HTTPByteRange? = nil,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         let body = request.method == "HEAD" ? Data() : data
         let response = HLSProxyHTTPResponseBuilder.dataResponse(
@@ -8957,7 +9046,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             headers: response.headers,
             body: body,
             to: connection,
-            closesConnection: closesConnection
+            closesConnection: closesConnection,
+            trailingData: trailingData
         )
     }
 
@@ -8977,7 +9067,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         responseLength: Int64,
         totalLength: Int64,
         servedRange: HTTPByteRange?,
-        to connection: NWConnection
+        to connection: NWConnection,
+        closesConnection: Bool = true
     ) async throws {
         let response = HLSProxyHTTPResponseBuilder.dataResponse(
             contentType: contentType,
@@ -8985,7 +9076,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             responseLength: responseLength,
             totalLength: totalLength,
             servedRange: servedRange,
-            closesConnection: true
+            closesConnection: closesConnection
         )
         try await sendContent(response.headerData, to: connection)
     }
@@ -8995,20 +9086,17 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         headers: [String: String],
         body: Data,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         var response = HLSProxyHTTPResponse(statusLine: statusLine, headers: headers).headerData
         response.append(body)
-        connection.send(content: response, completion: .contentProcessed { [weak self] _ in
-            guard !closesConnection, let self else {
+        connection.send(content: response, completion: .contentProcessed { [weak self] error in
+            guard error == nil, !closesConnection, let self else {
                 connection.cancel()
                 return
             }
-            guard self.isConnectionActive(ObjectIdentifier(connection)) else {
-                connection.cancel()
-                return
-            }
-            self.receiveRequest(from: connection, accumulatedData: Data())
+            self.continueReceiving(from: connection, bufferedData: trailingData)
         })
     }
 

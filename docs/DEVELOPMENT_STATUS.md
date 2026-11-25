@@ -3890,3 +3890,26 @@
   - **真机容器实测核验（拉起后立即检查 `appDataContainer`）**：`Documents/player-diagnostics.log` 已由原先 `2.7 MB` 自动裁剪至 `796 KB`（`2026/11/25, 23:46`）；`tmp/ZoomyMedia` 滞留的过期 GIF 已自动清理完毕（`0 files`）。
 - **未验证与待办（明确区分，不推测通过）**：
   - 真机 `RCe2027` 上冷启首屏体感与 App 推荐流连续滚动/点击响应的体感改善待用户实机体验；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。
+
+### 2026-11-26（主线程同步写盘异步合流改造 + 本地 HLS/直播代理 HTTP/1.1 Keep-Alive 全路径复用）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `b22a36ed`，本轮改动及本交接记录紧随打入新的本地提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **三大诊断/反馈存储去主线程同步写盘（[StageOneBaselineMetrics.swift](bili/Sources/Utilities/StageOneBaselineMetrics.swift)、[HomeRecommendDiagnosticsStore.swift](bili/Sources/Features/Home/HomeRecommendDiagnosticsStore.swift)、[HomeRecommendFeedbackCenter.swift](bili/Sources/Features/Home/HomeRecommendFeedbackCenter.swift)、[AppDependencies.swift](bili/Sources/App/AppDependencies.swift)）**：
+     - 新增通用后台串行防抖合流写入器 `CoalescedDiskPersistenceQueue`（`.utility` QoS，支持 `enqueueRead` / `scheduleWrite` / `flush` / `waitForPendingOperations`），保证读写 FIFO 顺序并将 JSON 编码与 `.atomic` 写盘彻底移出 `@MainActor`。
+     - `StageOneBaselineMetricsStore`、`HomeRecommendDiagnosticsStore`、`HomeRecommendFeedbackCenter` 的冷启 `init()` 均不再在主线程同步读盘或写盘，改为异步加载并在内存安全合流既有历史记录；冷启 5–7 次连续基线打点与首页滚动曝光/点击/刷新反馈均在后台防抖合流为单次写盘，并统一接入 `AppDependencies` 的 `UIApplication.didEnterBackgroundNotification` 退后台 `flushPendingSaves()`。
+  2. **本地 HLS 与直播代理全路径 HTTP/1.1 Keep-Alive 复用（[HLSRemoteRangeStreaming.swift](bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift)、[AVPlayerHLSBridgeEngine.swift](bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift)）**：
+     - `HLSRemoteRangeStreamer.stream` 与 `streamHedged`（含 `finishCandidate`）新增 `closesConnection` 参数与精确响应体字节计数（`totalBodyBytesSent == range.length`），仅在请求允许复用、未启用变长 transform 且写满预期 `Content-Length` 时返回 `keptConnectionAlive = true` 并保持连接活跃；任何写后错误或长度不符仍立即 `connection.cancel()`，防止 HTTP/1.1 帧错位。
+     - `LocalHLSProxyServer` 的流式分片、启动对冲分片、缓存命中、并发合流（`.pending`）与常规拉取路径，以及 `LocalLiveHLSProxy` 的 `/live.m3u8` 与直播分片响应均按 `request.shouldCloseConnection` 复用连接；流式响应写完即刻在 `queue.async` 恢复读取下一请求，不等后台写缓存完成。
+     - 修复两个 HTTP/1.1 Keep-Alive 连接边界细节：空闲连接客户端正常关闭（`isComplete && requestData.isEmpty`）静默断开不再误发 `400 Bad Request`；收到粘包/管线化尾字节时按 `\r\n\r\n` 精确切片并经 `continueReceiving` 保留传递至下一轮请求，发送失败时不再尝试复用坏连接。
+  3. **测试补充（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)、[HLSBridgeRemoteFailureTests.swift](biliTests/HLSBridgeRemoteFailureTests.swift)）**：
+     - 新增 `testCoalescedDiskPersistenceQueueCoalescesRapidWritesOffMainThreadAndPreservesFIFO` 验证后台线程执行、FIFO 读写顺序与高频写入合流。
+     - 新增 `LocalHLSProxyServerIntegrationTests.testReusesSingleKeepAliveTCPConnectionAcrossStreamingCachedAndFetchedSegments`：通过原生 `NWConnection` 单条 TCP 连接连续完成 `600 KB` 流式分片、同分片缓存命中与音频非流式分片三次请求，校验 `Connection: keep-alive`、完整字节一致性与末尾 `Connection: close`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - `ResourceLoadingExperimentTests`（11/11）、`FormalStartupFeatureTests`、`HLSProxyHTTPResponseBuilderTests`、`LocalHLSProxyServerIntegrationTests`（6 项执行：4 通过、2 项因模拟器受限网络策略按预期 `XCTSkip`）、`HLSBridgeRemoteFailureTests`、`HomeFeedSnapshotStorageTests`、`RealDeviceTop3OptimizationsTests`（10/10）：合计执行 **62 项（60 通过、2 跳过、0 失败）**（`** TEST SUCCEEDED **`）。
+    - `DeterministicAVPlayerTransportTests`：**7/7 全部通过**（0 失败、0 跳过，真实 `AVPlayer` 经由 Keep-Alive 本地代理起播首帧及反复创建/播放/停止均通过，`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`（iPhone 18 Pro Max，UDID `00008160-001C311028434036`，共享 `Xcode-27` 缓存）**：使用本地命令行签名覆盖（`G933USCY46` / `882865dd-38a8-4ea7-80c7-e1f3072e784b` / `app.bamboo2779.brussels691`，未改动仓库签名配置）构建 `2.0 (234)` Release 包成功（`** BUILD SUCCEEDED **`），`zsh Scripts/remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `78f1f337afbc6657b5d3b26a2451cce829c832fab064086f57cc0f969bf9e69f`；`xcrun devicectl device install app` 原位更新安装成功（`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 7996`，`installationURL: file:///private/var/containers/Bundle/Application/FC69F80C-0830-492E-8122-1A00533297C7/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 真机 `RCe2027` 上冷启与首页滚动流畅度、以及长视频/直播经 Keep-Alive 本地代理连续播放体验待用户实机确认；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。
