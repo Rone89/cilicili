@@ -64,6 +64,8 @@ struct DynamicFeedScreenContent: View {
             }()
             let waterfallColumnCount = AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
                 containerWidth: proxy.size.width,
+                containerHeight: proxy.size.height,
+                horizontalSizeClass: horizontalSizeClass,
                 horizontalInset: horizontalInset,
                 columnSpacing: 12
             )

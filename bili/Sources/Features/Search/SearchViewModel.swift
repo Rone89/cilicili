@@ -163,6 +163,7 @@ final class SearchViewModel: ObservableObject {
     private let api: any SearchAPIProviding
     private let debouncer = TaskDebouncer()
     private var activeSearchTask: Task<Void, Never>?
+    private var coverPrefetchTask: Task<Void, Never>?
     private var page = 1
     private var lastKeyword = ""
     private var hasMore = false
@@ -309,12 +310,15 @@ final class SearchViewModel: ObservableObject {
         await search(lastKeyword)
     }
 
+    private static let paginationPrefetchWindow = 4
+
     func loadMoreIfNeeded(current item: SearchResultItem?) async {
         guard let item,
-            results.last?.id == item.id,
             !state.isLoading,
             !lastKeyword.isEmpty,
-            hasMore
+            hasMore,
+            let index = results.lastIndex(where: { $0.id == item.id }),
+            index >= max(0, results.count - Self.paginationPrefetchWindow)
         else { return }
         let generation = searchGeneration
         let keyword = lastKeyword
@@ -335,6 +339,7 @@ final class SearchViewModel: ObservableObject {
                 hasMore = false
             }
             appendUnique(more)
+            scheduleCoverPrefetch(for: more)
             state = .loaded
         } catch {
             guard generation == searchGeneration else { return }
@@ -359,6 +364,7 @@ final class SearchViewModel: ObservableObject {
             try Task.checkCancellation()
             guard generation == searchGeneration else { return }
             updateResults(fetched)
+            scheduleCoverPrefetch(for: fetched)
             hasMore = !fetched.isEmpty
             state = .loaded
         } catch is CancellationError {
@@ -440,6 +446,43 @@ final class SearchViewModel: ObservableObject {
     private func invalidateSearchRequests() {
         activeSearchTask?.cancel()
         activeSearchTask = nil
+        coverPrefetchTask?.cancel()
+        coverPrefetchTask = nil
         searchGeneration &+= 1
+    }
+
+    private func scheduleCoverPrefetch(for items: [SearchResultItem]) {
+        let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let limit = isConservative ? 4 : 8
+        let sources = items.prefix(limit).compactMap { item -> RemoteImageSource? in
+            switch item {
+            case .video(let video):
+                guard let pic = video.pic?.normalizedBiliURL(),
+                      let url = URL(string: pic.biliCoverThumbnailURL(width: 480, height: 270))
+                else { return nil }
+                return RemoteImageSource(url: url, fallbackURL: URL(string: pic))
+            case .bangumi(let media), .movie(let media):
+                guard let cover = media.cover?.normalizedBiliURL(),
+                      let url = URL(string: cover)
+                else { return nil }
+                return RemoteImageSource(url: url)
+            case .user(let user):
+                guard let avatar = user.face?.normalizedBiliURL(),
+                      let url = URL(string: avatar.biliAvatarThumbnailURL(size: 120))
+                else { return nil }
+                return RemoteImageSource(url: url, fallbackURL: URL(string: avatar))
+            case .article:
+                return nil
+            }
+        }
+        guard !sources.isEmpty else { return }
+        coverPrefetchTask?.cancel()
+        coverPrefetchTask = Task(priority: .utility) {
+            await RemoteImageCache.shared.prefetch(
+                sources,
+                targetPixelSize: 480,
+                maximumConcurrentLoads: isConservative ? 1 : 2
+            )
+        }
     }
 }

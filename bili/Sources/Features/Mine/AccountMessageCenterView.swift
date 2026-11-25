@@ -60,7 +60,7 @@ struct AccountMessageCenterView: View {
         .navigationTitle("通知")
         .toolbarTitleDisplayMode(.inline)
         .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .nativeTopScrollEdgeEffect()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

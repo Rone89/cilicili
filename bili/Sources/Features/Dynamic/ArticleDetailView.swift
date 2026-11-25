@@ -230,8 +230,7 @@ private struct ArticleDetailView: View {
         }
         .defersRemoteImageLoadsDuringFastScroll()
         .scrollIndicators(.hidden)
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .nativeBottomScrollEdgeBlur()
+        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil)
         .background(Color(.systemBackground))
         .toolbar {

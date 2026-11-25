@@ -184,10 +184,10 @@ final class PlayerSpeedBoostModel: ObservableObject {
             displayedRate = BiliPlaybackRate(rawValue: initialBoostRate) ?? .x15
             displayedRateValue = initialBoostRate
             isLockTargetHighlighted = false
-            setPhase(.boosting)
-            Haptics.medium()
-            hidePlaybackControls()
             playerViewModel.setTemporaryPlaybackRate(initialBoostRate)
+            setPhase(.boosting)
+            hidePlaybackControls()
+            Haptics.medium()
             return true
         }
 
@@ -217,11 +217,11 @@ final class PlayerSpeedBoostModel: ObservableObject {
         displayedRate = BiliPlaybackRate(rawValue: initialBoostRate) ?? .x15
         displayedRateValue = initialBoostRate
         isLockTargetHighlighted = false
-        setPhase(.boosting)
-        Haptics.medium()
-        hidePlaybackControls()
         playerViewModel.setTemporaryPlaybackRate(initialBoostRate)
         let rateElapsed = PlayerMetricsLog.elapsedMilliseconds(since: beganAt)
+        setPhase(.boosting)
+        hidePlaybackControls()
+        Haptics.medium()
         playerViewModel.recordSpeedBoostMetric(
             "event=begin phase=boosting restore=\(previousRate.title) beginToRate=\(String(format: "%.0fms", rateElapsed))"
         )
@@ -310,9 +310,9 @@ final class PlayerSpeedBoostModel: ObservableObject {
         let holdElapsed = PlayerMetricsLog.elapsedMilliseconds(since: state.beganAt)
         displayedRate = state.restoredRate
         displayedRateValue = state.restoredRate.rawValue
-        setPhase(.restoring)
 
         guard !boostedPlayerViewModel.isTerminated else {
+            setPhase(.restoring)
             boostedPlayerViewModel.recordSpeedBoostMetric(
                 "event=end phase=restoring reason=\(reason.rawValue) interrupted=true hold=\(String(format: "%.0fms", holdElapsed)) restoreSkipped=terminated"
             )
@@ -321,6 +321,7 @@ final class PlayerSpeedBoostModel: ObservableObject {
         }
         boostedPlayerViewModel.setTemporaryPlaybackRate(state.restoredRate)
         let restoreElapsed = PlayerMetricsLog.elapsedMilliseconds(since: releasedAt)
+        setPhase(.restoring)
         boostedPlayerViewModel.recordSpeedBoostMetric(
             "event=end phase=restoring reason=\(reason.rawValue) interrupted=\(reason.isInterruption) hold=\(String(format: "%.0fms", holdElapsed)) releaseToRestore=\(String(format: "%.0fms", restoreElapsed)) restore=\(state.restoredRate.title)"
         )

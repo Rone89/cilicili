@@ -315,7 +315,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         }
 
         @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
-            guard gesture.state == .ended, !isSpeedBoostActive else { return }
+            guard gesture.state == .ended, !isSpeedBoostActive, !isPanInteractionActive else { return }
             parent.onSingleTap()
         }
 

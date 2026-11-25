@@ -3,9 +3,20 @@ import SwiftUI
 enum PlayerNativeProgressStyle: Equatable {
     case standard
     case telegram
+    case bottomEdgeHairline
+
+    var usesEdgeToEdgeBottomAlignment: Bool {
+        self == .bottomEdgeHairline
+    }
 }
 
 struct PlayerNativeProgressSlider: View {
+    static let bottomEdgeIdleTrackHeight: CGFloat = 2.5
+    static let bottomEdgeEditingTrackHeight: CGFloat = 6.0
+    static let bottomEdgeHitHeight: CGFloat = 16.0
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.playerScrubProgressOnlyActive) private var isExternallyScrubbing
     @ObservedObject var clock: PlayerPlaybackClock
     let canSeek: Bool
     let sliderVisualScale: CGFloat
@@ -26,7 +37,7 @@ struct PlayerNativeProgressSlider: View {
 
     var body: some View {
         GeometryReader { proxy in
-            ZStack(alignment: .leading) {
+            ZStack(alignment: style.usesEdgeToEdgeBottomAlignment ? .bottomLeading : .leading) {
                 progressTrack(width: proxy.size.width)
 
                 if style == .standard {
@@ -39,6 +50,7 @@ struct PlayerNativeProgressSlider: View {
 
                 PlayerNativeProgressGestureCaptureLayer(
                     isEnabled: effectiveCanSeek,
+                    verticalHitPadding: style.usesEdgeToEdgeBottomAlignment ? 0 : -8,
                     onScrubChanged: { progress in
                         updateScrub(at: progress)
                     },
@@ -65,35 +77,59 @@ struct PlayerNativeProgressSlider: View {
             cancelPendingScrubChange()
         }
         .transaction { transaction in
-            transaction.animation = nil
+            if !style.usesEdgeToEdgeBottomAlignment {
+                transaction.animation = nil
+            }
         }
         .accessibilityLabel("播放进度")
         .accessibilityValue("\(Int((displayProgress * 100).rounded()))%")
     }
 
+    @ViewBuilder
     private func progressTrack(width: CGFloat) -> some View {
-        ZStack(alignment: .leading) {
-            Capsule()
-                .fill(style == .telegram ? Color.clear : Color.white.opacity(0.28))
-                .frame(width: width, height: trackHeight)
-
-            if style == .telegram {
+        if style == .bottomEdgeHairline {
+            let isEditing = isVisuallyEditing
+            let height = trackHeight
+            ZStack(alignment: .leading) {
                 Rectangle()
-                    .fill(.white)
-                    .frame(width: width * CGFloat(displayProgress), height: trackHeight)
-            } else {
-                Capsule()
-                    .fill(.white.opacity(0.96))
-                    .frame(width: width * CGFloat(displayProgress), height: trackHeight)
+                    .fill(Color.white.opacity(isEditing ? 0.34 : 0.26))
+
+                Rectangle()
+                    .fill(Color.white.opacity(isEditing ? 1.0 : 0.96))
+                    .scaleEffect(x: CGFloat(displayProgress), y: 1, anchor: .leading)
+                    .animation(nil, value: displayProgress)
             }
+            .frame(width: width, height: height, alignment: .bottomLeading)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isEditing)
+            .allowsHitTesting(false)
+        } else {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(style == .telegram ? Color.clear : Color.white.opacity(0.28))
+                    .frame(width: width, height: trackHeight)
+
+                if style == .telegram {
+                    Rectangle()
+                        .fill(.white)
+                        .frame(width: width * CGFloat(displayProgress), height: trackHeight)
+                } else {
+                    Capsule()
+                        .fill(.white.opacity(0.96))
+                        .frame(width: width * CGFloat(displayProgress), height: trackHeight)
+                }
+            }
+            .frame(width: width, height: trackHeight)
+            .clipShape(Capsule())
+            .modifier(TelegramProgressTrackGlassModifier(
+                isEnabled: style == .telegram,
+                isInteractive: isVisuallyEditing
+            ))
+            .allowsHitTesting(false)
         }
-        .frame(width: width, height: trackHeight)
-        .clipShape(Capsule())
-        .modifier(TelegramProgressTrackGlassModifier(
-            isEnabled: style == .telegram,
-            isInteractive: scrubbingState.isEditing
-        ))
-        .allowsHitTesting(false)
+    }
+
+    private var isVisuallyEditing: Bool {
+        scrubbingState.isEditing || isExternallyScrubbing
     }
 
     private var standardThumb: some View {
@@ -107,11 +143,27 @@ struct PlayerNativeProgressSlider: View {
             .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
     }
 
-    private var trackHeight: CGFloat {
-        if style == .telegram {
-            return scrubbingState.isEditing ? 10 : 8
+    static func resolvedTrackHeight(
+        for style: PlayerNativeProgressStyle,
+        isEditing: Bool,
+        sliderVisualScale: CGFloat
+    ) -> CGFloat {
+        switch style {
+        case .bottomEdgeHairline:
+            return isEditing ? bottomEdgeEditingTrackHeight : bottomEdgeIdleTrackHeight
+        case .telegram:
+            return isEditing ? 10 : 8
+        case .standard:
+            return max(2, 2.5 * sliderVisualScale)
         }
-        return max(2, 2.5 * sliderVisualScale)
+    }
+
+    private var trackHeight: CGFloat {
+        Self.resolvedTrackHeight(
+            for: style,
+            isEditing: isVisuallyEditing,
+            sliderVisualScale: sliderVisualScale
+        )
     }
 
     private var thumbWidth: CGFloat {

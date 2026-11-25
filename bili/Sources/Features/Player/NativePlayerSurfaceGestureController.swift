@@ -535,6 +535,7 @@ final class NativePlayerSurfaceGestureController: NSObject {
     }
 
     private func beginCustomGestureControlsSuppressionIfNeeded() {
+        guard !isCustomGestureSuppressingControls else { return }
         let wereNativeControlsVisible = Self.areNativeControlsCurrentlyVisible(in: playerViewController)
         if wereNativeControlsVisible {
             didGestureHideVisibleNativeControls = true

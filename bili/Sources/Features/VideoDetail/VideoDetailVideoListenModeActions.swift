@@ -283,7 +283,8 @@ extension VideoDetailViewModel {
 
     func advanceVideoListenPlayback(
         direction: VideoListenAdvanceDirection,
-        reason: VideoListenAdvanceReason
+        reason: VideoListenAdvanceReason,
+        loopsList: Bool = false
     ) {
         guard playbackContentMode == .audioOnly,
               !isPlaybackInvalidatedForNavigation
@@ -326,6 +327,37 @@ extension VideoDetailViewModel {
                 )
             }
             guard let targetVideo else {
+                if direction == .next, loopsList {
+                    if let firstVideo = self.videoListenQueueSession.videos.first,
+                       !VideoListenQueueBuilder.representsSameVideo(firstVideo, self.detail) {
+                        self.beginVideoListenAdvance(
+                            target: VideoListenQueueBuilder.contentKey(for: firstVideo),
+                            reason: reason
+                        )
+                        self.selectVideoListenQueueVideo(
+                            firstVideo,
+                            direction: .next,
+                            shouldAutoplay: true
+                        )
+                        return
+                    }
+                    if let pages = self.detail.pages,
+                       pages.count > 1,
+                       let firstPage = pages.first,
+                       firstPage.cid != self.selectedCID {
+                        self.beginVideoListenAdvance(
+                            target: "p\(firstPage.page ?? 1)",
+                            reason: reason
+                        )
+                        self.selectPage(firstPage)
+                        return
+                    }
+                    self.persistVideoListenPlaybackSession(wantsPlayback: true)
+                    self.stablePlayerViewModel?.seek(to: 0)
+                    self.stablePlayerViewModel?.play()
+                    self.updateVideoListenRemoteNavigationAvailability()
+                    return
+                }
                 if direction == .previous {
                     self.stablePlayerViewModel?.seek(to: 0)
                     self.stablePlayerViewModel?.play()
@@ -1029,7 +1061,9 @@ extension VideoDetailViewModel {
 
         switch action {
         case .advance:
-            advanceVideoListenPlayback(direction: .next, reason: .playbackEnded)
+            advanceVideoListenPlayback(direction: .next, reason: .playbackEnded, loopsList: false)
+        case .advanceLoopingList:
+            advanceVideoListenPlayback(direction: .next, reason: .playbackEnded, loopsList: true)
         case .replayCurrent:
             persistVideoListenPlaybackSession(wantsPlayback: true)
             stablePlayerViewModel?.seek(to: 0)
@@ -1201,32 +1235,8 @@ extension VideoDetailViewModel {
     }
 
     private func videoListenSeasonInfoIfNeeded() async -> PgcSeasonInfo? {
-        let seasonID = detail.pgcSeasonID
-        let episodeID = detail.pgcEpisodeID
-        if let cached = videoListenPgcSeasonInfo,
-           videoListenPgcSeasonID == seasonID {
-            return cached
-        }
-        guard seasonID != nil || episodeID != nil else { return nil }
-        do {
-            let season = try await api.fetchPgcSeasonInfo(seasonID: seasonID, epID: episodeID)
-            guard !Task.isCancelled,
-                  playbackContentMode == .audioOnly,
-                  detail.pgcSeasonID == seasonID
-            else { return nil }
-            videoListenPgcSeasonInfo = season
-            videoListenPgcSeasonID = seasonID
-            updateVideoListenRemoteNavigationAvailability()
-            return season
-        } catch {
-            PlayerMetricsLog.record(
-                .network,
-                metricsID: detail.bvid,
-                title: detail.title,
-                message: "listenSeasonPreload failure=\(error.localizedDescription)"
-            )
-            return nil
-        }
+        guard playbackContentMode == .audioOnly else { return nil }
+        return await resolvedPgcSeasonInfoIfNeeded()
     }
 
     private func preloadVideoListenPgcEpisode(_ video: VideoItem) async {

@@ -35,19 +35,25 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
         XCTAssertEqual(candidates, [url])
     }
 
-    func testTransientFailureDemotesHostUntilTTLExpires() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+    func testTransientFailureDemotesHostAfterThresholdUntilTTLExpires() throws {
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 2)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let url = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
-        memory.recordTransientFailure(for: url, now: now)
 
+        // Single transient hiccup must not immediately demote the whole CDN host.
+        memory.recordTransientFailure(for: url, now: now)
+        let afterSingleFailure = memory.orderedCandidates(for: [url], now: now.addingTimeInterval(1))
+        XCTAssertEqual(afterSingleFailure.first?.host, "i0.hdslb.com")
+
+        // Second transient failure within the window demotes the host for failureTTL.
+        memory.recordTransientFailure(for: url, now: now.addingTimeInterval(2))
         let duringTTL = memory.orderedCandidates(
             for: [url],
-            now: now.addingTimeInterval(30)
+            now: now.addingTimeInterval(15)
         )
         let afterTTL = memory.orderedCandidates(
             for: [url],
-            now: now.addingTimeInterval(91)
+            now: now.addingTimeInterval(33)
         )
 
         XCTAssertEqual(duringTTL.compactMap(\.host), ["i1.hdslb.com", "i2.hdslb.com", "i0.hdslb.com"])
@@ -55,8 +61,9 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
     }
 
     func testSuccessRestoresOriginalHostImmediately() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 2)
         let url = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
+        memory.recordTransientFailure(for: url)
         memory.recordTransientFailure(for: url)
         memory.recordSuccess(for: url)
 
@@ -69,13 +76,14 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
         XCTAssertTrue(RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: 503))
         XCTAssertFalse(RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: 404))
         XCTAssertTrue(RemoteImageCDNFailoverPolicy.shouldDemote(error: URLError(.timedOut)))
+        XCTAssertFalse(RemoteImageCDNFailoverPolicy.shouldDemote(error: URLError(.notConnectedToInternet)))
         XCTAssertFalse(RemoteImageCDNFailoverPolicy.shouldDemote(error: URLError(.cancelled)))
         XCTAssertEqual(BiliNetworkRetryPolicy.imageFailover.attempts, 1)
         XCTAssertEqual(BiliNetworkRetryPolicy.image.attempts, 2)
     }
 
     func testDiagnosticsCountsRequestsFailuresAndAutomaticSwitches() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 1)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let originalURL = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
         let switchedURL = try XCTUnwrap(URL(string: "https://i1.hdslb.com/bfs/archive/example.jpg"))
@@ -117,7 +125,7 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
     }
 
     func testResetDiagnosticsKeepsActiveNodeDemotion() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 1)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let url = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
         memory.recordRequest(for: url, originalURL: url)

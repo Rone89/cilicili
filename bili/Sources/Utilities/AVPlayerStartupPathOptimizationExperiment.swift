@@ -33,7 +33,7 @@ nonisolated enum AVPlayerStartupPathOptimizationExperiment {
 
 nonisolated enum PiliPlusStylePlayURLSelectionExperiment {
     static let currentStrategyKey = "piliPlusTargetFirstCompatibilityRescueV18"
-    static let webpageHedgeDelayNanoseconds: UInt64 = 0
+    static let webpageHedgeDelayNanoseconds: UInt64 = 280_000_000
 
     static func stored() -> Bool {
         true

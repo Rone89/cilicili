@@ -1,11 +1,14 @@
 import Foundation
 
 extension HomeViewModel {
+    private static let paginationPrefetchWindow = 6
+
     func loadMoreIfNeeded(current video: VideoItem?) async {
         guard let video,
-              videos.last?.id == video.id,
               !state.isLoading,
-              !isRefreshing
+              !isRefreshing,
+              let index = videos.lastIndex(where: { $0.id == video.id }),
+              index >= max(0, videos.count - Self.paginationPrefetchWindow)
         else { return }
         let revision = requestRevision
         state = .loading

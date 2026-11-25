@@ -129,8 +129,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .scrollEdgeEffectStyle(.soft, for: .top)
-                    .nativeBottomScrollEdgeBlur()
+                    .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
                     .navigationTitle("选择目标收藏夹")
                     .toolbar { Button("取消") { transferAction = nil } }
                 }

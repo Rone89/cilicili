@@ -778,12 +778,28 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             return
         }
         guard item.status == .readyToPlay else {
+            if let source {
+                item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
+                if isStartupFastStartActive {
+                    item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
+                } else {
+                    applyRateAwareBuffering()
+                }
+            }
             if item.status == .unknown {
                 beginPlayback()
             }
             onLoadingProgressChange?(0.72)
             publishPlaybackState(.buffering)
             return
+        }
+        if let source {
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
+            if isStartupFastStartActive {
+                item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
+            } else {
+                applyRateAwareBuffering()
+            }
         }
         beginPlayback()
         scheduleTerminalStallWatchdog(reason: "play")
@@ -854,7 +870,11 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         cancelTerminalStallWatchdog()
         player.rate = 0
         player.pause()
-        player.currentItem?.cancelPendingSeeks()
+        if let item = player.currentItem {
+            item.cancelPendingSeeks()
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+            item.preferredForwardBufferDuration = 0.001
+        }
         player.cancelPendingPrerolls()
         // Keep the session active across foreground player handoffs. Deactivation
         // can synchronously block the main thread before the navigation starts.
@@ -872,7 +892,11 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         hasObservedActivePlaybackForCurrentIntent = false
         cancelTerminalStallWatchdog()
         silencePlayerImmediately()
-        player.currentItem?.cancelPendingSeeks()
+        if let item = player.currentItem {
+            item.cancelPendingSeeks()
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+            item.preferredForwardBufferDuration = 0.001
+        }
         // The next detail player reuses the same playback session immediately.
         publishPlaybackState(.paused)
     }
@@ -921,8 +945,6 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         guard abs(currentRate - normalizedRate) > 0.001 else { return }
         currentRate = normalizedRate
         player.defaultRate = normalizedRate
-        applyRateAwareBuffering()
-        applyRateAwareAudioPitchAlgorithm()
         if player.rate > 0 {
             player.rate = normalizedRate
         }
@@ -1943,20 +1965,42 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: source)
     }
 
+    static func preferredAudioTimePitchAlgorithm(forRate rate: Float) -> AVAudioTimePitchAlgorithm {
+        rate > 2.0 ? .varispeed : .timeDomain
+    }
+
     private func applyRateAwareAudioPitchAlgorithm() {
         guard let item = player.currentItem else { return }
         applyRateAwareAudioPitchAlgorithm(to: item)
     }
 
     private func applyRateAwareAudioPitchAlgorithm(to item: AVPlayerItem) {
-        if currentRate > 2.0 {
-            item.audioTimePitchAlgorithm = .varispeed
-        } else if currentRate >= 1.45 {
-            item.audioTimePitchAlgorithm = .timeDomain
-        } else {
-            item.audioTimePitchAlgorithm = .spectral
+        let desiredAlgorithm = Self.preferredAudioTimePitchAlgorithm(forRate: currentRate)
+        if item.audioTimePitchAlgorithm != desiredAlgorithm {
+            item.audioTimePitchAlgorithm = desiredAlgorithm
         }
     }
+
+#if DEBUG
+    func debugInstallCurrentItemForRateTest(
+        _ item: AVPlayerItem,
+        preferredForwardBufferDuration: TimeInterval,
+        audioTimePitchAlgorithm: AVAudioTimePitchAlgorithm? = nil
+    ) {
+        playerItem = item
+        item.preferredForwardBufferDuration = preferredForwardBufferDuration
+        if let audioTimePitchAlgorithm {
+            item.audioTimePitchAlgorithm = audioTimePitchAlgorithm
+        } else {
+            applyRateAwareAudioPitchAlgorithm(to: item)
+        }
+        player.replaceCurrentItem(with: item)
+    }
+
+    var debugDefaultRate: Float {
+        player.defaultRate
+    }
+#endif
 
     private func observePlayerState() {
         playerObservers = [
@@ -4704,12 +4748,9 @@ struct LocalHLSBridge: Sendable {
     }
 
     private nonisolated static func bootstrapFetchStrategy(urlCount: Int) -> HLSBootstrapFetchPolicy {
-        let strategy: HLSByteRangeFetchStrategy = PlaybackEnvironment.current.shouldPreferConservativePlayback
-            ? .sequential
-            : .fastFallback
-        return HLSBootstrapFetchPolicy(
-            fetchStrategy: strategy,
-            remoteRequestPolicy: .startupIndex(urlCount: urlCount)
+        HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(
+            urlCount: urlCount,
+            environment: PlaybackEnvironment.current
         )
     }
 
@@ -5085,13 +5126,15 @@ struct LocalHLSBridge: Sendable {
         videoTrack: HLSBridgeTrack,
         audioTrack: HLSBridgeTrack?,
         headers: [String: String],
-        around playbackTime: TimeInterval? = nil
+        around playbackTime: TimeInterval? = nil,
+        taskPriority: TaskPriority = .utility
     ) async -> Bool {
         await warmup(
             videoTracks: [videoTrack],
             audioTrack: audioTrack,
             headers: headers,
-            around: playbackTime
+            around: playbackTime,
+            taskPriority: taskPriority
         )
     }
 
@@ -5114,13 +5157,14 @@ struct LocalHLSBridge: Sendable {
         videoTracks: [HLSBridgeTrack],
         audioTrack: HLSBridgeTrack?,
         headers: [String: String],
-        around playbackTime: TimeInterval? = nil
+        around playbackTime: TimeInterval? = nil,
+        taskPriority: TaskPriority = .utility
     ) async -> Bool {
         let tracks = videoTracks + [audioTrack].compactMap { $0 }
         guard !tracks.isEmpty else { return false }
         return await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
             for track in tracks {
-                group.addTask(priority: .utility) {
+                group.addTask(priority: taskPriority) {
                     await warmup(track: track, headers: headers, around: playbackTime)
                 }
             }
@@ -6294,7 +6338,7 @@ private actor HLSRenditionCache {
     private let fileManager = FileManager.default
     private let rootURL: URL
     private var cache: [String: Entry] = [:]
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 220_000_000
+    private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
     private var pendingBuilds: [String: PendingBuild] = [:]
     private var storeCountSinceDiskTrim = 0
     private var diskTrimTask: Task<Void, Never>?
@@ -6327,7 +6371,23 @@ private actor HLSRenditionCache {
                 )
                 return (rendition, .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
-                let rendition = try await pendingBuild.task.value
+                let rescueTask = Task.detached(priority: .userInitiated) {
+                    try await builder()
+                }
+                let (rendition, rescued) = try await HLSCachePendingWaiter.race(
+                    existing: pendingBuild.task,
+                    rescue: rescueTask
+                )
+                if rescued {
+                    if pendingBuilds[key]?.id == pendingBuild.id {
+                        pendingBuilds[key] = nil
+                    }
+                    let entry = Entry(rendition: rendition, date: Date())
+                    cache[key] = entry
+                    storePersistedEntry(entry, for: key)
+                    trimIfNeeded()
+                    return (rendition, .miss)
+                }
                 return (rendition, .pending)
             } catch {
                 if pendingBuilds[key]?.id == pendingBuild.id {
@@ -6657,28 +6717,141 @@ private actor HLSRenditionCache {
     }
 }
 
-nonisolated private enum HLSCachePendingWaiter {
+nonisolated private final class PendingWaiterState<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+    private var finishedResult: Result<T, Error>?
+    private var remainingFailures: Int
+    private var lastError: Error?
+
+    init(expectedFailureCount: Int = 1) {
+        self.remainingFailures = max(expectedFailureCount, 1)
+    }
+
+    func install(_ continuation: CheckedContinuation<T, Error>) {
+        lock.lock()
+        if let result = finishedResult {
+            lock.unlock()
+            continuation.resume(with: result)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    @discardableResult
+    func succeed(_ value: T) -> Bool {
+        lock.lock()
+        guard finishedResult == nil else {
+            lock.unlock()
+            return false
+        }
+        finishedResult = .success(value)
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: value)
+        return true
+    }
+
+    @discardableResult
+    func fail(_ error: Error, immediate: Bool = false) -> Bool {
+        lock.lock()
+        guard finishedResult == nil else {
+            lock.unlock()
+            return false
+        }
+        lastError = error
+        remainingFailures -= 1
+        guard immediate || remainingFailures <= 0 else {
+            lock.unlock()
+            return false
+        }
+        let finalError = lastError ?? error
+        finishedResult = .failure(finalError)
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(throwing: finalError)
+        return true
+    }
+}
+
+nonisolated enum HLSCachePendingWaiter {
     enum Timeout: Error {
         case timedOut
     }
 
+    /// 真正支持在 `timeout` 到期时立即脱离慢 `Task.value` 返回超时（不会像 `withThrowingTaskGroup`
+    /// 那样在退出作用域时隐式死等非结构化 `task.value` 完成）。
     static func value<T: Sendable>(
         of task: Task<T, Error>,
         timeout: UInt64
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await task.value
-            }
-            group.addTask {
+        try Task.checkCancellation()
+        let state = PendingWaiterState<T>(expectedFailureCount: 1)
+        let timerTask = Task.detached(priority: .userInitiated) {
+            do {
                 try await Task.sleep(nanoseconds: timeout)
-                throw Timeout.timedOut
+                state.fail(Timeout.timedOut, immediate: true)
+            } catch {}
+        }
+        let watcherTask = Task.detached(priority: .userInitiated) {
+            do {
+                let value = try await task.value
+                timerTask.cancel()
+                state.succeed(value)
+            } catch {
+                timerTask.cancel()
+                state.fail(error, immediate: true)
             }
-            guard let value = try await group.next() else {
-                throw Timeout.timedOut
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                state.install(continuation)
             }
-            group.cancelAll()
-            return value
+        } onCancel: {
+            timerTask.cancel()
+            watcherTask.cancel()
+            state.fail(CancellationError(), immediate: true)
+        }
+    }
+
+    /// 当既有 `pending` 任务超过等待阈值时，并发发起高优救援任务并立刻返回最先成功者，
+    /// 绝不等待慢的 `existing.value` 结束。
+    static func race<T: Sendable>(
+        existing: Task<T, Error>,
+        rescue: Task<T, Error>
+    ) async throws -> (value: T, rescued: Bool) {
+        try Task.checkCancellation()
+        let state = PendingWaiterState<(value: T, rescued: Bool)>(expectedFailureCount: 2)
+        let existingWatcher = Task.detached(priority: .userInitiated) {
+            do {
+                let value = try await existing.value
+                if state.succeed((value: value, rescued: false)) {
+                    rescue.cancel()
+                }
+            } catch {
+                state.fail(error, immediate: false)
+            }
+        }
+        let rescueWatcher = Task.detached(priority: .userInitiated) {
+            do {
+                let value = try await rescue.value
+                _ = state.succeed((value: value, rescued: true))
+            } catch {
+                state.fail(error, immediate: false)
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                state.install(continuation)
+            }
+        } onCancel: {
+            rescue.cancel()
+            existingWatcher.cancel()
+            rescueWatcher.cancel()
+            state.fail(CancellationError(), immediate: true)
         }
     }
 }
@@ -6695,7 +6868,7 @@ private actor HLSBridgeRoutePlanCache {
 
     private let ttl: TimeInterval = 3 * 60
     private let maxCount = 12
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 220_000_000
+    private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
     private var cache: [String: Entry] = [:]
     private var pendingBuilds: [String: PendingBuild] = [:]
 
@@ -6716,7 +6889,21 @@ private actor HLSBridgeRoutePlanCache {
                 )
                 return (plan, .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
-                let plan = try await pendingBuild.task.value
+                let rescueTask = Task.detached(priority: .userInitiated) {
+                    try await builder()
+                }
+                let (plan, rescued) = try await HLSCachePendingWaiter.race(
+                    existing: pendingBuild.task,
+                    rescue: rescueTask
+                )
+                if rescued {
+                    if pendingBuilds[key]?.id == pendingBuild.id {
+                        pendingBuilds[key] = nil
+                    }
+                    cache[key] = Entry(plan: plan, date: Date())
+                    trimIfNeeded()
+                    return (plan, .skippedPending)
+                }
                 return (plan, .pending)
             } catch {
                 if pendingBuilds[key]?.id == pendingBuild.id {

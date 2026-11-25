@@ -2742,6 +2742,30 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor
+    func testPrewarmStartupResourcesSharesSingleNavRequestAndPopulatesWBIKeys() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(
+                for: request,
+                body:
+                    #"{"code":0,"data":{"isLogin":true,"uname":"测试用户","mid":1001,"wbi_img":{"img_url":"https://i.example.com/key1.png","sub_url":"https://i.example.com/key2.png"}}}"#
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
+        await api.state.clearWBIKeys()
+
+        await api.prewarmStartupResources()
+        let cachedKeys = try await api.fetchWBIKeys()
+
+        XCTAssertEqual(cachedKeys.imgKey, "key1")
+        XCTAssertEqual(cachedKeys.subKey, "key2")
+        XCTAssertEqual(recorder.requests.map(\.url?.path), ["/x/web-interface/nav"])
+    }
+
+    @MainActor
     func testFetchPgcSeasonInfoPrefersEpisodeThenFallsBackToSeason() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
 

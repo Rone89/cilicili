@@ -158,4 +158,81 @@ final class DynamicFeedTabsUITests: XCTestCase {
         editButton.tap()
         XCTAssertTrue(videoRow.waitForExistence(timeout: 8), app.debugDescription)
     }
+
+    func testDynamicDefaultLayoutSettingUpdatesAndSyncsWithTabSettings() {
+        let app = launchFixture("dynamicFeedTabSettings", visibleTabs: ["all", "video"])
+
+        let defaultLayoutControl = scrollToElement(
+            app,
+            query: {
+                let byID = app.buttons["settings.display.dynamicDefaultLayoutMode"].firstMatch
+                if byID.exists { return byID }
+                return app.buttons.matching(
+                    NSPredicate(format: "label CONTAINS %@", "动态页默认样式")
+                ).firstMatch
+            }
+        )
+        defaultLayoutControl.tap()
+
+        let waterfallOption = app.buttons["瀑布流"].firstMatch
+        XCTAssertTrue(waterfallOption.waitForExistence(timeout: 5), app.debugDescription)
+        waterfallOption.tap()
+        XCTAssertTrue(
+            waitForText(in: app, containing: "瀑布流"),
+            app.debugDescription
+        )
+
+        defaultLayoutControl.tap()
+        let gridOption = app.buttons["等高网格"].firstMatch
+        XCTAssertTrue(gridOption.waitForExistence(timeout: 5), app.debugDescription)
+        gridOption.tap()
+        XCTAssertTrue(
+            waitForText(in: app, containing: "等高网格"),
+            app.debugDescription
+        )
+
+        // Entering "动态页顶部选项" shows the synchronized default style and allows switching back.
+        scrollToEntry(app).tap()
+        let tabLayoutControl = app.buttons["settings.dynamicFeedTabs.layoutMode"].firstMatch
+        XCTAssertTrue(tabLayoutControl.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(
+            waitForText(in: app, containing: "等高网格"),
+            app.debugDescription
+        )
+
+        tabLayoutControl.tap()
+        let listOption = app.buttons["经典列表"].firstMatch
+        XCTAssertTrue(listOption.waitForExistence(timeout: 5), app.debugDescription)
+        listOption.tap()
+        XCTAssertTrue(
+            waitForText(in: app, containing: "经典列表"),
+            app.debugDescription
+        )
+    }
+
+    private func scrollToElement(
+        _ app: XCUIApplication,
+        query: () -> XCUIElement
+    ) -> XCUIElement {
+        for _ in 0..<12 {
+            let candidate = query()
+            if candidate.exists && candidate.isHittable {
+                return candidate
+            }
+            app.swipeUp()
+        }
+        let finalCandidate = query()
+        XCTAssertTrue(finalCandidate.exists && finalCandidate.isHittable, app.debugDescription)
+        return finalCandidate
+    }
+
+    private func waitForText(
+        in app: XCUIApplication,
+        containing text: String,
+        timeout: TimeInterval = 5
+    ) -> Bool {
+        let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
+        let matching = app.descendants(matching: .any).matching(predicate).firstMatch
+        return matching.waitForExistence(timeout: timeout)
+    }
 }

@@ -4064,20 +4064,18 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
 
     func setTemporaryPlaybackRate(_ rate: BiliPlaybackRate) {
         guard !isTerminated else { return }
+        engine.setTemporaryPlaybackRate(rate.rawValue)
         if playbackRate != rate {
             playbackRate = rate
         }
-        engine.setTemporaryPlaybackRate(rate.rawValue)
-        rescheduleTimeObserverIfNeeded()
     }
 
     func setTemporaryPlaybackRate(_ rawRate: Double) {
         guard !isTerminated else { return }
+        engine.setTemporaryPlaybackRate(rawRate)
         if let matched = BiliPlaybackRate(rawValue: rawRate), playbackRate != matched {
             playbackRate = matched
         }
-        engine.setTemporaryPlaybackRate(rawRate)
-        rescheduleTimeObserverIfNeeded()
     }
 
     func recordSpeedBoostMetric(_ message: String) {
@@ -4683,13 +4681,14 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
             message: "prepareWarm=queued target=\(targetDescription) video=\(videoTracks.count)"
         )
 
-        startupMediaWarmupTask = Task.detached(priority: .utility) { [videoTracks, audioTrack, headers, metricsID, title, playbackTime] in
+        startupMediaWarmupTask = Task.detached(priority: .userInitiated) { [videoTracks, audioTrack, headers, metricsID, title, playbackTime] in
             let start = CACurrentMediaTime()
             let didWarm = await LocalHLSBridge.warmup(
                 videoTracks: videoTracks,
                 audioTrack: audioTrack,
                 headers: headers,
-                around: playbackTime
+                around: playbackTime,
+                taskPriority: .userInitiated
             )
             guard !Task.isCancelled else { return }
             let elapsed = PlayerMetricsLog.elapsedMilliseconds(since: start)

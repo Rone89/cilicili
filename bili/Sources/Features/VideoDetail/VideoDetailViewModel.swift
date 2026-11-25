@@ -53,6 +53,10 @@ final class VideoDetailViewModel: ObservableObject {
     var automaticVideoListenAudioVariantID: String?
     var failedVideoListenAudioVariantIDs = Set<String>()
     var pendingVideoListenPlaybackIntent: Bool?
+    var pendingAutomaticPlaybackIntent: Bool?
+    var autoPlayRelatedVisitedKeys = Set<String>()
+    var playbackCompletionTask: Task<Void, Never>?
+    var playbackCompletionTaskToken: UUID?
     @Published var videoListenPgcSeasonInfo: PgcSeasonInfo?
     var videoListenPgcSeasonID: Int?
     @Published var videoListenQueueSession: VideoListenQueueSession
@@ -197,6 +201,7 @@ final class VideoDetailViewModel: ObservableObject {
         videoListenQueueTask?.cancel()
         videoListenContentSwitchTask?.cancel()
         videoListenSleepTimerTask?.cancel()
+        playbackCompletionTask?.cancel()
         cleanupStablePlaybackBeforeDeinit?()
         Self.stopPlaybackBeforeDeinit(
             playbackTransitionState: &playbackTransitionState,

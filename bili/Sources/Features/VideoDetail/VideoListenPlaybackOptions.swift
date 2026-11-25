@@ -114,6 +114,7 @@ enum VideoListenSleepTimerCountdownFormatter {
 enum VideoListenPlaybackOrder: String, CaseIterable, Identifiable, Sendable {
     case sequential
     case repeatCurrent
+    case repeatList
     case stopAfterCurrent
 
     var id: String { rawValue }
@@ -124,6 +125,8 @@ enum VideoListenPlaybackOrder: String, CaseIterable, Identifiable, Sendable {
             return "顺序播放"
         case .repeatCurrent:
             return "单集循环"
+        case .repeatList:
+            return "列表循环"
         case .stopAfterCurrent:
             return "播完暂停"
         }
@@ -135,6 +138,8 @@ enum VideoListenPlaybackOrder: String, CaseIterable, Identifiable, Sendable {
             return "播完后自动进入下一分 P 或下一集"
         case .repeatCurrent:
             return "当前内容播完后从头继续"
+        case .repeatList:
+            return "播完当前列表后从第一项继续循环"
         case .stopAfterCurrent:
             return "当前内容播完后停止，不自动续播"
         }
@@ -146,6 +151,8 @@ enum VideoListenPlaybackOrder: String, CaseIterable, Identifiable, Sendable {
             return "list.number"
         case .repeatCurrent:
             return "repeat.1"
+        case .repeatList:
+            return "repeat"
         case .stopAfterCurrent:
             return "stop.circle"
         }
@@ -154,6 +161,7 @@ enum VideoListenPlaybackOrder: String, CaseIterable, Identifiable, Sendable {
 
 enum VideoListenPlaybackEndAction: Equatable {
     case advance
+    case advanceLoopingList
     case replayCurrent
     case pause
 }
@@ -172,6 +180,8 @@ enum VideoListenPlaybackEndResolver {
             return .advance
         case .repeatCurrent:
             return .replayCurrent
+        case .repeatList:
+            return .advanceLoopingList
         case .stopAfterCurrent:
             return .pause
         }

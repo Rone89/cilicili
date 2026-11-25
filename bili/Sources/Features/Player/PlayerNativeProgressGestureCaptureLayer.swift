@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlayerNativeProgressGestureCaptureLayer: View {
     let isEnabled: Bool
+    var verticalHitPadding: CGFloat = -8
     let onScrubChanged: (Double) -> Void
     let onScrubEnded: (Double) -> Void
 
@@ -23,7 +24,7 @@ struct PlayerNativeProgressGestureCaptureLayer: View {
                 )
                 .allowsHitTesting(isEnabled)
         }
-        .padding(.vertical, -8)
+        .padding(.vertical, verticalHitPadding)
     }
 
     private func progress(for locationX: CGFloat, width: CGFloat) -> Double {

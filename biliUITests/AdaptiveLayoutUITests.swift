@@ -280,6 +280,71 @@ final class AdaptiveLayoutUITests: XCTestCase {
         attachScreenshot(app.screenshot(), name: "adaptive-root-mine")
     }
 
+    func testSoftTopScrollEdgeAllowsToolbarInteractionWhenScrolled() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--start-tab", "home",
+        ]
+        app.launch()
+        addTeardownBlock {
+            app.terminate()
+        }
+
+        let modeMenu = app.buttons["home.feed.modeMenu"].firstMatch
+        let profileButton = app.buttons["home.account.avatar"].firstMatch
+        XCTAssertTrue(modeMenu.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(profileButton.waitForExistence(timeout: 5), app.debugDescription)
+
+        // Allow remote thumbnails to settle before taking rest and scrolled captures.
+        RunLoop.current.run(until: Date().addingTimeInterval(3.5))
+        attachScreenshot(app.screenshot(), name: "soft-top-edge-home-rest")
+
+        let scrollView = app.scrollViews.firstMatch
+        XCTAssertTrue(scrollView.waitForExistence(timeout: 5), app.debugDescription)
+        scrollView.swipeUp(velocity: .slow)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        attachScreenshot(app.screenshot(), name: "soft-top-edge-home-scrolled")
+
+        // Verify the lightweight progressive blur overlay never blocks toolbar taps.
+        XCTAssertTrue(modeMenu.exists && modeMenu.isHittable, app.debugDescription)
+        XCTAssertTrue(profileButton.exists && profileButton.isHittable, app.debugDescription)
+        profileButton.tap()
+        XCTAssertTrue(app.buttons["个人空间"].waitForExistence(timeout: 5), app.debugDescription)
+
+        // Dismiss profile menu via empty top-leading chrome area (not a feed card),
+        // then navigate to Mine -> Interface Settings to verify Form pages.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.08)).tap()
+        XCTAssertTrue(modeMenu.waitForExistence(timeout: 5), app.debugDescription)
+        if app.tabBars.buttons["我的"].exists && app.tabBars.buttons["我的"].isHittable {
+            app.tabBars.buttons["我的"].tap()
+        } else {
+            modeMenu.tap()
+            let mineEntry = app.buttons["我的"].firstMatch
+            XCTAssertTrue(mineEntry.waitForExistence(timeout: 5), app.debugDescription)
+            mineEntry.tap()
+        }
+
+        let interfaceRow = app.buttons["mine.settings.interface"].firstMatch
+        for _ in 0..<5 where !interfaceRow.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(interfaceRow.waitForExistence(timeout: 5), app.debugDescription)
+        interfaceRow.tap()
+
+        let settingsScroll = app.collectionViews.firstMatch.exists
+            ? app.collectionViews.firstMatch
+            : app.tables.firstMatch
+        XCTAssertTrue(settingsScroll.waitForExistence(timeout: 5), app.debugDescription)
+        settingsScroll.swipeUp(velocity: .slow)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        attachScreenshot(app.screenshot(), name: "soft-top-edge-settings-scrolled")
+
+        let backButton = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(backButton.exists && backButton.isHittable, app.debugDescription)
+        backButton.tap()
+    }
+
     private func tapRootTab(named title: String, aliases: [String] = [], in app: XCUIApplication) {
         let candidates = [title] + aliases
         for name in candidates {

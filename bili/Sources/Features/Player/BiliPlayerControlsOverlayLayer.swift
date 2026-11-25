@@ -1,21 +1,75 @@
 import SwiftUI
 import UIKit
 
+nonisolated struct PlayerControlsOverlayPresentation: Equatable {
+    let isProgressOnlyScrubbing: Bool
+    let showsAuxiliaryChrome: Bool
+    let auxiliaryChromeOpacity: Double
+    let auxiliaryChromeAllowsHitTesting: Bool
+    let showsPlaybackControlsContainer: Bool
+    let showsControlButtonRow: Bool
+    let playbackControlsContainerOpacity: Double
+    let playbackControlsContainerAllowsHitTesting: Bool
+
+    static func resolve(
+        showsActivePlaybackControls: Bool,
+        playbackControlsOpacity: Double,
+        playbackControlsAllowsHitTesting: Bool,
+        activeScrubSource: PlayerScrubInteractionSource?,
+        allowsProgressOnlyOverlay: Bool
+    ) -> Self {
+        let isProgressOnlyScrubbing = allowsProgressOnlyOverlay && activeScrubSource != nil
+        let showsAuxiliaryChrome = showsActivePlaybackControls && !isProgressOnlyScrubbing
+        let auxiliaryChromeOpacity = isProgressOnlyScrubbing ? 0 : playbackControlsOpacity
+        let auxiliaryChromeAllowsHitTesting = !isProgressOnlyScrubbing && playbackControlsAllowsHitTesting
+        let showsPlaybackControlsContainer = showsActivePlaybackControls || isProgressOnlyScrubbing
+        let showsControlButtonRow = showsActivePlaybackControls && !isProgressOnlyScrubbing
+        let playbackControlsContainerOpacity = isProgressOnlyScrubbing ? 1 : playbackControlsOpacity
+        let playbackControlsContainerAllowsHitTesting: Bool
+        if let activeScrubSource {
+            playbackControlsContainerAllowsHitTesting = activeScrubSource == .nativeProgress
+        } else {
+            playbackControlsContainerAllowsHitTesting = playbackControlsAllowsHitTesting
+        }
+        return Self(
+            isProgressOnlyScrubbing: isProgressOnlyScrubbing,
+            showsAuxiliaryChrome: showsAuxiliaryChrome,
+            auxiliaryChromeOpacity: auxiliaryChromeOpacity,
+            auxiliaryChromeAllowsHitTesting: auxiliaryChromeAllowsHitTesting,
+            showsPlaybackControlsContainer: showsPlaybackControlsContainer,
+            showsControlButtonRow: showsControlButtonRow,
+            playbackControlsContainerOpacity: playbackControlsContainerOpacity,
+            playbackControlsContainerAllowsHitTesting: playbackControlsContainerAllowsHitTesting
+        )
+    }
+}
+
 struct BiliPlayerControlsOverlayLayer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(LibraryStore.playerControlEdgeScrimEnabledKey) private var isEdgeScrimEnabled = true
+    @ObservedObject private var scrubState: PlayerScrubChromeState
     let state: BiliPlayerSurfaceChromeState
     let playbackControls: AnyView
     let usesFullscreenSafeArea: Bool
+    let usesEdgeToEdgeBottomProgress: Bool
+    let allowsProgressOnlyOverlay: Bool
+
+    private static let idleScrubState = PlayerScrubChromeState()
 
     init(
         state: BiliPlayerSurfaceChromeState,
         playbackControls: AnyView,
-        usesFullscreenSafeArea: Bool = false
+        usesFullscreenSafeArea: Bool = false,
+        usesEdgeToEdgeBottomProgress: Bool = false,
+        scrubState: PlayerScrubChromeState? = nil,
+        allowsProgressOnlyOverlay: Bool = true
     ) {
         self.state = state
         self.playbackControls = playbackControls
         self.usesFullscreenSafeArea = usesFullscreenSafeArea
+        self.usesEdgeToEdgeBottomProgress = usesEdgeToEdgeBottomProgress
+        self._scrubState = ObservedObject(wrappedValue: scrubState ?? Self.idleScrubState)
+        self.allowsProgressOnlyOverlay = allowsProgressOnlyOverlay
     }
 
     var body: some View {
@@ -28,53 +82,83 @@ struct BiliPlayerControlsOverlayLayer: View {
         let trailingInset = max(safeAreaInsets.trailing, state.contentInsets.trailing)
         let leadingControlsPadding = horizontalControlsPadding + state.controlsHorizontalInset + leadingInset
         let trailingControlsPadding = horizontalControlsPadding + state.controlsHorizontalInset + trailingInset
+        let presentation = PlayerControlsOverlayPresentation.resolve(
+            showsActivePlaybackControls: state.showsActivePlaybackControls,
+            playbackControlsOpacity: state.playbackControlsOpacity,
+            playbackControlsAllowsHitTesting: state.playbackControlsAllowsHitTesting,
+            activeScrubSource: scrubState.activeSource,
+            allowsProgressOnlyOverlay: allowsProgressOnlyOverlay
+        )
         ZStack(alignment: .bottom) {
-            if isEdgeScrimEnabled, state.showsActivePlaybackControls {
-                PlayerControlEdgeScrimLayer(contentInsets: state.contentInsets)
-                    .transition(.opacity)
-                    .zIndex(1)
-            }
+            Group {
+                if isEdgeScrimEnabled, presentation.showsAuxiliaryChrome {
+                    PlayerControlEdgeScrimLayer(contentInsets: state.contentInsets)
+                        .transition(.opacity)
+                        .zIndex(1)
+                }
 
-            if state.showsActivePlaybackControls, let topLeadingControlsAccessory = state.topLeadingControlsAccessory {
-                topLeadingControlsAccessory
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, topControlsPadding + topInset)
-                    .padding(.leading, leadingControlsPadding)
-                    .transition(.opacity)
-                    .zIndex(8)
-            }
+                if presentation.showsAuxiliaryChrome, let topLeadingControlsAccessory = state.topLeadingControlsAccessory {
+                    topLeadingControlsAccessory
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.top, topControlsPadding + topInset)
+                        .padding(.leading, leadingControlsPadding)
+                        .transition(.opacity)
+                        .zIndex(8)
+                }
 
-            if let topCenterControlsAccessory = state.topCenterControlsAccessory {
-                topCenterControlsAccessory
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, max(topControlsPadding, safeAreaInsets.top))
-                    .padding(.leading, leadingControlsPadding)
-                    .padding(.trailing, trailingControlsPadding)
-                    .transition(.opacity)
-                    .zIndex(8)
-            }
+                if !presentation.isProgressOnlyScrubbing, let topCenterControlsAccessory = state.topCenterControlsAccessory {
+                    topCenterControlsAccessory
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .padding(.top, max(topControlsPadding, safeAreaInsets.top))
+                        .padding(.leading, leadingControlsPadding)
+                        .padding(.trailing, trailingControlsPadding)
+                        .transition(.opacity)
+                        .zIndex(8)
+                }
 
-            if state.showsActivePlaybackControls, let topTrailingControlsAccessory = state.topTrailingControlsAccessory {
-                topTrailingControlsAccessory
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(.top, topControlsPadding + topInset)
-                    .padding(.trailing, trailingControlsPadding)
-                    .transition(.opacity)
-                    .zIndex(8)
+                if presentation.showsAuxiliaryChrome, let topTrailingControlsAccessory = state.topTrailingControlsAccessory {
+                    topTrailingControlsAccessory
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(.top, topControlsPadding + topInset)
+                        .padding(.trailing, trailingControlsPadding)
+                        .transition(.opacity)
+                        .zIndex(8)
+                }
             }
+            .opacity(presentation.auxiliaryChromeOpacity)
+            .allowsHitTesting(presentation.auxiliaryChromeAllowsHitTesting)
 
-            if state.showsActivePlaybackControls {
-                playbackControls
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.leading, leadingControlsPadding)
-                    .padding(.trailing, trailingControlsPadding)
-                    .padding(.bottom, bottomControlsPadding + state.controlsBottomLift + bottomInset)
-                    .transition(.opacity)
-                    .zIndex(7)
+            if presentation.showsPlaybackControlsContainer {
+                Group {
+                    if usesEdgeToEdgeBottomProgress {
+                        playbackControls
+                            .environment(
+                                \.playerBottomEdgeButtonRowInsets,
+                                EdgeInsets(
+                                    top: 0,
+                                    leading: leadingControlsPadding,
+                                    bottom: bottomEdgeButtonRowClearance,
+                                    trailing: trailingControlsPadding
+                                )
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, state.controlsBottomLift + bottomInset)
+                    } else {
+                        playbackControls
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.leading, leadingControlsPadding)
+                            .padding(.trailing, trailingControlsPadding)
+                            .padding(.bottom, bottomControlsPadding + state.controlsBottomLift + bottomInset)
+                    }
+                }
+                .environment(\.playerScrubProgressOnlyActive, presentation.isProgressOnlyScrubbing)
+                .environment(\.playerShowsControlButtonRow, presentation.showsControlButtonRow)
+                .opacity(presentation.playbackControlsContainerOpacity)
+                .allowsHitTesting(presentation.playbackControlsContainerAllowsHitTesting)
+                .transition(.opacity)
+                .zIndex(7)
             }
         }
-        .opacity(state.playbackControlsOpacity)
-        .allowsHitTesting(state.playbackControlsAllowsHitTesting)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transaction { transaction in
             if reduceMotion {
@@ -97,6 +181,10 @@ struct BiliPlayerControlsOverlayLayer: View {
 
     private var bottomControlsPadding: CGFloat {
         usesFullscreenChromeSpacing ? 14 : 8
+    }
+
+    private var bottomEdgeButtonRowClearance: CGFloat {
+        10
     }
 }
 

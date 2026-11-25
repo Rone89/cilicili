@@ -48,14 +48,64 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(compact.feedHorizontalPadding, 20)
         XCTAssertNil(compact.maxContentWidth)
 
-        let duoUnfolded = HomeFeedLayoutMetrics(
+        let duoFolded = HomeFeedLayoutMetrics(
+            mode: .doubleColumn,
+            containerWidth: 466,
+            viewportHeight: 678,
+            horizontalSizeClass: .compact
+        )
+        XCTAssertEqual(duoFolded.doubleColumns.count, 2)
+
+        let duoInnerPortrait = HomeFeedLayoutMetrics(
+            mode: .doubleColumn,
+            containerWidth: 669,
+            viewportHeight: 951,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(duoInnerPortrait.doubleColumns.count, 3)
+        XCTAssertEqual(duoInnerPortrait.feedHorizontalPadding, 24)
+
+        let duoInnerPortraitBordered = HomeFeedLayoutMetrics(
+            mode: .borderedDoubleColumn,
+            containerWidth: 669,
+            viewportHeight: 951,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(duoInnerPortraitBordered.doubleColumns.count, 3)
+
+        let duoInnerLandscape = HomeFeedLayoutMetrics(
+            mode: .doubleColumn,
+            containerWidth: 951,
+            viewportHeight: 669,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(duoInnerLandscape.doubleColumns.count, 4)
+        XCTAssertEqual(duoInnerLandscape.feedHorizontalPadding, 28)
+
+        let duoInnerLandscapeBordered = HomeFeedLayoutMetrics(
+            mode: .borderedDoubleColumn,
+            containerWidth: 951,
+            viewportHeight: 669,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(duoInnerLandscapeBordered.doubleColumns.count, 4)
+
+        let ipadMiniPortrait = HomeFeedLayoutMetrics(
             mode: .doubleColumn,
             containerWidth: 744,
             viewportHeight: 1133,
             horizontalSizeClass: .regular
         )
-        XCTAssertEqual(duoUnfolded.doubleColumns.count, 3)
-        XCTAssertEqual(duoUnfolded.feedHorizontalPadding, 24)
+        XCTAssertEqual(ipadMiniPortrait.doubleColumns.count, 3)
+        XCTAssertEqual(ipadMiniPortrait.feedHorizontalPadding, 24)
+
+        let ipad11Landscape = HomeFeedLayoutMetrics(
+            mode: .doubleColumn,
+            containerWidth: 1194,
+            viewportHeight: 834,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(ipad11Landscape.doubleColumns.count, 4)
 
         let ipadLandscape = HomeFeedLayoutMetrics(
             mode: .doubleColumn,
@@ -514,9 +564,32 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
     func testDynamicWaterfallColumnCountAdaptsAcrossPhoneDuoAndIPadWidths() {
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 390), 2)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 466), 2)
-        XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 669), 3)
-        XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 951), 4)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
+                containerWidth: 956,
+                containerHeight: 440,
+                horizontalSizeClass: .compact
+            ),
+            2
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
+                containerWidth: 669,
+                containerHeight: 951,
+                horizontalSizeClass: .regular
+            ),
+            3
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
+                containerWidth: 951,
+                containerHeight: 669,
+                horizontalSizeClass: .regular
+            ),
+            4
+        )
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1024), 4)
+        XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1194), 4)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1366), 5)
     }
 
@@ -626,30 +699,298 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
     }
 
     func testHomeFeedLayoutTitlesReflectAdaptiveNaming() {
+        XCTAssertEqual(LibraryStore.defaultHomeFeedLayout, .doubleColumn)
+        XCTAssertEqual(HomeRuntimeSettingsSnapshot().homeFeedLayout, .doubleColumn)
         XCTAssertEqual(HomeFeedLayout.doubleColumn.title, "自适应布局")
         XCTAssertEqual(HomeFeedLayout.borderedDoubleColumn.title, "有边框自适应布局")
         XCTAssertEqual(HomeFeedLayout.singleColumn.title, "单列")
         XCTAssertEqual(HomeFeedLayout.borderedSingleColumn.title, "有边框单列")
+
+        let suite = "AdaptiveLayoutAndPlayerIdentityTests.homeLayout.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.homeFeedLayout, .doubleColumn)
+        store.setHomeFeedLayout(.singleColumn)
+        XCTAssertEqual(store.homeFeedLayout, .singleColumn)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).homeFeedLayout, .singleColumn)
+    }
+
+    func testHomeFeedLayoutRestrictsSingleColumnOptionsOnDuoAndIPad() {
+        // Standard iPhones keep all four Home layout options.
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 390, height: 844),
+                userInterfaceIdiom: .phone
+            )
+        )
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 440, height: 956),
+                userInterfaceIdiom: .phone
+            )
+        )
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 956, height: 440),
+                userInterfaceIdiom: .phone
+            )
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.availableHomeFeedLayouts(restrictsToAdaptiveGrid: false),
+            [.doubleColumn, .borderedDoubleColumn, .borderedSingleColumn, .singleColumn]
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.singleColumn, restrictsToAdaptiveGrid: false),
+            .singleColumn
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.borderedSingleColumn, restrictsToAdaptiveGrid: false),
+            .borderedSingleColumn
+        )
+
+        // iPhone Duo (both folded cover and unfolded inner display) restricts Home layout to adaptive grid options.
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 466, height: 678),
+                safeAreaInsets: EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 84),
+                userInterfaceIdiom: .phone
+            )
+        )
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 466, height: 678),
+                userInterfaceIdiom: .phone
+            )
+        )
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 678, height: 466),
+                userInterfaceIdiom: .phone
+            )
+        )
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 669, height: 951),
+                userInterfaceIdiom: .phone
+            )
+        )
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 951, height: 669),
+                userInterfaceIdiom: .phone
+            )
+        )
+
+        // All iPads (including compact Split View width) restrict Home layout to adaptive grid options.
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 375, height: 1024),
+                userInterfaceIdiom: .pad
+            )
+        )
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+                containerSize: CGSize(width: 1024, height: 1366),
+                userInterfaceIdiom: .pad
+            )
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.availableHomeFeedLayouts(restrictsToAdaptiveGrid: true),
+            [.doubleColumn, .borderedDoubleColumn]
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.singleColumn, restrictsToAdaptiveGrid: true),
+            .doubleColumn
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.borderedSingleColumn, restrictsToAdaptiveGrid: true),
+            .borderedDoubleColumn
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.doubleColumn, restrictsToAdaptiveGrid: true),
+            .doubleColumn
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.borderedDoubleColumn, restrictsToAdaptiveGrid: true),
+            .borderedDoubleColumn
+        )
+    }
+
+    func testSplitDetailLandscapeRotationAutoFullscreenPolicyAndPersistence() {
+        let suite = "AdaptiveLayoutAndPlayerIdentityTests.landscapeAutoFS.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(LibraryStore.defaultVideoDetailLandscapeRotationAutoFullscreenEnabled)
+        XCTAssertTrue(store.videoDetailLandscapeRotationAutoFullscreenEnabled)
+        store.setVideoDetailLandscapeRotationAutoFullscreenEnabled(false)
+        XCTAssertFalse(store.videoDetailLandscapeRotationAutoFullscreenEnabled)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).videoDetailLandscapeRotationAutoFullscreenEnabled)
+        XCTAssertTrue(MineSearchCatalog.search("竖屏转横屏自动全屏").contains { $0.id == "playback-settings" })
+
+        // Duo unfolded portrait -> landscape enters in-place fullscreen when enabled.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 669, height: 951),
+                to: CGSize(width: 951, height: 669),
+                isCurrentlyInPlaceFullscreen: false,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: true
+            ),
+            .enterInPlaceFullscreen
+        )
+        // iPad portrait -> landscape enters in-place fullscreen when enabled.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 1024, height: 1366),
+                to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: false,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: true
+            ),
+            .enterInPlaceFullscreen
+        )
+        // Disabled setting preserves landscape split layout on portrait -> landscape rotation.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 1024, height: 1366),
+                to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: false,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: false
+            ),
+            .keepCurrent
+        )
+        // Rotating back from landscape in-place fullscreen -> portrait exits in-place fullscreen.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 951, height: 669),
+                to: CGSize(width: 669, height: 951),
+                isCurrentlyInPlaceFullscreen: true,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: true
+            ),
+            .exitInPlaceFullscreen
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 1366, height: 1024),
+                to: CGSize(width: 1024, height: 1366),
+                isCurrentlyInPlaceFullscreen: true,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: false
+            ),
+            .exitInPlaceFullscreen
+        )
+        // Flipping 180 degrees while already in landscape split does not re-enter fullscreen.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 1366, height: 1024),
+                to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: false,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: true
+            ),
+            .keepCurrent
+        )
+        // Portrait-to-portrait resize or already in-place fullscreen stays untouched.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 669, height: 951),
+                to: CGSize(width: 744, height: 1133),
+                isCurrentlyInPlaceFullscreen: false,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: true
+            ),
+            .keepCurrent
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 1024, height: 1366),
+                to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: true,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true,
+                autoFullscreenEnabled: true
+            ),
+            .keepCurrent
+        )
+        // Standard compact iPhone uses the standard phone rotation path, not split-detail in-place fullscreen.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: CGSize(width: 440, height: 956),
+                to: CGSize(width: 956, height: 440),
+                isCurrentlyInPlaceFullscreen: false,
+                isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: false,
+                autoFullscreenEnabled: true
+            ),
+            .keepCurrent
+        )
     }
 
     func testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle() {
-        let store = LibraryStore()
-        let previous = store.dynamicFeedLayoutMode
-        defer { store.setDynamicFeedLayoutMode(previous) }
+        let suite = "AdaptiveLayoutAndPlayerIdentityTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        store.setDynamicFeedLayoutMode(.list)
-        XCTAssertEqual(LibraryStore().dynamicFeedLayoutMode, .list)
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .list)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
+        XCTAssertEqual(DynamicFeedLayoutMode.list.title, "经典列表")
+        XCTAssertEqual(DynamicFeedLayoutMode.waterfall.title, "瀑布流")
+        XCTAssertEqual(DynamicFeedLayoutMode.uniformGrid.title, "等高网格")
 
+        // Temporary in-page switch only changes the active session layout and does not overwrite the persisted default.
         store.setDynamicFeedLayoutMode(.waterfall)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
-        XCTAssertEqual(LibraryStore().dynamicFeedLayoutMode, .waterfall)
+        XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .list)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedDefaultLayoutMode, .list)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedLayoutMode, .list)
         XCTAssertTrue(DynamicFeedLayoutMode.waterfall.usesMultiColumnFeed)
 
-        store.setDynamicFeedLayoutMode(.uniformGrid)
+        // Staying on the Dynamic tab or switching while a pushed detail view is active preserves the temporary layout.
+        store.syncDynamicFeedLayoutModeOnTabSelectionChange(from: .dynamic, to: .dynamic, isDynamicDetailPresented: false)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
+        store.syncDynamicFeedLayoutModeOnTabSelectionChange(from: .home, to: .dynamic, isDynamicDetailPresented: true)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
+
+        // Switching back to the Dynamic tab root restores the configured default style.
+        store.syncDynamicFeedLayoutModeOnTabSelectionChange(from: .home, to: .dynamic, isDynamicDetailPresented: false)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
+
+        // Updating the default layout persists across restarts and immediately updates the active layout.
+        store.setDynamicFeedDefaultLayoutMode(.waterfall)
+        XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .waterfall)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedDefaultLayoutMode, .waterfall)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedLayoutMode, .waterfall)
+
+        store.setDynamicFeedDefaultLayoutMode(.uniformGrid)
+        XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .uniformGrid)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .uniformGrid)
-        XCTAssertEqual(LibraryStore().dynamicFeedLayoutMode, .uniformGrid)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedDefaultLayoutMode, .uniformGrid)
         XCTAssertTrue(DynamicFeedLayoutMode.uniformGrid.usesMultiColumnFeed)
         XCTAssertFalse(DynamicFeedLayoutMode.list.usesMultiColumnFeed)
+
+        store.setDynamicFeedLayoutMode(.list)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
+        store.resetDynamicFeedLayoutModeToDefault()
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .uniformGrid)
+
+        XCTAssertTrue(MineSearchCatalog.search("动态页默认样式").contains { $0.route == .interfaceSettings })
+        XCTAssertTrue(MineSearchCatalog.search("经典列表").contains { $0.route == .interfaceSettings })
+        XCTAssertTrue(MineSearchCatalog.search("等高网格").contains { $0.route == .interfaceSettings })
 
         // Uniform grid locks preview media to 16:9 and matches text-only card height
         // exactly to video card media + 2-line headline area.

@@ -7,17 +7,6 @@ struct MineTopBar: ToolbarContent {
 
     @ToolbarContentBuilder
     var body: some ToolbarContent {
-        if isRootTabContent {
-            ToolbarItem(placement: .topBarLeading) {
-                FeedScrolledToolbarTitle(
-                    title: AppTab.mine.title,
-                    accessibilityID: "mine.feed.title",
-                    state: titleState
-                )
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
-
         if isRootTabContent, let rootHiddenPageSwitcher {
             ToolbarItem(placement: .topBarTrailing) {
                 RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher)

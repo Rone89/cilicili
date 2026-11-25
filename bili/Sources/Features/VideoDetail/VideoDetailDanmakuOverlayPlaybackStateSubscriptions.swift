@@ -20,16 +20,11 @@ extension VideoDetailDanmakuOverlayState {
                 guard let self,
                       playerViewModel?.isTerminated != true
                 else { return }
-                let previousLoadShedding = self.snapshot.isLoadShedding
                 self.updateSnapshot {
                     $0.playbackRate = rate.rawValue
                     if let playerViewModel {
                         $0.isLoadShedding = Self.loadSheddingState(for: playerViewModel)
                     }
-                }
-                if let playerViewModel,
-                   previousLoadShedding != self.snapshot.isLoadShedding {
-                    self.updateWindow(around: playerViewModel.playbackClock.currentTime, force: true)
                 }
             }
             .store(in: &cancellables)

@@ -31,8 +31,9 @@ extension BiliAPIClient {
         codecPreference: PlayURLCodecPreference = .hevc,
         tryLook: Bool = true
     ) -> [String: String] {
+        let idParam = BiliVideoID.playURLIdentifierQueryItem(for: bvid)
         var query = [
-            "bvid": bvid,
+            idParam.key: idParam.value,
             "cid": String(cid),
             "qn": String(qn),
             "fnval": "4048",
@@ -81,8 +82,9 @@ extension BiliAPIClient {
         qn: Int,
         tryLook: Bool
     ) -> [String: String] {
+        let idParam = BiliVideoID.playURLIdentifierQueryItem(for: bvid)
         var query = [
-            "bvid": bvid,
+            idParam.key: idParam.value,
             "cid": String(cid),
             "qn": String(qn),
             "fnval": "4048",

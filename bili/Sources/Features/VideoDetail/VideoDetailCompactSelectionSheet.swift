@@ -192,7 +192,7 @@ struct VideoDetailCompactSelectionSheet: View {
                 VStack(spacing: 0) {
                     inlineSplitHeader
                     selectionScrollView
-                        .scrollEdgeEffectStyle(.soft, for: .top)
+                        .softTopScrollEdgeContainer()
                         .scrollContentBackground(.hidden)
                         .background(.clear)
                 }

@@ -177,6 +177,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var showsVideoDetailNetworkDiagnosticsButton: Bool
     @Published private(set) var showsVideoDetailPinnedProgressBar: Bool
     @Published private(set) var videoDetailAutoplayEnabled: Bool
+    @Published private(set) var videoDetailLandscapeRotationAutoFullscreenEnabled: Bool
+    @Published private(set) var videoPlaybackOrder: VideoPlaybackOrder
     @Published private(set) var videoListenPlaybackOrder: VideoListenPlaybackOrder
     @Published private(set) var videoListenPlaylistSortOrder: VideoListenPlaylistSortOrder
     @Published private(set) var videoSubtitlePreference: VideoSubtitlePreference
@@ -202,6 +204,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var force120HzScrollingEnabled: Bool
     @Published private(set) var visibleRootTabs: [AppTab]
     @Published private(set) var visibleDynamicFeedKinds: [DynamicFeedKind]
+    @Published private(set) var dynamicFeedDefaultLayoutMode: DynamicFeedLayoutMode
     @Published private(set) var dynamicFeedLayoutMode: DynamicFeedLayoutMode
     @Published private(set) var homeFeedLayout: HomeFeedLayout
     @Published private(set) var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference
@@ -271,6 +274,9 @@ final class LibraryStore: ObservableObject {
         "cc.bili.videoDetail.showsNetworkDiagnosticsButton.v1"
     private static let showsVideoDetailPinnedProgressBarKey = "cc.bili.videoDetail.showsPinnedProgressBar.v1"
     private static let videoDetailAutoplayEnabledKey = "cc.bili.videoDetail.autoplayEnabled.v1"
+    private static let videoDetailLandscapeRotationAutoFullscreenEnabledKey =
+        "cc.bili.videoDetail.landscapeRotationAutoFullscreenEnabled.v1"
+    private static let videoPlaybackOrderKey = "cc.bili.playback.videoPlaybackOrder.v1"
     private static let videoListenPlaybackOrderKey = "cc.bili.playback.videoListenPlaybackOrder.v1"
     private static let videoListenPlaylistSortOrderKey = "cc.bili.playback.videoListenPlaylistSortOrder.v1"
     private static let videoSubtitlePreferenceKey = "cc.bili.playback.videoSubtitlePreference.v1"
@@ -426,7 +432,8 @@ final class LibraryStore: ObservableObject {
     private static let force120HzScrollingEnabledKey = RefreshRateManager.isEnabledKey
     private static let visibleRootTabsKey = "cc.bili.display.visibleRootTabs.v1"
     private static let visibleDynamicFeedKindsKey = "cc.bili.display.visibleDynamicFeedKinds.v1"
-    private static let dynamicFeedLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
+    // Keep the v1 key so existing user preferences migrate as the default-on-open layout.
+    private static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
     private static let homeFeedLayoutKey = "cc.bili.home.feedLayout.v1"
     private static let homeRecommendFeedSourcePreferenceKey = "cc.bili.home.recommendFeedSourcePreference.v1"
     private static let showsHotSearchesKey = "cc.bili.search.showsHotSearches.v1"
@@ -436,7 +443,9 @@ final class LibraryStore: ObservableObject {
     nonisolated static let defaultAppTintColorHex = AppThemeTintColor.defaultHex
     nonisolated static let defaultPlaybackStreamSourcePreference: PlaybackStreamSourcePreference = .app
     nonisolated static let defaultHomeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference = .app
-    nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .singleColumn
+    nonisolated static let defaultDynamicFeedLayoutMode: DynamicFeedLayoutMode = .list
+    nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .doubleColumn
+    nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
     nonisolated static let defaultPlaybackHistorySyncThresholdSeconds = 5
     nonisolated static let supportedPlaybackHistorySyncThresholdSeconds = [5, 10, 30]
     nonisolated static let supportedVideoQualities = BiliVideoQuality.supportedQualities
@@ -708,6 +717,13 @@ final class LibraryStore: ObservableObject {
             userDefaults.object(forKey: Self.showsVideoDetailPinnedProgressBarKey) as? Bool ?? false
         self.videoDetailAutoplayEnabled =
             Self.boolValue(forKey: Self.videoDetailAutoplayEnabledKey, in: userDefaults) ?? true
+        self.videoDetailLandscapeRotationAutoFullscreenEnabled =
+            Self.boolValue(forKey: Self.videoDetailLandscapeRotationAutoFullscreenEnabledKey, in: userDefaults)
+                ?? Self.defaultVideoDetailLandscapeRotationAutoFullscreenEnabled
+        self.videoPlaybackOrder =
+            userDefaults.string(
+                forKey: Self.videoPlaybackOrderKey
+            ).flatMap(VideoPlaybackOrder.init(rawValue:)) ?? .pause
         self.videoListenPlaybackOrder =
             userDefaults.string(
                 forKey: Self.videoListenPlaybackOrderKey
@@ -769,10 +785,12 @@ final class LibraryStore: ObservableObject {
         self.visibleDynamicFeedKinds = DynamicFeedKind.normalizedVisibleKinds(
             userDefaults.stringArray(forKey: Self.visibleDynamicFeedKindsKey)
         )
-        self.dynamicFeedLayoutMode =
+        let defaultDynamicLayoutMode =
             DynamicFeedLayoutMode(
-                rawValue: userDefaults.string(forKey: Self.dynamicFeedLayoutModeKey) ?? ""
-            ) ?? .list
+                rawValue: userDefaults.string(forKey: Self.dynamicFeedDefaultLayoutModeKey) ?? ""
+            ) ?? Self.defaultDynamicFeedLayoutMode
+        self.dynamicFeedDefaultLayoutMode = defaultDynamicLayoutMode
+        self.dynamicFeedLayoutMode = defaultDynamicLayoutMode
         self.homeFeedLayout =
             HomeFeedLayout(
                 rawValue: userDefaults.string(forKey: Self.homeFeedLayoutKey) ?? ""
@@ -1368,6 +1386,16 @@ final class LibraryStore: ObservableObject {
         userDefaults.set(isEnabled, forKey: Self.videoDetailAutoplayEnabledKey)
     }
 
+    func setVideoDetailLandscapeRotationAutoFullscreenEnabled(_ isEnabled: Bool) {
+        videoDetailLandscapeRotationAutoFullscreenEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.videoDetailLandscapeRotationAutoFullscreenEnabledKey)
+    }
+
+    func setVideoPlaybackOrder(_ order: VideoPlaybackOrder) {
+        videoPlaybackOrder = order
+        userDefaults.set(order.rawValue, forKey: Self.videoPlaybackOrderKey)
+    }
+
     func setVideoListenPlaybackOrder(_ order: VideoListenPlaybackOrder) {
         videoListenPlaybackOrder = order
         userDefaults.set(order.rawValue, forKey: Self.videoListenPlaybackOrderKey)
@@ -1587,9 +1615,35 @@ final class LibraryStore: ObservableObject {
         userDefaults.set(normalized.map(\.rawValue), forKey: Self.visibleDynamicFeedKindsKey)
     }
 
+    /// Updates the persisted default layout used whenever opening or returning to the Dynamic page,
+    /// and applies it to the active session layout immediately.
+    func setDynamicFeedDefaultLayoutMode(_ mode: DynamicFeedLayoutMode) {
+        dynamicFeedDefaultLayoutMode = mode
+        dynamicFeedLayoutMode = mode
+        userDefaults.set(mode.rawValue, forKey: Self.dynamicFeedDefaultLayoutModeKey)
+    }
+
+    /// Temporarily switches the Dynamic page layout for the current view session without overwriting
+    /// `dynamicFeedDefaultLayoutMode`.
     func setDynamicFeedLayoutMode(_ mode: DynamicFeedLayoutMode) {
         dynamicFeedLayoutMode = mode
-        userDefaults.set(mode.rawValue, forKey: Self.dynamicFeedLayoutModeKey)
+    }
+
+    /// Restores the active Dynamic page layout back to `dynamicFeedDefaultLayoutMode`.
+    func resetDynamicFeedLayoutModeToDefault() {
+        guard dynamicFeedLayoutMode != dynamicFeedDefaultLayoutMode else { return }
+        dynamicFeedLayoutMode = dynamicFeedDefaultLayoutMode
+    }
+
+    /// Resets the Dynamic page layout to its default when switching back into the Dynamic tab root,
+    /// while preserving a temporary in-page switch across pushed detail views.
+    func syncDynamicFeedLayoutModeOnTabSelectionChange(
+        from previousTab: AppTab,
+        to nextTab: AppTab,
+        isDynamicDetailPresented: Bool
+    ) {
+        guard nextTab == .dynamic, previousTab != .dynamic, !isDynamicDetailPresented else { return }
+        resetDynamicFeedLayoutModeToDefault()
     }
 
     func setHomeFeedLayout(_ layout: HomeFeedLayout) {

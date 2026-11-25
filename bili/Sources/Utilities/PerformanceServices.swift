@@ -4488,22 +4488,23 @@ private struct PlayableMediaWarmupSource: Sendable {
 
 @MainActor
 enum Haptics {
+    private static let lightImpactGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumImpactGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
     static func light() {
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.prepare()
-        generator.impactOccurred(intensity: 0.65)
+        lightImpactGenerator.impactOccurred(intensity: 0.65)
+        lightImpactGenerator.prepare()
     }
 
     static func medium() {
-        let generator = UIImpactFeedbackGenerator(style: .medium)
-        generator.prepare()
-        generator.impactOccurred(intensity: 0.75)
+        mediumImpactGenerator.impactOccurred(intensity: 0.75)
+        mediumImpactGenerator.prepare()
     }
 
     static func success() {
-        let generator = UINotificationFeedbackGenerator()
-        generator.prepare()
-        generator.notificationOccurred(.success)
+        notificationGenerator.notificationOccurred(.success)
+        notificationGenerator.prepare()
     }
 }
 
@@ -5175,11 +5176,17 @@ actor RemoteImageCache {
         case cancelled
     }
 
+    private struct ImageLoadWaiter {
+        let priority: RemoteImageLoadPriority
+        let continuation: CheckedContinuation<ImageTaskResult, Never>
+    }
+
     private struct InFlightImageLoad {
         let id: UUID
-        let task: Task<ImageTaskResult, Never>
+        let task: Task<Void, Never>
         let priorityHandle: BiliNetworkTaskPriorityHandle?
         var priority: RemoteImageLoadPriority
+        var waiters: [UUID: ImageLoadWaiter]
     }
 
     private var inFlight: [ImageCacheKey: InFlightImageLoad] = [:]
@@ -5222,6 +5229,9 @@ actor RemoteImageCache {
         guard cancelInFlight else { return }
         for load in inFlight.values {
             load.task.cancel()
+            for waiter in load.waiters.values {
+                waiter.continuation.resume(returning: .cancelled)
+            }
         }
         inFlight.removeAll()
         failedLoads.removeAll()
@@ -5232,6 +5242,9 @@ actor RemoteImageCache {
         RemoteImageCDNHealthMemory.shared.reset()
         for load in inFlight.values {
             load.task.cancel()
+            for waiter in load.waiters.values {
+                waiter.continuation.resume(returning: .cancelled)
+            }
         }
         inFlight.removeAll()
         failedLoads.removeAll()
@@ -5506,37 +5519,77 @@ actor RemoteImageCache {
             return .failed
         }
 
-        if cachePolicy == .standard, var load = inFlight[key] {
-            if RemoteImageDiagnosticsSettings.isRecordingEnabled {
-                inFlightReuseCount += 1
-            }
-            if priority == .visible,
-                load.priority == .prefetch
-            {
-                load.priority = .visible
-                load.priorityHandle?.promote(to: priority.networkTaskPriority)
-                inFlight[key] = load
-                ResourceLoadingDiagnostics.shared.record(.visibleImagePromoted)
-            }
-            touchDiskRequest(key)
-            let result = await load.task.value
-            finish(key: key, loadID: load.id, result: result)
-            return result
-        }
+        guard !Task.isCancelled else { return .cancelled }
 
-        let load = makeLoadTask(
-            url: url,
-            originalURL: originalURL,
-            scale: scale,
-            targetPixelSize: targetPixelSize,
-            cachePolicy: cachePolicy,
-            priority: priority,
-            decodePolicy: decodePolicy
-        )
-        inFlight[key] = load
-        let result = await load.task.value
-        finish(key: key, loadID: load.id, result: result)
-        return result
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                if cachePolicy == .standard, var load = inFlight[key] {
+                    if RemoteImageDiagnosticsSettings.isRecordingEnabled {
+                        inFlightReuseCount += 1
+                    }
+                    load.waiters[waiterID] = ImageLoadWaiter(
+                        priority: priority,
+                        continuation: continuation
+                    )
+                    if priority == .visible,
+                        load.priority == .prefetch
+                    {
+                        load.priority = .visible
+                        load.priorityHandle?.promote(to: priority.networkTaskPriority)
+                        ResourceLoadingDiagnostics.shared.record(.visibleImagePromoted)
+                    }
+                    inFlight[key] = load
+                    touchDiskRequest(key)
+                    return
+                }
+
+                let load = makeLoadTask(
+                    key: key,
+                    url: url,
+                    originalURL: originalURL,
+                    scale: scale,
+                    targetPixelSize: targetPixelSize,
+                    cachePolicy: cachePolicy,
+                    priority: priority,
+                    decodePolicy: decodePolicy,
+                    initialWaiterID: waiterID,
+                    initialContinuation: continuation
+                )
+                inFlight[key] = load
+            }
+        } onCancel: {
+            Task {
+                await self.cancelWaiter(waiterID, for: key)
+            }
+        }
+    }
+
+    private func cancelWaiter(
+        _ waiterID: UUID,
+        for key: ImageCacheKey
+    ) {
+        guard var load = inFlight[key],
+            let waiter = load.waiters.removeValue(forKey: waiterID)
+        else { return }
+        if load.waiters.isEmpty {
+            inFlight[key] = nil
+            diskRequests[key] = nil
+            load.task.cancel()
+        } else {
+            let remainingPriority: RemoteImageLoadPriority =
+                load.waiters.values.contains(where: { $0.priority == .visible }) ? .visible : .prefetch
+            if load.priority != remainingPriority {
+                load.priority = remainingPriority
+                load.priorityHandle?.setPriority(remainingPriority.networkTaskPriority)
+            }
+            inFlight[key] = load
+        }
+        waiter.continuation.resume(returning: .cancelled)
     }
 
     private func finish(
@@ -5544,7 +5597,7 @@ actor RemoteImageCache {
         loadID: UUID,
         result: ImageTaskResult
     ) {
-        guard inFlight[key]?.id == loadID else { return }
+        guard let load = inFlight[key], load.id == loadID else { return }
         inFlight[key] = nil
         if case .image(let image, let sourcePixelSize) = result {
             if let sourcePixelSize {
@@ -5564,6 +5617,9 @@ actor RemoteImageCache {
         } else {
             diskRequests[key] = nil
             failedLoads[key] = Date()
+        }
+        for waiter in load.waiters.values {
+            waiter.continuation.resume(returning: result)
         }
     }
 
@@ -5588,13 +5644,16 @@ actor RemoteImageCache {
     }
 
     private func makeLoadTask(
+        key: ImageCacheKey,
         url: URL,
         originalURL: URL,
         scale: CGFloat,
         targetPixelSize: Int?,
         cachePolicy: RemoteImageCachePolicy,
         priority: RemoteImageLoadPriority,
-        decodePolicy: RemoteImageDecodePolicy
+        decodePolicy: RemoteImageDecodePolicy,
+        initialWaiterID: UUID,
+        initialContinuation: CheckedContinuation<ImageTaskResult, Never>
     ) -> InFlightImageLoad {
         let session = session
         let effectiveTargetPixelSize = effectiveTargetPixelSize(
@@ -5607,12 +5666,7 @@ actor RemoteImageCache {
         let retryPolicy: BiliNetworkRetryPolicy = usesCDNFailover ? .imageFailover : .image
         if cachePolicy == .standard {
             recordDiskRequest(
-                key: cacheKey(
-                    for: url,
-                    scale: scale,
-                    targetPixelSize: targetPixelSize,
-                    decodePolicy: decodePolicy
-                ),
+                key: key,
                 request: request
             )
         }
@@ -5623,73 +5677,78 @@ actor RemoteImageCache {
             for: url,
             originalURL: originalURL
         )
+        let loadID = UUID()
         let networkPriority = priority.networkTaskPriority
         let priorityHandle = BiliNetworkTaskPriorityHandle(priority: networkPriority)
-        let task = Task(priority: priority.taskPriority) { () -> ImageTaskResult in
-            guard !Task.isCancelled else {
-                RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
-                return .cancelled
-            }
-            do {
-                let (data, response) = try await BiliNetworkRetry.data(
-                    session: session,
-                    request: request,
-                    priority: networkPriority,
-                    priorityHandle: priorityHandle,
-                    policy: retryPolicy
-                )
+        let task = Task(priority: priority.taskPriority) { [weak self] in
+            let result: ImageTaskResult = await {
                 guard !Task.isCancelled else {
                     RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
                     return .cancelled
                 }
-                guard let response = response as? HTTPURLResponse else {
-                    RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
-                    return .failed
-                }
-                guard (200..<300).contains(response.statusCode) else {
-                    if RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: response.statusCode) {
+                do {
+                    let (data, response) = try await BiliNetworkRetry.data(
+                        session: session,
+                        request: request,
+                        priority: networkPriority,
+                        priorityHandle: priorityHandle,
+                        policy: retryPolicy
+                    )
+                    guard !Task.isCancelled else {
+                        RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
+                        return .cancelled
+                    }
+                    guard let response = response as? HTTPURLResponse else {
+                        RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
+                        return .failed
+                    }
+                    guard (200..<300).contains(response.statusCode) else {
+                        if RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: response.statusCode) {
+                            RemoteImageCDNHealthMemory.shared.recordTransientFailure(
+                                for: url
+                            )
+                        } else {
+                            RemoteImageCDNHealthMemory.shared.recordHTTPFailure(for: url)
+                        }
+                        return .failed
+                    }
+                    RemoteImageCDNHealthMemory.shared.recordSuccess(
+                        for: url
+                    )
+                    guard
+                        let decoded = UIImage.downsampledImage(
+                            data: data, scale: scale, targetPixelSize: effectiveTargetPixelSize)
+                    else {
+                        RemoteImageCDNHealthMemory.shared.recordDecodeFailure(for: url)
+                        return .failed
+                    }
+                    let sourcePixelSize = UIImage.sourcePixelSize(data: data)
+                    guard !decoded.hasAlphaChannel else {
+                        return .image(decoded, sourcePixelSize: sourcePixelSize)
+                    }
+                    return .image(decoded.preparingForDisplay() ?? decoded, sourcePixelSize: sourcePixelSize)
+                } catch {
+                    if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                        RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
+                        return .cancelled
+                    } else if RemoteImageCDNFailoverPolicy.shouldDemote(error: error) {
                         RemoteImageCDNHealthMemory.shared.recordTransientFailure(
                             for: url
                         )
                     } else {
-                        RemoteImageCDNHealthMemory.shared.recordHTTPFailure(for: url)
+                        RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
                     }
                     return .failed
                 }
-                RemoteImageCDNHealthMemory.shared.recordSuccess(
-                    for: url
-                )
-                guard
-                    let decoded = UIImage.downsampledImage(
-                        data: data, scale: scale, targetPixelSize: effectiveTargetPixelSize)
-                else {
-                    RemoteImageCDNHealthMemory.shared.recordDecodeFailure(for: url)
-                    return .failed
-                }
-                let sourcePixelSize = UIImage.sourcePixelSize(data: data)
-                guard !decoded.hasAlphaChannel else {
-                    return .image(decoded, sourcePixelSize: sourcePixelSize)
-                }
-                return .image(decoded.preparingForDisplay() ?? decoded, sourcePixelSize: sourcePixelSize)
-            } catch {
-                if Task.isCancelled || (error as? URLError)?.code == .cancelled {
-                    RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
-                    return .cancelled
-                } else if RemoteImageCDNFailoverPolicy.shouldDemote(error: error) {
-                    RemoteImageCDNHealthMemory.shared.recordTransientFailure(
-                        for: url
-                    )
-                } else {
-                    RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
-                }
-                return .failed
-            }
+            }()
+            await self?.finish(key: key, loadID: loadID, result: result)
         }
         return InFlightImageLoad(
-            id: UUID(),
+            id: loadID,
             task: task,
             priorityHandle: priorityHandle,
-            priority: priority
+            priority: priority,
+            waiters: [initialWaiterID: ImageLoadWaiter(priority: priority, continuation: initialContinuation)]
         )
     }
 

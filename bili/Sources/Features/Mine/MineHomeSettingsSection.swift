@@ -1,17 +1,31 @@
 import SwiftUI
 
 struct MineHomeSettingsSection: View {
+    @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
     @EnvironmentObject private var homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore
     @EnvironmentObject private var sessionStore: SessionStore
     @ObservedObject var libraryStore: LibraryStore
 
+    private var availableHomeFeedLayouts: [HomeFeedLayout] {
+        AdaptiveLayoutPolicy.availableHomeFeedLayouts(
+            restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid
+        )
+    }
+
+    private var displayedHomeFeedLayout: HomeFeedLayout {
+        AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            libraryStore.homeFeedLayout,
+            restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid
+        )
+    }
+
     var body: some View {
         Section("首页") {
             Picker(selection: Binding(
-                get: { libraryStore.homeFeedLayout },
+                get: { displayedHomeFeedLayout },
                 set: { libraryStore.setHomeFeedLayout($0) }
             )) {
-                ForEach(HomeFeedLayout.allCases) { layout in
+                ForEach(availableHomeFeedLayouts) { layout in
                     Text(layout.title).tag(layout)
                 }
             } label: {

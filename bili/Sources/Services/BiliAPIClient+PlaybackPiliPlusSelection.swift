@@ -149,7 +149,7 @@ extension BiliAPIClient {
                     base: baseURL,
                     path: "/x/player/wbi/playurl",
                     query: WBISigner.sign(query, keys: keys),
-                    referer: "https://www.bilibili.com/video/\(bvid)",
+                    referer: "https://www.bilibili.com/video/\(BiliVideoID.canonicalPlayableID(bvid))",
                     userAgent: userAgent(for: .web),
                     cookieHeader: context.cookieHeader,
                     cachePolicy: .reloadIgnoringLocalCacheData,

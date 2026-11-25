@@ -36,11 +36,6 @@ struct HomeTopBar: ToolbarContent {
     let onSelect: (HomePageSelection) -> Void
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            FeedToolbarTitle(title: selection.title, state: titleState, accessibilityID: "home.feed.title")
-        }
-        .sharedBackgroundVisibility(.hidden)
-
         if let liveViewModel {
             ToolbarItem(placement: .topBarTrailing) {
                 LiveRefreshToolbarButton(
@@ -104,6 +99,33 @@ struct FeedScrolledToolbarTitle: View {
             Color.clear
                 .frame(width: 1, height: 1)
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+extension View {
+    /// Floats a root feed large title in the inline navigation-bar leading slot
+    /// outside `UINavigationBar` (matching Ibili's `FeedChromeFloatingTitle`).
+    /// Keeping borderless `.sharedBackgroundVisibility(.hidden)` text out of
+    /// `UINavigationBar` allows iOS 26/27 `.scrollEdgeEffectStyle(.automatic)` to
+    /// render a clean status-bar-only progressive blur without a full-navbar hard edge.
+    @ViewBuilder
+    func rootFloatingFeedTitle(
+        _ title: String,
+        state: FeedChromeTitleState,
+        accessibilityID: String,
+        isEnabled: Bool = true
+    ) -> some View {
+        overlay(alignment: .topLeading) {
+            if isEnabled {
+                FeedScrolledToolbarTitle(
+                    title: title,
+                    accessibilityID: accessibilityID,
+                    state: state
+                )
+                .padding(.leading, 20)
+                .offset(y: -50)
+            }
         }
     }
 }

@@ -2068,11 +2068,14 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                                     context: renderContext,
                                     renderState: renderState,
                                     actions: nativeActions,
-                                    progressStyle: .telegram,
+                                    progressStyle: resolvedProgressStyle,
                                     isFullscreenActiveOverride: isPortraitFullscreen ? true : nil
                                 )
                             ),
-                            usesFullscreenSafeArea: isPortraitFullscreen
+                            usesFullscreenSafeArea: isPortraitFullscreen,
+                            usesEdgeToEdgeBottomProgress: usesPortraitBottomEdgeProgressBar,
+                            scrubState: renderContext.seekPreviewModel.scrubState,
+                            allowsProgressOnlyOverlay: renderContext.configuration.showsPlaybackControls
                         )
                         .zIndex(3)
 
@@ -2310,6 +2313,17 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
 
     private var isAudioOnlyPlayback: Bool {
         overlaySnapshot.playbackContentMode == .audioOnly
+    }
+
+    private var usesPortraitBottomEdgeProgressBar: Bool {
+        !isLandscape
+            && !isPortraitFullscreen
+            && !rotationCoordinator.isInPlaceFullscreen
+            && !isAudioOnlyPlayback
+    }
+
+    private var resolvedProgressStyle: PlayerNativeProgressStyle {
+        usesPortraitBottomEdgeProgressBar ? .bottomEdgeHairline : .telegram
     }
 
     private var effectivePictureInPictureEnabled: Bool {
@@ -3163,6 +3177,21 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
 
                 if !detailViewModel.isVideoListenModeEnabled {
                     NavigationLink {
+                        SurfaceOnlyVideoPlaybackOrderPage(
+                            libraryStore: libraryStore,
+                            closeSheet: close
+                        )
+                    } label: {
+                        HStack {
+                            Label("播放顺序", systemImage: libraryStore.videoPlaybackOrder.systemImage)
+                            Spacer()
+                            Text(libraryStore.videoPlaybackOrder.title)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("ui.player.playbackOrder")
+
+                    NavigationLink {
                         SurfaceOnlyDanmakuSettingsPage(
                             detailViewModel: detailViewModel,
                             toggleDanmaku: onToggleDanmaku,
@@ -3636,6 +3665,17 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
 
                     if !detailViewModel.isVideoListenModeEnabled {
                         SurfaceOnlyLandscapeMenuRow(
+                            title: "播放顺序",
+                            systemImage: libraryStore.videoPlaybackOrder.systemImage,
+                            accessory: libraryStore.videoPlaybackOrder.title,
+                            showsChevron: true
+                        ) {
+                            page = .playbackOrder
+                        }
+
+                        Divider().padding(.leading, 44)
+
+                        SurfaceOnlyLandscapeMenuRow(
                             title: "弹幕设置",
                             systemImage: "text.bubble",
                             accessory: nil,
@@ -3933,22 +3973,43 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
     private var playbackOrderPage: some View {
         ScrollView {
             VStack(spacing: 0) {
-                ForEach(Array(VideoListenPlaybackOrder.allCases.enumerated()), id: \.element.id) { index, order in
-                    SurfaceOnlyLandscapeMenuRow(
-                        title: order.title,
-                        subtitle: order.subtitle,
-                        systemImage: libraryStore.videoListenPlaybackOrder == order
-                            ? "checkmark.circle.fill"
-                            : order.systemImage,
-                        accessory: nil,
-                        showsChevron: false
-                    ) {
-                        libraryStore.setVideoListenPlaybackOrder(order)
-                        close()
-                    }
+                if detailViewModel.isVideoListenModeEnabled {
+                    ForEach(Array(VideoListenPlaybackOrder.allCases.enumerated()), id: \.element.id) { index, order in
+                        SurfaceOnlyLandscapeMenuRow(
+                            title: order.title,
+                            subtitle: order.subtitle,
+                            systemImage: libraryStore.videoListenPlaybackOrder == order
+                                ? "checkmark.circle.fill"
+                                : order.systemImage,
+                            accessory: nil,
+                            showsChevron: false
+                        ) {
+                            libraryStore.setVideoListenPlaybackOrder(order)
+                            close()
+                        }
 
-                    if index < VideoListenPlaybackOrder.allCases.count - 1 {
-                        Divider().padding(.leading, 44)
+                        if index < VideoListenPlaybackOrder.allCases.count - 1 {
+                            Divider().padding(.leading, 44)
+                        }
+                    }
+                } else {
+                    ForEach(Array(VideoPlaybackOrder.allCases.enumerated()), id: \.element.id) { index, order in
+                        SurfaceOnlyLandscapeMenuRow(
+                            title: order.title,
+                            subtitle: order.subtitle,
+                            systemImage: libraryStore.videoPlaybackOrder == order
+                                ? "checkmark.circle.fill"
+                                : order.systemImage,
+                            accessory: nil,
+                            showsChevron: false
+                        ) {
+                            libraryStore.setVideoPlaybackOrder(order)
+                            close()
+                        }
+
+                        if index < VideoPlaybackOrder.allCases.count - 1 {
+                            Divider().padding(.leading, 44)
+                        }
                     }
                 }
             }
@@ -4203,7 +4264,7 @@ private struct SurfaceOnlyQualityChoicesPage: View {
         .foregroundStyle(.primary)
         .navigationTitle("清晰度")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .softTopScrollEdgeContainer()
     }
 }
 
@@ -4256,7 +4317,7 @@ private struct SurfaceOnlyAudioChoicesPage: View {
         .foregroundStyle(.primary)
         .navigationTitle("音质")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .softTopScrollEdgeContainer()
     }
 
     private func audioChoiceLabel(
@@ -4381,10 +4442,47 @@ private struct SurfaceOnlyVideoListenQueuePage: View {
         .foregroundStyle(.primary)
         .navigationTitle("播放列表")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .softTopScrollEdgeContainer()
         .task {
             await detailViewModel.prepareVideoListenQueue()
         }
+    }
+}
+
+private struct SurfaceOnlyVideoPlaybackOrderPage: View {
+    @ObservedObject var libraryStore: LibraryStore
+    let closeSheet: () -> Void
+
+    var body: some View {
+        List {
+            ForEach(VideoPlaybackOrder.allCases) { order in
+                Button {
+                    libraryStore.setVideoPlaybackOrder(order)
+                    closeSheet()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(order.title)
+                            Text(order.subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: libraryStore.videoPlaybackOrder == order
+                            ? "checkmark.circle.fill"
+                            : order.systemImage)
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .listRowBackground(Color.clear)
+        .listStyle(.plain)
+        .background(Color.clear)
+        .foregroundStyle(.primary)
+        .navigationTitle("播放顺序")
+        .navigationBarTitleDisplayMode(.inline)
+        .softTopScrollEdgeContainer()
     }
 }
 
@@ -4421,7 +4519,7 @@ private struct SurfaceOnlyVideoListenPlaybackOrderPage: View {
         .foregroundStyle(.primary)
         .navigationTitle("播放顺序")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .softTopScrollEdgeContainer()
     }
 }
 
@@ -4452,7 +4550,7 @@ private struct SurfaceOnlyVideoListenSleepTimerPage: View {
         .foregroundStyle(.primary)
         .navigationTitle("定时关闭")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .softTopScrollEdgeContainer()
     }
 }
 
@@ -4756,6 +4854,6 @@ private struct SurfaceOnlyRateChoicesPage: View {
         .foregroundStyle(.primary)
         .navigationTitle("倍速")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .softTopScrollEdgeContainer()
     }
 }

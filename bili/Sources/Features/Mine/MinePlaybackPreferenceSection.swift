@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
+    @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var showsLargeScreenRotationSettings
     @ObservedObject var libraryStore: LibraryStore
     let showsBasicPreferences: Bool
     let showsAdvancedPreferences: Bool
@@ -20,6 +21,10 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 playbackPreferenceSummary
                 playbackAutoOptimizationPicker
                 videoDetailAutoplayToggle
+                videoPlaybackOrderPicker
+                if showsLargeScreenRotationSettings {
+                    videoDetailLandscapeRotationAutoFullscreenToggle
+                }
                 pictureInPictureToggle
                 playbackHistorySyncThresholdPicker
                 preferredVideoQualityPicker
@@ -32,7 +37,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             } header: {
                 Text("播放体验")
             } footer: {
-                Text("关闭详情自动播放后，进入视频详情页会先停在首帧，需手动点播放。播放满 \(libraryStore.playbackHistorySyncThresholdSeconds) 秒后同步观看记录并用于下次续播；未满不会上报。")
+                Text(basicPreferencesFooterText)
             }
 
             Section {
@@ -128,6 +133,12 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
         }
     }
 
+    private var basicPreferencesFooterText: String {
+        let base = "关闭详情自动播放后，进入视频详情页会先停在首帧，需手动点播放。播放满 \(libraryStore.playbackHistorySyncThresholdSeconds) 秒后同步观看记录并用于下次续播；未满不会上报。"
+        guard showsLargeScreenRotationSettings else { return base }
+        return "\(base)开启竖屏转横屏自动全屏后，在视频播放页由竖屏旋转至横屏会直接进入全屏，点退出全屏可切回横屏分栏布局。"
+    }
+
     private var videoDetailAutoplayToggle: some View {
         Toggle(isOn: Binding(
             get: { libraryStore.videoDetailAutoplayEnabled },
@@ -135,6 +146,31 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
         )) {
             MineSettingsLabel("进入详情自动播放", systemImage: "play.circle")
         }
+    }
+
+    private var videoPlaybackOrderPicker: some View {
+        Picker(selection: Binding(
+            get: { libraryStore.videoPlaybackOrder },
+            set: { libraryStore.setVideoPlaybackOrder($0) }
+        )) {
+            ForEach(VideoPlaybackOrder.allCases) { order in
+                Text(order.title).tag(order)
+            }
+        } label: {
+            MineSettingsLabel("播放顺序", systemImage: "repeat")
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("mine.settings.playback.videoPlaybackOrder")
+    }
+
+    private var videoDetailLandscapeRotationAutoFullscreenToggle: some View {
+        Toggle(isOn: Binding(
+            get: { libraryStore.videoDetailLandscapeRotationAutoFullscreenEnabled },
+            set: { libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled($0) }
+        )) {
+            MineSettingsLabel("竖屏转横屏自动全屏", systemImage: "rectangle.landscape.rotate")
+        }
+        .accessibilityIdentifier("settings.playback.landscapeRotationAutoFullscreen")
     }
 
     private var playbackHistorySyncThresholdPicker: some View {

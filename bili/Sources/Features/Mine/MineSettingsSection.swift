@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MineSettingsSection: View {
+    @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
     @ObservedObject var libraryStore: LibraryStore
     let onOpenRoute: (MineOverlayRoute) -> Void
 
@@ -114,7 +115,11 @@ struct MineSettingsSection: View {
             .filter(\.participatesInRootTabVisibilitySettings)
             .map(\.title)
             .joined(separator: "、")
-        var parts = [libraryStore.appearanceMode.title, tabs]
+        var parts = [
+            libraryStore.appearanceMode.title,
+            "动态：\(libraryStore.dynamicFeedDefaultLayoutMode.title)",
+            tabs
+        ]
         if libraryStore.force120HzScrollingEnabled {
             parts.append("120Hz")
         }
@@ -129,7 +134,11 @@ struct MineSettingsSection: View {
 
     private var homeAndSearchSummary: String {
         let hotSearch = libraryStore.showsHotSearches ? "热搜开启" : "热搜关闭"
-        return "\(libraryStore.homeFeedLayout.title) · \(libraryStore.homeRecommendFeedSourcePreference.title) · \(hotSearch)"
+        let effectiveLayout = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            libraryStore.homeFeedLayout,
+            restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid
+        )
+        return "\(effectiveLayout.title) · \(libraryStore.homeRecommendFeedSourcePreference.title) · \(hotSearch)"
     }
 
     private var privacySummary: String {

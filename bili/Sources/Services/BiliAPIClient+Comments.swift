@@ -152,7 +152,8 @@ extension BiliAPIClient {
                 "business": "reply",
                 "web_location": "333.1245"
             ],
-            referer: "https://www.bilibili.com/"
+            referer: "https://www.bilibili.com/",
+            responseCachePolicy: .long
         )
         guard response.code == 0 else {
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)

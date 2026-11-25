@@ -567,7 +567,7 @@ struct AccountPrivateMessageConversationView: View {
         }
         .navigationTitle(session.actor.name)
         .toolbarTitleDisplayMode(.inline)
-        .toolbarBackground(.automatic, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .nativeTopScrollEdgeEffect()
         .toolbar {
             ToolbarItem(placement: .principal) {

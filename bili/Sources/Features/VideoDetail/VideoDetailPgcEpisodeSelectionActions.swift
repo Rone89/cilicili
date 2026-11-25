@@ -1,9 +1,14 @@
 import Foundation
 
 extension VideoDetailViewModel {
-    func selectPgcEpisode(_ video: VideoItem) {
+    func selectPgcEpisode(_ video: VideoItem, startsFromBeginning: Bool = false) {
         guard !isPlaybackTerminatedForNavigation else { return }
         guard video.isPGCEpisode, video.bvid != detail.bvid || video.cid != selectedCID else { return }
+        if !startsFromBeginning {
+            playbackCompletionTask?.cancel()
+            playbackCompletionTask = nil
+            playbackCompletionTaskToken = nil
+        }
         captureVideoListenPlaybackIntentForContentSwitch()
         saveCurrentPlaybackProgressBeforeContentSwitch()
 
@@ -13,7 +18,7 @@ extension VideoDetailViewModel {
         selectedCID = video.cid ?? video.pages?.first?.cid
         hasResolvedDetailMetadata = true
         manuallySelectedPageCID = nil
-        didResolveCloudHistoryResume = false
+        didResolveCloudHistoryResume = startsFromBeginning
         pendingPlaybackHistoryResumeTime = nil
         pendingPlaybackHistoryResumeCID = nil
         resumeDiagnostics = .none

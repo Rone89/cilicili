@@ -108,8 +108,13 @@ final class UploaderFavoriteFolderViewModel: ObservableObject {
         }
     }
 
+    private static let paginationPrefetchWindow = 4
+
     func loadMoreIfNeeded(current: AccountVideoEntry) async {
-        guard entries.last?.id == current.id, loadMoreState == .idle else { return }
+        guard loadMoreState == .idle,
+              let index = entries.lastIndex(where: { $0.id == current.id }),
+              index >= max(0, entries.count - Self.paginationPrefetchWindow)
+        else { return }
         await loadMore()
     }
 

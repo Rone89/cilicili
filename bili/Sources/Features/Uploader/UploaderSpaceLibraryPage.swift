@@ -67,8 +67,7 @@ private struct UploaderSpaceLibraryContent: View {
                 await model.previewModel.loadFavoriteFolderPreviews(folderIDs: model.folders.map { $0.folder.id })
             }
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .nativeBottomScrollEdgeBlur()
+        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

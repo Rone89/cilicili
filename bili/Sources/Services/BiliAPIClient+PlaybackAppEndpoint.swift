@@ -84,10 +84,11 @@ extension BiliAPIClient {
         // 真正的 app 播放地址端点是 api.bilibili.com/x/player/playurl（appkey + access_key +
         // appsec 签名）。app.bilibili.com/x/v2/playurl 不存在，之前对该地址的请求会返回
         // 非 JSON 载荷（DecodingError.dataCorrupted），现予修正。
+        let idParam = BiliVideoID.playURLIdentifierQueryItem(for: bvid)
         let query = BiliAppSigner.sign(
             [
                 "access_key": accessKey,
-                "bvid": bvid,
+                idParam.key: idParam.value,
                 "cid": String(cid),
                 "fnval": "4048",
                 "fnver": "0",

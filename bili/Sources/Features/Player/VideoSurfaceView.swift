@@ -237,6 +237,9 @@ final class VideoSurfaceContainerView: UIView {
 
     func setPlayerViewModel(_ viewModel: PlayerStateViewModel, prefersNativePlaybackControls: Bool) {
         cancelDeferredSurfaceDetach()
+        let bindingChanged = playerViewModel !== viewModel
+            || self.prefersNativePlaybackControls != prefersNativePlaybackControls
+            || isPendingSurfaceDetach
         if playerViewModel !== viewModel || isPendingSurfaceDetach {
             surfaceBindingGeneration &+= 1
         }
@@ -246,60 +249,46 @@ final class VideoSurfaceContainerView: UIView {
         if !prefersNativePlaybackControls {
             setNativePlaybackControllerEnabled(false)
         }
-        configureNativeSurfaceGestures()
+        if bindingChanged {
+            configureNativeSurfaceGestures()
+        }
     }
 
     func setPictureInPictureEnabled(_ isEnabled: Bool) {
-        guard isPictureInPictureEnabled != isEnabled else {
-            configureNativePlayerViewController()
-            return
-        }
+        guard isPictureInPictureEnabled != isEnabled else { return }
         isPictureInPictureEnabled = isEnabled
         configureNativePlayerViewController()
     }
 
     func setAutomaticPictureInPictureFromInlineAllowed(_ isAllowed: Bool) {
-        guard allowsAutomaticPictureInPictureFromInline != isAllowed else {
-            configureNativePlayerViewController()
-            return
-        }
+        guard allowsAutomaticPictureInPictureFromInline != isAllowed else { return }
         allowsAutomaticPictureInPictureFromInline = isAllowed
         configureNativePlayerViewController()
     }
 
     func setNativeAllowsPictureInPicturePlayback(_ isAllowed: Bool?) {
+        guard nativeAllowsPictureInPicturePlaybackOverride != isAllowed else { return }
         nativeAllowsPictureInPicturePlaybackOverride = isAllowed
         nativePlayerViewController.nativeAllowsPictureInPicturePlaybackOverride = isAllowed
         configureNativePlayerViewController()
     }
 
     func setShowsSystemPlaybackControls(_ showsPlaybackControls: Bool) {
-        guard showsSystemPlaybackControls != showsPlaybackControls else {
-            configureNativePlayerViewController()
-            configureNativeSurfaceGestures()
-            return
-        }
+        guard showsSystemPlaybackControls != showsPlaybackControls else { return }
         showsSystemPlaybackControls = showsPlaybackControls
         configureNativePlayerViewController()
         configureNativeSurfaceGestures()
     }
 
     func setEnablesNativeSurfaceGestures(_ isEnabled: Bool) {
-        guard enablesNativeSurfaceGestures != isEnabled else {
-            configureNativePlayerViewController()
-            configureNativeSurfaceGestures()
-            return
-        }
+        guard enablesNativeSurfaceGestures != isEnabled else { return }
         enablesNativeSurfaceGestures = isEnabled
         configureNativePlayerViewController()
         configureNativeSurfaceGestures()
     }
 
     func setShowsSystemPlaybackSpeeds(_ showsSpeeds: Bool) {
-        guard showsSystemPlaybackSpeeds != showsSpeeds else {
-            configureNativePlayerViewController()
-            return
-        }
+        guard showsSystemPlaybackSpeeds != showsSpeeds else { return }
         showsSystemPlaybackSpeeds = showsSpeeds
         configureNativePlayerViewController()
     }
@@ -719,33 +708,66 @@ final class VideoSurfaceContainerView: UIView {
     }
 
     private func configureNativePlayerViewController() {
-        overrideUserInterfaceStyle = .dark
-        drawableView.overrideUserInterfaceStyle = .dark
-        nativePlayerViewController.overrideUserInterfaceStyle = .dark
-        nativePlayerViewController.view.overrideUserInterfaceStyle = .dark
+        if overrideUserInterfaceStyle != .dark {
+            overrideUserInterfaceStyle = .dark
+        }
+        if drawableView.overrideUserInterfaceStyle != .dark {
+            drawableView.overrideUserInterfaceStyle = .dark
+        }
+        if nativePlayerViewController.overrideUserInterfaceStyle != .dark {
+            nativePlayerViewController.overrideUserInterfaceStyle = .dark
+        }
+        if nativePlayerViewController.view.overrideUserInterfaceStyle != .dark {
+            nativePlayerViewController.view.overrideUserInterfaceStyle = .dark
+        }
         nativePlayerViewController.nativeAllowsPictureInPicturePlaybackOverride =
             nativeAllowsPictureInPicturePlaybackOverride
-        nativePlayerViewController.showsPlaybackControls = effectiveShowsSystemPlaybackControls
-        nativePlayerViewController.allowsVideoFrameAnalysis =
-            !showsSystemPlaybackControls && enablesNativeSurfaceGestures
-        nativePlayerViewController.speeds = showsSystemPlaybackSpeeds
-            ? AVPlaybackSpeed.systemDefaultSpeeds
-            : []
-        nativePlayerViewController.videoGravity = .resizeAspect
+        let desiredShowsPlaybackControls = effectiveShowsSystemPlaybackControls
+        if nativePlayerViewController.showsPlaybackControls != desiredShowsPlaybackControls {
+            nativePlayerViewController.showsPlaybackControls = desiredShowsPlaybackControls
+        }
+        let desiredAllowsVideoFrameAnalysis = !showsSystemPlaybackControls && enablesNativeSurfaceGestures
+        if nativePlayerViewController.allowsVideoFrameAnalysis != desiredAllowsVideoFrameAnalysis {
+            nativePlayerViewController.allowsVideoFrameAnalysis = desiredAllowsVideoFrameAnalysis
+        }
+        let desiredSpeeds = showsSystemPlaybackSpeeds ? AVPlaybackSpeed.systemDefaultSpeeds : []
+        if nativePlayerViewController.speeds.map(\.rate) != desiredSpeeds.map(\.rate) {
+            nativePlayerViewController.speeds = desiredSpeeds
+        }
+        if nativePlayerViewController.videoGravity != .resizeAspect {
+            nativePlayerViewController.videoGravity = .resizeAspect
+        }
         let effectivePictureInPictureEnabled =
             nativeAllowsPictureInPicturePlaybackOverride ?? isPictureInPictureEnabled
         let isPictureInPictureAllowed = effectivePictureInPictureEnabled
             && AVPictureInPictureController.isPictureInPictureSupported()
-        nativePlayerViewController.allowsPictureInPicturePlayback = isPictureInPictureAllowed
-        nativePlayerViewController.canStartPictureInPictureAutomaticallyFromInline =
+        if nativePlayerViewController.allowsPictureInPicturePlayback != isPictureInPictureAllowed {
+            nativePlayerViewController.allowsPictureInPicturePlayback = isPictureInPictureAllowed
+        }
+        let desiredAutoInlinePiP =
             isPictureInPictureAllowed && isPictureInPictureEnabled && allowsAutomaticPictureInPictureFromInline
-        nativePlayerViewController.requiresLinearPlayback = false
-        nativePlayerViewController.updatesNowPlayingInfoCenter = false
+        if nativePlayerViewController.canStartPictureInPictureAutomaticallyFromInline != desiredAutoInlinePiP {
+            nativePlayerViewController.canStartPictureInPictureAutomaticallyFromInline = desiredAutoInlinePiP
+        }
+        if nativePlayerViewController.requiresLinearPlayback {
+            nativePlayerViewController.requiresLinearPlayback = false
+        }
+        if nativePlayerViewController.updatesNowPlayingInfoCenter {
+            nativePlayerViewController.updatesNowPlayingInfoCenter = false
+        }
         // 全屏进出完全交给系统全屏按钮与 AVKit 转场，不自动进出。
-        nativePlayerViewController.entersFullScreenWhenPlaybackBegins = false
-        nativePlayerViewController.exitsFullScreenWhenPlaybackEnds = false
-        nativePlayerViewController.view.backgroundColor = .black
-        nativePlayerViewController.view.isOpaque = true
+        if nativePlayerViewController.entersFullScreenWhenPlaybackBegins {
+            nativePlayerViewController.entersFullScreenWhenPlaybackBegins = false
+        }
+        if nativePlayerViewController.exitsFullScreenWhenPlaybackEnds {
+            nativePlayerViewController.exitsFullScreenWhenPlaybackEnds = false
+        }
+        if nativePlayerViewController.view.backgroundColor != .black {
+            nativePlayerViewController.view.backgroundColor = .black
+        }
+        if !nativePlayerViewController.view.isOpaque {
+            nativePlayerViewController.view.isOpaque = true
+        }
     }
 
     private func configureNativeSurfaceGestures() {

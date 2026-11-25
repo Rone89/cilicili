@@ -131,6 +131,13 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         contentState.suppressesInteractiveContentActions = false
     }
 
+    func prepareForInPlaceFullscreenPortraitExit() {
+        currentPlayerHeight = nil
+        if let lastEmbeddedSafeAreaInsets {
+            applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets)
+        }
+    }
+
     /// 全屏/横屏布局不消费顶部安全区，也不展示竖屏底部内容区。仅在非全屏竖屏态
     /// 采集并保留嵌入安全区，确保横屏退回竖屏首帧即有正确顶栏安全区而不偏上。
     func canApplySafeAreaInsets(
@@ -1400,6 +1407,10 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     func recoverStableLayout() {
         contentModel.recoverStableLayout()
         syncRootSafeAreaInsetsImmediatelyIfNeeded()
+    }
+
+    func prepareForInPlaceFullscreenPortraitExit() {
+        contentModel.prepareForInPlaceFullscreenPortraitExit()
     }
 
     func dismissPlayerMoreControls() {

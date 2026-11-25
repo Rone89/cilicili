@@ -376,9 +376,10 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
             if attemptHandoff() {
                 return
             }
-            _ = Task { @MainActor [weak self] in
+            let viewModel = self.contentController.viewModel
+            _ = Task { @MainActor in
                 await Task.yield()
-                self?.contentController.viewModel.finishPlaybackStopAfterNavigationTransition()
+                viewModel.finishPlaybackStopAfterNavigationTransition()
             }
         }
 
@@ -451,10 +452,13 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
             let playerFrameInWindow = contentController.playerFrame.width > 16
                 ? contentController.view.convert(contentController.playerFrame, to: preferredWindow)
                 : nil
-            _ = viewModel.handoffToSystemMiniPlayerIfEligible(
+            let handedOff = viewModel.handoffToSystemMiniPlayerIfEligible(
                 preferredFrameInWindow: playerFrameInWindow,
                 preferredWindow: preferredWindow
             )
+            if !handedOff {
+                viewModel.stopPlaybackForDeallocation()
+            }
         }
         navigationBarTouchPassthrough.end()
         setImmersivePlayback(false)
@@ -470,16 +474,37 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
         with transitionCoordinator: UIViewControllerTransitionCoordinator
     ) {
         super.viewWillTransition(to: size, with: transitionCoordinator)
-        let toLandscape: Bool
-        if AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
+        let targetTreatsLandscapeAsSplitDetail = AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
             containerSize: size,
             traitCollection: traitCollection,
             adaptiveEnabled: true
-        ) {
+        )
+        let toLandscape: Bool
+        if targetTreatsLandscapeAsSplitDetail {
             toLandscape = rotationCoordinator.isLandscape
         } else {
             toLandscape = size.width > size.height
         }
+
+        let splitRotationAction = AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+            from: view.bounds.size,
+            to: size,
+            isCurrentlyInPlaceFullscreen: rotationCoordinator.isInPlaceFullscreen,
+            isCurrentlyPortraitFullscreen: rotationCoordinator.isPortraitFullscreen,
+            targetTreatsLandscapeAsSplitDetail: targetTreatsLandscapeAsSplitDetail,
+            autoFullscreenEnabled: contentController.viewModel.libraryStore
+                .videoDetailLandscapeRotationAutoFullscreenEnabled
+        )
+        switch splitRotationAction {
+        case .enterInPlaceFullscreen:
+            rotationCoordinator.setInPlaceFullscreen(true)
+        case .exitInPlaceFullscreen:
+            rotationCoordinator.setInPlaceFullscreen(false)
+            contentController.prepareForInPlaceFullscreenPortraitExit()
+        case .keepCurrent:
+            break
+        }
+
         rotationGeneration += 1
         let generation = rotationGeneration
         cancelRotationTasks()
@@ -502,7 +527,7 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
                 coordinatorDuration: transitionCoordinator.transitionDuration
             )
         }
-        if toLandscape {
+        if toLandscape || rotationCoordinator.isInPlaceFullscreen {
             contentController.dismissPlayerMoreControls()
         }
         transitionCoordinator.animate(alongsideTransition: { [weak self] _ in
@@ -521,6 +546,15 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
                 )
             } else {
                 self.contentController.recoverStableLayout()
+                self.setImmersivePlayback(
+                    self.shouldUseImmersiveChrome(
+                        for: self.view.bounds.size,
+                        isLandscapeFullscreen: self.rotationCoordinator.layoutLandscape
+                    )
+                )
+                self.setNeedsStatusBarAppearanceUpdate()
+                self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                self.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
             }
         })
     }

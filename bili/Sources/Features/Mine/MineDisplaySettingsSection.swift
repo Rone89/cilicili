@@ -161,6 +161,18 @@ struct MineDisplaySettingsSection: View {
                 MineSettingsLabel("底部 Tab 显示", systemImage: "rectangle.bottomthird.inset.filled")
             }
 
+            DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) {
+                VStack(alignment: .leading, spacing: 4) {
+                    MineSettingsLabel("动态页默认样式", systemImage: "square.grid.2x2")
+
+                    Text("每次打开或切回动态页时默认使用的布局（经典列表、瀑布流、等高网格）；页内右上角仍可临时切换。")
+                        .appTypography(.settingsSubtitle, fallback: .caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityIdentifier("settings.display.dynamicDefaultLayoutMode")
+
             NavigationLink {
                 DynamicFeedTabSettingsView(libraryStore: libraryStore)
             } label: {

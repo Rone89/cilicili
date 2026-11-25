@@ -1,12 +1,18 @@
 import Foundation
 import SwiftUI
 
+nonisolated private struct RootDisplayLayoutTraits: Equatable, Sendable {
+    let isDuoUnfoldedInnerDisplay: Bool
+    let restrictsHomeFeedLayoutToAdaptiveGrid: Bool
+}
+
 struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var usesVideoStatusBarContrast = false
     @State private var videoContentColorScheme: ColorScheme?
     @State private var isDuoInnerFullscreenActive = false
+    @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
     @EnvironmentObject var dependencies: AppDependencies
     @EnvironmentObject var libraryStore: LibraryStore
     @StateObject var runtimeSettings = RootRuntimeSettingsStore()
@@ -42,27 +48,43 @@ struct RootTabView: View {
 
     var body: some View {
         rootTabBar
-        .onGeometryChange(for: Bool.self) { proxy in
+        .onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
             let idiom = UIDevice.current.userInterfaceIdiom
-            if AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+            let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+            let isDuoUnfolded: Bool = {
+                if AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                    containerSize: proxy.size,
+                    userInterfaceIdiom: idiom
+                ) {
+                    return true
+                }
+                if let window {
+                    return AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                        containerSize: window.bounds.size,
+                        userInterfaceIdiom: window.traitCollection.userInterfaceIdiom
+                    )
+                }
+                return false
+            }()
+            let restrictsHomeLayout = AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
                 containerSize: proxy.size,
+                safeAreaInsets: proxy.safeAreaInsets,
                 userInterfaceIdiom: idiom
-            ) {
-                return true
-            }
-            if let window = UIApplication.shared.playbackDetailForegroundKeyWindow {
-                return AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                    containerSize: window.bounds.size,
-                    userInterfaceIdiom: window.traitCollection.userInterfaceIdiom
-                )
-            }
-            return false
+            ) || AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(for: window)
+            return RootDisplayLayoutTraits(
+                isDuoUnfoldedInnerDisplay: isDuoUnfolded,
+                restrictsHomeFeedLayoutToAdaptiveGrid: restrictsHomeLayout
+            )
         } action: { nextValue in
-            if isDuoInnerFullscreenActive != nextValue {
-                isDuoInnerFullscreenActive = nextValue
+            if isDuoInnerFullscreenActive != nextValue.isDuoUnfoldedInnerDisplay {
+                isDuoInnerFullscreenActive = nextValue.isDuoUnfoldedInnerDisplay
+            }
+            if restrictsHomeFeedLayoutToAdaptiveGrid != nextValue.restrictsHomeFeedLayoutToAdaptiveGrid {
+                restrictsHomeFeedLayoutToAdaptiveGrid = nextValue.restrictsHomeFeedLayoutToAdaptiveGrid
             }
         }
         .environment(\.isDuoUnfoldedInnerDisplay, isDuoInnerFullscreenActive)
+        .environment(\.restrictsHomeFeedLayoutToAdaptiveGrid, restrictsHomeFeedLayoutToAdaptiveGrid)
         .adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive)
         .background {
             if isDuoInnerFullscreenActive {
@@ -147,13 +169,18 @@ struct RootTabView: View {
                 hostedRootTabs = visibleRootTabs
             }
         }
-        .onChange(of: selectedTab) { _, tab in
+        .onChange(of: selectedTab) { oldTab, tab in
             if tab != .search {
                 isRootSearchFocused = false
             }
             if tab != .mine {
                 isMineSearchFocused = false
             }
+            libraryStore.syncDynamicFeedLayoutModeOnTabSelectionChange(
+                from: oldTab,
+                to: tab,
+                isDynamicDetailPresented: !dynamicNavigationPath.isEmpty
+            )
         }
         .onChange(of: rootSearchActivationRequestID) { _, _ in
             if selectedTab == .search, searchNavigationPath.isEmpty {
@@ -287,7 +314,7 @@ struct RootTabView: View {
                         )
                         : nil
                 )
-                .toolbarBackground(.automatic, for: .navigationBar)
+                .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
                 .navigationTitle("")
                 .navigationHistoryTitle(tab.title)
@@ -368,7 +395,7 @@ struct RootTabView: View {
             .environment(\.rootTabScrollRequest, rootTabScrollRequests[.search])
             .environment(\.showsHiddenRootPageSwitcher, false)
             .environment(\.rootHiddenPageSwitcher, nil)
-            .toolbarBackground(.automatic, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
             .navigationTitle("")
             .navigationHistoryTitle(AppTab.search.title)

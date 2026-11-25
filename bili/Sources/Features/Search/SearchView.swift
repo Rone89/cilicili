@@ -36,6 +36,12 @@ struct SearchView: View {
     var body: some View {
         if usesTabBarSearchIntegration {
             searchContent
+                .rootFloatingFeedTitle(
+                    AppTab.search.title,
+                    state: titleState,
+                    accessibilityID: "search.feed.title",
+                    isEnabled: isRootTabContent
+                )
                 .toolbar {
                     SearchTopBar(
                         titleState: titleState,
@@ -47,6 +53,12 @@ struct SearchView: View {
                 .toolbarTitleDisplayMode(.inline)
         } else {
             searchContent
+                .rootFloatingFeedTitle(
+                    AppTab.search.title,
+                    state: titleState,
+                    accessibilityID: "search.feed.title",
+                    isEnabled: isRootTabContent
+                )
                 .toolbar {
                     SearchTopBar(
                         titleState: titleState,

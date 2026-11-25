@@ -739,6 +739,85 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testDuoAndIPadPortraitToLandscapeRotationAutoEntersAndExitsInPlaceFullscreen() throws {
+        let dependencies = AppDependencies()
+        let libraryStore = dependencies.libraryStore
+        let originalAutoFullscreen = libraryStore.videoDetailLandscapeRotationAutoFullscreenEnabled
+        defer { libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled(originalAutoFullscreen) }
+        libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled(true)
+
+        let runtime = VideoDetailRuntimeSettingsStore()
+        runtime.bind(libraryStore)
+        let video = try JSONDecoder.bili.decode(VideoItem.self, from: Data(
+            #"{"bvid":"BVDuoAutoFullscreen","title":"Duo自动全屏测试","dimension":{"width":1920,"height":1080}}"#.utf8
+        ))
+        let model = VideoDetailViewModel(
+            seedVideo: video,
+            api: dependencies.api,
+            libraryStore: libraryStore,
+            sessionStore: dependencies.sessionStore,
+            sponsorBlockService: dependencies.sponsorBlockService
+        )
+        var navigateBackCount = 0
+        let bridge = VideoDetailRotationBridgeViewController(
+            initialVideo: video,
+            viewModel: model,
+            runtimeSettings: runtime,
+            dependencies: dependencies,
+            openVideoOwnerRoute: nil,
+            selectedContentTab: .constant(.detail),
+            onShowNetworkDiagnostics: {},
+            onShowFavoriteFolders: {},
+            onShowCoinPicker: {},
+            onOpenCommentComposer: { _ in },
+            onShowDanmakuSettings: {},
+            onPresentPlayerMoreControls: { _, _ in },
+            onDismissPlayerMoreControls: {},
+            onReply: { _ in },
+            onSystemChromeVisibilityChange: { _ in },
+            onNavigateBack: { navigateBackCount += 1 }
+        )
+        defer { bridge.prepareForDismantle(); model.stopPlaybackForNavigation() }
+
+        bridge.traitOverrides.userInterfaceIdiom = .pad
+        bridge.traitOverrides.horizontalSizeClass = .regular
+        bridge.traitOverrides.verticalSizeClass = .regular
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        bridge.loadViewIfNeeded()
+
+        let transition = ToolbarRotationTestCoordinator()
+        // Default enabled: portrait -> landscape enters in-place fullscreen.
+        bridge.viewWillTransition(to: CGSize(width: 1366, height: 1024), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        XCTAssertTrue(bridge.prefersStatusBarHidden)
+
+        // First back tap exits in-place fullscreen to landscape split instead of popping the route.
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 0)
+        // Second back tap pops the route from landscape split.
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 1)
+
+        // Rotate back to portrait -> landscape again, then rotate back to portrait: must auto-exit fullscreen.
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        bridge.viewWillTransition(to: CGSize(width: 1366, height: 1024), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        bridge.viewWillTransition(to: CGSize(width: 1024, height: 1366), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        XCTAssertFalse(bridge.prefersStatusBarHidden)
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 2)
+
+        // With toggle disabled, portrait -> landscape stays in landscape split (first back tap pops).
+        libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled(false)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        bridge.viewWillTransition(to: CGSize(width: 1366, height: 1024), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 3)
+    }
+
+    @MainActor
     func testManualFullscreenDefersSystemChromeHidingUntilSystemTransitionBegins() throws {
         let dependencies = AppDependencies()
         let runtime = VideoDetailRuntimeSettingsStore()

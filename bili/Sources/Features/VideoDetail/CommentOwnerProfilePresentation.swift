@@ -68,7 +68,7 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
                         }
                     }
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .softTopScrollEdgeContainer()
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
             .accessibilityIdentifier("comment.profile.sheet")

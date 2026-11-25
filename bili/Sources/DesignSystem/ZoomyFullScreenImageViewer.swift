@@ -1576,9 +1576,7 @@ private enum ZoomyViewerMediaLoader {
             request.setValue($0.value, forHTTPHeaderField: $0.key)
         }
 
-        let session = BiliURLSessionFactory.makeImageSession()
-        defer { session.finishTasksAndInvalidate() }
-        let (temporaryURL, response) = try await session.download(for: request)
+        let (temporaryURL, response) = try await BiliURLSessionFactory.sharedMediaDownloadSession.download(for: request)
         if let response = response as? HTTPURLResponse,
            !(200..<300).contains(response.statusCode) {
             throw URLError(.badServerResponse)

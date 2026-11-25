@@ -69,7 +69,7 @@ struct UploaderSpaceContentView: View {
                 }
         }
         .background(.background)
-        .toolbarBackground(backgroundURL == nil ? .automatic : .hidden, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .task { await viewModel.loadInitial() }
         .task(id: selectedSection) {
             switch selectedSection {
@@ -129,8 +129,7 @@ struct UploaderSpaceContentView: View {
                 .background(.background)
             }
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .nativeBottomScrollEdgeBlur()
+        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .onPreferenceChange(UploaderContentWidthPreferenceKey.self) { width in
             let rounded = width.rounded(.down)
             if abs(rounded - contentWidth) > 0.5 { contentWidth = rounded }

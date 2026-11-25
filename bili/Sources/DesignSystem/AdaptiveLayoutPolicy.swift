@@ -22,6 +22,14 @@ nonisolated enum VideoDetailAdaptiveMode: Equatable, Sendable {
     case fullscreen
 }
 
+/// Automatic in-place fullscreen action when rotating a split-detail-capable device
+/// (iPad / unfolded iPhone Duo) between portrait and landscape on the video detail page.
+nonisolated enum SplitDetailRotationFullscreenAction: Equatable, Sendable {
+    case keepCurrent
+    case enterInPlaceFullscreen
+    case exitInPlaceFullscreen
+}
+
 /// Shared, pure-geometry layout policy for iPhone, iPhone Duo (cover/unfolded),
 /// iPad (full screen, Split View, Stage Manager), and external displays.
 nonisolated enum AdaptiveLayoutPolicy {
@@ -91,7 +99,12 @@ nonisolated enum AdaptiveLayoutPolicy {
         }
     }
 
-    /// Adaptive column count for card grids (Home double-column, Live rooms, Uploader videos).
+    /// Unified adaptive column count for card grids (Home double-column, Live rooms,
+    /// Uploader videos) and multi-column Dynamic feeds:
+    /// - Compact (`< 560pt` or compact phone landscape with height `< 500pt`): 2 cols
+    /// - Medium (`560..<840pt`, e.g. Duo unfolded portrait `669pt`, iPad mini/11" portrait): 3 cols
+    /// - Expanded (`840..<1180pt`, e.g. Duo unfolded landscape `951pt`, iPad 13" portrait): 4 cols
+    /// - Wide (`>= 1180pt`, e.g. iPad 13" landscape+): 4–5 cols based on card width
     static func feedGridColumnCount(
         containerWidth: CGFloat,
         containerHeight: CGFloat = 900,
@@ -109,10 +122,22 @@ nonisolated enum AdaptiveLayoutPolicy {
         )
         guard tier != .compact else { return 2 }
 
-        let effectiveWidth = min(max(containerWidth, 0), multiColumnFeedMaxWidth)
-        let availableWidth = max(effectiveWidth - horizontalInset * 2, 0)
-        let minCardWidth = tier >= .expanded ? max(preferredMinimumCardWidth, 215) : preferredMinimumCardWidth
-        let rawColumns = Int(floor((availableWidth + columnSpacing) / (minCardWidth + columnSpacing)))
+        let width = max(containerWidth, 0)
+        let rawColumns: Int
+        switch width {
+        case ..<560:
+            rawColumns = 2
+        case 560..<840:
+            rawColumns = 3
+        case 840..<1180:
+            rawColumns = 4
+        default:
+            let effectiveWidth = min(width, multiColumnFeedMaxWidth)
+            let availableWidth = max(effectiveWidth - horizontalInset * 2, 0)
+            let minWideCardWidth = max(preferredMinimumCardWidth, 230)
+            let computed = Int(floor((availableWidth + columnSpacing) / (minWideCardWidth + columnSpacing)))
+            rawColumns = max(4, computed)
+        }
         return max(2, min(maxColumns, rawColumns))
     }
 
@@ -186,29 +211,28 @@ nonisolated enum AdaptiveLayoutPolicy {
         return max(normalizedBase, centeredMargin)
     }
 
-    /// Adaptive column count for Xiaohongshu-style masonry waterfall feeds on all
-    /// devices (2 cols on iPhone/Duo cover, 3 cols on Duo inner portrait, 4 cols
-    /// on Duo inner landscape / iPad portrait, 5 cols on iPad 13" landscape+).
+    /// Adaptive column count for Xiaohongshu-style masonry waterfall and uniform-grid
+    /// dynamic feeds, sharing the exact same breakpoints as `feedGridColumnCount`
+    /// (2 cols on iPhone/Duo cover, 3 cols on Duo inner portrait, 4 cols on Duo inner
+    /// landscape / iPad portrait, 5 cols on iPad 13" landscape+).
     static func dynamicWaterfallColumnCount(
         containerWidth: CGFloat,
+        containerHeight: CGFloat = 900,
+        horizontalSizeClass: UserInterfaceSizeClass? = nil,
         horizontalInset: CGFloat = 12,
-        columnSpacing: CGFloat = 10
+        columnSpacing: CGFloat = 10,
+        adaptiveEnabled: Bool = true
     ) -> Int {
-        let width = max(containerWidth, 0)
-        guard width > 0 else { return 2 }
-        switch width {
-        case ..<560:
-            return 2
-        case 560..<840:
-            return 3
-        case 840..<1180:
-            return 4
-        default:
-            let effectiveWidth = min(width, multiColumnFeedMaxWidth)
-            let available = max(effectiveWidth - horizontalInset * 2, 0)
-            let raw = Int(floor((available + columnSpacing) / (230 + columnSpacing)))
-            return max(4, min(5, raw))
-        }
+        feedGridColumnCount(
+            containerWidth: containerWidth,
+            containerHeight: containerHeight,
+            horizontalSizeClass: horizontalSizeClass,
+            horizontalInset: horizontalInset,
+            columnSpacing: columnSpacing,
+            preferredMinimumCardWidth: 230,
+            maxColumns: 5,
+            adaptiveEnabled: adaptiveEnabled
+        )
     }
 
     /// Determines whether the video detail page should use a side-by-side two-column layout,
@@ -472,6 +496,107 @@ nonisolated enum AdaptiveLayoutPolicy {
         }
         return traitCollection?.horizontalSizeClass == .regular && traitCollection?.verticalSizeClass == .regular
     }
+
+    /// Resolves whether a portrait ↔ landscape rotation on an iPad / unfolded iPhone Duo
+    /// video detail page should automatically enter or exit in-place fullscreen.
+    static func splitDetailRotationFullscreenAction(
+        from currentSize: CGSize,
+        to targetSize: CGSize,
+        isCurrentlyInPlaceFullscreen: Bool,
+        isCurrentlyPortraitFullscreen: Bool,
+        targetTreatsLandscapeAsSplitDetail: Bool,
+        autoFullscreenEnabled: Bool
+    ) -> SplitDetailRotationFullscreenAction {
+        guard currentSize.width > 0, currentSize.height > 0,
+              targetSize.width > 0, targetSize.height > 0
+        else {
+            return .keepCurrent
+        }
+
+        let wasLandscape = currentSize.width > currentSize.height
+        let isTargetLandscape = targetSize.width > targetSize.height
+
+        if !wasLandscape, isTargetLandscape, autoFullscreenEnabled, targetTreatsLandscapeAsSplitDetail {
+            if isCurrentlyInPlaceFullscreen {
+                return .keepCurrent
+            }
+            return .enterInPlaceFullscreen
+        }
+
+        if wasLandscape, !isTargetLandscape, isCurrentlyInPlaceFullscreen {
+            return .exitInPlaceFullscreen
+        }
+
+        _ = isCurrentlyPortraitFullscreen
+        return .keepCurrent
+    }
+
+    /// Whether single-column Home feed layouts (`.singleColumn`, `.borderedSingleColumn`)
+    /// should be hidden and coerced to adaptive grid layouts.
+    ///
+    /// Returns `true` on all iPads (`userInterfaceIdiom == .pad`) and on iPhone Duo in
+    /// both folded cover (`466×678pt` / `678×466pt`, trailing vertical chrome rail or
+    /// short side `>= 450pt`) and unfolded inner (`669×951pt` / `951×669pt`) states.
+    /// Returns `false` on standard iPhones (short side `<= 440pt`, no trailing chrome rail).
+    static func restrictsHomeFeedLayoutToAdaptiveGrid(
+        containerSize: CGSize,
+        safeAreaInsets: EdgeInsets = .init(),
+        userInterfaceIdiom: UIUserInterfaceIdiom
+    ) -> Bool {
+        if userInterfaceIdiom == .pad {
+            return true
+        }
+        guard userInterfaceIdiom == .phone else { return false }
+        if isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom) {
+            return true
+        }
+        if usesVerticalTrailingChromeRail(containerSize: containerSize, safeAreaInsets: safeAreaInsets) {
+            return true
+        }
+        return min(containerSize.width, containerSize.height) >= 450
+    }
+
+    @MainActor
+    static func restrictsHomeFeedLayoutToAdaptiveGrid(for window: UIWindow?) -> Bool {
+        let idiom = window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
+        if idiom == .pad {
+            return true
+        }
+        guard let window else { return false }
+        let insets = window.safeAreaInsets
+        return restrictsHomeFeedLayoutToAdaptiveGrid(
+            containerSize: window.bounds.size,
+            safeAreaInsets: EdgeInsets(
+                top: insets.top,
+                leading: insets.left,
+                bottom: insets.bottom,
+                trailing: insets.right
+            ),
+            userInterfaceIdiom: idiom
+        )
+    }
+
+    static func availableHomeFeedLayouts(restrictsToAdaptiveGrid: Bool) -> [HomeFeedLayout] {
+        if restrictsToAdaptiveGrid {
+            return [.doubleColumn, .borderedDoubleColumn]
+        }
+        return [.doubleColumn, .borderedDoubleColumn, .borderedSingleColumn, .singleColumn]
+    }
+
+    static func effectiveHomeFeedLayout(
+        _ preferred: HomeFeedLayout,
+        restrictsToAdaptiveGrid: Bool
+    ) -> HomeFeedLayout {
+        guard restrictsToAdaptiveGrid else { return preferred }
+        switch preferred {
+        case .doubleColumn, .borderedDoubleColumn:
+            return preferred
+        case .borderedSingleColumn:
+            return .borderedDoubleColumn
+        case .singleColumn:
+            return .doubleColumn
+        }
+    }
 }
 
 /// Optional SwiftUI modifier to constrain reading-heavy columns (Dynamic feed, Article reader)
@@ -488,6 +613,7 @@ struct AdaptiveReadableWidthModifier: ViewModifier {
 
 extension EnvironmentValues {
     @Entry var isDuoUnfoldedInnerDisplay = false
+    @Entry var restrictsHomeFeedLayoutToAdaptiveGrid = false
 }
 
 extension View {

@@ -1,6 +1,17 @@
 import Foundation
+import UIKit
 
 extension HomeFeedMediaPreloadCoordinator {
+    private var effectiveHomeFeedLayout: HomeFeedLayout {
+        let restrictsToAdaptiveGrid = AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+            for: UIApplication.shared.playbackDetailForegroundKeyWindow
+        )
+        return AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            libraryStore.homeFeedLayout,
+            restrictsToAdaptiveGrid: restrictsToAdaptiveGrid
+        )
+    }
+
     func updateImagePrefetchProfile(_ profile: HomeFeedCoverPrefetchProfile) {
         guard imagePrefetchProfile != profile else { return }
         imagePrefetchProfile = profile
@@ -13,7 +24,7 @@ extension HomeFeedMediaPreloadCoordinator {
         imagePrefetchTask?.cancel()
         resetImageLookaheadIfNeeded(for: videos)
         let environment = PlaybackEnvironment.current
-        let layout = libraryStore.homeFeedLayout
+        let layout = effectiveHomeFeedLayout
         let prefetchLimit = HomeFeedImagePrefetchPolicy.initialPrefetchLimit(
             layout: layout,
             isConservative: environment.shouldPreferConservativePlayback
@@ -43,7 +54,7 @@ extension HomeFeedMediaPreloadCoordinator {
         resetImageLookaheadIfNeeded(for: videos)
 
         let environment = PlaybackEnvironment.current
-        let layout = libraryStore.homeFeedLayout
+        let layout = effectiveHomeFeedLayout
         let startIndex = HomeFeedImagePrefetchPolicy.lookaheadStartIndex(
             visibleIndex: visibleIndex,
             layout: layout

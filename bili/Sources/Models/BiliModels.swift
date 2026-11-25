@@ -1127,13 +1127,13 @@ nonisolated struct UploaderAppArchiveItem: Decodable, Hashable {
 
     private func resolvedVideoID(aid: Int?) -> String {
         if let bvid, !bvid.isEmpty {
-            return bvid
+            return BiliVideoID.canonicalPlayableID(bvid)
         }
-        if let uri, let range = uri.range(of: #"BV[A-Za-z0-9]+"#, options: .regularExpression) {
-            return String(uri[range])
+        if let extracted = BiliVideoID.extractBVID(from: uri) {
+            return extracted
         }
         guard let aid, aid > 0 else { return "" }
-        return "av\(aid)"
+        return BiliVideoID.avToBV(aid) ?? "av\(aid)"
     }
 
     private static func durationSeconds(_ value: String?) -> Int? {
@@ -1544,21 +1544,20 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
 
     private nonisolated static func videoIdentity(bvid: String?, uri: String?, aid: Int?) -> (bvid: String, isSynthetic: Bool)? {
         if let bvid, !bvid.isEmpty {
-            return (bvid, false)
+            return (BiliVideoID.canonicalPlayableID(bvid), false)
         }
         if let bvid = Self.bvid(from: uri) {
             return (bvid, false)
         }
         guard let aid, aid > 0 else { return nil }
+        if let converted = BiliVideoID.avToBV(aid) {
+            return (converted, false)
+        }
         return ("av\(aid)", true)
     }
 
     private nonisolated static func bvid(from uri: String?) -> String? {
-        guard let uri, !uri.isEmpty else { return nil }
-        if let range = uri.range(of: #"BV[A-Za-z0-9]+"#, options: .regularExpression) {
-            return String(uri[range])
-        }
-        return nil
+        BiliVideoID.extractBVID(from: uri)
     }
 
     private nonisolated static func stat(from text: String?) -> VideoStat? {

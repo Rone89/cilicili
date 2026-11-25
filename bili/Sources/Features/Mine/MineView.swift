@@ -35,6 +35,12 @@ struct MineView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemBackground))
+        .rootFloatingFeedTitle(
+            AppTab.mine.title,
+            state: titleState,
+            accessibilityID: "mine.feed.title",
+            isEnabled: isRootTabContent
+        )
         .toolbar {
             MineTopBar(
                 titleState: titleState,

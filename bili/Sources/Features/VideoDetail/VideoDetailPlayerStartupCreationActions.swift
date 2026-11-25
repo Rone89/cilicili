@@ -112,7 +112,7 @@ extension VideoDetailViewModel {
                   let playerViewModel,
                   self.stablePlayerViewModel === playerViewModel
             else { return }
-            self.handleVideoListenPlaybackEnded()
+            self.handlePlaybackEnded()
         }
         playerViewModel.onNextTrackRequested = { [weak self, weak playerViewModel] in
             guard let self,

@@ -125,8 +125,23 @@ final class PlayerSeekPreviewModelBox: ObservableObject {
 }
 
 @MainActor
+final class PlayerScrubChromeState: ObservableObject {
+    @Published private(set) var activeSource: PlayerScrubInteractionSource?
+
+    var isScrubbing: Bool {
+        activeSource != nil
+    }
+
+    func update(source: PlayerScrubInteractionSource?) {
+        guard activeSource != source else { return }
+        activeSource = source
+    }
+}
+
+@MainActor
 final class PlayerSeekPreviewModel: ObservableObject {
     @Published private(set) var presentation: PlayerSeekPreviewPresentation?
+    let scrubState = PlayerScrubChromeState()
 
     private enum MetadataState {
         case idle
@@ -169,6 +184,7 @@ final class PlayerSeekPreviewModel: ObservableObject {
         }
         activeContext = context
         activeSource = source
+        scrubState.update(source: source)
         activeTile = nil
         activeImage = nil
         publish(progress: progress, duration: duration, isCancelPending: false)
@@ -218,6 +234,7 @@ final class PlayerSeekPreviewModel: ObservableObject {
         presentation = nil
         activeContext = nil
         activeSource = nil
+        scrubState.update(source: nil)
         activeTile = nil
         activeImage = nil
         imageLoadGeneration &+= 1

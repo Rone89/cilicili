@@ -13,15 +13,30 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
     var contentInsets: EdgeInsets = EdgeInsets()
     let loadTracks: () async -> Void
 
-    /// PiliPlus 默认值。
+    /// PiliPlus 默认值；竖屏嵌入态改为贴底细线进度条后，控制栏总高缩减至 ~38pt，
+    /// 底部避让由 70pt 收紧至 48pt，避免字幕被顶入画面中部。
     private enum Layout {
         static let horizontalPadding: CGFloat = 24
         static let bottomPadding: CGFloat = 24
-        /// 控制条出现时字幕的临时最低底部距离（PiliPlus 的 minPadding）。
-        static let bottomPaddingWithControls: CGFloat = 70
+        static let portraitBottomPaddingWithControls: CGFloat = 48
+        static let fullscreenBottomPaddingWithControls: CGFloat = 70
         static let portraitFontSize: CGFloat = 16
         static let fullscreenFontScale: CGFloat = 1.5
         static let backgroundOpacity: Double = 0.67
+    }
+
+    static func resolvedBottomPadding(
+        controlsVisible: Bool,
+        isFullscreen: Bool,
+        contentBottomInset: CGFloat
+    ) -> CGFloat {
+        let controlsClearance = isFullscreen
+            ? Layout.fullscreenBottomPaddingWithControls
+            : Layout.portraitBottomPaddingWithControls
+        let base = controlsVisible
+            ? max(Layout.bottomPadding, controlsClearance)
+            : Layout.bottomPadding
+        return base + max(0, contentBottomInset)
     }
 
     private var fontSize: CGFloat {
@@ -29,10 +44,11 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
     }
 
     private var bottomPadding: CGFloat {
-        let base = controlsVisibilityAreVisible
-            ? max(Layout.bottomPadding, Layout.bottomPaddingWithControls)
-            : Layout.bottomPadding
-        return base + max(0, contentInsets.bottom)
+        Self.resolvedBottomPadding(
+            controlsVisible: controlsVisibilityAreVisible,
+            isFullscreen: isFullscreen,
+            contentBottomInset: contentInsets.bottom
+        )
     }
 
     private var horizontalPadding: CGFloat {

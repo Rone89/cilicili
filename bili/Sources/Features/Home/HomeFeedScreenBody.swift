@@ -4,6 +4,7 @@ struct HomeFeedScreenBody: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
     @ObservedObject var viewModel: HomeViewModel
     @ObservedObject var runtimeSettings: HomeRuntimeSettingsStore
     @ObservedObject var libraryStore: LibraryStore
@@ -68,15 +69,19 @@ struct HomeFeedScreenBody: View {
     }
 
     private var effectiveLayout: HomeFeedLayout {
-        guard dynamicTypeSize.isAccessibilitySize else {
-            return runtimeSettings.homeFeedLayout
+        let baseLayout = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            runtimeSettings.homeFeedLayout,
+            restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid
+        )
+        guard !restrictsHomeFeedLayoutToAdaptiveGrid, dynamicTypeSize.isAccessibilitySize else {
+            return baseLayout
         }
 
-        switch runtimeSettings.homeFeedLayout {
+        switch baseLayout {
         case .doubleColumn, .borderedDoubleColumn:
             return .singleColumn
         case .singleColumn, .borderedSingleColumn:
-            return runtimeSettings.homeFeedLayout
+            return baseLayout
         }
     }
 

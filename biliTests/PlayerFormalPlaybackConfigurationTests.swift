@@ -40,6 +40,312 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     }
 
     @MainActor
+    func testBottomEdgeHairlineProgressStyleUsesSlimTrackAndExpandsWhileEditing() {
+        XCTAssertTrue(PlayerNativeProgressStyle.bottomEdgeHairline.usesEdgeToEdgeBottomAlignment)
+        XCTAssertFalse(PlayerNativeProgressStyle.telegram.usesEdgeToEdgeBottomAlignment)
+        XCTAssertFalse(PlayerNativeProgressStyle.standard.usesEdgeToEdgeBottomAlignment)
+
+        XCTAssertEqual(
+            PlayerNativeProgressSlider.resolvedTrackHeight(
+                for: .bottomEdgeHairline,
+                isEditing: false,
+                sliderVisualScale: 0.82
+            ),
+            2.5,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressSlider.resolvedTrackHeight(
+                for: .bottomEdgeHairline,
+                isEditing: true,
+                sliderVisualScale: 0.82
+            ),
+            6.0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressSlider.resolvedTrackHeight(
+                for: .telegram,
+                isEditing: false,
+                sliderVisualScale: 0.92
+            ),
+            8.0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressSlider.resolvedTrackHeight(
+                for: .telegram,
+                isEditing: true,
+                sliderVisualScale: 0.92
+            ),
+            10.0,
+            accuracy: 0.001
+        )
+    }
+
+    @MainActor
+    func testPortraitSubtitleLayerUsesCompactBottomClearanceWithBottomEdgeControls() {
+        XCTAssertEqual(
+            VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
+                controlsVisible: false,
+                isFullscreen: false,
+                contentBottomInset: 0
+            ),
+            24,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
+                controlsVisible: true,
+                isFullscreen: false,
+                contentBottomInset: 0
+            ),
+            48,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
+                controlsVisible: true,
+                isFullscreen: true,
+                contentBottomInset: 12
+            ),
+            82,
+            accuracy: 0.001
+        )
+    }
+
+    @MainActor
+    func testControlsOverlayShowsOnlyProgressBarWhileScrubbing() {
+        // Surface horizontal swipe when controls were hidden -> only progress bar appears, button row unmounted
+        let hiddenSurfaceScrub = PlayerControlsOverlayPresentation.resolve(
+            showsActivePlaybackControls: false,
+            playbackControlsOpacity: 0,
+            playbackControlsAllowsHitTesting: false,
+            activeScrubSource: .surfaceGesture,
+            allowsProgressOnlyOverlay: true
+        )
+        XCTAssertTrue(hiddenSurfaceScrub.isProgressOnlyScrubbing)
+        XCTAssertFalse(hiddenSurfaceScrub.showsAuxiliaryChrome)
+        XCTAssertEqual(hiddenSurfaceScrub.auxiliaryChromeOpacity, 0, accuracy: 0.001)
+        XCTAssertFalse(hiddenSurfaceScrub.auxiliaryChromeAllowsHitTesting)
+        XCTAssertTrue(hiddenSurfaceScrub.showsPlaybackControlsContainer)
+        XCTAssertFalse(hiddenSurfaceScrub.showsControlButtonRow)
+        XCTAssertEqual(hiddenSurfaceScrub.playbackControlsContainerOpacity, 1, accuracy: 0.001)
+        XCTAssertFalse(hiddenSurfaceScrub.playbackControlsContainerAllowsHitTesting)
+
+        // End of surface swipe while controls remain hidden -> button row stays false (cannot flash during dismiss)
+        let hiddenAfterSwipe = PlayerControlsOverlayPresentation.resolve(
+            showsActivePlaybackControls: false,
+            playbackControlsOpacity: 0,
+            playbackControlsAllowsHitTesting: false,
+            activeScrubSource: nil,
+            allowsProgressOnlyOverlay: true
+        )
+        XCTAssertFalse(hiddenAfterSwipe.isProgressOnlyScrubbing)
+        XCTAssertFalse(hiddenAfterSwipe.showsAuxiliaryChrome)
+        XCTAssertFalse(hiddenAfterSwipe.showsPlaybackControlsContainer)
+        XCTAssertFalse(hiddenAfterSwipe.showsControlButtonRow)
+
+        // Direct progress slider drag when controls were visible -> hides all other chrome, keeps slider hit-testable
+        let directSliderScrub = PlayerControlsOverlayPresentation.resolve(
+            showsActivePlaybackControls: true,
+            playbackControlsOpacity: 1,
+            playbackControlsAllowsHitTesting: true,
+            activeScrubSource: .nativeProgress,
+            allowsProgressOnlyOverlay: true
+        )
+        XCTAssertTrue(directSliderScrub.isProgressOnlyScrubbing)
+        XCTAssertFalse(directSliderScrub.showsAuxiliaryChrome)
+        XCTAssertEqual(directSliderScrub.auxiliaryChromeOpacity, 0, accuracy: 0.001)
+        XCTAssertFalse(directSliderScrub.auxiliaryChromeAllowsHitTesting)
+        XCTAssertTrue(directSliderScrub.showsPlaybackControlsContainer)
+        XCTAssertFalse(directSliderScrub.showsControlButtonRow)
+        XCTAssertEqual(directSliderScrub.playbackControlsContainerOpacity, 1, accuracy: 0.001)
+        XCTAssertTrue(directSliderScrub.playbackControlsContainerAllowsHitTesting)
+
+        // End of scrub restores normal visibility when controls are active
+        let idleVisible = PlayerControlsOverlayPresentation.resolve(
+            showsActivePlaybackControls: true,
+            playbackControlsOpacity: 1,
+            playbackControlsAllowsHitTesting: true,
+            activeScrubSource: nil,
+            allowsProgressOnlyOverlay: true
+        )
+        XCTAssertFalse(idleVisible.isProgressOnlyScrubbing)
+        XCTAssertTrue(idleVisible.showsAuxiliaryChrome)
+        XCTAssertEqual(idleVisible.auxiliaryChromeOpacity, 1, accuracy: 0.001)
+        XCTAssertTrue(idleVisible.auxiliaryChromeAllowsHitTesting)
+        XCTAssertTrue(idleVisible.showsPlaybackControlsContainer)
+        XCTAssertTrue(idleVisible.showsControlButtonRow)
+        XCTAssertEqual(idleVisible.playbackControlsContainerOpacity, 1, accuracy: 0.001)
+        XCTAssertTrue(idleVisible.playbackControlsContainerAllowsHitTesting)
+
+        // SeekPreviewModel updates scrubState only across beginScrub / endScrub
+        let previewModel = PlayerSeekPreviewModel()
+        XCTAssertNil(previewModel.scrubState.activeSource)
+        previewModel.beginScrub(
+            api: nil,
+            context: nil,
+            source: .surfaceGesture,
+            progress: 0.25,
+            duration: 120
+        )
+        XCTAssertEqual(previewModel.scrubState.activeSource, .surfaceGesture)
+        previewModel.endScrub()
+        XCTAssertNil(previewModel.scrubState.activeSource)
+    }
+
+    @MainActor
+    func testControlsOverlayUnmountsButtonRowAndUIKitAccessoriesWhileScrubbing() {
+        let probeID = "test.player.controls.buttonRowProbe"
+        for progressStyle in [PlayerNativeProgressStyle.bottomEdgeHairline, .telegram] {
+            let clock = PlayerPlaybackClock()
+            clock.update(time: 30, duration: 120, force: true)
+            let scrubState = PlayerScrubChromeState()
+
+            func makeChromeState(showsControls: Bool) -> BiliPlayerSurfaceChromeState {
+                BiliPlayerSurfaceChromeState(
+                    presentation: .embedded,
+                    surfaceOverlay: nil,
+                    rotationSnapshot: nil,
+                    seekSnapshot: nil,
+                    appBackgroundRecoverySnapshot: nil,
+                    rotationFallbackCoverURL: nil,
+                    rotationSnapshotOpacity: 0,
+                    seekSnapshotOpacity: 0,
+                    appBackgroundRecoverySnapshotOpacity: 0,
+                    constrainsRotationSnapshotToVideoAspect: false,
+                    showsPlayerLoadingChrome: false,
+                    isBuffering: false,
+                    isPlaying: true,
+                    hasPresentedPlayback: true,
+                    showsInlineLoadingProgress: false,
+                    isUserSeeking: scrubState.isScrubbing,
+                    showsActivePlaybackControls: showsControls,
+                    playbackControlsOpacity: showsControls ? 1 : 0,
+                    playbackControlsAllowsHitTesting: showsControls,
+                    topLeadingControlsAccessory: nil,
+                    topCenterControlsAccessory: nil,
+                    topTrailingControlsAccessory: nil,
+                    isFullscreenActive: false,
+                    controlsBottomLift: 0,
+                    controlsHorizontalInset: 0,
+                    contentInsets: EdgeInsets(),
+                    errorMessage: nil
+                )
+            }
+
+            func makeRootView(showsControls: Bool) -> AnyView {
+                let actions = PlayerNativePlaybackControlsActions(
+                    onScrubStart: { _ in },
+                    onScrubChanged: { _ in },
+                    onScrubEnded: { _ in },
+                    onScrubCancelled: {},
+                    onTogglePlayback: {},
+                    onToggleDanmaku: {},
+                    onToggleFullscreen: {}
+                )
+                let controls = PlayerNativePlaybackControls(
+                    clock: clock,
+                    metrics: .portrait,
+                    layout: .standard,
+                    canSeek: true,
+                    isPlaying: true,
+                    isDanmakuEnabled: true,
+                    showsDanmakuButton: false,
+                    canToggleFullscreen: true,
+                    isFullscreenActive: false,
+                    controlsAccessory: AnyView(ScrubButtonRowUIKitProbe(identifier: probeID)),
+                    controlsCenterAccessory: nil,
+                    progressStyle: progressStyle,
+                    actions: actions
+                )
+                return AnyView(
+                    BiliPlayerControlsOverlayLayer(
+                        state: makeChromeState(showsControls: showsControls),
+                        playbackControls: AnyView(controls),
+                        usesEdgeToEdgeBottomProgress: progressStyle.usesEdgeToEdgeBottomAlignment,
+                        scrubState: scrubState,
+                        allowsProgressOnlyOverlay: true
+                    )
+                    .frame(width: 390, height: 220)
+                )
+            }
+
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 220))
+            let host = UIHostingController(rootView: makeRootView(showsControls: false))
+            host.view.frame = window.bounds
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+
+            func flushLayout() {
+                host.view.setNeedsLayout()
+                host.view.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                host.view.layoutIfNeeded()
+            }
+
+            func findProbeButton(in view: UIView) -> UIButton? {
+                if let button = view as? UIButton, button.accessibilityIdentifier == probeID {
+                    return button
+                }
+                for subview in view.subviews {
+                    if let match = findProbeButton(in: subview) {
+                        return match
+                    }
+                }
+                return nil
+            }
+
+            // 1. Controls hidden + reactive surface swipe (without replacing rootView) -> button row MUST NOT mount
+            flushLayout()
+            XCTAssertNil(findProbeButton(in: host.view))
+            scrubState.update(source: .surfaceGesture)
+            flushLayout()
+            XCTAssertNil(
+                findProbeButton(in: host.view),
+                "Style \(progressStyle): button row must remain unmounted during reactive hidden surface swipe"
+            )
+
+            // 2. Controls visible + idle -> button row mounts normally
+            scrubState.update(source: nil)
+            host.rootView = makeRootView(showsControls: true)
+            flushLayout()
+            XCTAssertNotNil(
+                findProbeButton(in: host.view),
+                "Style \(progressStyle): button row should mount when controls are visible and idle"
+            )
+
+            // 3. Controls visible -> reactive direct slider drag (without replacing rootView) -> button row immediately unmounts
+            scrubState.update(source: .nativeProgress)
+            flushLayout()
+            XCTAssertNil(
+                findProbeButton(in: host.view),
+                "Style \(progressStyle): button row must unmount while dragging progress slider"
+            )
+
+            // 4. Release while controls stay visible -> button row remounts
+            scrubState.update(source: nil)
+            flushLayout()
+            XCTAssertNotNil(
+                findProbeButton(in: host.view),
+                "Style \(progressStyle): button row should remount after ending direct slider drag"
+            )
+
+            // 5. Hide controls -> button row unmounts cleanly
+            host.rootView = makeRootView(showsControls: false)
+            flushLayout()
+            XCTAssertNil(
+                findProbeButton(in: host.view),
+                "Style \(progressStyle): button row must stay unmounted when controls are hidden"
+            )
+
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+    }
+
+    @MainActor
     func testLivePlayerControlLayoutOnlyKeepsNavigationActions() {
         XCTAssertFalse(BiliPlayerControlLayout.live.showsProgress)
         XCTAssertFalse(BiliPlayerControlLayout.live.showsPlaybackToggle)
@@ -1981,6 +2287,7 @@ final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
     private(set) var videoFrameImageReadCount = 0
     private(set) var surfaceSnapshotImageReadCount = 0
     private(set) var pauseCallCount = 0
+    private(set) var stopCallCount = 0
     private(set) var scrubPauseCallCount = 0
     var interactiveSeekHandler: (@MainActor (Double, TimeInterval?) async -> TimeInterval?)?
     private(set) var backgroundPauseCallCount = 0
@@ -2092,6 +2399,7 @@ final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
     }
 
     func stop() {
+        stopCallCount += 1
         hasMedia = false
         isPlaying = false
     }
@@ -2159,4 +2467,18 @@ final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
         isPictureInPictureActive = false
     }
     func invalidatePictureInPicturePlaybackState() {}
+}
+
+private struct ScrubButtonRowUIKitProbe: UIViewRepresentable {
+    let identifier: String
+
+    func makeUIView(context _: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.accessibilityIdentifier = identifier
+        return button
+    }
+
+    func updateUIView(_ uiView: UIButton, context _: Context) {
+        uiView.accessibilityIdentifier = identifier
+    }
 }

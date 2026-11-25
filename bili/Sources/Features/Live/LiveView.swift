@@ -14,12 +14,12 @@ struct LiveView: View {
         LiveFeedScreenContent(holder: holder)
         .environment(\.feedChromeTitleState, titleState)
         .contentMargins(.top, 12, for: .scrollContent)
+        .rootFloatingFeedTitle(
+            AppTab.live.title,
+            state: titleState,
+            accessibilityID: "live.feed.title"
+        )
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                FeedToolbarTitle(title: AppTab.live.title, state: titleState, accessibilityID: "live.feed.title")
-            }
-            .sharedBackgroundVisibility(.hidden)
-
             ToolbarItem(placement: .topBarTrailing) {
                 LiveRefreshToolbarButton(isLoading: isLoading, onRefresh: refresh)
             }

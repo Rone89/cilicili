@@ -40,6 +40,11 @@ struct HomeView: View {
         }
         .environment(\.feedChromeTitleState, titleState)
         .contentMargins(.top, 12, for: .scrollContent)
+        .rootFloatingFeedTitle(
+            (showsLiveFeed ? HomePageSelection.live : .feed(viewModel.mode)).title,
+            state: titleState,
+            accessibilityID: "home.feed.title"
+        )
         .toolbar {
             HomeTopBar(
                 selection: showsLiveFeed ? .live : .feed(viewModel.mode),

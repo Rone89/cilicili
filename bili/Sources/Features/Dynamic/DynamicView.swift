@@ -104,13 +104,13 @@ struct DynamicContentRoot: View {
             for: .navigationBar
         )
         .toolbarTitleDisplayMode(.inline)
+        .rootFloatingFeedTitle(
+            AppTab.dynamic.title,
+            state: titleState,
+            accessibilityID: "dynamic.feed.title",
+            isEnabled: usesRootNavigationToolbar
+        )
         .toolbar {
-            if usesRootNavigationToolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    DynamicTopBarTitle(state: titleState)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
             if usesRootNavigationToolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -182,7 +182,7 @@ struct DynamicContentRoot: View {
             DynamicUPSelector(api: api, recentOwners: holder.topUploaderStripViewModel?.topUploaderStripItems.map(\.owner) ?? []) { owner in
                 selectedUP = owner
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .softTopScrollEdgeContainer()
         }
     }
 

@@ -19,7 +19,7 @@ extension View {
 
     @ViewBuilder
     func nativeTopNavigationChrome() -> some View {
-        toolbarBackground(.automatic, for: .navigationBar)
+        toolbarBackground(.hidden, for: .navigationBar)
     }
 
     @ViewBuilder
@@ -62,7 +62,7 @@ extension View {
     func hiddenInlineNavigationTitle() -> some View {
         navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.automatic, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Color.clear
@@ -83,6 +83,14 @@ extension View {
                 navigationTitleHideDistance: navigationTitleHideDistance
             )
         )
+    }
+
+    /// Keeps the system `.automatic` top scroll-edge effect while hiding the
+    /// navigation bar's automatic backdrop, matching Ibili's transparent bar chrome.
+    @ViewBuilder
+    func softTopScrollEdgeContainer() -> some View {
+        scrollEdgeEffectStyle(.automatic, for: .top)
+            .toolbarBackground(.hidden, for: .navigationBar)
     }
 
     func nativeBottomScrollEdgeBlur(isEnabled: Bool = true) -> some View {
@@ -270,7 +278,9 @@ private struct BiliGlassButtonStyleModifier: ViewModifier {
 }
 
 /// Shared by vertical scrolling pages, including independently presented sheets.
-/// The system owns the blur, accessibility adaptation and overlap detection.
+/// Explicitly keeps `.soft` on `.bottom` because iOS 26/27 `.automatic` renders no
+/// bottom progressive blur behind the floating Liquid Glass TabBar, whereas `.top`
+/// uses `.automatic` for the system status bar.
 private struct BottomScrollEdgeBlur: ViewModifier {
     let isEnabled: Bool
 
@@ -333,7 +343,9 @@ struct TopScrollEdgeEffect: ViewModifier {
 
     @ViewBuilder
     private func nativeStyledContent(_ content: Content) -> some View {
-        content.scrollEdgeEffectStyle(.soft, for: .top)
+        content
+            .scrollEdgeEffectStyle(.automatic, for: .top)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .nativeBottomScrollEdgeBlur()
     }
 }

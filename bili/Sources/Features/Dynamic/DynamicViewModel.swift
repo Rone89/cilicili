@@ -149,8 +149,13 @@ final class DynamicViewModel: ObservableObject {
         await task.value
     }
 
+    private static let paginationPrefetchWindow = 4
+
     func loadMoreIfNeeded(current item: DynamicFeedItem?) async {
-        guard let item, items.last?.id == item.id else { return }
+        guard let item,
+              let index = items.lastIndex(where: { $0.id == item.id }),
+              index >= max(0, items.count - Self.paginationPrefetchWindow)
+        else { return }
         await loadMore()
     }
 

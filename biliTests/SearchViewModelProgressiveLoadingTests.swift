@@ -16,6 +16,21 @@ final class SearchViewModelProgressiveLoadingTests: XCTestCase {
         XCTAssertEqual(calls, [.video, .video])
     }
 
+    func testPaginationPrefetchesWithinTailWindowBeforeLastItem() async {
+        let api = SearchAPIStub(videoPageSize: 10)
+        let model = SearchViewModel(api: api)
+        await model.search("分页预加载")
+        XCTAssertEqual(model.results.count, 10)
+
+        // Item far from tail (index 2 of 10) should NOT prefetch page 2.
+        await model.loadMoreIfNeeded(current: model.results[2])
+        XCTAssertEqual(model.results.count, 10)
+
+        // Item within tail prefetch window (index 7 of 10, 3 items from end) SHOULD prefetch page 2.
+        await model.loadMoreIfNeeded(current: model.results[7])
+        XCTAssertEqual(model.results.count, 20)
+    }
+
     func testHotSearchReturnsFromUserScopeToVideoOnly() async {
         let api = SearchAPIStub()
         let model = SearchViewModel(api: api)
@@ -90,13 +105,15 @@ final class SearchViewModelProgressiveLoadingTests: XCTestCase {
 
 private actor SearchAPIStub: SearchAPIProviding {
     private let user: SearchUserItem?
+    private let videoPageSize: Int
     private(set) var oldSearchStarted = false
     private(set) var oldSearchCancelled = false
 
     private(set) var requestedScopes: [SearchScope] = []
 
-    init(user: SearchUserItem? = nil) {
+    init(user: SearchUserItem? = nil, videoPageSize: Int = 1) {
         self.user = user
+        self.videoPageSize = max(1, videoPageSize)
     }
 
     func fetchHotSearch() async throws -> [HotSearchItem] { [] }
@@ -112,6 +129,24 @@ private actor SearchAPIStub: SearchAPIProviding {
             } catch is CancellationError {
                 oldSearchCancelled = true
                 throw CancellationError()
+            }
+        }
+        if videoPageSize > 1 {
+            return (0..<videoPageSize).map { index in
+                VideoItem(
+                    bvid: "BV-p\(page)-\(index)",
+                    aid: page * 100 + index,
+                    title: "\(keyword)-\(page)-\(index)",
+                    pic: nil,
+                    desc: nil,
+                    duration: 60,
+                    pubdate: nil,
+                    owner: nil,
+                    stat: nil,
+                    cid: 1,
+                    pages: nil,
+                    dimension: nil
+                )
             }
         }
         let bvid = page > 1 ? "BV-page-\(page)" : (keyword == "新关键词" ? "BV-new" : "BV-progressive")
