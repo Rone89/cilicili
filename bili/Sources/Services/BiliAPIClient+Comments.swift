@@ -301,7 +301,7 @@ extension BiliAPIClient {
             ],
             cookieHeader: resolvedCookieHeader,
             cachePolicy: .reloadIgnoringLocalCacheData,
-            priority: URLSessionTask.defaultPriority
+            priority: isPagination ? URLSessionTask.defaultPriority : URLSessionTask.highPriority
         )
         if response.code != 0 {
             Self.logCommentChannel(

@@ -96,8 +96,14 @@ private struct PgcSeasonInfoCover: View {
     let coverURLString: String?
 
     var body: some View {
+        let normalized = coverURLString?.normalizedBiliURL()
+        let fallbackURL = normalized.flatMap(URL.init(string:))
+        let thumbnailURL = normalized
+            .map { $0.biliImageThumbnailURL(maxSide: 360) }
+            .flatMap(URL.init(string:)) ?? fallbackURL
         CachedRemoteImage(
-            url: coverURLString.flatMap(URL.init(string:)),
+            url: thumbnailURL,
+            fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL,
             targetPixelSize: 360,
             animatesAppearance: true
         ) { image in

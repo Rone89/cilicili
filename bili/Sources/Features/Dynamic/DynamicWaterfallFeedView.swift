@@ -474,6 +474,58 @@ struct DynamicUniformGridFeedView: View {
     }
 }
 
+nonisolated struct DynamicWaterfallCoverRequest: Equatable, Sendable {
+    let url: URL
+    let fallbackURL: URL?
+    let targetPixelSize: Int
+}
+
+nonisolated enum DynamicWaterfallCoverThumbnailSizing {
+    static func quantizedTargetPixelSize(cardWidth: CGFloat, mediaHeight: CGFloat) -> Int {
+        let rawPixels = Int((max(cardWidth, mediaHeight) * 2).rounded())
+        if rawPixels <= 540 {
+            return 480
+        }
+        if rawPixels <= 800 {
+            return 720
+        }
+        return 960
+    }
+
+    static func resolveCoverRequest(
+        rawURLString: String,
+        isDrawPhoto: Bool,
+        cardWidth: CGFloat,
+        mediaHeight: CGFloat,
+        aspectRatio: CGFloat
+    ) -> DynamicWaterfallCoverRequest? {
+        let normalized = rawURLString.normalizedBiliURL()
+        guard !normalized.isEmpty,
+              let fallbackURL = URL(string: normalized)
+        else { return nil }
+
+        let bucket = quantizedTargetPixelSize(cardWidth: cardWidth, mediaHeight: mediaHeight)
+        let thumbnailString: String
+        if isDrawPhoto {
+            thumbnailString = normalized.biliImageThumbnailURL(maxSide: bucket)
+        } else if abs(aspectRatio - (16.0 / 9.0)) < 0.12 {
+            thumbnailString = normalized.biliCoverThumbnailURL(
+                width: bucket,
+                height: Int((Double(bucket) * 9.0 / 16.0).rounded())
+            )
+        } else {
+            thumbnailString = normalized.biliImageThumbnailURL(maxSide: bucket)
+        }
+
+        let resolvedURL = URL(string: thumbnailString) ?? fallbackURL
+        return DynamicWaterfallCoverRequest(
+            url: resolvedURL,
+            fallbackURL: resolvedURL == fallbackURL ? nil : fallbackURL,
+            targetPixelSize: bucket
+        )
+    }
+}
+
 private struct DynamicWaterfallCard: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.appThemeTintColor) private var appTintColor
@@ -491,7 +543,8 @@ private struct DynamicWaterfallCard: View {
 
     private let display: DynamicFeedCardDisplayModel
     private let headline: String
-    private let coverURL: URL?
+    private let resolvedMediaAspectRatio: CGFloat?
+    private let coverRequest: DynamicWaterfallCoverRequest?
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
 
@@ -509,49 +562,69 @@ private struct DynamicWaterfallCard: View {
         let resolvedDisplay = display ?? DynamicFeedCardDisplayModel(item: item)
         self.display = resolvedDisplay
         self.headline = DynamicWaterfallLayoutPlanner.headlineText(for: item, display: resolvedDisplay)
-        self.coverURL = Self.resolveCoverURL(for: item, display: resolvedDisplay)
+        let coverSource = Self.resolveCoverSource(for: item, display: resolvedDisplay)
+        let aspectRatio: CGFloat?
+        if uniformVideoCardHeight {
+            aspectRatio = coverSource != nil ? DynamicUniformGridMetrics.videoAspectRatio : nil
+        } else {
+            aspectRatio = DynamicWaterfallLayoutPlanner.visualAspectRatio(for: item, display: resolvedDisplay)
+        }
+        self.resolvedMediaAspectRatio = aspectRatio
+        if let coverSource, let ratio = aspectRatio, ratio > 0 {
+            let mediaHeight = (cardWidth / ratio).rounded()
+            self.coverRequest = DynamicWaterfallCoverThumbnailSizing.resolveCoverRequest(
+                rawURLString: coverSource.rawURL,
+                isDrawPhoto: coverSource.isDrawPhoto,
+                cardWidth: cardWidth,
+                mediaHeight: mediaHeight,
+                aspectRatio: ratio
+            )
+        } else {
+            self.coverRequest = nil
+        }
         _likeState = State(initialValue: DynamicLikeDisplayState(
             isLiked: item.isLiked,
             likeCount: resolvedDisplay.initialLikeCount
         ))
     }
 
-    private static func resolveCoverURL(
+    private static func resolveCoverSource(
         for item: DynamicFeedItem,
         display: DynamicFeedCardDisplayModel
-    ) -> URL? {
+    ) -> (rawURL: String, isDrawPhoto: Bool)? {
         if let image = DynamicWaterfallLayoutPlanner.primaryImageItem(for: item, display: display),
            let normalized = image.normalizedURL {
-            return URL(string: normalized)
+            return (normalized, true)
         }
         if let cover = display.video?.pic?.normalizedBiliURL() {
-            return URL(string: cover)
+            return (cover, false)
         }
         if let cover = display.pgc?.cover?.normalizedBiliURL() {
-            return URL(string: cover)
+            return (cover, false)
         }
         if let cover = display.live?.cover?.normalizedBiliURL() {
-            return URL(string: cover)
+            return (cover, false)
         }
         if let cover = display.paidVideo?.pic?.normalizedBiliURL() {
-            return URL(string: cover)
+            return (cover, false)
         }
         if let cover = (item.article?.cover ?? item.opusArticle?.cover)?.normalizedBiliURL() {
-            return URL(string: cover)
+            return (cover, false)
         }
         if let cover = (item.original?.archive?.cover
             ?? item.original?.live?.cover
             ?? item.original?.modules?.moduleDynamic?.major?.article?.cover)?.normalizedBiliURL() {
-            return URL(string: cover)
+            return (cover, false)
         }
         return nil
     }
 
+    private var coverURL: URL? {
+        coverRequest?.url
+    }
+
     private var mediaAspectRatio: CGFloat? {
-        if uniformVideoCardHeight {
-            return coverURL != nil ? DynamicUniformGridMetrics.videoAspectRatio : nil
-        }
-        return DynamicWaterfallLayoutPlanner.visualAspectRatio(for: item, display: display)
+        resolvedMediaAspectRatio
     }
 
     private var topRightBadgeText: String? {
@@ -653,13 +726,14 @@ private struct DynamicWaterfallCard: View {
 
     @ViewBuilder
     private var mediaHeader: some View {
-        if let coverURL, let ratio = mediaAspectRatio, ratio > 0 {
+        if let coverRequest, let ratio = mediaAspectRatio, ratio > 0 {
             let mediaHeight = (cardWidth / ratio).rounded()
             ZStack {
                 Color(.tertiarySystemFill)
                 CachedRemoteImage(
-                    url: coverURL,
-                    targetPixelSize: Int(max(cardWidth, mediaHeight) * 2),
+                    url: coverRequest.url,
+                    fallbackURL: coverRequest.fallbackURL,
+                    targetPixelSize: coverRequest.targetPixelSize,
                     animatesAppearance: false
                 ) { image in
                     image

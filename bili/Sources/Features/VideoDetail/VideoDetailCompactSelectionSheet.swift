@@ -368,9 +368,13 @@ private struct VideoDetailCompactSelectionRow: View {
 
     @ViewBuilder
     private var cover: some View {
-        if let coverURLString = item.coverURLString, let url = URL(string: coverURLString) {
+        if let normalized = item.coverURLString?.normalizedBiliURL(),
+           let fallbackURL = URL(string: normalized) {
+            let thumbnailURL = URL(string: normalized.biliCoverThumbnailURL(width: 320, height: 180)) ?? fallbackURL
             CachedRemoteImage(
-                url: url,
+                url: thumbnailURL,
+                fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL,
+                targetPixelSize: 320,
                 animatesAppearance: false
             ) { image in
                 image

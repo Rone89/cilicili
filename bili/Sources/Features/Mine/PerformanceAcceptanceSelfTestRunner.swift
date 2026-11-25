@@ -369,7 +369,7 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var currentStepTitle: String = ""
     @Published private(set) var completedSteps: Int = 0
-    @Published private(set) var totalSteps: Int = 8
+    @Published private(set) var totalSteps: Int = 10
     @Published private(set) var checks: [PerformanceAcceptanceCheckResult] = []
     @Published private(set) var report: PerformanceAcceptanceReport?
 
@@ -386,7 +386,7 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
         checks = []
         report = nil
         completedSteps = 0
-        totalSteps = 8
+        totalSteps = 10
         currentStepTitle = "准备运行自测..."
 
         runTask = Task { @MainActor [weak self] in
@@ -402,33 +402,33 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
             }
 
             // 1. Cold-start storage & lazy decode
-            self.currentStepTitle = "1/8 检测冷启写盘与播放进度懒解码"
+            self.currentStepTitle = "1/10 检测冷启写盘与播放进度懒解码"
             appendResult(Self.runLibraryColdStartCheck())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 2. Runtime snapshot isolation
-            self.currentStepTitle = "2/8 检测全局与动态设置快照隔离"
+            self.currentStepTitle = "2/10 检测全局与动态设置快照隔离"
             appendResult(await Self.runRuntimeSnapshotIsolationCheck())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 3. DynamicFeedCellStore & Waterfall planner benchmark
-            self.currentStepTitle = "3/8 运行动态流模型缓存与瀑布流排布基准"
+            self.currentStepTitle = "3/10 运行动态流模型缓存与瀑布流排布基准"
             appendResult(Self.runDynamicCellStoreBenchmark())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 4. Image display cache hot path & BiliFormatters benchmark
-            self.currentStepTitle = "4/8 运行图片显示缓存与日期格式化基准"
+            self.currentStepTitle = "4/10 运行图片显示缓存与日期格式化基准"
             appendResult(await Self.runImageCacheAndFormatterBenchmark())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 5. PlaybackHitchMonitor gate verification
-            self.currentStepTitle = "5/8 校验卡顿探针门控与闲置状态"
+            self.currentStepTitle = "5/10 校验卡顿探针门控与闲置状态"
             appendResult(Self.runHitchMonitorGateCheck(libraryStore: libraryStore))
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 6. Live Home & Dynamic feed latency
-            self.currentStepTitle = "6/8 实测首页推荐与动态首屏耗时"
-            let (feedCheck, sampleAID) = await Self.runLiveFeedsCheck(
+            self.currentStepTitle = "6/10 实测首页推荐与动态首屏耗时"
+            let (feedCheck, sampleAID, sampleCoverURL) = await Self.runLiveFeedsCheck(
                 api: api,
                 isLoggedIn: sessionStore.isLoggedIn
             )
@@ -436,13 +436,28 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 7. Live Comments initial + pagination check
-            self.currentStepTitle = "7/8 实测评论首屏与第 2 页分页耗时"
+            self.currentStepTitle = "7/10 实测评论首屏与第 2 页分页耗时"
             appendResult(await Self.runLiveCommentsCheck(api: api, sampleAID: sampleAID))
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 8. Real-device scroll FPS sampling
-            self.currentStepTitle = "8/8 运行 2 秒真机高速滚动帧率采样"
+            self.currentStepTitle = "8/10 运行 2 秒真机高速滚动帧率采样"
             appendResult(await Self.runScrollFPSCheck(scrollBenchmark: scrollBenchmark))
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 9. CDN .webp thumbnail byte savings & waterfall prefetch alignment
+            self.currentStepTitle = "9/10 实测 CDN .webp 缩略图降流量与预取对齐"
+            appendResult(await Self.runCDNThumbnailSavingsCheck(sampleCoverURLString: sampleCoverURL))
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 10. Cold-start recommend handoff, deferred /nav, and post-first-frame comment delay
+            self.currentStepTitle = "10/10 实测冷启预热交接与首帧评论 0ms 策略"
+            appendResult(
+                await Self.runLoadingAccelerationCheck(
+                    api: api,
+                    libraryStore: libraryStore
+                )
+            )
             if Task.isCancelled { self.finishCancelled(); return }
 
             self.currentStepTitle = "汇总冷启历史与播放器日志..."
@@ -863,10 +878,11 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
     static func runLiveFeedsCheck(
         api: BiliAPIClient,
         isLoggedIn: Bool
-    ) async -> (PerformanceAcceptanceCheckResult, Int?) {
+    ) async -> (PerformanceAcceptanceCheckResult, Int?, String?) {
         let started = CACurrentMediaTime()
         var metrics: [PerformanceAcceptanceMetric] = []
         var sampleAID: Int?
+        var sampleCoverURL: String?
         var homeCount = 0
         var homeError: String?
 
@@ -876,6 +892,8 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
             let homeMs = (CACurrentMediaTime() - homeStart) * 1_000
             homeCount = videos.count
             sampleAID = videos.compactMap(\.aid).first(where: { $0 > 0 })
+            let normalizedPics = videos.compactMap { $0.pic?.normalizedBiliURL() }.filter { !$0.isEmpty }
+            sampleCoverURL = normalizedPics.first(where: { $0.contains("hdslb.com") }) ?? normalizedPics.first
             metrics.append(.init(key: "homeRTT", value: PerformanceAcceptanceReport.formatMs(homeMs)))
             metrics.append(.init(key: "homeItems", value: "\(videos.count)"))
         } catch {
@@ -928,7 +946,7 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
             summary: summary,
             metrics: metrics
         )
-        return (result, sampleAID)
+        return (result, sampleAID, sampleCoverURL)
     }
 
     static func runLiveCommentsCheck(
@@ -1044,6 +1062,244 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
                 .init(key: "screenMaxHz", value: "\(sample.maxScreenFPS)"),
             ]
         )
+    }
+
+    static func runCDNThumbnailSavingsCheck(
+        sampleCoverURLString: String?
+    ) async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let syntheticCover = "https://i0.hdslb.com/bfs/archive/selftest-cover.jpg"
+        let probeSource = sampleCoverURLString?.normalizedBiliURL()
+        let alignmentTarget = (probeSource?.isEmpty == false ? probeSource! : syntheticCover)
+        let expectedPrefetchURL = alignmentTarget.biliCoverThumbnailURL(width: 480, height: 270)
+        let resolved = DynamicWaterfallCoverThumbnailSizing.resolveCoverRequest(
+            rawURLString: alignmentTarget,
+            isDrawPhoto: false,
+            cardWidth: 180,
+            mediaHeight: 101,
+            aspectRatio: 16.0 / 9.0
+        )
+        let bucketAligned = resolved?.targetPixelSize == 480
+            && resolved?.url.absoluteString == expectedPrefetchURL
+            && (!alignmentTarget.contains("hdslb.com") || resolved?.url.absoluteString.hasSuffix(".webp") == true)
+            && (!alignmentTarget.contains("hdslb.com") || resolved?.fallbackURL?.absoluteString == alignmentTarget)
+
+        var metrics: [PerformanceAcceptanceMetric] = [
+            .init(key: "waterfallBucket", value: "\(resolved?.targetPixelSize ?? 0)"),
+            .init(key: "prefetchAligned", value: bucketAligned ? "true" : "false"),
+        ]
+
+        guard bucketAligned else {
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_thumbnail_savings",
+                category: "图片提速",
+                title: "CDN .webp 缩略图降流量与预取对齐",
+                status: .fail,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "瀑布流缩略图分档或 .webp 预取缓存键未对齐",
+                metrics: metrics
+            )
+        }
+
+        guard let liveCover = probeSource,
+              liveCover.contains("hdslb.com"),
+              let thumbURL = resolved?.url,
+              let rawURL = resolved?.fallbackURL ?? URL(string: liveCover),
+              thumbURL != rawURL
+        else {
+            metrics.append(.init(key: "liveSample", value: "offline"))
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_thumbnail_savings",
+                category: "图片提速",
+                title: "CDN .webp 缩略图降流量与预取对齐",
+                status: .pass,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "瀑布流 480×270 .webp 分档与预取缓存键已对齐（无在线样本跳过流量对比）",
+                metrics: metrics
+            )
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 8
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        func fetchBytes(from url: URL) async throws -> (bytes: Int, elapsedMs: Double) {
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Referer")
+            let t0 = CACurrentMediaTime()
+            let (data, response) = try await session.data(for: request)
+            let ms = (CACurrentMediaTime() - t0) * 1_000
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw URLError(.badServerResponse)
+            }
+            return (data.count, ms)
+        }
+
+        do {
+            let thumbResult = try await fetchBytes(from: thumbURL)
+            let rawResult = try await fetchBytes(from: rawURL)
+            let savedPercent = rawResult.bytes > 0
+                ? (1.0 - Double(thumbResult.bytes) / Double(rawResult.bytes)) * 100.0
+                : 0
+            let thumbKB = Double(thumbResult.bytes) / 1024.0
+            let rawKB = Double(rawResult.bytes) / 1024.0
+            metrics.append(.init(key: "thumbSize", value: String(format: "%.1fKB", thumbKB)))
+            metrics.append(.init(key: "rawSize", value: String(format: "%.1fKB", rawKB)))
+            metrics.append(.init(key: "saved", value: String(format: "%.1f%%", savedPercent)))
+            metrics.append(.init(key: "thumbRTT", value: PerformanceAcceptanceReport.formatMs(thumbResult.elapsedMs)))
+            metrics.append(.init(key: "rawRTT", value: PerformanceAcceptanceReport.formatMs(rawResult.elapsedMs)))
+
+            let savedTraffic = thumbResult.bytes > 0 && thumbResult.bytes < rawResult.bytes
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_thumbnail_savings",
+                category: "图片提速",
+                title: "CDN .webp 缩略图降流量与预取对齐",
+                status: savedTraffic ? .pass : .warn,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: savedTraffic
+                    ? String(
+                        format: "480×270 .webp 实测 %.1fKB vs 原图 %.1fKB（省流 %.1f%%），瀑布流预取键已对齐",
+                        thumbKB,
+                        rawKB,
+                        savedPercent
+                    )
+                    : String(
+                        format: "缩略图与预取键已对齐，但本样本压缩幅度偏小（%.1fKB vs %.1fKB）",
+                        thumbKB,
+                        rawKB
+                    ),
+                metrics: metrics
+            )
+        } catch {
+            metrics.append(.init(key: "liveError", value: error.localizedDescription))
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_thumbnail_savings",
+                category: "图片提速",
+                title: "CDN .webp 缩略图降流量与预取对齐",
+                status: .warn,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "缩略图分档与预取键已对齐，实网对比采样异常：\(error.localizedDescription)",
+                metrics: metrics
+            )
+        }
+    }
+
+    static func runLoadingAccelerationCheck(
+        api: BiliAPIClient,
+        libraryStore: LibraryStore,
+        exercisesLiveHandoff: Bool = true
+    ) async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let feedSource = libraryStore.homeRecommendFeedSourcePreference
+        let guestMode = libraryStore.guestModeEnabled
+        let defersNav = !AppDependencies.needsImmediateWBIWarmup(for: feedSource)
+        let earlyPrefetchEligible = AppDependencies.shouldRunEarlyHomeRecommendPrefetch(
+            feedSource: feedSource,
+            guestModeEnabled: guestMode,
+            arguments: ["bili"],
+            environment: [:]
+        )
+
+        let isConservativeEnv = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let activeCommentDelayMs = VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(
+            shouldPreferConservativePlayback: isConservativeEnv
+        ) / 1_000_000
+        let activeRelatedDelayMs = VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(
+            shouldPreferConservativePlayback: isConservativeEnv
+        ) / 1_000_000
+        let normalDelayMs = VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(
+            shouldPreferConservativePlayback: false
+        ) / 1_000_000
+        let throttledDelayMs = VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(
+            shouldPreferConservativePlayback: true
+        ) / 1_000_000
+        let normalRelatedDelayMs = VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(
+            shouldPreferConservativePlayback: false
+        ) / 1_000_000
+        let throttledRelatedDelayMs = VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(
+            shouldPreferConservativePlayback: true
+        ) / 1_000_000
+        let policyValid = normalDelayMs == 0
+            && throttledDelayMs == 240
+            && normalRelatedDelayMs == 0
+            && throttledRelatedDelayMs == 700
+
+        var metrics: [PerformanceAcceptanceMetric] = [
+            .init(key: "feedSource", value: feedSource.rawValue),
+            .init(key: "deferNav", value: defersNav ? "true" : "false"),
+            .init(key: "earlyPrefetch", value: earlyPrefetchEligible ? "true" : "false"),
+            .init(key: "conservativeEnv", value: isConservativeEnv ? "true" : "false"),
+            .init(key: "commentPostFFDelay", value: "\(activeCommentDelayMs)ms"),
+            .init(key: "relatedPostFFDelay", value: "\(activeRelatedDelayMs)ms"),
+            .init(key: "commentPolicy", value: "\(normalDelayMs)ms/\(throttledDelayMs)ms"),
+            .init(key: "relatedPolicy", value: "\(normalRelatedDelayMs)ms/\(throttledRelatedDelayMs)ms"),
+        ]
+
+        guard policyValid else {
+            return PerformanceAcceptanceCheckResult(
+                id: "loading_acceleration_policies",
+                category: "加载调度",
+                title: "冷启推荐预热交接与评论 0ms 策略",
+                status: .fail,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "首帧后评论/相关推荐延迟策略异常（comment=\(normalDelayMs)/\(throttledDelayMs)ms, related=\(normalRelatedDelayMs)/\(throttledRelatedDelayMs)ms）",
+                metrics: metrics
+            )
+        }
+
+        guard exercisesLiveHandoff, earlyPrefetchEligible else {
+            metrics.append(.init(key: "handoff", value: exercisesLiveHandoff ? "guestWebSkipped" : "staticOnly"))
+            return PerformanceAcceptanceCheckResult(
+                id: "loading_acceleration_policies",
+                category: "加载调度",
+                title: "冷启推荐预热交接与评论 0ms 策略",
+                status: .pass,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "调度策略正常（源=\(feedSource.rawValue)、延后/nav=\(defersNav ? "开" : "关")、当前首帧评论/相关延迟=\(activeCommentDelayMs)ms/\(activeRelatedDelayMs)ms）",
+                metrics: metrics
+            )
+        }
+
+        let prewarmStart = CACurrentMediaTime()
+        await api.prewarmInitialRecommendFeed()
+        let prewarmMs = (CACurrentMediaTime() - prewarmStart) * 1_000
+        metrics.append(.init(key: "prewarmRTT", value: PerformanceAcceptanceReport.formatMs(prewarmMs)))
+
+        do {
+            let handoffStart = CACurrentMediaTime()
+            let videos = try await api.fetchRecommendFeed(freshIndex: 0)
+            let handoffMs = (CACurrentMediaTime() - handoffStart) * 1_000
+            metrics.append(.init(key: "handoffRTT", value: PerformanceAcceptanceReport.formatMs(handoffMs)))
+            metrics.append(.init(key: "handoffItems", value: "\(videos.count)"))
+
+            let instantHandoff = !videos.isEmpty && handoffMs < 50.0
+            return PerformanceAcceptanceCheckResult(
+                id: "loading_acceleration_policies",
+                category: "加载调度",
+                title: "冷启推荐预热交接与评论 0ms 策略",
+                status: instantHandoff ? .pass : .warn,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: instantHandoff
+                    ? "预热交接命中仅 \(PerformanceAcceptanceReport.formatMs(handoffMs))（\(videos.count) 条），延后/nav=\(defersNav ? "开" : "关")，当前首帧评论/相关延迟=\(activeCommentDelayMs)ms/\(activeRelatedDelayMs)ms"
+                    : "预热交接未瞬时命中（handoff=\(PerformanceAcceptanceReport.formatMs(handoffMs))，\(videos.count) 条），当前首帧评论/相关延迟=\(activeCommentDelayMs)ms/\(activeRelatedDelayMs)ms",
+                metrics: metrics
+            )
+        } catch {
+            metrics.append(.init(key: "handoffError", value: error.localizedDescription))
+            return PerformanceAcceptanceCheckResult(
+                id: "loading_acceleration_policies",
+                category: "加载调度",
+                title: "冷启推荐预热交接与评论 0ms 策略",
+                status: .warn,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "首帧评论延迟策略正常（\(activeCommentDelayMs)ms），但推荐交接实测失败：\(error.localizedDescription)",
+                metrics: metrics
+            )
+        }
     }
 
     // MARK: - Helpers

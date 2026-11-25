@@ -726,6 +726,33 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         let imageAndFormat = await PerformanceAcceptanceSelfTestRunner.runImageCacheAndFormatterBenchmark()
         XCTAssertEqual(imageAndFormat.status, .pass)
 
+        let thumbnailSavings = await PerformanceAcceptanceSelfTestRunner.runCDNThumbnailSavingsCheck(
+            sampleCoverURLString: nil
+        )
+        XCTAssertEqual(thumbnailSavings.status, .pass)
+        XCTAssertTrue(thumbnailSavings.metrics.contains(.init(key: "prefetchAligned", value: "true")))
+
+        let testDefaults = makeUserDefaults()
+        let testLibrary = LibraryStore(userDefaults: testDefaults)
+        testLibrary.setHomeRecommendFeedSourcePreference(.app)
+        let testKeychain = KeychainStore.inMemory(service: "SelfTestStatic.\(UUID().uuidString)")
+        let testSessionStore = SessionStore(keychain: testKeychain)
+        let testAPI = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral),
+            sessionStore: testSessionStore,
+            libraryStore: testLibrary,
+            homeRecommendDiagnosticsStore: .shared
+        )
+        let loadingAccel = await PerformanceAcceptanceSelfTestRunner.runLoadingAccelerationCheck(
+            api: testAPI,
+            libraryStore: testLibrary,
+            exercisesLiveHandoff: false
+        )
+        XCTAssertEqual(loadingAccel.status, .pass)
+        XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "deferNav", value: "true")))
+        XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "commentPolicy", value: "0ms/240ms")))
+        XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "relatedPolicy", value: "0ms/700ms")))
+
         let logSummary = PerformanceAcceptancePlayerLogAnalyzer.analyze(
             lines: [
                 "2026-11-26T04:00:00Z [首帧分段] bvid=BV1xx title=私密标题 https://secret.example.com?SESSDATA=abc detail=120ms playurl=210ms prepare=95ms firstFrame=420ms q=80 cdn=automatic network=wifi",
@@ -756,19 +783,245 @@ final class ResourceLoadingExperimentTests: XCTestCase {
             remoteImageDiagnosticsEnabled: false,
             isLoggedIn: true,
             totalElapsedMilliseconds: 3_210,
-            checks: [coldStart, isolation, dynamicBench, imageAndFormat],
+            checks: [coldStart, isolation, dynamicBench, imageAndFormat, thumbnailSavings, loadingAccel],
             startupBaselineLines: ["2026-11-26T04:00:00Z | 首交互=45ms · 首页首数=280ms"],
             playerLogSummary: logSummary
         )
         let markdown = report.formattedMarkdownReport()
         XCTAssertTrue(markdown.contains("# cilicili 真机性能验收报告"))
-        XCTAssertTrue(markdown.contains("PASS 4 / WARN 0 / FAIL 0 / SKIP 0"))
+        XCTAssertTrue(markdown.contains("PASS 6 / WARN 0 / FAIL 0 / SKIP 0"))
         XCTAssertTrue(markdown.contains("playurl=210ms"))
         XCTAssertTrue(markdown.contains("firstFrame=420ms"))
         XCTAssertFalse(markdown.contains("SESSDATA"))
         XCTAssertFalse(markdown.contains("https://"))
         XCTAssertFalse(markdown.contains("私密标题"))
         XCTAssertFalse(markdown.contains("shouldBeIgnored"))
+    }
+
+    func testDynamicWaterfallCoverThumbnailSizingUsesWebpAndAlignsWithPrefetchBucket() throws {
+        let rawVideoCover = "https://i0.hdslb.com/bfs/archive/waterfall-video-cover.jpg"
+        let iphoneVideoCover = try XCTUnwrap(
+            DynamicWaterfallCoverThumbnailSizing.resolveCoverRequest(
+                rawURLString: rawVideoCover,
+                isDrawPhoto: false,
+                cardWidth: 180,
+                mediaHeight: 101,
+                aspectRatio: 16.0 / 9.0
+            )
+        )
+        XCTAssertEqual(iphoneVideoCover.targetPixelSize, 480)
+        XCTAssertEqual(
+            iphoneVideoCover.url.absoluteString,
+            rawVideoCover.biliCoverThumbnailURL(width: 480, height: 270)
+        )
+        XCTAssertTrue(iphoneVideoCover.url.absoluteString.hasSuffix(".webp"))
+        XCTAssertEqual(iphoneVideoCover.fallbackURL?.absoluteString, rawVideoCover)
+
+        let rawDrawPhoto = "https://i0.hdslb.com/bfs/new_dyn/portrait-photo.png"
+        let drawPhotoRequest = try XCTUnwrap(
+            DynamicWaterfallCoverThumbnailSizing.resolveCoverRequest(
+                rawURLString: rawDrawPhoto,
+                isDrawPhoto: true,
+                cardWidth: 180,
+                mediaHeight: 240,
+                aspectRatio: 0.75
+            )
+        )
+        XCTAssertEqual(drawPhotoRequest.targetPixelSize, 480)
+        XCTAssertEqual(
+            drawPhotoRequest.url.absoluteString,
+            rawDrawPhoto.biliImageThumbnailURL(maxSide: 480)
+        )
+        XCTAssertEqual(drawPhotoRequest.fallbackURL?.absoluteString, rawDrawPhoto)
+
+        let ipadVideoCover = try XCTUnwrap(
+            DynamicWaterfallCoverThumbnailSizing.resolveCoverRequest(
+                rawURLString: rawVideoCover,
+                isDrawPhoto: false,
+                cardWidth: 320,
+                mediaHeight: 180,
+                aspectRatio: 16.0 / 9.0
+            )
+        )
+        XCTAssertEqual(ipadVideoCover.targetPixelSize, 720)
+        XCTAssertEqual(
+            ipadVideoCover.url.absoluteString,
+            rawVideoCover.biliCoverThumbnailURL(width: 720, height: 405)
+        )
+
+        let externalCover = "https://cdn.example.com/custom-cover.jpg"
+        let externalRequest = try XCTUnwrap(
+            DynamicWaterfallCoverThumbnailSizing.resolveCoverRequest(
+                rawURLString: externalCover,
+                isDrawPhoto: false,
+                cardWidth: 180,
+                mediaHeight: 101,
+                aspectRatio: 16.0 / 9.0
+            )
+        )
+        XCTAssertEqual(externalRequest.url.absoluteString, externalCover)
+        XCTAssertNil(externalRequest.fallbackURL)
+    }
+
+    @MainActor
+    func testInitialRecommendPrewarmHandsOffOnceAndCoalescesInFlight() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+
+        let inFlightGate = PrewarmInFlightGate()
+        let sequenceBox = PrewarmSequenceCounter()
+
+        HomePrewarmMockURLProtocol.install { request in
+            guard let url = request.url, url.path == "/x/v2/feed/index" else {
+                throw URLError(.badURL)
+            }
+            let seq = sequenceBox.next()
+            if seq == 3 {
+                inFlightGate.markEnteredAndWaitForRelease()
+            }
+            let body = #"{"code":0,"data":{"item":[{"id":\#(seq),"bvid":"BV1Prewarm\#(seq)","title":"推荐\#(seq)","goto":"av","idx":\#(seq * 10)}]}}"#
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, Data(body.utf8))
+        }
+        defer { HomePrewarmMockURLProtocol.reset() }
+
+        let keychain = KeychainStore.inMemory(service: "ResourceLoadingExperimentTests.\(UUID().uuidString)")
+        try keychain.save("SESSDATA=session-value; DedeUserID=1001", for: "LOGIN_COOKIE_HEADER")
+        try keychain.save("session-value", for: "SESSDATA")
+        try keychain.save("app-access-key", for: "ACCESS_KEY")
+        try keychain.save(LoginCredentialKind.web.rawValue, for: "LOGIN_CREDENTIAL_KIND")
+        let sessionStore = SessionStore(keychain: keychain)
+        try sessionStore.saveLoginCookies(
+            ["SESSDATA": "session-value", "DedeUserID": "1001"],
+            credentialKind: .web
+        )
+        let libraryStore = LibraryStore(userDefaults: makeUserDefaults())
+        libraryStore.setHomeRecommendFeedSourcePreference(.app)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HomePrewarmMockURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let api = BiliAPIClient(
+            session: session,
+            sessionStore: sessionStore,
+            libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared
+        )
+
+        // 1. Prewarm completes before first foreground fetch -> one-shot handoff consumes it, next fetch hits network.
+        await api.prewarmInitialRecommendFeed()
+        let first = try await api.fetchRecommendFeed(freshIndex: 0)
+        XCTAssertEqual(first.map(\.bvid), ["BV1Prewarm1"])
+        XCTAssertEqual(sequenceBox.current, 1)
+
+        let second = try await api.fetchRecommendFeed(freshIndex: 0)
+        XCTAssertEqual(second.map(\.bvid), ["BV1Prewarm2"])
+        XCTAssertEqual(sequenceBox.current, 2)
+
+        // 2. Foreground fetch joins while prewarm is still in flight -> shares 1 request and leaves no stale handoff.
+        let prewarmTask = Task {
+            await api.prewarmInitialRecommendFeed()
+        }
+        await inFlightGate.waitUntilEntered()
+
+        let foregroundTask = Task {
+            try await api.fetchRecommendFeed(freshIndex: 0)
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        inFlightGate.release()
+
+        await prewarmTask.value
+        let coalesced = try await foregroundTask.value
+        XCTAssertEqual(coalesced.map(\.bvid), ["BV1Prewarm3"])
+        XCTAssertEqual(sequenceBox.current, 3)
+
+        let afterCoalesced = try await api.fetchRecommendFeed(freshIndex: 0)
+        XCTAssertEqual(afterCoalesced.map(\.bvid), ["BV1Prewarm4"])
+        XCTAssertEqual(sequenceBox.current, 4)
+
+        // 3. Resetting recommend state clears any unconsumed prewarm result.
+        await api.prewarmInitialRecommendFeed()
+        XCTAssertEqual(sequenceBox.current, 5)
+        await api.resetHomeRecommendState()
+        let afterReset = try await api.fetchRecommendFeed(freshIndex: 0)
+        XCTAssertEqual(afterReset.map(\.bvid), ["BV1Prewarm6"])
+        XCTAssertEqual(sequenceBox.current, 6)
+    }
+
+    func testAppDependenciesColdStartPrefetchAndWBIWarmupPolicies() {
+        XCTAssertFalse(AppDependencies.needsImmediateWBIWarmup(for: .app))
+        XCTAssertTrue(AppDependencies.needsImmediateWBIWarmup(for: .web))
+
+        XCTAssertTrue(
+            AppDependencies.shouldRunEarlyHomeRecommendPrefetch(
+                feedSource: .app,
+                guestModeEnabled: false,
+                arguments: ["bili"],
+                environment: [:]
+            )
+        )
+        XCTAssertTrue(
+            AppDependencies.shouldRunEarlyHomeRecommendPrefetch(
+                feedSource: .web,
+                guestModeEnabled: false,
+                arguments: ["bili", "--start-tab", "home"],
+                environment: [:]
+            )
+        )
+        XCTAssertFalse(
+            AppDependencies.shouldRunEarlyHomeRecommendPrefetch(
+                feedSource: .web,
+                guestModeEnabled: true,
+                arguments: ["bili"],
+                environment: [:]
+            )
+        )
+        XCTAssertFalse(
+            AppDependencies.shouldRunEarlyHomeRecommendPrefetch(
+                feedSource: .app,
+                guestModeEnabled: false,
+                arguments: ["bili"],
+                environment: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration"]
+            )
+        )
+        XCTAssertFalse(
+            AppDependencies.shouldRunEarlyHomeRecommendPrefetch(
+                feedSource: .app,
+                guestModeEnabled: false,
+                arguments: ["bili", "--start-detail"],
+                environment: [:]
+            )
+        )
+        XCTAssertFalse(
+            AppDependencies.shouldRunEarlyHomeRecommendPrefetch(
+                feedSource: .app,
+                guestModeEnabled: false,
+                arguments: ["bili", "--start-tab", "dynamic"],
+                environment: [:]
+            )
+        )
+    }
+
+    func testPostFirstFrameCommentDelaySkipsSleepOnNormalNetworkAndThrottlesWhenConstrained() {
+        XCTAssertEqual(
+            VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(shouldPreferConservativePlayback: false),
+            0
+        )
+        XCTAssertEqual(
+            VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(shouldPreferConservativePlayback: true),
+            240_000_000
+        )
+        XCTAssertEqual(
+            VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: false),
+            0
+        )
+        XCTAssertEqual(
+            VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: true),
+            700_000_000
+        )
     }
 
     private func makeUserDefaults() -> UserDefaults {
@@ -883,4 +1136,102 @@ private nonisolated final class WriteTrackingUserDefaults: UserDefaults, @unchec
         lock.withLock { storedRemoveCount += 1 }
         super.removeObject(forKey: defaultName)
     }
+}
+
+private nonisolated final class PrewarmSequenceCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func next() -> Int {
+        lock.withLock {
+            value += 1
+            return value
+        }
+    }
+
+    var current: Int {
+        lock.withLock { value }
+    }
+}
+
+private nonisolated final class PrewarmInFlightGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let releaseSemaphore = DispatchSemaphore(value: 0)
+    private var hasEntered = false
+    private var enteredContinuation: CheckedContinuation<Void, Never>?
+
+    func markEnteredAndWaitForRelease() {
+        let continuation: CheckedContinuation<Void, Never>? = lock.withLock {
+            hasEntered = true
+            let pending = enteredContinuation
+            enteredContinuation = nil
+            return pending
+        }
+        continuation?.resume()
+        _ = releaseSemaphore.wait(timeout: .now() + 2)
+    }
+
+    func waitUntilEntered() async {
+        await withCheckedContinuation { continuation in
+            let shouldResumeImmediately: Bool = lock.withLock {
+                if hasEntered {
+                    return true
+                }
+                enteredContinuation = continuation
+                return false
+            }
+            if shouldResumeImmediately {
+                continuation.resume()
+            }
+        }
+    }
+
+    func release() {
+        releaseSemaphore.signal()
+    }
+}
+
+private nonisolated final class HomePrewarmMockURLProtocol: URLProtocol {
+    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var handler: Handler?
+
+    static func install(_ handler: @escaping Handler) {
+        lock.withLock {
+            self.handler = handler
+        }
+    }
+
+    static func reset() {
+        lock.withLock {
+            self.handler = nil
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        let activeHandler = Self.lock.withLock { Self.handler }
+        guard let activeHandler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        do {
+            let (response, data) = try activeHandler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

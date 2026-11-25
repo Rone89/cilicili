@@ -2965,6 +2965,7 @@ private struct VideoListenArtworkLayer: View {
     private var backgroundArtwork: some View {
         CachedRemoteImage(
             url: artworkURL,
+            fallbackURL: artworkFallbackURL,
             targetPixelSize: 240,
             animatesAppearance: false
         ) { image in
@@ -3024,6 +3025,7 @@ private struct VideoListenArtworkLayer: View {
     private var foregroundArtwork: some View {
         CachedRemoteImage(
             url: artworkURL,
+            fallbackURL: artworkFallbackURL,
             targetPixelSize: 960,
             animatesAppearance: true
         ) { image in
@@ -3069,9 +3071,19 @@ private struct VideoListenArtworkLayer: View {
         return name.isEmpty ? "未知 UP 主" : name
     }
 
+    private var rawArtworkURL: URL? {
+        guard let picture = video.pic?.normalizedBiliURL(), !picture.isEmpty else { return nil }
+        return URL(string: picture)
+    }
+
     private var artworkURL: URL? {
         guard let picture = video.pic?.normalizedBiliURL(), !picture.isEmpty else { return nil }
-        return URL(string: picture.biliCoverThumbnailURL(width: 1_280, height: 720))
+        return URL(string: picture.biliCoverThumbnailURL(width: 960, height: 540)) ?? URL(string: picture)
+    }
+
+    private var artworkFallbackURL: URL? {
+        guard let rawArtworkURL, rawArtworkURL != artworkURL else { return nil }
+        return rawArtworkURL
     }
 
     private func fittedArtworkSize(

@@ -51,7 +51,29 @@ extension BiliAPIClient {
         await clearHomeRecommendState()
     }
 
+    func prewarmInitialRecommendFeed() async {
+        let context = await homeRecommendRequestContext()
+        guard !(context.feedSource == .web && context.guestModeEnabled) else { return }
+        _ = try? await fetchRecommendFeed(
+            freshIndex: 0,
+            limit: nil,
+            isPrewarm: true
+        )
+    }
+
     func fetchRecommendFeed(freshIndex: Int = 0, limit: Int? = nil) async throws -> [VideoItem] {
+        try await fetchRecommendFeed(
+            freshIndex: freshIndex,
+            limit: limit,
+            isPrewarm: false
+        )
+    }
+
+    private func fetchRecommendFeed(
+        freshIndex: Int,
+        limit: Int?,
+        isPrewarm: Bool
+    ) async throws -> [VideoItem] {
         let context = await homeRecommendRequestContext()
         let feedSource = context.feedSource
         let requestLimit = Self.normalizedRecommendLimit(limit)
@@ -65,8 +87,22 @@ extension BiliAPIClient {
             "identity-\(context.identityKey)",
             "accessKey-\(context.appAccessKey == nil ? "0" : "1")",
         ].joined(separator: "|")
-        if let task = await homeRecommendTask(for: taskKey) {
-            return try await task.value
+        if isPrewarm {
+            if await homeRecommendTask(for: taskKey) != nil {
+                return []
+            }
+        } else {
+            switch await state.claimPrewarmOrActiveRecommendTask(
+                for: taskKey,
+                allowPrewarmHandoff: freshIndex == 0 && requestLimit == nil
+            ) {
+            case .prewarmedVideos(let videos):
+                return videos
+            case .inFlightTask(let task):
+                return try await task.value
+            case .none:
+                break
+            }
         }
         let task = Task<[VideoItem], Error>(priority: .userInitiated) { [self] in
             switch feedSource {
@@ -124,10 +160,18 @@ extension BiliAPIClient {
         await setHomeRecommendTask(task, for: taskKey)
         do {
             let videos = try await task.value
-            await clearHomeRecommendTask(for: taskKey)
+            if isPrewarm {
+                await state.finishPrewarmRecommendTask(for: taskKey, videos: videos)
+            } else {
+                await clearHomeRecommendTask(for: taskKey)
+            }
             return videos
         } catch {
-            await clearHomeRecommendTask(for: taskKey)
+            if isPrewarm {
+                await state.failPrewarmRecommendTask(for: taskKey)
+            } else {
+                await clearHomeRecommendTask(for: taskKey)
+            }
             throw error
         }
     }
@@ -211,7 +255,8 @@ extension BiliAPIClient {
                 query: signed,
                 cookieHeader: await homeRecommendGuestModeCookieHeader(),
                 cachePolicy: .reloadIgnoringLocalCacheData,
-                responseCachePolicy: .brief
+                responseCachePolicy: .brief,
+                priority: URLSessionTask.highPriority
             )
         } catch {
             homeRecommendDiagnosticsStore.recordResponse(
@@ -386,7 +431,8 @@ extension BiliAPIClient {
                 userAgent: profile.userAgent,
                 cookieHeader: cookieHeader,
                 additionalHeaders: headerContext.headers,
-                cachePolicy: .reloadIgnoringLocalCacheData
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                priority: URLSessionTask.highPriority
             )
         } catch {
             homeRecommendDiagnosticsStore.recordResponse(

@@ -34,9 +34,16 @@ struct DynamicArticlePreview: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let cover = article.cover {
+            if let cover = article.cover?.normalizedBiliURL(),
+               let fallbackURL = URL(string: cover) {
+                let thumbnailURL = URL(string: cover.biliCoverThumbnailURL(width: 640, height: 360)) ?? fallbackURL
                 FixedAspectPreview(aspectRatio: 16 / 9) {
-                    CachedRemoteImage(url: URL(string: cover), targetPixelSize: 640, animatesAppearance: false) { image in
+                    CachedRemoteImage(
+                        url: thumbnailURL,
+                        fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL,
+                        targetPixelSize: 640,
+                        animatesAppearance: false
+                    ) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         BiliMediaPlaceholder(style: .video, iconSize: 20)
