@@ -3971,3 +3971,19 @@
     - 仅余的 **4 项失败均为早期提交 `833913ed`（build 108：评论分页走 gRPC 且失败不回退网页接口）与旧网页桩测试的既有差异**，非近期优化回归：`BiliAPIClientRequestContractTests/testMainCommentsBuildsRequestAndDecodesPaginationAndComments`、`DynamicDetailNavigationTests/testRootPaginationUsesOpaqueOffsetAndRetriesFailedPage`、`testDuplicateAndEmptyPagesPauseWithoutEndingAndContinueFromLatestCursor`、`testStagnantCursorDoesNotLoopOrEndComments`。
 - **未验证与待办（明确区分，不推测通过）**：
   - 本地提交 `d1ddc776` 及其后的缓存守卫修复尚未构建安装至真机 `RCe2027`（当前未连接 Mac）；上述 4 项 build 108 遗留评论网页桩测试是否更新为 gRPC 桩待按需决策；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。
+
+### 2026-11-26（修复非 App 凭据评论分页误走 gRPC 缺陷，全量 `biliTests` 达成 1,440/1,440 全绿）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `e3b43181`，本轮修复及本记录紧随打入新的本地提交，均未推送远端、未合并 PR）。
+- **根因与已实现改动**：
+  1. **评论 gRPC 通道前置凭据资格校验（[BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift)、[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)）**：
+     - 排查 4 项遗留失败后定位到一处真实线上缺陷：build 108（`833913ed`）加入「评论分页走 gRPC 失败不回退网页接口」时，未区分「gRPC 真实请求失败」与「纯网页 Cookie / 游客 / 未登录根本没有 `appAccessKey`、无法走 gRPC」。此前无 `appAccessKey` 用户首屏会被白拖 `300ms` 并空打 2 条 `grpcFailed` 日志，且第 2 页翻页直接报错无法加载，同时也令 4 项网页评论契约测试失败。
+     - 新增 `BiliAPIClient.canUseCommentsGrpcChannel()` 并在 `fetchComments(...)` 进入 gRPC 重试循环前先行判定：无 `appAccessKey` 或游客模式直走 `/x/v2/reply/main`（零 `300ms` 无谓等待、恢复分页）；持有有效 `appAccessKey` 时则完整保留 build 108 策略（先走 gRPC、失败重试一次、分页失败不回退网页接口、首屏仍兜底回退）。
+  2. **新增 gRPC 分页策略守护测试（[BiliAPIClientRequestContractTests.swift](biliTests/BiliAPIClientRequestContractTests.swift)）**：
+     - 新增 `testMainCommentsWithAppAccessKeyRetriesGrpcOnceAndOnlyFallsBackToWebOnInitialPage`，显式验证持 `appAccessKey` 时翻页失败仅重试 gRPC 一次且不回退 `/x/v2/reply/main`，首屏失败两次后回退 `/x/v2/reply/main`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **专项回归（`iPhone 18 Pro Max` / iOS 27.0，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`BiliAPIClientRequestContractTests`（158/158）、`BiliReplyMainListCodecTests`（2/2）、`DynamicDetailNavigationTests`（24/24），合计 **184/184 通过**（0 失败、0 跳过，`** TEST SUCCEEDED **`）。
+  - **全量 `biliTests` 回归（`iPhone 18 Pro Max` / iOS 27.0，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：执行 **1,440 项，1,440 通过、0 失败、0 跳过、0 崩溃**（耗时 `88.87s`，`All tests passed`；收尾仅终止滞留的 Xcode 27 `simctl diagnose` 子进程释放锁）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - `d1ddc776`、`e3b43181` 及本轮评论 gRPC 资格校验修复尚未构建安装至真机 `RCe2027`（当前未连接 Mac）实机体验；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。

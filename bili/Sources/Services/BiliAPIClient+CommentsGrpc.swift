@@ -287,7 +287,15 @@ nonisolated enum BiliReplyMainListCodec {
 }
 
 extension BiliAPIClient {
-    /// gRPC 评论分页。失败由调用方回退网页接口；凭据不足（游客模式）时直接抛错。
+    /// 仅在非游客且持有 App `access_key` 时启用 gRPC 评论通道；纯网页 Cookie /
+    /// 游客 / 未登录场景直走网页接口，避免无谓的 300ms 重试延迟与分页误拦截。
+    func canUseCommentsGrpcChannel() async -> Bool {
+        let context = await videoListenPlaylistRequestContext()
+        let accessKey = context.appAccessKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !context.guestModeEnabled && !accessKey.isEmpty
+    }
+
+    /// gRPC 评论分页。失败由调用方按策略处理；凭据不足（游客模式）时直接抛错。
     func fetchCommentsViaGrpc(
         oid: Int,
         type: Int,

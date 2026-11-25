@@ -667,6 +667,61 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor
+    func testMainCommentsWithAppAccessKeyRetriesGrpcOnceAndOnlyFallsBackToWebOnInitialPage() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path == BiliReplyMainListCodec.endpointPath {
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["grpc-status": "13"]
+                )!
+                return (response, Data())
+            }
+            return Self.response(
+                for: request,
+                body: """
+                    {"code":0,"data":{"replies":[{"rpid":56789,"like":2,"action":0}],"top_replies":[],"cursor":{"next":"","is_end":true}}}
+                    """
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; DedeUserID=1001",
+            accessKey: "app-access-key"
+        )
+
+        do {
+            _ = try await api.fetchComments(oid: "456", type: 11, cursor: "page-2", sort: .hot)
+            XCTFail("Expected gRPC pagination failure without falling back to web endpoint")
+        } catch {
+            // Expected: build 108 policy keeps pagination on gRPC only.
+        }
+        XCTAssertEqual(
+            recorder.requests.compactMap { $0.url?.path },
+            [BiliReplyMainListCodec.endpointPath, BiliReplyMainListCodec.endpointPath]
+        )
+
+        let initialPage = try await api.fetchComments(oid: "456", type: 11, cursor: "", sort: .hot)
+        XCTAssertEqual(initialPage.replies?.map(\.id), [56789])
+        XCTAssertEqual(
+            recorder.requests.compactMap { $0.url?.path },
+            [
+                BiliReplyMainListCodec.endpointPath,
+                BiliReplyMainListCodec.endpointPath,
+                BiliReplyMainListCodec.endpointPath,
+                BiliReplyMainListCodec.endpointPath,
+                "/x/v2/reply/main",
+            ]
+        )
+    }
+
+    @MainActor
     func testCommentRepliesBuildsPagingAndTimeSortRequestAndDecodes() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
 

@@ -243,7 +243,10 @@ extension BiliAPIClient {
         let skipsGrpcChannel = false
         #endif
         let isPagination = !cursor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if !skipsGrpcChannel, let oidNumber = Int(oid), oidNumber > 0 {
+        if !skipsGrpcChannel,
+           let oidNumber = Int(oid),
+           oidNumber > 0,
+           await canUseCommentsGrpcChannel() {
             var lastGrpcError: Error?
             for attempt in 0..<2 {
                 do {
