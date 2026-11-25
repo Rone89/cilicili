@@ -1,10 +1,8 @@
 import SwiftUI
 
 struct SearchLoadingList: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
-
     var body: some View {
-        let horizontalInset = libraryStore.standardPageHorizontalInset
+        let horizontalInset = LibraryStore.standardPageHorizontalInset
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {

@@ -3987,3 +3987,84 @@
   - **全量 `biliTests` 回归（`iPhone 18 Pro Max` / iOS 27.0，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：执行 **1,440 项，1,440 通过、0 失败、0 跳过、0 崩溃**（耗时 `88.87s`，`All tests passed`；收尾仅终止滞留的 Xcode 27 `simctl diagnose` 子进程释放锁）。
 - **未验证与待办（明确区分，不推测通过）**：
   - `d1ddc776`、`e3b43181` 及本轮评论 gRPC 资格校验修复尚未构建安装至真机 `RCe2027`（当前未连接 Mac）实机体验；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。
+
+### 2026-11-26（HEAD `371f5d87` Release 真机签名覆盖安装与拉起）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234` @ `371f5d87`（涵盖此前未装机的 `d1ddc776`、`e3b43181`、`371f5d87` 三笔本地提交；未修改仓库内签名配置、未推送远端、未合并 PR）。
+- **已验证（本地 Release 构建、签名校验与真机覆盖安装）**：
+  - **构建路径与日志**：经 `python3 Scripts/build-cache.py run -- xcodebuild build -configuration Release -destination "id=00008160-001C311028434036"` 复用共享缓存 `build/DerivedData/Xcode-27` 构建成功（`** BUILD SUCCEEDED **`），仅通过命令行覆盖本地手工签名参数，日志留存于 `build/logs/release-install-371f5d87.log`。
+  - **打包与签名校验**：`zsh Scripts/remove-empty-frameworks.sh`（`Removed 0 empty framework(s)`）；`codesign --verify --deep --strict --verbose=2` 通过（`valid on disk`、`satisfies its Designated Requirement`）；`Info.plist` 为 `app.bamboo2779.brussels691` / `2.0` (`234`)；`bili.app/bili` SHA-256 为 `37aebe529f262c5632bfb40e683834dc06190125c8efd9e233a37c6e8c2e31b1`。
+  - **真机安装与拉起**：已通过 `xcrun devicectl device install app` 覆盖安装到 `RCe2027`（`iPhone 18 Pro Max` / `00008160-001C311028434036`，`databaseSequenceNumber: 8040`，`installationURL: file:///private/var/containers/Bundle/Application/8F22A8D2-3C32-4018-A2D1-47E56BE63E3E/bili.app/`），并通过 `xcrun devicectl device process launch --terminate-existing app.bamboo2779.brussels691` 拉起成功；`devicectl device info apps` 确认已安装 `cilicili`（`app.bamboo2779.brussels691`，`2.0 (234)`）。
+- **真机待人工确认项（已安装但尚未人工实机验证，不推测通过）**：
+  - `d1ddc776`：真机开播后首条弹幕提速、开启 120Hz 滚动后的滑动手感与播放/后台省电表现、首页/动态/评论高频滚动流畅度与冷启表现。
+  - `e3b43181`：异常网络/错误码重试不再命中旧错误缓存、个人空间收藏夹/追番刷新与切换账号时的稳定性。
+  - `371f5d87`：网页 Cookie / 游客态评论首屏与翻页无 300ms 卡顿且可正常续页；持有 `appAccessKey` 时 gRPC 评论分页与首屏兜底行为正常。
+  - 分支 `codex/v2-adaptive-layout-build234` 仍仅保留本地提交，未推送远端或生成未签名 IPA。
+
+### 2026-11-26（低风险 4 项快打优化：卡顿探针门控、图片显示缓存短路、`LibraryStore` 冷启零写盘/懒解码 + `BiliFormatters` 线程安全、听视频背景降采样）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `371f5d87`，本轮改动位于工作区尚未提交，未安装至真机，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **`PlaybackHitchMonitor` 真实门控（[PlaybackHitchMonitor.swift](bili/Sources/Features/Player/PlaybackHitchMonitor.swift)、[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)）**：
+     - 新增 `PlaybackHitchMonitor.shouldMonitor(isPerformanceOverlayEnabled:isSelfTestRequested:)` 与 `stopIfMonitoringDisabled(...)`，仅在开启「播放器性能诊断浮层」或传入 `--hitch-self-test` 启动参数时才启动主线程 `.common` 模式 `CADisplayLink`；关闭性能浮层时立即停表，消除日常所有点播视频（SDR/HDR）每帧主线程唤醒与每 5 秒排序写日志开销。
+  2. **图片显示缓存热路径与冗余重绘优化（[PerformanceServices.swift](bili/Sources/Utilities/PerformanceServices.swift)）**：
+     - `RemoteImageDisplayMemoryCache` 移除每次 `image(for:)` / `imageForLoad(for:)` / `store(_:for:)` 读取 `PlaybackEnvironment.current` 的开销，改为在初始化及监听 `thermalStateDidChangeNotification` / `NSProcessInfoPowerStateDidChange` 通知时更新预算。
+     - `CachedRemoteImage` 在 `init` 预计算 `resolvedURLs` 与 `cacheIdentity`（2 URL 快路径零 `Set` 分配），`AvatarRemoteImage` 在 `init` 预计算 `thumbnailURL` / `sourceURL`；`CachedRemoteImage` 通过 `LoadTaskKey(identity:reloadToken:needsLoad:)` 在同步命中显示缓存时直接短路跳过 `loader.load` 与 `@Published` 二次写入，同时修复 `loader.cachedImage(for:)` URL 切换校验并消除 `onDisappear` 空转 `reset()` 触发的无效 `objectWillChange`。
+  3. **`LibraryStore` 冷启去冗余写盘与进度懒解码 + `BiliFormatters` 线程安全（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[Formatters.swift](bili/Sources/DesignSystem/Formatters.swift)）**：
+     - 为 3 项主题色迁移标记补充条件守卫，并将 5 项残留无条件 `removeObject(forKey:)` 收编进带存在性检查的 `retiredExperimentKeys`，使非首次冷启 `LibraryStore.init()` 写盘/删键次数降至 `0`。
+     - 将 `playbackProgressByBVID`（最多 240 条 JSON）从冷启主线程同步解码改为首访懒解码（`ensurePlaybackProgressLoaded()`），保持全部外部读写语义不变。
+     - `BiliFormatters` 移除 3 个无锁共享 `DateFormatter`，改用 `NSLock` 保护的公历 `Calendar`（`.autoupdatingCurrent` 时区）一次性提取年月日时分，兼顾跨线程安全与更低格式化开销。
+  4. **听视频模糊背景图降采样（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）**：
+     - 听视频 `backgroundArtwork`（后续立即执行 `.blur(radius: 24)`）的 `targetPixelSize` 从 `1_280` 降至 `240`，大幅降低解码位图显存与高斯模糊填充开销。
+  5. **测试补充（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)）**：
+     - 新增 4 项单元测试：`testPlaybackHitchMonitorStaysIdleUnlessOverlayOrSelfTestEnabled`、`testLibraryStoreColdStartSkipsRedundantWritesAndDefersPlaybackProgressDecode`、`testRemoteImageDisplayMemoryCacheUpdatesBudgetOnExplicitRefreshAndTracksSyncHits`、`testBiliFormattersThreadSafeDateFormattingMatchesExpectedFormats`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0），本轮 5 个源码文件与 4 项新测试均无新增编译器告警。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`AccountMessageModelsTests`（25/25）、`PlayerFormalPlaybackConfigurationTests`（74/74）、`RemoteImageCDNFailoverTests`（10/10）、`ResourceLoadingExperimentTests`（19/19）、`VideoListenModeTests`（35/35），合计 **163/163 全部通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`，耗时 `18.66s`，日志 `build/logs/opt-quickwins-tests.log`）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮 4 项改动尚未打本地提交，也尚未构建安装至真机 `RCe2027` 实机验收（重点待实机确认：日常点播无 `卡顿` 高频打点且功耗降低、首页/动态快速回滑无闪烁且更顺滑、听视频模糊背景观感一致）。
+  - 后续可按需继续推进中大收益项（`LibraryStore` / `DynamicFeedCard` / `PlayerStateViewModel` 降重绘与 `@Observable` 演进、动态流显示模型预构建缓存）。
+
+### 2026-11-26（二阶段降重绘优化：高频页面与卡片 `LibraryStore` 订阅收敛 + `DynamicFeedCellStore` 预构建缓存）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `371f5d87`，与前一轮 4 项快打优化共同位于工作区尚未提交，未安装至真机，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **全应用高频视图与卡片 `LibraryStore` 整库订阅收敛（订阅文件数由 `79` 降至 `56`，减幅 23 处核心视图）**：
+     - 扩展 [LibrarySettingsSnapshots.swift](bili/Sources/Storage/LibrarySettingsSnapshots.swift)：`RootRuntimeSettingsSnapshot` 补全 `appTintColorHex`、`appIconPreference`、`videoDetailActionButtonStyle`、`showsVideoCoverDurationBadges`、`visibleDynamicFeedKinds` 并新增 `currentSnapshot(fallback:)` 防止首帧主题闪烁；新增 `DynamicRuntimeSettingsStore`（仅追踪 `dynamicFeedLayoutMode` 与 `visibleDynamicFeedKinds`）及 `EnvironmentValues.visibleRootTabs`；[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 新增 `nonisolated static let standardPageHorizontalInset: CGFloat = 20`。
+     - **根容器与首页**：[RootTabView.swift](bili/Sources/App/RootTabView.swift) / [RootTabViewActions.swift](bili/Sources/App/RootTabViewActions.swift) 移除 `@EnvironmentObject libraryStore`，改由 `RootRuntimeSettingsStore` 精确驱动并在 `.onAppear` 绑定；[HomeView.swift](bili/Sources/Features/Home/HomeView.swift) 改读 `@Environment(\.visibleRootTabs)`；[HomeFeedScreenBody.swift](bili/Sources/Features/Home/HomeFeedScreenBody.swift) 将误留的 `@ObservedObject var libraryStore` 收敛为普通只读 `let libraryStore`。
+     - **动态与评论高频卡片**：[DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift) 改用 `DynamicRuntimeSettingsStore`；[DynamicFeedScreenContent.swift](bili/Sources/Features/Dynamic/DynamicFeedScreenContent.swift) 直接接收 `layoutMode`；[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift) 删除完全未使用的 `@EnvironmentObject libraryStore`；[DynamicActions.swift](bili/Sources/Features/Dynamic/DynamicActions.swift)（`DynamicFeedActionBar`）、[DynamicWaterfallFeedView.swift](bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift)（`DynamicWaterfallCard`）、[DynamicDetailBottomInteractionBar.swift](bili/Sources/Features/Dynamic/DynamicDetailBottomInteractionBar.swift) 与 [CommentMetricBadge.swift](bili/Sources/Features/VideoDetail/CommentMetricBadge.swift)（`CommentLikeButton`）移除仅在点赞动作中读取的 `@EnvironmentObject libraryStore` / `sessionStore`，改由无 `@Published` 的静态容器 `dependencies` 读取。
+     - **其余零引用 / 常量边距视图清理**：[DynamicFeedStateViews.swift](bili/Sources/Features/Dynamic/DynamicFeedStateViews.swift)、[SearchContentView.swift](bili/Sources/Features/Search/SearchContentView.swift)、[SearchListView.swift](bili/Sources/Features/Search/SearchListView.swift)、[SearchLoadingList.swift](bili/Sources/Features/Search/SearchLoadingList.swift)、[LiveView.swift](bili/Sources/Features/Live/LiveView.swift)、[LiveFeedView.swift](bili/Sources/Features/Live/LiveFeedView.swift)、[LiveRoomContentView.swift](bili/Sources/Features/Live/LiveRoomContentView.swift)、[UploaderView.swift](bili/Sources/Features/Uploader/UploaderView.swift)、[UploaderSpaceContentView.swift](bili/Sources/Features/Uploader/UploaderSpaceContentView.swift)、[VideoDetailDanmakuOverlay.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlay.swift) 全部移除死订阅或常量边距订阅。
+  2. **动态流显示模型预构建缓存（[DynamicFeedCardDisplayModel.swift](bili/Sources/Features/Dynamic/DynamicFeedCardDisplayModel.swift)、[DynamicViewModel.swift](bili/Sources/Features/Dynamic/DynamicViewModel.swift)、[DynamicFeedScrollContent.swift](bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift)、[DynamicFeedListSections.swift](bili/Sources/Features/Dynamic/DynamicFeedListSections.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift)、[DynamicWaterfallFeedView.swift](bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift)）**：
+     - 对齐首页 `HomeFeedCellStore` 模式新增 `DynamicFeedCellModel` 与 `DynamicFeedCellStore`（结构判等命中复用、仅对新增或变更动态重建、显式下拉刷新及退出登录时 `invalidate()` 以刷新相对时间）。
+     - `DynamicViewModel` 在 `items` 变更时同步维护 `cells: [DynamicFeedCellModel]`，统一透传预构建 `display` 至经典列表（`DynamicFeedItemsList` / `DynamicFeedCard`）、瀑布流（`DynamicWaterfallFeedView` + `DynamicWaterfallLayoutPlanner.columns(for cells:)`）和等高网格（`DynamicUniformGridFeedView`），并在 `DynamicWaterfallCard.init` 预计算 `headline` 与 `coverURL`、在 `DynamicDetailView` 复用已有 `display`，消除滚动与分页期间的重复模型构造和 URL 归一化。
+  3. **测试补充（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)）**：
+     - 新增 `testRootAndDynamicRuntimeSettingsStoresIgnoreUnrelatedLibraryMutations` 与 `testDynamicFeedCellStoreReusesUnchangedItemsAndPlannerSupportsCellModels`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0），本轮改动文件无新增编译器告警。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`AdaptiveLayoutAndPlayerIdentityTests`（21/21）、`DynamicInteractionAndDetailTests`（15/15）、`DynamicRichTextInteractionTests`（18/18）、`HomeRecommendationFeedbackTests`（5/5）、`ResourceLoadingExperimentTests`（21/21）、`SearchViewModelProgressiveLoadingTests`（5/5）、`VideoDetailInteractionReliabilityTests`（5/5），合计 **90/90 全部通过**，0 失败，0 跳过（耗时 `3.28s`，日志 `build/logs/opt-phase2-tests.log`；收尾仅终止滞留的 Xcode 27 `simctl diagnose` 子进程释放构建锁）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 连续两轮优化（快打 4 项 + 二阶段降重绘与动态显示模型缓存）均位于本地工作区尚未打提交，尚未推送远端或生成未签名 IPA。
+  - **真机安装已验证（`RCe2027` / `00008160-001C311028434036`，`2026-11-26`）**：已复用共享缓存 `build/DerivedData/Xcode-27` 与本地命令行手工签名覆盖编译含上述两轮未提交改动的 `2.0 (234)` Release 包（`** BUILD SUCCEEDED **`，日志 `build/logs/release-install-opt-phase2.log`）；`zsh Scripts/remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `232a19e75152436fc8270efe557dbd7c6fbea19faa06198d46c134ef41fce6ec`；`xcrun devicectl device install app` 原位覆盖安装成功（`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 8064`，`installationURL: file:///private/var/containers/Bundle/Application/86BED97F-E946-45D7-806E-7B632400A657/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已拉起运行。
+  - **真机待人工验收项（不推测通过）**：主题色/根 Tab/动态布局/封面角标等根级偏好切换即时联动与首帧无闪烁；动态列表/瀑布流/等高网格连翻回滑顺滑度及点赞；评论区点赞与快速回滑；默认关闭性能浮层时播放无 `hdrPlaybackHitch` 高频打点、听视频模糊背景观感、冷启断点续播恢复。
+  - 后续如仍需深挖，可按真机实测表现决定是否进一步收窄 `PlayerStateViewModel` / `VideoDetailViewModel` 的 `@Published` 粒度，或将动态流迁往 `UICollectionView`。
+
+### 2026-11-26（App 内「一键性能验收自测」与一键复制脱敏报告工具 + 真机安装）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `371f5d87`，与前两轮优化共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **内置自动化性能验收引擎与脱敏报告（[PerformanceAcceptanceSelfTestRunner.swift](bili/Sources/Features/Mine/PerformanceAcceptanceSelfTestRunner.swift)）**：
+     - 顺序执行 8 项自动检测并实时上报进度：① `LibraryStore` 二次冷启零写盘与 60 条播放进度懒解码（使用隔离临时 `UserDefaults` suite，零污染用户配置）；② `RootRuntimeSettingsStore` / `DynamicRuntimeSettingsStore` 无关变更零扩散与目标变更精确响应；③ 60 条多类型动态的 `DynamicFeedCellStore` 翻页复用率与 `DynamicWaterfallLayoutPlanner` 排布零跳列基准；④ `RemoteImageDisplayMemoryCache` 500 次热路径查表 + 会话缓存统计 + `BiliFormatters` 1,000 次与并发线程安全基准；⑤ `PlaybackHitchMonitor` 门控与主线程 `CADisplayLink` 闲置校验；⑥ 真实首页推荐与动态首屏 RTT/条数/建模耗时；⑦ 真实评论首屏 + 第 2 页分页 RTT 与 gRPC/Web 通道判定；⑧ 内嵌 `UIScrollView` 2 秒高速滚动 `CADisplayLink` 实机帧率/p95/掉帧采样。
+     - 自动附带 `StageOneBaselineMetricsStore.shared.history` 最近 8 次冷启基线与 `Documents/player-diagnostics.log` 尾部 256 KB 脱敏摘要（仅保留时间/数值字段，彻底剔除 Cookie、Token、URL 与标题）。
+  2. **内置一键运行与一键复制界面（[PerformanceAcceptanceSelfTestView.swift](bili/Sources/Features/Mine/PerformanceAcceptanceSelfTestView.swift)、[MineDeveloperDiagnosticsView.swift](bili/Sources/Features/Mine/MineDeveloperDiagnosticsView.swift)）**：
+     - 接入「我的 → 开发者诊断」顶部入口「一键性能验收自测」，提供实时进度条、内嵌 2 秒滚动帧率采样可视化预览、每项 `PASS/WARN/FAIL/SKIP` 明细、一键复制到剪贴板（`UIPasteboard` + 触感反馈）与 `ShareLink` 文本导出。
+  3. **测试补充（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)）**：
+     - 新增 `testPerformanceAcceptanceSelfTestLocalChecksAndReportFormattingArePrivacySafe` 验证全部本地自动检查通过、日志指标统计准确且 Markdown 报告完全脱敏。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）；`AcceptanceWriteTrackingUserDefaults` 与 `WriteTrackingUserDefaults` 补齐 `nonisolated` + `NSLock` 保护并完善首帧分段日志（`detail=` / `playurl=` / `prepare=` / `firstFrame=` / `q=` / `cdn=` / `network=`）脱敏提取后，自测相关文件编译告警归零（`0 warnings`）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`ResourceLoadingExperimentTests` **22/22 全部通过**（0 失败，0 跳过，耗时 `0.44s`，`** TEST SUCCEEDED **`，日志 `build/logs/opt-selftest-final.log`）。
+  - **真机 `RCe2027`（iPhone 18 Pro Max / `iPhone19,7` / iOS 27.3，UDID `00008160-001C311028434036`，共享 `Xcode-27` 缓存）**：
+    - 已使用本地命令行手工签名覆盖编译并覆盖安装 `2.0 (234)` Release 包（`** BUILD SUCCEEDED **`，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `2956a6ffad5f5860abced47071fd9a898251ae5d8717cdbcd08aea8a40a0458d`，`databaseSequenceNumber: 8072`，日志 `build/logs/release-install-selftest.log`）。
+    - **真机一键自测实跑结果（`2026-11-25T20:42:24Z`，Wi-Fi / `nominal` / 已登录 / 120Hz 滚动开 / 性能浮层关）**：**PASS 8 / WARN 0 / FAIL 0 / SKIP 0（总耗时 `3.34s`）**——`coldInit=0.25ms`、`writes=0`、`removes=0`、`lazyDecode60=0.33ms`；快照隔离 `spurious=0/0`、`targeted=1/1`；动态 60 条翻页 `reused=30/30`、`waterfallPlan60=0.24ms`、`columnShifts=0`；500 次显示缓存 `0.06ms`（`0.11µs/次`）、1,000 次时间格式化 `1.79ms`；`PlaybackHitchMonitor` `shouldMonitor=false` / `isActiveNow=false`；真实首页推荐 `672.0ms`（12 条）、动态首屏 `27.0ms`（20 条，建模型 `1.20ms`）、评论 gRPC 首屏 `229.9ms`（13 条）+ 第 2 页 `233.9ms`（20 条）；2 秒高速滚动 `avgFPS=59.4` / `p95=16.7ms` / `max=16.7ms` / `hitches=0`；冷启首页首数由早期 `999–1032ms` 降至 `798–827ms`；播放日志尾部 `api-400=0`、`webpageHedge(beforeStartCancel/total)=4/6`。
+- **提交与待办（明确区分，不推测通过）**：
+  - 上述三轮优化、内置一键性能验收自测工具、告警/首帧提取收尾及本交接记录一并打入 `codex/v2-adaptive-layout-build234` 新的本地提交（未推送远端、未合并 PR、未改动仓库签名配置）。
+  - 注意收尾仅微调了自测工具的 `nonisolated` 告警与日志首帧摘要提取字段（尚未单独重装真机，若需最新首帧提取表现可按需再次重装）；后续可基于本次真机数据按需排查冷启 `175ms` 预热启动时机或继续收窄详情/播放器 ViewModel 重绘粒度。

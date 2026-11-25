@@ -45,7 +45,6 @@ struct SearchContentView: View {
 }
 
 struct SearchTabBottomAccessory: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
     @ObservedObject var store: SearchBottomAccessoryStore
     var providesOwnBackground = false
 
@@ -54,7 +53,7 @@ struct SearchTabBottomAccessory: View {
         if let viewModel = store.viewModel {
             SearchFilterCapsule(viewModel: viewModel, usesKeyboardControls: store.usesKeyboardControls, providesOwnBackground: providesOwnBackground)
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .padding(.horizontal, libraryStore.standardPageHorizontalInset)
+                .padding(.horizontal, LibraryStore.standardPageHorizontalInset)
         }
     }
 }

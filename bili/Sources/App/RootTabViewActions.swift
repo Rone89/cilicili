@@ -111,7 +111,7 @@ extension RootTabView {
         AppOrientationLock.restorePortrait()
         SystemMiniPlayerCoordinator.shared.prepareForOpeningVideo(video)
         PlayerMetricsLog.record(.routeOpen, metricsID: video.bvid, title: video.title)
-        if libraryStore.videoDetailNavigationLatencyDiagnosticsEnabled {
+        if dependencies.libraryStore.videoDetailNavigationLatencyDiagnosticsEnabled {
             PlaybackDetailPerformanceMonitor.shared.beginNavigation(
                 to: .video(video),
                 detail: "source=openVideo \(VideoDetailFormalPerformancePolicy.navigationTraceDetail)"
@@ -142,7 +142,7 @@ extension RootTabView {
         AppOrientationLock.restorePortrait()
         SystemMiniPlayerCoordinator.shared.prepareForOpeningVideo(route.video)
         PlayerMetricsLog.record(.routeOpen, metricsID: route.video.bvid, title: route.video.title)
-        if libraryStore.videoDetailNavigationLatencyDiagnosticsEnabled {
+        if dependencies.libraryStore.videoDetailNavigationLatencyDiagnosticsEnabled {
             PlaybackDetailPerformanceMonitor.shared.beginNavigation(
                 to: .video(route.video),
                 detail: "source=openVideoComment \(VideoDetailFormalPerformancePolicy.navigationTraceDetail)"

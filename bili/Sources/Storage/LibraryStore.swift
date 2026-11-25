@@ -256,7 +256,7 @@ final class LibraryStore: ObservableObject {
     private static let pictureInPictureEnabledKey = "cc.bili.playback.pictureInPictureEnabled.v1"
     private static let autoPictureInPictureOnExitEnabledKey = "cc.bili.playback.autoPictureInPictureOnExitEnabled.v1"
     private static let backgroundPlaybackEnabledKey = "cc.bili.playback.backgroundPlaybackEnabled.v1"
-    private static let playerPerformanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
+    nonisolated static let playerPerformanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
     private static let resourceLoadingResumePacketWarmupEnabledKey = ResourceLoadingExperiment.Feature
         .resumePacketWarmup.storageKey
     private static let playbackPlayableFallbackDeadlineExperimentEnabledKey =
@@ -425,6 +425,11 @@ final class LibraryStore: ObservableObject {
         "cc.bili.home.nativePullRefreshEnabled.v1",
         "cc.bili.home.refreshTriggerDistance.v1",
         "cc.bili.pullRefresh.unifiedDetailStyleExperimentEnabled.v1",
+        "cc.bili.videoDetail.fixedBottomBarExperimentEnabled.v1",
+        "cc.bili.experimental.personalSpaceEnhancement.v1",
+        "cc.bili.dynamic.pgcCardExperimentEnabled.v1",
+        "cc.bili.videoDetail.compactPageSelectorExperimentEnabled.v1",
+        "cc.bili.experimental.aiSubtitle.v1",
         legacyPlayerIconOnlyControlsExperimentEnabledKey,
         legacyPlayerFullscreenStatusExperimentEnabledKey,
     ]
@@ -459,6 +464,11 @@ final class LibraryStore: ObservableObject {
     private var playbackCDNProbeSnapshotsByContext: [String: PlaybackCDNProbeSnapshot] = [:]
     private var temporarilyAvoidedPlaybackCDNPreferences: [PlaybackCDNPreference: Date] = [:]
     private var playbackProgressByBVID: [String: StoredPlaybackProgress] = [:]
+    private var hasLoadedPlaybackProgress = false
+
+    var hasDecodedPlaybackProgress: Bool {
+        hasLoadedPlaybackProgress
+    }
 
     var effectivePlaybackCDNPreference: PlaybackCDNPreference {
         effectivePlaybackCDNPreference(for: playbackCDNPreference)
@@ -501,7 +511,8 @@ final class LibraryStore: ObservableObject {
     }
 
     var recentPlaybackCDNProbeVideo: PlaybackCDNProbeVideo? {
-        PlaybackCDNSettingsProbe.latestVideo(in: Array(playbackProgressByBVID.values))
+        ensurePlaybackProgressLoaded()
+        return PlaybackCDNSettingsProbe.latestVideo(in: Array(playbackProgressByBVID.values))
     }
 
     var appTintColor: Color {
@@ -512,7 +523,9 @@ final class LibraryStore: ObservableObject {
     ///
     /// Keeping this in one place makes regular content, details, comments and
     /// related lists use the same 20pt rhythm on iPhone.
-    var standardPageHorizontalInset: CGFloat { 20 }
+    nonisolated static let standardPageHorizontalInset: CGFloat = 20
+
+    var standardPageHorizontalInset: CGFloat { Self.standardPageHorizontalInset }
 
     var needsPlaybackCDNProbeRefresh: Bool {
         guard playbackCDNPreference == .automatic else { return false }
@@ -574,9 +587,15 @@ final class LibraryStore: ObservableObject {
         } else {
             self.appTintColorHex = storedAppTintColorHex ?? Self.defaultAppTintColorHex
         }
-        userDefaults.set(true, forKey: Self.appTintColorDefaultToneMigrationKey)
-        userDefaults.set(true, forKey: Self.appTintColorPreviousDefaultMigrationKey)
-        userDefaults.set(true, forKey: Self.appTintColorDefaultMigrationKey)
+        if !hasMigratedLegacyAppTintDefaults {
+            userDefaults.set(true, forKey: Self.appTintColorDefaultToneMigrationKey)
+        }
+        if !hasMigratedPreviousAppTintDefault {
+            userDefaults.set(true, forKey: Self.appTintColorPreviousDefaultMigrationKey)
+        }
+        if !userDefaults.bool(forKey: Self.appTintColorDefaultMigrationKey) {
+            userDefaults.set(true, forKey: Self.appTintColorDefaultMigrationKey)
+        }
         self.defaultPlaybackRate = Self.normalizedPlaybackRate(
             userDefaults.object(forKey: Self.defaultPlaybackRateKey) as? Double ?? 1.0)
         self.playbackHistorySyncThresholdSeconds = Self.normalizedPlaybackHistorySyncThresholdSeconds(
@@ -643,11 +662,6 @@ final class LibraryStore: ObservableObject {
         } else {
             self.playbackCDNProbeSnapshot = nil
         }
-        if let progressData = userDefaults.data(forKey: Self.playbackProgressByBVIDKey),
-            let progress = try? JSONDecoder().decode([String: StoredPlaybackProgress].self, from: progressData)
-        {
-            self.playbackProgressByBVID = progress
-        }
         self.blocksAdDynamics = userDefaults.object(forKey: Self.blocksAdDynamicsKey) as? Bool ?? true
         self.blocksGoodsDynamics = userDefaults.object(forKey: Self.blocksGoodsDynamicsKey) as? Bool ?? true
         self.blocksGoodsComments = userDefaults.object(forKey: Self.blocksGoodsCommentsKey) as? Bool ?? true
@@ -680,12 +694,6 @@ final class LibraryStore: ObservableObject {
         } else {
             self.danmakuSettings = .default
         }
-        userDefaults.removeObject(forKey: "cc.bili.videoDetail.fixedBottomBarExperimentEnabled.v1")
-        userDefaults.removeObject(forKey: "cc.bili.experimental.personalSpaceEnhancement.v1")
-        userDefaults.removeObject(forKey: "cc.bili.dynamic.pgcCardExperimentEnabled.v1")
-        // 已退役实验：分P/分集紧凑选择（转为默认功能）、AI 字幕（整体移除）。
-        userDefaults.removeObject(forKey: "cc.bili.videoDetail.compactPageSelectorExperimentEnabled.v1")
-        userDefaults.removeObject(forKey: "cc.bili.experimental.aiSubtitle.v1")
         self.sponsorBlockEnabled = userDefaults.object(forKey: Self.sponsorBlockEnabledKey) as? Bool ?? false
         let initialPictureInPictureEnabled = userDefaults.object(forKey: Self.pictureInPictureEnabledKey) as? Bool ?? false
         let initialAutoPictureInPictureOnExitEnabled =
@@ -856,6 +864,16 @@ final class LibraryStore: ObservableObject {
         userDefaults.set(normalizedSeconds, forKey: Self.playbackHistorySyncThresholdSecondsKey)
     }
 
+    private func ensurePlaybackProgressLoaded() {
+        guard !hasLoadedPlaybackProgress else { return }
+        hasLoadedPlaybackProgress = true
+        if let progressData = userDefaults.data(forKey: Self.playbackProgressByBVIDKey),
+            let progress = try? JSONDecoder().decode([String: StoredPlaybackProgress].self, from: progressData)
+        {
+            playbackProgressByBVID = progress
+        }
+    }
+
     func recordPlaybackProgress(
         video: VideoItem,
         cid: Int?,
@@ -867,6 +885,7 @@ final class LibraryStore: ObservableObject {
             progress.isFinite,
             progress >= TimeInterval(playbackHistorySyncThresholdSeconds)
         else { return }
+        ensurePlaybackProgressLoaded()
         playbackProgressByBVID[bvid] = StoredPlaybackProgress(
             bvid: bvid,
             cid: cid ?? video.cid,
@@ -898,8 +917,9 @@ final class LibraryStore: ObservableObject {
     ) -> StoredPlaybackProgress? {
         guard !incognitoModeEnabled else { return nil }
         let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !bvid.isEmpty,
-            let progress = playbackProgressByBVID[bvid],
+        guard !bvid.isEmpty else { return nil }
+        ensurePlaybackProgressLoaded()
+        guard let progress = playbackProgressByBVID[bvid],
             isUsablePlaybackProgress(progress, duration: duration)
         else { return nil }
         return progress
@@ -1331,6 +1351,9 @@ final class LibraryStore: ObservableObject {
     func setPlayerPerformanceOverlayEnabled(_ isEnabled: Bool) {
         playerPerformanceOverlayEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.playerPerformanceOverlayEnabledKey)
+        if !isEnabled, userDefaults === UserDefaults.standard {
+            PlaybackHitchMonitor.shared.stopIfMonitoringDisabled(userDefaults: userDefaults)
+        }
     }
 
     func setResourceLoadingResumePacketWarmupEnabled(_ isEnabled: Bool) {

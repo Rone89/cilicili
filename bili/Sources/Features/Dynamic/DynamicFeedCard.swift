@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct DynamicFeedCard: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.dynamicArticleFeedContext) private var articleFeedContext
     @Environment(\.dynamicDetailNavigationPath) private var detailNavigationPath
     @Environment(\.preloadedOriginalDynamicDetails) private var preloadedOriginalDynamicDetails
@@ -18,6 +17,7 @@ struct DynamicFeedCard: View {
 
     init(
         item: DynamicFeedItem,
+        display: DynamicFeedCardDisplayModel? = nil,
         api: BiliAPIClient,
         contentWidth: CGFloat? = nil,
         usesExternalHorizontalInsets: Bool? = nil,
@@ -32,8 +32,7 @@ struct DynamicFeedCard: View {
         self.allowsDetailNavigation = allowsDetailNavigation
         self.allowsOriginalDetailNavigation = allowsOriginalDetailNavigation
         self.showsActionBar = showsActionBar
-        let display = DynamicFeedCardDisplayModel(item: item)
-        self.display = display
+        self.display = display ?? DynamicFeedCardDisplayModel(item: item)
         _isTextExpanded = State(initialValue: !allowsDetailNavigation)
     }
 
@@ -313,6 +312,7 @@ private struct DynamicDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 DynamicFeedCard(
                     item: item,
+                    display: display,
                     api: api,
                     contentWidth: detailContentWidth,
                     usesExternalHorizontalInsets: true,

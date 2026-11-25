@@ -3,28 +3,29 @@ import SwiftUI
 struct DynamicFeedItemsList: View {
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
-    let items: [DynamicFeedItem]
+    let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
 
     private var lastItemID: String? {
-        items.last?.id
+        cells.last?.id
     }
 
     var body: some View {
-        ForEach(items) { item in
+        ForEach(cells) { cell in
             VStack(spacing: 0) {
                 DynamicFeedCard(
-                    item: item,
+                    item: cell.item,
+                    display: cell.display,
                     api: api,
                     contentWidth: contentWidth
                 )
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .dynamicLoadMoreTask(if: item.id == lastItemID, id: item.id) {
-                    await viewModel.loadMoreIfNeeded(current: item)
+                .dynamicLoadMoreTask(if: cell.id == lastItemID, id: cell.id) {
+                    await viewModel.loadMoreIfNeeded(current: cell.item)
                 }
 
-                if item.id != lastItemID {
+                if cell.id != lastItemID {
                     Divider()
                         .padding(.leading, 66)
                 }

@@ -140,7 +140,7 @@ private struct DynamicFeedBodyContent: View {
                     DynamicWaterfallFeedView(
                         api: api,
                         viewModel: viewModel,
-                        items: viewModel.items,
+                        cells: viewModel.cells,
                         contentWidth: contentWidth,
                         columnCount: waterfallColumnCount
                     )
@@ -148,7 +148,7 @@ private struct DynamicFeedBodyContent: View {
                     DynamicUniformGridFeedView(
                         api: api,
                         viewModel: viewModel,
-                        items: viewModel.items,
+                        cells: viewModel.cells,
                         contentWidth: contentWidth,
                         columnCount: waterfallColumnCount
                     )
@@ -156,7 +156,7 @@ private struct DynamicFeedBodyContent: View {
                     DynamicFeedItemsList(
                         api: api,
                         viewModel: viewModel,
-                        items: viewModel.items,
+                        cells: viewModel.cells,
                         contentWidth: contentWidth
                     )
                 }

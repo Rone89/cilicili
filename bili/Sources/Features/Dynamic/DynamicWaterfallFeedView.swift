@@ -68,6 +68,64 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
         return buckets
     }
 
+    func columns(
+        for cells: [DynamicFeedCellModel],
+        columnCount: Int,
+        cardWidth: CGFloat,
+        rowSpacing: CGFloat = 10
+    ) -> [[DynamicFeedCellModel]] {
+        let count = max(1, columnCount)
+        guard !cells.isEmpty else {
+            reset(columnCount: count, cardWidth: cardWidth, firstItemID: nil)
+            return Array(repeating: [], count: count)
+        }
+
+        let firstID = cells.first?.id
+        let needsFullReset =
+            lastColumnCount != count
+            || abs(lastCardWidth - cardWidth) > 2
+            || (lastFirstItemID != nil && lastFirstItemID != firstID)
+            || cells.count < assignedColumnByID.count
+
+        if needsFullReset {
+            reset(columnCount: count, cardWidth: cardWidth, firstItemID: firstID)
+        } else if lastFirstItemID == nil {
+            lastFirstItemID = firstID
+        }
+
+        var buckets = Array(repeating: [DynamicFeedCellModel](), count: count)
+        if columnHeights.count != count {
+            columnHeights = Array(repeating: 0, count: count)
+        }
+
+        var activeIDs = Set<String>()
+        activeIDs.reserveCapacity(cells.count)
+
+        for cell in cells {
+            activeIDs.insert(cell.id)
+            let columnIndex: Int
+            if let existing = assignedColumnByID[cell.id], existing >= 0, existing < count {
+                columnIndex = existing
+            } else {
+                columnIndex = shortestColumnIndex(in: columnHeights)
+                assignedColumnByID[cell.id] = columnIndex
+                let itemHeight = Self.estimatedCardHeight(
+                    for: cell.item,
+                    display: cell.display,
+                    cardWidth: cardWidth
+                )
+                columnHeights[columnIndex] += itemHeight + rowSpacing
+            }
+            buckets[columnIndex].append(cell)
+        }
+
+        if assignedColumnByID.count > activeIDs.count {
+            assignedColumnByID = assignedColumnByID.filter { activeIDs.contains($0.key) }
+        }
+
+        return buckets
+    }
+
     private func reset(columnCount: Int, cardWidth: CGFloat, firstItemID: String?) {
         assignedColumnByID.removeAll(keepingCapacity: true)
         columnHeights = Array(repeating: 0, count: columnCount)
@@ -126,8 +184,19 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
     }
 
     static func estimatedCardHeight(for item: DynamicFeedItem, cardWidth: CGFloat) -> CGFloat {
+        estimatedCardHeight(
+            for: item,
+            display: DynamicFeedCardDisplayModel(item: item),
+            cardWidth: cardWidth
+        )
+    }
+
+    static func estimatedCardHeight(
+        for item: DynamicFeedItem,
+        display: DynamicFeedCardDisplayModel,
+        cardWidth: CGFloat
+    ) -> CGFloat {
         let safeWidth = max(cardWidth, 140)
-        let display = DynamicFeedCardDisplayModel(item: item)
         let headline = headlineText(for: item, display: display)
         let visualHeight: CGFloat
         let hasVisualCover: Bool
@@ -293,7 +362,7 @@ enum DynamicTextOnlyCardStyle {
 struct DynamicWaterfallFeedView: View {
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
-    let items: [DynamicFeedItem]
+    let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
     let columnCount: Int
     @StateObject private var planner = DynamicWaterfallLayoutPlanner()
@@ -308,12 +377,12 @@ struct DynamicWaterfallFeedView: View {
     }
 
     private var lastItemID: String? {
-        items.last?.id
+        cells.last?.id
     }
 
     var body: some View {
         let columns = planner.columns(
-            for: items,
+            for: cells,
             columnCount: columnCount,
             cardWidth: cardWidth,
             rowSpacing: rowSpacing
@@ -322,14 +391,15 @@ struct DynamicWaterfallFeedView: View {
         HStack(alignment: .top, spacing: columnSpacing) {
             ForEach(0..<columns.count, id: \.self) { columnIndex in
                 LazyVStack(spacing: rowSpacing) {
-                    ForEach(columns[columnIndex]) { item in
+                    ForEach(columns[columnIndex]) { cell in
                         DynamicWaterfallCard(
-                            item: item,
+                            item: cell.item,
+                            display: cell.display,
                             api: api,
                             cardWidth: cardWidth
                         )
-                        .dynamicLoadMoreTask(if: item.id == lastItemID, id: item.id) {
-                            await viewModel.loadMoreIfNeeded(current: item)
+                        .dynamicLoadMoreTask(if: cell.id == lastItemID, id: cell.id) {
+                            await viewModel.loadMoreIfNeeded(current: cell.item)
                         }
                     }
                 }
@@ -362,7 +432,7 @@ enum DynamicUniformGridMetrics {
 struct DynamicUniformGridFeedView: View {
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
-    let items: [DynamicFeedItem]
+    let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
     let columnCount: Int
 
@@ -386,15 +456,16 @@ struct DynamicUniformGridFeedView: View {
 
     var body: some View {
         LazyVGrid(columns: gridColumns, alignment: .center, spacing: 10) {
-            ForEach(items) { item in
+            ForEach(cells) { cell in
                 DynamicWaterfallCard(
-                    item: item,
+                    item: cell.item,
+                    display: cell.display,
                     api: api,
                     cardWidth: cardWidth,
                     uniformVideoCardHeight: true
                 )
                 .onAppear {
-                    Task { await viewModel.loadMoreIfNeeded(current: item) }
+                    Task { await viewModel.loadMoreIfNeeded(current: cell.item) }
                 }
             }
         }
@@ -405,8 +476,6 @@ struct DynamicUniformGridFeedView: View {
 
 private struct DynamicWaterfallCard: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
-    @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.dynamicArticleFeedContext) private var articleFeedContext
     @Environment(\.dynamicDetailNavigationPath) private var detailNavigationPath
@@ -421,11 +490,14 @@ private struct DynamicWaterfallCard: View {
     let uniformVideoCardHeight: Bool
 
     private let display: DynamicFeedCardDisplayModel
+    private let headline: String
+    private let coverURL: URL?
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
 
     init(
         item: DynamicFeedItem,
+        display: DynamicFeedCardDisplayModel? = nil,
         api: BiliAPIClient,
         cardWidth: CGFloat,
         uniformVideoCardHeight: Bool = false
@@ -434,19 +506,20 @@ private struct DynamicWaterfallCard: View {
         self.api = api
         self.cardWidth = cardWidth
         self.uniformVideoCardHeight = uniformVideoCardHeight
-        let display = DynamicFeedCardDisplayModel(item: item)
-        self.display = display
+        let resolvedDisplay = display ?? DynamicFeedCardDisplayModel(item: item)
+        self.display = resolvedDisplay
+        self.headline = DynamicWaterfallLayoutPlanner.headlineText(for: item, display: resolvedDisplay)
+        self.coverURL = Self.resolveCoverURL(for: item, display: resolvedDisplay)
         _likeState = State(initialValue: DynamicLikeDisplayState(
             isLiked: item.isLiked,
-            likeCount: display.initialLikeCount
+            likeCount: resolvedDisplay.initialLikeCount
         ))
     }
 
-    private var headline: String {
-        DynamicWaterfallLayoutPlanner.headlineText(for: item, display: display)
-    }
-
-    private var coverURL: URL? {
+    private static func resolveCoverURL(
+        for item: DynamicFeedItem,
+        display: DynamicFeedCardDisplayModel
+    ) -> URL? {
         if let image = DynamicWaterfallLayoutPlanner.primaryImageItem(for: item, display: display),
            let normalized = image.normalizedURL {
             return URL(string: normalized)
@@ -770,9 +843,9 @@ private struct DynamicWaterfallCard: View {
     }
 
     private func toggleLike() {
-        let account = sessionStore.credentialSnapshot(
+        let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction,
-            multiAccountEnabled: libraryStore.multiAccountEnabled
+            multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled
         )
         guard account.isLoggedIn, !isMutatingLike else { return }
 

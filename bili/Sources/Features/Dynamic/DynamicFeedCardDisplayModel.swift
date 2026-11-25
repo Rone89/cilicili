@@ -1,5 +1,49 @@
 import SwiftUI
 
+struct DynamicFeedCellModel: Identifiable {
+    var id: String { item.id }
+    let item: DynamicFeedItem
+    let display: DynamicFeedCardDisplayModel
+
+    init(item: DynamicFeedItem, display: DynamicFeedCardDisplayModel? = nil) {
+        self.item = item
+        self.display = display ?? DynamicFeedCardDisplayModel(item: item)
+    }
+}
+
+struct DynamicFeedCellStore {
+    private struct CacheEntry {
+        let item: DynamicFeedItem
+        let cell: DynamicFeedCellModel
+    }
+
+    private var cache: [String: CacheEntry] = [:]
+    private(set) var buildCount = 0
+    private(set) var reuseCount = 0
+
+    mutating func invalidate() {
+        cache.removeAll(keepingCapacity: true)
+    }
+
+    mutating func update(with items: [DynamicFeedItem]) -> [DynamicFeedCellModel] {
+        var nextCache = [String: CacheEntry]()
+        nextCache.reserveCapacity(items.count)
+        let cells = items.map { item -> DynamicFeedCellModel in
+            if let cached = cache[item.id], cached.item == item {
+                nextCache[item.id] = cached
+                reuseCount += 1
+                return cached.cell
+            }
+            let cell = DynamicFeedCellModel(item: item)
+            nextCache[item.id] = CacheEntry(item: item, cell: cell)
+            buildCount += 1
+            return cell
+        }
+        cache = nextCache
+        return cells
+    }
+}
+
 struct DynamicFeedCardDisplayModel {
     let dynamicID: String
     let pgc: DynamicPGC?

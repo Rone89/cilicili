@@ -2,8 +2,6 @@ import SwiftUI
 
 struct DynamicFeedActionBar: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
-    @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     let display: DynamicFeedCardDisplayModel
     let initialIsLiked: Bool
@@ -130,9 +128,9 @@ struct DynamicFeedActionBar: View {
 
     private func toggleLike() {
         playActionFeedback()
-        let account = sessionStore.credentialSnapshot(
+        let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction,
-            multiAccountEnabled: libraryStore.multiAccountEnabled
+            multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled
         )
         guard account.isLoggedIn else {
             showActionMessage("请先登录账号", playsFeedback: false)

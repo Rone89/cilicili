@@ -1,0 +1,1167 @@
+import Combine
+import Foundation
+import QuartzCore
+import UIKit
+
+nonisolated enum PerformanceAcceptanceCheckStatus: String, Sendable {
+    case pass = "PASS"
+    case warn = "WARN"
+    case fail = "FAIL"
+    case skipped = "SKIP"
+
+    var badgeText: String {
+        "[\(rawValue)]"
+    }
+
+    var systemImage: String {
+        switch self {
+        case .pass:
+            return "checkmark.circle.fill"
+        case .warn:
+            return "exclamationmark.triangle.fill"
+        case .fail:
+            return "xmark.octagon.fill"
+        case .skipped:
+            return "minus.circle.fill"
+        }
+    }
+}
+
+nonisolated struct PerformanceAcceptanceMetric: Equatable, Sendable {
+    let key: String
+    let value: String
+}
+
+nonisolated struct PerformanceAcceptanceCheckResult: Identifiable, Equatable, Sendable {
+    let id: String
+    let category: String
+    let title: String
+    let status: PerformanceAcceptanceCheckStatus
+    let elapsedMilliseconds: Double
+    let summary: String
+    let metrics: [PerformanceAcceptanceMetric]
+}
+
+nonisolated struct PerformanceAcceptanceScrollSample: Equatable, Sendable {
+    let durationSeconds: Double
+    let frameCount: Int
+    let averageFPS: Double
+    let averageFrameMilliseconds: Double
+    let p95FrameMilliseconds: Double
+    let maxFrameMilliseconds: Double
+    let hitchCount: Int
+    let maxScreenFPS: Int
+}
+
+nonisolated struct PerformanceAcceptanceLogSummary: Equatable, Sendable {
+    let fileExists: Bool
+    let fileSizeKilobytes: Double
+    let inspectedLineCount: Int
+    let hitchEventCount: Int
+    let api400Count: Int
+    let webpageHedgeTotalCount: Int
+    let webpageHedgeBeforeStartCancelCount: Int
+    let recentFirstFrameLines: [String]
+}
+
+nonisolated struct PerformanceAcceptanceReport: Equatable, Sendable {
+    let generatedAt: Date
+    let appVersion: String
+    let buildNumber: String
+    let deviceModel: String
+    let osVersion: String
+    let networkClass: String
+    let thermalState: String
+    let isLowPowerMode: Bool
+    let force120HzEnabled: Bool
+    let performanceOverlayEnabled: Bool
+    let remoteImageDiagnosticsEnabled: Bool
+    let isLoggedIn: Bool
+    let totalElapsedMilliseconds: Double
+    let checks: [PerformanceAcceptanceCheckResult]
+    let startupBaselineLines: [String]
+    let playerLogSummary: PerformanceAcceptanceLogSummary
+
+    var passCount: Int { checks.filter { $0.status == .pass }.count }
+    var warnCount: Int { checks.filter { $0.status == .warn }.count }
+    var failCount: Int { checks.filter { $0.status == .fail }.count }
+    var skippedCount: Int { checks.filter { $0.status == .skipped }.count }
+
+    func formattedMarkdownReport() -> String {
+        var lines: [String] = []
+        lines.append("# cilicili 真机性能验收报告")
+        lines.append("")
+        lines.append("- 生成时间：\(PlayerDiagnosticsTimestampFormatter.iso8601UTCString(for: generatedAt))")
+        lines.append("- 应用版本：\(appVersion) (\(buildNumber))")
+        lines.append("- 设备环境：\(deviceModel) / iOS \(osVersion)")
+        lines.append(
+            "- 运行状态：网络=\(networkClass) · 温控=\(thermalState) · 低电量=\(isLowPowerMode ? "开" : "关") · 登录=\(isLoggedIn ? "已登录" : "游客")"
+        )
+        lines.append(
+            "- 诊断开关：120Hz滚动=\(force120HzEnabled ? "开" : "关") · 播放性能浮层=\(performanceOverlayEnabled ? "开" : "关") · 图片诊断=\(remoteImageDiagnosticsEnabled ? "开" : "关")"
+        )
+        lines.append(
+            "- 验收汇总：PASS \(passCount) / WARN \(warnCount) / FAIL \(failCount) / SKIP \(skippedCount) · 总耗时 \(Self.formatMs(totalElapsedMilliseconds))"
+        )
+        lines.append("")
+        lines.append("## 自动化检查项")
+        for (index, check) in checks.enumerated() {
+            lines.append(
+                "\(index + 1). \(check.status.badgeText) **\(check.title)**（\(check.category) · \(Self.formatMs(check.elapsedMilliseconds))）：\(check.summary)"
+            )
+            if !check.metrics.isEmpty {
+                let metricLine = check.metrics.map { "\($0.key)=\($0.value)" }.joined(separator: " | ")
+                lines.append("   - \(metricLine)")
+            }
+        }
+
+        lines.append("")
+        lines.append("## 冷启历史基线（最近启动）")
+        if startupBaselineLines.isEmpty {
+            lines.append("- 暂无冷启基线记录")
+        } else {
+            for item in startupBaselineLines {
+                lines.append("- \(item)")
+            }
+        }
+
+        lines.append("")
+        lines.append("## 播放器日志脱敏摘要（尾部采样）")
+        if playerLogSummary.fileExists {
+            lines.append(
+                "- 日志大小：\(String(format: "%.1f KB", playerLogSummary.fileSizeKilobytes))（采样尾部 \(playerLogSummary.inspectedLineCount) 行）"
+            )
+            lines.append(
+                "- 异常计数：hdrPlaybackHitch=\(playerLogSummary.hitchEventCount) · api-400=\(playerLogSummary.api400Count) · webpageHedge(beforeStartCancel/total)=\(playerLogSummary.webpageHedgeBeforeStartCancelCount)/\(playerLogSummary.webpageHedgeTotalCount)"
+            )
+            if playerLogSummary.recentFirstFrameLines.isEmpty {
+                lines.append("- 最近首帧样本：暂无")
+            } else {
+                for sample in playerLogSummary.recentFirstFrameLines {
+                    lines.append("- 首帧样本：\(sample)")
+                }
+            }
+        } else {
+            lines.append("- 尚未生成 player-diagnostics.log")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func formatMs(_ ms: Double) -> String {
+        if ms >= 1_000 {
+            return String(format: "%.2fs", ms / 1_000)
+        }
+        if ms >= 10 {
+            return String(format: "%.1fms", ms)
+        }
+        return String(format: "%.2fms", ms)
+    }
+}
+
+nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
+    static func analyzeTail(fileURL: URL, maxTailBytes: Int = 256 * 1024, maxLines: Int = 300) -> PerformanceAcceptanceLogSummary {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+            let sizeNumber = attrs[.size] as? NSNumber
+        else {
+            return PerformanceAcceptanceLogSummary(
+                fileExists: false,
+                fileSizeKilobytes: 0,
+                inspectedLineCount: 0,
+                hitchEventCount: 0,
+                api400Count: 0,
+                webpageHedgeTotalCount: 0,
+                webpageHedgeBeforeStartCancelCount: 0,
+                recentFirstFrameLines: []
+            )
+        }
+
+        let totalBytes = sizeNumber.intValue
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            return PerformanceAcceptanceLogSummary(
+                fileExists: true,
+                fileSizeKilobytes: Double(totalBytes) / 1024.0,
+                inspectedLineCount: 0,
+                hitchEventCount: 0,
+                api400Count: 0,
+                webpageHedgeTotalCount: 0,
+                webpageHedgeBeforeStartCancelCount: 0,
+                recentFirstFrameLines: []
+            )
+        }
+        defer { try? handle.close() }
+
+        let readOffset = max(0, totalBytes - maxTailBytes)
+        if readOffset > 0 {
+            try? handle.seek(toOffset: UInt64(readOffset))
+        }
+        let tailData = (try? handle.readToEnd()) ?? Data()
+        let text = String(decoding: tailData, as: UTF8.self)
+        var rawLines = text.split(whereSeparator: \.isNewline).map(String.init)
+        if readOffset > 0, !rawLines.isEmpty {
+            rawLines.removeFirst()
+        }
+        let sampledLines = Array(rawLines.suffix(maxLines))
+        return analyze(lines: sampledLines, fileSizeBytes: totalBytes)
+    }
+
+    static func analyze(lines: [String], fileSizeBytes: Int) -> PerformanceAcceptanceLogSummary {
+        var hitchCount = 0
+        var api400Count = 0
+        var hedgeTotal = 0
+        var hedgeBeforeStartCancel = 0
+        var firstFrameSamples: [String] = []
+
+        for line in lines {
+            if line.contains("hdrPlaybackHitch") {
+                hitchCount += 1
+            }
+            if line.contains("reason=api-400") {
+                api400Count += 1
+            }
+            if line.contains("piliPlusWebpageHedge") || line.contains("webpageHedge") {
+                hedgeTotal += 1
+                if line.contains("beforeStart") {
+                    hedgeBeforeStartCancel += 1
+                }
+            }
+            if line.contains("[首帧]")
+                || (line.contains("[首帧分段]") && line.contains("firstFrame="))
+                || line.contains("firstFrameMs=")
+                || line.contains("firstFrame=")
+            {
+                let scrubbed = scrubLine(line)
+                if !scrubbed.isEmpty {
+                    firstFrameSamples.append(scrubbed)
+                }
+            }
+        }
+
+        return PerformanceAcceptanceLogSummary(
+            fileExists: true,
+            fileSizeKilobytes: Double(fileSizeBytes) / 1024.0,
+            inspectedLineCount: lines.count,
+            hitchEventCount: hitchCount,
+            api400Count: api400Count,
+            webpageHedgeTotalCount: hedgeTotal,
+            webpageHedgeBeforeStartCancelCount: hedgeBeforeStartCancel,
+            recentFirstFrameLines: Array(firstFrameSamples.suffix(5))
+        )
+    }
+
+    /// Keep only safe timing/metric key-value tokens; strip titles, URLs, and credentials.
+    private static func scrubLine(_ line: String) -> String {
+        let allowedPrefixes = [
+            "detail=", "playurl=", "playURLMs=", "prepare=", "prepareMs=",
+            "firstFrame=", "firstFrameMs=", "elapsed=", "elapsedMs=",
+            "renditions=", "renditionsMs=", "resume=", "time=",
+            "q=", "targetQ=", "quality=", "codec=", "cdn=", "network=", "net=",
+            "source=", "stage=", "range=", "fps=", "p95Ms=", "hitches=", "reuse=", "proto=",
+        ]
+        let tokens = line.split(separator: " ")
+        var kept: [String] = []
+        if let first = tokens.first, first.hasPrefix("20") {
+            kept.append(String(first))
+        }
+        for token in tokens {
+            let text = String(token)
+            if allowedPrefixes.contains(where: { text.hasPrefix($0) }) {
+                kept.append(text)
+            }
+        }
+        guard kept.count > 1 else {
+            return ""
+        }
+        return kept.joined(separator: " ")
+    }
+}
+
+@MainActor
+final class PerformanceAcceptanceScrollBenchmarkController: ObservableObject {
+    weak var scrollView: UIScrollView?
+    private var displayLink: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval?
+    private var intervals: [Double] = []
+    private var targetSeconds: CFTimeInterval = 1.0 / 60.0
+
+    func run(durationSeconds: Double = 2.0) async -> PerformanceAcceptanceScrollSample? {
+        guard let scrollView else { return nil }
+        intervals.removeAll(keepingCapacity: true)
+        lastTimestamp = nil
+        targetSeconds = 1.0 / Double(max(scrollView.window?.screen.maximumFramesPerSecond ?? 60, 60))
+
+        let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        defer {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
+
+        let start = CACurrentMediaTime()
+        let end = start + durationSeconds
+        let maxOffset = max(scrollView.contentSize.height - scrollView.bounds.height, 0)
+        var offsetY: CGFloat = 0
+        var direction: CGFloat = 1
+        let step: CGFloat = 180
+
+        scrollView.setContentOffset(.zero, animated: false)
+
+        while CACurrentMediaTime() < end && !Task.isCancelled {
+            if maxOffset > 20 {
+                offsetY += direction * step
+                if offsetY >= maxOffset {
+                    offsetY = maxOffset
+                    direction = -1
+                } else if offsetY <= 0 {
+                    offsetY = 0
+                    direction = 1
+                }
+                UIView.animate(
+                    withDuration: 0.16,
+                    delay: 0,
+                    options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    scrollView.setContentOffset(CGPoint(x: 0, y: offsetY), animated: false)
+                }
+            }
+            try? await Task.sleep(nanoseconds: 160_000_000)
+        }
+
+        scrollView.setContentOffset(.zero, animated: false)
+        let elapsed = max(CACurrentMediaTime() - start, 0.001)
+        let sorted = intervals.sorted()
+        let count = sorted.count
+        let avgMs = count > 0 ? (sorted.reduce(0, +) / Double(count)) * 1_000 : 0
+        let p95Ms = count > 0 ? sorted[min(count - 1, Int(Double(count) * 0.95))] * 1_000 : 0
+        let maxMs = (sorted.last ?? 0) * 1_000
+        let hitchThreshold = max(targetSeconds * 1.8, 0.034)
+        let hitches = sorted.filter { $0 > hitchThreshold }.count
+        let avgFPS = Double(count) / elapsed
+        let maxScreenFPS = scrollView.window?.screen.maximumFramesPerSecond ?? 60
+
+        return PerformanceAcceptanceScrollSample(
+            durationSeconds: elapsed,
+            frameCount: count,
+            averageFPS: avgFPS,
+            averageFrameMilliseconds: avgMs,
+            p95FrameMilliseconds: p95Ms,
+            maxFrameMilliseconds: maxMs,
+            hitchCount: hitches,
+            maxScreenFPS: maxScreenFPS
+        )
+    }
+
+    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+        let now = link.timestamp
+        targetSeconds = max(link.targetTimestamp - link.timestamp, 0.001)
+        if let lastTimestamp {
+            let delta = now - lastTimestamp
+            if delta > 0, delta < 0.5 {
+                intervals.append(delta)
+            }
+        }
+        lastTimestamp = now
+    }
+}
+
+@MainActor
+final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
+    @Published private(set) var isRunning = false
+    @Published private(set) var currentStepTitle: String = ""
+    @Published private(set) var completedSteps: Int = 0
+    @Published private(set) var totalSteps: Int = 8
+    @Published private(set) var checks: [PerformanceAcceptanceCheckResult] = []
+    @Published private(set) var report: PerformanceAcceptanceReport?
+
+    private var runTask: Task<Void, Never>?
+
+    func start(
+        api: BiliAPIClient,
+        libraryStore: LibraryStore,
+        sessionStore: SessionStore,
+        scrollBenchmark: PerformanceAcceptanceScrollBenchmarkController
+    ) {
+        guard !isRunning else { return }
+        isRunning = true
+        checks = []
+        report = nil
+        completedSteps = 0
+        totalSteps = 8
+        currentStepTitle = "准备运行自测..."
+
+        runTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let startedAt = CACurrentMediaTime()
+            var collected: [PerformanceAcceptanceCheckResult] = []
+
+            @MainActor
+            func appendResult(_ result: PerformanceAcceptanceCheckResult) {
+                collected.append(result)
+                self.checks = collected
+                self.completedSteps = collected.count
+            }
+
+            // 1. Cold-start storage & lazy decode
+            self.currentStepTitle = "1/8 检测冷启写盘与播放进度懒解码"
+            appendResult(Self.runLibraryColdStartCheck())
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 2. Runtime snapshot isolation
+            self.currentStepTitle = "2/8 检测全局与动态设置快照隔离"
+            appendResult(await Self.runRuntimeSnapshotIsolationCheck())
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 3. DynamicFeedCellStore & Waterfall planner benchmark
+            self.currentStepTitle = "3/8 运行动态流模型缓存与瀑布流排布基准"
+            appendResult(Self.runDynamicCellStoreBenchmark())
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 4. Image display cache hot path & BiliFormatters benchmark
+            self.currentStepTitle = "4/8 运行图片显示缓存与日期格式化基准"
+            appendResult(await Self.runImageCacheAndFormatterBenchmark())
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 5. PlaybackHitchMonitor gate verification
+            self.currentStepTitle = "5/8 校验卡顿探针门控与闲置状态"
+            appendResult(Self.runHitchMonitorGateCheck(libraryStore: libraryStore))
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 6. Live Home & Dynamic feed latency
+            self.currentStepTitle = "6/8 实测首页推荐与动态首屏耗时"
+            let (feedCheck, sampleAID) = await Self.runLiveFeedsCheck(
+                api: api,
+                isLoggedIn: sessionStore.isLoggedIn
+            )
+            appendResult(feedCheck)
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 7. Live Comments initial + pagination check
+            self.currentStepTitle = "7/8 实测评论首屏与第 2 页分页耗时"
+            appendResult(await Self.runLiveCommentsCheck(api: api, sampleAID: sampleAID))
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 8. Real-device scroll FPS sampling
+            self.currentStepTitle = "8/8 运行 2 秒真机高速滚动帧率采样"
+            appendResult(await Self.runScrollFPSCheck(scrollBenchmark: scrollBenchmark))
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            self.currentStepTitle = "汇总冷启历史与播放器日志..."
+            let startupLines = Self.formatStartupBaselineLines()
+            let logSummary = await Task.detached(priority: .utility) {
+                guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                    return PerformanceAcceptanceLogSummary(
+                        fileExists: false,
+                        fileSizeKilobytes: 0,
+                        inspectedLineCount: 0,
+                        hitchEventCount: 0,
+                        api400Count: 0,
+                        webpageHedgeTotalCount: 0,
+                        webpageHedgeBeforeStartCancelCount: 0,
+                        recentFirstFrameLines: []
+                    )
+                }
+                return PerformanceAcceptancePlayerLogAnalyzer.analyzeTail(
+                    fileURL: dir.appendingPathComponent("player-diagnostics.log")
+                )
+            }.value
+
+            let env = PlaybackEnvironment.current
+            let bundle = Bundle.main
+            let appVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+            let buildNumber = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+            let totalMs = (CACurrentMediaTime() - startedAt) * 1_000
+
+            self.report = PerformanceAcceptanceReport(
+                generatedAt: Date(),
+                appVersion: appVersion,
+                buildNumber: buildNumber,
+                deviceModel: Self.hardwareModelIdentifier(),
+                osVersion: UIDevice.current.systemVersion,
+                networkClass: Self.networkLabel(env.networkClass),
+                thermalState: Self.thermalLabel(ProcessInfo.processInfo.thermalState),
+                isLowPowerMode: env.isLowPowerModeEnabled,
+                force120HzEnabled: libraryStore.force120HzScrollingEnabled,
+                performanceOverlayEnabled: libraryStore.playerPerformanceOverlayEnabled,
+                remoteImageDiagnosticsEnabled: libraryStore.remoteImageDiagnosticsEnabled,
+                isLoggedIn: sessionStore.isLoggedIn,
+                totalElapsedMilliseconds: totalMs,
+                checks: collected,
+                startupBaselineLines: startupLines,
+                playerLogSummary: logSummary
+            )
+            self.currentStepTitle = "自测完成"
+            self.isRunning = false
+            self.runTask = nil
+        }
+    }
+
+    func cancel() {
+        runTask?.cancel()
+        runTask = nil
+        finishCancelled()
+    }
+
+    private func finishCancelled() {
+        isRunning = false
+        currentStepTitle = "已取消"
+    }
+
+    // MARK: - Individual Checks
+
+    static func runLibraryColdStartCheck() -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let suiteName = "cc.bili.selfTest.coldStart.\(UUID().uuidString)"
+        guard let defaults = AcceptanceWriteTrackingUserDefaults(suiteName: suiteName) else {
+            return PerformanceAcceptanceCheckResult(
+                id: "storage_cold_start",
+                category: "冷启存储",
+                title: "LibraryStore 冷启零写盘与懒解码",
+                status: .fail,
+                elapsedMilliseconds: 0,
+                summary: "无法创建临时 UserDefaults suite",
+                metrics: []
+            )
+        }
+        defer {
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        }
+        defaults.removePersistentDomain(forName: suiteName)
+
+        // Seed 60 playback progress entries and settle one-time migrations.
+        _ = LibraryStore(userDefaults: defaults)
+        var seeded: [String: StoredPlaybackProgress] = [:]
+        for idx in 0..<60 {
+            let bvid = String(format: "BV1selfTest%02d", idx)
+            seeded[bvid] = StoredPlaybackProgress(
+                bvid: bvid,
+                cid: 1000 + idx,
+                playbackTime: 120 + Double(idx),
+                playbackDuration: 600,
+                updatedAt: Date()
+            )
+        }
+        if let data = try? JSONEncoder().encode(seeded) {
+            defaults.set(data, forKey: "cc.bili.playback.progressByBVID.v1")
+        }
+        defaults.resetCounters()
+
+        let initStart = CACurrentMediaTime()
+        let coldStore = LibraryStore(userDefaults: defaults)
+        let initMs = (CACurrentMediaTime() - initStart) * 1_000
+        let writes = defaults.writeCount
+        let removes = defaults.removeCount
+        let decodedOnInit = coldStore.hasDecodedPlaybackProgress
+
+        let probeVideo = VideoItem(
+            bvid: "BV1selfTest00",
+            aid: 1000,
+            title: "Probe",
+            pic: nil,
+            desc: nil,
+            duration: 600,
+            pubdate: nil,
+            owner: nil,
+            stat: nil,
+            cid: 1000,
+            pages: nil,
+            dimension: nil
+        )
+        let lazyStart = CACurrentMediaTime()
+        let resume = coldStore.localPlaybackResumeTime(for: probeVideo, cid: 1000, duration: 600)
+        let lazyMs = (CACurrentMediaTime() - lazyStart) * 1_000
+        let decodedAfterAccess = coldStore.hasDecodedPlaybackProgress
+
+        let passed = writes == 0 && removes == 0 && !decodedOnInit && decodedAfterAccess && resume == 120
+        let elapsedMs = (CACurrentMediaTime() - started) * 1_000
+        return PerformanceAcceptanceCheckResult(
+            id: "storage_cold_start",
+            category: "冷启存储",
+            title: "LibraryStore 冷启零写盘与懒解码",
+            status: passed ? .pass : .fail,
+            elapsedMilliseconds: elapsedMs,
+            summary: passed
+                ? "二次冷启 0 写盘 0 删键，60 条播放进度成功延后至首访解码"
+                : "冷启存在冗余写入或懒解码异常（writes=\(writes), removes=\(removes)）",
+            metrics: [
+                .init(key: "coldInit", value: PerformanceAcceptanceReport.formatMs(initMs)),
+                .init(key: "lazyDecode60", value: PerformanceAcceptanceReport.formatMs(lazyMs)),
+                .init(key: "writes", value: "\(writes)"),
+                .init(key: "removes", value: "\(removes)"),
+                .init(key: "eagerDecode", value: decodedOnInit ? "true" : "false"),
+            ]
+        )
+    }
+
+    static func runRuntimeSnapshotIsolationCheck() async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let suiteName = "cc.bili.selfTest.snapshot.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return PerformanceAcceptanceCheckResult(
+                id: "snapshot_isolation",
+                category: "降重绘",
+                title: "Root / Dynamic 快照订阅隔离",
+                status: .fail,
+                elapsedMilliseconds: 0,
+                summary: "无法创建临时 UserDefaults",
+                metrics: []
+            )
+        }
+        defer {
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        }
+        defaults.removePersistentDomain(forName: suiteName)
+
+        let store = LibraryStore(userDefaults: defaults)
+        let rootSnapshotStore = RootRuntimeSettingsStore()
+        rootSnapshotStore.bind(store)
+        let dynamicSnapshotStore = DynamicRuntimeSettingsStore(libraryStore: store)
+
+        var rootPulses = 0
+        var dynamicPulses = 0
+        let c1 = rootSnapshotStore.objectWillChange.sink { _ in rootPulses += 1 }
+        let c2 = dynamicSnapshotStore.objectWillChange.sink { _ in dynamicPulses += 1 }
+        defer {
+            c1.cancel()
+            c2.cancel()
+        }
+
+        // Unrelated changes
+        store.setPreferredVideoQuality(80)
+        store.setDanmakuEnabled(!store.danmakuEnabled)
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        let spuriousRoot = rootPulses
+        let spuriousDynamic = dynamicPulses
+
+        // Targeted changes
+        _ = store.setAppTintColorHex("#007AFF")
+        let nextLayout: DynamicFeedLayoutMode = store.dynamicFeedLayoutMode == .waterfall ? .list : .waterfall
+        store.setDynamicFeedLayoutMode(nextLayout)
+        try? await Task.sleep(nanoseconds: 40_000_000)
+
+        let targetedRoot = rootPulses - spuriousRoot
+        let targetedDynamic = dynamicPulses - spuriousDynamic
+        let passed = spuriousRoot == 0 && spuriousDynamic == 0 && targetedRoot == 1 && targetedDynamic == 1
+        let elapsedMs = (CACurrentMediaTime() - started) * 1_000
+        return PerformanceAcceptanceCheckResult(
+            id: "snapshot_isolation",
+            category: "降重绘",
+            title: "Root / Dynamic 快照订阅隔离",
+            status: passed ? .pass : .fail,
+            elapsedMilliseconds: elapsedMs,
+            summary: passed
+                ? "无关配置变更零扩散（0/0），关联偏好变更精确触发（1/1）"
+                : "快照隔离不符合预期（spurious=\(spuriousRoot)/\(spuriousDynamic), targeted=\(targetedRoot)/\(targetedDynamic)）",
+            metrics: [
+                .init(key: "spuriousRoot", value: "\(spuriousRoot)"),
+                .init(key: "spuriousDynamic", value: "\(spuriousDynamic)"),
+                .init(key: "targetedRoot", value: "\(targetedRoot)"),
+                .init(key: "targetedDynamic", value: "\(targetedDynamic)"),
+            ]
+        )
+    }
+
+    static func runDynamicCellStoreBenchmark() -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        do {
+            let page1 = try (0..<30).map { idx in
+                try makeSyntheticDynamicItem(
+                    id: "self-dyn-\(idx)",
+                    text: idx % 3 == 0 ? "短文本动态 \(idx)" : "多图文动态性能基准样本 \(idx) 用于校验复用和瀑布流稳定性",
+                    width: idx % 3 == 0 ? nil : (idx % 2 == 0 ? 800 : 1200),
+                    height: idx % 3 == 0 ? nil : (idx % 2 == 0 ? 1200 : 800)
+                )
+            }
+            let page2 = try (30..<60).map { idx in
+                try makeSyntheticDynamicItem(
+                    id: "self-dyn-\(idx)",
+                    text: "第二页动态 \(idx)",
+                    width: idx % 2 == 0 ? 900 : 1280,
+                    height: idx % 2 == 0 ? 1100 : 720
+                )
+            }
+
+            var cellStore = DynamicFeedCellStore()
+            let t1 = CACurrentMediaTime()
+            let cellsPage1 = cellStore.update(with: page1)
+            let page1BuildMs = (CACurrentMediaTime() - t1) * 1_000
+
+            let t2 = CACurrentMediaTime()
+            let cellsPage2 = cellStore.update(with: page1 + page2)
+            let page2UpdateMs = (CACurrentMediaTime() - t2) * 1_000
+
+            let planner = DynamicWaterfallLayoutPlanner()
+            let tPlan1 = CACurrentMediaTime()
+            let cols1 = planner.columns(for: cellsPage1, columnCount: 2, cardWidth: 185)
+            let plan1Ms = (CACurrentMediaTime() - tPlan1) * 1_000
+
+            var initialColumnByID: [String: Int] = [:]
+            for (cIdx, col) in cols1.enumerated() {
+                for cell in col { initialColumnByID[cell.id] = cIdx }
+            }
+
+            let tPlan2 = CACurrentMediaTime()
+            let cols2 = planner.columns(for: cellsPage2, columnCount: 2, cardWidth: 185)
+            let plan2Ms = (CACurrentMediaTime() - tPlan2) * 1_000
+
+            var shiftedCount = 0
+            for (cIdx, col) in cols2.enumerated() {
+                for cell in col {
+                    if let expected = initialColumnByID[cell.id], expected != cIdx {
+                        shiftedCount += 1
+                    }
+                }
+            }
+
+            let passed = cellStore.buildCount == 60 && cellStore.reuseCount == 30 && shiftedCount == 0
+            let elapsedMs = (CACurrentMediaTime() - started) * 1_000
+            return PerformanceAcceptanceCheckResult(
+                id: "dynamic_cell_store",
+                category: "动态缓存",
+                title: "DynamicFeedCellStore 复用与瀑布流排布（60 条）",
+                status: passed ? .pass : .fail,
+                elapsedMilliseconds: elapsedMs,
+                summary: passed
+                    ? "翻页 30/30 全部命中复用，瀑布流 60 条排布零跳列"
+                    : "缓存复用或瀑布流列稳定异常（reuse=\(cellStore.reuseCount), shifted=\(shiftedCount)）",
+                metrics: [
+                    .init(key: "page1Build30", value: PerformanceAcceptanceReport.formatMs(page1BuildMs)),
+                    .init(key: "page2Append30", value: PerformanceAcceptanceReport.formatMs(page2UpdateMs)),
+                    .init(key: "reused", value: "\(cellStore.reuseCount)/30"),
+                    .init(key: "waterfallPlan60", value: PerformanceAcceptanceReport.formatMs(plan1Ms + plan2Ms)),
+                    .init(key: "columnShifts", value: "\(shiftedCount)"),
+                ]
+            )
+        } catch {
+            return PerformanceAcceptanceCheckResult(
+                id: "dynamic_cell_store",
+                category: "动态缓存",
+                title: "DynamicFeedCellStore 复用与瀑布流排布（60 条）",
+                status: .fail,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "样本构造失败：\(error.localizedDescription)",
+                metrics: []
+            )
+        }
+    }
+
+    static func runImageCacheAndFormatterBenchmark() async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let displayCache = RemoteImageDisplayMemoryCache.shared
+        let benchKey = "self-test-display-cache-\(UUID().uuidString)"
+        let tinyImage = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { ctx in
+            UIColor.systemPink.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        displayCache.store(tinyImage, for: benchKey)
+
+        let cacheStart = CACurrentMediaTime()
+        var cacheHits = 0
+        for _ in 0..<500 {
+            if displayCache.image(for: benchKey) != nil {
+                cacheHits += 1
+            }
+        }
+        let cacheMs = (CACurrentMediaTime() - cacheStart) * 1_000
+        let perLookupUs = (cacheMs * 1_000) / 500.0
+
+        // Formatters 1,000x sequential + concurrent safety check
+        let fmtStart = CACurrentMediaTime()
+        let baseTimestamp = Int(Date().timeIntervalSince1970) - 86_400 * 400
+        let sampleDate = Date(timeIntervalSince1970: TimeInterval(baseTimestamp))
+        var fmtValid = true
+        for offset in 0..<334 {
+            let ts = baseTimestamp + offset * 60
+            if BiliFormatters.relativeTime(ts).isEmpty || BiliFormatters.publishDate(ts).isEmpty {
+                fmtValid = false
+            }
+            if BiliFormatters.accountMessageDateTime(sampleDate) == nil {
+                fmtValid = false
+            }
+        }
+        let fmtMs = (CACurrentMediaTime() - fmtStart) * 1_000
+
+        let concurrentOK = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<4 {
+                group.addTask {
+                    for _ in 0..<50 {
+                        if BiliFormatters.publishDate(baseTimestamp).isEmpty
+                            || BiliFormatters.accountMessageDateTime(sampleDate) == nil
+                        {
+                            return false
+                        }
+                    }
+                    return true
+                }
+            }
+            var allOK = true
+            for await ok in group {
+                allOK = allOK && ok
+            }
+            return allOK
+        }
+
+        let displayStats = displayCache.statistics()
+        let remoteStats = await RemoteImageCache.shared.statistics()
+        let passed = cacheHits == 500 && fmtValid && concurrentOK
+        let elapsedMs = (CACurrentMediaTime() - started) * 1_000
+        return PerformanceAcceptanceCheckResult(
+            id: "image_cache_and_formatters",
+            category: "缓存与格式化",
+            title: "图片显示缓存热路径与 BiliFormatters 并发基准",
+            status: passed ? .pass : .fail,
+            elapsedMilliseconds: elapsedMs,
+            summary: passed
+                ? "500 次显示缓存查表 \(PerformanceAcceptanceReport.formatMs(cacheMs))，1000 次日期格式化 \(PerformanceAcceptanceReport.formatMs(fmtMs)) 且并发安全"
+                : "缓存命中或格式化并发校验未通过",
+            metrics: [
+                .init(key: "displayCache500", value: PerformanceAcceptanceReport.formatMs(cacheMs)),
+                .init(key: "perLookup", value: String(format: "%.2fµs", perLookupUs)),
+                .init(key: "formatters1000", value: PerformanceAcceptanceReport.formatMs(fmtMs)),
+                .init(key: "sessionDisplayHit/Miss", value: "\(displayStats.hits)/\(displayStats.misses)"),
+                .init(key: "remoteMemEntries", value: "\(remoteStats.memoryEntryCount)"),
+                .init(key: "remoteDisk", value: ResourceCacheByteFormatter.bytes(remoteStats.diskUsage)),
+            ]
+        )
+    }
+
+    static func runHitchMonitorGateCheck(libraryStore: LibraryStore) -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let overlayEnabled = libraryStore.playerPerformanceOverlayEnabled
+        let selfTestFlag = PlaybackHitchSelfTest.isRequested
+        let expectedShouldMonitor = PlaybackHitchMonitor.shouldMonitor(
+            isPerformanceOverlayEnabled: overlayEnabled,
+            isSelfTestRequested: selfTestFlag
+        )
+        let isActiveNow = PlaybackHitchMonitor.shared.isMonitoringActive
+        let status: PerformanceAcceptanceCheckStatus
+        let summary: String
+        if !expectedShouldMonitor && !isActiveNow {
+            status = .pass
+            summary = "性能浮层关闭时探针门控为 false 且未挂载主线程 CADisplayLink"
+        } else if expectedShouldMonitor {
+            status = .warn
+            summary = "当前手动开启了“播放性能诊断浮层”，探针门控按预期为 true（日常使用建议关闭）"
+        } else {
+            status = .fail
+            summary = "性能浮层已关闭，但 PlaybackHitchMonitor 仍处于活跃状态"
+        }
+        return PerformanceAcceptanceCheckResult(
+            id: "hitch_monitor_gate",
+            category: "播放功耗",
+            title: "PlaybackHitchMonitor 门控检查",
+            status: status,
+            elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+            summary: summary,
+            metrics: [
+                .init(key: "overlayEnabled", value: overlayEnabled ? "true" : "false"),
+                .init(key: "shouldMonitor", value: expectedShouldMonitor ? "true" : "false"),
+                .init(key: "isActiveNow", value: isActiveNow ? "true" : "false"),
+            ]
+        )
+    }
+
+    static func runLiveFeedsCheck(
+        api: BiliAPIClient,
+        isLoggedIn: Bool
+    ) async -> (PerformanceAcceptanceCheckResult, Int?) {
+        let started = CACurrentMediaTime()
+        var metrics: [PerformanceAcceptanceMetric] = []
+        var sampleAID: Int?
+        var homeCount = 0
+        var homeError: String?
+
+        let homeStart = CACurrentMediaTime()
+        do {
+            let videos = try await api.fetchRecommendFeed(freshIndex: 0, limit: 12)
+            let homeMs = (CACurrentMediaTime() - homeStart) * 1_000
+            homeCount = videos.count
+            sampleAID = videos.compactMap(\.aid).first(where: { $0 > 0 })
+            metrics.append(.init(key: "homeRTT", value: PerformanceAcceptanceReport.formatMs(homeMs)))
+            metrics.append(.init(key: "homeItems", value: "\(videos.count)"))
+        } catch {
+            homeError = error.localizedDescription
+            metrics.append(.init(key: "homeError", value: error.localizedDescription))
+        }
+
+        var dynamicError: String?
+        if isLoggedIn {
+            let dynStart = CACurrentMediaTime()
+            do {
+                let page = try await api.fetchDynamicFeed(offset: nil, kind: .all, hostMID: nil, bypassCache: false)
+                let dynMs = (CACurrentMediaTime() - dynStart) * 1_000
+                var cellStore = DynamicFeedCellStore()
+                let buildStart = CACurrentMediaTime()
+                let cells = cellStore.update(with: page.items ?? [])
+                let buildMs = (CACurrentMediaTime() - buildStart) * 1_000
+                metrics.append(.init(key: "dynamicRTT", value: PerformanceAcceptanceReport.formatMs(dynMs)))
+                metrics.append(.init(key: "dynamicItems", value: "\(cells.count)"))
+                metrics.append(.init(key: "dynamicModelBuild", value: PerformanceAcceptanceReport.formatMs(buildMs)))
+            } catch {
+                dynamicError = error.localizedDescription
+                metrics.append(.init(key: "dynamicError", value: error.localizedDescription))
+            }
+        } else {
+            metrics.append(.init(key: "dynamic", value: "游客态跳过"))
+        }
+
+        let status: PerformanceAcceptanceCheckStatus
+        let summary: String
+        if homeError != nil {
+            status = .fail
+            summary = "首页推荐实测失败：\(homeError ?? "-")"
+        } else if let dynamicError {
+            status = .warn
+            summary = "首页推荐成功（\(homeCount) 条），动态首屏异常：\(dynamicError)"
+        } else {
+            status = .pass
+            summary = isLoggedIn
+                ? "首页推荐（\(homeCount) 条）与动态首屏真实接口均加载正常"
+                : "首页推荐真实接口加载正常（\(homeCount) 条；未登录跳过动态）"
+        }
+
+        let result = PerformanceAcceptanceCheckResult(
+            id: "live_home_and_dynamic",
+            category: "真实接口",
+            title: "首页推荐与动态首屏实测",
+            status: status,
+            elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+            summary: summary,
+            metrics: metrics
+        )
+        return (result, sampleAID)
+    }
+
+    static func runLiveCommentsCheck(
+        api: BiliAPIClient,
+        sampleAID: Int?
+    ) async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let targetAID = sampleAID ?? 170001
+        let canUseGrpc = await api.canUseCommentsGrpcChannel()
+        let channelLabel = canUseGrpc ? "gRPC" : "Web"
+        var metrics: [PerformanceAcceptanceMetric] = [
+            .init(key: "channel", value: channelLabel),
+            .init(key: "sampleAID", value: "\(targetAID)"),
+        ]
+
+        do {
+            let p1Start = CACurrentMediaTime()
+            let page1 = try await api.fetchComments(aid: targetAID, cursor: "", sort: .hot)
+            let p1Ms = (CACurrentMediaTime() - p1Start) * 1_000
+            let page1Count = page1.replies?.count ?? 0
+            metrics.append(.init(key: "page1RTT", value: PerformanceAcceptanceReport.formatMs(p1Ms)))
+            metrics.append(.init(key: "page1Count", value: "\(page1Count)"))
+
+            if page1.cursor?.isEnd != true,
+                let nextCursor = page1.cursor?.effectiveNext
+            {
+                let p2Start = CACurrentMediaTime()
+                let page2 = try await api.fetchComments(aid: targetAID, cursor: nextCursor, sort: .hot)
+                let p2Ms = (CACurrentMediaTime() - p2Start) * 1_000
+                let page2Count = page2.replies?.count ?? 0
+                metrics.append(.init(key: "page2RTT", value: PerformanceAcceptanceReport.formatMs(p2Ms)))
+                metrics.append(.init(key: "page2Count", value: "\(page2Count)"))
+                return PerformanceAcceptanceCheckResult(
+                    id: "live_comments_pagination",
+                    category: "真实接口",
+                    title: "评论首屏与第 2 页分页实测",
+                    status: .pass,
+                    elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                    summary: "走 \(channelLabel) 通道完成首屏（\(page1Count) 条）+ 第 2 页续页（\(page2Count) 条）",
+                    metrics: metrics
+                )
+            } else {
+                metrics.append(.init(key: "page2", value: "仅1页"))
+                return PerformanceAcceptanceCheckResult(
+                    id: "live_comments_pagination",
+                    category: "真实接口",
+                    title: "评论首屏与第 2 页分页实测",
+                    status: .pass,
+                    elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                    summary: "走 \(channelLabel) 通道完成评论首屏（\(page1Count) 条，样本无更多分页）",
+                    metrics: metrics
+                )
+            }
+        } catch {
+            metrics.append(.init(key: "error", value: error.localizedDescription))
+            return PerformanceAcceptanceCheckResult(
+                id: "live_comments_pagination",
+                category: "真实接口",
+                title: "评论首屏与第 2 页分页实测",
+                status: .fail,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "\(channelLabel) 评论拉取失败：\(error.localizedDescription)",
+                metrics: metrics
+            )
+        }
+    }
+
+    static func runScrollFPSCheck(
+        scrollBenchmark: PerformanceAcceptanceScrollBenchmarkController
+    ) async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        guard let sample = await scrollBenchmark.run(durationSeconds: 2.0) else {
+            return PerformanceAcceptanceCheckResult(
+                id: "scroll_frame_rate",
+                category: "真机帧率",
+                title: "2 秒高速滚动帧率采样",
+                status: .skipped,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "滚动采样容器未挂载，已跳过",
+                metrics: []
+            )
+        }
+
+        let status: PerformanceAcceptanceCheckStatus
+        if sample.hitchCount == 0 && sample.p95FrameMilliseconds <= 20.0 {
+            status = .pass
+        } else if sample.hitchCount <= 3 {
+            status = .warn
+        } else {
+            status = .fail
+        }
+
+        return PerformanceAcceptanceCheckResult(
+            id: "scroll_frame_rate",
+            category: "真机帧率",
+            title: "2 秒高速滚动帧率采样",
+            status: status,
+            elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+            summary: String(
+                format: "平均 %.1f FPS · p95 %.1fms · 掉帧 %d 次（屏幕上限 %dHz）",
+                sample.averageFPS,
+                sample.p95FrameMilliseconds,
+                sample.hitchCount,
+                sample.maxScreenFPS
+            ),
+            metrics: [
+                .init(key: "avgFPS", value: String(format: "%.1f", sample.averageFPS)),
+                .init(key: "avgFrame", value: String(format: "%.1fms", sample.averageFrameMilliseconds)),
+                .init(key: "p95Frame", value: String(format: "%.1fms", sample.p95FrameMilliseconds)),
+                .init(key: "maxFrame", value: String(format: "%.1fms", sample.maxFrameMilliseconds)),
+                .init(key: "hitches", value: "\(sample.hitchCount)"),
+                .init(key: "frames", value: "\(sample.frameCount)"),
+                .init(key: "screenMaxHz", value: "\(sample.maxScreenFPS)"),
+            ]
+        )
+    }
+
+    // MARK: - Helpers
+
+    private static func formatStartupBaselineLines() -> [String] {
+        let snapshots = Array(StageOneBaselineMetricsStore.shared.history.snapshots.suffix(8).reversed())
+        return snapshots.map { snap in
+            let time = PlayerDiagnosticsTimestampFormatter.iso8601UTCString(for: snap.launchStartedAt)
+            let interactive = snap.homeFirstInteractiveMilliseconds.map { "\($0)ms" } ?? "-"
+            let homeData = snap.homeFirstDataMilliseconds.map { "\($0)ms" } ?? "-"
+            let dynData = snap.dynamicFirstDataMilliseconds.map { "\($0)ms" } ?? "-"
+            let warmupStart = snap.startupWarmupStartedMilliseconds.map { "\($0)ms" } ?? "-"
+            let warmupEnd = snap.startupWarmupFinishedMilliseconds.map { "\($0)ms" } ?? "-"
+            return "\(time) | 首交互=\(interactive) · 首页首数=\(homeData) · 动态首数=\(dynData) · 预热=\(warmupStart)->\(warmupEnd) · 网络合流=\(snap.networkRefreshBatchCount)/\(snap.networkRawChangeCount)"
+        }
+    }
+
+    private static func makeSyntheticDynamicItem(
+        id: String,
+        text: String,
+        width: Int?,
+        height: Int?
+    ) throws -> DynamicFeedItem {
+        let drawJSON: String
+        if let width, let height {
+            drawJSON = """
+            "major":{"type":"MAJOR_TYPE_DRAW","draw":{"id":1,"items":[{"src":"https://i0.hdslb.com/bfs/new_dyn/\(id).jpg","width":\(width),"height":\(height)}]}}
+            """
+        } else {
+            drawJSON = "\"major\":null"
+        }
+        let json = """
+        {
+          "id_str": "\(id)",
+          "type": "DYNAMIC_TYPE_DRAW",
+          "modules": {
+            "module_author": {"mid": 1001, "name": "BenchmarkUP", "face": "https://i0.hdslb.com/bfs/face/bench.jpg", "pub_time": "1分钟前"},
+            "module_dynamic": {
+              "desc": {"text": "\(text)", "rich_text_nodes": [{"type": "RICH_TEXT_NODE_TYPE_TEXT", "text": "\(text)"}]},
+              \(drawJSON)
+            }
+          }
+        }
+        """
+        return try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(json.utf8))
+    }
+
+    private static func hardwareModelIdentifier() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let bytes = withUnsafeBytes(of: &systemInfo.machine) { rawBuffer in
+            rawBuffer.prefix { $0 != 0 }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func networkLabel(_ networkClass: PlaybackEnvironment.NetworkClass) -> String {
+        switch networkClass {
+        case .wifi: return "Wi-Fi"
+        case .cellular: return "蜂窝"
+        case .constrained: return "受限网络"
+        case .unknown: return "未知"
+        }
+    }
+
+    private static func thermalLabel(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "unknown"
+        }
+    }
+}
+
+private nonisolated final class AcceptanceWriteTrackingUserDefaults: UserDefaults, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedWriteCount = 0
+    private var storedRemoveCount = 0
+
+    var writeCount: Int {
+        lock.withLock { storedWriteCount }
+    }
+
+    var removeCount: Int {
+        lock.withLock { storedRemoveCount }
+    }
+
+    func resetCounters() {
+        lock.withLock {
+            storedWriteCount = 0
+            storedRemoveCount = 0
+        }
+    }
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        lock.withLock { storedWriteCount += 1 }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func set(_ value: Bool, forKey defaultName: String) {
+        lock.withLock { storedWriteCount += 1 }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func set(_ value: Int, forKey defaultName: String) {
+        lock.withLock { storedWriteCount += 1 }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func set(_ value: Double, forKey defaultName: String) {
+        lock.withLock { storedWriteCount += 1 }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        lock.withLock { storedRemoveCount += 1 }
+        super.removeObject(forKey: defaultName)
+    }
+}

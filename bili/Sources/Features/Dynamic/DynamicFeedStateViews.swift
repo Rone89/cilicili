@@ -1,10 +1,8 @@
 import SwiftUI
 
 struct DynamicFeedSkeletonScrollContent: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
-
     var body: some View {
-        let horizontalInset = libraryStore.standardPageHorizontalInset
+        let horizontalInset = LibraryStore.standardPageHorizontalInset
 
         ScrollView {
             DynamicFeedSkeletonList()

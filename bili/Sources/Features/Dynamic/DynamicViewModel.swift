@@ -9,9 +9,12 @@ final class DynamicViewModel: ObservableObject {
     var savedScrollOffset: CGFloat = 0
     @Published var items: [DynamicFeedItem] = [] {
         didSet {
+            cells = cellStore.update(with: items)
             itemsRevision &+= 1
         }
     }
+    private(set) var cells: [DynamicFeedCellModel] = []
+    private(set) var cellStore = DynamicFeedCellStore()
     @Published private(set) var topUploaderStripItems: [DynamicTopUploaderStripItem] = [] {
         didSet {
             topUploaderStripRevision &+= 1
@@ -135,6 +138,7 @@ final class DynamicViewModel: ObservableObject {
             do {
                 let refreshedItems = try await self.lifecycleCoordinator.refreshPage()
                 guard requestRevision == self.loadRequestRevision else { return }
+                self.cellStore.invalidate()
                 self.items = refreshedItems
                 self.state = .loaded
             } catch is CancellationError {
@@ -189,6 +193,7 @@ final class DynamicViewModel: ObservableObject {
         activeRefreshTask = nil
         isRefreshing = false
         lifecycleCoordinator.prepareLoggedOutState()
+        cellStore.invalidate()
         items = []
         savedScrollOffset = 0
         topUploaderStripItems = []

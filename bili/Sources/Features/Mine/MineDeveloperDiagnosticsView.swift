@@ -27,6 +27,16 @@ struct MineDeveloperDiagnosticsView: View {
 
     private var diagnosticsSection: some View {
         Section("诊断") {
+            NavigationLink {
+                PerformanceAcceptanceSelfTestView(libraryStore: libraryStore)
+            } label: {
+                PlainSettingsNavigationRow(
+                    title: "一键性能验收自测",
+                    subtitle: "自动测冷启、缓存、动态、接口与滚动帧率，一键复制报告"
+                )
+            }
+            .accessibilityIdentifier("mine.diagnostics.performanceSelfTest")
+
             Toggle(isOn: $showsRecoveryTestEntry) {
                 VStack(alignment: .leading, spacing: 4) {
                     MineSettingsLabel("显示自动恢复测试入口", systemImage: "testtube.2")

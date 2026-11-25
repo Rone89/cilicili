@@ -14,7 +14,6 @@ struct RootTabView: View {
     @State private var isDuoInnerFullscreenActive = false
     @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
     @EnvironmentObject var dependencies: AppDependencies
-    @EnvironmentObject var libraryStore: LibraryStore
     @StateObject var runtimeSettings = RootRuntimeSettingsStore()
     @StateObject var homeViewModelHolder = RootHomeViewModelHolder()
     @StateObject var mineViewModelHolder = MineViewModelHolder()
@@ -47,7 +46,8 @@ struct RootTabView: View {
     let startUploaderMID = Self.argumentInt(after: "--start-uploader-mid")
 
     var body: some View {
-        rootTabBar
+        let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        return rootTabBar
         .onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
             let idiom = UIDevice.current.userInterfaceIdiom
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
@@ -99,9 +99,10 @@ struct RootTabView: View {
         .environment(\.openPgcSeasonRouteAction, openPgcSeasonRoute)
         .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
         .environment(\.openAppURLAction, openAppURL)
-        .environment(\.appThemeTintColor, libraryStore.appTintColor)
-        .environment(\.videoDetailActionButtonStyle, libraryStore.videoDetailActionButtonStyle)
-        .environment(\.showsVideoCoverDurationBadges, libraryStore.showsVideoCoverDurationBadges)
+        .environment(\.appThemeTintColor, rootSettings.appTintColor)
+        .environment(\.videoDetailActionButtonStyle, rootSettings.videoDetailActionButtonStyle)
+        .environment(\.showsVideoCoverDurationBadges, rootSettings.showsVideoCoverDurationBadges)
+        .environment(\.visibleRootTabs, rootSettings.visibleRootTabs)
         .environment(\.openURL, OpenURLAction { url in
             guard AppLinkRouter.canHandle(url) else { return .systemAction }
             openAppURL(url)
@@ -109,10 +110,10 @@ struct RootTabView: View {
         })
         .environment(
             \.colorScheme,
-            runtimeSettings.appearanceMode.preferredColorScheme
+            rootSettings.appearanceMode.preferredColorScheme
                 ?? videoContentColorScheme ?? systemColorScheme
         )
-        .preferredColorScheme(usesVideoStatusBarContrast ? .dark : runtimeSettings.appearanceMode.preferredColorScheme)
+        .preferredColorScheme(usesVideoStatusBarContrast ? .dark : rootSettings.appearanceMode.preferredColorScheme)
         .onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { active in
             guard usesVideoStatusBarContrast != active else { return }
             videoContentColorScheme = active ? systemColorScheme : nil
@@ -127,6 +128,9 @@ struct RootTabView: View {
             runtimeSettings.appearanceMode.preferredColorScheme
                 ?? videoContentColorScheme ?? systemColorScheme
         )
+        .onAppear {
+            runtimeSettings.bind(dependencies.libraryStore)
+        }
         .task {
             // Let the initial tab hierarchy commit a frame before configuring
             // nonessential feature holders and startup maintenance. Otherwise a
@@ -135,11 +139,11 @@ struct RootTabView: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
 
-            AppIconController.apply(libraryStore.appIconPreference)
+            runtimeSettings.bind(dependencies.libraryStore)
+            AppIconController.apply(runtimeSettings.appIconPreference)
             PictureInPictureRestoreCoordinator.shared.restoreHandler = { video in
                 await restoreVideoPlaybackUIForPictureInPicture(video)
             }
-            runtimeSettings.bind(dependencies.libraryStore)
             hostedRootTabs = runtimeSettings.visibleRootTabs
             mineViewModelHolder.configure(
                 api: dependencies.api,
@@ -176,7 +180,7 @@ struct RootTabView: View {
             if tab != .mine {
                 isMineSearchFocused = false
             }
-            libraryStore.syncDynamicFeedLayoutModeOnTabSelectionChange(
+            dependencies.libraryStore.syncDynamicFeedLayoutModeOnTabSelectionChange(
                 from: oldTab,
                 to: tab,
                 isDynamicDetailPresented: !dynamicNavigationPath.isEmpty
@@ -203,7 +207,7 @@ struct RootTabView: View {
         .onChange(of: searchViewModelHolder.viewModel?.query) { _, query in
             rootSearchQueryBuffer = query ?? ""
         }
-        .onChange(of: libraryStore.appIconPreference) { _, preference in
+        .onChange(of: runtimeSettings.appIconPreference) { _, preference in
             AppIconController.apply(preference)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -275,7 +279,7 @@ struct RootTabView: View {
             }
         }
         .toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar)
-        .tint(libraryStore.appTintColor)
+        .tint(runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor)
         .tabBarMinimizeBehavior(rootTabBarMinimizeBehavior)
     }
 
@@ -295,9 +299,10 @@ struct RootTabView: View {
         detailPath: Binding<NavigationPath>,
         showsPageSwitcher: Bool
     ) -> some View {
+        let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let usesTransparentPlaybackNavigationBar = [.home, .mine, .search, .live].contains(tab)
-            || (tab == .dynamic && (libraryStore.visibleDynamicFeedKinds.count > 1 || showsPageSwitcher))
-        let navigationBarColorScheme = runtimeSettings.appearanceMode.preferredColorScheme
+            || (tab == .dynamic && (rootSettings.visibleDynamicFeedKinds.count > 1 || showsPageSwitcher))
+        let navigationBarColorScheme = rootSettings.appearanceMode.preferredColorScheme
             ?? videoContentColorScheme ?? systemColorScheme
         NavigationStack(path: detailPath) {
             rootTabContentWithChrome(for: tab, detailPath: detailPath)
@@ -342,7 +347,7 @@ struct RootTabView: View {
                     RootMineNavigationDestination(
                         route: route,
                         holder: mineViewModelHolder,
-                        libraryStore: libraryStore,
+                        libraryStore: dependencies.libraryStore,
                         sessionStore: dependencies.sessionStore,
                         api: dependencies.api
                     )
@@ -414,7 +419,7 @@ struct RootTabView: View {
                 RootMineNavigationDestination(
                     route: route,
                     holder: mineViewModelHolder,
-                    libraryStore: libraryStore,
+                    libraryStore: dependencies.libraryStore,
                     sessionStore: dependencies.sessionStore,
                     api: dependencies.api
                 )

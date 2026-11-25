@@ -2,8 +2,6 @@ import SwiftUI
 
 struct DynamicDetailBottomInteractionBar: ToolbarContent {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
-    @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.appThemeTintColor) private var appTintColor
 
     let display: DynamicFeedCardDisplayModel
@@ -123,9 +121,9 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
     }
 
     private func toggleLike() {
-        let account = sessionStore.credentialSnapshot(
+        let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction,
-            multiAccountEnabled: libraryStore.multiAccountEnabled
+            multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled
         )
         guard account.isLoggedIn, !isMutatingLike else {
             errorMessage = account.isLoggedIn ? nil : "请先登录账号"

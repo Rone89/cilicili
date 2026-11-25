@@ -4,7 +4,6 @@ struct LiveFeedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.feedChromeTitleState) private var titleState
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var libraryStore: LibraryStore
     @ObservedObject var viewModel: LiveViewModel
     var showsNativeRefreshButton = true
     @State private var containerSize: CGSize = .zero

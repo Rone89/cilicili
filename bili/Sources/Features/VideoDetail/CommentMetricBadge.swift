@@ -72,7 +72,6 @@ struct CommentMetricBadge: View {
 struct CommentLikeButton: View {
     @Environment(\.commentLikeTarget) private var target
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
 
     let comment: Comment
 
@@ -139,7 +138,7 @@ struct CommentLikeButton: View {
         guard !isMutating, let target else { return }
         let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction,
-            multiAccountEnabled: libraryStore.multiAccountEnabled
+            multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled
         )
         guard account.isLoggedIn else {
             errorMessage = "请先登录互动账号"

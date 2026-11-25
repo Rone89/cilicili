@@ -2965,7 +2965,7 @@ private struct VideoListenArtworkLayer: View {
     private var backgroundArtwork: some View {
         CachedRemoteImage(
             url: artworkURL,
-            targetPixelSize: 1_280,
+            targetPixelSize: 240,
             animatesAppearance: false
         ) { image in
             image

@@ -5,6 +5,47 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var appearanceMode: AppAppearanceMode = .system
     var minimizesTabBarOnScroll = true
     var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
+    var appTintColorHex: String = LibraryStore.defaultAppTintColorHex
+    var appIconPreference: AppIconPreference = .system
+    var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
+    var showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled
+    var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+
+    @MainActor
+    init(libraryStore: LibraryStore) {
+        self.appearanceMode = libraryStore.appearanceMode
+        self.minimizesTabBarOnScroll = libraryStore.minimizesTabBarOnScroll
+        self.visibleRootTabs = libraryStore.visibleRootTabs
+        self.appTintColorHex = libraryStore.appTintColorHex
+        self.appIconPreference = libraryStore.appIconPreference
+        self.videoDetailActionButtonStyle = libraryStore.videoDetailActionButtonStyle
+        self.showsVideoCoverDurationBadges = libraryStore.showsVideoCoverDurationBadges
+        self.visibleDynamicFeedKinds = libraryStore.visibleDynamicFeedKinds
+    }
+
+    init(
+        appearanceMode: AppAppearanceMode = .system,
+        minimizesTabBarOnScroll: Bool = true,
+        visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs,
+        appTintColorHex: String = LibraryStore.defaultAppTintColorHex,
+        appIconPreference: AppIconPreference = .system,
+        videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain,
+        showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled,
+        visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+    ) {
+        self.appearanceMode = appearanceMode
+        self.minimizesTabBarOnScroll = minimizesTabBarOnScroll
+        self.visibleRootTabs = visibleRootTabs
+        self.appTintColorHex = appTintColorHex
+        self.appIconPreference = appIconPreference
+        self.videoDetailActionButtonStyle = videoDetailActionButtonStyle
+        self.showsVideoCoverDurationBadges = showsVideoCoverDurationBadges
+        self.visibleDynamicFeedKinds = visibleDynamicFeedKinds
+    }
+
+    var appTintColor: Color {
+        AppThemeTintColor.color(for: appTintColorHex)
+    }
 }
 
 @MainActor
@@ -13,9 +54,19 @@ final class RootRuntimeSettingsStore: ObservableObject {
     private weak var libraryStore: LibraryStore?
     private var cancellable: AnyCancellable?
 
+    var isBound: Bool { libraryStore != nil }
     var appearanceMode: AppAppearanceMode { snapshot.appearanceMode }
     var minimizesTabBarOnScroll: Bool { snapshot.minimizesTabBarOnScroll }
     var visibleRootTabs: [AppTab] { snapshot.visibleRootTabs }
+    var appTintColor: Color { snapshot.appTintColor }
+    var appIconPreference: AppIconPreference { snapshot.appIconPreference }
+    var videoDetailActionButtonStyle: VideoDetailActionButtonStyle { snapshot.videoDetailActionButtonStyle }
+    var showsVideoCoverDurationBadges: Bool { snapshot.showsVideoCoverDurationBadges }
+    var visibleDynamicFeedKinds: [DynamicFeedKind] { snapshot.visibleDynamicFeedKinds }
+
+    func currentSnapshot(fallback libraryStore: LibraryStore) -> RootRuntimeSettingsSnapshot {
+        self.libraryStore != nil ? snapshot : RootRuntimeSettingsSnapshot(libraryStore: libraryStore)
+    }
 
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
@@ -33,13 +84,79 @@ final class RootRuntimeSettingsStore: ObservableObject {
 
     private func refresh() {
         guard let libraryStore else { return }
-        let next = RootRuntimeSettingsSnapshot(
-            appearanceMode: libraryStore.appearanceMode,
-            minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
-            visibleRootTabs: libraryStore.visibleRootTabs
-        )
+        let next = RootRuntimeSettingsSnapshot(libraryStore: libraryStore)
         guard next != snapshot else { return }
         snapshot = next
+    }
+}
+
+struct DynamicRuntimeSettingsSnapshot: Equatable {
+    var dynamicFeedLayoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
+    var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+
+    @MainActor
+    init(libraryStore: LibraryStore) {
+        self.dynamicFeedLayoutMode = libraryStore.dynamicFeedLayoutMode
+        self.visibleDynamicFeedKinds = libraryStore.visibleDynamicFeedKinds
+    }
+
+    init(
+        dynamicFeedLayoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode,
+        visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+    ) {
+        self.dynamicFeedLayoutMode = dynamicFeedLayoutMode
+        self.visibleDynamicFeedKinds = visibleDynamicFeedKinds
+    }
+}
+
+@MainActor
+final class DynamicRuntimeSettingsStore: ObservableObject {
+    @Published private(set) var snapshot: DynamicRuntimeSettingsSnapshot
+    private weak var libraryStore: LibraryStore?
+    private var cancellable: AnyCancellable?
+
+    var dynamicFeedLayoutMode: DynamicFeedLayoutMode { snapshot.dynamicFeedLayoutMode }
+    var visibleDynamicFeedKinds: [DynamicFeedKind] { snapshot.visibleDynamicFeedKinds }
+
+    init(libraryStore: LibraryStore? = nil) {
+        if let libraryStore {
+            self.snapshot = DynamicRuntimeSettingsSnapshot(libraryStore: libraryStore)
+            bind(libraryStore)
+        } else {
+            self.snapshot = DynamicRuntimeSettingsSnapshot()
+        }
+    }
+
+    func bind(_ libraryStore: LibraryStore) {
+        guard self.libraryStore !== libraryStore else {
+            refresh()
+            return
+        }
+        self.libraryStore = libraryStore
+        refresh()
+        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.refresh()
+            }
+        }
+    }
+
+    private func refresh() {
+        guard let libraryStore else { return }
+        let next = DynamicRuntimeSettingsSnapshot(libraryStore: libraryStore)
+        guard next != snapshot else { return }
+        snapshot = next
+    }
+}
+
+private struct VisibleRootTabsEnvironmentKey: EnvironmentKey {
+    static let defaultValue: [AppTab] = AppTab.defaultVisibleTabs
+}
+
+extension EnvironmentValues {
+    var visibleRootTabs: [AppTab] {
+        get { self[VisibleRootTabsEnvironmentKey.self] }
+        set { self[VisibleRootTabsEnvironmentKey.self] = newValue }
     }
 }
 

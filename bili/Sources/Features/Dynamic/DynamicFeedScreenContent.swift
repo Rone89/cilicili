@@ -18,18 +18,17 @@ struct DynamicInitialFeedContent: View {
 
 struct DynamicFeedScreenContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var libraryStore: LibraryStore
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
     let topUploaderStripViewModel: DynamicViewModel
     let isLoggedIn: Bool
+    var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var selectedUP: VideoOwner? = nil
     var onChooseUP: (() -> Void)? = nil
     var titleState: FeedChromeTitleState? = nil
 
     var body: some View {
         GeometryReader { proxy in
-            let layoutMode = libraryStore.dynamicFeedLayoutMode
             let horizontalInset: CGFloat = {
                 if layoutMode.usesMultiColumnFeed {
                     switch proxy.size.width {

@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct VideoDetailDanmakuOverlay: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
     let store: VideoDetailDanmakuRenderStore
     let playerViewModel: PlayerStateViewModel
     let clock: PlayerPlaybackClock

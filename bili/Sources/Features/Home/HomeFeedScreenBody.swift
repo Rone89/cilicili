@@ -7,7 +7,7 @@ struct HomeFeedScreenBody: View {
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
     @ObservedObject var viewModel: HomeViewModel
     @ObservedObject var runtimeSettings: HomeRuntimeSettingsStore
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @Binding var viewportState: HomeFeedViewportState
     @Binding var detailPath: NavigationPath
     let contentActions: HomeFeedContentActions

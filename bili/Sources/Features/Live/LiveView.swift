@@ -40,7 +40,6 @@ struct LiveView: View {
 
 struct LiveFeedScreenContent: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     @ObservedObject var holder: LiveViewModelHolder
 
     var body: some View {
@@ -49,7 +48,7 @@ struct LiveFeedScreenContent: View {
         } else {
             ScrollView {
                 LiveFeedSkeletonList()
-                    .padding(.horizontal, libraryStore.standardPageHorizontalInset)
+                    .padding(.horizontal, LibraryStore.standardPageHorizontalInset)
             }
             .rootFloatingTabBarContentPadding()
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)

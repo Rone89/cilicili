@@ -4764,19 +4764,41 @@ final class RemoteImageDisplayMemoryCache {
     private var appliedBudget: (countLimit: Int, costLimit: Int)?
     private var loadHits = 0
     private var loadMisses = 0
+    private var environmentObservers: [NSObjectProtocol] = []
+
+    var currentBudgetLimits: (countLimit: Int, costLimit: Int) {
+        (cache.countLimit, cache.totalCostLimit)
+    }
 
     private init() {
-        cache.countLimit = 360
-        cache.totalCostLimit = 64 * 1024 * 1024
+        refreshAdaptiveBudget()
+        let center = NotificationCenter.default
+        let thermalObserver = center.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshAdaptiveBudget()
+            }
+        }
+        let powerObserver = center.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshAdaptiveBudget()
+            }
+        }
+        environmentObservers = [thermalObserver, powerObserver]
     }
 
     func image(for identity: String) -> UIImage? {
-        applyAdaptiveBudgetIfNeeded()
-        return cache.object(forKey: identity as NSString)
+        cache.object(forKey: identity as NSString)
     }
 
     func imageForLoad(for identity: String) -> UIImage? {
-        applyAdaptiveBudgetIfNeeded()
         if let image = cache.object(forKey: identity as NSString) {
             if RemoteImageDiagnosticsSettings.isRecordingEnabled {
                 loadHits += 1
@@ -4789,8 +4811,13 @@ final class RemoteImageDisplayMemoryCache {
         return nil
     }
 
+    func recordSyncDisplayHitIfRecording() {
+        if RemoteImageDiagnosticsSettings.isRecordingEnabled {
+            loadHits += 1
+        }
+    }
+
     func store(_ image: UIImage, for identity: String) {
-        applyAdaptiveBudgetIfNeeded()
         cache.setObject(image, forKey: identity as NSString, cost: image.memoryCost)
     }
 
@@ -4807,10 +4834,13 @@ final class RemoteImageDisplayMemoryCache {
         loadMisses = 0
     }
 
-    private func applyAdaptiveBudgetIfNeeded() {
-        let environment = PlaybackEnvironment.current
+    func refreshAdaptiveBudget(
+        isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+        thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    ) {
+        let isThermallyConstrained = thermalState == .serious || thermalState == .critical
         let budget: (countLimit: Int, costLimit: Int)
-        if environment.isLowPowerModeEnabled || environment.isThermallyConstrained {
+        if isLowPowerModeEnabled || isThermallyConstrained {
             budget = (80, 12 * 1024 * 1024)
         } else {
             budget = (360, 64 * 1024 * 1024)
@@ -4821,13 +4851,19 @@ final class RemoteImageDisplayMemoryCache {
         appliedBudget = budget
         cache.countLimit = budget.countLimit
         cache.totalCostLimit = budget.costLimit
-        if environment.isLowPowerModeEnabled || environment.isThermallyConstrained {
+        if isLowPowerModeEnabled || isThermallyConstrained {
             cache.removeAllObjects()
         }
     }
 }
 
 struct CachedRemoteImage<Content: View, Placeholder: View>: View {
+    private struct LoadTaskKey: Equatable {
+        let identity: String
+        let reloadToken: Int
+        let needsLoad: Bool
+    }
+
     let url: URL?
     let fallbackURL: URL?
     let scale: CGFloat
@@ -4835,6 +4871,8 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
     let cachePolicy: RemoteImageCachePolicy
     let displayCachePolicy: RemoteImageDisplayCachePolicy
     let animatesAppearance: Bool
+    private let resolvedURLs: [URL]
+    private let cacheIdentity: String
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: (RemoteImageLoadingPhase, @escaping () -> Void) -> Placeholder
 
@@ -4860,6 +4898,14 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
         self.cachePolicy = cachePolicy
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
+        let urls = uniqueRemoteImageURLs([url, fallbackURL])
+        self.resolvedURLs = urls
+        self.cacheIdentity = Self.makeCacheIdentity(
+            urls: urls,
+            targetPixelSize: targetPixelSize,
+            scale: scale,
+            cachePolicy: cachePolicy
+        )
         self.content = content
         self.placeholder = { _, _ in placeholder() }
     }
@@ -4882,27 +4928,48 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
         self.cachePolicy = cachePolicy
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
+        let urls = uniqueRemoteImageURLs([url, fallbackURL])
+        self.resolvedURLs = urls
+        self.cacheIdentity = Self.makeCacheIdentity(
+            urls: urls,
+            targetPixelSize: targetPixelSize,
+            scale: scale,
+            cachePolicy: cachePolicy
+        )
         self.content = content
         self.placeholder = phasePlaceholder
     }
 
     var body: some View {
+        let image = displayedImage
+        let needsLoad = image == nil
+        let taskKey = LoadTaskKey(
+            identity: cacheIdentity,
+            reloadToken: reloadToken,
+            needsLoad: needsLoad
+        )
         Group {
-            if let image = displayedImage {
+            if let image {
                 content(Image(uiImage: image))
                     .transition(animatesAppearance ? .opacity : .identity)
             } else {
                 placeholder(displayedPhase, retry)
             }
         }
-        .animation(animatesAppearance ? .easeInOut(duration: 0.16) : nil, value: displayedImage != nil)
+        .animation(animatesAppearance ? .easeInOut(duration: 0.16) : nil, value: image != nil)
         .onChange(of: loader.phase) { _, phase in
             scheduleAutomaticRetryIfNeeded(for: phase)
         }
-        .task(id: loadTaskIdentity) {
-            await loader.load(
-                url: url,
-                fallbackURL: fallbackURL,
+        .task(id: taskKey) {
+            guard needsLoad else {
+                if loader.cachedImage(for: cacheIdentity) == nil {
+                    RemoteImageDisplayMemoryCache.shared.recordSyncDisplayHitIfRecording()
+                }
+                return
+            }
+            await loader.loadResolved(
+                urls: resolvedURLs,
+                identity: cacheIdentity,
                 scale: scale,
                 targetPixelSize: targetPixelSize,
                 cachePolicy: cachePolicy,
@@ -4914,27 +4981,39 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
             automaticRetryTask?.cancel()
             automaticRetryTask = nil
             loader.cancel()
-            if loader.image == nil {
+            if loader.image == nil && loader.phase != .idle {
                 loader.reset()
             }
         }
     }
 
-    private var cacheIdentity: String {
-        uniqueRemoteImageURLs([url, fallbackURL])
-            .map(\.absoluteString)
-            .joined(separator: "|") + "|\(targetPixelSize ?? 0)|\(scale)|\(cachePolicy)"
-    }
-
-    private var loadTaskIdentity: String {
-        "\(cacheIdentity)|reload:\(reloadToken)"
+    nonisolated static func makeCacheIdentity(
+        urls: [URL],
+        targetPixelSize: Int?,
+        scale: CGFloat,
+        cachePolicy: RemoteImageCachePolicy
+    ) -> String {
+        let joinedURLs: String
+        switch urls.count {
+        case 0:
+            joinedURLs = ""
+        case 1:
+            joinedURLs = urls[0].absoluteString
+        case 2:
+            joinedURLs = "\(urls[0].absoluteString)|\(urls[1].absoluteString)"
+        default:
+            joinedURLs = urls.map(\.absoluteString).joined(separator: "|")
+        }
+        return "\(joinedURLs)|\(targetPixelSize ?? 0)|\(scale)|\(cachePolicy)"
     }
 
     private var displayedImage: UIImage? {
-        if let image = loader.image {
+        if let image = loader.cachedImage(for: cacheIdentity) {
             return image
         }
-        guard displayCachePolicy.retainsImage else { return nil }
+        guard cachePolicy == .standard, displayCachePolicy.retainsImage, reloadToken == 0 else {
+            return nil
+        }
         return RemoteImageDisplayMemoryCache.shared.image(for: cacheIdentity)
     }
 
@@ -4978,6 +5057,8 @@ struct AvatarRemoteImage<Placeholder: View>: View {
     let pixelSize: Int
     let displayCachePolicy: RemoteImageDisplayCachePolicy
     let animatesAppearance: Bool
+    private let thumbnailURL: URL?
+    private let sourceURL: URL?
     @ViewBuilder let placeholder: () -> Placeholder
 
     init(
@@ -4991,6 +5072,11 @@ struct AvatarRemoteImage<Placeholder: View>: View {
         self.pixelSize = pixelSize
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
+        let normalizedURLString = urlString?.normalizedBiliURL()
+        self.sourceURL = normalizedURLString.flatMap(URL.init(string:))
+        self.thumbnailURL = normalizedURLString
+            .map { $0.biliAvatarThumbnailURL(size: pixelSize) }
+            .flatMap(URL.init(string:))
         self.placeholder = placeholder
     }
 
@@ -5007,20 +5093,6 @@ struct AvatarRemoteImage<Placeholder: View>: View {
             placeholder()
         }
     }
-
-    private var normalizedURLString: String? {
-        urlString?.normalizedBiliURL()
-    }
-
-    private var sourceURL: URL? {
-        normalizedURLString.flatMap(URL.init(string:))
-    }
-
-    private var thumbnailURL: URL? {
-        normalizedURLString
-            .map { $0.biliAvatarThumbnailURL(size: pixelSize) }
-            .flatMap(URL.init(string:))
-    }
 }
 
 @MainActor
@@ -5030,6 +5102,11 @@ final class CachedRemoteImageLoader: ObservableObject {
     private var task: Task<Void, Never>?
     private var loadIdentity: String?
     private var imageIdentity: String?
+
+    func cachedImage(for identity: String) -> UIImage? {
+        guard imageIdentity == identity else { return nil }
+        return image
+    }
 
     func load(
         url: URL?,
@@ -5042,20 +5119,52 @@ final class CachedRemoteImageLoader: ObservableObject {
         clearsFailedMarkers: Bool = false
     ) async {
         let urls = uniqueRemoteImageURLs([url, fallbackURL])
+        let identity = CachedRemoteImage<EmptyView, EmptyView>.makeCacheIdentity(
+            urls: urls,
+            targetPixelSize: targetPixelSize,
+            scale: scale,
+            cachePolicy: cachePolicy
+        )
+        await loadResolved(
+            urls: urls,
+            identity: identity,
+            scale: scale,
+            targetPixelSize: targetPixelSize,
+            cachePolicy: cachePolicy,
+            displayCachePolicy: displayCachePolicy,
+            priority: priority,
+            clearsFailedMarkers: clearsFailedMarkers
+        )
+    }
+
+    func loadResolved(
+        urls: [URL],
+        identity: String,
+        scale: CGFloat,
+        targetPixelSize: Int?,
+        cachePolicy: RemoteImageCachePolicy = .standard,
+        displayCachePolicy: RemoteImageDisplayCachePolicy = .retained,
+        priority: RemoteImageLoadPriority = .visible,
+        clearsFailedMarkers: Bool = false
+    ) async {
         guard !urls.isEmpty else {
             task?.cancel()
             task = nil
             loadIdentity = nil
             imageIdentity = nil
-            image = nil
-            phase = .idle
+            if image != nil {
+                image = nil
+            }
+            if phase != .idle {
+                phase = .idle
+            }
             return
         }
-        let identity =
-            urls.map(\.absoluteString).joined(separator: "|") + "|\(targetPixelSize ?? 0)|\(scale)|\(cachePolicy)"
 
         if loadIdentity == identity, imageIdentity == identity, image != nil {
-            phase = .loaded
+            if phase != .loaded {
+                phase = .loaded
+            }
             return
         }
         if loadIdentity == identity, let task {
@@ -5066,10 +5175,13 @@ final class CachedRemoteImageLoader: ObservableObject {
         task?.cancel()
         loadIdentity = identity
         if imageIdentity != identity {
-            image = nil
+            if image != nil {
+                image = nil
+            }
             imageIdentity = nil
         }
-        if displayCachePolicy.retainsImage,
+        if cachePolicy == .standard,
+            displayCachePolicy.retainsImage,
             let cachedImage = RemoteImageDisplayMemoryCache.shared.imageForLoad(for: identity)
         {
             image = cachedImage
@@ -5078,7 +5190,9 @@ final class CachedRemoteImageLoader: ObservableObject {
             task = nil
             return
         }
-        phase = .loading
+        if phase != .loading {
+            phase = .loading
+        }
 
         if clearsFailedMarkers {
             for candidateURL in urls {
@@ -5152,12 +5266,28 @@ final class CachedRemoteImageLoader: ObservableObject {
         task = nil
         loadIdentity = nil
         imageIdentity = nil
-        image = nil
-        phase = .idle
+        if image != nil {
+            image = nil
+        }
+        if phase != .idle {
+            phase = .idle
+        }
     }
 }
 
 nonisolated private func uniqueRemoteImageURLs(_ urls: [URL?]) -> [URL] {
+    if urls.count == 2 {
+        switch (urls[0], urls[1]) {
+        case let (first?, second?):
+            return first.absoluteString == second.absoluteString ? [first] : [first, second]
+        case let (first?, nil):
+            return [first]
+        case let (nil, second?):
+            return [second]
+        case (nil, nil):
+            return []
+        }
+    }
     var seen = Set<String>()
     return urls.compactMap { url in
         guard let url else { return nil }
