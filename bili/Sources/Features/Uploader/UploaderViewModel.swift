@@ -135,12 +135,13 @@ final class UploaderViewModel: ObservableObject {
             }
         }
         guard isCurrentViewerContext, !Task.isCancelled else { return }
-        let needsViewerRelation = spaceOverviewState == .loaded && spaceOverview?.profile.following == nil
-        // Run independent post-overview requests concurrently instead of paying 3 sequential RTTs.
-        async let relationTask: Void = needsViewerRelation ? loadViewerRelation(force: force) : ()
-        async let favoritesTask: Void = loadOwnSpaceFavorites(force: force)
-        async let bangumiTask: Void = loadOwnSpaceBangumi(force: force)
-        _ = await (relationTask, favoritesTask, bangumiTask)
+        if spaceOverviewState == .loaded && spaceOverview?.profile.following == nil {
+            await loadViewerRelation(force: force)
+        }
+        guard isCurrentViewerContext, !Task.isCancelled else { return }
+        await loadOwnSpaceFavorites(force: force)
+        guard isCurrentViewerContext, !Task.isCancelled else { return }
+        await loadOwnSpaceBangumi(force: force)
     }
 
     func loadOwnSpaceFavorites(force: Bool = false, requiresCompleteList: Bool = false) async {

@@ -2,6 +2,14 @@ import CryptoKit
 import Foundation
 import Security
 
+nonisolated protocol BiliCacheableAPIResponse {
+    var shouldCacheResponseData: Bool { get }
+}
+
+extension BiliResponse: BiliCacheableAPIResponse {
+    var shouldCacheResponseData: Bool { code == 0 }
+}
+
 extension BiliAPIClient {
     func transportSession() -> URLSession {
         session
@@ -53,6 +61,7 @@ extension BiliAPIClient {
         {
             refreshResponseCacheInBackground(
                 request,
+                responseType: T.self,
                 cacheKey: responseCacheKey,
                 policy: responseCachePolicy,
                 priority: priority,
@@ -65,7 +74,8 @@ extension BiliAPIClient {
             let data = try await readData(for: request, priority: priority)
             guard !data.isEmpty else { throw BiliAPIError.emptyData }
             let decoded: T = try await Self.decode(data, priority: priority)
-            if let responseCachePolicy, let responseCacheKey {
+            let shouldCache = (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
+            if shouldCache, let responseCachePolicy, let responseCacheKey {
                 await BiliAPIResponseMemoryCache.shared.store(
                     data,
                     for: responseCacheKey,
@@ -305,8 +315,9 @@ extension BiliAPIClient {
         try await decode(T.self, from: data, priority: priority)
     }
 
-    private func refreshResponseCacheInBackground(
+    private func refreshResponseCacheInBackground<T: Decodable & Sendable>(
         _ request: URLRequest,
+        responseType _: T.Type,
         cacheKey: String,
         policy: BiliAPIResponseCachePolicy,
         priority: Float,
@@ -316,6 +327,10 @@ extension BiliAPIClient {
             do {
                 let data = try await readData(for: request, priority: priority)
                 guard !data.isEmpty else { return }
+                let decoded: T = try await Self.decode(data, priority: priority)
+                guard (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true else {
+                    return
+                }
                 await BiliAPIResponseMemoryCache.shared.store(data, for: cacheKey, policy: policy)
                 responseDataObserver?(data)
             } catch {

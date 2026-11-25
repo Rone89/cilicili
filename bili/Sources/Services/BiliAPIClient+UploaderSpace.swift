@@ -46,8 +46,7 @@ extension BiliAPIClient {
             base: baseURL, path: "/x/v3/fav/folder/created/list-all",
             query: ["up_mid": String(mid), "type": "2"],
             referer: "https://space.bilibili.com/\(mid)/favlist", userAgent: Self.webUserAgent,
-            cookieHeader: cookie, cachePolicy: .reloadIgnoringLocalCacheData,
-            responseCachePolicy: .brief
+            cookieHeader: cookie, cachePolicy: .reloadIgnoringLocalCacheData
         )
         guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
         guard let folders = response.payload?.list, folders.allSatisfy({ $0.id > 0 }) else {
@@ -77,8 +76,7 @@ extension BiliAPIClient {
             base: baseURL, path: "/x/space/bangumi/follow/list",
             query: ["vmid": String(mid), "type": "1", "pn": String(page), "ps": String(min(max(pageSize, 1), 30))],
             referer: "https://space.bilibili.com/\(mid)/bangumi", userAgent: Self.webUserAgent,
-            cookieHeader: cookie, cachePolicy: .reloadIgnoringLocalCacheData,
-            responseCachePolicy: .brief
+            cookieHeader: cookie, cachePolicy: .reloadIgnoringLocalCacheData
         )
         guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
         guard let payload = response.payload,

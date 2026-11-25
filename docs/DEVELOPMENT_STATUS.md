@@ -3951,3 +3951,23 @@
   - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`AccountMessageModelsTests`、`AppLinkProfileRoutingTests`、`ArticleDetailTests`、`BiliEmoteCacheBudgetTests`、`DynamicInteractionAndDetailTests`、`DynamicRichTextInteractionTests`（18/18）、`PlayerPerformanceDiagnosticsPrivacyTests`（4/4）、`RemoteImageURLClarityTests`、`ResourceLoadingExperimentTests`（14/14）、`VideoDetailCommentDeepLinkResolutionTests`（10/10），合计 **111/111 全部通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`）。
 - **未验证与待办（明确区分，不推测通过）**：
   - 工作区目前包含连续两轮已通过模拟器验证的新优化（弹幕首帧并行 + 120Hz 省电 + 日期解析/短链 Session + 全仓库正则预编译 + `LibraryStore` 冷启去冗余写盘），尚未打本地提交，也尚未安装至真机 `RCe2027`（当前未连接 Mac）实机体验。
+
+### 2026-11-26（本地提交 `d1ddc776` + 全量 `biliTests` 回归体检与全局错误响应防缓存修复）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`；前两轮优化已打入本地提交 `d1ddc776`（`perf(danmaku,display,parsing): parallelize post-first-frame danmaku, scope 120Hz to scroll tracking, cache parsers, and precompile hot regexes`），本轮全量体检发现的缓存守卫与个人空间回归修复及本交接记录紧随打入新的本地提交（均未推送远端、未合并 PR）。
+- **全量回归定位与已修复改动**：
+  1. **全局禁止缓存非 `0` 业务错误码（[BiliAPIClient+Transport.swift](bili/Sources/Services/BiliAPIClient+Transport.swift)）**：
+     - 全量回归暴露 `BiliAPIClient.get(...)` 与 `refreshResponseCacheInBackground(...)` 会在 HTTP 200 下把 `code != 0` 的报错 JSON（如 `-500`、`53013`、`-352`）写入 `BiliAPIResponseMemoryCache.shared`，导致用户点击重试仍命中缓存里的旧错误，甚至后台 stale-while-revalidate 刷新用报错覆盖掉原本有效的缓存。
+     - 新增 `BiliCacheableAPIResponse` 协议并让 `BiliResponse` 遵循（`shouldCacheResponseData: code == 0`），在前台 `get(...)` 与后台 `refreshResponseCacheInBackground(...)` 写缓存前统一校验 `code == 0`。
+  2. **修复个人空间 P1 引入的 6 项回归（[BiliAPIClient+UploaderSpace.swift](bili/Sources/Services/BiliAPIClient+UploaderSpace.swift)、[UploaderViewModel.swift](bili/Sources/Features/Uploader/UploaderViewModel.swift)）**：
+     - 移除 `fetchSpaceFavoriteFolders` 与 `fetchSpaceBangumiPage` 的 `responseCachePolicy: .brief`，确保 `force: true` 刷新、失败重试及隐私状态变化直达网络（ViewModel 层已维护内存态缓存）。
+     - 恢复 `UploaderViewModel.loadSpaceOverview` 中 `loadViewerRelation` / `loadOwnSpaceFavorites` / `loadOwnSpaceBangumi` 的账号切换守卫串行顺序，修复 `testOwnSpaceSupplementDiscardsAccountSwitchResponseAndStopsNextRequest` 在账号切换后并发多发请求触发测试崩溃的问题。
+  3. **测试补充（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)）**：
+     - 新增 `testCacheableAPIResponseExcludesNonZeroBiliErrorCodes` 校验 `code == 0` 允许缓存、`code != 0` 拒绝缓存。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **专项复测（`iPhone 18 Pro Max` / iOS 27.0，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：此前失败的 6 项个人空间用例 + `ResourceLoadingExperimentTests`（15/15）合计 **21/21 全部通过**，0 崩溃、0 失败（`** TEST SUCCEEDED **`）。
+  - **全量 `biliTests` 回归（`iPhone 18 Pro Max` / iOS 27.0，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：执行 **1,439 项**，**1,435 通过、0 跳过、0 崩溃、4 失败**（注：测试执行于 94.7s 完成后 Xcode 27 `simctl diagnose` 子进程卡住，仅终止 `simctl diagnose` 释放锁）。
+    - 仅余的 **4 项失败均为早期提交 `833913ed`（build 108：评论分页走 gRPC 且失败不回退网页接口）与旧网页桩测试的既有差异**，非近期优化回归：`BiliAPIClientRequestContractTests/testMainCommentsBuildsRequestAndDecodesPaginationAndComments`、`DynamicDetailNavigationTests/testRootPaginationUsesOpaqueOffsetAndRetriesFailedPage`、`testDuplicateAndEmptyPagesPauseWithoutEndingAndContinueFromLatestCursor`、`testStagnantCursorDoesNotLoopOrEndComments`。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本地提交 `d1ddc776` 及其后的缓存守卫修复尚未构建安装至真机 `RCe2027`（当前未连接 Mac）；上述 4 项 build 108 遗留评论网页桩测试是否更新为 gRPC 桩待按需决策；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。

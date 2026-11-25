@@ -409,6 +409,19 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         XCTAssertEqual(extracted.first?.url.absoluteString, "https://b23.tv/abc123")
     }
 
+    func testCacheableAPIResponseExcludesNonZeroBiliErrorCodes() throws {
+        let ok = try JSONDecoder.bili.decode(
+            BiliResponse<EmptyBiliPayload>.self,
+            from: Data(#"{"code":0,"message":"0","data":{}}"#.utf8)
+        )
+        let error = try JSONDecoder.bili.decode(
+            BiliResponse<EmptyBiliPayload>.self,
+            from: Data(#"{"code":-500,"message":"暂不可用"}"#.utf8)
+        )
+        XCTAssertTrue(ok.shouldCacheResponseData)
+        XCTAssertFalse(error.shouldCacheResponseData)
+    }
+
     private func makeUserDefaults() -> UserDefaults {
         let suiteName = "cc.bili.tests.resource-loading.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
