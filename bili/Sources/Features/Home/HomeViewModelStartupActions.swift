@@ -9,6 +9,7 @@ extension HomeViewModel {
         // Keep the first screen on its skeleton until fresh content arrives.
         // refresh() still restores the snapshot on failure or an empty response.
         state = .loading
+        await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .home)
         await refresh(resetCursor: true)
     }
 

@@ -3862,3 +3862,31 @@
 - **未验证与待办（明确区分，不推测通过）**：
   - **真机实测验收**：已安装并拉起到 `RCe2027`，待用户实机体验并复测蜂窝起播首帧、`api-400` 归零、`webpageHedgeCancelled beforeStart` 占比以及多级跳转后无旧视频并发 `AccessLog` 残留。
   - 次级候选项（诊断日志降噪轮转、首页冷启动缓存快照秒开）留待按需推进；分支 `codex/v2-adaptive-layout-build234` 改动尚未提交、推送或生成未签名 IPA。
+
+### 2026-11-25（本地安全提交 `2b51cd3f` + 冷启去抢占、App 推荐流补齐减负、诊断日志裁剪降噪与 `ZoomyMedia` 启动清理）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`；已完成基线本地安全提交 `2b51cd3f`（`chore(v2.0): checkpoint verified build 234 features and network/playback optimizations`），本轮 4 项优化及本交接记录紧随打入新的本地提交（均未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **冷启首屏优先去抢占（保留冷启骨架契约，[HomeViewModelStartupActions.swift](bili/Sources/Features/Home/HomeViewModelStartupActions.swift)、[AppDependencies.swift](bili/Sources/App/AppDependencies.swift)）**：
+     - 严格保留既有单测契约（`testHomeColdStartKeepsSkeletonUntilFreshRecommendationsAndRetainsLoadedFeedOnReturn` 等）：冷启不拿磁盘旧快照顶替骨架屏，仅在请求失败或空响应时兜底恢复。
+     - `HomeViewModel.loadInitial()` 在触发首次 `refresh(resetCursor: true)` 前立即开启 `ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .home)`。
+     - `AppDependencies.scheduleStartupWorkIfNeeded()` 通过 `waitForColdStartForegroundWindowIfNeeded(...)` 将 `DynamicFeedWarmCache.shared.prewarm(...)` 以及整个 `startupMaintenanceTask`（缓存限额清理、`ZoomyMedia` 清理、`player-diagnostics.log` 启动裁剪、CDN 探测）错峰延后到首页冷启首屏优先窗口结束后再执行，消除冷启阶段网络与磁盘 I/O 抢占（仅保留单次合流 `/x/web-interface/nav` 预热 WBI 密钥）。
+  2. **App 推荐流元数据补齐降并发与低优先级化（[BiliAPIClient+VideoContent.swift](bili/Sources/Services/BiliAPIClient+VideoContent.swift)、[BiliAPIClient+HomeFeed.swift](bili/Sources/Services/BiliAPIClient+HomeFeed.swift)、[HomeViewModelRecommendMetadataHydrationActions.swift](bili/Sources/Features/Home/HomeViewModelRecommendMetadataHydrationActions.swift)）**：
+     - `BiliAPIClient.fetchVideoDetail(aid:priority:)` 支持透传 `URLSessionTask` 优先级并联动 `TaskPriority`（低优先级走 `.utility`）。
+     - 新增 `AppRecommendHydrationPolicy`：将 App 推荐流每次补齐上限由 `24 条 / 并发 6` 降至普通网络 `12 条 / 并发 2`、保守网络（蜂窝/省流/低电量）`6 条 / 并发 1`，统一使用 `URLSessionTask.lowPriority`，并在取消时中止剩余组内任务。
+     - `HomeViewModel.scheduleRecommendMetadataHydration(...)` 在发起后台补齐前等待 `.home` 首屏优先窗口，避免和首屏封面加载或点击进详情页争抢 `api.bilibili.com` 连接池。
+  3. **`player-diagnostics.log` 零分配时间戳、Release 静音与容量裁剪（[PlayerRenderingEngine.swift](bili/Sources/Features/Player/PlayerRenderingEngine.swift)、[AppDependencies.swift](bili/Sources/App/AppDependencies.swift)）**：
+     - 新增 `PlayerDiagnosticsTimestampFormatter.iso8601UTCString(for:)`（POSIX `gmtime_r` + 固定 20 字节 ASCII 编码），替代每行新建 `ISO8601DateFormatter()` 的高开销 ICU 分配。
+     - `PlayerDiagnosticsFileWriter.flush()` 的控制台 `print(...)` 包裹在 `#if DEBUG`，消除 Release 下的 stdout 噪音，同时保留 `Documents/player-diagnostics.log` 落盘供排障。
+     - 新增 `PlayerDiagnosticsLogMaintenance`：对日志文件设置 `isExcludedFromBackup = true`，超过 `1.5 MiB` 时按完整换行边界原子裁剪保留最新 `768 KiB`；同时在追加累计满 `64 KiB` 和启动维护阶段（`performStartupMaintenance()`）自动执行。
+  4. **`ZoomyMedia` 过期临时文件启动清理（[ZoomyFullScreenImageViewer.swift](bili/Sources/DesignSystem/ZoomyFullScreenImageViewer.swift)、[AppDependencies.swift](bili/Sources/App/AppDependencies.swift)）**：
+     - 抽离 `ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles(...)`（复用 24h / 48 文件 / 160 MiB 策略），由 `ZoomyViewerMediaLoader` 委托复用，并接入 `AppDependencies` 错峰后的 `startupMaintenanceTask` 在后台执行，解决超过 24 小时的孤儿动图临时文件长期滞留 `tmp/ZoomyMedia` 的问题。
+  5. **测试补充（[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)）**：
+     - 新增 4 项确定性单元测试：`testAppRecommendHydrationPolicyLimitsFanoutByNetworkMode`、`testPlayerDiagnosticsTimestampFormatterMatchesISO8601UTC`、`testPlayerDiagnosticsLogMaintenanceTrimsOnNewlineBoundaryAndExcludesBackup`、`testZoomyTemporaryMediaMaintenanceRemovesExpiredAndOverQuotaFiles`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：`ResourceLoadingExperimentTests`（10/10）、`HomeFeedSnapshotStorageTests`（10/10）、`BiliAPIClientRequestContractTests` 2 项冷启骨架契约用例（2/2）、`RealDeviceTop3OptimizationsTests`（10/10）、`PlaybackStartupTraceDiagnosticsTests`（10/10），合计 **42/42 通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`（iPhone 18 Pro Max，UDID `00008160-001C311028434036`，共享 `Xcode-27` 缓存）**：使用本地命令行签名覆盖（`G933USCY46` / `882865dd-38a8-4ea7-80c7-e1f3072e784b` / `app.bamboo2779.brussels691`，未改动仓库签名配置）构建 `2.0 (234)` Release 包成功（`** BUILD SUCCEEDED **`），`zsh Scripts/remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `1a6a3da1aeb3ba639c2c198c24f3a5de2c43075fbeeb5d2219975d4779721518`；`xcrun devicectl device install app` 原位更新安装成功（`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 7988`，`installationURL: file:///private/var/containers/Bundle/Application/63B43113-8FD5-42CE-9C18-09DCA9BF9817/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已成功拉起。
+  - **真机容器实测核验（拉起后立即检查 `appDataContainer`）**：`Documents/player-diagnostics.log` 已由原先 `2.7 MB` 自动裁剪至 `796 KB`（`2026/11/25, 23:46`）；`tmp/ZoomyMedia` 滞留的过期 GIF 已自动清理完毕（`0 files`）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 真机 `RCe2027` 上冷启首屏体感与 App 推荐流连续滚动/点击响应的体感改善待用户实机体验；分支 `codex/v2-adaptive-layout-build234` 仅保留本地提交，未推送远端或生成未签名 IPA。

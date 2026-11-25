@@ -28,6 +28,13 @@ extension HomeViewModel {
 
         recommendMetadataHydrationTasks[taskKey]?.cancel()
         recommendMetadataHydrationTasks[taskKey] = Task(priority: .utility) { [weak self, api, missingVideos, revision, taskKey] in
+            let foregroundDelay = await ResourceLoadingForegroundPriorityGate.shared
+                .backgroundDelayNanoseconds(for: .home)
+            if foregroundDelay > 0 {
+                try? await Task.sleep(nanoseconds: foregroundDelay)
+            }
+            guard !Task.isCancelled else { return }
+
             let hydratedVideos = await api.hydrateRecommendMetadataIfNeeded(missingVideos)
             guard !Task.isCancelled else { return }
 

@@ -109,19 +109,24 @@ extension BiliAPIClient {
         }
     }
 
-    func fetchVideoDetail(aid: Int) async throws -> VideoItem {
+    func fetchVideoDetail(
+        aid: Int,
+        priority: Float = URLSessionTask.defaultPriority
+    ) async throws -> VideoItem {
         let context = await videoContentRequestContext()
         let taskKey = "aid:\(aid)|credential:\(context.credentialVersion)"
         if let task = await videoContentDetailTask(for: taskKey) {
             return try await task.value
         }
-        let task = Task<VideoItem, Error>(priority: .userInitiated) { [self] in
+        let taskPriority: TaskPriority = priority <= URLSessionTask.lowPriority ? .utility : .userInitiated
+        let task = Task<VideoItem, Error>(priority: taskPriority) { [self] in
             let response: BiliResponse<VideoItem> = try await get(
                 base: baseURL,
                 path: "/x/web-interface/view",
                 query: ["aid": String(aid)],
                 cookieHeader: context.cookieHeader,
-                responseCachePolicy: .detail
+                responseCachePolicy: .detail,
+                priority: priority
             )
             guard response.code == 0 else {
                 throw BiliAPIError.api(code: response.code, message: response.displayMessage)

@@ -1,12 +1,22 @@
 import Foundation
 import OSLog
 
+nonisolated struct AppRecommendHydrationPolicy: Equatable, Sendable {
+    let candidateLimit: Int
+    let concurrencyLimit: Int
+
+    static let normal = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 2)
+    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 6, concurrencyLimit: 1)
+
+    static func resolve(isConservativeNetwork: Bool) -> AppRecommendHydrationPolicy {
+        isConservativeNetwork ? .conservative : .normal
+    }
+}
+
 extension BiliAPIClient {
     private static let appRecommendProfiles: [BiliAppSigner.Profile] = [.androidHD, .androidPhone]
     private static let primaryAppRecommendProfile: BiliAppSigner.Profile = .androidHD
     private static let recommendLogger = Logger(subsystem: "cc.bili", category: "HomeRecommend")
-    private static let appRecommendHydrationCandidateLimit = 24
-    private static let appRecommendHydrationConcurrencyLimit = 6
 
     func homeRecommendTask(for key: String) async -> Task<[VideoItem], Error>? {
         await state.videoListTask(for: key)
@@ -611,24 +621,39 @@ extension BiliAPIClient {
         )
     }
 
-    func hydrateRecommendMetadataIfNeeded(_ videos: [VideoItem]) async -> [VideoItem] {
+    func hydrateRecommendMetadataIfNeeded(
+        _ videos: [VideoItem],
+        policy: AppRecommendHydrationPolicy? = nil
+    ) async -> [VideoItem] {
+        guard !Task.isCancelled else { return videos }
+        let effectivePolicy = policy ?? AppRecommendHydrationPolicy.resolve(
+            isConservativeNetwork: PlaybackEnvironment.current.shouldPreferConservativePlayback
+        )
+        let candidateLimit = max(0, effectivePolicy.candidateLimit)
+        let concurrencyLimit = max(1, effectivePolicy.concurrencyLimit)
+        guard candidateLimit > 0 else { return videos }
+
         let hydrationCandidates = Array(
             videos.enumerated().filter { _, video in
                 video.aid != nil && (video.pubdate == nil || video.owner?.face == nil)
-            }.prefix(Self.appRecommendHydrationCandidateLimit))
+            }.prefix(candidateLimit))
         guard !hydrationCandidates.isEmpty else { return videos }
 
         let hydratedPairs = await withTaskGroup(of: (Int, VideoItem)?.self) { group in
             var nextCandidateIndex = 0
-            let initialTaskCount = min(Self.appRecommendHydrationConcurrencyLimit, hydrationCandidates.count)
+            let initialTaskCount = min(concurrencyLimit, hydrationCandidates.count)
 
             for _ in 0..<initialTaskCount {
                 let candidate = hydrationCandidates[nextCandidateIndex]
                 nextCandidateIndex += 1
-                group.addTask { [self] in
+                group.addTask(priority: .utility) { [self] in
+                    guard !Task.isCancelled else { return nil }
                     let (index, video) = candidate
                     guard let aid = video.aid else { return nil }
-                    guard let fullDetail = try? await fetchVideoDetail(aid: aid) else { return nil }
+                    guard let fullDetail = try? await fetchVideoDetail(
+                        aid: aid,
+                        priority: URLSessionTask.lowPriority
+                    ) else { return nil }
                     return (index, video.mergingFilledValues(from: fullDetail))
                 }
             }
@@ -638,13 +663,21 @@ extension BiliAPIClient {
                 if let pair {
                     pairs.append(pair)
                 }
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
                 if nextCandidateIndex < hydrationCandidates.count {
                     let candidate = hydrationCandidates[nextCandidateIndex]
                     nextCandidateIndex += 1
-                    group.addTask { [self] in
+                    group.addTask(priority: .utility) { [self] in
+                        guard !Task.isCancelled else { return nil }
                         let (index, video) = candidate
                         guard let aid = video.aid else { return nil }
-                        guard let fullDetail = try? await fetchVideoDetail(aid: aid) else { return nil }
+                        guard let fullDetail = try? await fetchVideoDetail(
+                            aid: aid,
+                            priority: URLSessionTask.lowPriority
+                        ) else { return nil }
                         return (index, video.mergingFilledValues(from: fullDetail))
                     }
                 }

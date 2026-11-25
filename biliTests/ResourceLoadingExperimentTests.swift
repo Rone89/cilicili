@@ -199,6 +199,103 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         XCTAssertEqual(diagnostics.snapshot(), .empty)
     }
 
+    func testAppRecommendHydrationPolicyLimitsFanoutByNetworkMode() {
+        let normal = AppRecommendHydrationPolicy.resolve(isConservativeNetwork: false)
+        XCTAssertEqual(normal.candidateLimit, 12)
+        XCTAssertEqual(normal.concurrencyLimit, 2)
+
+        let conservative = AppRecommendHydrationPolicy.resolve(isConservativeNetwork: true)
+        XCTAssertEqual(conservative.candidateLimit, 6)
+        XCTAssertEqual(conservative.concurrencyLimit, 1)
+    }
+
+    func testPlayerDiagnosticsTimestampFormatterMatchesISO8601UTC() {
+        let referenceFormatter = ISO8601DateFormatter()
+        let samples = [
+            Date(timeIntervalSince1970: 0),
+            Date(timeIntervalSince1970: 1_764_084_615),
+            Date(timeIntervalSince1970: 1_795_564_800),
+        ]
+        for date in samples {
+            XCTAssertEqual(
+                PlayerDiagnosticsTimestampFormatter.iso8601UTCString(for: date),
+                referenceFormatter.string(from: date)
+            )
+        }
+    }
+
+    func testPlayerDiagnosticsLogMaintenanceTrimsOnNewlineBoundaryAndExcludesBackup() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("player-diagnostics-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let logURL = tempDir.appendingPathComponent("player-diagnostics.log")
+        let lines = (0..<60).map { index in
+            String(format: "2026-11-25T15:00:%02dZ event=sample idx=%03d payload=diagnostics\n", index % 60, index)
+        }
+        try lines.joined().write(to: logURL, atomically: true, encoding: .utf8)
+
+        XCTAssertFalse(
+            PlayerDiagnosticsLogMaintenance.trimIfNeeded(
+                at: logURL,
+                maximumBytes: 100_000,
+                retainedBytes: 1_000
+            )
+        )
+
+        XCTAssertTrue(
+            PlayerDiagnosticsLogMaintenance.trimIfNeeded(
+                at: logURL,
+                maximumBytes: 512,
+                retainedBytes: 256
+            )
+        )
+
+        let trimmedData = try Data(contentsOf: logURL)
+        XCTAssertLessThanOrEqual(trimmedData.count, 256)
+        let trimmedText = try XCTUnwrap(String(data: trimmedData, encoding: .utf8))
+        XCTAssertTrue(trimmedText.hasPrefix("2026-11-25T15:00:"))
+        XCTAssertTrue(trimmedText.hasSuffix("idx=059 payload=diagnostics\n"))
+        let resourceValues = try logURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(resourceValues.isExcludedFromBackup, true)
+    }
+
+    func testZoomyTemporaryMediaMaintenanceRemovesExpiredAndOverQuotaFiles() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zoomy-media-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_795_600_000)
+        func writeFile(name: String, bytes: Int, ageSeconds: TimeInterval) throws -> URL {
+            let url = tempDir.appendingPathComponent(name)
+            try Data(repeating: 0x41, count: bytes).write(to: url)
+            let mtime = now.addingTimeInterval(-ageSeconds)
+            try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: url.path)
+            return url
+        }
+
+        let expiredURL = try writeFile(name: "expired.gif", bytes: 1024, ageSeconds: 25 * 3600)
+        let oldestValidURL = try writeFile(name: "old-valid.gif", bytes: 1024, ageSeconds: 2 * 3600)
+        let recentAURL = try writeFile(name: "recent-a.gif", bytes: 512, ageSeconds: 30 * 60)
+        let recentBURL = try writeFile(name: "recent-b.gif", bytes: 512, ageSeconds: 5 * 60)
+
+        let removed = ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles(
+            in: tempDir,
+            now: now,
+            maximumAge: 24 * 3600,
+            maximumFileCount: 2,
+            maximumBytes: 10_000
+        )
+
+        XCTAssertEqual(removed, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expiredURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldestValidURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recentAURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recentBURL.path))
+    }
+
     private func makeUserDefaults() -> UserDefaults {
         let suiteName = "cc.bili.tests.resource-loading.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

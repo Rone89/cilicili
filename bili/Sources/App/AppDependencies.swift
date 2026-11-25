@@ -131,24 +131,45 @@ final class AppDependencies: ObservableObject {
         )
         let shouldPrewarmDynamicFeed = sessionStore.isLoggedIn
         startupWarmupTask = Task(priority: .utility) {
-            async let startupResources: Void = api.prewarmStartupResources()
+            await api.prewarmStartupResources()
+            guard !Task.isCancelled else { return }
             if shouldPrewarmDynamicFeed {
+                await Self.waitForColdStartForegroundWindowIfNeeded(initialGraceNanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
                 await DynamicFeedWarmCache.shared.prewarm(
                     api: api,
                     identityKey: dynamicFeedIdentityKey
                 )
             }
-            _ = await startupResources
             StageOneBaselineMetricsStore.shared.markStartupWarmupFinished()
         }
 
         startupMaintenanceTask = Task(priority: .utility) { @MainActor [weak self] in
-            guard let self else { return }
+            await Self.waitForColdStartForegroundWindowIfNeeded(initialGraceNanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
             await RemoteImageCache.shared.applyAdaptiveBudget()
             await ResourceCacheCenter.enforceConfiguredLimit()
+            await Task.detached(priority: .utility) {
+                ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles()
+            }.value
+            await PlayerDiagnosticsFileWriter.shared.performStartupMaintenance()
             guard !Task.isCancelled else { return }
             self.refreshPlaybackCDNProbeOnAppActivationIfNeeded()
             self.hasCompletedStartupMaintenance = true
+        }
+    }
+
+    private nonisolated static func waitForColdStartForegroundWindowIfNeeded(
+        initialGraceNanoseconds: UInt64
+    ) async {
+        if initialGraceNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: initialGraceNanoseconds)
+        }
+        guard !Task.isCancelled else { return }
+        let foregroundDelay = await ResourceLoadingForegroundPriorityGate.shared
+            .backgroundDelayNanoseconds(for: .home)
+        if foregroundDelay > 0 {
+            try? await Task.sleep(nanoseconds: foregroundDelay)
         }
     }
 

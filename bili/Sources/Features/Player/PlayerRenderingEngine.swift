@@ -1133,7 +1133,7 @@ enum PlayerMetricsLog {
     }
 
     nonisolated static func diagnostic(_ message: String) {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let timestamp = PlayerDiagnosticsTimestampFormatter.iso8601UTCString()
         let line = "\(timestamp) \(message)"
         Task.detached(priority: .utility) {
             await PlayerDiagnosticsFileWriter.shared.enqueue(line)
@@ -1153,14 +1153,103 @@ enum PlayerMetricsLog {
     }
 }
 
-private actor PlayerDiagnosticsFileWriter {
+nonisolated enum PlayerDiagnosticsTimestampFormatter {
+    static func iso8601UTCString(for date: Date = Date()) -> String {
+        var seconds = time_t(floor(date.timeIntervalSince1970))
+        var utcTime = tm()
+        gmtime_r(&seconds, &utcTime)
+        let year = max(0, min(9999, Int(utcTime.tm_year) + 1900))
+        let month = max(1, min(12, Int(utcTime.tm_mon) + 1))
+        let day = max(1, min(31, Int(utcTime.tm_mday)))
+        let hour = max(0, min(23, Int(utcTime.tm_hour)))
+        let minute = max(0, min(59, Int(utcTime.tm_min)))
+        let second = max(0, min(60, Int(utcTime.tm_sec)))
+        let bytes: [UInt8] = [
+            UInt8(48 + (year / 1000) % 10),
+            UInt8(48 + (year / 100) % 10),
+            UInt8(48 + (year / 10) % 10),
+            UInt8(48 + year % 10),
+            45,
+            UInt8(48 + (month / 10) % 10),
+            UInt8(48 + month % 10),
+            45,
+            UInt8(48 + (day / 10) % 10),
+            UInt8(48 + day % 10),
+            84,
+            UInt8(48 + (hour / 10) % 10),
+            UInt8(48 + hour % 10),
+            58,
+            UInt8(48 + (minute / 10) % 10),
+            UInt8(48 + minute % 10),
+            58,
+            UInt8(48 + (second / 10) % 10),
+            UInt8(48 + second % 10),
+            90,
+        ]
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+nonisolated enum PlayerDiagnosticsLogMaintenance {
+    static let defaultMaximumFileBytes = 1_536 * 1024
+    static let defaultRetainedFileBytes = 768 * 1024
+
+    static func excludeFromBackupIfNeeded(at url: URL) {
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        var mutableURL = url
+        try? mutableURL.setResourceValues(resourceValues)
+    }
+
+    @discardableResult
+    static func trimIfNeeded(
+        at url: URL,
+        maximumBytes: Int = defaultMaximumFileBytes,
+        retainedBytes: Int = defaultRetainedFileBytes
+    ) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        let safeMaximumBytes = max(1, maximumBytes)
+        let safeRetainedBytes = max(1, min(retainedBytes, safeMaximumBytes))
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileSize = (attributes[.size] as? NSNumber)?.intValue,
+              fileSize > safeMaximumBytes
+        else { return false }
+
+        let readOffset = UInt64(max(0, fileSize - safeRetainedBytes))
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        let rawTail: Data
+        do {
+            try handle.seek(toOffset: readOffset)
+            rawTail = try handle.readToEnd() ?? Data()
+            try handle.close()
+        } catch {
+            try? handle.close()
+            return false
+        }
+
+        var trimmedData = rawTail
+        if readOffset > 0, let newlineIndex = rawTail.firstIndex(of: 0x0A) {
+            let nextIndex = rawTail.index(after: newlineIndex)
+            if nextIndex < rawTail.endIndex {
+                trimmedData = Data(rawTail[nextIndex...])
+            }
+        }
+        guard (try? trimmedData.write(to: url, options: .atomic)) != nil else { return false }
+        excludeFromBackupIfNeeded(at: url)
+        return true
+    }
+}
+
+actor PlayerDiagnosticsFileWriter {
     static let shared = PlayerDiagnosticsFileWriter()
 
     private let fileName = "player-diagnostics.log"
     private let flushDelayNanoseconds: UInt64 = 400_000_000
     private let maximumPendingLineCount = 32
+    private let trimCheckByteInterval = 64 * 1024
     private var pendingLines: [String] = []
     private var flushTask: Task<Void, Never>?
+    private var bytesWrittenSinceLastTrimCheck = 0
 
     func enqueue(_ line: String) {
         pendingLines.append(line)
@@ -1180,6 +1269,17 @@ private actor PlayerDiagnosticsFileWriter {
         }
     }
 
+    func performStartupMaintenance() {
+        guard let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return
+        }
+        let url = directory.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        PlayerDiagnosticsLogMaintenance.excludeFromBackupIfNeeded(at: url)
+        _ = PlayerDiagnosticsLogMaintenance.trimIfNeeded(at: url)
+        bytesWrittenSinceLastTrimCheck = 0
+    }
+
     private func flush() {
         flushTask = nil
         guard !pendingLines.isEmpty,
@@ -1191,20 +1291,30 @@ private actor PlayerDiagnosticsFileWriter {
         let payload = lines.joined(separator: "\n") + "\n"
         guard let data = payload.data(using: .utf8) else { return }
 
+        #if DEBUG
         let consolePayload =
             lines
             .map { "[PlayerDiagnostics] \($0)" }
             .joined(separator: "\n") + "\n"
         print(consolePayload, terminator: "")
+        #endif
         let url = directory.appendingPathComponent(fileName)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            try? data.write(to: url, options: .atomic)
+            if (try? data.write(to: url, options: .atomic)) != nil {
+                PlayerDiagnosticsLogMaintenance.excludeFromBackupIfNeeded(at: url)
+                bytesWrittenSinceLastTrimCheck = data.count
+            }
             return
         }
         guard let handle = try? FileHandle(forWritingTo: url) else { return }
-        defer { handle.closeFile() }
+        defer { try? handle.close() }
         handle.seekToEndOfFile()
         handle.write(data)
+        bytesWrittenSinceLastTrimCheck += data.count
+        if bytesWrittenSinceLastTrimCheck >= trimCheckByteInterval {
+            bytesWrittenSinceLastTrimCheck = 0
+            _ = PlayerDiagnosticsLogMaintenance.trimIfNeeded(at: url)
+        }
     }
 }
 

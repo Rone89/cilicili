@@ -1390,11 +1390,70 @@ struct ZoomyAnimatedImageDecodeBudget: Equatable {
     }
 }
 
+nonisolated enum ZoomyTemporaryMediaMaintenance {
+    static let temporaryDirectoryName = "ZoomyMedia"
+    static let maximumTemporaryFileAge: TimeInterval = 24 * 60 * 60
+    static let maximumTemporaryFileCount = 48
+    static let maximumTemporaryFileBytes = 160 * 1_024 * 1_024
+
+    static func defaultDirectory() -> URL {
+        URL.temporaryDirectory.appending(path: temporaryDirectoryName, directoryHint: .isDirectory)
+    }
+
+    @discardableResult
+    static func cleanupTemporaryFiles(
+        in directory: URL? = nil,
+        now: Date = Date(),
+        maximumAge: TimeInterval = maximumTemporaryFileAge,
+        maximumFileCount: Int = maximumTemporaryFileCount,
+        maximumBytes: Int = maximumTemporaryFileBytes
+    ) -> Int {
+        let targetDirectory = directory ?? defaultDirectory()
+        let resourceKeys: Set<URLResourceKey> = [
+            .contentModificationDateKey,
+            .fileSizeKey,
+            .isRegularFileKey
+        ]
+        guard let fileURLs = try? FileManager.default.contentsOfDirectory(
+            at: targetDirectory,
+            includingPropertiesForKeys: Array(resourceKeys)
+        ) else { return 0 }
+
+        let expirationDate = now.addingTimeInterval(-max(maximumAge, 0))
+        var entries = fileURLs.compactMap { fileURL -> (url: URL, bytes: Int, date: Date)? in
+            guard let values = try? fileURL.resourceValues(forKeys: resourceKeys),
+                  values.isRegularFile == true
+            else { return nil }
+            return (fileURL, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
+        }
+
+        var removedCount = 0
+        for entry in entries where entry.date < expirationDate {
+            if (try? FileManager.default.removeItem(at: entry.url)) != nil {
+                removedCount += 1
+            }
+        }
+        entries.removeAll { $0.date < expirationDate }
+        entries.sort { $0.date > $1.date }
+
+        var remainingCount = entries.count
+        var remainingBytes = entries.reduce(0) { $0 + $1.bytes }
+        let protectedNewestFileCount = min(2, entries.count)
+        for entry in entries.reversed() {
+            guard remainingCount > protectedNewestFileCount,
+                  (remainingCount > maximumFileCount || remainingBytes > maximumBytes)
+            else { break }
+            if (try? FileManager.default.removeItem(at: entry.url)) != nil {
+                removedCount += 1
+            }
+            remainingCount -= 1
+            remainingBytes -= entry.bytes
+        }
+        return removedCount
+    }
+}
+
 private enum ZoomyViewerMediaLoader {
-    private static let temporaryDirectoryName = "ZoomyMedia"
-    private static let maximumTemporaryFileAge: TimeInterval = 24 * 60 * 60
-    private static let maximumTemporaryFileCount = 48
-    private static let maximumTemporaryFileBytes = 160 * 1_024 * 1_024
 
     static func exportSnapshot(
         _ snapshot: ZoomyViewerMediaSnapshot?,
@@ -1706,7 +1765,7 @@ private enum ZoomyViewerMediaLoader {
     }
 
     private static func temporaryDirectory() -> URL {
-        URL.temporaryDirectory.appending(path: temporaryDirectoryName, directoryHint: .isDirectory)
+        ZoomyTemporaryMediaMaintenance.defaultDirectory()
     }
 
     private static func removeTemporaryFile(_ fileURL: URL) {
@@ -1714,41 +1773,7 @@ private enum ZoomyViewerMediaLoader {
     }
 
     private static func trimTemporaryFiles(in directory: URL) {
-        let resourceKeys: Set<URLResourceKey> = [
-            .contentModificationDateKey,
-            .fileSizeKey,
-            .isRegularFileKey
-        ]
-        guard let fileURLs = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: Array(resourceKeys)
-        ) else { return }
-
-        let expirationDate = Date().addingTimeInterval(-maximumTemporaryFileAge)
-        var entries = fileURLs.compactMap { fileURL -> (url: URL, bytes: Int, date: Date)? in
-            guard let values = try? fileURL.resourceValues(forKeys: resourceKeys),
-                  values.isRegularFile == true
-            else { return nil }
-            return (fileURL, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
-        }
-
-        for entry in entries where entry.date < expirationDate {
-            removeTemporaryFile(entry.url)
-        }
-        entries.removeAll { $0.date < expirationDate }
-        entries.sort { $0.date > $1.date }
-
-        var remainingCount = entries.count
-        var remainingBytes = entries.reduce(0) { $0 + $1.bytes }
-        let protectedNewestFileCount = min(2, entries.count)
-        for entry in entries.reversed() {
-            guard remainingCount > protectedNewestFileCount,
-                  (remainingCount > maximumTemporaryFileCount || remainingBytes > maximumTemporaryFileBytes)
-            else { break }
-            removeTemporaryFile(entry.url)
-            remainingCount -= 1
-            remainingBytes -= entry.bytes
-        }
+        ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles(in: directory)
     }
 
     private static func requestLivePhoto(
