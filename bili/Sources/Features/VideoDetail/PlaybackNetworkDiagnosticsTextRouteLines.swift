@@ -6,7 +6,6 @@ extension PlaybackNetworkDiagnosticsTextBuilder {
         lines.append("当前 CDN：\(libraryStore.effectivePlaybackCDNPreference.title)")
         lines.append("CDN 设置：\(libraryStore.playbackCDNPreference.title)")
         lines.append("网络协议：\(libraryStore.playbackNetworkAddressFamilyPreference.title)")
-        lines.append("播放自动优化：\(libraryStore.playbackAutoOptimizationMode.title)")
         lines.append("视频 Host：\(variant?.videoURL?.host ?? "未获取")")
         lines.append("音频 Host：\(variant?.audioURL?.host ?? "未获取")")
         let compatibilityState = CellularBiliTrafficCompatibility.currentState

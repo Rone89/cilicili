@@ -17,8 +17,6 @@ extension VideoDetailViewModel {
     func seekWarmupPressureReason(primary variant: PlayVariant) -> String? {
         let environment = PlaybackEnvironment.current
         guard !environment.shouldPreferConservativePlayback else { return nil }
-        let profile = playbackAdaptationProfile
-        guard profile.isEnabled else { return nil }
 
         if let session = PlayerPerformanceStore.shared.session(for: detail.bvid) {
             if (session.accessLogStallCount ?? 0) > 0 {
@@ -42,13 +40,6 @@ extension VideoDetailViewModel {
             }
         }
 
-        switch profile.level {
-        case .normal, .fallback:
-            return nil
-        case .cautious:
-            return "history-cautious"
-        case .slow:
-            return "history-slow"
-        }
+        return nil
     }
 }

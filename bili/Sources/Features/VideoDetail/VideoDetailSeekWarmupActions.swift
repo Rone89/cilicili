@@ -63,7 +63,7 @@ extension VideoDetailViewModel {
                     .seek,
                     metricsID: bvid,
                     title: self.detail.title,
-                    message: "warm target=\(formattedTargetTime) q=\(Self.hlsQualitySummary(warmupVariants.map(\.quality))) limit=\(warmupPlan.variantLimit) profile=\(self.playbackAdaptationProfile.diagnosticTitle) reason=\(warmupPlan.pressureReason) \(didWarm ? "hit" : "timeout")"
+                    message: "warm target=\(formattedTargetTime) q=\(Self.hlsQualitySummary(warmupVariants.map(\.quality))) limit=\(warmupPlan.variantLimit) reason=\(warmupPlan.pressureReason) \(didWarm ? "hit" : "timeout")"
                 )
                 self.finishSeekWarmup(for: warmupKey, token: token, didWarm: didWarm)
             }

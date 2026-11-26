@@ -41,12 +41,10 @@ struct PlaybackNetworkDiagnosticsFormSectionBuilder {
             fallbackMessage: diagnosticsStore.playbackFallbackMessage
         )
         PlaybackNetworkBaselineSection(
-            profile: runtimeContext.playbackAdaptationProfile,
             session: runtimeContext.performanceSession,
             cacheSummary: configuration.cacheSummary
         )
         PlaybackNetworkEnvironmentSection(
-            playbackAutoOptimizationTitle: libraryStore.playbackAutoOptimizationMode.title,
             environment: runtimeContext.playbackEnvironment
         )
         PlaybackNetworkProbeSection(libraryStore: libraryStore)

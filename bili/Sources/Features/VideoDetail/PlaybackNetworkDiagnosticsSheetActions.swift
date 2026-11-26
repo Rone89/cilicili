@@ -80,23 +80,10 @@ extension PlaybackNetworkDiagnosticsSheet {
     }
 
     @MainActor
-    func updatePerformanceContext(
-        metricsID: String,
-        isAutoOptimizationEnabled: Bool
-    ) {
+    func updatePerformanceContext(metricsID: String) {
         PlaybackNetworkDiagnosticsLifecycleAction.updatePerformanceContext(
             observer: performanceObserver,
-            metricsID: metricsID,
-            isAutoOptimizationEnabled: isAutoOptimizationEnabled
-        )
-    }
-
-    @MainActor
-    func updateAutoOptimizationContext(isEnabled: Bool) {
-        PlaybackNetworkDiagnosticsLifecycleAction.updateAutoOptimizationContext(
-            observer: performanceObserver,
-            metricsID: diagnosticsStore.metricsID,
-            isEnabled: isEnabled
+            metricsID: metricsID
         )
     }
 

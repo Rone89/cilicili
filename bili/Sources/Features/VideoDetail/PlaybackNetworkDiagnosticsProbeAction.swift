@@ -23,11 +23,11 @@ enum PlaybackNetworkDiagnosticsProbeAction {
             )
         }
         if let preference = snapshot.recommendedPreference,
-           let elapsed = snapshot.result(for: preference)?.elapsedMilliseconds {
+           let result = snapshot.result(for: preference) {
             return Result(
                 snapshot: snapshot,
                 recommendedPreference: preference,
-                message: "已推荐 \(preference.title)，\(elapsed) ms"
+                message: "已推荐 \(preference.title)，\(result.formattedMetricsSummary)"
             )
         }
         return Result(

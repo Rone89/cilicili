@@ -26,8 +26,8 @@ struct PlaybackNetworkProbeSection: View {
                 if let recommendation = snapshot.recommendedPreference,
                    let result = snapshot.result(for: recommendation) {
                     PlaybackNetworkDiagnosticRow(
-                        title: "参考延迟",
-                        value: result.elapsedMilliseconds.map { "\($0) ms" } ?? "失败"
+                        title: "测速指标",
+                        value: result.formattedMetricsSummary
                     )
                 }
 

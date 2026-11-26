@@ -3,7 +3,6 @@ import Foundation
 
 extension VideoDetailViewModel {
     func configureLifecycleBindings() {
-        lastDanmakuAdaptationProfile = playbackAdaptationProfile
         filterCancellable = libraryStore.$blocksGoodsComments
             .removeDuplicates()
             .dropFirst()
@@ -22,27 +21,5 @@ extension VideoDetailViewModel {
                     self?.resetSponsorBlockSegments()
                 }
             }
-        playbackAutoOptimizationCancellable = libraryStore.$playbackAutoOptimizationMode
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                guard self?.isPlaybackInvalidatedForNavigation != true else { return }
-                self?.refreshDanmakuRenderStoreForPlaybackPerformance(force: true)
-            }
-        playbackPerformanceCancellable = PlayerPerformanceStore.shared.updates
-            .sink { [weak self] _ in
-                guard let self,
-                    !self.isPlaybackInvalidatedForNavigation
-                else { return }
-                self.refreshDanmakuRenderStoreForPlaybackPerformance(force: false)
-            }
     }
-
-    private func refreshDanmakuRenderStoreForPlaybackPerformance(force: Bool) {
-        let nextProfile = playbackAdaptationProfile
-        defer { lastDanmakuAdaptationProfile = nextProfile }
-        guard force || lastDanmakuAdaptationProfile != nextProfile else { return }
-        scheduleRenderStoreSync(.danmaku)
-    }
-
 }

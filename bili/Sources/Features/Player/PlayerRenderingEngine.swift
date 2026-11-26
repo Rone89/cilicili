@@ -2438,126 +2438,6 @@ enum PlayerPerformanceCopyTextFormatter {
     }
 }
 
-struct PlayerPlaybackAdaptationProfile: Equatable, Sendable {
-    enum Level: Int, Sendable {
-        case normal = 0
-        case fallback = 1
-        case cautious = 2
-        case slow = 3
-
-        nonisolated var startupQualityCeiling: Int? {
-            nil
-        }
-
-        nonisolated var shouldAllowStartupCacheFallback: Bool {
-            self != .normal
-        }
-
-        nonisolated var shouldWarmSupplementalVariants: Bool {
-            self == .normal
-        }
-
-        nonisolated var shouldRefreshPlaybackCDNProbe: Bool {
-            self.rawValue >= Level.cautious.rawValue
-        }
-
-        nonisolated var danmakuLoadFactor: Double {
-            switch self {
-            case .normal:
-                return 1.0
-            case .fallback:
-                return 0.86
-            case .cautious:
-                return 0.68
-            case .slow:
-                return 0.5
-            }
-        }
-    }
-
-    let level: Level
-    let isEnabled: Bool
-
-    nonisolated static let normal = PlayerPlaybackAdaptationProfile(level: .normal)
-
-    nonisolated init(level: Level, isEnabled: Bool = true) {
-        self.level = isEnabled ? level : .normal
-        self.isEnabled = isEnabled
-    }
-
-    nonisolated var startupQualityCeiling: Int? {
-        isEnabled ? level.startupQualityCeiling : nil
-    }
-
-    nonisolated var shouldAllowStartupCacheFallback: Bool {
-        isEnabled && level.shouldAllowStartupCacheFallback
-    }
-
-    nonisolated var shouldWarmSupplementalVariants: Bool {
-        !isEnabled || level.shouldWarmSupplementalVariants
-    }
-
-    nonisolated var diagnosticTitle: String {
-        guard isEnabled else { return "关闭" }
-        switch level {
-        case .normal:
-            return "正常"
-        case .fallback:
-            return "轻度保守"
-        case .cautious:
-            return "保守"
-        case .slow:
-            return "慢速保护"
-        }
-    }
-
-    nonisolated var startupQualityCeilingTitle: String {
-        startupQualityCeiling.map(String.init) ?? "不限"
-    }
-
-    nonisolated var shouldRefreshPlaybackCDNProbe: Bool {
-        isEnabled && level.shouldRefreshPlaybackCDNProbe
-    }
-
-    nonisolated var danmakuLoadFactor: Double {
-        isEnabled ? level.danmakuLoadFactor : 1.0
-    }
-
-    nonisolated var shouldThrottleBackgroundPreload: Bool {
-        isEnabled && level.rawValue >= Level.cautious.rawValue
-    }
-
-    nonisolated var prefersEnergyEfficientVideo: Bool {
-        isEnabled && level.rawValue >= Level.cautious.rawValue
-    }
-
-    nonisolated var backgroundPreloadLimit: Int {
-        guard isEnabled else { return 3 }
-        switch level {
-        case .normal:
-            return 3
-        case .fallback:
-            return 2
-        case .cautious:
-            return 1
-        case .slow:
-            return 0
-        }
-    }
-
-    nonisolated var backgroundRoutePlanPreloadLimit: Int {
-        guard isEnabled else { return 3 }
-        switch level {
-        case .normal:
-            return 3
-        case .fallback:
-            return 2
-        case .cautious, .slow:
-            return 1
-        }
-    }
-}
-
 @MainActor
 final class PlayerPerformanceStore: ObservableObject {
     static let shared = PlayerPerformanceStore()
@@ -2737,49 +2617,6 @@ final class PlayerPerformanceStore: ObservableObject {
         return (codec.isEmpty ? "unknown" : codec, codec.isEmpty ? "未知编码" : codec.uppercased())
     }
 
-    func adaptivePreferredQuality(for preferredQuality: Int?, metricsID: String? = nil) -> Int? {
-        let ceiling = playbackAdaptationProfile(for: metricsID).startupQualityCeiling
-        guard let ceiling else { return preferredQuality }
-        guard let preferredQuality else { return ceiling }
-        return min(preferredQuality, ceiling)
-    }
-
-    func adaptivePreferredQuality(
-        for preferredQuality: Int?,
-        metricsID: String? = nil,
-        isEnabled: Bool
-    ) -> Int? {
-        guard isEnabled else { return preferredQuality }
-        return adaptivePreferredQuality(for: preferredQuality, metricsID: metricsID)
-    }
-
-    func playbackAdaptationProfile(for metricsID: String? = nil) -> PlayerPlaybackAdaptationProfile {
-        playbackAdaptationProfile(for: metricsID, isEnabled: true)
-    }
-
-    func playbackAdaptationProfile(
-        for metricsID: String? = nil,
-        isEnabled: Bool
-    ) -> PlayerPlaybackAdaptationProfile {
-        guard isEnabled else {
-            return PlayerPlaybackAdaptationProfile(level: .normal, isEnabled: false)
-        }
-        let relevantSessions = relevantPlaybackSessions(for: metricsID)
-        let worstLevel =
-            relevantSessions
-            .map(Self.adaptationLevel(for:))
-            .max { $0.rawValue < $1.rawValue } ?? .normal
-        return PlayerPlaybackAdaptationProfile(level: worstLevel, isEnabled: true)
-    }
-
-    func shouldRefreshPlaybackCDNProbe(for metricsID: String? = nil) -> Bool {
-        playbackAdaptationProfile(for: metricsID).shouldRefreshPlaybackCDNProbe
-    }
-
-    func shouldRefreshPlaybackCDNProbe(metricsID: String? = nil, isEnabled: Bool) -> Bool {
-        playbackAdaptationProfile(for: metricsID, isEnabled: isEnabled).shouldRefreshPlaybackCDNProbe
-    }
-
     func clear() {
         objectWillChange.send()
         persistTask?.cancel()
@@ -2797,17 +2634,6 @@ final class PlayerPerformanceStore: ObservableObject {
         updates.send(PlayerPerformanceStoreUpdate(metricsID: nil))
     }
 
-    private func relevantPlaybackSessions(for metricsID: String?) -> [PlayerPerformanceSession] {
-        var candidates = Array(sessions.prefix(3))
-        if let metricsID,
-            let session = sessionsByID[metricsID],
-            !candidates.contains(session)
-        {
-            candidates.insert(session, at: 0)
-        }
-        return candidates
-    }
-
     private nonisolated static func hasStartupSample(_ session: PlayerPerformanceSession) -> Bool {
         session.startupBreakdownMessage != nil
             || session.firstFrameTotalMilliseconds != nil
@@ -2816,55 +2642,6 @@ final class PlayerPerformanceStore: ObservableObject {
             || session.prepareMilliseconds != nil
             || session.accessLogMessage != nil
             || session.failureMessage != nil
-    }
-
-    private nonisolated static func adaptationLevel(for session: PlayerPerformanceSession)
-        -> PlayerPlaybackAdaptationProfile.Level
-    {
-        let startupMilliseconds =
-            session.firstFrameTotalMilliseconds
-            ?? session.prepareMilliseconds
-            ?? session.playURLMilliseconds
-            ?? session.detailLoadMilliseconds
-            ?? 0
-        let playerMilliseconds = session.firstFramePlayerMilliseconds ?? 0
-
-        if startupMilliseconds >= 2_600
-            || playerMilliseconds >= 2_000
-            || session.bufferCount >= 2
-            || session.resumeRecoverySlowCount >= 2
-            || session.lastResumeRecoveryMilliseconds.map({ $0 >= 2_200 }) == true
-            || session.seekCount >= 14
-            || session.seekRecoverySlowCount >= 2
-            || session.lastSeekRecoveryMilliseconds.map({ $0 >= 2_200 }) == true
-            || session.accessLogStallCount.map({ $0 >= 2 }) == true
-            || session.speedBoostInterruptionCount >= 3
-        {
-            return .slow
-        }
-        if startupMilliseconds >= 1_600
-            || playerMilliseconds >= 1_400
-            || session.bufferCount >= 1
-            || session.resumeRecoverySlowCount >= 1
-            || session.lastResumeRecoveryMilliseconds.map({ $0 >= 1_250 }) == true
-            || session.seekCount >= 8
-            || session.seekRecoverySlowCount >= 1
-            || session.lastSeekRecoveryMilliseconds.map({ $0 >= 1_250 }) == true
-            || session.accessLogStallCount.map({ $0 >= 1 }) == true
-            || session.speedBoostInterruptionCount >= 1
-            || session.playURLMilliseconds.map({ $0 >= 1_000 }) == true
-            || session.prepareMilliseconds.map({ $0 >= 1_400 }) == true
-        {
-            return .cautious
-        }
-        if startupMilliseconds >= 1_100
-            || session.playURLMilliseconds.map({ $0 >= 700 }) == true
-            || session.prepareMilliseconds.map({ $0 >= 1_000 }) == true
-            || session.detailLoadMilliseconds.map({ $0 >= 1_200 }) == true
-        {
-            return .fallback
-        }
-        return .normal
     }
 
     private func updateSession(with event: PlayerPerformanceEvent) {

@@ -10,7 +10,7 @@ extension VideoDetailViewModel {
         let environment = PlaybackEnvironment.current
         let candidateLimit = RelatedPlaybackPrefetchPolicy.candidateLimit(
             environment: environment,
-            backgroundPreloadLimit: playbackAdaptationProfile.backgroundPreloadLimit,
+            backgroundPreloadLimit: 3,
             isPlaying: true,
             isBuffering: false
         )
@@ -71,7 +71,6 @@ extension VideoDetailViewModel {
                     api: api,
                     preferredQuality: self.libraryStore.effectivePreferredVideoQuality,
                     cdnPreference: self.libraryStore.effectivePlaybackCDNPreference,
-                    playbackAdaptationProfile: self.playbackAdaptationProfile,
                     relatedPrefetchID: relatedPrefetchID
                 ) {
                     PlayerMetricsLog.record(
@@ -108,8 +107,7 @@ extension VideoDetailViewModel {
                 .preloadRelatedStartupPackageAfterFirstFrame(
                     firstCandidate,
                     preferredQuality: self.libraryStore.effectivePreferredVideoQuality,
-                    cdnPreference: self.libraryStore.effectivePlaybackCDNPreference,
-                    playbackAdaptationProfile: self.playbackAdaptationProfile
+                    cdnPreference: self.libraryStore.effectivePlaybackCDNPreference
                 )
             PlayerMetricsLog.record(
                 .manifestStage,
@@ -138,7 +136,6 @@ extension VideoDetailViewModel {
                     self.stablePlayerViewModel?.isBuffering == false
                 else { return }
                 let preferredQuality = self.libraryStore.effectivePreferredVideoQuality
-                let playbackAdaptationProfile = self.playbackAdaptationProfile
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video,
                     api: api,
@@ -148,7 +145,6 @@ extension VideoDetailViewModel {
                     warmsMedia: index == 0,
                     mediaWarmupMode: index == 0 ? .full : .routePlanOnly,
                     mediaWarmupDelay: index == 0 ? 0.15 : 0.4,
-                    playbackAdaptationProfile: playbackAdaptationProfile,
                     preloadSource: "relatedStartup"
                 )
             }

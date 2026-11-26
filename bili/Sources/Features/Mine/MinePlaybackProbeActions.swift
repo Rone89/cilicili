@@ -13,14 +13,14 @@ extension MinePlaybackSettingsView {
 
     func startPlaybackCDNProbe(isAutomatic: Bool) {
         guard !isProbingPlaybackCDN else { return }
-        guard let video = libraryStore.recentPlaybackCDNProbeVideo else {
-            playbackCDNProbeMessage = "请先播放一个视频几秒，再返回这里测试 CDN。"
-            return
-        }
+        let resolved = libraryStore.resolvedPlaybackCDNProbeVideo
         let contextKey = libraryStore.currentPlaybackCDNProbeContextKey
         let addressFamilyPreference = libraryStore.playbackNetworkAddressFamilyPreference
+        let depth: PlaybackCDNProbeDepth = isAutomatic ? .adaptiveThroughput : .fullThroughput
         isProbingPlaybackCDN = true
-        playbackCDNProbeMessage = "正在使用最近观看视频的播放地址测试 CDN…"
+        playbackCDNProbeMessage = resolved.isFallbackSample
+            ? "正在使用公开样本视频测试 CDN 吞吐与延迟…"
+            : "正在使用最近观看视频的播放地址测试 CDN…"
         if !isAutomatic {
             playbackCDNSettingsSnapshot = nil
             playbackCDNSettingsContextKey = nil
@@ -36,8 +36,9 @@ extension MinePlaybackSettingsView {
             }
             do {
                 let snapshot = try await PlaybackCDNSettingsProbe.run(
-                    video: video,
+                    video: resolved.video,
                     addressFamilyPreference: addressFamilyPreference,
+                    depth: depth,
                     fetchPlayURL: { [api] video in
                         try await api.fetchPlayURLUncached(bvid: video.bvid, cid: video.cid)
                     }
@@ -51,8 +52,9 @@ extension MinePlaybackSettingsView {
                 playbackCDNSettingsContextKey = contextKey
                 libraryStore.setPlaybackCDNProbeSnapshot(snapshot)
                 if let preference = snapshot.recommendedPreference,
-                   let elapsed = snapshot.result(for: preference)?.elapsedMilliseconds {
-                    playbackCDNProbeMessage = "已使用最近观看视频测速：推荐 \(preference.title)，\(elapsed) ms"
+                   let result = snapshot.result(for: preference) {
+                    let sourceText = resolved.isFallbackSample ? "公开样本视频" : "最近观看视频"
+                    playbackCDNProbeMessage = "已使用\(sourceText)测速：推荐 \(preference.title)，\(result.formattedMetricsSummary)"
                 } else {
                     playbackCDNProbeMessage = "未找到可用 CDN，已保留当前设置"
                 }

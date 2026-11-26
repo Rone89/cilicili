@@ -20,7 +20,6 @@ extension VideoDetailViewModel {
     var shouldThrottleDanmakuSegmentPrefetch: Bool {
         isDanmakuUnderPlaybackLoad
             || PlaybackEnvironment.current.shouldPreferConservativePlayback
-            || playbackAdaptationProfile.shouldThrottleBackgroundPreload
             || effectiveDanmakuSettings.loadFactor < 0.72
     }
 

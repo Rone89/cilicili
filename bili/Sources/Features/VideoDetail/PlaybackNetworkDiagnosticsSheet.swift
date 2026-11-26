@@ -19,8 +19,7 @@ struct PlaybackNetworkDiagnosticsSheet: View {
         self.libraryStore = libraryStore
         _performanceObserver = StateObject(
             wrappedValue: PlayerPerformanceSessionObserver(
-                metricsID: diagnosticsStore.metricsID,
-                isAutoOptimizationEnabled: libraryStore.isPlaybackAutoOptimizationEnabled
+                metricsID: diagnosticsStore.metricsID
             )
         )
     }

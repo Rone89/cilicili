@@ -3,14 +3,7 @@ import Foundation
 extension HomeFeedMediaPreloadCoordinator {
     func schedulePlaybackPreload(for videos: [VideoItem], initialDelay: TimeInterval) {
         playbackPreloadTask?.cancel()
-        let playbackAdaptationProfile = PlayerPerformanceStore.shared.playbackAdaptationProfile(
-            isEnabled: libraryStore.isPlaybackAutoOptimizationEnabled
-        )
-        let candidateLimit = max(0, min(2, playbackAdaptationProfile.backgroundRoutePlanPreloadLimit))
-        guard candidateLimit > 0 else {
-            playbackPreloadTask = nil
-            return
-        }
+        let candidateLimit = PlaybackEnvironment.current.shouldPreferConservativePlayback ? 1 : 2
         let candidates = Array(videos
             .filter { $0.cid != nil && !$0.bvid.isEmpty && !$0.bvid.hasPrefix("av") }
             .prefix(candidateLimit))
@@ -35,8 +28,7 @@ extension HomeFeedMediaPreloadCoordinator {
                 let isPrimary = index == 0
                 await VideoPreloadCenter.shared.updatePlaybackPreferences(
                     preferredQuality: preferredQuality,
-                    cdnPreference: cdnPreference,
-                    playbackAdaptationProfile: playbackAdaptationProfile
+                    cdnPreference: cdnPreference
                 )
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video,
@@ -47,7 +39,6 @@ extension HomeFeedMediaPreloadCoordinator {
                     warmsMedia: true,
                     mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
                     mediaWarmupDelay: isPrimary ? 0 : 0.14,
-                    playbackAdaptationProfile: playbackAdaptationProfile,
                     preloadSource: "startup"
                 )
                 if index < candidates.count - 1 {

@@ -14,17 +14,9 @@ struct PlayerPerformanceLogView: View {
                 ContentUnavailableView(
                     "暂无播放记录",
                     systemImage: "speedometer",
-                    description: Text("播放自动优化会在后台使用这些记录调整开播画质、预加载和 CDN 复测。")
+                    description: Text("播放视频后会在这里记录首帧、缓冲、拖动恢复与导航耗时，方便排查播放体验问题。")
                 )
             } else {
-                Section("自动优化") {
-                    PlayerAutoOptimizationSummaryRow(
-                        profile: store.playbackAdaptationProfile(
-                            isEnabled: libraryStore.isPlaybackAutoOptimizationEnabled
-                        )
-                    )
-                }
-
                 let sampleGroups = store.startupSampleGroups()
                 if !sampleGroups.isEmpty {
                     Section("启动样本") {

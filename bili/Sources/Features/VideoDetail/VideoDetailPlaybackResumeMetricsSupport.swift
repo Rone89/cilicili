@@ -101,7 +101,6 @@ extension VideoDetailViewModel {
         )
 
         guard decision.shouldAvoidCDN,
-              libraryStore.isPlaybackAutoOptimizationEnabled,
               libraryStore.playbackCDNPreference == .automatic
         else { return }
         temporarilyAvoidCurrentAutomaticPlaybackCDN(

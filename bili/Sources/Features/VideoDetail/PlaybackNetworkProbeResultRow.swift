@@ -16,9 +16,9 @@ struct PlaybackNetworkProbeResultRow: View {
                         .font(.caption2.monospaced())
                         .foregroundStyle(.tertiary)
                 }
-                Text(result.elapsedMilliseconds.map { "\($0) ms" } ?? "失败")
+                Text(result.formattedMetricsSummary)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(result.isThrottledThroughput ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }
 

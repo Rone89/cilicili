@@ -7,9 +7,6 @@ extension VideoDetailViewModel {
               let variant,
               !variant.isProgressiveFastStart
         else { return }
-        let canWarmAfterFirstFrame = playbackAdaptationProfile.shouldWarmSupplementalVariants
-            || libraryStore.effectivePreferredVideoQuality != nil
-        guard canWarmAfterFirstFrame else { return }
         let bvid = detail.bvid
         let variantID = variant.id
         trackBackgroundTask(

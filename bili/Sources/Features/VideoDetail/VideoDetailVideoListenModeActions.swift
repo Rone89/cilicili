@@ -1130,7 +1130,6 @@ extension VideoDetailViewModel {
             let preferredQuality = adaptiveStartupPreferredQuality
             let targetQuality = targetPlaybackPreferredQuality
             let cdnPreference = libraryStore.effectivePlaybackCDNPreference
-            let adaptationProfile = playbackAdaptationProfile
             let api = api
             trackBackgroundTask(
                 Task(priority: .utility) {
@@ -1142,7 +1141,6 @@ extension VideoDetailViewModel {
                         preferredQuality: preferredQuality,
                         targetPreferredQuality: targetQuality,
                         cdnPreference: cdnPreference,
-                        playbackAdaptationProfile: adaptationProfile,
                         preloadSource: "history"
                     )
                 }
@@ -1170,7 +1168,6 @@ extension VideoDetailViewModel {
             let preferredQuality = adaptiveStartupPreferredQuality
             let targetQuality = targetPlaybackPreferredQuality
             let cdnPreference = libraryStore.effectivePlaybackCDNPreference
-            let adaptationProfile = playbackAdaptationProfile
             let api = api
             trackBackgroundTask(
                 Task(priority: .utility) {
@@ -1184,7 +1181,6 @@ extension VideoDetailViewModel {
                         warmsMedia: false,
                         mediaWarmupMode: .routePlanOnly,
                         mediaWarmupDelay: 0,
-                        playbackAdaptationProfile: adaptationProfile,
                         preloadSource: "history"
                     )
                 }

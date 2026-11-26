@@ -207,7 +207,6 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var showsPinnedProgressBar = false
     var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
     var effectivePlaybackCDNPreference: PlaybackCDNPreference = .automatic
-    var playbackAutoOptimizationEnabled = true
     var minimizesTabBarOnScroll = true
     var defersVideoDetailSecondaryContent = true
 }
@@ -231,7 +230,6 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
     var showsPinnedProgressBar: Bool { snapshot.showsPinnedProgressBar }
     var preferredVideoQuality: Int? { snapshot.preferredVideoQuality }
     var effectivePlaybackCDNPreference: PlaybackCDNPreference { snapshot.effectivePlaybackCDNPreference }
-    var playbackAutoOptimizationEnabled: Bool { snapshot.playbackAutoOptimizationEnabled }
     var minimizesTabBarOnScroll: Bool { snapshot.minimizesTabBarOnScroll }
     var defersVideoDetailSecondaryContent: Bool { snapshot.defersVideoDetailSecondaryContent }
 
@@ -262,7 +260,6 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
             showsPinnedProgressBar: libraryStore.showsVideoDetailPinnedProgressBar,
             preferredVideoQuality: libraryStore.effectivePreferredVideoQuality,
             effectivePlaybackCDNPreference: libraryStore.effectivePlaybackCDNPreference,
-            playbackAutoOptimizationEnabled: libraryStore.isPlaybackAutoOptimizationEnabled,
             minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
             defersVideoDetailSecondaryContent: true
         )

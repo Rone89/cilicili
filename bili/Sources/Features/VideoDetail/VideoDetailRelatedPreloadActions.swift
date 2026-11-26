@@ -73,14 +73,6 @@ struct VideoDetailRelatedPreloadActions {
             return
         }
 
-        let playbackAdaptationProfile = PlayerPerformanceStore.shared.playbackAdaptationProfile(
-            isEnabled: runtimeSettings.playbackAutoOptimizationEnabled
-        )
-        guard playbackAdaptationProfile.backgroundPreloadLimit > 1 else {
-            log("skipped", reason: "adaptationBudget")
-            return
-        }
-
         #if DEBUG
         if video.cid != nil {
             PlayerMetricsLog.markRelatedCandidateSelected(
@@ -124,7 +116,6 @@ struct VideoDetailRelatedPreloadActions {
             warmsMedia: false,
             mediaWarmupMode: .routePlanOnly,
             mediaWarmupDelay: 0,
-            playbackAdaptationProfile: playbackAdaptationProfile,
             relatedPrefetchID: relatedPrefetchID,
             preloadSource: "relatedRow"
         )

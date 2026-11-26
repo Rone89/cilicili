@@ -7,10 +7,7 @@ enum HomeFeedPreloadContextFactory {
         return HomeFeedPreloadContext(
             api: dependencies.api,
             preferredQuality: libraryStore.effectivePreferredVideoQuality,
-            cdnPreference: libraryStore.effectivePlaybackCDNPreference,
-            playbackAdaptationProfile: PlayerPerformanceStore.shared.playbackAdaptationProfile(
-                isEnabled: libraryStore.isPlaybackAutoOptimizationEnabled
-            )
+            cdnPreference: libraryStore.effectivePlaybackCDNPreference
         )
     }
 }

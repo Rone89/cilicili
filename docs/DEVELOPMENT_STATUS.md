@@ -4098,5 +4098,79 @@
     - **上一包（`databaseSequenceNumber: 8096`，SHA-256 `aca7a21a4865840c94cafe985007c6cb032a4a9aa1ca4723e25ef21e2b3e57c1`）真机 10 项一键自测实跑结果（`2026-11-25T21:31:14Z`，Wi-Fi / `nominal` / 低电量关 / 已登录）**：**PASS 10 / WARN 0 / FAIL 0 / SKIP 0（总耗时 `4.14s`）**——第 9 项 `480×270 .webp` 实测 `26.2KB` vs 原图 `328.8KB`（**省流 `92.0%`**、`waterfallBucket=480`、`prefetchAligned=true`）；第 10 项 `handoffRTT=0.25ms`（20 条）、`deferNav=true`、`earlyPrefetch=true`；冷启基线 `首交互` 稳定降至 **`63–64ms`**（优化前 `110–121ms`），`首页首数` 降至 **`712–756ms`**（优化前 `798–892ms`），`预热开始` 提前至 `96–99ms`；并正是通过第 10 项发现了旧实现下 Wi-Fi 误触发 `commentPostFFDelay=240ms` 的历史会话残留问题。
     - **修复后最新包原位覆盖安装与拉起已验证（`2026-11-26`）**：复用共享缓存 `build/DerivedData/Xcode-27` 与本地命令行手工签名覆盖编译含实时环境节流修复的 `2.0 (234)` Release 包（`** BUILD SUCCEEDED **`，日志 `build/logs/release-install-realtime-throttle-fix.log`）；`zsh Scripts/remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `c1c66cf006df0cdf9451569f3b9dfd3db2bbd79a1563f1985e07c44fec06c6b1`；`xcrun devicectl device install app` 原位覆盖安装成功（`bundleID: app.bamboo2779.brussels691`，`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 8128`，`installationURL: file:///private/var/containers/Bundle/Application/5B2E458D-1CA5-48F4-AF7A-4C58C0C6EF83/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已直接拉起运行。
 - **提交与待办（明确区分，不推测通过）**：
-  - 本轮 3 项加载提速、10 项一键性能验收自测升级、Wi-Fi 实时环境节流修复及本交接记录一并打入 `codex/v2-adaptive-layout-build234` 新的本地提交（未推送远端、未合并 PR、未改动仓库签名配置）。
-  - **真机待复核项（`databaseSequenceNumber: 8128`，不推测通过）**：在最新已拉起版本上复跑「一键性能验收自测」，确认 Wi-Fi + `nominal` + 低电量关时第 10 项由 `240ms` 变为 `commentPostFFDelay=0ms | relatedPostFFDelay=0ms | conservativeEnv=false`，并实机感受点播首帧出画后评论与相关推荐的即时加载速度。
+  - 本轮 3 项加载提速、10 项一键性能验收自测升级、Wi-Fi 实时环境节流修复及交接记录已打入 `codex/v2-adaptive-layout-build234` 本地提交 `e28ff407`（未推送远端、未合并 PR、未改动仓库签名配置）。
+  - **真机复核已通过（`databaseSequenceNumber: 8128`，`2026-11-25T21:43:22Z`，Wi-Fi / `nominal` / 低电量关 / 已登录）**：
+    - **PASS 10 / WARN 0 / FAIL 0 / SKIP 0（总耗时 `4.28s`）**。
+    - **第 10 项实时节流修复实证**：`conservativeEnv=false`、`commentPostFFDelay=0ms`、`relatedPostFFDelay=0ms`（已由误触 `240ms`/`700ms` 恢复为 `0ms` 即时拉取）、`deferNav=true`、`earlyPrefetch=true`、`handoffRTT=0.30ms`（20 条）。
+    - **第 9 项缩略图降流量复核**：`480×270 .webp` 实测 `10.3KB` vs 原图 `52.2KB`（省流 `80.3%`；两轮不同真实样本分别省流 `92.0%` 与 `80.3%`）、`waterfallBucket=480`、`prefetchAligned=true`。
+    - **播放日志尾部复核（新装机后实播 3 条视频）**：`hdrPlaybackHitch=0`、`api-400=0`、`webpageHedge(beforeStartCancel/total)=7/7`，实测首帧 `229ms / 246ms / 333ms`（`q=80/112`、`cdn=hw`、`wifi`）。
+    - 其余基础项保持全绿：冷启写盘 `0`（`coldInit=0.22ms`、`lazyDecode60=0.26ms`）、快照隔离 `0/0`、动态 60 条复用 `30/30` 零跳列、显示缓存 `0.11µs/次`、gRPC 评论 `250.5ms / 168.8ms`（20+20 条）、2 秒高速滚动 `59.3 FPS / p95 16.7ms / 0 掉帧`。
+  - 当前 `docs/DEVELOPMENT_STATUS.md` 仅新增上述真机复核记录（未改动任何源码，分支 `codex/v2-adaptive-layout-build234` 最新源码提交仍为 `e28ff407`，未推送远端或合并 PR）。
+
+### 2026-11-26（彻底删除「智能播放加速」与历史会话自动降载层）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `e28ff407`，本轮清理改动位于工作区尚未提交，尚未构建安装至真机 `RCe2027`，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **删除设置入口、搜索词与存储键**：
+     - 删除 `enum PlaybackAutoOptimizationMode`（[PlaybackCDNPreference.swift](bili/Sources/Models/PlaybackCDNPreference.swift)）、[MinePlaybackPreferenceSection.swift](bili/Sources/Features/Mine/MinePlaybackPreferenceSection.swift) 的「智能播放加速」选择器、[MinePlaybackPreferenceSummary.swift](bili/Sources/Features/Mine/MinePlaybackPreferenceSummary.swift) 的策略摘要文案（改为精简展示「当前配置」与 4 枚核心参数标签）、[MineSettingsSection.swift](bili/Sources/Features/Mine/MineSettingsSection.swift) 与 [MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift) 的对应入口与搜索词。
+     - [LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 移除 `playbackAutoOptimizationMode` / `isPlaybackAutoOptimizationEnabled` / `setPlaybackAutoOptimizationMode`，并将旧键 `"cc.bili.playback.autoOptimizationMode.v1"` 纳入 `retiredExperimentKeys`（仅存在时一次性清理，保持二次冷启 0 写盘）；同步移除 [LibrarySettingsSnapshots.swift](bili/Sources/Storage/LibrarySettingsSnapshots.swift) 中的 `playbackAutoOptimizationEnabled`。
+  2. **删除历史 3 会话/7 天自动降载引擎并保留实时环境与正常 CDN 保护**：
+     - 删除 2 个纯附属视图文件：`bili/Sources/Features/Mine/PlayerAutoOptimizationSummaryRow.swift`、`bili/Sources/Features/VideoDetail/PlaybackNetworkBaselineProfileRows.swift`；[PlayerPerformanceLogView.swift](bili/Sources/Features/Mine/PlayerPerformanceLogView.swift) 移除「自动优化」分区，保留完整首帧/缓冲/拖动恢复性能日志。
+     - [PlayerRenderingEngine.swift](bili/Sources/Features/Player/PlayerRenderingEngine.swift) 移除 `PlayerPlaybackAdaptationProfile`、`playbackAdaptationProfile`、`shouldRefreshPlaybackCDNProbe`、`adaptivePreferredQuality`、`relevantPlaybackSessions` 与 `adaptationLevel(for:)`。
+     - [PlaybackCDNProbeService.swift](bili/Sources/Services/PlaybackCDNProbeService.swift) 移除基于历史会话的额外插队刷新分支与 `lastAdaptiveRefreshAt`，保留冷启、测速缓存过期及切换网络时的正常自动 CDN 测速；[VideoDetailPlaybackCDNPostFirstFrameActions.swift](bili/Sources/Features/VideoDetail/VideoDetailPlaybackCDNPostFirstFrameActions.swift) 与 [VideoDetailPlaybackResumeMetricsSupport.swift](bili/Sources/Features/VideoDetail/VideoDetailPlaybackResumeMetricsSupport.swift) 改为仅由 `playbackCDNPreference == .automatic` 驱动。
+     - [VideoDetailPlaybackVariantSortingSupport.swift](bili/Sources/Features/VideoDetail/VideoDetailPlaybackVariantSortingSupport.swift) 改为仅在实时 `PlaybackEnvironment.current.shouldPreferConservativePlayback`（蜂窝/受限/低电量/高温）下偏省电降帧，不再因历史记录暗降 60fps；[VideoDetailDanmakuSettingsActions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuSettingsActions.swift) 固定 `settings.loadFactor = 1.0`；[VideoDetailViewModelLifecycleActions.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModelLifecycleActions.swift) 与 [VideoDetailLifecycleSubscriptionState.swift](bili/Sources/Features/VideoDetail/VideoDetailLifecycleSubscriptionState.swift) 移除不再需要的两路 Combine 订阅。
+     - 同步精简 `VideoPreloadCenter`（[PerformanceServices.swift](bili/Sources/Utilities/PerformanceServices.swift)）、`PlayerPerformanceSessionObserver`、播放网络诊断页（14 个 `PlaybackNetwork*` 文件）、首页/动态/详情/听视频预加载调用链（均保留实时 `PlaybackEnvironment.current.shouldPreferConservativePlayback` 保护，彻底清除 `playbackAdaptationProfile` 透传与 `adaptiveSlow` 拦截）。
+- **已验证（于最后一次源码改动后执行）**：
+  - 全局符号扫描（`bili/Sources`、`biliTests`、`biliUITests`）：`0` 残留引用；`git diff --check` 通过（exit 0）；全部改动源码文件 **0 编译告警**。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - `ResourceLoadingExperimentTests`（26/26）、`ResourceLoadingServicesTests`（32/32）、`VideoDetailInteractionReliabilityTests`（5/5）、`DanmakuSettingsTests`（5/5）首轮通过；因测试宿主一度处于模拟器后台态触发 `allowsPlaybackInCurrentApplicationState` 拦截，执行 `simctl terminate` 后复跑 `AdaptiveLayoutAndPlayerIdentityTests`（21/21）、`PlayerFormalPlaybackConfigurationTests`（74/74）、`VideoListenModeTests`（35/35）全部通过；7 组累计 **198/198 全部通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`）。
+  - **真机编译、覆盖安装与启动已验证（`RCe2027` / `iPhone19,7` / UDID `00008160-001C311028434036`，`2026-11-26`）**：
+    - 复用共享缓存 `build/DerivedData/Xcode-27` 与本地命令行手工签名覆盖编译含本轮清理改动的 `2.0 (234)` Release 包（`** BUILD SUCCEEDED **`，日志 `build/logs/release-install-remove-auto-opt.log`）；`zsh Scripts/remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `08b277870ce07ca629285cbba245db62e7e873dc3c1840ac3d54771108f6bfc0`；`xcrun devicectl device install app` 原位覆盖安装成功（`bundleID: app.bamboo2779.brussels691`，`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 8144`，`installationURL: file:///private/var/containers/Bundle/Application/4F250C7D-4D68-4D01-B4AA-B66725BFA0DE/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已直接拉起运行。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮清理改动当前仍在本地分支 `codex/v2-adaptive-layout-build234`（基线 `e28ff407`）工作区尚未打提交，未推送远端、未合并 PR、未改动仓库签名配置。
+  - 真机待人工验收项（`databaseSequenceNumber: 8144`，不推测通过）：确认「我的 → 播放体验」、「播放性能日志」与「播放网络诊断」中已彻底移除「智能播放加速 / 自动优化」入口与字段，且播放/预加载/自动 CDN 测速/60fps 选流均正常。
+
+### 2026-11-26（默认视频解码顺序调整为 `AV1 → HEVC → H.264`，不支持 AV1 设备自动关闭 AV1）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `e28ff407`，与前一轮「删除智能播放加速」共同位于工作区尚未打提交；本轮解码顺序改动尚未重新编译安装至真机 `RCe2027`，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **[PlayerCoreConfiguration.swift](bili/Sources/Features/Player/PlayerCoreConfiguration.swift)**：
+    - 新增 `VideoCodecPreference.defaultPreference(supportsAV1Decode:)` 与 `resolved(supportsAV1Decode:)`，并将 `defaultValue` / `auto` 改为按 `PlaybackCodecPolicy.canDecodeAV1` 动态解析：支持 AV1 硬解的设备默认顺序为 **`AV1 → HEVC → H.264`**（`preferAV1`）；不支持 AV1 解码的设备（含模拟器）自动关闭 AV1，默认落回 **`HEVC → H.264`**（`fallbackWithoutAV1`）。
+    - `VideoCodecPreference.stored(in:supportsAV1Decode:)` 在未保存过配置时直接按设备能力返回默认顺序且保持零写盘；若历史存储为 `"auto"`、`"av1"` 或含 `.av1` 的序列且当前设备不支持 AV1 硬解，会自动剔除 `.av1` 并在过滤为空时安全落回 `[.hevc, .h264]`，避免重新带回 `.av1`。
+    - 为 `codecOrder` 补充 `nonisolated` 消除 Swift 6 默认主线程隔离告警，并将不支持 AV1 设备的 `VideoCodecFamily.av1.detail` 更新为「当前设备不支持 AV1 硬解，已自动关闭。」（搭配 [VideoCodecSelectionSettingsView.swift](bili/Sources/Features/Mine/VideoCodecSelectionSettingsView.swift) 原有的关闭与置灰态）。
+  - **[DashStreamDispatcherTests.swift](biliTests/DashStreamDispatcherTests.swift)**：
+    - 新增/更新 `testDefaultPreferenceOrdersAV1ThenHEVCThenH264WhenAV1IsSupported`、`testDefaultPreferenceDisablesAV1WhenDeviceDoesNotSupportAV1Decode`、`testStoredCodecPreferenceDefaultsAndDisablesAV1WhenUnsupported`、`testAutoPrefersHEVCOverH264AndAV1WhenAV1Unavailable`，完整覆盖支持与不支持 AV1 两种设备形态及旧存储迁移。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）；[PlayerCoreConfiguration.swift](bili/Sources/Features/Player/PlayerCoreConfiguration.swift) 与 [DashStreamDispatcherTests.swift](biliTests/DashStreamDispatcherTests.swift) 均 **0 编译告警**。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`BiliAPIClientRequestContractTests`（158/158）、`DashStreamDispatcherTests`（12/12）、`PlayerFormalPlaybackConfigurationTests`（74/74）、`ResourceLoadingExperimentTests`（26/26）、`ResourceLoadingServicesTests`（32/32），合计 **302/302 全部通过**，0 失败，0 跳过；清理 `nonisolated let codecOrder` 告警后单独复跑 `DashStreamDispatcherTests` **12/12 全通过**（0 告警）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮默认解码顺序改动尚未重新编译安装至真机 `RCe2027`（当前真机 `databaseSequenceNumber: 8144` 仍为上一版默认 `HEVC → H.264`）；也尚未与「删除智能播放加速」一起打本地提交。
+  - **真机待验证项（装机后）**：在支持 AV1 硬解的真机（如 iPhone 18 Pro Max）上确认未手动改过编码偏好时默认展示与选流为 **`AV1 → HEVC → H.264`**（若该机此前曾手动保存过 `hevc,h264`，需保持尊重用户手选或在「播放体验 → 视频编码」核对）；在不支持 AV1 硬解的旧机型上确认 AV1 自动关闭且置灰。
+
+### 2026-11-26（参考 PiliPlus 落地全套 CDN 路由、吞吐测速与分组测速直选页优化）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `e28ff407`，与前两轮改动共同位于工作区尚未提交，尚未重新编译安装至真机 `RCe2027`，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **修复 Akamai 签名跨 Host 改写 403 与 `.automatic`/`.backupURL` 主动避开 PCDN/MCDN（[PlaybackCDNPreference.swift](bili/Sources/Models/PlaybackCDNPreference.swift)）**：
+     - 对 `.akamai` 新增 `requiresIntactSignedHost` 精确匹配逻辑（对齐 PiliPlus `video_utils.dart` / `cdn_url_test.dart`）：若接口候选里含精确匹配的 `upos-hz-mirrorakam.akamaized.net` 链接则原样优先返回（不经 `URLComponents` 重编码查询串、不破坏 `hdnts` 签名）；未下发 Akamai 备链时保留原链，绝不跨 Host 改写并拒绝伪造子域名；手动改写非 Akamai 镜像时优先选择非 Akamai 干净官方镜像。
+     - 为 `.backupURL` 与 `.automatic` 补齐 `isPCDNOrMCDNURL`（`*.mcdn.bilivideo.*`、`*.edge.mountaintoys.cn`、裸 IP `/v\d+/resource`、`os=mcdn`、`szbdyd.com`）过滤与降权：混合候选下首播即跳过 PCDN 选纯净官方镜像（`.backupURL` 同步惠及「音频不跟随手动 CDN」），全 PCDN 响应下按 PiliPlus 策略依次通过 `szbdyd` `xy_usource`、`/upgcxcode/` 改写 `ali` 或 `proxy-tf-all-ws.bilivideo.com` 救援回落；`.baseURL` 保持原始顺序不变。
+     - 新增 `PlaybackCDNGroup`（智能与默认 / 国内主流线路 / 海外与跨境线路 / 自定义线路）、`primaryDomesticProbeCandidates`、`domesticProbeCandidates` 与 `quickProbeCandidates`（8 节点均衡集合）元数据。
+  2. **升级探测服务为限并发滑动窗口 + 真实吞吐（MB/s）测速 + 公开样本兜底（[PlaybackCDNProbeService.swift](bili/Sources/Services/PlaybackCDNProbeService.swift)、[PlaybackCDNSettingsProbe.swift](bili/Sources/Services/PlaybackCDNSettingsProbe.swift)、[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)）**：
+     - `PlaybackCDNProbeResult` 向后兼容新增 `measuredBytes`、`downloadKilobytesPerSecond`、`isThrottledThroughput`（`< 512 KB/s`）、`formattedThroughput` 与 `formattedMetricsSummary`（延迟 + 速率联合展示）；并将纯值类型与无状态服务标为 `nonisolated`。
+     - `probeAll` 与 `quickProbeResults` 改为限并发滑动窗口（RTT 并发 ≤ 5、吞吐并发 ≤ 4、冷启快测 ≤ 4），消除 19 节点并发连接风暴；支持 `.latencyOnly`、`.adaptiveThroughput`（自动探测先 1B RTT，再对 Top 3 追加 256 KB 真实吞吐复测）与 `.fullThroughput`（手动测速 Wi-Fi 512 KB / 蜂窝 256 KB 实时回传每节点延迟与 MB/s）。
+     - 排序与防抖推荐升级为吞吐感知：限速节点（`< 512 KB/s`）自动降权并允许在低 RTT 差时切换高带宽节点；无历史观看记录时参考 PiliPlus 回落公开样本视频（`BV1fK4y1t7hj` / `cid=196018899`）获取真实签名流；探针 UA 统一复用 `BiliURLSessionFactory.mobileUserAgent`；探测 `.akamai` 在视频未下发 Akamai 签名链接时直接标记不兼容而不发无效 403 请求。
+  3. **新增 PiliPlus 风格分组 CDN 测速直选页与设置/诊断视图联动（[PlaybackCDNSelectionSettingsView.swift](bili/Sources/Features/Mine/PlaybackCDNSelectionSettingsView.swift)、[MinePlaybackPreferenceSection.swift](bili/Sources/Features/Mine/MinePlaybackPreferenceSection.swift)、[MinePlaybackSettingsView.swift](bili/Sources/Features/Mine/MinePlaybackSettingsView.swift)、[MinePlaybackProbeActions.swift](bili/Sources/Features/Mine/MinePlaybackProbeActions.swift)、[MinePlaybackCDNProbeSections.swift](bili/Sources/Features/Mine/MinePlaybackCDNProbeSections.swift)、[PlaybackNetworkProbeResultRow.swift](bili/Sources/Features/VideoDetail/PlaybackNetworkProbeResultRow.swift)、[PlaybackNetworkProbeSection.swift](bili/Sources/Features/VideoDetail/PlaybackNetworkProbeSection.swift)、[PlaybackNetworkDiagnosticsProbeAction.swift](bili/Sources/Features/VideoDetail/PlaybackNetworkDiagnosticsProbeAction.swift)）**：
+     - 将原 23 项平铺下拉菜单替换为分组列表页（智能/默认、国内主流、海外跨境、自定义 + 音频独立开关），支持「仅测国内主流 / 全部线路」切换、页内一键实时测速（逐节点刷新 `ms · MB/s`）、一键切到最快节点与点击任意线路即时生效；同步在「播放体验」与「高级播放设置」均提供清晰 `CDN 线路` 入口，并将音频独立开关文案对齐为「音频不跟随手动 CDN」。
+     - 同步更新设置页测速摘要与播放网络诊断页以展示延迟 + 真实速率。
+  4. **补齐单元测试（[PlaybackCDNRoutingAndThroughputTests.swift](biliTests/PlaybackCDNRoutingAndThroughputTests.swift)、[PlaybackCDNSettingsProbeTests.swift](biliTests/PlaybackCDNSettingsProbeTests.swift)、[PlaybackCDNStickyRecommendationTests.swift](biliTests/PlaybackCDNStickyRecommendationTests.swift)）**：
+     - 新增 9 项路由与吞吐单测（覆盖 Akamai 签名原样保留/拒绝仿冒域名、手动镜像优先非 Akamai 源、`.backupURL`/`.automatic` 跳过 PCDN 与全 PCDN 救援、`.baseURL` 保留原序、吞吐排序降权限速节点、分组全覆盖不重不漏），并补齐公开样本回落与限速节点突破防抖切换用例。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）；本次全部改动与新增源码/测试文件 **0 编译告警**（`ZERO WARNINGS`）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：`DashStreamDispatcherTests`（12/12）、`HLSCDNNetworkIsolationTests`（5/5）、`PlaybackCDNRoutingAndThroughputTests`（9/9）、`PlaybackCDNSettingsProbeTests`（6/6）、`PlaybackCDNStickyRecommendationTests`（7/7）、`PlaybackNetworkSessionLifetimeTests`（4/4）、`PlayerFormalPlaybackConfigurationTests`（74/74），合计 **117/117 全部通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`）。
+  - **真机编译、覆盖安装与启动已验证（`RCe2027` / `iPhone19,7` / UDID `00008160-001C311028434036`，`2026-11-26`）**：
+    - 复用共享缓存 `build/DerivedData/Xcode-27` 与本地命令行手工签名覆盖编译含「删除智能播放加速 + 默认解码顺序 `AV1 → HEVC → H.264` + 全套 CDN 优化」的 `2.0 (234)` Release 包（`** BUILD SUCCEEDED **`，日志 `build/logs/release-install-cdn-and-av1.log`）；`zsh Scripts/remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bili.app/bili` SHA-256 `e4f067cae544accf61224a280d8d6c309c8009b6a247001edfcd095c9d43b377`；`xcrun devicectl device install app` 原位覆盖安装成功（`bundleID: app.bamboo2779.brussels691`，`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 8176`，`installationURL: file:///private/var/containers/Bundle/Application/E35E9263-2854-4F38-B072-4C40CF402803/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已直接拉起运行。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮全套 CDN 优化、上一轮默认解码顺序（`AV1 → HEVC → H.264`）与前轮「删除智能播放加速」均位于工作区尚未提交，未推送远端、未合并 PR、未改动仓库签名配置。
+  - **真机待人工验收项（`databaseSequenceNumber: 8176`，不推测通过）**：
+    1. 在「我的 → 播放设置 → CDN 线路」实测「仅测国内主流 / 全部线路」一键测速（确认各节点实时显示 `ms · MB/s`、点击即切、一键切到最快节点、音频独立开关与自定义 Host 生效、导航返回无 `TabBar` 闪烁或异常隐藏），并在弱网/Wi-Fi 实播核对自动优选稳定避开 PCDN 且吞吐达标。
+    2. 核对「播放体验 → 视频编码」默认解码顺序（未手改过时为 `AV1 → HEVC → H.264`）以及实播 AV1/HEVC 起播与首帧表现。

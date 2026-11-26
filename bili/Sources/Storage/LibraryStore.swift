@@ -140,7 +140,6 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var playbackHistorySyncThresholdSeconds: Int
     @Published private(set) var preferredVideoQuality: Int?
     @Published private(set) var cellularPreferredVideoQuality: Int?
-    @Published private(set) var playbackAutoOptimizationMode: PlaybackAutoOptimizationMode
     @Published private(set) var playbackStreamSourcePreference: PlaybackStreamSourcePreference
     @Published private(set) var videoCodecPreference: VideoCodecPreference
     @Published private(set) var forceHardwareDecodeEnabled: Bool
@@ -225,7 +224,6 @@ final class LibraryStore: ObservableObject {
     private static let playbackHistorySyncThresholdSecondsKey = "cc.bili.playback.historySyncThresholdSeconds.v1"
     private static let preferredVideoQualityKey = "cc.bili.playback.preferredVideoQuality.v1"
     private static let cellularPreferredVideoQualityKey = "cc.bili.playback.cellularPreferredVideoQuality.v1"
-    private static let playbackAutoOptimizationModeKey = "cc.bili.playback.autoOptimizationMode.v1"
     private static let playbackStreamSourcePreferenceKey = "cc.bili.playback.streamSourcePreference.v1"
     private static let videoCodecPreferenceKey = VideoCodecPreference.storageKey
     private static let forceHardwareDecodeKey = PlaybackHardwareDecodePolicy.storageKey
@@ -308,6 +306,7 @@ final class LibraryStore: ObservableObject {
         "cc.bili.playback.metalDanmakuStageTransitionExperimentEnabled.v1",
         "cc.bili.display.mineSettingsGroupingExperimentEnabled.v1",
         "cc.bili.playback.cellularBiliTrafficCompatibilityExperimentEnabled.v1",
+        "cc.bili.playback.autoOptimizationMode.v1",
         "cc.bili.playback.bilibiliResourceLoaderManifestExperimentEnabled.v1",
         "cc.bili.videoDetail.bottomHistoryBackButtonExperimentEnabled.v1",
         "cc.bili.experimental.videoDetailToolbarCommentComposer.v1",
@@ -478,10 +477,6 @@ final class LibraryStore: ObservableObject {
         effectivePreferredVideoQuality(for: PlaybackEnvironment.current.networkClass)
     }
 
-    var isPlaybackAutoOptimizationEnabled: Bool {
-        playbackAutoOptimizationMode.isEnabled
-    }
-
     var automaticPlaybackCDNRecommendation: PlaybackCDNPreference? {
         playbackCDNRecommendation(allowExpired: true)
     }
@@ -513,6 +508,11 @@ final class LibraryStore: ObservableObject {
     var recentPlaybackCDNProbeVideo: PlaybackCDNProbeVideo? {
         ensurePlaybackProgressLoaded()
         return PlaybackCDNSettingsProbe.latestVideo(in: Array(playbackProgressByBVID.values))
+    }
+
+    var resolvedPlaybackCDNProbeVideo: PlaybackCDNSettingsProbe.ResolvedProbeVideo {
+        ensurePlaybackProgressLoaded()
+        return PlaybackCDNSettingsProbe.resolveProbeVideo(in: Array(playbackProgressByBVID.values))
     }
 
     var appTintColor: Color {
@@ -613,10 +613,6 @@ final class LibraryStore: ObservableObject {
         } else {
             self.cellularPreferredVideoQuality = Self.defaultCellularPreferredVideoQuality
         }
-        self.playbackAutoOptimizationMode =
-            PlaybackAutoOptimizationMode(
-                rawValue: userDefaults.string(forKey: Self.playbackAutoOptimizationModeKey) ?? ""
-            ) ?? .automatic
         self.playbackStreamSourcePreference =
             PlaybackStreamSourcePreference(
                 rawValue: userDefaults.string(forKey: Self.playbackStreamSourcePreferenceKey) ?? ""
@@ -958,11 +954,6 @@ final class LibraryStore: ObservableObject {
         } else {
             userDefaults.set(0, forKey: Self.cellularPreferredVideoQualityKey)
         }
-    }
-
-    func setPlaybackAutoOptimizationMode(_ mode: PlaybackAutoOptimizationMode) {
-        playbackAutoOptimizationMode = mode
-        userDefaults.set(mode.rawValue, forKey: Self.playbackAutoOptimizationModeKey)
     }
 
     func setPlaybackStreamSourcePreference(_ preference: PlaybackStreamSourcePreference) {

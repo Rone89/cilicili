@@ -177,10 +177,6 @@ extension RootTabView {
         // 导航 push 与详情页构建（实测 ~115ms）饿住，取流请求与页面激活同时
         // 才起跑，预取完全失去提前量。先在主线程取齐 MainActor 隔离的输入，
         // 再用 detached 任务让 playurl / 云端历史请求立即在全局执行器起跑。
-        let playbackAdaptationProfile = PlayerPerformanceStore.shared.playbackAdaptationProfile(
-            for: video.bvid,
-            isEnabled: dependencies.libraryStore.isPlaybackAutoOptimizationEnabled
-        )
         let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
         let cdnPreference = dependencies.libraryStore.effectivePlaybackCDNPreference
         let api = dependencies.api
@@ -189,8 +185,7 @@ extension RootTabView {
         Task.detached(priority: .userInitiated) {
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: preferredQuality,
-                cdnPreference: cdnPreference,
-                playbackAdaptationProfile: playbackAdaptationProfile
+                cdnPreference: cdnPreference
             )
             await VideoPreloadCenter.shared.prioritizePlayback(for: video)
             // 云端历史与 playurl 并行预取：详情页启动时加入同一任务，
@@ -207,7 +202,6 @@ extension RootTabView {
                 warmsMedia: true,
                 mediaWarmupMode: .full,
                 mediaWarmupDelay: 0,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: "manual"
             )
         }

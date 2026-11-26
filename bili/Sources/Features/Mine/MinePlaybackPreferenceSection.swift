@@ -3,6 +3,7 @@ import SwiftUI
 struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var showsLargeScreenRotationSettings
     @ObservedObject var libraryStore: LibraryStore
+    let api: BiliAPIClient
     let showsBasicPreferences: Bool
     let showsAdvancedPreferences: Bool
     let playbackPreferenceSummary: AnyView
@@ -19,7 +20,6 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
         if showsBasicPreferences {
             Section {
                 playbackPreferenceSummary
-                playbackAutoOptimizationPicker
                 videoDetailAutoplayToggle
                 videoPlaybackOrderPicker
                 if showsLargeScreenRotationSettings {
@@ -30,6 +30,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 preferredVideoQualityPicker
                 cellularPreferredVideoQualityPicker
                 videoCodecPreferenceLink
+                playbackCDNLink
                 forceHardwareDecodeToggle
                 threeZoneVerticalGestureToggle
                 defaultPlaybackRatePicker
@@ -60,7 +61,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 advancedPlaybackSettingsToggle
                 if showsAdvancedPlaybackSettings {
                     playbackStreamSourcePicker
-                    playbackCDNPicker
+                    playbackCDNLink
                     prefersBackupAudioURLToggle
                     playbackCustomCDNHostEditor
                     playbackCDNProbeRefreshPolicyPicker
@@ -108,20 +109,6 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             ? "自动网络"
             : libraryStore.playbackNetworkAddressFamilyPreference.title
         return "\(cdnTitle) · \(networkTitle) · 蜂窝 B 站域名优先"
-    }
-
-    private var playbackAutoOptimizationPicker: some View {
-        Picker(selection: Binding(
-            get: { libraryStore.playbackAutoOptimizationMode },
-            set: { libraryStore.setPlaybackAutoOptimizationMode($0) }
-        )) {
-            ForEach(PlaybackAutoOptimizationMode.allCases) { mode in
-                Text(mode.title).tag(mode)
-            }
-        } label: {
-            MineSettingsLabel("智能播放加速", systemImage: "wand.and.stars")
-        }
-        .pickerStyle(.menu)
     }
 
     private var pictureInPictureToggle: some View {
@@ -264,18 +251,34 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
         .pickerStyle(.menu)
     }
 
-    private var playbackCDNPicker: some View {
-        Picker(selection: Binding(
-            get: { libraryStore.playbackCDNPreference },
-            set: { libraryStore.setPlaybackCDNPreference($0) }
-        )) {
-            ForEach(PlaybackCDNPreference.allCases) { preference in
-                Text(preference.title).tag(preference)
-            }
+    private var playbackCDNLink: some View {
+        NavigationLink {
+            PlaybackCDNSelectionSettingsView(libraryStore: libraryStore, api: api)
         } label: {
-            MineSettingsLabel("CDN 线路", systemImage: "network")
+            LabeledContent {
+                Text(playbackCDNLinkValue)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+            } label: {
+                MineSettingsLabel("CDN 线路", systemImage: "network")
+            }
         }
-        .pickerStyle(.menu)
+        .accessibilityIdentifier("mine.settings.playback.cdnSelection")
+    }
+
+    private var playbackCDNLinkValue: String {
+        if libraryStore.playbackCDNPreference == .automatic {
+            if let recommended = libraryStore.automaticPlaybackCDNRecommendation {
+                if let metrics = libraryStore.playbackCDNProbeSnapshotForCurrentContext?
+                    .result(for: recommended)?.formattedMetricsSummary {
+                    return "自动 · \(recommended.title) · \(metrics)"
+                }
+                return "自动 · \(recommended.title)"
+            }
+            return "自动选择"
+        }
+        return libraryStore.playbackCDNPreference.title
     }
 
     private var prefersBackupAudioURLToggle: some View {
@@ -283,7 +286,12 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             get: { libraryStore.prefersBackupAudioURL },
             set: { libraryStore.setPrefersBackupAudioURL($0) }
         )) {
-            MineSettingsLabel("音频优先备用 URL", systemImage: "speaker.wave.2")
+            VStack(alignment: .leading, spacing: 2) {
+                MineSettingsLabel("音频不跟随手动 CDN", systemImage: "speaker.wave.2")
+                Text("优先采用纯净备用镜像，可减少部分视频无声")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

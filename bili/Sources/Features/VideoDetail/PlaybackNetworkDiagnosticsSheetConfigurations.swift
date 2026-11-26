@@ -20,11 +20,9 @@ extension PlaybackNetworkDiagnosticsSheet {
         PlaybackNetworkDiagnosticsLifecycleConfiguration(
             metricsID: diagnosticsStore.metricsID,
             variantID: runtimeContext.variant?.id,
-            isAutoOptimizationEnabled: libraryStore.isPlaybackAutoOptimizationEnabled,
             refreshInitialDiagnostics: refreshInitialDiagnostics,
             refreshHLSBridgeSources: refreshHLSBridgeSourceSnapshots,
-            updatePerformanceContext: updatePerformanceContext,
-            updateAutoOptimizationContext: updateAutoOptimizationContext
+            updatePerformanceContext: updatePerformanceContext
         )
     }
 

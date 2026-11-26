@@ -78,13 +78,9 @@ actor VideoPreloadCenter {
     func updatePlaybackPreferences(
         preferredQuality: Int?,
         targetPreferredQuality: Int? = nil,
-        cdnPreference: PlaybackCDNPreference = .automatic,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal
+        cdnPreference: PlaybackCDNPreference = .automatic
     ) {
-        defaultPreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        defaultPreferredQuality = Self.effectiveStartupQuality(preferredQuality)
         defaultTargetPreferredQuality = targetPreferredQuality ?? preferredQuality
         defaultCDNPreference = cdnPreference
     }
@@ -104,8 +100,7 @@ actor VideoPreloadCenter {
         warmsMedia: Bool = true,
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full,
         mediaWarmupDelay: TimeInterval = 1.25,
-        priority: TaskPriority = .utility,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal
+        priority: TaskPriority = .utility
     ) {
         guard shouldAllowPreload(bvid: video.bvid, priority: priority) else { return }
         guard let cid = video.cid else {
@@ -115,8 +110,7 @@ actor VideoPreloadCenter {
                 warmsMedia: warmsMedia,
                 mediaWarmupMode: mediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
-                priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile
+                priority: priority
             )
             return
         }
@@ -128,8 +122,7 @@ actor VideoPreloadCenter {
             warmsMedia: warmsMedia,
             mediaWarmupMode: mediaWarmupMode,
             mediaWarmupDelay: mediaWarmupDelay,
-            priority: priority,
-            playbackAdaptationProfile: playbackAdaptationProfile
+            priority: priority
         )
     }
 
@@ -143,43 +136,10 @@ actor VideoPreloadCenter {
         warmsMedia: Bool = false,
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full,
         mediaWarmupDelay: TimeInterval = 0,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         relatedPrefetchID: String? = nil,
         preloadSource: String = "other"
     ) {
         let isStartupPackageWarmup = warmsMedia
-        guard
-            isStartupPackageWarmup
-                || playbackAdaptationProfile.level.rawValue < PlayerPlaybackAdaptationProfile.Level.slow.rawValue
-                || priority == .userInitiated
-        else {
-            #if DEBUG
-            if let relatedPrefetchID {
-                recordRelatedRowPrefetchEvent(
-                    id: relatedPrefetchID,
-                    bvid: video.bvid,
-                    cid: video.cid,
-                    preferredQuality: preferredQuality,
-                    state: "skipped",
-                    reason: "adaptiveSlow"
-                )
-                let timestamp = CACurrentMediaTime()
-                Task { @MainActor in
-                    PlayerMetricsLog.updateRelatedCandidateTrace(
-                        traceID: relatedPrefetchID,
-                        event: "prefetchNotScheduled",
-                        state: "notScheduled",
-                        fields: ["preloadSource": preloadSource, "reason": "adaptiveSlow"],
-                        at: timestamp
-                    )
-                }
-            }
-            #endif
-            PlayerMetricsLog.logger.info(
-                "playInfoPreloadSkipped reason=adaptiveSlow bvid=\(video.bvid, privacy: .public) preferred=\(preferredQuality ?? 0, privacy: .public)"
-            )
-            return
-        }
         guard
             isStartupPackageWarmup
                 || !PlaybackEnvironment.current.shouldPreferConservativePlayback
@@ -212,10 +172,7 @@ actor VideoPreloadCenter {
             )
             return
         }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? preferredQuality
@@ -258,7 +215,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -275,7 +231,6 @@ actor VideoPreloadCenter {
             mediaWarmupMode: effectiveMediaWarmupMode,
             mediaWarmupDelay: mediaWarmupDelay,
             priority: priority,
-            playbackAdaptationProfile: playbackAdaptationProfile,
             relatedPrefetchID: relatedPrefetchID,
             preloadSource: preloadSource
         )
@@ -290,7 +245,6 @@ actor VideoPreloadCenter {
         targetPreferredQuality: Int? = nil,
         cdnPreference: PlaybackCDNPreference = .automatic,
         priority: TaskPriority = .utility,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         preloadSource: String = "other"
     ) {
         preloadPlayURL(
@@ -305,7 +259,6 @@ actor VideoPreloadCenter {
             mediaWarmupMode: .routePlanOnly,
             mediaWarmupDelay: 0,
             priority: priority,
-            playbackAdaptationProfile: playbackAdaptationProfile,
             preloadSource: preloadSource
         )
     }
@@ -316,14 +269,10 @@ actor VideoPreloadCenter {
         preferredQuality: Int?,
         targetPreferredQuality: Int? = nil,
         cdnPreference: PlaybackCDNPreference = .automatic,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         relatedPrefetchID: String? = nil
     ) -> RelatedPlaybackEarlyPlayURLPrefetchDisposition? {
         guard !video.bvid.isEmpty, let cid = video.cid else { return nil }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -372,7 +321,6 @@ actor VideoPreloadCenter {
             mediaWarmupMode: .routePlanOnly,
             mediaWarmupDelay: 0,
             priority: .userInitiated,
-            playbackAdaptationProfile: playbackAdaptationProfile,
             relatedPrefetchID: relatedPrefetchID,
             preloadSource: "relatedStartup"
         )
@@ -390,14 +338,10 @@ actor VideoPreloadCenter {
         _ video: VideoItem,
         preferredQuality: Int?,
         targetPreferredQuality: Int? = nil,
-        cdnPreference: PlaybackCDNPreference = .automatic,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal
+        cdnPreference: PlaybackCDNPreference = .automatic
     ) async -> RelatedPlaybackStartupPackageWarmupDisposition {
         guard !video.bvid.isEmpty, let cid = video.cid else { return .missingPlayURL }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -609,14 +553,10 @@ actor VideoPreloadCenter {
         mediaWarmupMode: VideoPreloadMediaWarmupMode,
         mediaWarmupDelay: TimeInterval,
         priority: TaskPriority,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile,
         relatedPrefetchID: String? = nil,
         preloadSource: String = "other"
     ) {
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -828,14 +768,10 @@ actor VideoPreloadCenter {
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full,
         mediaWarmupDelay: TimeInterval = 1.25,
         priority: TaskPriority = .utility,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         preloadSource: String = "other"
     ) {
         guard shouldAllowPreload(bvid: video.bvid, priority: priority) else { return }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -856,7 +792,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -876,7 +811,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -905,7 +839,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -947,7 +880,6 @@ actor VideoPreloadCenter {
                         mediaWarmupMode: effectiveMediaWarmupMode,
                         mediaWarmupDelay: mediaWarmupDelay,
                         priority: priority,
-                        playbackAdaptationProfile: playbackAdaptationProfile,
                         preloadSource: preloadSource
                     )
                 }
@@ -970,7 +902,6 @@ actor VideoPreloadCenter {
         mediaWarmupMode: VideoPreloadMediaWarmupMode,
         mediaWarmupDelay: TimeInterval,
         priority: TaskPriority,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile,
         preloadSource: String = "other"
     ) {
         Task(priority: priority) {
@@ -1004,7 +935,6 @@ actor VideoPreloadCenter {
                     mediaWarmupMode: mediaWarmupMode,
                     mediaWarmupDelay: mediaWarmupDelay,
                     priority: priority,
-                    playbackAdaptationProfile: playbackAdaptationProfile,
                     preloadSource: preloadSource
                 )
             } catch {
@@ -1140,10 +1070,7 @@ actor VideoPreloadCenter {
         return false
     }
 
-    private nonisolated static func effectiveStartupQuality(
-        _ preferredQuality: Int?,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile
-    ) -> Int? {
+    private nonisolated static func effectiveStartupQuality(_ preferredQuality: Int?) -> Int? {
         preferredQuality ?? LibraryStore.defaultPreferredVideoQuality
     }
 
