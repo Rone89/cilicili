@@ -5,20 +5,31 @@ typealias DashStream = DASHStream
 
 struct VideoCodecPreference: Identifiable, Codable, Equatable, Sendable {
     nonisolated static let storageKey = "cc.bili.playback.videoCodecPreference.v1"
-    nonisolated static let defaultValue = VideoCodecPreference(codecOrder: [.hevc, .h264])
-    nonisolated static let auto = defaultValue
     nonisolated static let preferAV1 = VideoCodecPreference(codecOrder: [.av1, .hevc, .h264])
+    nonisolated static let fallbackWithoutAV1 = VideoCodecPreference(codecOrder: [.hevc, .h264])
     nonisolated static let forceHEVC = VideoCodecPreference(codecOrder: [.hevc])
     nonisolated static let forceH264 = VideoCodecPreference(codecOrder: [.h264])
 
-    let codecOrder: [VideoCodecFamily]
+    nonisolated static func defaultPreference(supportsAV1Decode: Bool) -> VideoCodecPreference {
+        supportsAV1Decode ? preferAV1 : fallbackWithoutAV1
+    }
+
+    nonisolated static var defaultValue: VideoCodecPreference {
+        defaultPreference(supportsAV1Decode: PlaybackCodecPolicy.canDecodeAV1)
+    }
+
+    nonisolated static var auto: VideoCodecPreference {
+        defaultValue
+    }
+
+    nonisolated let codecOrder: [VideoCodecFamily]
 
     nonisolated init(codecOrder: [VideoCodecFamily]) {
         var seen = Set<VideoCodecFamily>()
         let normalized = codecOrder.filter {
             $0 != .unknown && seen.insert($0).inserted
         }
-        self.codecOrder = normalized.isEmpty ? Self.defaultCodecOrder : normalized
+        self.codecOrder = normalized.isEmpty ? Self.fallbackCodecOrder : normalized
     }
 
     nonisolated var id: String { rawValue }
@@ -47,14 +58,17 @@ struct VideoCodecPreference: Identifiable, Codable, Equatable, Sendable {
         return "当前视频没有可硬解 \(forcedCodecFamily.title) 播放地址，可在设置中启用其他编码。"
     }
 
-    nonisolated static func stored(in userDefaults: UserDefaults = .standard) -> VideoCodecPreference {
+    nonisolated static func stored(
+        in userDefaults: UserDefaults = .standard,
+        supportsAV1Decode: Bool = PlaybackCodecPolicy.canDecodeAV1
+    ) -> VideoCodecPreference {
         guard let rawValue = userDefaults.string(forKey: storageKey) else {
-            return defaultValue
+            return defaultPreference(supportsAV1Decode: supportsAV1Decode)
         }
         let storedPreference: VideoCodecPreference
         switch rawValue {
         case "auto":
-            storedPreference = .auto
+            storedPreference = defaultPreference(supportsAV1Decode: supportsAV1Decode)
         case "forceAV1", "preferAV1":
             storedPreference = .preferAV1
         case "forceHEVC":
@@ -62,13 +76,14 @@ struct VideoCodecPreference: Identifiable, Codable, Equatable, Sendable {
         case "forceH264":
             storedPreference = .forceH264
         default:
-            storedPreference = VideoCodecPreference(
-                codecOrder: rawValue
-                    .split(separator: ",")
-                    .compactMap { VideoCodecFamily(storageToken: String($0)) }
-            )
+            let parsed = rawValue
+                .split(separator: ",")
+                .compactMap { VideoCodecFamily(storageToken: String($0)) }
+            storedPreference = parsed.isEmpty
+                ? defaultPreference(supportsAV1Decode: supportsAV1Decode)
+                : VideoCodecPreference(codecOrder: parsed)
         }
-        let resolvedPreference = storedPreference.resolvedForCurrentDevice
+        let resolvedPreference = storedPreference.resolved(supportsAV1Decode: supportsAV1Decode)
         if rawValue != resolvedPreference.rawValue {
             userDefaults.set(resolvedPreference.rawValue, forKey: storageKey)
         }
@@ -79,12 +94,17 @@ struct VideoCodecPreference: Identifiable, Codable, Equatable, Sendable {
         !codecOrder.contains(.av1) || PlaybackCodecPolicy.canDecodeAV1
     }
 
-    nonisolated var resolvedForCurrentDevice: VideoCodecPreference {
-        guard !isAvailableOnCurrentDevice else { return self }
-        return VideoCodecPreference(codecOrder: codecOrder.filter { $0 != .av1 })
+    nonisolated func resolved(supportsAV1Decode: Bool) -> VideoCodecPreference {
+        guard !supportsAV1Decode, codecOrder.contains(.av1) else { return self }
+        let filtered = codecOrder.filter { $0 != .av1 }
+        return VideoCodecPreference(codecOrder: filtered.isEmpty ? Self.fallbackCodecOrder : filtered)
     }
 
-    private nonisolated static let defaultCodecOrder: [VideoCodecFamily] = [.hevc, .h264]
+    nonisolated var resolvedForCurrentDevice: VideoCodecPreference {
+        resolved(supportsAV1Decode: PlaybackCodecPolicy.canDecodeAV1)
+    }
+
+    private nonisolated static let fallbackCodecOrder: [VideoCodecFamily] = [.hevc, .h264]
 }
 
 enum VideoCodecFamily: Int, CaseIterable, Codable, Identifiable, Sendable {
@@ -160,7 +180,7 @@ enum VideoCodecFamily: Int, CaseIterable, Codable, Identifiable, Sendable {
         case .av1:
             return PlaybackCodecPolicy.canDecodeAV1
                 ? "压缩效率更高，当前设备支持硬解。"
-                : "当前设备未检测到 AV1 硬解能力。"
+                : "当前设备不支持 AV1 硬解，已自动关闭。"
         }
     }
 
