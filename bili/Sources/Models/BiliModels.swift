@@ -3070,15 +3070,74 @@ nonisolated struct HTTPByteRange: Hashable, Sendable {
     }
 }
 
+nonisolated struct CommentSubjectControl: Equatable, Hashable, Sendable {
+    let upMid: Int?
+    let inputDisable: Bool
+    let rootText: String?
+    let title: String?
+    let count: Int?
+
+    init(
+        upMid: Int? = nil,
+        inputDisable: Bool = false,
+        rootText: String? = nil,
+        title: String? = nil,
+        count: Int? = nil
+    ) {
+        self.upMid = upMid
+        self.inputDisable = inputDisable
+        self.rootText = rootText
+        self.title = title
+        self.count = count
+    }
+}
+
+private nonisolated struct CommentWebControlPayload: Decodable, Sendable {
+    let inputDisable: Bool?
+    let rootInputText: String?
+
+    enum CodingKeys: String, CodingKey {
+        case inputDisable = "input_disable"
+        case rootInputText = "root_input_text"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        inputDisable = container.decodeLossyBoolIfPresent(forKey: .inputDisable)
+        rootInputText = container.decodeLossyStringIfPresent(forKey: .rootInputText)
+    }
+}
+
+private nonisolated struct CommentWebUpperPayload: Decodable, Sendable {
+    let mid: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case mid
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        mid = container.decodeLossyIntIfPresent(forKey: .mid)
+    }
+}
+
+nonisolated struct CommentFoldCard: Equatable, Hashable, Sendable {
+    let bottomText: String
+    let pageSize: Int?
+    let offset: String
+}
+
 nonisolated struct CommentPage: Decodable, Sendable {
     let replies: [Comment]?
     let topReplies: [Comment]?
     let root: Comment?
     let cursor: CommentCursor?
     let page: CommentReplyPagination?
+    let subjectControl: CommentSubjectControl?
+    let foldCard: CommentFoldCard?
 
     enum CodingKeys: String, CodingKey {
-        case replies, root, cursor, page
+        case replies, root, cursor, page, control, upper
         case topReplies = "top_replies"
     }
 
@@ -3087,13 +3146,42 @@ nonisolated struct CommentPage: Decodable, Sendable {
         topReplies: [Comment]?,
         root: Comment? = nil,
         cursor: CommentCursor?,
-        page: CommentReplyPagination? = nil
+        page: CommentReplyPagination? = nil,
+        subjectControl: CommentSubjectControl? = nil,
+        foldCard: CommentFoldCard? = nil
     ) {
         self.replies = replies
         self.topReplies = topReplies
         self.root = root
         self.cursor = cursor
         self.page = page
+        self.subjectControl = subjectControl
+        self.foldCard = foldCard
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        replies = try container.decodeIfPresent([Comment].self, forKey: .replies)
+        topReplies = try container.decodeIfPresent([Comment].self, forKey: .topReplies)?
+            .map { $0.markingPinned() }
+        root = try container.decodeIfPresent(Comment.self, forKey: .root)
+        cursor = try container.decodeIfPresent(CommentCursor.self, forKey: .cursor)
+        page = try container.decodeIfPresent(CommentReplyPagination.self, forKey: .page)
+        foldCard = nil
+        let webControl = try? container.decodeIfPresent(CommentWebControlPayload.self, forKey: .control)
+        let webUpper = try? container.decodeIfPresent(CommentWebUpperPayload.self, forKey: .upper)
+        if webControl != nil || webUpper != nil {
+            let trimmedRootText = webControl?.rootInputText?.trimmingCharacters(in: .whitespacesAndNewlines)
+            subjectControl = CommentSubjectControl(
+                upMid: webUpper?.mid,
+                inputDisable: webControl?.inputDisable ?? false,
+                rootText: trimmedRootText?.isEmpty == false ? trimmedRootText : nil,
+                title: nil,
+                count: page?.count
+            )
+        } else {
+            subjectControl = nil
+        }
     }
 }
 
@@ -3120,6 +3208,64 @@ extension CommentPage {
     }
 }
 
+nonisolated enum CommentThreadPaginationPolicy {
+    static func hasMoreReplies(
+        page: CommentPage,
+        requestedPage: Int,
+        requestOffset: String?,
+        reset: Bool,
+        existingCount: Int,
+        mergedCount: Int
+    ) -> Bool {
+        let rawCount = page.replies?.count ?? 0
+        guard rawCount > 0 else { return false }
+        if !reset, mergedCount <= existingCount {
+            return false
+        }
+        if let serverTotal = page.root?.replyCount, serverTotal >= 0, mergedCount >= serverTotal {
+            return false
+        }
+        if let cursor = page.cursor {
+            if cursor.isEnd == true {
+                return false
+            }
+            guard let nextOffset = cursor.effectiveNext, !nextOffset.isEmpty else {
+                return false
+            }
+            if !reset, let requestOffset, !requestOffset.isEmpty, nextOffset == requestOffset {
+                return false
+            }
+            return true
+        }
+        return page.hasMoreReplyPages(requestedPage: requestedPage)
+    }
+
+    static func hasMoreDialogReplies(
+        page: CommentPage,
+        requestOffset: String?,
+        reset: Bool,
+        existingCount: Int,
+        mergedCount: Int
+    ) -> Bool {
+        let rawCount = page.replies?.count ?? 0
+        guard rawCount > 0 else { return false }
+        if !reset, mergedCount <= existingCount {
+            return false
+        }
+        guard let cursor = page.cursor,
+              cursor.isEnd == false,
+              let nextOffset = cursor.effectiveNext,
+              !nextOffset.isEmpty
+        else {
+            return false
+        }
+        if !reset, let requestOffset, !requestOffset.isEmpty, nextOffset == requestOffset {
+            return false
+        }
+        return true
+    }
+}
+
 nonisolated struct CommentCursor: Decodable, Sendable {
     let next: String?
     let nextOffset: String?
@@ -3134,6 +3280,12 @@ nonisolated struct CommentCursor: Decodable, Sendable {
         case nextOffset = "next_offset"
         case isEnd = "is_end"
         case paginationReply = "pagination_reply"
+    }
+
+    init(next: String?, nextOffset: String?, isEnd: Bool?) {
+        self.next = Self.nonEmpty(next)
+        self.nextOffset = Self.nonEmpty(nextOffset)
+        self.isEnd = isEnd
     }
 
     init(from decoder: Decoder) throws {
@@ -3168,6 +3320,153 @@ nonisolated private struct CommentCursorPaginationReply: Decodable, Sendable {
     }
 }
 
+nonisolated struct CommentTopic: Decodable, Equatable, Hashable, Sendable {
+    let title: String
+    let link: String?
+    let id: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case link, id
+    }
+
+    init(title: String = "", link: String?, id: Int? = nil) {
+        self.title = title
+        self.link = link
+        self.id = id
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = ""
+        link = container.decodeLossyStringIfPresent(forKey: .link)
+        id = container.decodeLossyIntIfPresent(forKey: .id)
+    }
+}
+
+nonisolated struct CommentVoteRef: Decodable, Equatable, Hashable, Sendable {
+    let id: Int
+    let title: String
+    let count: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, count
+    }
+
+    init(id: Int, title: String, count: Int? = nil) {
+        self.id = id
+        self.title = title
+        self.count = count
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = container.decodeLossyIntIfPresent(forKey: .id) ?? 0
+        title = container.decodeLossyStringIfPresent(forKey: .title) ?? ""
+        count = container.decodeLossyIntIfPresent(forKey: .count)
+    }
+}
+
+nonisolated struct CommentRichNote: Decodable, Equatable, Hashable, Sendable {
+    let summary: String?
+    let clickURL: String?
+    let opusID: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case summary
+        case clickURL = "click_url"
+        case opusID = "opus_id"
+    }
+
+    init(summary: String? = nil, clickURL: String? = nil, opusID: Int? = nil) {
+        self.summary = summary
+        self.clickURL = clickURL
+        self.opusID = opusID
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        summary = container.decodeLossyStringIfPresent(forKey: .summary)
+        clickURL = container.decodeLossyStringIfPresent(forKey: .clickURL)
+        opusID = container.decodeLossyIntIfPresent(forKey: .opusID)
+    }
+
+    var resolvedURL: URL? {
+        if let raw = clickURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let url = URL(string: raw.normalizedBiliURL()) ?? URL(string: raw) {
+            return url
+        }
+        if let opusID, opusID > 0 {
+            return URL(string: "https://www.bilibili.com/opus/\(opusID)")
+        }
+        return nil
+    }
+}
+
+nonisolated struct CommentCardLabel: Decodable, Equatable, Hashable, Sendable {
+    let textContent: String
+    let jumpURL: String?
+
+    enum CodingKeys: String, CodingKey {
+        case textContent = "text_content"
+        case jumpURL = "jump_url"
+    }
+
+    init(textContent: String, jumpURL: String? = nil) {
+        self.textContent = textContent
+        self.jumpURL = jumpURL
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        textContent = container.decodeLossyStringIfPresent(forKey: .textContent) ?? ""
+        jumpURL = container.decodeLossyStringIfPresent(forKey: .jumpURL)
+    }
+}
+
+nonisolated struct CommentVoteOption: Decodable, Equatable, Hashable, Sendable {
+    enum LabelKind: Int, Equatable, Hashable, Sendable {
+        case unspecified = 0
+        case red = 1
+        case blue = 2
+        case plain = 3
+    }
+
+    let labelKind: LabelKind
+    let desc: String
+    let idx: Int?
+    let voteID: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case labelKind = "label_kind"
+        case desc, idx
+        case voteID = "vote_id"
+    }
+
+    init(labelKind: LabelKind, desc: String, idx: Int? = nil, voteID: Int? = nil) {
+        self.labelKind = labelKind
+        self.desc = desc
+        self.idx = idx
+        self.voteID = voteID
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawKind = container.decodeLossyIntIfPresent(forKey: .labelKind) ?? 0
+        labelKind = LabelKind(rawValue: rawKind) ?? .unspecified
+        desc = container.decodeLossyStringIfPresent(forKey: .desc) ?? ""
+        idx = container.decodeLossyIntIfPresent(forKey: .idx)
+        voteID = container.decodeLossyIntIfPresent(forKey: .voteID)
+    }
+}
+
+nonisolated enum CommentTranslationSwitch: Int, Equatable, Hashable, Sendable {
+    case unspecified = 0
+    case unsupported = 1
+    case showTranslation = 2
+    case showOrigin = 3
+}
+
 nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
     let rpid: Int
     let rootID: Int?
@@ -3180,8 +3479,25 @@ nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
     let replies: [Comment]?
     let replyCount: Int?
     let likeState: Int?
+    let isPinned: Bool
+    let isUpLiked: Bool
+    let isUpReplied: Bool
+    let translationSwitch: CommentTranslationSwitch
+    let cardLabels: [CommentCardLabel]
+    let voteOption: CommentVoteOption?
+    let isNote: Bool
 
     var id: Int { rpid }
+
+    var canTranslate: Bool {
+        translationSwitch == .showTranslation
+    }
+
+    var hasUpLikedCardLabel: Bool {
+        cardLabels.contains {
+            $0.textContent.trimmingCharacters(in: .whitespacesAndNewlines) == "UP主觉得很赞"
+        }
+    }
 
     var containsGoodsPromotion: Bool {
         content?.containsGoodsPromotion == true
@@ -3196,6 +3512,11 @@ nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
         case dialogID = "dialog"
         case replyCount = "rcount"
         case likeState = "like_state"
+        case isPinned = "is_pinned"
+        case isUpLiked = "is_up_liked"
+        case isUpReplied = "is_up_replied"
+        case upAction = "up_action"
+        case replyControl = "reply_control"
     }
 
     init(from decoder: Decoder) throws {
@@ -3212,6 +3533,227 @@ nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
         replyCount = container.decodeLossyIntIfPresent(forKey: .replyCount)
         likeState = container.decodeLossyIntIfPresent(forKey: .action)
             ?? container.decodeLossyIntIfPresent(forKey: .likeState)
+        let upAction = try? container.decodeIfPresent(CommentUpAction.self, forKey: .upAction)
+        let replyControl = try? container.decodeIfPresent(CommentReplyControl.self, forKey: .replyControl)
+        isPinned = (container.decodeLossyBoolIfPresent(forKey: .isPinned) ?? false)
+            || (replyControl?.isUpTop ?? false)
+            || (replyControl?.isAdminTop ?? false)
+            || (replyControl?.isVoteTop ?? false)
+        isUpLiked = (container.decodeLossyBoolIfPresent(forKey: .isUpLiked) ?? false)
+            || (upAction?.like ?? false)
+            || (replyControl?.upLike ?? false)
+        isUpReplied = (container.decodeLossyBoolIfPresent(forKey: .isUpReplied) ?? false)
+            || (upAction?.reply ?? false)
+            || (replyControl?.upReply ?? false)
+        translationSwitch = replyControl?.translationSwitch
+            .flatMap(CommentTranslationSwitch.init(rawValue:)) ?? .unspecified
+        cardLabels = replyControl?.cardLabels?.filter { !$0.textContent.isEmpty } ?? []
+        voteOption = replyControl?.voteOption
+        isNote = (replyControl?.isNote ?? false) || (replyControl?.isNoteV2 ?? false)
+    }
+
+    init(
+        rpid: Int,
+        rootID: Int? = nil,
+        parentID: Int? = nil,
+        dialogID: Int? = nil,
+        member: CommentMember? = nil,
+        content: CommentContent? = nil,
+        like: Int? = nil,
+        ctime: Int? = nil,
+        replies: [Comment]? = nil,
+        replyCount: Int? = nil,
+        likeState: Int? = nil,
+        isPinned: Bool = false,
+        isUpLiked: Bool = false,
+        isUpReplied: Bool = false,
+        translationSwitch: CommentTranslationSwitch = .unspecified,
+        cardLabels: [CommentCardLabel] = [],
+        voteOption: CommentVoteOption? = nil,
+        isNote: Bool = false
+    ) {
+        self.rpid = rpid
+        self.rootID = rootID
+        self.parentID = parentID
+        self.dialogID = dialogID
+        self.member = member
+        self.content = content
+        self.like = like
+        self.ctime = ctime
+        self.replies = replies
+        self.replyCount = replyCount
+        self.likeState = likeState
+        self.isPinned = isPinned
+        self.isUpLiked = isUpLiked
+        self.isUpReplied = isUpReplied
+        self.translationSwitch = translationSwitch
+        self.cardLabels = cardLabels
+        self.voteOption = voteOption
+        self.isNote = isNote
+    }
+
+    func markingPinned() -> Comment {
+        withPinned(true)
+    }
+
+    func withPinned(_ pinned: Bool) -> Comment {
+        guard isPinned != pinned else { return self }
+        return Comment(
+            rpid: rpid,
+            rootID: rootID,
+            parentID: parentID,
+            dialogID: dialogID,
+            member: member,
+            content: content,
+            like: like,
+            ctime: ctime,
+            replies: replies,
+            replyCount: replyCount,
+            likeState: likeState,
+            isPinned: pinned,
+            isUpLiked: isUpLiked,
+            isUpReplied: isUpReplied,
+            translationSwitch: translationSwitch,
+            cardLabels: cardLabels,
+            voteOption: voteOption,
+            isNote: isNote
+        )
+    }
+
+    func withReplies(_ updatedReplies: [Comment]?) -> Comment {
+        guard replies != updatedReplies else { return self }
+        return Comment(
+            rpid: rpid,
+            rootID: rootID,
+            parentID: parentID,
+            dialogID: dialogID,
+            member: member,
+            content: content,
+            like: like,
+            ctime: ctime,
+            replies: updatedReplies,
+            replyCount: replyCount,
+            likeState: likeState,
+            isPinned: isPinned,
+            isUpLiked: isUpLiked,
+            isUpReplied: isUpReplied,
+            translationSwitch: translationSwitch,
+            cardLabels: cardLabels,
+            voteOption: voteOption,
+            isNote: isNote
+        )
+    }
+
+    func withInsertedSubReply(_ reply: Comment) -> Comment {
+        var existing = replies ?? []
+        if !existing.contains(where: { $0.id == reply.id }) {
+            existing.insert(reply, at: 0)
+        }
+        let nextCount = max((replyCount ?? (replies?.count ?? 0)) + 1, existing.count)
+        return Comment(
+            rpid: rpid,
+            rootID: rootID,
+            parentID: parentID,
+            dialogID: dialogID,
+            member: member,
+            content: content,
+            like: like,
+            ctime: ctime,
+            replies: existing,
+            replyCount: nextCount,
+            likeState: likeState,
+            isPinned: isPinned,
+            isUpLiked: isUpLiked,
+            isUpReplied: isUpReplied,
+            translationSwitch: translationSwitch,
+            cardLabels: cardLabels,
+            voteOption: voteOption,
+            isNote: isNote
+        )
+    }
+
+    func removingReplies(matching targetRPID: Int) -> Comment {
+        guard let existing = replies, existing.contains(where: { $0.id == targetRPID }) else {
+            return self
+        }
+        let remaining = existing.filter { $0.id != targetRPID }
+        let removedCount = existing.count - remaining.count
+        let nextCount = replyCount.map { max(remaining.count, $0 - removedCount) }
+        return Comment(
+            rpid: rpid,
+            rootID: rootID,
+            parentID: parentID,
+            dialogID: dialogID,
+            member: member,
+            content: content,
+            like: like,
+            ctime: ctime,
+            replies: remaining,
+            replyCount: nextCount,
+            likeState: likeState,
+            isPinned: isPinned,
+            isUpLiked: isUpLiked,
+            isUpReplied: isUpReplied,
+            translationSwitch: translationSwitch,
+            cardLabels: cardLabels,
+            voteOption: voteOption,
+            isNote: isNote
+        )
+    }
+}
+
+private nonisolated struct CommentUpAction: Decodable, Sendable {
+    let like: Bool?
+    let reply: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case like, reply
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        like = container.decodeLossyBoolIfPresent(forKey: .like)
+        reply = container.decodeLossyBoolIfPresent(forKey: .reply)
+    }
+}
+
+private nonisolated struct CommentReplyControl: Decodable, Sendable {
+    let upLike: Bool?
+    let upReply: Bool?
+    let isUpTop: Bool?
+    let isAdminTop: Bool?
+    let isVoteTop: Bool?
+    let isNote: Bool?
+    let isNoteV2: Bool?
+    let cardLabels: [CommentCardLabel]?
+    let voteOption: CommentVoteOption?
+    let translationSwitch: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case upLike = "up_like"
+        case upReply = "up_reply"
+        case isUpTop = "is_up_top"
+        case isAdminTop = "is_admin_top"
+        case isVoteTop = "is_vote_top"
+        case isNote = "is_note"
+        case isNoteV2 = "is_note_v2"
+        case cardLabels = "card_labels"
+        case voteOption = "vote_option"
+        case translationSwitch = "translation_switch"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        upLike = container.decodeLossyBoolIfPresent(forKey: .upLike)
+        upReply = container.decodeLossyBoolIfPresent(forKey: .upReply)
+        isUpTop = container.decodeLossyBoolIfPresent(forKey: .isUpTop)
+        isAdminTop = container.decodeLossyBoolIfPresent(forKey: .isAdminTop)
+        isVoteTop = container.decodeLossyBoolIfPresent(forKey: .isVoteTop)
+        isNote = container.decodeLossyBoolIfPresent(forKey: .isNote)
+        isNoteV2 = container.decodeLossyBoolIfPresent(forKey: .isNoteV2)
+        cardLabels = try? container.decodeIfPresent([CommentCardLabel].self, forKey: .cardLabels)
+        voteOption = try? container.decodeIfPresent(CommentVoteOption.self, forKey: .voteOption)
+        translationSwitch = container.decodeLossyIntIfPresent(forKey: .translationSwitch)
     }
 }
 
@@ -3220,10 +3762,35 @@ nonisolated struct CommentMember: Decodable, Hashable, Sendable {
     let uname: String?
     let avatar: String?
     let levelInfo: CommentLevelInfo?
+    let isSeniorMember: Bool
+    let vipType: Int
+    let vipStatus: Int
+    let nicknameColor: String?
 
     enum CodingKeys: String, CodingKey {
-        case mid, uname, avatar
+        case mid, uname, avatar, vip
         case levelInfo = "level_info"
+        case isSeniorMember = "is_senior_member"
+    }
+
+    init(
+        mid: String?,
+        uname: String?,
+        avatar: String?,
+        levelInfo: CommentLevelInfo? = nil,
+        isSeniorMember: Bool = false,
+        vipType: Int = 0,
+        vipStatus: Int = 0,
+        nicknameColor: String? = nil
+    ) {
+        self.mid = mid
+        self.uname = uname
+        self.avatar = avatar
+        self.levelInfo = levelInfo
+        self.isSeniorMember = isSeniorMember
+        self.vipType = vipType
+        self.vipStatus = vipStatus
+        self.nicknameColor = nicknameColor
     }
 
     init(from decoder: Decoder) throws {
@@ -3232,6 +3799,19 @@ nonisolated struct CommentMember: Decodable, Hashable, Sendable {
         uname = try container.decodeIfPresent(String.self, forKey: .uname)
         avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
         levelInfo = try container.decodeIfPresent(CommentLevelInfo.self, forKey: .levelInfo)
+        isSeniorMember = (container.decodeLossyIntIfPresent(forKey: .isSeniorMember) ?? 0) == 1
+        let vip = try? container.decodeIfPresent(CommentMemberVIP.self, forKey: .vip)
+        vipType = vip?.vipType ?? 0
+        vipStatus = vip?.vipStatus ?? 0
+        nicknameColor = vip?.nicknameColor
+    }
+
+    nonisolated var hasVIPNicknameColor: Bool {
+        if let nicknameColor,
+           !nicknameColor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return vipStatus == 1 && vipType >= 2
     }
 
     nonisolated var videoOwner: VideoOwner? {
@@ -3251,11 +3831,40 @@ nonisolated struct CommentMember: Decodable, Hashable, Sendable {
     }
 }
 
+private nonisolated struct CommentMemberVIP: Decodable, Sendable {
+    let vipType: Int?
+    let vipStatus: Int?
+    let nicknameColor: String?
+
+    enum CodingKeys: String, CodingKey {
+        case vipType
+        case type
+        case vipStatus
+        case status
+        case nicknameColorSnake = "nickname_color"
+        case nicknameColorCamel = "nicknameColor"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        vipType = container.decodeLossyIntIfPresent(forKey: .vipType)
+            ?? container.decodeLossyIntIfPresent(forKey: .type)
+        vipStatus = container.decodeLossyIntIfPresent(forKey: .vipStatus)
+            ?? container.decodeLossyIntIfPresent(forKey: .status)
+        nicknameColor = try container.decodeIfPresent(String.self, forKey: .nicknameColorSnake)
+            ?? (try container.decodeIfPresent(String.self, forKey: .nicknameColorCamel))
+    }
+}
+
 nonisolated struct CommentLevelInfo: Decodable, Hashable, Sendable {
     let currentLevel: Int?
 
     enum CodingKeys: String, CodingKey {
         case currentLevel = "current_level"
+    }
+
+    init(currentLevel: Int?) {
+        self.currentLevel = currentLevel
     }
 
     init(from decoder: Decoder) throws {
@@ -3264,12 +3873,19 @@ nonisolated struct CommentLevelInfo: Decodable, Hashable, Sendable {
     }
 }
 
+private nonisolated struct CommentWebRichText: Decodable, Sendable {
+    let note: CommentRichNote?
+}
+
 nonisolated struct CommentContent: Decodable, Hashable, Sendable {
     let message: String?
     let emotes: [String: CommentEmote]
     let pictures: [DynamicImageItem]
     let jumpURLs: DynamicJSONValue?
     let mentions: [BiliMention]
+    let topics: [String: CommentTopic]
+    let vote: CommentVoteRef?
+    let richNote: CommentRichNote?
     private let hasGoodsMetadata: Bool
 
     enum CodingKeys: String, CodingKey {
@@ -3282,6 +3898,31 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
         case pictures
         case pics
         case images
+        case topics
+        case vote
+        case richText = "rich_text"
+    }
+
+    init(
+        message: String?,
+        emotes: [String: CommentEmote] = [:],
+        pictures: [DynamicImageItem] = [],
+        jumpURLs: DynamicJSONValue? = nil,
+        mentions: [BiliMention] = [],
+        topics: [String: CommentTopic] = [:],
+        vote: CommentVoteRef? = nil,
+        richNote: CommentRichNote? = nil,
+        hasGoodsMetadata: Bool = false
+    ) {
+        self.message = message
+        self.emotes = emotes
+        self.pictures = pictures
+        self.jumpURLs = jumpURLs
+        self.mentions = mentions
+        self.topics = topics
+        self.vote = vote
+        self.richNote = richNote
+        self.hasGoodsMetadata = hasGoodsMetadata
     }
 
     init(from decoder: Decoder) throws {
@@ -3299,6 +3940,9 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
             ?? (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .images))
             ?? []
         mentions = BiliMentionExtractor.commentMentions(raw: raw, message: message, jumpURLs: jumpURLs)
+        topics = (try? container.decodeIfPresent([String: CommentTopic].self, forKey: .topics)) ?? [:]
+        vote = try? container.decodeIfPresent(CommentVoteRef.self, forKey: .vote)
+        richNote = (try? container.decodeIfPresent(CommentWebRichText.self, forKey: .richText))?.note
         hasGoodsMetadata = raw?.containsGoodsMetadata == true
     }
 
@@ -3313,18 +3957,53 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
     }
 }
 
+private nonisolated struct CommentEmoteMeta: Decodable, Sendable {
+    let size: Int?
+}
+
 nonisolated struct CommentEmote: Decodable, Hashable, Sendable {
     let text: String?
     let url: String?
     let gifURL: String?
+    let webpURL: String?
     let width: Int?
     let height: Int?
+    let size: Int?
+    let jumpURL: String?
+    let jumpTitle: String?
 
     enum CodingKeys: String, CodingKey {
-        case text, url, width, height
+        case text, url, width, height, size, meta
         case gifURL = "gif_url"
         case gifUrl = "gifUrl"
-        case meta
+        case webpURL = "webp_url"
+        case webpUrl = "webpUrl"
+        case jumpURL = "jump_url"
+        case jumpUrl = "jumpUrl"
+        case jumpTitle = "jump_title"
+        case jumpTitleCamel = "jumpTitle"
+    }
+
+    init(
+        text: String?,
+        url: String?,
+        gifURL: String? = nil,
+        webpURL: String? = nil,
+        width: Int? = nil,
+        height: Int? = nil,
+        size: Int? = nil,
+        jumpURL: String? = nil,
+        jumpTitle: String? = nil
+    ) {
+        self.text = text
+        self.url = url
+        self.gifURL = gifURL
+        self.webpURL = webpURL
+        self.width = width
+        self.height = height
+        self.size = size
+        self.jumpURL = jumpURL
+        self.jumpTitle = jumpTitle
     }
 
     init(from decoder: Decoder) throws {
@@ -3333,12 +4012,28 @@ nonisolated struct CommentEmote: Decodable, Hashable, Sendable {
         url = container.decodeLossyStringIfPresent(forKey: .url)
         gifURL = container.decodeLossyStringIfPresent(forKey: .gifURL)
             ?? container.decodeLossyStringIfPresent(forKey: .gifUrl)
+        webpURL = container.decodeLossyStringIfPresent(forKey: .webpURL)
+            ?? container.decodeLossyStringIfPresent(forKey: .webpUrl)
         width = container.decodeLossyIntIfPresent(forKey: .width)
         height = container.decodeLossyIntIfPresent(forKey: .height)
+        let meta = try? container.decodeIfPresent(CommentEmoteMeta.self, forKey: .meta)
+        size = container.decodeLossyIntIfPresent(forKey: .size) ?? meta?.size
+        jumpURL = container.decodeLossyStringIfPresent(forKey: .jumpURL)
+            ?? container.decodeLossyStringIfPresent(forKey: .jumpUrl)
+        jumpTitle = container.decodeLossyStringIfPresent(forKey: .jumpTitle)
+            ?? container.decodeLossyStringIfPresent(forKey: .jumpTitleCamel)
     }
 
     var displayURL: String? {
-        (url ?? gifURL)?.normalizedBiliURL()
+        (url ?? webpURL ?? gifURL)?.normalizedBiliURL()
+    }
+
+    var animatedPreviewURL: String? {
+        (webpURL ?? gifURL ?? url)?.normalizedBiliURL()
+    }
+
+    var effectiveSizeScale: Int {
+        max(size ?? 1, 1)
     }
 }
 
@@ -4471,6 +5166,176 @@ enum BiliContentFilter {
                 options: [.caseInsensitive, .widthInsensitive]
             ) != nil
         }
+    }
+}
+
+nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
+    let blocksGoodsComments: Bool
+    let blocksAtOnlyComments: Bool
+    let blockedAtMentionLimit: Int
+    let blockedKeywords: [String]
+    let blockedAuthorMIDs: Set<Int64>
+
+    init(
+        blocksGoodsComments: Bool = true,
+        blocksAtOnlyComments: Bool = false,
+        blockedAtMentionLimit: Int = 0,
+        blockedKeywords: [String] = [],
+        blockedAuthorMIDs: Set<Int64> = []
+    ) {
+        self.blocksGoodsComments = blocksGoodsComments
+        self.blocksAtOnlyComments = blocksAtOnlyComments
+        self.blockedAtMentionLimit = max(0, blockedAtMentionLimit)
+        self.blockedKeywords = blockedKeywords
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        self.blockedAuthorMIDs = blockedAuthorMIDs
+    }
+
+    func shouldHide(_ comment: Comment) -> Bool {
+        if let midString = comment.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let mid = Int64(midString),
+           blockedAuthorMIDs.contains(mid) {
+            return true
+        }
+        if blocksGoodsComments, comment.containsGoodsPromotion {
+            return true
+        }
+        if blocksAtOnlyComments, Self.isAtOnlyComment(comment) {
+            return true
+        }
+        if blockedAtMentionLimit > 0 {
+            let mentionCount = comment.content?.mentions.count ?? 0
+            if mentionCount >= blockedAtMentionLimit {
+                return true
+            }
+        }
+        if !blockedKeywords.isEmpty,
+           let message = comment.content?.message,
+           !message.isEmpty,
+           Self.matchesBlockedKeywords(blockedKeywords, in: message) {
+            return true
+        }
+        return false
+    }
+
+    func filter(_ comments: [Comment]) -> [Comment] {
+        comments.compactMap { comment in
+            guard !shouldHide(comment) else { return nil }
+            guard let nested = comment.replies, !nested.isEmpty else {
+                return comment
+            }
+            let filteredNested = nested.filter { !shouldHide($0) }
+            guard filteredNested.count != nested.count else {
+                return comment
+            }
+            return Comment(
+                rpid: comment.rpid,
+                rootID: comment.rootID,
+                parentID: comment.parentID,
+                dialogID: comment.dialogID,
+                member: comment.member,
+                content: comment.content,
+                like: comment.like,
+                ctime: comment.ctime,
+                replies: filteredNested,
+                replyCount: comment.replyCount,
+                likeState: comment.likeState,
+                isPinned: comment.isPinned,
+                isUpLiked: comment.isUpLiked,
+                isUpReplied: comment.isUpReplied
+            )
+        }
+    }
+
+    private static let regexCacheLock = NSLock()
+    private nonisolated(unsafe) static var compiledRegexCache: [String: NSRegularExpression?] = [:]
+
+    private static func cachedRegex(forPattern pattern: String) -> NSRegularExpression? {
+        regexCacheLock.withLock {
+            if let cached = compiledRegexCache[pattern] {
+                return cached
+            }
+            let compiled = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            if compiledRegexCache.count >= 128 {
+                compiledRegexCache.removeAll(keepingCapacity: true)
+            }
+            compiledRegexCache[pattern] = compiled
+            return compiled
+        }
+    }
+
+    static func matchesBlockedKeywords(_ keywords: [String], in message: String) -> Bool {
+        let searchRange = NSRange(message.startIndex..<message.endIndex, in: message)
+        for keyword in keywords {
+            if keyword.count >= 2, keyword.hasPrefix("/"), keyword.hasSuffix("/") {
+                let pattern = String(keyword.dropFirst().dropLast())
+                if !pattern.isEmpty,
+                   let regex = cachedRegex(forPattern: pattern),
+                   regex.firstMatch(in: message, range: searchRange) != nil {
+                    return true
+                }
+            }
+            if message.range(of: keyword, options: [.caseInsensitive, .widthInsensitive]) != nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 匹配仅包含 `@他人`（无正文、无表情、无图片）的纯艾特评论；子楼互评保留前缀后的正文判定。
+    static func isAtOnlyComment(_ comment: Comment) -> Bool {
+        guard let content = comment.content else { return false }
+        let mentions = content.mentions
+        guard !mentions.isEmpty,
+              content.emotes.isEmpty,
+              content.pictures.isEmpty,
+              let message = content.message,
+              !message.isEmpty
+        else {
+            return false
+        }
+
+        let mentionNames = Set(
+            mentions.compactMap { mention -> String? in
+                let trimmed = mention.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return nil }
+                return trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+            }
+        )
+        guard !mentionNames.isEmpty else { return false }
+
+        var index = message.startIndex
+        if let rootID = comment.rootID,
+           let parentID = comment.parentID,
+           rootID != parentID {
+            guard let colonIndex = message.firstIndex(of: ":") else { return false }
+            index = message.index(after: colonIndex)
+        }
+
+        var hasAtToken = false
+        while index < message.endIndex {
+            let character = message[index]
+            if character == " " || character == "\n" || character == "\r" || character == "\t" {
+                index = message.index(after: index)
+                continue
+            }
+            guard character == "@" else { return false }
+            index = message.index(after: index)
+            let nameStart = index
+            while index < message.endIndex {
+                let current = message[index]
+                if current == " " || current == "@" || current == "\n" || current == "\r" || current == "\t" {
+                    break
+                }
+                index = message.index(after: index)
+            }
+            guard index > nameStart else { return false }
+            let token = String(message[nameStart..<index])
+            guard mentionNames.contains(token) else { return false }
+            hasAtToken = true
+        }
+        return hasAtToken
     }
 }
 

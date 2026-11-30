@@ -29,9 +29,10 @@ struct FollowedLiveStrip: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("最常访问")
                     .appTypography(
-                        .commentAuthor,
-                        fallback: .subheadline.weight(.semibold)
+                        .homeCardAuthor,
+                        fallback: .footnote.weight(.semibold)
                     )
+                    .foregroundStyle(CommentPalette.authorName)
                     .padding(.horizontal, 2)
 
                 ScrollView(.horizontal) {
@@ -86,7 +87,6 @@ private struct FollowedLiveAvatarPlaceholder: View {
     var body: some View {
         VStack(spacing: 5) {
             SkeletonBlock(width: 48, height: 48, shape: .circle)
-                .mediaShadow(.regular)
 
             SkeletonBlock(width: 42, height: 10, shape: .capsule)
         }

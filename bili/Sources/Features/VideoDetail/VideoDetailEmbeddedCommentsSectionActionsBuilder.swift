@@ -4,7 +4,9 @@ import Foundation
 struct VideoDetailEmbeddedCommentsSectionActionsBuilder {
     let viewModel: VideoDetailViewModel
     let onReply: (Comment) -> Void
+    var onReplyInThread: ((Comment, Comment) -> Void)? = nil
     let onComposeReply: ((Comment) -> Void)?
+    var onOpenCommentComposer: (() -> Void)? = nil
 
     var actions: VideoDetailCommentsSectionActions {
         VideoDetailCommentsSectionActions(
@@ -23,11 +25,20 @@ struct VideoDetailEmbeddedCommentsSectionActionsBuilder {
                 guard let viewModel else { return }
                 await viewModel.loadMoreComments()
             },
+            loadFoldedComments: { [weak viewModel] in
+                guard let viewModel else { return }
+                await viewModel.loadFoldedComments()
+            },
             showReplies: { comment in
                 onReply(comment)
             },
+            showReplyInThread: onReplyInThread,
             replyToComment: onComposeReply,
-            showAllComments: nil
+            openCommentComposer: onOpenCommentComposer,
+            showAllComments: nil,
+            hydrateReplyPreviews: { [weak viewModel] comment in
+                viewModel?.hydrateReplyPreviewsIfNeeded(for: comment)
+            }
         )
     }
 }

@@ -20,6 +20,23 @@ final class PlaybackCDNRoutingAndThroughputTests: XCTestCase {
 
         let afterMCDN = PlaybackCDNPreference.akamai.preferredURLs(primary: mcdnResource, backups: [cosov, akamai])
         XCTAssertEqual(afterMCDN.primary?.absoluteString, akamai.absoluteString)
+
+        // Explicit Akamai choice must remain primary even on cellular networks,
+        // while automatic/backup modes continue prioritizing Bili domains on cellular.
+        let akamaiOnCellular = PlaybackCDNPreference.akamai.preferredURLs(
+            primary: cosov,
+            backups: [akamai],
+            isCellularNetwork: true
+        )
+        XCTAssertEqual(akamaiOnCellular.primary?.absoluteString, akamai.absoluteString)
+        XCTAssertEqual(akamaiOnCellular.backups.map(\.absoluteString), [cosov.absoluteString])
+
+        let autoOnCellular = PlaybackCDNPreference.automatic.preferredURLs(
+            primary: akamai,
+            backups: [cosov],
+            isCellularNetwork: true
+        )
+        XCTAssertEqual(autoOnCellular.primary?.absoluteString, cosov.absoluteString)
     }
 
     func testAkamaiWithoutSignedBackupPreservesOriginalURLAndRejectsLookalikeHost() {

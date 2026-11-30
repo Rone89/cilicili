@@ -113,6 +113,9 @@ private final class PlayerRemoteControlSession {
     private var currentArtwork: MPMediaItemArtwork?
     private var artworkTask: Task<Void, Never>?
     private var lastMetadataFingerprint: PlayerNowPlayingMetadataFingerprint?
+    private var isReceivingRemoteControlEvents = false
+    private var lastNextTrackEnabled: Bool?
+    private var lastPreviousTrackEnabled: Bool?
 
     private init() {}
 
@@ -122,7 +125,10 @@ private final class PlayerRemoteControlSession {
     ) {
         guard ActivePlaybackCoordinator.shared.isActive(player) else { return }
         configureRemoteCommandsIfNeeded()
-        UIApplication.shared.beginReceivingRemoteControlEvents()
+        if !isReceivingRemoteControlEvents {
+            UIApplication.shared.beginReceivingRemoteControlEvents()
+            isReceivingRemoteControlEvents = true
+        }
         let playerID = ObjectIdentifier(player)
         if currentPlayerID != playerID {
             currentPlayerID = playerID
@@ -150,9 +156,14 @@ private final class PlayerRemoteControlSession {
         let center = MPRemoteCommandCenter.shared()
         center.nextTrackCommand.isEnabled = false
         center.previousTrackCommand.isEnabled = false
+        lastNextTrackEnabled = nil
+        lastPreviousTrackEnabled = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
-        UIApplication.shared.endReceivingRemoteControlEvents()
+        if isReceivingRemoteControlEvents {
+            UIApplication.shared.endReceivingRemoteControlEvents()
+            isReceivingRemoteControlEvents = false
+        }
     }
 
     private func publishNowPlayingMetadata(
@@ -177,8 +188,16 @@ private final class PlayerRemoteControlSession {
         )
 
         let commandCenter = MPRemoteCommandCenter.shared()
-        commandCenter.nextTrackCommand.isEnabled = player.canRequestNextTrack
-        commandCenter.previousTrackCommand.isEnabled = player.canRequestPreviousTrack
+        let nextEnabled = player.canRequestNextTrack
+        if lastNextTrackEnabled != nextEnabled {
+            commandCenter.nextTrackCommand.isEnabled = nextEnabled
+            lastNextTrackEnabled = nextEnabled
+        }
+        let previousEnabled = player.canRequestPreviousTrack
+        if lastPreviousTrackEnabled != previousEnabled {
+            commandCenter.previousTrackCommand.isEnabled = previousEnabled
+            lastPreviousTrackEnabled = previousEnabled
+        }
         updateArtworkIfNeeded(for: player)
         guard force || fingerprint != lastMetadataFingerprint else { return }
         lastMetadataFingerprint = fingerprint
@@ -729,6 +748,8 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         startupMediaWarmupTask = nil
         scrubSeekTask?.cancel()
         scrubSeekTask = nil
+        liveScrubPreviewTask?.cancel()
+        liveScrubPreviewTask = nil
         deferredStartupResumeTask?.cancel()
         deferredStartupResumeTask = nil
         deferredBufferingIndicatorTask?.cancel()
@@ -738,6 +759,8 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         startupResumeRetryGeneration &+= 1
         resumeRecoveryWatchdogTask?.cancel()
         resumeRecoveryWatchdogTask = nil
+        manualResumeFrameObservationTask?.cancel()
+        manualResumeFrameObservationTask = nil
         playbackRecoveryWatchdogTask?.cancel()
         playbackRecoveryWatchdogTask = nil
         appBackgroundResumeRecoveryTask?.cancel()
@@ -756,6 +779,8 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         surfaceMigrationTask = nil
         pictureInPictureStartRetryTask?.cancel()
         pictureInPictureStartRetryTask = nil
+        pictureInPictureInlineRecoveryTask?.cancel()
+        pictureInPictureInlineRecoveryTask = nil
         pictureInPictureStartRetryGeneration &+= 1
         pictureInPicturePossibleObservation?.invalidate()
         pictureInPicturePossibleObservation = nil
@@ -870,7 +895,7 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
     }
 
     private func reactivateAudioSessionForListenPlayback() {
-        PlaybackAudioSession.shared.activate(when: { [weak self] in
+        PlaybackAudioSession.shared.activate(force: true, when: { [weak self] in
             guard let self, !self.isTerminated else { return false }
             return ActivePlaybackCoordinator.shared.isActive(self) && self.wantsAutoplay
         }, completion: { [weak self] succeeded in
@@ -1087,6 +1112,14 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         imageView.isOpaque = true
         imageView.frame = CGRect(origin: .zero, size: image.size)
         return imageView
+    }
+
+    func captureVideoFrameImage() -> UIImage? {
+        guard !isTerminated else { return nil }
+        return firstUsablePlaybackSnapshotImage(
+            engine.currentVideoFrameImage(),
+            engine.currentSurfaceSnapshotImage()
+        )
     }
 
     private func currentVideoFrameSnapshotImage() -> UIImage? {
@@ -4134,14 +4167,18 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         skippedSponsorBlockIDs.removeAll()
         sponsorBlockReportedIDs.removeAll()
         sponsorBlockSearchIndex = 0
-        activeSponsorBlockSegment = nil
+        if activeSponsorBlockSegment != nil {
+            activeSponsorBlockSegment = nil
+        }
+        rescheduleTimeObserverIfNeeded()
     }
 
     func setSponsorBlockEnabled(_ isEnabled: Bool) {
         sponsorBlockEnabled = isEnabled
-        if !isEnabled {
+        if !isEnabled, activeSponsorBlockSegment != nil {
             activeSponsorBlockSegment = nil
         }
+        rescheduleTimeObserverIfNeeded()
     }
 
     func togglePictureInPicture() {
@@ -5058,7 +5095,7 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         if isPreparing || isBuffering || playbackPhase == .waitingForFirstFrame || playbackPhase == .recovering || playbackPhase == .seeking {
             return 0.35
         }
-        if sponsorBlockEnabled, wantsAutoplay, engine.hasMedia {
+        if sponsorBlockEnabled, !sponsorBlockSegments.isEmpty, wantsAutoplay, engine.hasMedia {
             return 0.5
         }
         if wantsAutoplay || isPlaying {
@@ -5073,11 +5110,12 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         let baselineSurfaceGeneration = surfaceAttachmentGeneration
         syncEngineDiagnosticsForPeriodicRefresh()
         if let playbackErrorMessage = engine.playbackErrorMessage {
-            errorMessage = playbackErrorMessage
-            isPreparing = false
-            isPlaying = false
-            wantsAutoplay = false
-            playbackPhase = .failed(playbackErrorMessage)
+            if errorMessage != playbackErrorMessage { errorMessage = playbackErrorMessage }
+            if isPreparing { isPreparing = false }
+            if isPlaying { isPlaying = false }
+            if wantsAutoplay { wantsAutoplay = false }
+            let failedPhase: PlayerPlaybackPhase = .failed(playbackErrorMessage)
+            if playbackPhase != failedPhase { playbackPhase = failedPhase }
             invalidatePictureInPicturePlaybackState()
             syncRemotePlaybackControls()
             return
@@ -5121,7 +5159,7 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
            hasCurrentSurface(generation: baselineSurfaceGeneration) {
             engine.play()
             engine.setPlaybackRate(playbackRate.rawValue)
-            if !hasPresentedPlayback {
+            if !hasPresentedPlayback, !isBuffering {
                 isBuffering = true
             }
         }
@@ -5130,10 +5168,10 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
             isPlaying = shouldDisplayPlaying
         }
         if !clearUserSeekOverlayAfterPlaybackStartsIfNeeded(snapshot: snapshot) {
-            isPlaying = false
-            isPreparing = false
-            isBuffering = true
-            playbackPhase = .seeking
+            if isPlaying { isPlaying = false }
+            if isPreparing { isPreparing = false }
+            if !isBuffering { isBuffering = true }
+            if playbackPhase != .seeking { playbackPhase = .seeking }
             rescheduleTimeObserverIfNeeded(force: true)
             return
         }
@@ -5149,29 +5187,33 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
     }
 
     private func updatePhaseFromSnapshot(_ snapshot: PlayerPlaybackSnapshot) {
-        guard errorMessage == nil else {
-            playbackPhase = .failed(errorMessage)
-            return
-        }
-        if isAwaitingAppBackgroundSurfaceRecovery {
-            isBuffering = true
-            playbackPhase = .buffering
-            return
-        }
-        if isPreparing {
-            playbackPhase = .preparing
+        let nextPhase: PlayerPlaybackPhase
+        if let errorMessage {
+            nextPhase = .failed(errorMessage)
+        } else if isAwaitingAppBackgroundSurfaceRecovery {
+            if !isBuffering {
+                isBuffering = true
+            }
+            nextPhase = .buffering
+        } else if isPreparing {
+            nextPhase = .preparing
         } else if playbackPhase == .recovering {
             if hasPresentedPlayback, snapshot.isPlaying {
-                playbackPhase = .playing
+                nextPhase = .playing
+            } else {
+                nextPhase = .recovering
             }
         } else if isBuffering {
-            playbackPhase = hasPresentedPlayback ? .buffering : .waitingForFirstFrame
+            nextPhase = hasPresentedPlayback ? .buffering : .waitingForFirstFrame
         } else if snapshot.isPlaying {
-            playbackPhase = hasPresentedPlayback ? .playing : .waitingForFirstFrame
+            nextPhase = hasPresentedPlayback ? .playing : .waitingForFirstFrame
         } else if engine.hasMedia {
-            playbackPhase = wantsAutoplay ? .ready : .paused
+            nextPhase = wantsAutoplay ? .ready : .paused
         } else {
-            playbackPhase = .idle
+            nextPhase = .idle
+        }
+        if playbackPhase != nextPhase {
+            playbackPhase = nextPhase
         }
     }
 
@@ -5385,8 +5427,8 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         if countsAsNaturalPlayback, normalizedTime > 0 {
             cancelDeferredBufferingIndicator()
             if hasPresentedPlayback, !isAwaitingAppBackgroundSurfaceRecovery {
-                isBuffering = false
-                loadingProgress = 1
+                if isBuffering { isBuffering = false }
+                if loadingProgress != 1 { loadingProgress = 1 }
             }
             recordStartupResumeRecoveryIfNeeded(currentTime: normalizedTime, source: "playbackTime")
             recordSeekRecoveryIfNeeded(currentTime: normalizedTime, source: "playbackTime")
@@ -6720,16 +6762,18 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
               canActivatePlayback(),
               !sponsorBlockSegments.isEmpty
         else {
-            activeSponsorBlockSegment = nil
+            if activeSponsorBlockSegment != nil { activeSponsorBlockSegment = nil }
             return
         }
 
         guard let segment = sponsorBlockSegment(at: time) else {
-            activeSponsorBlockSegment = nil
+            if activeSponsorBlockSegment != nil { activeSponsorBlockSegment = nil }
             return
         }
 
-        activeSponsorBlockSegment = segment
+        if activeSponsorBlockSegment != segment {
+            activeSponsorBlockSegment = segment
+        }
         guard !skippedSponsorBlockIDs.contains(segment.id) else { return }
         guard let skippedTo = engine.seek(toTime: segment.endTime) else { return }
         skippedSponsorBlockIDs.insert(segment.id)
@@ -6856,9 +6900,12 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
     }
 
     private func syncPictureInPictureState() {
-        isPictureInPictureActive = isNativePictureInPictureActive
+        let nextActive = isNativePictureInPictureActive
             || pictureInPictureController?.isPictureInPictureActive == true
             || engine.isPictureInPictureActive
+        if isPictureInPictureActive != nextActive {
+            isPictureInPictureActive = nextActive
+        }
     }
 
 #if DEBUG

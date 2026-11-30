@@ -9,10 +9,16 @@ struct VideoDetailCommentThreadState {
     var replyThreads: [Int: [Comment]] = [:]
     var replyThreadStates: [Int: LoadingState] = [:]
     var replyThreadPages: [Int: Int] = [:]
+    var replyThreadOffsets: [Int: String] = [:]
     var replyThreadHasMore: [Int: Bool] = [:]
+    var replyThreadSorts: [Int: CommentSort] = [:]
+    var replyThreadFoldCards: [Int: CommentFoldCard] = [:]
+    var replyThreadLoadingFoldIDs: Set<Int> = []
     var replyThreadLoadTokens: [Int: UUID] = [:]
     var dialogThreads: [String: [Comment]] = [:]
     var dialogThreadStates: [String: LoadingState] = [:]
+    var dialogThreadOffsets: [String: String] = [:]
+    var dialogThreadHasMore: [String: Bool] = [:]
     var dialogThreadLoadTokens: [String: UUID] = [:]
     var deepLinkAnchor: VideoDetailCommentThreadAnchor?
 }
@@ -39,10 +45,39 @@ extension VideoDetailViewModel {
         set { commentThreadState.replyThreadPages = newValue }
     }
 
+    var replyThreadOffsets: [Int: String] {
+        get { commentThreadState.replyThreadOffsets }
+        set { commentThreadState.replyThreadOffsets = newValue }
+    }
+
+    var replyThreadFoldCards: [Int: CommentFoldCard] {
+        get { commentThreadState.replyThreadFoldCards }
+        set {
+            commentThreadState.replyThreadFoldCards = newValue
+            syncCommentThreadRenderStore()
+        }
+    }
+
+    var replyThreadLoadingFoldIDs: Set<Int> {
+        get { commentThreadState.replyThreadLoadingFoldIDs }
+        set {
+            commentThreadState.replyThreadLoadingFoldIDs = newValue
+            syncCommentThreadRenderStore()
+        }
+    }
+
     var replyThreadHasMore: [Int: Bool] {
         get { commentThreadState.replyThreadHasMore }
         set {
             commentThreadState.replyThreadHasMore = newValue
+            syncCommentThreadRenderStore()
+        }
+    }
+
+    var replyThreadSorts: [Int: CommentSort] {
+        get { commentThreadState.replyThreadSorts }
+        set {
+            commentThreadState.replyThreadSorts = newValue
             syncCommentThreadRenderStore()
         }
     }
@@ -64,6 +99,19 @@ extension VideoDetailViewModel {
         get { commentThreadState.dialogThreadStates }
         set {
             commentThreadState.dialogThreadStates = newValue
+            syncCommentThreadRenderStore()
+        }
+    }
+
+    var dialogThreadOffsets: [String: String] {
+        get { commentThreadState.dialogThreadOffsets }
+        set { commentThreadState.dialogThreadOffsets = newValue }
+    }
+
+    var dialogThreadHasMore: [String: Bool] {
+        get { commentThreadState.dialogThreadHasMore }
+        set {
+            commentThreadState.dialogThreadHasMore = newValue
             syncCommentThreadRenderStore()
         }
     }

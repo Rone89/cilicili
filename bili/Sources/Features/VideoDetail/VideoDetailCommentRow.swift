@@ -6,6 +6,7 @@ struct CommentRow: View, Equatable {
     let item: VideoDetailCommentDisplayItem
     let style: CommentSectionStyle
     let showReplies: () -> Void
+    let showReplyInThread: ((Comment) -> Void)?
     let replyToComment: ((Comment) -> Void)?
     let onExpandText: (() -> Void)?
 
@@ -16,12 +17,14 @@ struct CommentRow: View, Equatable {
         item: VideoDetailCommentDisplayItem,
         style: CommentSectionStyle,
         showReplies: @escaping () -> Void,
+        showReplyInThread: ((Comment) -> Void)? = nil,
         replyToComment: ((Comment) -> Void)? = nil,
         onExpandText: (() -> Void)? = nil
     ) {
         self.item = item
         self.style = style
         self.showReplies = showReplies
+        self.showReplyInThread = showReplyInThread
         self.replyToComment = replyToComment
         self.onExpandText = onExpandText
     }
@@ -30,6 +33,7 @@ struct CommentRow: View, Equatable {
         lhs.item == rhs.item
             && lhs.style == rhs.style
             && lhs.longPressCommentActionsEnabled == rhs.longPressCommentActionsEnabled
+            && (lhs.showReplyInThread != nil) == (rhs.showReplyInThread != nil)
             && (lhs.replyToComment != nil) == (rhs.replyToComment != nil)
             && (lhs.onExpandText != nil) == (rhs.onExpandText != nil)
     }
@@ -42,15 +46,15 @@ struct CommentRow: View, Equatable {
             CommentAvatar(
                 urlString: display.avatarURLString,
                 owner: display.authorOwner,
-                size: 38
+                size: CommentRowMetrics.avatarSize
             )
         } header: {
             CommentRowHeader(comment: comment, display: display)
         } bodyContent: {
-            CommentBodyText(
-                content: comment.content,
+            CommentTranslatableBodyView(
+                comment: comment,
                 font: .subheadline,
-                textColor: .primary,
+                textColor: CommentPalette.bodyText,
                 emoteSize: 21,
                 typographyRole: .commentBody,
                 onNonLinkTap: commentTapAction,
@@ -67,6 +71,7 @@ struct CommentRow: View, Equatable {
                 display: display,
                 isEnabled: style.showsReplyPreviewContainer,
                 showReplies: showReplies,
+                showReplyInThread: showReplyInThread,
                 replyToComment: replyToComment
             )
         }
@@ -74,7 +79,8 @@ struct CommentRow: View, Equatable {
             longPressEnabled: longPressCommentActionsEnabled,
             text: comment.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: comment
         )
     }
 

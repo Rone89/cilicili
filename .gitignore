@@ -50,6 +50,7 @@ Signing/password.txt
 Local.xcconfig
 Config/Signing.local.xcconfig
 Config/Signing.local.env
+Config/LocalDeviceInstall.env
 Config/Secrets*.plist
 Config/Local*.plist
 

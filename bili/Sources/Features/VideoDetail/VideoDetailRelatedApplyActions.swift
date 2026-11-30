@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 extension VideoDetailViewModel {
     func applyLoadedRelatedVideos(_ videos: [VideoItem]) {
@@ -43,18 +43,46 @@ extension VideoDetailViewModel {
         return true
     }
 
+    static func relatedArtworkPrefetchSpec(
+        layoutWidth: CGFloat,
+        displayScale: CGFloat,
+        prefersConservativePlayback: Bool
+    ) -> (coverSize: CGSize, maximumPixelLength: Int, targetPixelSize: Int) {
+        let coverSize = VideoDetailRelatedListLayout(layoutWidth: layoutWidth).coverSize
+        let maximumPixelLength = prefersConservativePlayback
+            ? VideoDetailRelatedStyle.conservativeCoverMaximumPixelLength
+            : VideoDetailRelatedStyle.standardCoverMaximumPixelLength
+        let targetPixelSize = String.biliThumbnailMaxPixelSide(
+            fitting: coverSize,
+            scale: displayScale,
+            maximumPixelLength: maximumPixelLength
+        )
+        return (coverSize, maximumPixelLength, targetPixelSize)
+    }
+
     func prefetchRelatedArtwork(_ videos: [VideoItem]) {
         let bvid = detail.bvid
         let usesCompactArtwork = shouldUseCompactRelatedArtwork
         let prefetchLimit = usesCompactArtwork ? 2 : 3
-        let width = usesCompactArtwork ? 300 : 360
-        let height = Int((Double(width) * 9.0 / 16.0).rounded())
-        let targetPixelSize = usesCompactArtwork ? 300 : 360
+        let activeScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let screenWidth = activeScene?.screen.bounds.width ?? 390
+        let displayScale = activeScene?.screen.scale ?? 3
+        let spec = Self.relatedArtworkPrefetchSpec(
+            layoutWidth: screenWidth,
+            displayScale: displayScale,
+            prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback
+        )
         let sources = videos.prefix(prefetchLimit).compactMap { video -> RemoteImageSource? in
-            guard let pic = video.pic?.normalizedBiliURL(),
-                  let url = URL(string: pic.biliCoverThumbnailURL(width: width, height: height))
-            else { return nil }
-            return RemoteImageSource(url: url, fallbackURL: URL(string: pic))
+            let display = VideoCardDisplayModel(video: video)
+            guard let url = display.coverThumbnailURL(
+                fitting: spec.coverSize,
+                scale: displayScale,
+                maximumPixelLength: spec.maximumPixelLength
+            ) else { return nil }
+            return RemoteImageSource(url: url, fallbackURL: display.sourceCoverURL)
         }
         guard !sources.isEmpty else { return }
         cancelRelatedArtworkPrefetchTask(advancesGeneration: false)
@@ -74,7 +102,7 @@ extension VideoDetailViewModel {
             else { return }
             await RemoteImageCache.shared.prefetch(
                 sources,
-                targetPixelSize: targetPixelSize,
+                targetPixelSize: spec.targetPixelSize,
                 maximumConcurrentLoads: usesCompactArtwork ? 1 : 2
             )
         }

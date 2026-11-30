@@ -20,6 +20,7 @@ struct BiliPlayerNativeControlsHost: View {
                 && context.configuration.onShowDanmakuSettings != nil,
             canToggleFullscreen: context.configuration.canToggleFullscreen,
             isFullscreenActive: isFullscreenActive,
+            controlsLeadingAccessory: context.configuration.controlsLeadingAccessory,
             controlsAccessory: context.configuration.controlsAccessory,
             controlsCenterAccessory: context.configuration.controlsCenterAccessory,
             progressStyle: progressStyle,

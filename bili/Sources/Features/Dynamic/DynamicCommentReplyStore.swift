@@ -13,13 +13,34 @@ final class DynamicCommentReplyStore: ObservableObject {
     private let commentOID: String?
     private let commentType: Int?
     private let api: BiliAPIClient
-    private var blocksGoodsComments: Bool
+    private var filterPolicy: BiliCommentFilterPolicy
 
-    init(commentOID: String?, commentType: Int?, api: BiliAPIClient, blocksGoodsComments: Bool) {
+    init(
+        commentOID: String?,
+        commentType: Int?,
+        api: BiliAPIClient,
+        filterPolicy: BiliCommentFilterPolicy
+    ) {
         self.commentOID = commentOID
         self.commentType = commentType
         self.api = api
-        self.blocksGoodsComments = blocksGoodsComments
+        self.filterPolicy = filterPolicy
+    }
+
+    convenience init(commentOID: String?, commentType: Int?, api: BiliAPIClient, blocksGoodsComments: Bool) {
+        let base = api.libraryStore.commentFilterPolicy
+        self.init(
+            commentOID: commentOID,
+            commentType: commentType,
+            api: api,
+            filterPolicy: BiliCommentFilterPolicy(
+                blocksGoodsComments: blocksGoodsComments,
+                blocksAtOnlyComments: base.blocksAtOnlyComments,
+                blockedAtMentionLimit: base.blockedAtMentionLimit,
+                blockedKeywords: base.blockedKeywords,
+                blockedAuthorMIDs: base.blockedAuthorMIDs
+            )
+        )
     }
 
     convenience init(item: DynamicFeedItem, api: BiliAPIClient, blocksGoodsComments: Bool) {
@@ -43,9 +64,47 @@ final class DynamicCommentReplyStore: ObservableObject {
     }
 
     func setBlocksGoodsComments(_ isEnabled: Bool) {
-        guard blocksGoodsComments != isEnabled else { return }
-        blocksGoodsComments = isEnabled
+        let updated = BiliCommentFilterPolicy(
+            blocksGoodsComments: isEnabled,
+            blocksAtOnlyComments: filterPolicy.blocksAtOnlyComments,
+            blockedAtMentionLimit: filterPolicy.blockedAtMentionLimit,
+            blockedKeywords: filterPolicy.blockedKeywords,
+            blockedAuthorMIDs: filterPolicy.blockedAuthorMIDs
+        )
+        setFilterPolicy(updated)
+    }
+
+    func setFilterPolicy(_ policy: BiliCommentFilterPolicy) {
+        guard filterPolicy != policy else { return }
+        filterPolicy = policy
         resetFilteredContent()
+    }
+
+    func removeReplyLocally(rpid: Int) {
+        updateSnapshot { state in
+            state.replyThreads[rpid] = nil
+            for key in state.replyThreads.keys {
+                state.replyThreads[key] = state.replyThreads[key]?.filter { $0.id != rpid }
+            }
+            for key in state.dialogThreads.keys {
+                state.dialogThreads[key] = state.dialogThreads[key]?.filter { $0.id != rpid }
+            }
+        }
+    }
+
+    func removeRepliesByAuthorLocally(mid: Int64) {
+        let midText = String(mid)
+        func matchesAuthor(_ comment: Comment) -> Bool {
+            comment.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines) == midText
+        }
+        updateSnapshot { state in
+            for key in state.replyThreads.keys {
+                state.replyThreads[key] = state.replyThreads[key]?.filter { !matchesAuthor($0) }
+            }
+            for key in state.dialogThreads.keys {
+                state.dialogThreads[key] = state.dialogThreads[key]?.filter { !matchesAuthor($0) }
+            }
+        }
     }
 
     private func resetFilteredContent() {
@@ -70,7 +129,9 @@ final class DynamicCommentReplyStore: ObservableObject {
             state: snapshot.replyStates[comment.id] ?? .idle,
             replies: replies,
             replyItems: replyItems(for: comment, replies: replies),
-            hasMoreReplies: hasMoreReplies(for: comment, loadedCount: replies.count)
+            hasMoreReplies: hasMoreReplies(for: comment, loadedCount: replies.count),
+            foldCard: snapshot.replyFoldCards[comment.id],
+            isLoadingFoldedReplies: snapshot.replyLoadingFoldIDs.contains(comment.id)
         )
     }
 
@@ -109,14 +170,80 @@ final class DynamicCommentReplyStore: ObservableObject {
         snapshot.replyStates[comment.id] ?? .idle
     }
 
-    func loadReplies(for comment: Comment) async {
-        guard snapshot.replyThreads[comment.id] == nil else { return }
+    func replySort(for comment: Comment) -> CommentSort {
+        snapshot.replySorts[comment.id] ?? api.libraryStore.defaultCommentReplySort
+    }
+
+    func loadReplies(for comment: Comment, focusReplyID: Int? = nil) async {
+        if let existing = snapshot.replyThreads[comment.id] {
+            if let focusReplyID, !existing.contains(where: { $0.id == focusReplyID }) {
+                // 需要按指定回复重新锚定加载第一页
+            } else {
+                return
+            }
+        }
         let generation = nextReplyLoadGeneration(for: comment.id)
         updateSnapshot {
             $0.replyPages[comment.id] = 0
             $0.replyHasMore[comment.id] = true
         }
-        _ = await loadReplyPage(for: comment, reset: true, generation: generation)
+        _ = await loadReplyPage(for: comment, reset: true, generation: generation, focusReplyID: focusReplyID)
+    }
+
+    func hydratePreviewRepliesIfNeeded(for comment: Comment) async -> [Comment]? {
+        if let cached = snapshot.replyThreads[comment.id], !cached.isEmpty {
+            return filteredComments(cached)
+        }
+        if snapshot.replyStates[comment.id]?.isLoading == true {
+            return nil
+        }
+        guard let oid = commentOID,
+              !oid.isEmpty,
+              let type = commentType
+        else {
+            return nil
+        }
+
+        let sort = replySort(for: comment)
+        let generation = replyLoadGenerations[comment.id] ?? 0
+        guard let page = try? await api.fetchCommentReplies(
+            oid: oid,
+            type: type,
+            root: comment.rpid,
+            page: 1,
+            sort: sort,
+            offset: nil,
+            rpid: nil
+        ) else {
+            return nil
+        }
+        guard (replyLoadGenerations[comment.id] ?? 0) == generation else {
+            return nil
+        }
+        if let existing = snapshot.replyThreads[comment.id], !existing.isEmpty {
+            return filteredComments(existing)
+        }
+        let fetched = filteredComments(page.replies ?? [])
+        guard !fetched.isEmpty else { return nil }
+
+        let merged = uniqueComments(fetched)
+        let hasMore = CommentThreadPaginationPolicy.hasMoreReplies(
+            page: page,
+            requestedPage: 1,
+            requestOffset: nil,
+            reset: true,
+            existingCount: 0,
+            mergedCount: merged.count
+        )
+        updateSnapshot {
+            $0.replyThreads[comment.id] = merged
+            $0.replyPages[comment.id] = 1
+            $0.replyOffsets[comment.id] = hasMore ? page.cursor?.effectiveNext : nil
+            $0.replyFoldCards[comment.id] = page.foldCard
+            $0.replyHasMore[comment.id] = hasMore
+            $0.replyStates[comment.id] = .loaded
+        }
+        return merged
     }
 
     func reloadReplies(for comment: Comment) async {
@@ -126,6 +253,17 @@ final class DynamicCommentReplyStore: ObservableObject {
             $0.replyHasMore[comment.id] = true
         }
         _ = await loadReplyPage(for: comment, reset: true, generation: generation)
+    }
+
+    func selectReplySort(_ sort: CommentSort, for comment: Comment) async {
+        guard replySort(for: comment) != sort else { return }
+        let generation = nextReplyLoadGeneration(for: comment.id)
+        updateSnapshot {
+            $0.replySorts[comment.id] = sort
+            $0.replyPages[comment.id] = 0
+            $0.replyHasMore[comment.id] = true
+        }
+        _ = await loadReplyPage(for: comment, reset: true, sort: sort, generation: generation)
     }
 
     func loadMoreReplies(for comment: Comment) async {
@@ -162,7 +300,8 @@ final class DynamicCommentReplyStore: ObservableObject {
         let replies = dialogReplies(for: root, reply: reply)
         return DynamicCommentDialogSnapshot(
             state: snapshot.dialogStates[key] ?? .idle,
-            items: dialogItems(for: root, key: key, replies: replies)
+            items: dialogItems(for: root, key: key, replies: replies),
+            hasMore: snapshot.dialogHasMore[key] ?? false
         )
     }
 
@@ -170,13 +309,57 @@ final class DynamicCommentReplyStore: ObservableObject {
         let key = dialogKey(root: root, reply: reply)
         guard snapshot.dialogThreads[key] == nil else { return }
         let generation = nextDialogLoadGeneration(for: key)
-        await loadDialogPage(for: root, reply: reply, generation: generation)
+        await loadDialogPage(for: root, reply: reply, reset: true, generation: generation)
     }
 
     func reloadDialog(for root: Comment, reply: Comment) async {
         let key = dialogKey(root: root, reply: reply)
         let generation = nextDialogLoadGeneration(for: key)
-        await loadDialogPage(for: root, reply: reply, generation: generation)
+        await loadDialogPage(for: root, reply: reply, reset: true, generation: generation)
+    }
+
+    func loadMoreDialog(for root: Comment, reply: Comment) async {
+        let key = dialogKey(root: root, reply: reply)
+        guard snapshot.dialogHasMore[key] == true,
+              !(snapshot.dialogStates[key]?.isLoading ?? false)
+        else { return }
+        let generation = dialogLoadGenerations[key] ?? nextDialogLoadGeneration(for: key)
+        await loadDialogPage(for: root, reply: reply, reset: false, generation: generation)
+    }
+
+    func insertSubmittedReply(
+        _ submitted: Comment,
+        rootID: Int,
+        parentID: Int?
+    ) {
+        updateSnapshot { state in
+            var existing = state.replyThreads[rootID] ?? []
+            if !existing.contains(where: { $0.id == submitted.id }) {
+                if let parentID,
+                   parentID != rootID,
+                   let parentIndex = existing.firstIndex(where: { $0.id == parentID }) {
+                    existing.insert(submitted, at: parentIndex + 1)
+                } else {
+                    existing.insert(submitted, at: 0)
+                }
+            }
+            state.replyThreads[rootID] = existing
+            if state.replyStates[rootID] == nil || state.replyStates[rootID] == .idle {
+                state.replyStates[rootID] = .loaded
+            }
+
+            let rootPrefix = "\(rootID)-"
+            for (key, dialogReplies) in state.dialogThreads where key.hasPrefix(rootPrefix) {
+                let matchesDialogID = submitted.dialogID.map { $0 > 0 && key == "\(rootID)-\($0)" } ?? false
+                let matchesParent = parentID.map { id in dialogReplies.contains(where: { $0.id == id }) } ?? false
+                guard matchesDialogID || matchesParent else { continue }
+                if !dialogReplies.contains(where: { $0.id == submitted.id }) {
+                    var updated = dialogReplies
+                    updated.append(submitted)
+                    state.dialogThreads[key] = updated
+                }
+            }
+        }
     }
 
     private func nextReplyLoadGeneration(for commentID: Int) -> Int {
@@ -196,7 +379,8 @@ final class DynamicCommentReplyStore: ObservableObject {
         reset: Bool,
         sort: CommentSort? = nil,
         generation: Int,
-        cookieHeader: String? = nil
+        cookieHeader: String? = nil,
+        focusReplyID: Int? = nil
     ) async -> DynamicCommentRefreshOutcome {
         guard generation == replyLoadGenerations[comment.id] else { return .superseded }
         guard let oid = commentOID, let type = commentType else {
@@ -207,33 +391,59 @@ final class DynamicCommentReplyStore: ObservableObject {
         updateSnapshot { $0.replyStates[comment.id] = .loading }
         do {
             let nextPage = reset ? 1 : (snapshot.replyPages[comment.id] ?? 1) + 1
-            let resolvedCookieHeader: String
-            if let cookieHeader {
-                resolvedCookieHeader = cookieHeader
-            } else {
-                resolvedCookieHeader = await api.interactionRequestContext().cookieHeader
-            }
+            let requestOffset = reset ? nil : snapshot.replyOffsets[comment.id]
             guard generation == replyLoadGenerations[comment.id] else { return .superseded }
             let page = try await api.fetchCommentReplies(
                 oid: oid,
                 type: type,
                 root: comment.rpid,
                 page: nextPage,
-                sort: sort,
-                cookieHeader: resolvedCookieHeader
+                sort: sort ?? replySort(for: comment),
+                cookieHeader: cookieHeader,
+                offset: requestOffset,
+                rpid: reset ? focusReplyID : nil
             )
             guard generation == replyLoadGenerations[comment.id] else { return .superseded }
             let fetchedReplies = filteredComments(page.replies ?? [])
-            let existingReplies = reset
-                ? filteredComments(comment.replies ?? [])
-                : filteredComments(snapshot.replyThreads[comment.id] ?? comment.replies ?? [])
-            let replies = uniqueComments(reset
-                ? fetchedReplies + existingReplies
-                : existingReplies + fetchedReplies)
+            let existingCount: Int
+            var replies: [Comment]
+            if reset {
+                existingCount = 0
+                replies = fetchedReplies.isEmpty
+                    ? filteredComments(comment.replies ?? [])
+                    : uniqueComments(fetchedReplies)
+                if let focusReplyID,
+                   !replies.contains(where: { $0.id == focusReplyID }),
+                   let preview = filteredComments(comment.replies ?? []).first(where: { $0.id == focusReplyID }) {
+                    replies.append(preview)
+                }
+            } else {
+                let existingReplies = filteredComments(snapshot.replyThreads[comment.id] ?? comment.replies ?? [])
+                existingCount = existingReplies.count
+                replies = uniqueComments(existingReplies + fetchedReplies)
+            }
+            let hasMore = CommentThreadPaginationPolicy.hasMoreReplies(
+                page: page,
+                requestedPage: nextPage,
+                requestOffset: requestOffset,
+                reset: reset,
+                existingCount: existingCount,
+                mergedCount: replies.count
+            )
             updateSnapshot {
                 $0.replyThreads[comment.id] = replies
                 $0.replyPages[comment.id] = nextPage
-                $0.replyHasMore[comment.id] = page.hasMoreReplyPages(requestedPage: nextPage)
+                if hasMore, let nextOffset = page.cursor?.effectiveNext {
+                    $0.replyOffsets[comment.id] = nextOffset
+                } else {
+                    $0.replyOffsets[comment.id] = nil
+                }
+                if let foldCard = page.foldCard {
+                    $0.replyFoldCards[comment.id] = foldCard
+                } else if reset {
+                    $0.replyFoldCards[comment.id] = nil
+                }
+                $0.replyHasMore[comment.id] = hasMore
                 $0.replyStates[comment.id] = .loaded
             }
             return .refreshed
@@ -250,12 +460,48 @@ final class DynamicCommentReplyStore: ObservableObject {
         }
     }
 
-    private func loadDialogPage(for root: Comment, reply: Comment, generation: Int) async {
+    func loadFoldedReplies(for comment: Comment) async {
+        guard let oid = commentOID,
+              let type = commentType,
+              let foldCard = snapshot.replyFoldCards[comment.id],
+              !snapshot.replyLoadingFoldIDs.contains(comment.id)
+        else { return }
+        let generation = replyLoadGenerations[comment.id] ?? nextReplyLoadGeneration(for: comment.id)
+        updateSnapshot { _ = $0.replyLoadingFoldIDs.insert(comment.id) }
+        defer { updateSnapshot { _ = $0.replyLoadingFoldIDs.remove(comment.id) } }
+        do {
+            let page = try await api.fetchFoldedComments(oid: oid, type: type, foldCard: foldCard)
+            guard generation == replyLoadGenerations[comment.id], !Task.isCancelled else { return }
+            let existing = filteredComments(snapshot.replyThreads[comment.id] ?? comment.replies ?? [])
+            let merged = uniqueComments(existing + filteredComments(page.replies ?? []))
+            updateSnapshot {
+                $0.replyThreads[comment.id] = merged
+                $0.replyFoldCards[comment.id] = nil
+            }
+        } catch {
+            if !Task.isCancelled {
+                updateSnapshot { $0.replyStates[comment.id] = .failed(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func loadDialogPage(
+        for root: Comment,
+        reply: Comment,
+        reset: Bool = true,
+        generation: Int
+    ) async {
         let key = dialogKey(root: root, reply: reply)
         guard generation == dialogLoadGenerations[key] else { return }
         guard let oid = commentOID, let type = commentType else {
             updateSnapshot { $0.dialogStates[key] = .failed("这条动态没有返回评论入口") }
             return
+        }
+        if reset {
+            updateSnapshot {
+                $0.dialogOffsets[key] = nil
+                $0.dialogHasMore[key] = false
+            }
         }
 
         let fallbackReplies = filteredComments(localDialogReplies(root: root, reply: reply))
@@ -263,6 +509,7 @@ final class DynamicCommentReplyStore: ObservableObject {
         guard let dialogID = reply.dialogID, dialogID > 0 else {
             updateSnapshot {
                 $0.dialogThreads[key] = fallbackReplies
+                $0.dialogHasMore[key] = false
                 $0.dialogStates[key] = .loaded
             }
             return
@@ -270,19 +517,40 @@ final class DynamicCommentReplyStore: ObservableObject {
 
         updateSnapshot { $0.dialogStates[key] = .loading }
         do {
-            let context = await api.interactionRequestContext()
+            let offset = reset ? nil : snapshot.dialogOffsets[key]
             guard generation == dialogLoadGenerations[key] else { return }
             let page = try await api.fetchCommentDialog(
                 oid: oid,
                 type: type,
                 root: root.rpid,
                 dialog: dialogID,
-                cookieHeader: context.cookieHeader
+                offset: offset
             )
             guard generation == dialogLoadGenerations[key] else { return }
-            let replies = uniqueComments(filteredComments(page.replies ?? []) + fallbackReplies)
+            let fetchedReplies = filteredComments(page.replies ?? [])
+            let existingCount: Int
+            let resolvedReplies: [Comment]
+            if reset {
+                existingCount = 0
+                let merged = uniqueComments(fetchedReplies + fallbackReplies)
+                resolvedReplies = merged.isEmpty ? fallbackReplies : merged
+            } else {
+                let existing = snapshot.dialogThreads[key] ?? fallbackReplies
+                existingCount = existing.count
+                resolvedReplies = uniqueComments(existing + fetchedReplies)
+            }
+            let nextOffset = page.cursor?.effectiveNext
+            let hasMore = CommentThreadPaginationPolicy.hasMoreDialogReplies(
+                page: page,
+                requestOffset: offset,
+                reset: reset,
+                existingCount: existingCount,
+                mergedCount: resolvedReplies.count
+            )
             updateSnapshot {
-                $0.dialogThreads[key] = replies.isEmpty ? fallbackReplies : replies
+                $0.dialogThreads[key] = resolvedReplies
+                $0.dialogOffsets[key] = hasMore ? nextOffset : nil
+                $0.dialogHasMore[key] = hasMore
                 $0.dialogStates[key] = .loaded
             }
         } catch {
@@ -339,8 +607,7 @@ final class DynamicCommentReplyStore: ObservableObject {
     }
 
     private func filteredComments(_ values: [Comment]) -> [Comment] {
-        guard blocksGoodsComments else { return values }
-        return values.filter { !$0.containsGoodsPromotion }
+        filterPolicy.filter(values)
     }
 
     private func uniqueComments(_ comments: [Comment]) -> [Comment] {

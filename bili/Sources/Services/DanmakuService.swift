@@ -119,6 +119,7 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
     var enablesFloating: Bool
     var enablesTop: Bool
     var enablesBottom: Bool
+    var blocksColorful: Bool
     var maxVisibleCount: Int
 
     nonisolated init(
@@ -133,6 +134,7 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
         enablesFloating: Bool = true,
         enablesTop: Bool = true,
         enablesBottom: Bool = true,
+        blocksColorful: Bool = false,
         maxVisibleCount: Int = DanmakuKitRenderSettings.defaultMaxVisibleCount
     ) {
         self.displayArea = displayArea
@@ -146,6 +148,7 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
         self.enablesFloating = enablesFloating
         self.enablesTop = enablesTop
         self.enablesBottom = enablesBottom
+        self.blocksColorful = blocksColorful
         self.maxVisibleCount = maxVisibleCount
     }
 
@@ -161,6 +164,7 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
         case enablesFloating
         case enablesTop
         case enablesBottom
+        case blocksColorful
         case maxVisibleCount
     }
 
@@ -178,6 +182,7 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
             enablesFloating: try container.decodeIfPresent(Bool.self, forKey: .enablesFloating) ?? true,
             enablesTop: try container.decodeIfPresent(Bool.self, forKey: .enablesTop) ?? true,
             enablesBottom: try container.decodeIfPresent(Bool.self, forKey: .enablesBottom) ?? true,
+            blocksColorful: try container.decodeIfPresent(Bool.self, forKey: .blocksColorful) ?? false,
             maxVisibleCount: try container.decodeIfPresent(Int.self, forKey: .maxVisibleCount)
                 ?? Self.defaultMaxVisibleCount
         )
@@ -205,7 +210,8 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
     }
 
     nonisolated var summaryDescription: String {
-        "当前使用 \(displayArea.title)，上限 \(maxVisibleCountTitle)，字号 \(Int((fontScale * 100).rounded()))%，不透明度 \(Int((opacity * 100).rounded()))%。"
+        let colorfulSuffix = blocksColorful ? "，已屏蔽彩色" : ""
+        return "当前使用 \(displayArea.title)，上限 \(maxVisibleCountTitle)，字号 \(Int((fontScale * 100).rounded()))%，不透明度 \(Int((opacity * 100).rounded()))%\(colorfulSuffix)。"
     }
 
     nonisolated var normalized: DanmakuKitRenderSettings {
@@ -221,6 +227,7 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
             enablesFloating: enablesFloating,
             enablesTop: enablesTop,
             enablesBottom: enablesBottom,
+            blocksColorful: blocksColorful,
             maxVisibleCount: normalizedMaxVisibleCount
         )
     }
@@ -231,21 +238,34 @@ nonisolated struct BiliInlineEmote: Hashable, Sendable {
     let url: String
     let width: Double?
     let height: Double?
+    let size: Int?
+    let jumpURL: String?
+    let jumpTitle: String?
 
     init(
         token: String,
         url: String,
         width: Double? = nil,
-        height: Double? = nil
+        height: Double? = nil,
+        size: Int? = nil,
+        jumpURL: String? = nil,
+        jumpTitle: String? = nil
     ) {
         self.token = token
         self.url = url
         self.width = width
         self.height = height
+        self.size = size
+        self.jumpURL = jumpURL
+        self.jumpTitle = jumpTitle
     }
 
     var displayURL: String? {
         url.normalizedBiliURL()
+    }
+
+    var effectiveSizeScale: Int {
+        max(size ?? 1, 1)
     }
 }
 
@@ -329,6 +349,97 @@ nonisolated enum DanmakuFontWeightOption: String, Codable, CaseIterable, Identif
     }
 }
 
+nonisolated enum DanmakuSendMode: Int, Codable, CaseIterable, Identifiable, Sendable {
+    case scroll = 1
+    case top = 5
+    case bottom = 4
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .scroll:
+            return "滚动"
+        case .top:
+            return "顶部"
+        case .bottom:
+            return "底部"
+        }
+    }
+}
+
+nonisolated enum DanmakuSendFontSize: Int, Codable, CaseIterable, Identifiable, Sendable {
+    case small = 18
+    case standard = 25
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .small:
+            return "小"
+        case .standard:
+            return "标准"
+        }
+    }
+}
+
+/// 点播发弹幕样式偏好（持久化至 LibraryStore，下次打开弹幕输入浮层自动沿用）。
+nonisolated struct DanmakuSendStylePreference: Codable, Equatable, Sendable {
+    static let maxMessageLength = 100
+    static let defaultColorRGB: UInt32 = 0xFF_FF_FF
+    /// B 站标准 14 色预设色板（与 Web/PiliPlus 对齐）。
+    static let presetColors: [UInt32] = [
+        0xFF_FF_FF,
+        0xFE_03_02,
+        0xFF_72_04,
+        0xFF_AA_02,
+        0xFF_D3_02,
+        0xFF_FF_00,
+        0xA0_EE_00,
+        0x00_CD_00,
+        0x01_98_99,
+        0x42_66_BE,
+        0x89_D5_FF,
+        0xCC_02_73,
+        0x22_22_22,
+        0x9B_9B_9B,
+    ]
+
+    var mode: DanmakuSendMode
+    var fontSize: DanmakuSendFontSize
+    var colorRGB: UInt32
+    var isVIPColorful: Bool
+
+    static let `default` = DanmakuSendStylePreference(
+        mode: .scroll,
+        fontSize: .standard,
+        colorRGB: defaultColorRGB,
+        isVIPColorful: false
+    )
+
+    nonisolated init(
+        mode: DanmakuSendMode = .scroll,
+        fontSize: DanmakuSendFontSize = .standard,
+        colorRGB: UInt32 = defaultColorRGB,
+        isVIPColorful: Bool = false
+    ) {
+        self.mode = mode
+        self.fontSize = fontSize
+        self.colorRGB = colorRGB & 0xFF_FF_FF
+        self.isVIPColorful = isVIPColorful
+    }
+
+    nonisolated var normalized: DanmakuSendStylePreference {
+        DanmakuSendStylePreference(
+            mode: mode,
+            fontSize: fontSize,
+            colorRGB: colorRGB & 0xFF_FF_FF,
+            isVIPColorful: isVIPColorful
+        )
+    }
+}
+
 nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
     /// B 站大会员渐变彩色弹幕（Protobuf `DmColorfulType.VipGradualColor = 60001`）。
     static let vipGradualColorType = 60_001
@@ -342,6 +453,7 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
     let text: String
     let senderName: String?
     let inlineEmotes: [String: BiliInlineEmote]
+    let isSelfSent: Bool
 
     init(
         id: String,
@@ -352,7 +464,8 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
         colorful: Int = 0,
         text: String,
         senderName: String? = nil,
-        inlineEmotes: [String: BiliInlineEmote] = [:]
+        inlineEmotes: [String: BiliInlineEmote] = [:],
+        isSelfSent: Bool = false
     ) {
         self.id = id
         self.time = time
@@ -363,10 +476,15 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
         self.text = text
         self.senderName = senderName
         self.inlineEmotes = inlineEmotes
+        self.isSelfSent = isSelfSent
     }
 
     nonisolated var isVIPGradientColorful: Bool {
         colorful == Self.vipGradualColorType
+    }
+
+    nonisolated var isColorful: Bool {
+        colorful != 0 || (color & 0xFF_FF_FF) != DanmakuSendStylePreference.defaultColorRGB
     }
 
     nonisolated var isScrolling: Bool {
@@ -494,6 +612,16 @@ nonisolated final class DanmakuXMLParser: NSObject, XMLParserDelegate {
     }
 }
 
+nonisolated struct DanmakuSegmentParseResult: Sendable {
+    let items: [DanmakuItem]
+    let state: Int
+
+    /// B 站 `DmSegMobileReply.state == 1` 表示 UP 主已关闭弹幕。
+    var isClosedByOwner: Bool {
+        state == 1
+    }
+}
+
 nonisolated struct DanmakuSegmentProtobufParser {
     private let cid: Int
     private let segmentIndex: Int
@@ -506,32 +634,49 @@ nonisolated struct DanmakuSegmentProtobufParser {
     }
 
     func parse(data: Data) throws -> [DanmakuItem] {
-        guard !data.isEmpty else { return [] }
+        try parseResult(data: data).items
+    }
+
+    func parseResult(data: Data) throws -> DanmakuSegmentParseResult {
+        guard !data.isEmpty else {
+            return DanmakuSegmentParseResult(items: [], state: 0)
+        }
         var reader = ProtobufWireReader(data: data)
         var items = [DanmakuItem]()
+        var state = 0
         var elementIndex = 0
         items.reserveCapacity(min(maxItems, 1_200))
 
-        while !reader.isAtEnd, items.count < maxItems {
+        while !reader.isAtEnd {
             let key = try reader.readVarint()
             let fieldNumber = Int(key >> 3)
             let wireType = Int(key & 0x7)
             if fieldNumber == 1, wireType == ProtobufWireType.lengthDelimited {
-                let payload = try reader.readLengthDelimited()
-                if let item = try parseElement(payload, elementIndex: elementIndex) {
-                    items.append(item)
+                if items.count < maxItems {
+                    let payloadRange = try reader.readLengthDelimitedRange()
+                    if let item = try parseElement(
+                        bytes: reader.storage,
+                        range: payloadRange,
+                        elementIndex: elementIndex
+                    ) {
+                        items.append(item)
+                    }
+                    elementIndex += 1
+                } else {
+                    try reader.skipField(wireType: wireType)
                 }
-                elementIndex += 1
+            } else if fieldNumber == 2, wireType == ProtobufWireType.varint {
+                state = Int(try reader.readVarint())
             } else {
                 try reader.skipField(wireType: wireType)
             }
         }
 
-        return items
+        return DanmakuSegmentParseResult(items: items, state: state)
     }
 
-    private func parseElement(_ payload: [UInt8], elementIndex: Int) throws -> DanmakuItem? {
-        var reader = ProtobufWireReader(bytes: payload)
+    private func parseElement(bytes: [UInt8], range: Range<Int>, elementIndex: Int) throws -> DanmakuItem? {
+        var reader = ProtobufWireReader(bytes: bytes, range: range)
         var numericID: UInt64?
         var idString: String?
         var progressMilliseconds: UInt64?
@@ -603,19 +748,25 @@ nonisolated private enum ProtobufWireType {
 }
 
 nonisolated private struct ProtobufWireReader {
-    private let bytes: [UInt8]
-    private var index = 0
+    let storage: [UInt8]
+    private var index: Int
+    private let endIndex: Int
 
     init(data: Data) {
-        self.bytes = Array(data)
+        let buffer = Array(data)
+        self.storage = buffer
+        self.index = 0
+        self.endIndex = buffer.count
     }
 
-    init(bytes: [UInt8]) {
-        self.bytes = bytes
+    init(bytes: [UInt8], range: Range<Int>) {
+        self.storage = bytes
+        self.index = range.lowerBound
+        self.endIndex = range.upperBound
     }
 
     var isAtEnd: Bool {
-        index >= bytes.count
+        index >= endIndex
     }
 
     mutating func readVarint() throws -> UInt64 {
@@ -623,8 +774,8 @@ nonisolated private struct ProtobufWireReader {
         var shift: UInt64 = 0
 
         while shift < 64 {
-            guard index < bytes.count else { throw BiliAPIError.emptyData }
-            let byte = bytes[index]
+            guard index < endIndex else { throw BiliAPIError.emptyData }
+            let byte = storage[index]
             index += 1
             result |= UInt64(byte & 0x7F) << shift
             if byte & 0x80 == 0 {
@@ -636,19 +787,19 @@ nonisolated private struct ProtobufWireReader {
         throw BiliAPIError.emptyData
     }
 
-    mutating func readLengthDelimited() throws -> [UInt8] {
+    mutating func readLengthDelimitedRange() throws -> Range<Int> {
         let length = Int(try readVarint())
-        guard length >= 0, index + length <= bytes.count else {
+        guard length >= 0, index + length <= endIndex else {
             throw BiliAPIError.emptyData
         }
-        let slice = Array(bytes[index..<index + length])
+        let range = index..<(index + length)
         index += length
-        return slice
+        return range
     }
 
     mutating func readString() throws -> String {
-        let payload = try readLengthDelimited()
-        return String(decoding: payload, as: UTF8.self)
+        let range = try readLengthDelimitedRange()
+        return String(decoding: storage[range], as: UTF8.self)
     }
 
     mutating func skipField(wireType: Int) throws {
@@ -668,7 +819,7 @@ nonisolated private struct ProtobufWireReader {
     }
 
     private mutating func skipBytes(_ count: Int) throws {
-        guard count >= 0, index + count <= bytes.count else {
+        guard count >= 0, index + count <= endIndex else {
             throw BiliAPIError.emptyData
         }
         index += count

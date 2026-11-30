@@ -18,7 +18,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
 
     var body: some View {
         if showsBasicPreferences {
-            Section {
+            Section("播放行为") {
                 playbackPreferenceSummary
                 videoDetailAutoplayToggle
                 videoPlaybackOrderPicker
@@ -27,18 +27,21 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 }
                 pictureInPictureToggle
                 playbackHistorySyncThresholdPicker
+            }
+
+            Section("画质与解码") {
                 preferredVideoQualityPicker
                 cellularPreferredVideoQualityPicker
                 videoCodecPreferenceLink
                 playbackCDNLink
                 forceHardwareDecodeToggle
+            }
+
+            Section("手势与播放参数") {
                 threeZoneVerticalGestureToggle
+                pinchFullscreenGestureToggle
                 defaultPlaybackRatePicker
                 subtitlePreferencePicker
-            } header: {
-                Text("播放体验")
-            } footer: {
-                Text(basicPreferencesFooterText)
             }
 
             Section {
@@ -49,9 +52,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 }
                 .accessibilityIdentifier("mine.settings.playback.danmakuDiagnostics")
             } header: {
-                Text("弹幕")
-            } footer: {
-                Text("查看 DanmakuKit 弹幕加载与渲染状态。")
+                MineSettingsSectionHeader("弹幕", info: "查看 DanmakuKit 弹幕加载与渲染状态。")
             }
 
         }
@@ -75,9 +76,12 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                     advancedPlaybackSummary
                 }
             } header: {
-                Text("高级播放设置")
-            } footer: {
-                Text(showsAdvancedPlaybackSettings ? "高级选项会影响播放线路、取流来源和诊断信息；不确定时保持自动即可。" : "遇到地区网络异常或需要诊断时再打开。")
+                MineSettingsSectionHeader(
+                    "高级播放设置",
+                    info: showsAdvancedPlaybackSettings
+                        ? "高级选项会影响播放线路、取流来源和诊断信息；不确定时保持自动即可。"
+                        : "遇到地区网络异常或需要诊断时再打开。"
+                )
             }
         }
     }
@@ -120,18 +124,16 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
         }
     }
 
-    private var basicPreferencesFooterText: String {
-        let base = "关闭详情自动播放后，进入视频详情页会先停在首帧，需手动点播放。播放满 \(libraryStore.playbackHistorySyncThresholdSeconds) 秒后同步观看记录并用于下次续播；未满不会上报。"
-        guard showsLargeScreenRotationSettings else { return base }
-        return "\(base)开启竖屏转横屏自动全屏后，在视频播放页由竖屏旋转至横屏会直接进入全屏，点退出全屏可切回横屏分栏布局。"
-    }
-
     private var videoDetailAutoplayToggle: some View {
         Toggle(isOn: Binding(
             get: { libraryStore.videoDetailAutoplayEnabled },
             set: { libraryStore.setVideoDetailAutoplayEnabled($0) }
         )) {
-            MineSettingsLabel("进入详情自动播放", systemImage: "play.circle")
+            MineSettingsLabel(
+                "进入详情自动播放",
+                systemImage: "play.circle",
+                info: "关闭后，进入视频详情页会先停在首帧，需手动点播放。"
+            )
         }
     }
 
@@ -155,7 +157,11 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             get: { libraryStore.videoDetailLandscapeRotationAutoFullscreenEnabled },
             set: { libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled($0) }
         )) {
-            MineSettingsLabel("竖屏转横屏自动全屏", systemImage: "rectangle.landscape.rotate")
+            MineSettingsLabel(
+                "竖屏转横屏自动全屏",
+                systemImage: "rectangle.landscape.rotate",
+                info: "开启后，在视频播放页由竖屏旋转至横屏会直接进入全屏，点退出全屏可切回横屏分栏布局。"
+            )
         }
         .accessibilityIdentifier("settings.playback.landscapeRotationAutoFullscreen")
     }
@@ -169,7 +175,11 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 Text("\(seconds) 秒").tag(seconds)
             }
         } label: {
-            MineSettingsLabel("观看记录同步门槛", systemImage: "clock.arrow.circlepath")
+            MineSettingsLabel(
+                "观看记录同步门槛",
+                systemImage: "clock.arrow.circlepath",
+                info: "播放满 \(libraryStore.playbackHistorySyncThresholdSeconds) 秒后同步观看记录并用于下次续播；未满不会上报。"
+            )
         }
         .pickerStyle(.menu)
     }
@@ -237,6 +247,20 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
         .accessibilityIdentifier("mine.settings.playback.threeZoneVerticalGesture")
     }
 
+    private var pinchFullscreenGestureToggle: some View {
+        Toggle(isOn: Binding(
+            get: { libraryStore.playerPinchFullscreenGestureEnabled },
+            set: { libraryStore.setPlayerPinchFullscreenGestureEnabled($0) }
+        )) {
+            MineSettingsLabel(
+                "双指缩放全屏",
+                systemImage: "arrow.up.left.and.arrow.down.right",
+                info: "开启后，在视频窗口任意位置双指放大可进入全屏，双指缩小可退出全屏。"
+            )
+        }
+        .accessibilityIdentifier("mine.settings.playback.pinchFullscreenGesture")
+    }
+
     private var playbackStreamSourcePicker: some View {
         Picker(selection: Binding(
             get: { libraryStore.playbackStreamSourcePreference },
@@ -286,12 +310,11 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             get: { libraryStore.prefersBackupAudioURL },
             set: { libraryStore.setPrefersBackupAudioURL($0) }
         )) {
-            VStack(alignment: .leading, spacing: 2) {
-                MineSettingsLabel("音频不跟随手动 CDN", systemImage: "speaker.wave.2")
-                Text("优先采用纯净备用镜像，可减少部分视频无声")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            MineSettingsLabel(
+                "音频不跟随手动 CDN",
+                systemImage: "speaker.wave.2",
+                info: "优先采用纯净备用镜像，可减少部分视频无声。"
+            )
         }
     }
 
@@ -342,7 +365,13 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 Text(policy.title).tag(policy)
             }
         } label: {
-            MineSettingsLabel("CDN 自动测速", systemImage: "arrow.triangle.2.circlepath")
+            MineSettingsLabel(
+                "CDN 自动测速",
+                systemImage: "arrow.triangle.2.circlepath",
+                info: libraryStore.playbackCDNProbeRefreshPolicy == .interval
+                    ? nil
+                    : "App 启动或回到前台时会刷新 CDN 参考；没有真实播放地址时只做 Host 弱参考，不更新自动推荐。"
+            )
         }
         .pickerStyle(.menu)
     }
@@ -363,10 +392,6 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                     systemImage: "timer"
                 )
             }
-        } else {
-            MineSettingsLabel("App 启动或回到前台时会刷新 CDN 参考；没有真实播放地址时只做 Host 弱参考，不更新自动推荐。", systemImage: "bolt.horizontal")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 

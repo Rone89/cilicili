@@ -5,20 +5,30 @@ struct CommentRowHeader: View {
     let display: VideoDetailCommentDisplayModel
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                CommentAuthorIdentity(name: display.authorName, owner: display.authorOwner)
-                    .foregroundStyle(.primary)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                CommentAuthorIdentity(
+                    name: display.authorName,
+                    owner: display.authorOwner,
+                    isVIP: display.isVIPAuthor
+                )
 
-                Spacer(minLength: 0)
+                if display.isPinned {
+                    CommentPinnedBadge()
+                        .alignmentGuide(.firstTextBaseline) { dimensions in
+                            dimensions[.bottom] - 2
+                        }
+                        .fixedSize()
+                }
 
                 if !display.timeText.isEmpty {
                     Text(display.timeText)
-                        .appTypography(.metadata, fallback: .caption)
-                        .foregroundStyle(.secondary)
+                        .appTypography(.commentMeta, fallback: .caption)
+                        .foregroundStyle(CommentPalette.secondaryMeta)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            .frame(minHeight: 38, alignment: .top)
 
             Spacer(minLength: 8)
 

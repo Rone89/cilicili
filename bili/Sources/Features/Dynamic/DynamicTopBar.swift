@@ -8,7 +8,7 @@ struct DynamicTopBar: View {
     @ObservedObject var titleState: FeedChromeTitleState
     let kinds: [DynamicFeedKind]
     let currentKind: DynamicFeedKind
-    var layoutMode: DynamicFeedLayoutMode = .list
+    var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     let onSelect: (DynamicFeedKind) -> Void
     var onSelectLayoutMode: ((DynamicFeedLayoutMode) -> Void)? = nil
 
@@ -62,7 +62,7 @@ struct DynamicTopBarTitle: View {
     var body: some View {
         let progress = state.progress
         Text(AppTab.dynamic.title)
-            .font(.system(size: 32, weight: .bold))
+            .appTypography(.pageTitle, fallback: .largeTitle.bold())
             .foregroundStyle(.primary)
             .lineLimit(1)
             .minimumScaleFactor(0.75)

@@ -16,7 +16,12 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     var placesTopInsetInScrollContent = false
     var interactiveMinimumPlayerHeight = VideoDetailShellLayout.collapsedToolbarHeight
     var contentRevision: Int = 0
+    var swipeTabSwitchEnabled = LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled
+    var tabSwipeDriver: VideoDetailTabSwipeDriver? = nil
+    var contentTapGuard: VideoDetailContentTapGuard? = nil
+    var sheetDriver: VideoDetailContentSheetDriver? = nil
     var onOpenCommentComposer: (() -> Void)?
+    var onOpenDanmakuComposer: (() -> Void)? = nil
     var onSelectionWillChange: ((VideoDetailContentTab) -> Void)? = nil
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     var onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)? = nil
@@ -42,7 +47,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
             isEnabled: managesBottomToolbar && !hasOuterBottomBar,
             isHidden: hidesBottomToolbar,
             selection: toolbarSelection,
-            onOpenCommentComposer: onOpenCommentComposer
+            onOpenDanmakuComposer: onOpenDanmakuComposer
         ))
         .nativeBottomScrollEdgeBlur(isEnabled: !hidesBottomToolbar)
         .nativeBottomScrollEdgeBlurVisibility(isHidden: hidesBottomToolbar)
@@ -50,18 +55,25 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
         .environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)
     }
 
+    @ViewBuilder
     private var tabContent: some View {
+        let usesDirectUIKitSwipe = swipeTabSwitchEnabled && tabSwipeDriver != nil
         ZStack {
             ForEach(VideoDetailContentTab.allCases) { tab in
+                let isSelected = selection == tab
                 page(for: tab)
-                    .opacity(selection == tab ? 1 : 0)
-                    .allowsHitTesting(selection == tab)
-                    .accessibilityHidden(selection != tab)
+                    // When UIKit swipe driver is active, keep SwiftUI opacity at 1 so
+                    // UIKit container `isHidden` & GPU `transform` own 100% of transitions
+                    // with zero SwiftUI `body` redraws during 120Hz drags.
+                    .opacity(usesDirectUIKitSwipe || isSelected ? 1 : 0)
+                    .allowsHitTesting(usesDirectUIKitSwipe || isSelected)
+                    .accessibilityHidden(!isSelected)
+                    .zIndex(isSelected ? 1 : 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
-        .animation(.smooth(duration: 0.28), value: selection)
+        .animation(usesDirectUIKitSwipe ? nil : .smooth(duration: 0.28), value: selection)
         .background(VideoDetailTheme.background)
     }
 
@@ -88,11 +100,13 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                 commentsPage(
                     VideoDetailCommentsPageContext(
                         tab: tab,
-                        topInset: topInset,
+                        topInset: sheetDriver != nil ? 0 : topInset,
                         bottomInset: bottomInset + segmentedPickerHeight + 16,
                         minimumPlayerHeight: interactiveMinimumPlayerHeight,
                         standardHorizontalInset: standardHorizontalInset,
                         isActive: selection == tab,
+                        tabSwipeDriver: tabSwipeDriver,
+                        sheetDriver: sheetDriver,
                         showsBottomEdgeEffect: !hidesBottomToolbar,
                         scrollAdjustment: scrollAdjustment,
                         onScrollOffsetChange: onScrollOffsetChange,
@@ -100,7 +114,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                     )
                 )
             } else {
-                Color.clear
+                Color.clear.allowsHitTesting(false)
             }
         } else if placesTopInsetInScrollContent {
             VideoDetailInteractiveScrollingTabPage(
@@ -113,6 +127,9 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                 minimumPlayerHeight: interactiveMinimumPlayerHeight,
                 bottomEdgeBlurEnabled: !hidesBottomToolbar,
                 isActiveContent: selection == tab,
+                tabSwipeDriver: tab == .detail ? tabSwipeDriver : nil,
+                contentTapGuard: tab == .detail ? contentTapGuard : nil,
+                sheetDriver: sheetDriver,
                 contentRevision: contentRevision,
                 contentMountsSecondaryContent: mountsPageContent,
                 bottomInset: bottomInset + segmentedPickerHeight + 16,
@@ -147,6 +164,9 @@ private struct VideoDetailInteractiveScrollingTabPage<Content: View>: View {
     let minimumPlayerHeight: CGFloat
     let bottomEdgeBlurEnabled: Bool
     let isActiveContent: Bool
+    let tabSwipeDriver: VideoDetailTabSwipeDriver?
+    let contentTapGuard: VideoDetailContentTapGuard?
+    let sheetDriver: VideoDetailContentSheetDriver?
     let contentRevision: Int
     let contentMountsSecondaryContent: Bool
     let bottomInset: CGFloat
@@ -162,10 +182,13 @@ private struct VideoDetailInteractiveScrollingTabPage<Content: View>: View {
                 onScrollOffsetChange: onScrollOffsetChange,
                 onScrollPhaseChange: onScrollPhaseChange,
                 summary: summary,
-                topInset: topInset,
+                topInset: sheetDriver != nil ? 0 : topInset,
                 minimumPlayerHeight: minimumPlayerHeight,
                 bottomEdgeBlurEnabled: bottomEdgeBlurEnabled,
                 isActiveContent: isActiveContent,
+                tabSwipeDriver: tabSwipeDriver,
+                contentTapGuard: contentTapGuard,
+                sheetDriver: sheetDriver,
                 contentRevision: contentRevision,
                 contentMountsSecondaryContent: contentMountsSecondaryContent,
                 bottomInset: bottomInset,
@@ -173,6 +196,58 @@ private struct VideoDetailInteractiveScrollingTabPage<Content: View>: View {
                 content: content
             )
         }
+    }
+}
+
+/// Transparent UIKit root container holding a native nested sheet (`outerScrollView` + `sheetView`
+/// + `grabberView` + `slideView`). Vertical sheet cover/reveal is owned by `sheetChrome`'s outer
+/// `UIScrollView`, while horizontal tab transitions remain strictly on `slideView`.
+@MainActor
+private final class VideoDetailInteractiveScrollContainerView: UIView {
+    let sheetChrome = VideoDetailNestedSheetChrome()
+    let slideView = UIView()
+    let scrollView: VideoDetailEdgeEffectScrollView
+    let touchTravelObserver: VideoDetailTouchTravelObserverGestureRecognizer
+
+    init(
+        scrollView: VideoDetailEdgeEffectScrollView,
+        contentTapGuard: VideoDetailContentTapGuard?
+    ) {
+        self.scrollView = scrollView
+        self.touchTravelObserver = VideoDetailTouchTravelObserverGestureRecognizer(
+            tapGuard: contentTapGuard
+        )
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isOpaque = false
+
+        slideView.backgroundColor = UIColor(VideoDetailTheme.background)
+        slideView.addGestureRecognizer(touchTravelObserver)
+        sheetChrome.install(in: self, wrapping: slideView, innerScrollView: scrollView)
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        slideView.addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.leadingAnchor.constraint(equalTo: slideView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: slideView.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: slideView.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: slideView.bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        sheetChrome.layoutDidChange(bounds: bounds)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !slideView.isHidden, slideView.isUserInteractionEnabled else { return nil }
+        return super.hitTest(point, with: event)
     }
 }
 
@@ -188,6 +263,9 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
     let minimumPlayerHeight: CGFloat
     let bottomEdgeBlurEnabled: Bool
     let isActiveContent: Bool
+    let tabSwipeDriver: VideoDetailTabSwipeDriver?
+    let contentTapGuard: VideoDetailContentTapGuard?
+    let sheetDriver: VideoDetailContentSheetDriver?
     let contentRevision: Int
     let contentMountsSecondaryContent: Bool
     let bottomInset: CGFloat
@@ -198,7 +276,7 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
         Coordinator()
     }
 
-    func makeUIView(context: Context) -> UIScrollView {
+    func makeUIView(context: Context) -> VideoDetailInteractiveScrollContainerView {
         let scrollView = VideoDetailEdgeEffectScrollView()
         scrollView.accessibilityElementsHidden = !isActiveContent
         scrollView.alwaysBounceVertical = true
@@ -206,7 +284,6 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.delegate = context.coordinator
-        scrollView.configureBottomEdgeEffect(enabled: bottomEdgeBlurEnabled, isActiveContent: isActiveContent)
 
         let hostingController = UIHostingController(rootView: scrollContent)
         hostingController.sizingOptions = .intrinsicContentSize
@@ -223,36 +300,91 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
             hostingController.view.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             hostingController.view.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
         ])
-        context.coordinator.hostingController = hostingController
-        context.coordinator.update(
+        let container = VideoDetailInteractiveScrollContainerView(
             scrollView: scrollView,
-            tab: tab,
-            scrollAdjustment: scrollAdjustment,
-            onScrollOffsetChange: onScrollOffsetChange,
-            onScrollPhaseChange: onScrollPhaseChange,
-            bottomInset: bottomInset,
-            contentConfiguration: contentConfiguration
+            contentTapGuard: contentTapGuard
         )
-        return scrollView
-    }
+        container.sheetChrome.setActiveTab(isActiveContent)
+        container.sheetChrome.configureBottomEdgeEffect(
+            enabled: bottomEdgeBlurEnabled,
+            isActiveContent: isActiveContent
+        )
+        container.sheetChrome.attach(to: sheetDriver)
 
-    func updateUIView(_ scrollView: UIScrollView, context: Context) {
-        // Opacity/accessibilityHidden on the SwiftUI wrapper does not reliably
-        // remove a nested UIHostingController's UIKit subtree from VoiceOver.
-        scrollView.accessibilityElementsHidden = !isActiveContent
-        (scrollView as? VideoDetailEdgeEffectScrollView)?.configureBottomEdgeEffect(
-            enabled: bottomEdgeBlurEnabled, isActiveContent: isActiveContent
-        )
-        // This hosting view has its own accessibility root. Hide that root as
-        // well as the scroll view while retaining its layout and scroll offset.
-        context.coordinator.hostingController?.view.isHidden = !isActiveContent
-        context.coordinator.hostingController?.view.accessibilityElementsHidden = !isActiveContent
-        let contentChanged = context.coordinator.contentConfiguration != contentConfiguration
-        if contentChanged {
-            context.coordinator.hostingController?.rootView = scrollContent
-            context.coordinator.contentConfiguration = contentConfiguration
+        let coordinator = context.coordinator
+        coordinator.hostingController = hostingController
+        coordinator.sheetChrome = container.sheetChrome
+        coordinator.tabSwipeDriver = tabSwipeDriver
+        if let tabSwipeDriver {
+            tabSwipeDriver.registerDetailViews(
+                slideView: container.slideView,
+                scrollView: scrollView,
+                hostingView: hostingController.view,
+                isActive: isActiveContent,
+                alignScrollOffset: { [weak coordinator, weak scrollView] offset in
+                    guard let coordinator, let scrollView else { return }
+                    coordinator.alignVirtualScrollOffsetForSwipe(offset, in: scrollView)
+                }
+            )
+        } else {
+            container.slideView.isHidden = !isActiveContent
+            container.slideView.isUserInteractionEnabled = isActiveContent
         }
-        context.coordinator.update(
+        coordinator.update(
+            scrollView: scrollView,
+            tab: tab,
+            scrollAdjustment: scrollAdjustment,
+            onScrollOffsetChange: onScrollOffsetChange,
+            onScrollPhaseChange: onScrollPhaseChange,
+            bottomInset: bottomInset,
+            contentConfiguration: contentConfiguration
+        )
+        return container
+    }
+
+    func updateUIView(_ container: VideoDetailInteractiveScrollContainerView, context: Context) {
+        let scrollView = container.scrollView
+        let coordinator = context.coordinator
+        container.touchTravelObserver.tapGuard = contentTapGuard
+        container.sheetChrome.setActiveTab(isActiveContent)
+        container.sheetChrome.attach(to: sheetDriver)
+        coordinator.sheetChrome = container.sheetChrome
+        if coordinator.tabSwipeDriver !== tabSwipeDriver {
+            coordinator.tabSwipeDriver?.unregisterDetailViews(slideView: container.slideView)
+            coordinator.tabSwipeDriver = tabSwipeDriver
+        }
+        let isSwipeTransitionActive = tabSwipeDriver?.isTransitionActive == true
+        if let tabSwipeDriver {
+            tabSwipeDriver.registerDetailViews(
+                slideView: container.slideView,
+                scrollView: scrollView,
+                hostingView: coordinator.hostingController?.view,
+                isActive: isActiveContent,
+                alignScrollOffset: { [weak coordinator, weak scrollView] offset in
+                    guard let coordinator, let scrollView else { return }
+                    coordinator.alignVirtualScrollOffsetForSwipe(offset, in: scrollView)
+                }
+            )
+        } else {
+            container.slideView.transform = .identity
+            container.slideView.isHidden = !isActiveContent
+            container.slideView.isUserInteractionEnabled = isActiveContent
+            scrollView.accessibilityElementsHidden = !isActiveContent
+            coordinator.hostingController?.view.isHidden = !isActiveContent
+            coordinator.hostingController?.view.accessibilityElementsHidden = !isActiveContent
+        }
+        if !isSwipeTransitionActive {
+            container.sheetChrome.configureBottomEdgeEffect(
+                enabled: bottomEdgeBlurEnabled,
+                isActiveContent: isActiveContent
+            )
+        }
+        let contentChanged = coordinator.contentConfiguration != contentConfiguration
+        if contentChanged {
+            coordinator.hostingController?.rootView = scrollContent
+            coordinator.contentConfiguration = contentConfiguration
+        }
+        coordinator.update(
             scrollView: scrollView,
             tab: tab,
             scrollAdjustment: scrollAdjustment,
@@ -263,19 +395,28 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
         )
     }
 
-    static func dismantleUIView(_ scrollView: UIScrollView, coordinator: Coordinator) {
-        (scrollView as? VideoDetailEdgeEffectScrollView)?.configureBottomEdgeEffect(enabled: false, isActiveContent: false)
-        scrollView.delegate = nil
+    static func dismantleUIView(_ container: VideoDetailInteractiveScrollContainerView, coordinator: Coordinator) {
+        container.touchTravelObserver.tapGuard = nil
+        container.slideView.removeGestureRecognizer(container.touchTravelObserver)
+        container.sheetChrome.configureBottomEdgeEffect(enabled: false, isActiveContent: false)
+        container.sheetChrome.detach()
+        coordinator.sheetChrome = nil
+        coordinator.tabSwipeDriver?.unregisterDetailViews(slideView: container.slideView)
+        coordinator.tabSwipeDriver = nil
+        container.scrollView.delegate = nil
         coordinator.hostingController?.view.removeFromSuperview()
         coordinator.hostingController = nil
     }
 
     private var scrollContent: AnyView {
+        let usesNestedSheet = sheetDriver != nil
         return AnyView(
             VStack(spacing: 0) {
-                Color.clear
-                    .frame(height: topInset)
-                    .accessibilityHidden(true)
+                if topInset > 0.5 {
+                    Color.clear
+                        .frame(height: topInset)
+                        .accessibilityHidden(true)
+                }
                 LazyVStack(spacing: 12) {
                     summary
                     content()
@@ -283,11 +424,18 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
                 .padding(.top, 12)
             }
             .frame(
-                minHeight: VideoDetailShellLayout.scrollContentMinimumHeight(
-                    viewportHeight: viewportHeight,
-                    expandedPlayerHeight: topInset,
-                    minimumPlayerHeight: minimumPlayerHeight
-                ),
+                minHeight: usesNestedSheet
+                    ? max(
+                        viewportHeight
+                            - (sheetDriver?.configuration.topSafeArea ?? 0)
+                            - (sheetDriver?.configuration.restingTopY ?? 0),
+                        0
+                    )
+                    : VideoDetailShellLayout.scrollContentMinimumHeight(
+                        viewportHeight: viewportHeight,
+                        expandedPlayerHeight: topInset,
+                        minimumPlayerHeight: minimumPlayerHeight
+                    ),
                 alignment: .top
             )
             .environment(
@@ -319,6 +467,8 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
     @MainActor
     final class Coordinator: NSObject, UIScrollViewDelegate {
         var hostingController: UIHostingController<AnyView>?
+        weak var tabSwipeDriver: VideoDetailTabSwipeDriver?
+        weak var sheetChrome: VideoDetailNestedSheetChrome?
         fileprivate var contentConfiguration: ContentConfiguration?
         private var tab: VideoDetailContentTab?
         private var onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
@@ -373,18 +523,33 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             guard let tab else { return }
             hasUserScrolled = true
+            sheetChrome?.handleInnerWillBeginDragging(scrollView)
             onScrollPhaseChange?(tab, .tracking)
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard !isApplyingScrollAdjustment, let tab else { return }
+            if sheetChrome?.isSyncingInnerScroll == true {
+                return
+            }
 
             guard hasUserScrolled else {
                 applyVirtualScrollOffset(0, to: scrollView)
                 return
             }
 
-            virtualScrollOffset = max(0, scrollView.contentOffset.y)
+            if sheetChrome?.coordinateInnerDidScroll(scrollView) == true {
+                virtualScrollOffset = max(0, scrollView.contentOffset.y + scrollView.contentInset.top)
+                return
+            }
+
+            let minY = -scrollView.contentInset.top
+            let maxOffsetY = max(
+                minY,
+                scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height
+            )
+            let clampedOffsetY = min(max(minY, scrollView.contentOffset.y), maxOffsetY)
+            virtualScrollOffset = max(0, clampedOffsetY - minY)
 
             reportScrollOffset(
                 tab: tab,
@@ -395,16 +560,30 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             guard let tab else { return }
+            if !decelerate {
+                sheetChrome?.handleInnerDidEndScroll()
+            }
             onScrollPhaseChange?(tab, decelerate ? .decelerating : .idle)
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             guard let tab else { return }
-            applyVirtualScrollOffset(max(0, scrollView.contentOffset.y), to: scrollView)
+            sheetChrome?.handleInnerDidEndScroll()
+            let minY = -scrollView.contentInset.top
+            let maxOffsetY = max(
+                minY,
+                scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height
+            )
+            let clampedOffsetY = min(max(minY, scrollView.contentOffset.y), maxOffsetY)
+            applyVirtualScrollOffset(max(0, clampedOffsetY - minY), to: scrollView)
             if hasUserScrolled {
-                reportScrollOffset(tab: tab, offset: virtualScrollOffset)
+                reportScrollOffset(tab: tab, offset: virtualScrollOffset, immediately: true)
             }
             onScrollPhaseChange?(tab, .idle)
+        }
+
+        func alignVirtualScrollOffsetForSwipe(_ offset: CGFloat, in scrollView: UIScrollView) {
+            applyVirtualScrollOffset(offset, to: scrollView)
         }
 
         private func applyVirtualScrollOffset(
@@ -413,7 +592,7 @@ private struct VideoDetailInteractiveScrollHost<Content: View>: UIViewRepresenta
         ) {
             let normalizedOffset = max(offset, 0)
             virtualScrollOffset = normalizedOffset
-            let contentOffset = normalizedOffset
+            let contentOffset = normalizedOffset - scrollView.contentInset.top
 
             guard abs(scrollView.contentOffset.y - contentOffset) > 0.5 else { return }
             isApplyingScrollAdjustment = true
@@ -535,11 +714,17 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
 /// Declared by the navigation page for the UIKit shell, rather than its child host.
 struct VideoDetailBottomToolbarModifier: ViewModifier {
     @Environment(\.navigationHistoryContext) private var navigationHistory
+    @Environment(\.appThemeTintColor) private var appTintColor
     @State private var usesVerticalRightRail = false
     var isEnabled = true
     let isHidden: Bool
+    var isPausedCollapsedToolbarVisible = false
     @Binding var selection: VideoDetailContentTab
-    let onOpenCommentComposer: (() -> Void)?
+    let onOpenDanmakuComposer: (() -> Void)?
+    var collapsedToolbarTitleStore: VideoDetailDescriptionRenderStore? = nil
+    var collapsedToolbarFallbackTitle: String = ""
+    var onResumeFromCollapsedToolbar: (() -> Void)? = nil
+    var onExpandFromCollapsedToolbar: (() -> Void)? = nil
 
     private func resolveUsesVerticalRightRail(proxy: GeometryProxy) -> Bool {
         if AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
@@ -563,6 +748,37 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     usesVerticalRightRail = nextValue
                 }
                 .toolbar {
+                    if isPausedCollapsedToolbarVisible, !isHidden {
+                        if let onResumeFromCollapsedToolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(action: onResumeFromCollapsedToolbar) {
+                                    Image(systemName: "play.fill")
+                                }
+                                .foregroundStyle(appTintColor)
+                                .tint(appTintColor)
+                                .accessibilityLabel("继续播放")
+                                .accessibilityIdentifier("video.detail.collapsedBar.resume")
+                            }
+                        }
+                        ToolbarItem(placement: .principal) {
+                            VideoDetailCollapsedToolbarTitleView(
+                                store: collapsedToolbarTitleStore,
+                                fallbackTitle: collapsedToolbarFallbackTitle
+                            )
+                        }
+                        .sharedBackgroundVisibility(.hidden)
+                        if let onExpandFromCollapsedToolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(action: onExpandFromCollapsedToolbar) {
+                                    Image(systemName: "chevron.down")
+                                }
+                                .foregroundStyle(.primary)
+                                .tint(.primary)
+                                .accessibilityLabel("展开视频")
+                                .accessibilityIdentifier("video.detail.collapsedBar.expand")
+                            }
+                        }
+                    }
                     if !isHidden {
                         if let navigationHistory {
                             ToolbarItem(placement: .bottomBar) {
@@ -587,14 +803,14 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                     selection = .comments
                                 }
                             }
-                            if let onOpenCommentComposer {
+                            if let onOpenDanmakuComposer {
                                 ToolbarSpacer(.fixed, placement: .bottomBar)
                                 ToolbarItem(placement: .bottomBar) {
-                                    VideoDetailToolbarCommentAction(onComment: onOpenCommentComposer)
+                                    VideoDetailToolbarDanmakuAction(onOpenDanmaku: onOpenDanmakuComposer)
                                 }
                                 .sharedBackgroundVisibility(.automatic)
                             }
-                        } else if let onOpenCommentComposer {
+                        } else if let onOpenDanmakuComposer {
                             ToolbarSpacer(.flexible, placement: .bottomBar)
                             ToolbarItem(placement: .bottomBar) {
                                 VideoDetailToolbarSegmentedPickerView(
@@ -605,7 +821,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                             .sharedBackgroundVisibility(.hidden)
                             ToolbarSpacer(.flexible, placement: .bottomBar)
                             ToolbarItem(placement: .bottomBar) {
-                                VideoDetailToolbarCommentAction(onComment: onOpenCommentComposer)
+                                VideoDetailToolbarDanmakuAction(onOpenDanmaku: onOpenDanmakuComposer)
                             }
                             .sharedBackgroundVisibility(.automatic)
                         } else {
@@ -626,6 +842,49 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private struct VideoDetailCollapsedToolbarTitleView: View {
+    let store: VideoDetailDescriptionRenderStore?
+    let fallbackTitle: String
+
+    var body: some View {
+        if let store {
+            VideoDetailCollapsedToolbarObservedTitleView(
+                store: store,
+                fallbackTitle: fallbackTitle
+            )
+        } else {
+            titleText(fallbackTitle)
+        }
+    }
+
+    @ViewBuilder
+    fileprivate static func renderedTitle(_ text: String) -> some View {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        Text(trimmed.isEmpty ? "视频详情" : trimmed)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .accessibilityIdentifier("video.detail.collapsedBar.title")
+    }
+
+    private func titleText(_ text: String) -> some View {
+        Self.renderedTitle(text)
+    }
+}
+
+private struct VideoDetailCollapsedToolbarObservedTitleView: View {
+    @ObservedObject var store: VideoDetailDescriptionRenderStore
+    let fallbackTitle: String
+
+    var body: some View {
+        let resolved = store.titleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        VideoDetailCollapsedToolbarTitleView.renderedTitle(
+            resolved.isEmpty ? fallbackTitle : resolved
+        )
     }
 }
 

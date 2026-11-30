@@ -11,9 +11,9 @@ enum PlayerNativeProgressStyle: Equatable {
 }
 
 struct PlayerNativeProgressSlider: View {
-    static let bottomEdgeIdleTrackHeight: CGFloat = 2.5
-    static let bottomEdgeEditingTrackHeight: CGFloat = 6.0
-    static let bottomEdgeHitHeight: CGFloat = 16.0
+    static let bottomEdgeIdleTrackHeight: CGFloat = 5.0
+    static let bottomEdgeEditingTrackHeight: CGFloat = 9.0
+    static let bottomEdgeHitHeight: CGFloat = 32.0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.playerScrubProgressOnlyActive) private var isExternallyScrubbing
@@ -37,7 +37,7 @@ struct PlayerNativeProgressSlider: View {
 
     var body: some View {
         GeometryReader { proxy in
-            ZStack(alignment: style.usesEdgeToEdgeBottomAlignment ? .bottomLeading : .leading) {
+            ZStack(alignment: .leading) {
                 progressTrack(width: proxy.size.width)
 
                 if style == .standard {
@@ -51,6 +51,7 @@ struct PlayerNativeProgressSlider: View {
                 PlayerNativeProgressGestureCaptureLayer(
                     isEnabled: effectiveCanSeek,
                     verticalHitPadding: style.usesEdgeToEdgeBottomAlignment ? 0 : -8,
+                    usesFineScrubbing: style.usesEdgeToEdgeBottomAlignment,
                     onScrubChanged: { progress in
                         updateScrub(at: progress)
                     },
@@ -90,17 +91,32 @@ struct PlayerNativeProgressSlider: View {
         if style == .bottomEdgeHairline {
             let isEditing = isVisuallyEditing
             let height = trackHeight
+            let fillWidth = max(0, width * CGFloat(displayProgress))
             ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(Color.white.opacity(isEditing ? 0.34 : 0.26))
+                Capsule()
+                    .fill(Color.white.opacity(isEditing ? 0.30 : 0.24))
 
-                Rectangle()
+                Capsule()
                     .fill(Color.white.opacity(isEditing ? 1.0 : 0.96))
-                    .scaleEffect(x: CGFloat(displayProgress), y: 1, anchor: .leading)
+                    .frame(width: fillWidth, height: height)
                     .animation(nil, value: displayProgress)
             }
-            .frame(width: width, height: height, alignment: .bottomLeading)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isEditing)
+            .frame(width: width, height: height, alignment: .leading)
+            .clipShape(Capsule())
+            .biliPlayerClearGlass(interactive: isEditing, in: Capsule())
+            .overlay {
+                Capsule()
+                    .stroke(
+                        Color.white.opacity(isEditing ? 0.44 : 0.18),
+                        lineWidth: 0.5
+                    )
+            }
+            .shadow(
+                color: Color.black.opacity(isEditing ? 0.28 : 0.16),
+                radius: isEditing ? 6 : 2,
+                y: isEditing ? 2 : 1
+            )
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isEditing)
             .allowsHitTesting(false)
         } else {
             ZStack(alignment: .leading) {
@@ -225,11 +241,15 @@ struct PlayerNativeProgressSlider: View {
     private func scheduleScrubStart(at progress: Double) {
         cancelPendingScrubStart()
         guard scrubbingState.isEditing else { return }
+        if style.usesEdgeToEdgeBottomAlignment {
+            Haptics.light()
+        }
         onScrubStart(progress)
         hasDeliveredScrubStart = true
     }
 
     private func finishScrub(at progress: Double) {
+        let shouldHapticCommit = style.usesEdgeToEdgeBottomAlignment && scrubbingState.isEditing && effectiveCanSeek
         let pendingStartProgress = scrubbingState.editingProgress
         scrubStartTask?.cancel()
         scrubStartTask = nil
@@ -243,6 +263,9 @@ struct PlayerNativeProgressSlider: View {
             canSeek: effectiveCanSeek,
             onScrubEnded: onScrubEnded
         )
+        if shouldHapticCommit {
+            Haptics.light()
+        }
     }
 
     private func cancelPendingScrubStart() {

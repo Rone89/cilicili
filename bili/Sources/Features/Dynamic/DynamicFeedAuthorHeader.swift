@@ -20,8 +20,9 @@ struct DynamicFeedAuthorHeader: View {
 
             if !publishTimeText.isEmpty {
                 Text(publishTimeText)
-                    .appTypography(.metadata, fallback: .caption)
-                    .foregroundStyle(.secondary)
+                    .appTypography(.homeCardMeta, fallback: .caption)
+                    .monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -36,12 +37,11 @@ struct DynamicFeedAuthorHeader: View {
             }
             .frame(width: 36, height: 36)
             .clipShape(Circle())
-            .mediaShadow(.subtle)
 
             Text(authorName)
                 .appTypography(.author, fallback: .subheadline.weight(.semibold))
                 .fontWeight(.semibold)
-                .foregroundStyle(.primary)
+                .foregroundStyle(CommentPalette.bodyText)
                 .lineLimit(1)
         }
         .contentShape(Rectangle())

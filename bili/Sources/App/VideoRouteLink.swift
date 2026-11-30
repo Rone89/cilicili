@@ -20,6 +20,10 @@ private struct OpenVideoOwnerRouteActionKey: EnvironmentKey {
     static let defaultValue: ((VideoOwner) -> Void)? = nil
 }
 
+private struct ShouldAllowVideoRouteTapKey: EnvironmentKey {
+    static let defaultValue: (() -> Bool)? = nil
+}
+
 extension EnvironmentValues {
     var openVideoAction: ((VideoItem) -> Void)? {
         get { self[OpenVideoActionKey.self] }
@@ -45,16 +49,23 @@ extension EnvironmentValues {
         get { self[OpenVideoOwnerRouteActionKey.self] }
         set { self[OpenVideoOwnerRouteActionKey.self] = newValue }
     }
+
+    var shouldAllowVideoRouteTap: (() -> Bool)? {
+        get { self[ShouldAllowVideoRouteTapKey.self] }
+        set { self[ShouldAllowVideoRouteTapKey.self] = newValue }
+    }
 }
 
 struct VideoOwnerRouteLink<Label: View>: View {
     let owner: VideoOwner
     @ViewBuilder let label: () -> Label
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
 
     var body: some View {
         if let openVideoOwnerRoute {
             Button {
+                guard shouldAllowVideoRouteTap?() ?? true else { return }
                 openVideoOwnerRoute(owner)
             } label: {
                 label()
@@ -113,6 +124,7 @@ private struct VideoRouteTapLink<Label: View>: View {
     let prewarmVideoRoute: ((VideoItem) -> Void)?
     let onOpen: (() -> Void)?
     @ViewBuilder let label: () -> Label
+    @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
 
     var body: some View {
         Button(action: open) {
@@ -124,6 +136,7 @@ private struct VideoRouteTapLink<Label: View>: View {
     }
 
     private func open() {
+        guard shouldAllowVideoRouteTap?() ?? true else { return }
         onOpen?()
         prewarmVideoRoute?(video)
         openVideo(video)

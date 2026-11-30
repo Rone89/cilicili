@@ -32,7 +32,7 @@ struct VideoCompactListRow: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: metadataStyle == .related ? 12 : 10) {
             VideoCompactCover(
                 display: display,
                 size: coverSize,
@@ -65,7 +65,7 @@ struct VideoCompactListPlaceholderRow: View {
     var metadataStyle: VideoCompactListRow.MetadataStyle = .related
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: metadataStyle == .related ? 12 : 10) {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(fill)
                 .frame(width: coverSize.width, height: coverSize.height)

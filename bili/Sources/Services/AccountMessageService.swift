@@ -613,7 +613,8 @@ final class AccountMessageService {
                 oid: target.oid,
                 type: target.type,
                 root: target.rootID,
-                page: 1
+                page: 1,
+                rpid: target.secondaryID
             )
             guard let root = firstPage.root
                 ?? firstPage.replies?.first(where: { $0.id == target.rootID })

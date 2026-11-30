@@ -16,6 +16,7 @@ struct DynamicView: View {
 }
 
 struct DynamicContentRoot: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isRootTabContent) private var isRootTabContent
     @Environment(\.showsHiddenRootPageSwitcher) private var showsHiddenRootPageSwitcher
     let api: BiliAPIClient
@@ -70,7 +71,7 @@ struct DynamicContentRoot: View {
                             .disabled(!sessionStore.isLoggedIn)
                     }
                 }
-                .rootFloatingTabBarContentPadding()
+                .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
                 .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
                 .task { holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded() }
             } else if let viewModel = holder.viewModel {
@@ -85,7 +86,10 @@ struct DynamicContentRoot: View {
                     titleState: titleState
                 )
             } else {
-                DynamicInitialFeedContent(isLoggedIn: sessionStore.isLoggedIn)
+                DynamicInitialFeedContent(
+                    isLoggedIn: sessionStore.isLoggedIn,
+                    layoutMode: runtimeSettings.dynamicFeedLayoutMode
+                )
             }
         }
         .contentMargins(.top, usesRootNavigationToolbar ? 12 : 0, for: .scrollContent)

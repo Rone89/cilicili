@@ -133,6 +133,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                     .navigationTitle("选择目标收藏夹")
                     .toolbar { Button("取消") { transferAction = nil } }
                 }
+                .softTopScrollEdgeContainer()
             }
             .alert("管理结果", isPresented: Binding(get: { enabled && controller.message != nil }, set: { if !$0 { Task { @MainActor in controller.message = nil } } })) {
                 if controller.retryItemCount(source: source) > 0 {

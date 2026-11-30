@@ -6,12 +6,32 @@ import SwiftUI
 /// 字号 16 ×（全屏 1.5 / 竖屏 1.0）；控制条可见时底部至少抬到 70pt 避免遮挡。
 struct VideoDetailPlayerSurfaceSubtitleLayer: View {
     @ObservedObject var store: VideoDetailSubtitleStore
+    @ObservedObject private var cueState: VideoDetailSubtitleStore.CueState
     @ObservedObject var controlsVisibility: PlayerPlaybackControlsVisibilityModel
     let clock: PlayerPlaybackClock
     let cid: Int?
     let isFullscreen: Bool
     var contentInsets: EdgeInsets = EdgeInsets()
     let loadTracks: () async -> Void
+
+    init(
+        store: VideoDetailSubtitleStore,
+        controlsVisibility: PlayerPlaybackControlsVisibilityModel,
+        clock: PlayerPlaybackClock,
+        cid: Int?,
+        isFullscreen: Bool,
+        contentInsets: EdgeInsets = EdgeInsets(),
+        loadTracks: @escaping () async -> Void
+    ) {
+        self.store = store
+        self._cueState = ObservedObject(wrappedValue: store.cueState)
+        self.controlsVisibility = controlsVisibility
+        self.clock = clock
+        self.cid = cid
+        self.isFullscreen = isFullscreen
+        self.contentInsets = contentInsets
+        self.loadTracks = loadTracks
+    }
 
     /// PiliPlus 默认值；竖屏嵌入态改为贴底细线进度条后，控制栏总高缩减至 ~38pt，
     /// 底部避让由 70pt 收紧至 48pt，避免字幕被顶入画面中部。
@@ -62,8 +82,8 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            if let cue = store.currentCue {
-                Text(cue.content.replacingOccurrences(of: "\n", with: " "))
+            if let cue = cueState.currentCue {
+                Text(cue.content)
                     .font(.system(size: fontSize, weight: .semibold))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)

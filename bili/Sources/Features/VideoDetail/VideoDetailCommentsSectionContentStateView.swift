@@ -29,21 +29,26 @@ struct CommentsSectionContentStateView: View {
         case .loading:
             CommentsSkeletonContent(horizontalPadding: horizontalPadding)
         case .failed(let message):
-            CommentsSectionErrorContent(
-                message: message,
-                horizontalPadding: horizontalPadding,
-                retryComments: actions.retryCommentsAction
+            CommentUnavailableStateView(
+                kind: .failed(
+                    message: message,
+                    retry: actions.retryCommentsAction
+                )
             )
+            .padding(.horizontal, horizontalPadding)
+            .frame(minHeight: emptyStateMinimumHeight, alignment: .center)
         case .empty:
-            EmptyStateView(title: "暂无评论", systemImage: "bubble.left", message: "评论加载后会显示在这里。")
-                .padding(.horizontal, horizontalPadding)
-                .frame(minHeight: emptyStateMinimumHeight, alignment: .center)
-        case .reloadPrompt:
-            CommentsSectionErrorContent(
-                message: "评论暂时没有返回内容",
-                horizontalPadding: horizontalPadding,
-                retryComments: actions.retryCommentsAction
+            CommentUnavailableStateView(
+                kind: .empty(openCommentComposer: actions.openCommentComposer)
             )
+            .padding(.horizontal, horizontalPadding)
+            .frame(minHeight: emptyStateMinimumHeight, alignment: .center)
+        case .reloadPrompt:
+            CommentUnavailableStateView(
+                kind: .reloadPrompt(retry: actions.retryCommentsAction)
+            )
+            .padding(.horizontal, horizontalPadding)
+            .frame(minHeight: emptyStateMinimumHeight, alignment: .center)
         case .spacer:
             Color.clear
                 .frame(height: 1)

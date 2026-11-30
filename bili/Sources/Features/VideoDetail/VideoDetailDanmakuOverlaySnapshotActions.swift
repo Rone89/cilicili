@@ -12,6 +12,7 @@ extension VideoDetailDanmakuOverlayState {
             $0.playbackRate = playerViewModel.playbackRate.rawValue
             $0.hasPresentedPlayback = Self.canRenderDanmaku(for: playerViewModel)
             $0.isLoadShedding = Self.loadSheddingState(for: playerViewModel)
+            $0.isPictureInPictureActive = playerViewModel.isPictureInPictureActive
         }
     }
 

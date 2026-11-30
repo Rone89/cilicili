@@ -10,7 +10,7 @@ import UIKit
 /// 控件/手势/加载态作为 overlay 叠上去，不再让完整 `BiliPlayerView` 的
 /// presentation 切换参与旋转。
 @MainActor
-final class VideoDetailShellSurfaceHost: UIView {
+final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing {
     @MainActor
     final class State: ObservableObject {
         @Published var isBareSurfaceTransitionActive = false
@@ -59,9 +59,22 @@ final class VideoDetailShellSurfaceHost: UIView {
     private let onExitFullscreen: () -> Void
     private let onToggleDanmaku: () -> Void
     private let onShowDanmakuSettings: () -> Void
+    private let onOpenDanmakuComposer: () -> Void
+    private let playerClipContainerView = UIView()
+    private let playerContentContainerView = UIView()
+    private let playerFadeCoverView = UIView()
+    private var pageColorScheme: ColorScheme?
+    private weak var sheetDriver: VideoDetailContentSheetDriver?
+    private var pausedHeaderSlideOffset: CGFloat = 0
+    private var pausedCollapsedHeaderRatio: CGFloat = 0
+
+    var pausedHeaderClipContainerForTesting: UIView { playerClipContainerView }
+    var pausedHeaderContentContainerForTesting: UIView { playerContentContainerView }
+    var pausedHeaderFadeCoverForTesting: UIView { playerFadeCoverView }
     private let surfaceHostView: DirectUIKitPlayerSurfaceHostView
     private let playbackTransitionImageView = UIImageView()
     private var nativeOptionsButton: UIButton?
+    private var nativeSendDanmakuButton: UIButton?
     private var nativeQualityButton: UIButton?
     private var nativeOptionsContainerView: UIView?
     private var nativeControlsGlassGroup: NativeControlsGlassGroup?
@@ -108,7 +121,8 @@ final class VideoDetailShellSurfaceHost: UIView {
         onRequestFullscreen: @escaping () -> Void,
         onExitFullscreen: @escaping () -> Void,
         onToggleDanmaku: @escaping () -> Void,
-        onShowDanmakuSettings: @escaping () -> Void
+        onShowDanmakuSettings: @escaping () -> Void,
+        onOpenDanmakuComposer: @escaping () -> Void = {}
     ) {
 #if DEBUG
         PlayerMetricsLog.signpostEvent("VideoDetailDirectSurfaceHost")
@@ -142,6 +156,7 @@ final class VideoDetailShellSurfaceHost: UIView {
         self.onExitFullscreen = onExitFullscreen
         self.onToggleDanmaku = onToggleDanmaku
         self.onShowDanmakuSettings = onShowDanmakuSettings
+        self.onOpenDanmakuComposer = onOpenDanmakuComposer
         let usesNativeSurface = dependencies.libraryStore.usesNativePlaybackSurface
         let usesSystemControlsUI = dependencies.libraryStore.usesSystemNativePlaybackControlsUI
         let usesCustomOverlay = dependencies.libraryStore.usesCustomPlaybackControlsOverlay
@@ -171,12 +186,27 @@ final class VideoDetailShellSurfaceHost: UIView {
             onRequestFullscreen: onRequestFullscreen,
             onExitFullscreen: onExitFullscreen,
             onToggleDanmaku: onToggleDanmaku,
-            onShowDanmakuSettings: onShowDanmakuSettings
+            onShowDanmakuSettings: onShowDanmakuSettings,
+            onOpenDanmakuComposer: onOpenDanmakuComposer
         )
         self.overlayHostingController = UIHostingController(rootView: AnyView(overlayRoot))
         super.init(frame: .zero)
 
-        backgroundColor = .black
+        backgroundColor = .clear
+        isOpaque = false
+        playerClipContainerView.backgroundColor = .clear
+        playerClipContainerView.isOpaque = false
+        playerClipContainerView.clipsToBounds = true
+        playerContentContainerView.backgroundColor = .black
+        updatePlayerFadeCoverColor()
+        playerFadeCoverView.isUserInteractionEnabled = false
+        playerFadeCoverView.accessibilityElementsHidden = true
+        playerFadeCoverView.alpha = 0
+        playerFadeCoverView.isHidden = true
+        addSubview(playerClipContainerView)
+        playerClipContainerView.addSubview(playerContentContainerView)
+        playerClipContainerView.addSubview(playerFadeCoverView)
+
         overlayHostingController.view.backgroundColor = .clear
         overlayHostingController.view.isOpaque = false
         overlayHostingController.view.isUserInteractionEnabled = usesCustomOverlay
@@ -193,24 +223,24 @@ final class VideoDetailShellSurfaceHost: UIView {
         playbackTransitionImageView.accessibilityElementsHidden = true
         playbackTransitionImageView.isHidden = true
         overlayHostingController.view.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(hostedSurfaceView)
+        playerContentContainerView.addSubview(hostedSurfaceView)
         // Keep the outgoing frame above the drawable, below controls and danmaku.
         // The identity store publishes synchronously before the surface is rebound.
-        addSubview(playbackTransitionImageView)
-        addSubview(overlayHostingController.view)
+        playerContentContainerView.addSubview(playbackTransitionImageView)
+        playerContentContainerView.addSubview(overlayHostingController.view)
         NSLayoutConstraint.activate([
-            hostedSurfaceView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            hostedSurfaceView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            hostedSurfaceView.topAnchor.constraint(equalTo: topAnchor),
-            hostedSurfaceView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            playbackTransitionImageView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            playbackTransitionImageView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            playbackTransitionImageView.topAnchor.constraint(equalTo: topAnchor),
-            playbackTransitionImageView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            overlayHostingController.view.leadingAnchor.constraint(equalTo: leadingAnchor),
-            overlayHostingController.view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            overlayHostingController.view.topAnchor.constraint(equalTo: topAnchor),
-            overlayHostingController.view.bottomAnchor.constraint(equalTo: bottomAnchor),
+            hostedSurfaceView.leadingAnchor.constraint(equalTo: playerContentContainerView.leadingAnchor),
+            hostedSurfaceView.trailingAnchor.constraint(equalTo: playerContentContainerView.trailingAnchor),
+            hostedSurfaceView.topAnchor.constraint(equalTo: playerContentContainerView.topAnchor),
+            hostedSurfaceView.bottomAnchor.constraint(equalTo: playerContentContainerView.bottomAnchor),
+            playbackTransitionImageView.leadingAnchor.constraint(equalTo: playerContentContainerView.leadingAnchor),
+            playbackTransitionImageView.trailingAnchor.constraint(equalTo: playerContentContainerView.trailingAnchor),
+            playbackTransitionImageView.topAnchor.constraint(equalTo: playerContentContainerView.topAnchor),
+            playbackTransitionImageView.bottomAnchor.constraint(equalTo: playerContentContainerView.bottomAnchor),
+            overlayHostingController.view.leadingAnchor.constraint(equalTo: playerContentContainerView.leadingAnchor),
+            overlayHostingController.view.trailingAnchor.constraint(equalTo: playerContentContainerView.trailingAnchor),
+            overlayHostingController.view.topAnchor.constraint(equalTo: playerContentContainerView.topAnchor),
+            overlayHostingController.view.bottomAnchor.constraint(equalTo: playerContentContainerView.bottomAnchor),
         ])
 
         detailViewModel.playerIdentityRenderStore.snapshotPublisher
@@ -284,19 +314,25 @@ final class VideoDetailShellSurfaceHost: UIView {
         guard !didInstallNativeSystemControlsAccessories, !isTornDown else { return }
         didInstallNativeSystemControlsAccessories = true
 
-        let group = Self.makeNativeControlsGlassGroup()
+        let group = Self.makeNativeControlsGlassGroup { [weak self] in
+            self?.onOpenDanmakuComposer()
+        }
         self.nativeControlsGlassGroup = group
         self.nativeOptionsContainerView = group.containerView
         self.nativeQualityButton = group.qualityButton
+        self.nativeSendDanmakuButton = group.sendDanmakuButton
         self.nativeOptionsButton = group.optionsButton
         group.containerView.isHidden = !libraryStore.usesSystemNativePlaybackControlsUI
-        attachNativeControlsContainer(group.containerView, to: self)
+        attachNativeControlsContainer(group.containerView, to: playerContentContainerView)
 
         let refreshMenus: @MainActor () -> Void = { [weak self] in
             guard let self, !self.isTornDown,
                   let optionsButton = self.nativeOptionsButton,
                   let qualityButton = self.nativeQualityButton,
                   let detailViewModel = self.detailViewModel else { return }
+            let hidesSendDanmaku = detailViewModel.isVideoListenModeEnabled
+                || self.state.playerViewModel.isAudioOnlyPlayback
+            self.nativeControlsGlassGroup?.sendDanmakuGlassView.isHidden = hidesSendDanmaku
             Self.updateNativeQualityButton(
                 qualityButton,
                 qualityStore: detailViewModel.playbackRenderStore.qualityControlStore,
@@ -327,13 +363,18 @@ final class VideoDetailShellSurfaceHost: UIView {
                 .receive(on: RunLoop.main)
                 .sink { _ in refreshMenus() }
                 .store(in: &cancellables)
+
+            detailViewModel.playbackRenderStore.objectWillChange
+                .receive(on: RunLoop.main)
+                .sink { _ in refreshMenus() }
+                .store(in: &cancellables)
         }
 
         let inlineExitButton = Self.makeNativeInlineExitFullscreenButton { [weak self] in
             self?.handleNativeInlineFullscreenButtonTap()
         }
         self.nativeInlineExitFullscreenButton = inlineExitButton
-        attachNativeInlineExitFullscreenButton(inlineExitButton, to: self)
+        attachNativeInlineExitFullscreenButton(inlineExitButton, to: playerContentContainerView)
 
         startNativeControlsVisibilitySync()
 
@@ -359,7 +400,9 @@ final class VideoDetailShellSurfaceHost: UIView {
         print("[NativeFullscreen] syncOverlays isFullScreen=\(isFullScreen)")
         let playerVC = surfaceHostView.nativePlayerViewController
         let overlayView = overlayHostingController.view!
-        let overlayParent: UIView = isFullScreen ? (playerVC.contentOverlayView ?? self) : self
+        let overlayParent: UIView = isFullScreen
+            ? (playerVC.contentOverlayView ?? playerContentContainerView)
+            : playerContentContainerView
         let isOverlayInsidePlayer = overlayParent === playerVC.contentOverlayView
 
         // AVKit 系统全屏通过独立的 `AVFullScreenViewController` 接管 `contentOverlayView`
@@ -556,7 +599,7 @@ final class VideoDetailShellSurfaceHost: UIView {
            !nativeFSButton.bounds.isEmpty {
             targetCenter = nativeFSButton.convert(
                 CGPoint(x: nativeFSButton.bounds.midX, y: nativeFSButton.bounds.midY),
-                to: self
+                to: playerContentContainerView
             )
         } else {
             targetCenter = CGPoint(
@@ -574,8 +617,8 @@ final class VideoDetailShellSurfaceHost: UIView {
         if exitButton.isHidden {
             exitButton.isHidden = false
         }
-        if exitButton.superview === self {
-            bringSubviewToFront(exitButton)
+        if exitButton.superview === playerContentContainerView {
+            playerContentContainerView.bringSubviewToFront(exitButton)
         }
         if abs(exitButton.alpha - controlsAlpha) > 0.001 {
             exitButton.alpha = controlsAlpha
@@ -786,7 +829,9 @@ final class VideoDetailShellSurfaceHost: UIView {
         return result
     }
 
-    private static func makeNativeControlsGlassGroup() -> NativeControlsGlassGroup {
+    private static func makeNativeControlsGlassGroup(
+        onOpenDanmakuComposer: @escaping () -> Void
+    ) -> NativeControlsGlassGroup {
         let containerEffect = UIGlassContainerEffect()
         containerEffect.spacing = 8
         let containerView = UIVisualEffectView(effect: containerEffect)
@@ -797,6 +842,23 @@ final class VideoDetailShellSurfaceHost: UIView {
         let qualityButton = makeNativeQualityButton()
         let qualityGlassView = wrapInNativeMediaGlass(qualityButton)
 
+        let sendDanmakuButton = makeNativeGlassControl(
+            image: UIImage(
+                named: "DanmakuCompose",
+                in: .main,
+                with: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            ),
+            accessibilityLabel: "发弹幕",
+            accessibilityIdentifier: "ui.player.nativeSendDanmakuButton"
+        )
+        sendDanmakuButton.addAction(
+            UIAction { _ in
+                onOpenDanmakuComposer()
+            },
+            for: .primaryActionTriggered
+        )
+        let sendDanmakuGlassView = wrapInNativeMediaGlass(sendDanmakuButton)
+
         let optionsButton = makeNativeGlassControl(
             systemImage: "slider.horizontal.3",
             accessibilityLabel: "播放设置与清晰度",
@@ -805,7 +867,9 @@ final class VideoDetailShellSurfaceHost: UIView {
         optionsButton.showsMenuAsPrimaryAction = true
         let optionsGlassView = wrapInNativeMediaGlass(optionsButton)
 
-        let stackView = UIStackView(arrangedSubviews: [qualityGlassView, optionsGlassView])
+        let stackView = UIStackView(
+            arrangedSubviews: [qualityGlassView, sendDanmakuGlassView, optionsGlassView]
+        )
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .horizontal
         stackView.alignment = .center
@@ -813,6 +877,8 @@ final class VideoDetailShellSurfaceHost: UIView {
         containerView.contentView.addSubview(stackView)
 
         let qualityHeightConstraint = qualityGlassView.heightAnchor.constraint(equalToConstant: 38)
+        let sendDanmakuWidthConstraint = sendDanmakuGlassView.widthAnchor.constraint(equalToConstant: 38)
+        let sendDanmakuHeightConstraint = sendDanmakuGlassView.heightAnchor.constraint(equalToConstant: 38)
         let optionsWidthConstraint = optionsGlassView.widthAnchor.constraint(equalToConstant: 38)
         let optionsHeightConstraint = optionsGlassView.heightAnchor.constraint(equalToConstant: 38)
 
@@ -824,6 +890,8 @@ final class VideoDetailShellSurfaceHost: UIView {
             qualityHeightConstraint,
             qualityGlassView.widthAnchor.constraint(greaterThanOrEqualToConstant: 56),
             qualityGlassView.widthAnchor.constraint(lessThanOrEqualToConstant: 108),
+            sendDanmakuWidthConstraint,
+            sendDanmakuHeightConstraint,
             optionsWidthConstraint,
             optionsHeightConstraint,
         ])
@@ -833,8 +901,12 @@ final class VideoDetailShellSurfaceHost: UIView {
             containerEffect: containerEffect,
             stackView: stackView,
             qualityButton: qualityButton,
+            sendDanmakuButton: sendDanmakuButton,
+            sendDanmakuGlassView: sendDanmakuGlassView,
             optionsButton: optionsButton,
             qualityHeightConstraint: qualityHeightConstraint,
+            sendDanmakuWidthConstraint: sendDanmakuWidthConstraint,
+            sendDanmakuHeightConstraint: sendDanmakuHeightConstraint,
             optionsWidthConstraint: optionsWidthConstraint,
             optionsHeightConstraint: optionsHeightConstraint
         )
@@ -905,15 +977,27 @@ final class VideoDetailShellSurfaceHost: UIView {
         accessibilityLabel: String,
         accessibilityIdentifier: String
     ) -> UIButton {
+        makeNativeGlassControl(
+            image: UIImage(
+                systemName: systemImage,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            ),
+            accessibilityLabel: accessibilityLabel,
+            accessibilityIdentifier: accessibilityIdentifier
+        )
+    }
+
+    private static func makeNativeGlassControl(
+        image: UIImage?,
+        accessibilityLabel: String,
+        accessibilityIdentifier: String
+    ) -> UIButton {
         let button = UIButton(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.overrideUserInterfaceStyle = .dark
         var config = UIButton.Configuration.plain()
         config.baseForegroundColor = .white
-        config.image = UIImage(
-            systemName: systemImage,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        )
+        config.image = image
         button.configuration = config
         button.accessibilityLabel = accessibilityLabel
         button.accessibilityIdentifier = accessibilityIdentifier
@@ -960,8 +1044,12 @@ final class VideoDetailShellSurfaceHost: UIView {
         let containerEffect: UIGlassContainerEffect
         let stackView: UIStackView
         let qualityButton: UIButton
+        let sendDanmakuButton: UIButton
+        let sendDanmakuGlassView: UIVisualEffectView
         let optionsButton: UIButton
         let qualityHeightConstraint: NSLayoutConstraint
+        let sendDanmakuWidthConstraint: NSLayoutConstraint
+        let sendDanmakuHeightConstraint: NSLayoutConstraint
         let optionsWidthConstraint: NSLayoutConstraint
         let optionsHeightConstraint: NSLayoutConstraint
         var isFullScreen = false
@@ -970,18 +1058,30 @@ final class VideoDetailShellSurfaceHost: UIView {
             self.isFullScreen = isFullScreen
             let platterHeight: CGFloat = isFullScreen ? 44 : 38
             let spacing: CGFloat = isFullScreen ? 10 : 8
+            let symbolConfiguration = UIImage.SymbolConfiguration(
+                pointSize: isFullScreen ? 17 : 15,
+                weight: .medium
+            )
             containerEffect.spacing = spacing
             stackView.spacing = spacing
             qualityHeightConstraint.constant = platterHeight
+            sendDanmakuWidthConstraint.constant = platterHeight
+            sendDanmakuHeightConstraint.constant = platterHeight
             optionsWidthConstraint.constant = platterHeight
             optionsHeightConstraint.constant = platterHeight
+
+            var dmConfig = sendDanmakuButton.configuration ?? UIButton.Configuration.plain()
+            dmConfig.image = UIImage(
+                named: "DanmakuCompose",
+                in: .main,
+                with: symbolConfiguration
+            )
+            sendDanmakuButton.configuration = dmConfig
+
             var optConfig = optionsButton.configuration ?? UIButton.Configuration.plain()
             optConfig.image = UIImage(
                 systemName: "slider.horizontal.3",
-                withConfiguration: UIImage.SymbolConfiguration(
-                    pointSize: isFullScreen ? 17 : 15,
-                    weight: .medium
-                )
+                withConfiguration: symbolConfiguration
             )
             optionsButton.configuration = optConfig
         }
@@ -1166,7 +1266,14 @@ final class VideoDetailShellSurfaceHost: UIView {
         }
 
         private func handleDisplayLinkTick() {
-            rebind(force: false)
+            guard !isInvalidated else { return }
+            let needsRebind = controlsRoot?.view?.superview == nil
+                || animatedControls.isEmpty
+                || animatedControls.contains(where: { $0.view?.superview == nil })
+            if needsRebind {
+                attachObservers()
+            }
+            syncNow()
         }
 
         func syncNow() {
@@ -1346,6 +1453,7 @@ final class VideoDetailShellSurfaceHost: UIView {
 
     override func layoutSubviews() {
         let didReconcileFullscreenFrame = reconcileFullscreenBoundsIfNeeded()
+        updatePausedHeaderClipLayout()
         super.layoutSubviews()
         if didReconcileFullscreenFrame, canMutateBoundPlayer {
             surfaceHostView.refreshLayoutImmediately()
@@ -1360,6 +1468,162 @@ final class VideoDetailShellSurfaceHost: UIView {
         lastReportedDiagnosticOverlayBounds = bounds
         state.playerViewModel.onVideoDetailPlaybackDiagnosticLayoutEvent?(.overlayGeometry)
 #endif
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if !rotationCoordinator.layoutLandscape,
+           !rotationCoordinator.isPortraitFullscreen,
+           !rotationCoordinator.isInPlaceFullscreen {
+            if pausedCollapsedHeaderRatio >= 0.82 {
+                return nil
+            }
+            if pausedHeaderSlideOffset > 0.5 {
+                let visibleHeight = max(bounds.height - pausedHeaderSlideOffset, 0)
+                if point.y > visibleHeight {
+                    return nil
+                }
+            }
+        }
+        return super.hitTest(point, with: event)
+    }
+
+    func attachSheetDriver(_ driver: VideoDetailContentSheetDriver?) {
+        guard sheetDriver !== driver else { return }
+        sheetDriver?.unregisterHeaderObserver(self)
+        sheetDriver = driver
+        if let driver {
+            driver.registerHeaderObserver(self)
+        } else if pausedHeaderSlideOffset != 0 || pausedCollapsedHeaderRatio != 0 {
+            pausedHeaderSlideOffset = 0
+            pausedCollapsedHeaderRatio = 0
+            updatePausedHeaderClipLayout()
+        }
+    }
+
+    func setPageColorScheme(_ colorScheme: ColorScheme) {
+        guard pageColorScheme != colorScheme else { return }
+        pageColorScheme = colorScheme
+        updatePlayerFadeCoverColor()
+    }
+
+    private func updatePlayerFadeCoverColor() {
+        let style: UIUserInterfaceStyle
+        if let pageColorScheme {
+            style = pageColorScheme == .dark ? .dark : .light
+        } else {
+            style = traitCollection.userInterfaceStyle
+        }
+        playerFadeCoverView.backgroundColor = UIColor(VideoDetailTheme.background)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+    }
+
+    func applyPausedHeaderState(
+        outerOffset: CGFloat,
+        configuration: VideoDetailContentSheetConfiguration
+    ) {
+        let isPausedCompact = configuration.isCompactStacked && configuration.isPausedCoverMode
+        let nextSlide: CGFloat = isPausedCompact
+            ? configuration.coverOffset(forOuterOffset: outerOffset)
+            : 0
+        let nextRatio: CGFloat = isPausedCompact
+            ? configuration.collapsedHeaderRatio(forOuterOffset: outerOffset)
+            : 0
+        guard abs(pausedHeaderSlideOffset - nextSlide) > 0.01
+            || abs(pausedCollapsedHeaderRatio - nextRatio) > 0.002
+            || (nextSlide == 0 && pausedHeaderSlideOffset != 0)
+            || (nextRatio == 0 && pausedCollapsedHeaderRatio != 0)
+            || (nextRatio >= 1 && pausedCollapsedHeaderRatio < 1)
+        else { return }
+        pausedHeaderSlideOffset = nextSlide
+        pausedCollapsedHeaderRatio = nextRatio
+        updatePausedHeaderClipLayout(isAnimatedStep: false)
+    }
+
+    func animatePausedHeaderStep(
+        outerOffset: CGFloat,
+        configuration: VideoDetailContentSheetConfiguration
+    ) {
+        let isPausedCompact = configuration.isCompactStacked && configuration.isPausedCoverMode
+        let nextSlide: CGFloat = isPausedCompact
+            ? configuration.coverOffset(forOuterOffset: outerOffset)
+            : 0
+        let nextRatio: CGFloat = isPausedCompact
+            ? configuration.collapsedHeaderRatio(forOuterOffset: outerOffset)
+            : 0
+        pausedHeaderSlideOffset = nextSlide
+        pausedCollapsedHeaderRatio = nextRatio
+        updatePausedHeaderClipLayout(isAnimatedStep: true)
+    }
+
+    private func updatePausedHeaderClipLayout(isAnimatedStep: Bool = false) {
+        let isFullscreenOrRotating = rotationCoordinator.isTransitioning
+            || rotationCoordinator.layoutLandscape
+            || rotationCoordinator.isPortraitFullscreen
+            || rotationCoordinator.isInPlaceFullscreen
+        let clampedSlide: CGFloat = isFullscreenOrRotating
+            ? 0
+            : min(max(pausedHeaderSlideOffset, 0), bounds.height)
+        let effectiveHeaderRatio: CGFloat = isFullscreenOrRotating ? 0 : pausedCollapsedHeaderRatio
+        let suppressesCollapsedAccessibility = effectiveHeaderRatio >= 0.85
+        if accessibilityElementsHidden != suppressesCollapsedAccessibility {
+            accessibilityElementsHidden = suppressesCollapsedAccessibility
+        }
+        if playerClipContainerView.accessibilityElementsHidden != suppressesCollapsedAccessibility {
+            playerClipContainerView.accessibilityElementsHidden = suppressesCollapsedAccessibility
+        }
+        // 保持 `playerContentContainerView.alpha == 1`（彻底避免对 `AVPlayerViewController` + `UIGlassEffect`
+        // 触发 CoreAnimation `allowsGroupOpacity` 离屏渲染）；仅在最后 30% 行程（0.68 -> 0.98）用与播放器
+        // 同步平移的纯色页面底色遮罩平滑溶出剩余视频条，绝不覆盖下方简介/评论内容。
+        let rawFade = min(max((effectiveHeaderRatio - 0.68) / 0.30, 0), 1)
+        let fadeAlpha = rawFade * rawFade * (3 - 2 * rawFade)
+        let hidesFullyObscuredPlayer = !isAnimatedStep && effectiveHeaderRatio >= 0.99
+        if playerClipContainerView.isHidden != hidesFullyObscuredPlayer {
+            playerClipContainerView.isHidden = hidesFullyObscuredPlayer
+        }
+        // 在 `effectiveHeaderRatio >= 0.99` 隐藏整个裁剪容器时仍保持 `playerFadeCoverView` 为非隐藏且 `alpha == 1`，
+        // 确保下拉展开或动画起步首帧直接从精准页面底色无缝淡出，零闪黑/闪画面。
+        let shouldShowFadeCover = fadeAlpha > 0.002
+            || (isAnimatedStep && !playerFadeCoverView.isHidden)
+        if playerFadeCoverView.isHidden != !shouldShowFadeCover {
+            playerFadeCoverView.isHidden = !shouldShowFadeCover
+        }
+        if abs(playerFadeCoverView.alpha - fadeAlpha) > 0.002
+            || (fadeAlpha == 0 && playerFadeCoverView.alpha != 0)
+            || (fadeAlpha >= 1 && playerFadeCoverView.alpha != 1) {
+            playerFadeCoverView.alpha = fadeAlpha
+        }
+        // 保持裁剪容器与内容/遮罩容器 bounds/center 稳定，120Hz 暂停滑出全程仅改 GPU transform，
+        // 彻底避免逐帧触发布局重算 `AVPlayerViewController` 与弹幕/控件浮层树。
+        if playerClipContainerView.frame != bounds {
+            playerClipContainerView.frame = bounds
+        }
+        if playerContentContainerView.bounds != bounds {
+            playerContentContainerView.bounds = bounds
+        }
+        if playerFadeCoverView.bounds != bounds {
+            playerFadeCoverView.bounds = bounds
+        }
+        let targetCenter = CGPoint(x: bounds.midX, y: bounds.midY)
+        if playerContentContainerView.center != targetCenter {
+            playerContentContainerView.center = targetCenter
+        }
+        if playerFadeCoverView.center != targetCenter {
+            playerFadeCoverView.center = targetCenter
+        }
+        let targetTy: CGFloat = clampedSlide <= 0.5 ? 0 : -clampedSlide
+        let targetTransform: CGAffineTransform = targetTy == 0
+            ? .identity
+            : CGAffineTransform(translationX: 0, y: targetTy)
+        if abs(playerContentContainerView.transform.ty - targetTy) > 0.01
+            || playerContentContainerView.transform.a != 1
+            || playerContentContainerView.transform.d != 1 {
+            playerContentContainerView.transform = targetTransform
+        }
+        if abs(playerFadeCoverView.transform.ty - targetTy) > 0.01
+            || playerFadeCoverView.transform.a != 1
+            || playerFadeCoverView.transform.d != 1 {
+            playerFadeCoverView.transform = targetTransform
+        }
     }
 
     /// 旋转或手动全屏结束后校准宿主边界：除窗口宽高精确互换的残留外，还覆盖横屏全屏态下的
@@ -1425,6 +1689,7 @@ final class VideoDetailShellSurfaceHost: UIView {
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
+        attachSheetDriver(nil)
         let playerVC = surfaceHostView.nativePlayerViewController
         if overlayHostingController.parent != nil {
             overlayHostingController.willMove(toParent: nil)
@@ -1446,6 +1711,7 @@ final class VideoDetailShellSurfaceHost: UIView {
         playbackTransitionImageView.removeFromSuperview()
         surfaceHostView.tearDown()
         surfaceHostView.removeFromSuperview()
+        overlayHostingController.rootView = AnyView(EmptyView())
         overlayHostingController.willMove(toParent: nil)
         overlayHostingController.view.removeFromSuperview()
         overlayHostingController.removeFromParent()
@@ -1841,6 +2107,7 @@ private struct PlayerOverlayHostRoot: View {
     let onExitFullscreen: () -> Void
     let onToggleDanmaku: () -> Void
     let onShowDanmakuSettings: () -> Void
+    let onOpenDanmakuComposer: () -> Void
 
     var body: some View {
         let overlaySnapshot = overlayState.snapshot
@@ -1864,6 +2131,7 @@ private struct PlayerOverlayHostRoot: View {
             onDismissMoreControls: onDismissMoreControls,
             onToggleDanmaku: onToggleDanmaku,
             onShowDanmakuSettings: onShowDanmakuSettings,
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
             onRequestFullscreen: onRequestFullscreen,
             onExitFullscreen: onExitFullscreen
         )
@@ -1884,7 +2152,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let viewModel: PlayerStateViewModel
     let detailViewModel: VideoDetailViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
 
     let overlaySnapshot: VideoDetailShellOverlaySnapshot
@@ -1903,6 +2171,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     let onDismissMoreControls: () -> Void
     let onToggleDanmaku: () -> Void
     let onShowDanmakuSettings: () -> Void
+    let onOpenDanmakuComposer: () -> Void
     let onRequestFullscreen: () -> Void
     let onExitFullscreen: () -> Void
 
@@ -1956,6 +2225,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         onDismissMoreControls: @escaping () -> Void,
         onToggleDanmaku: @escaping () -> Void,
         onShowDanmakuSettings: @escaping () -> Void,
+        onOpenDanmakuComposer: @escaping () -> Void = {},
         onRequestFullscreen: @escaping () -> Void,
         onExitFullscreen: @escaping () -> Void
     ) {
@@ -1967,7 +2237,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         self.runtimeSettings = runtimeSettings
         self.usesNarrowObservation = usesNarrowObservation
         self.dependencies = dependencies
-        _libraryStore = ObservedObject(wrappedValue: dependencies.libraryStore)
+        self.libraryStore = dependencies.libraryStore
         self.isBareSurfaceTransitionActive = isBareSurfaceTransitionActive
         self.retainsChromeDuringBareSurfaceTransition = retainsChromeDuringBareSurfaceTransition
         self.isCollapsedChromeActive = isCollapsedChromeActive
@@ -1979,6 +2249,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         self.onDismissMoreControls = onDismissMoreControls
         self.onToggleDanmaku = onToggleDanmaku
         self.onShowDanmakuSettings = onShowDanmakuSettings
+        self.onOpenDanmakuComposer = onOpenDanmakuComposer
         self.onRequestFullscreen = onRequestFullscreen
         self.onExitFullscreen = onExitFullscreen
         _surfaceState = StateObject(wrappedValue: PlayerSurfaceStateModel(viewModel: viewModel))
@@ -2073,7 +2344,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                                 )
                             ),
                             usesFullscreenSafeArea: isPortraitFullscreen,
-                            usesEdgeToEdgeBottomProgress: usesPortraitBottomEdgeProgressBar,
+                            usesEdgeToEdgeBottomProgress: usesUnifiedBottomProgressBar,
                             scrubState: renderContext.seekPreviewModel.scrubState,
                             allowsProgressOnlyOverlay: renderContext.configuration.showsPlaybackControls
                         )
@@ -2175,6 +2446,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         .environmentObject(dependencies)
         .environmentObject(libraryStore)
         .environment(\.appThemeTintColor, runtimeSettings.appTintColor)
+        .environment(\.commentBodyCollapseLineLimit, runtimeSettings.commentBodyCollapseLineLimit)
+        .environment(\.commentInlineReplyExpandThreshold, runtimeSettings.commentInlineReplyExpandThreshold)
         .biliPlayerLifecycle(
             isFullscreenActive: configuration.isFullscreenActive,
             presentation: configuration.presentation,
@@ -2315,15 +2588,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         overlaySnapshot.playbackContentMode == .audioOnly
     }
 
-    private var usesPortraitBottomEdgeProgressBar: Bool {
-        !isLandscape
-            && !isPortraitFullscreen
-            && !rotationCoordinator.isInPlaceFullscreen
-            && !isAudioOnlyPlayback
+    private var usesUnifiedBottomProgressBar: Bool {
+        !isAudioOnlyPlayback
     }
 
     private var resolvedProgressStyle: PlayerNativeProgressStyle {
-        usesPortraitBottomEdgeProgressBar ? .bottomEdgeHairline : .telegram
+        usesUnifiedBottomProgressBar ? .bottomEdgeHairline : .telegram
     }
 
     private var effectivePictureInPictureEnabled: Bool {
@@ -2331,7 +2601,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     }
 
     private var usesCustomControlsOverlay: Bool {
-        libraryStore.usesCustomPlaybackControlsOverlay
+        runtimeSettings.usesCustomPlaybackControlsOverlay
     }
 
     private var keepsChromeMounted: Bool {
@@ -2374,9 +2644,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             showsPlaybackControls: keepsChromeMounted,
             showsStartupLoadingIndicator: false,
             pausesOnDisappear: false,
+            controlsLeadingAccessory: isAudioOnlyPlayback
+                ? nil
+                : AnyView(leadingQualityAndSubtitleControlsAccessory),
             controlsAccessory: isAudioOnlyPlayback
                 ? AnyView(videoListenQuickControls)
-                : AnyView(subtitleAndMoreControlsAccessory),
+                : AnyView(trailingDanmakuAndMoreControlsAccessory),
             isDanmakuEnabled: keepsChromeMounted && overlaySnapshot.isDanmakuEnabled && !isAudioOnlyPlayback,
             onToggleDanmaku: isAudioOnlyPlayback ? nil : onToggleDanmaku,
             onShowDanmakuSettings: isAudioOnlyPlayback ? nil : onShowDanmakuSettings,
@@ -2406,19 +2679,38 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         )
     }
 
-    /// 非听书模式下的 accessory 槽位：字幕（CC）按钮 + 全屏状态时的更多播放设置按钮。
-    private var subtitleAndMoreControlsAccessory: some View {
+    /// 暂停/播放按钮右侧的左侧快捷槽位：清晰度 + 字幕（有字幕轨时显示）。
+    private var leadingQualityAndSubtitleControlsAccessory: some View {
         HStack(spacing: controlMetrics.controlSpacing) {
+            qualityMenuControl
+
             if hasSelectableSubtitleTracks {
                 subtitleControlButton
             }
+        }
+    }
 
-            qualityMenuControl
+    /// 底部右侧快捷槽位：发弹幕 + 横屏更多播放设置按钮。
+    private var trailingDanmakuAndMoreControlsAccessory: some View {
+        HStack(spacing: controlMetrics.controlSpacing) {
+            sendDanmakuControlButton
 
             if usesFullscreenStatusChrome {
                 moreControlsButton
             }
         }
+    }
+
+    /// 纯图标发弹幕按钮：横竖屏播放器内均显示，位于清晰度与设置之间；
+    /// 触摸由 UIKit 承担（同字幕与更多设置按钮），避免内嵌浮层吞掉点击。
+    private var sendDanmakuControlButton: some View {
+        SurfaceOnlyUIKitSendDanmakuButton(
+            metrics: controlMetrics,
+            action: onOpenDanmakuComposer
+        )
+        .frame(width: controlMetrics.controlHeight, height: controlMetrics.controlHeight)
+        .biliPlayerClearGlass(interactive: true, in: Circle())
+        .biliPlayerExpandedHitTarget(metrics: controlMetrics)
     }
 
     private var subtitleControlAvailabilityPublisher: AnyPublisher<Bool, Never> {
@@ -3302,7 +3594,7 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
             .navigationTitle("播放设置")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .nativeTopNavigationChrome()
     }
 
     private var decodeTitle: String {
@@ -4721,6 +5013,56 @@ private struct SurfaceOnlyPictureInPictureAndBackgroundPage: View {
                 viewModel.setBackgroundPlaybackEnabled($0)
             }
         )
+    }
+}
+
+private struct SurfaceOnlyUIKitSendDanmakuButton: UIViewRepresentable {
+    let metrics: PlayerNativeControlMetrics
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(primaryAction: context.coordinator.primaryAction)
+        button.accessibilityLabel = "发弹幕"
+        button.accessibilityIdentifier = "ui.player.danmaku.send"
+        button.tintColor = .white
+        button.imageView?.contentMode = .center
+        button.configuration = Self.configuration(metrics: metrics)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        context.coordinator.action = action
+        button.configuration = Self.configuration(metrics: metrics)
+    }
+
+    private static func configuration(
+        metrics: PlayerNativeControlMetrics
+    ) -> UIButton.Configuration {
+        var configuration = UIButton.Configuration.plain()
+        configuration.baseForegroundColor = .white
+        configuration.contentInsets = .zero
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+            pointSize: metrics.iconSize,
+            weight: .semibold
+        )
+        configuration.image = UIImage(named: "DanmakuCompose")
+        return configuration
+    }
+
+    @MainActor
+    final class Coordinator {
+        var action: () -> Void
+        lazy var primaryAction = UIAction { [weak self] _ in
+            self?.action()
+        }
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
     }
 }
 

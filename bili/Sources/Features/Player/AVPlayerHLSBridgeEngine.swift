@@ -40,7 +40,15 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     private var layerReadyForDisplayObserver: NSKeyValueObservation?
     private var controllerReadyForDisplayObserver: NSKeyValueObservation?
     nonisolated(unsafe) private var periodicTimeObserver: Any?
-    private let videoFrameContext = CIContext()
+    nonisolated private static let sharedVideoFrameContext = CIContext(options: [.cacheIntermediates: false])
+
+    private final class SendablePixelBufferBox: @unchecked Sendable {
+        let buffer: CVPixelBuffer
+        init(_ buffer: CVPixelBuffer) {
+            self.buffer = buffer
+        }
+    }
+
     private weak var surfaceView: UIView?
     private var playerLayer: AVPlayerLayer?
     private weak var playerViewController: AVPlayerViewController?
@@ -48,6 +56,7 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     private var playerItem: AVPlayerItem?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var lastVideoFrameImage: UIImage?
+    private var asyncFirstFrameSeedTask: Task<Void, Never>?
     private var recoveryFrameCacheTask: Task<Void, Never>?
     private var source: PlayerStreamSource?
     private var hlsBridge: LocalHLSBridge?
@@ -408,6 +417,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             return false
         }
 
+        asyncFirstFrameSeedTask?.cancel()
+        asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
         if let videoOutput {
@@ -458,6 +469,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         itemReadinessTimeoutTask = nil
         cancelFirstFrameWatchdog()
         cancelTerminalStallWatchdog()
+        asyncFirstFrameSeedTask?.cancel()
+        asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
         seekProtectionReleaseTask?.cancel()
@@ -632,6 +645,7 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         isVideoSurfaceSuspendedForBackgroundPlayback = false
         invalidateAudioSessionActivation()
         tearDownCurrentItemForReplacement()
+        audioSession.prewarmIfNeeded()
         self.source = source
         PlayerMetricsLog.record(
             .manifestStage,
@@ -1253,10 +1267,14 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         let durationSeconds = resolvedDuration(durationHint: durationHint)
         let item = player.currentItem
         let status = item?.status
+        let isActivelySeeking = isPerformingSeek || viewModel?.isUserSeeking == true
         return PlayerPlaybackSnapshot(
             currentTime: currentSeconds.isFinite && currentSeconds >= 0 ? currentSeconds : nil,
             renderedVideoTime: shouldReportRenderedVideoTimeForSeekRecovery
-                ? sampledRenderedVideoTime(cachesFrameImage: playerViewController == nil)
+                ? sampledRenderedVideoTime(
+                    cachesFrameImage: !isActivelySeeking && playerViewController == nil,
+                    prefersAsyncFrameCache: true
+                )
                 : nil,
             requiresRenderedVideoTimeForRecovery: shouldReportRenderedVideoTimeForSeekRecovery,
             duration: durationSeconds > 0 ? durationSeconds : durationHint,
@@ -1316,7 +1334,10 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         sampledRenderedVideoTime(cachesFrameImage: false)
     }
 
-    private func sampledRenderedVideoTime(cachesFrameImage: Bool) -> TimeInterval? {
+    private func sampledRenderedVideoTime(
+        cachesFrameImage: Bool,
+        prefersAsyncFrameCache: Bool = false
+    ) -> TimeInterval? {
         guard let videoOutput,
               player.currentItem === playerItem
         else { return nil }
@@ -1348,7 +1369,16 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         #endif
 
         if cachesFrameImage {
-            _ = cacheVideoFrameImage(from: pixelBuffer)
+            if prefersAsyncFrameCache {
+                let fastBlackCheck = Self.pixelBufferLooksLikeBlackFrame(pixelBuffer)
+                if fastBlackCheck == false {
+                    seedRecoveryFrameImageAsynchronously(from: pixelBuffer, requiresBlackFrameCheck: false)
+                } else if fastBlackCheck == nil {
+                    seedRecoveryFrameImageAsynchronously(from: pixelBuffer, requiresBlackFrameCheck: true)
+                }
+            } else {
+                _ = cacheVideoFrameImage(from: pixelBuffer)
+            }
         }
         let playerTime = itemDisplayTime.isValid && itemDisplayTime.seconds.isFinite
             ? itemDisplayTime.seconds
@@ -1450,6 +1480,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         itemReadinessTimeoutTask?.cancel()
         itemReadinessTimeoutTask = nil
         cancelFirstFrameWatchdog()
+        asyncFirstFrameSeedTask?.cancel()
+        asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
         videoOutput = nil
@@ -1493,12 +1525,118 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             videoOutput = nil
             return
         }
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-        ])
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         output.suppressesPlayerRendering = false
         item.add(output)
         videoOutput = output
+    }
+
+    nonisolated static func makeRecoveryImage(
+        from pixelBuffer: CVPixelBuffer,
+        maxDimension: CGFloat = 720
+    ) -> UIImage? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width > 0, height > 0 else { return nil }
+        var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        let longestSide = max(width, height)
+        if CGFloat(longestSide) > maxDimension, maxDimension > 0 {
+            let scale = maxDimension / CGFloat(longestSide)
+            ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        let rect = ciImage.extent.integral
+        guard !rect.isEmpty,
+              let cgImage = sharedVideoFrameContext.createCGImage(ciImage, from: rect)
+        else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    nonisolated static func pixelBufferLooksLikeBlackFrame(_ pixelBuffer: CVPixelBuffer) -> Bool? {
+        let lockResult = CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        guard lockResult == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        let gridSize = 8
+        let pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        var lumaSum = 0
+        var brightPixelCount = 0
+
+        switch pixelFormat {
+        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+             kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+            guard let baseAddress = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
+            let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+            let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+            let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+            guard width > 0, height > 0, bytesPerRow >= width else { return nil }
+            let ptr = baseAddress.assumingMemoryBound(to: UInt8.self)
+            let isVideoRange = pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            for row in 0..<gridSize {
+                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
+                let clampedY = min(y, height - 1)
+                let rowOffset = clampedY * bytesPerRow
+                for col in 0..<gridSize {
+                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
+                    let clampedX = min(x, width - 1)
+                    let rawY = Int(ptr[rowOffset + clampedX])
+                    let luma = isVideoRange ? max(0, (rawY - 16) * 255 / 219) : rawY
+                    lumaSum += luma
+                    if luma > 18 { brightPixelCount += 1 }
+                }
+            }
+
+        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+             kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+            guard let baseAddress = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
+            let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+            let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+            let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+            guard width > 0, height > 0, bytesPerRow >= width * 2 else { return nil }
+            let isVideoRange = pixelFormat == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            for row in 0..<gridSize {
+                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
+                let clampedY = min(y, height - 1)
+                let rowPtr = baseAddress.advanced(by: clampedY * bytesPerRow).assumingMemoryBound(to: UInt16.self)
+                for col in 0..<gridSize {
+                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
+                    let clampedX = min(x, width - 1)
+                    let rawY8 = Int(rowPtr[clampedX] >> 8)
+                    let luma = isVideoRange ? max(0, (rawY8 - 16) * 255 / 219) : rawY8
+                    lumaSum += luma
+                    if luma > 18 { brightPixelCount += 1 }
+                }
+            }
+
+        case kCVPixelFormatType_32BGRA:
+            guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+            let width = CVPixelBufferGetWidth(pixelBuffer)
+            let height = CVPixelBufferGetHeight(pixelBuffer)
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            guard width > 0, height > 0, bytesPerRow >= width * 4 else { return nil }
+            let ptr = baseAddress.assumingMemoryBound(to: UInt8.self)
+            for row in 0..<gridSize {
+                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
+                let clampedY = min(y, height - 1)
+                let rowOffset = clampedY * bytesPerRow
+                for col in 0..<gridSize {
+                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
+                    let clampedX = min(x, width - 1)
+                    let offset = rowOffset + clampedX * 4
+                    let b = Int(ptr[offset])
+                    let g = Int(ptr[offset + 1])
+                    let r = Int(ptr[offset + 2])
+                    let luma = (r * 299 + g * 587 + b * 114) / 1000
+                    lumaSum += luma
+                    if luma > 18 { brightPixelCount += 1 }
+                }
+            }
+
+        default:
+            return nil
+        }
+
+        let averageLuma = Double(lumaSum) / Double(gridSize * gridSize)
+        return averageLuma < 10 && brightPixelCount <= 1
     }
 
     private func makeImage(from pixelBuffer: CVPixelBuffer) -> UIImage? {
@@ -1506,23 +1644,18 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         let startedAt = debugRecoveryTraceID.map { _ in CACurrentMediaTime() }
         defer { debugRecordRecoveryWork("frameImageConvert", startedAt: startedAt) }
         #endif
-        let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
-        guard width > 0, height > 0 else { return nil }
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        guard let cgImage = videoFrameContext.createCGImage(ciImage, from: rect) else { return nil }
-        return UIImage(cgImage: cgImage)
+        return Self.makeRecoveryImage(from: pixelBuffer)
     }
 
     private func cacheVideoFrameImage(from pixelBuffer: CVPixelBuffer) -> UIImage? {
+        let fastBlackCheck = Self.pixelBufferLooksLikeBlackFrame(pixelBuffer)
         guard let image = makeImage(from: pixelBuffer) else { return lastVideoFrameImage }
         // Do not replace a usable recovery frame with a transient black decoder
         // output. The old image is only used while a locked screen is recovering.
         #if DEBUG
         let checkStartedAt = debugRecoveryTraceID.map { _ in CACurrentMediaTime() }
         #endif
-        let looksLikeBlackFrame = image.biliLooksLikeBlackFrame
+        let looksLikeBlackFrame = fastBlackCheck ?? image.biliLooksLikeBlackFrame
         #if DEBUG
         debugRecordRecoveryWork("blackFrameCheck", startedAt: checkStartedAt)
         #endif
@@ -1530,6 +1663,34 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             lastVideoFrameImage = image
         }
         return image
+    }
+
+    private func seedRecoveryFrameImageAsynchronously(
+        from pixelBuffer: CVPixelBuffer,
+        requiresBlackFrameCheck: Bool
+    ) {
+        asyncFirstFrameSeedTask?.cancel()
+        let generation = playbackGeneration
+        let item = playerItem
+        let box = SendablePixelBufferBox(pixelBuffer)
+        asyncFirstFrameSeedTask = Task { @MainActor [weak self, weak item] in
+            let image: UIImage? = await Task.detached(priority: .utility) {
+                guard !Task.isCancelled else { return nil }
+                return Self.makeRecoveryImage(from: box.buffer)
+            }.value
+            guard let self,
+                  !Task.isCancelled,
+                  self.isCurrentPlaybackGeneration(generation),
+                  self.playerItem === item,
+                  self.player.currentItem === item
+            else { return }
+            self.asyncFirstFrameSeedTask = nil
+            guard let image else { return }
+            if requiresBlackFrameCheck, image.biliLooksLikeBlackFrame {
+                return
+            }
+            self.lastVideoFrameImage = image
+        }
     }
 
     private func isCurrentPlaybackGeneration(_ generation: Int) -> Bool {
@@ -1861,8 +2022,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     private func configureAudioSession() {
         audioSessionActivationGeneration &+= 1
         let generation = audioSessionActivationGeneration
-        let wasDeferred = audioSession.isDeactivating
-        isAwaitingAudioSessionActivation = wasDeferred
+        var isReturningSynchronously = true
+        isAwaitingAudioSessionActivation = true
         #if DEBUG
         let phase = debugAudioPhase
         let traceID = debugRecoveryTraceID
@@ -1870,8 +2031,12 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         #endif
         audioSession.activate(when: { [weak self] in
             guard let self, !self.isStopped, self.audioSessionActivationGeneration == generation else { return false }
-            if wasDeferred, let viewModel = self.viewModel {
-                return ActivePlaybackCoordinator.shared.isActive(viewModel)
+            if !isReturningSynchronously, let viewModel = self.viewModel {
+                let isActive = ActivePlaybackCoordinator.shared.isActive(viewModel)
+                if !isActive {
+                    self.isAwaitingAudioSessionActivation = false
+                }
+                return isActive
             }
             return true
         }, completion: { [weak self] succeeded in
@@ -1881,8 +2046,9 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             RecoveryTraceStore.shared.event(traceID, "audioSessionActivationComplete", fields: ["phase": phase, "succeeded": String(succeeded)])
             #endif
             // As before, playback can proceed if the system declines activation.
-            if wasDeferred, self.wantsPlayback { self.beginPlayback() }
+            if !isReturningSynchronously, self.wantsPlayback { self.beginPlayback() }
         })
+        isReturningSynchronously = false
     }
 
     private func deactivateAudioSessionIfPossible() {
@@ -3075,7 +3241,10 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         // item replacement even while it has no fresh drawable. Pair it with a
         // new video-output frame so first-frame and recovery state cannot expose
         // a black AVPlayerLayer prematurely.
-        let hasFreshBaseVideoFrame = sampledRenderedVideoTime(cachesFrameImage: true) != nil
+        let hasFreshBaseVideoFrame = sampledRenderedVideoTime(
+            cachesFrameImage: true,
+            prefersAsyncFrameCache: true
+        ) != nil
         guard isBaseLayerReady && hasFreshBaseVideoFrame
         else { return }
         didReportFirstFrame = true
@@ -3089,13 +3258,20 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
                 "[DASH-HLS] firstFrame elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: currentItemCreatedAt), format: .fixed(precision: 1), privacy: .public) localhostTotal=\(requests.total, privacy: .public) localhostManifests=\(requests.manifests, privacy: .public)"
             )
         }
-        scheduleRecoveryFrameCacheSeed()
+        if asyncFirstFrameSeedTask == nil, lastVideoFrameImage == nil {
+            scheduleRecoveryFrameCacheSeed()
+        }
         let resolvedTime = currentTime ?? displayTime(fromPlayerTime: player.currentTime().seconds)
         onFirstFrame?(resolvedTime.isFinite ? max(resolvedTime, 0) : 0)
         restoreSteadyStateBufferingAfterFirstFrame()
     }
 
     private func scheduleRecoveryFrameCacheSeed() {
+        guard lastVideoFrameImage == nil else {
+            recoveryFrameCacheTask?.cancel()
+            recoveryFrameCacheTask = nil
+            return
+        }
         recoveryFrameCacheTask?.cancel()
         let generation = playbackGeneration
         let item = playerItem
@@ -3111,8 +3287,12 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
                       self.playerItem === item,
                       self.player.currentItem === item
                 else { return }
-                if let image = self.currentVideoFrameImage(), !image.biliLooksLikeBlackFrame {
-                    self.lastVideoFrameImage = image
+                if self.lastVideoFrameImage != nil {
+                    self.recoveryFrameCacheTask = nil
+                    return
+                }
+                _ = self.currentVideoFrameImage()
+                if self.lastVideoFrameImage != nil {
                     self.recoveryFrameCacheTask = nil
                     return
                 }

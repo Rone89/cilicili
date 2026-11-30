@@ -10,7 +10,9 @@ extension VideoDetailCommentsRenderStore {
         loadMoreState: LoadingState,
         selectedSort: CommentSort,
         didCompleteInitialLoad: Bool,
-        hasMoreComments: Bool
+        hasMoreComments: Bool,
+        foldCard: CommentFoldCard? = nil,
+        isLoadingFoldedComments: Bool = false
     ) {
         setSnapshot(
             VideoDetailCommentsRenderSnapshot(
@@ -20,7 +22,9 @@ extension VideoDetailCommentsRenderStore {
                 loadMoreState: loadMoreState,
                 selectedSort: selectedSort,
                 didCompleteInitialLoad: didCompleteInitialLoad,
-                hasMoreComments: hasMoreComments
+                hasMoreComments: hasMoreComments,
+                foldCard: foldCard,
+                isLoadingFoldedComments: isLoadingFoldedComments
             )
         )
     }
@@ -34,5 +38,21 @@ extension VideoDetailCommentsRenderStore {
 
     func updateComments(_ comments: [Comment]) {
         updateSnapshot { $0.setComments(comments) }
+    }
+
+    func appendComments(_ newComments: [Comment]) {
+        guard !newComments.isEmpty else { return }
+        updateSnapshot { $0.appendComments(newComments) }
+    }
+
+    func replaceComment(at index: Int, with comment: Comment) {
+        updateSnapshot { $0.replaceComment(at: index, with: comment) }
+    }
+
+    func updateFoldState(foldCard: CommentFoldCard?, isLoadingFoldedComments: Bool) {
+        updateSnapshot {
+            $0.foldCard = foldCard
+            $0.isLoadingFoldedComments = isLoadingFoldedComments
+        }
     }
 }

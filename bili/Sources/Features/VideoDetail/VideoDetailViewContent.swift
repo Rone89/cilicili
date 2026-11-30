@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct VideoDetailViewContent: View {
-    @State private var commentComposerRequestID = 0
+    @State private var danmakuComposerRequestID = 0
     @State private var hidesBottomToolbarForInlineOverlay = false
     let seedVideo: VideoItem
     @ObservedObject var holder: VideoDetailViewModelHolder
@@ -10,10 +10,13 @@ struct VideoDetailViewContent: View {
     @Binding var sheetRoute: VideoDetailSheetRoute?
     @Binding var pendingCommentAnchor: VideoCommentAnchor?
     @Binding var hidesSystemChrome: Bool
+    @Binding var usesAdaptiveStatusBarStyle: Bool
+    @Binding var isPausedCollapsedToolbarVisible: Bool
     @Binding var isShowingDanmakuSettings: Bool
     @Binding var isShowingFavoriteFolders: Bool
     @Binding var isShowingCoinPicker: Bool
     @Binding var isShowingNetworkDiagnostics: Bool
+    let collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge
     let onNavigateBack: () -> Void
     let lifecycleActions: VideoDetailViewContentLifecycleActions
 
@@ -31,11 +34,14 @@ struct VideoDetailViewContent: View {
                 pendingCommentAnchor: $pendingCommentAnchor,
                 hidesSystemChrome: $hidesSystemChrome,
                 hidesBottomToolbarForInlineOverlay: $hidesBottomToolbarForInlineOverlay,
+                usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
+                isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
                 isShowingDanmakuSettings: $isShowingDanmakuSettings,
                 isShowingFavoriteFolders: $isShowingFavoriteFolders,
                 isShowingCoinPicker: $isShowingCoinPicker,
                 isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
-                commentComposerRequestID: commentComposerRequestID,
+                collapsedHeaderBridge: collapsedHeaderBridge,
+                danmakuComposerRequestID: danmakuComposerRequestID,
                 onNavigateBack: onNavigateBack
             )
         } initialContent: {
@@ -49,8 +55,17 @@ struct VideoDetailViewContent: View {
         .environment(\.videoDetailHasOuterBottomBar, true)
         .modifier(VideoDetailBottomToolbarModifier(
             isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
+            isPausedCollapsedToolbarVisible: isPausedCollapsedToolbarVisible && !hidesSystemChrome,
             selection: $selectedContentTab,
-            onOpenCommentComposer: { commentComposerRequestID += 1 }
+            onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
+            collapsedToolbarTitleStore: holder.viewModel?.descriptionRenderStore,
+            collapsedToolbarFallbackTitle: seedVideo.title,
+            onResumeFromCollapsedToolbar: {
+                collapsedHeaderBridge.onResumePlayback?()
+            },
+            onExpandFromCollapsedToolbar: {
+                collapsedHeaderBridge.onExpandPausedPlayer?()
+            }
         ))
         .environment(\.navigationHistoryBackAction, onNavigateBack)
     }

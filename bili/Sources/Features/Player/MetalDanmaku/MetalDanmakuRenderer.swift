@@ -29,6 +29,10 @@ final class MetalDanmakuRenderer {
     private let sampler: MTLSamplerState
     private var instances: [DanmakuGlyphInstance] = []
     private var stageInstances: [DanmakuStageGlyphInstance] = []
+    private var lastStageSourceEntries: [MetalDanmakuTimeline.Entry] = []
+    private var lastStageSourceLayouts: [String: DanmakuGlyphLayout] = [:]
+    private var lastStageSourceOpacity: Double = 1
+    private var stageInstancesRevision: Int = -1
     private var batches: [(page: Int, start: Int, count: Int)] = []
     private var revision = 0
     private var nextSlot = 0
@@ -120,7 +124,6 @@ final class MetalDanmakuRenderer {
     func update(entries: [MetalDanmakuTimeline.Entry], layouts: [String: DanmakuGlyphLayout],
                 opacity: Double) {
         var pages = [[DanmakuGlyphInstance]](repeating: [], count: atlas.textures.count)
-        var stagePages = [[DanmakuStageGlyphInstance]](repeating: [], count: atlas.textures.count)
         activeCount = 0
         for entry in entries {
             guard let layout = layouts[entry.item.id] else { continue }
@@ -139,7 +142,31 @@ final class MetalDanmakuRenderer {
                 pages[glyph.pageIndex].append(DanmakuGlyphInstance(
                     motion: motion, geometry: geometry, uv: glyph.uvRect, color: color
                 ))
+            }
+        }
+        instances.removeAll(keepingCapacity: true)
+        batches.removeAll(keepingCapacity: true)
+        for (page, glyphs) in pages.enumerated() where !glyphs.isEmpty {
+            batches.append((page, instances.count, glyphs.count))
+            instances.append(contentsOf: glyphs)
+        }
+        lastStageSourceEntries = entries
+        lastStageSourceLayouts = layouts
+        lastStageSourceOpacity = opacity
+        revision &+= 1
+    }
 
+    private func ensureStageInstancesUpToDate() {
+        guard stageInstancesRevision != revision else { return }
+        stageInstancesRevision = revision
+        var stagePages = [[DanmakuStageGlyphInstance]](repeating: [], count: atlas.textures.count)
+        for entry in lastStageSourceEntries {
+            guard let layout = lastStageSourceLayouts[entry.item.id] else { continue }
+            let rgb = entry.item.color
+            let color = SIMD4<Float>(Float((rgb >> 16) & 255) / 255,
+                Float((rgb >> 8) & 255) / 255, Float(rgb & 255) / 255, Float(lastStageSourceOpacity))
+            for glyph in layout.glyphs where stagePages.indices.contains(glyph.pageIndex) {
+                let scale = entry.glyphScale
                 let horizontalAnchor: CGFloat = entry.item.isScrolling ? 0 : 0.5
                 let verticalAnchor: CGFloat = entry.item.isBottomAnchored ? 1 : 0
                 let stageMotion = SIMD4(
@@ -167,17 +194,10 @@ final class MetalDanmakuRenderer {
                 ))
             }
         }
-        instances.removeAll(keepingCapacity: true)
-        batches.removeAll(keepingCapacity: true)
-        for (page, glyphs) in pages.enumerated() where !glyphs.isEmpty {
-            batches.append((page, instances.count, glyphs.count))
-            instances.append(contentsOf: glyphs)
-        }
         stageInstances.removeAll(keepingCapacity: true)
-        for (page, glyphs) in stagePages.enumerated() where !glyphs.isEmpty {
+        for glyphs in stagePages where !glyphs.isEmpty {
             stageInstances.append(contentsOf: glyphs)
         }
-        revision &+= 1
     }
 
     #if DEBUG
@@ -226,6 +246,9 @@ final class MetalDanmakuRenderer {
             diagnostics.recordMetalRenderFailure("command-buffer-unavailable")
             #endif
             return
+        }
+        if stage != nil {
+            ensureStageInstancesUpToDate()
         }
         let frameInstanceCount = stage == nil ? instances.count : stageInstances.count
         var frameBuffer: MTLBuffer?
@@ -392,6 +415,9 @@ final class MetalDanmakuRenderer {
             guard let base = data.baseAddress else { return nil }
             return device.makeBuffer(bytes: base, length: data.count, options: .storageModeShared)
         }
+        if stage != nil {
+            ensureStageInstancesUpToDate()
+        }
         let buffer = stage == nil
             ? instances.withUnsafeBytes(makeBuffer)
             : stageInstances.withUnsafeBytes(makeBuffer)
@@ -414,6 +440,9 @@ final class MetalDanmakuRenderer {
         #endif
         instances.removeAll(keepingCapacity: false)
         stageInstances.removeAll(keepingCapacity: false)
+        lastStageSourceEntries.removeAll(keepingCapacity: false)
+        lastStageSourceLayouts.removeAll(keepingCapacity: false)
+        stageInstancesRevision = -1
         batches.removeAll(keepingCapacity: false)
         atlas.reset()
         revision &+= 1

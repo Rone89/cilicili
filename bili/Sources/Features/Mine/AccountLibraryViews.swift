@@ -113,19 +113,37 @@ struct AccountLibraryButtonRow: View {
     let title: String
     let systemImage: String
     let badgeText: String?
+    var iconBackgroundColor: Color? = nil
 
-    init(title: String, systemImage: String, badgeText: String? = nil) {
+    init(
+        title: String,
+        systemImage: String,
+        badgeText: String? = nil,
+        iconBackgroundColor: Color? = nil
+    ) {
         self.title = title
         self.systemImage = systemImage
         self.badgeText = badgeText
+        self.iconBackgroundColor = iconBackgroundColor
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(appTintColor)
-                .frame(width: 28, height: 28)
+            if let iconBackgroundColor {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(iconBackgroundColor)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        iconBackgroundColor.opacity(0.13),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(appTintColor)
+                    .frame(width: 28, height: 28)
+            }
 
             Text(title)
                 .appTypography(.settingsRow, fallback: .subheadline)

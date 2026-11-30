@@ -31,9 +31,11 @@ struct PlaybackDetailPageLifecycleActions {
 
 struct PlaybackDetailPageHost<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var hidesSystemChrome: Bool
     let background: Color
     let navigationBarVisibility: Visibility?
+    let navigationBarBackgroundVisibility: Visibility
     let hidesBackButton: Bool
     let statusBarStyle: UIStatusBarStyle
     let performanceContext: PlaybackDetailPerformanceContext?
@@ -45,6 +47,7 @@ struct PlaybackDetailPageHost<Content: View>: View {
         hidesSystemChrome: Binding<Bool>,
         background: Color = Color(.systemGroupedBackground),
         navigationBarVisibility: Visibility? = nil,
+        navigationBarBackgroundVisibility: Visibility = .hidden,
         hidesBackButton: Bool = false,
         statusBarStyle: UIStatusBarStyle = .lightContent,
         performanceContext: PlaybackDetailPerformanceContext? = nil,
@@ -54,6 +57,7 @@ struct PlaybackDetailPageHost<Content: View>: View {
         _hidesSystemChrome = hidesSystemChrome
         self.background = background
         self.navigationBarVisibility = navigationBarVisibility
+        self.navigationBarBackgroundVisibility = navigationBarBackgroundVisibility
         self.hidesBackButton = hidesBackButton
         self.statusBarStyle = statusBarStyle
         self.performanceContext = performanceContext
@@ -65,7 +69,9 @@ struct PlaybackDetailPageHost<Content: View>: View {
         content()
             .playbackDetailViewChrome(
                 navigationBarVisibility: navigationBarVisibility,
-                hidesBackButton: hidesBackButton
+                hidesBackButton: hidesBackButton,
+                navigationBarColorScheme: statusBarStyle == .lightContent ? .dark : colorScheme,
+                navigationBarBackgroundVisibility: navigationBarBackgroundVisibility
             )
             .background(background)
             .onPreferenceChange(PlaybackDetailChromeHiddenPreferenceKey.self) { isHidden in

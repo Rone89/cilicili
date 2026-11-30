@@ -13,6 +13,10 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
     private var lastColumnCount = 0
     private var lastCardWidth: CGFloat = 0
     private var lastFirstItemID: String?
+    private var cachedCellBuckets: [[DynamicFeedCellModel]] = []
+    private var cachedCellCount = -1
+    private var cachedLastItemID: String?
+    private var cachedRowSpacing: CGFloat = -1
 
     func columns(
         for items: [DynamicFeedItem],
@@ -81,6 +85,17 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
         }
 
         let firstID = cells.first?.id
+        let lastID = cells.last?.id
+        if cells.count == cachedCellCount,
+           lastColumnCount == count,
+           abs(lastCardWidth - cardWidth) <= 0.5,
+           cachedRowSpacing == rowSpacing,
+           lastFirstItemID == firstID,
+           cachedLastItemID == lastID,
+           cachedCellBuckets.count == count {
+            return cachedCellBuckets
+        }
+
         let needsFullReset =
             lastColumnCount != count
             || abs(lastCardWidth - cardWidth) > 2
@@ -123,6 +138,10 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
             assignedColumnByID = assignedColumnByID.filter { activeIDs.contains($0.key) }
         }
 
+        cachedCellBuckets = buckets
+        cachedCellCount = cells.count
+        cachedLastItemID = lastID
+        cachedRowSpacing = rowSpacing
         return buckets
     }
 
@@ -132,6 +151,10 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
         lastColumnCount = columnCount
         lastCardWidth = cardWidth
         lastFirstItemID = firstItemID
+        cachedCellBuckets = []
+        cachedCellCount = -1
+        cachedLastItemID = nil
+        cachedRowSpacing = -1
     }
 
     private func shortestColumnIndex(in heights: [CGFloat]) -> Int {
@@ -361,7 +384,7 @@ enum DynamicTextOnlyCardStyle {
 
 struct DynamicWaterfallFeedView: View {
     let api: BiliAPIClient
-    @ObservedObject var viewModel: DynamicViewModel
+    let viewModel: DynamicViewModel
     let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
     let columnCount: Int
@@ -380,7 +403,13 @@ struct DynamicWaterfallFeedView: View {
         cells.last?.id
     }
 
+    private var prefetchTriggerID: String? {
+        DynamicFeedPaginationSentinel.triggerID(in: cells)
+    }
+
     var body: some View {
+        let lastID = lastItemID
+        let triggerID = prefetchTriggerID
         let columns = planner.columns(
             for: cells,
             columnCount: columnCount,
@@ -398,7 +427,7 @@ struct DynamicWaterfallFeedView: View {
                             api: api,
                             cardWidth: cardWidth
                         )
-                        .dynamicLoadMoreTask(if: cell.id == lastItemID, id: cell.id) {
+                        .dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id) {
                             await viewModel.loadMoreIfNeeded(current: cell.item)
                         }
                     }
@@ -431,7 +460,7 @@ enum DynamicUniformGridMetrics {
 
 struct DynamicUniformGridFeedView: View {
     let api: BiliAPIClient
-    @ObservedObject var viewModel: DynamicViewModel
+    let viewModel: DynamicViewModel
     let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
     let columnCount: Int
@@ -454,7 +483,17 @@ struct DynamicUniformGridFeedView: View {
         )
     }
 
+    private var lastItemID: String? {
+        cells.last?.id
+    }
+
+    private var prefetchTriggerID: String? {
+        DynamicFeedPaginationSentinel.triggerID(in: cells)
+    }
+
     var body: some View {
+        let lastID = lastItemID
+        let triggerID = prefetchTriggerID
         LazyVGrid(columns: gridColumns, alignment: .center, spacing: 10) {
             ForEach(cells) { cell in
                 DynamicWaterfallCard(
@@ -464,8 +503,8 @@ struct DynamicUniformGridFeedView: View {
                     cardWidth: cardWidth,
                     uniformVideoCardHeight: true
                 )
-                .onAppear {
-                    Task { await viewModel.loadMoreIfNeeded(current: cell.item) }
+                .dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id) {
+                    await viewModel.loadMoreIfNeeded(current: cell.item)
                 }
             }
         }
@@ -660,7 +699,7 @@ private struct DynamicWaterfallCard: View {
         return nil
     }
 
-    private let cardCornerRadius: CGFloat = 18
+    private let cardCornerRadius: CGFloat = 16
 
     private var coverShape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
@@ -679,8 +718,8 @@ private struct DynamicWaterfallCard: View {
                     if uniformVideoCardHeight {
                         if coverURL != nil {
                             Text(headline.isEmpty ? " " : headline)
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(.primary)
+                                .appTypography(.homeCardTitle, fallback: .subheadline.weight(.semibold))
+                                .foregroundStyle(CommentPalette.bodyText)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                                 .frame(
@@ -695,8 +734,8 @@ private struct DynamicWaterfallCard: View {
                         }
                     } else if !headline.isEmpty, coverURL != nil {
                         Text(headline)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.primary)
+                            .appTypography(.homeCardTitle, fallback: .subheadline.weight(.semibold))
+                            .foregroundStyle(CommentPalette.bodyText)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -715,7 +754,7 @@ private struct DynamicWaterfallCard: View {
                 .padding(.bottom, 10)
         }
         .frame(width: cardWidth, alignment: .leading)
-        .videoCardBorderedSurface(cornerRadius: cardCornerRadius, showsShadow: false)
+        .videoCardBorderedSurface(cornerRadius: cardCornerRadius, showsShadow: false, usesGroupedSurface: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(
             uniformVideoCardHeight
@@ -748,13 +787,13 @@ private struct DynamicWaterfallCard: View {
             .overlay(alignment: .topTrailing) {
                 if let badge = topRightBadgeText {
                     Text(badge)
-                        .font(.system(size: 10, weight: .semibold))
+                        .appTypography(.badge, fallback: .caption2.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(
                             Capsule()
-                                .fill(display.live != nil ? Color.pink.opacity(0.88) : Color.black.opacity(0.55))
+                                .fill(display.live != nil ? appTintColor.opacity(0.90) : Color.black.opacity(0.55))
                         )
                         .padding(7)
                 }
@@ -762,7 +801,8 @@ private struct DynamicWaterfallCard: View {
             .overlay(alignment: .bottomTrailing) {
                 if let duration = bottomRightDurationText {
                     Text(duration)
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .appTypography(.badge, fallback: .caption2.weight(.semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
@@ -857,8 +897,8 @@ private struct DynamicWaterfallCard: View {
                     .clipShape(Circle())
 
                     Text(display.authorName)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .appTypography(.homeCardMeta, fallback: .caption)
+                        .foregroundStyle(CommentPalette.authorName)
                         .lineLimit(1)
                 }
             }
@@ -871,11 +911,12 @@ private struct DynamicWaterfallCard: View {
                 HStack(spacing: 3) {
                     Image(systemName: likeState.isLiked ? "heart.fill" : "heart")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(likeState.isLiked ? appTintColor : Color.secondary)
+                        .foregroundStyle(likeState.isLiked ? appTintColor : CommentPalette.secondaryMeta)
                     if likeState.likeCount > 0 {
                         Text(BiliFormatters.compactCount(likeState.likeCount))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(likeState.isLiked ? appTintColor : Color.secondary)
+                            .appTypography(.homeCardMeta, fallback: .caption)
+                            .monospacedDigit()
+                            .foregroundStyle(likeState.isLiked ? appTintColor : CommentPalette.secondaryMeta)
                             .lineLimit(1)
                     }
                 }

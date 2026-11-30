@@ -41,15 +41,52 @@ struct MineHomeSettingsSection: View {
                     Text(source.title).tag(source)
                 }
             } label: {
-                MineSettingsLabel("首页推荐内容来源", systemImage: "sparkles.tv")
+                MineSettingsLabel(
+                    "首页推荐内容来源",
+                    systemImage: "sparkles.tv",
+                    info: recommendSourceHint
+                )
             }
             .pickerStyle(.menu)
 
-            Text(recommendSourceHint)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-
+            Toggle(
+                isOn: Binding(
+                    get: { libraryStore.showsVideoCoverDurationBadges },
+                    set: { libraryStore.setShowsVideoCoverDurationBadges($0) }
+                )
+            ) {
+                MineSettingsLabel("显示视频封面时长", systemImage: "timer")
+            }
         }
+
+        Section("动态") {
+            DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) {
+                MineSettingsLabel(
+                    "动态页默认样式",
+                    systemImage: "square.grid.2x2",
+                    info: "每次打开或切回动态页时默认使用的布局（经典列表、瀑布流、等高网格）；页内右上角仍可临时切换。"
+                )
+            }
+            .accessibilityIdentifier("settings.display.dynamicDefaultLayoutMode")
+
+            NavigationLink {
+                DynamicFeedTabSettingsView(libraryStore: libraryStore)
+            } label: {
+                PlainSettingsNavigationRow(
+                    title: "动态页顶部选项",
+                    subtitle: dynamicFeedTabsSummary
+                )
+            }
+            .accessibilityIdentifier("settings.dynamicFeedTabs.entry")
+        }
+    }
+
+    private var dynamicFeedTabsSummary: String {
+        let kinds = libraryStore.visibleDynamicFeedKinds
+        if kinds.count == 1, let only = kinds.first {
+            return "仅显示\(only.title)"
+        }
+        return kinds.map(\.title).joined(separator: "、")
     }
 
     private var recommendSourceHint: String {

@@ -7,6 +7,8 @@ struct YouTubeStyleVideoFeedMetadataRow: View {
     let showsMetadataSummary: Bool
     let usesGenericAuthorIcon: Bool
     let placesViewAndPublishTimeTrailing: Bool
+    var usesHomeTypography: Bool = false
+    var titleLineLimit: Int? = nil
 
     private static let avatarSide: CGFloat = 34
     private static let authorBadgeSide: CGFloat = 12
@@ -14,42 +16,107 @@ struct YouTubeStyleVideoFeedMetadataRow: View {
     var body: some View {
         Group {
             if usesGenericAuthorIcon {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: usesHomeTypography ? 5 : 3) {
                     titleLabel
                     if usesAccessibilityLayout {
                         genericAuthorAccessibilityMetadata
                     } else if placesViewAndPublishTimeTrailing {
                         genericAuthorSplitMetadataRow
                     } else {
-                        HStack(spacing: 3) {
-                            BilibiliUPBadge(size: Self.authorBadgeSide)
+                        HStack(spacing: usesHomeTypography ? 4 : 3) {
+                            BilibiliUPBadge(
+                                size: usesHomeTypography ? 13 : Self.authorBadgeSide,
+                                color: usesHomeTypography ? CommentPalette.secondaryMeta : .secondary
+                            )
 
                             genericAuthorMetadataLabel
                         }
                     }
                 }
             } else {
-                HStack(alignment: .center, spacing: 9) {
+                HStack(alignment: .top, spacing: 10) {
                     authorIdentityIcon
+                        .padding(.top, 1)
 
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: usesHomeTypography ? 4 : 3) {
                         titleLabel
-                        metadataLabel
+                        avatarMetadataView
                     }
                 }
             }
         }
-        .frame(minHeight: Self.avatarSide, alignment: .leading)
+        .frame(minHeight: usesGenericAuthorIcon ? nil : Self.avatarSide, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var titleLabel: some View {
-        StableVideoTitleText(
+        let resolvedLineLimit = usesAccessibilityLayout
+            ? max(titleLineLimit ?? 2, 2)
+            : (titleLineLimit ?? 1)
+        return StableVideoTitleText(
             display.title,
-            style: .feedHeadline,
-            lineLimit: usesAccessibilityLayout ? 2 : 1
+            style: usesHomeTypography ? .homeHeadline : .feedHeadline,
+            lineLimit: resolvedLineLimit
         )
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var avatarMetadataView: some View {
+        if usesHomeTypography {
+            if usesAccessibilityLayout {
+                VStack(alignment: .leading, spacing: 2) {
+                    if !genericAuthorLeadingMetadataText.isEmpty {
+                        Text(genericAuthorLeadingMetadataText)
+                            .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                            .foregroundStyle(CommentPalette.authorName)
+                            .lineLimit(2)
+                    }
+
+                    if !trailingMetadataText.isEmpty {
+                        Text(trailingMetadataText)
+                            .appTypography(.homeCardMeta, fallback: .caption)
+                            .monospacedDigit()
+                            .foregroundStyle(CommentPalette.secondaryMeta)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if placesViewAndPublishTimeTrailing {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if !genericAuthorLeadingMetadataText.isEmpty {
+                        Text(genericAuthorLeadingMetadataText)
+                            .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                            .foregroundStyle(CommentPalette.authorName)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
+                    }
+
+                    if !trailingMetadataText.isEmpty {
+                        Spacer(minLength: 6)
+
+                        Text(trailingMetadataText)
+                            .appTypography(.homeCardMeta, fallback: .caption)
+                            .monospacedDigit()
+                            .foregroundStyle(CommentPalette.secondaryMeta)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(metadataText)
+                    .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(CommentPalette.authorName)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            metadataLabel
+        }
     }
 
     private var metadataLabel: some View {
@@ -63,8 +130,12 @@ struct YouTubeStyleVideoFeedMetadataRow: View {
 
     private var genericAuthorMetadataLabel: some View {
         Text(genericAuthorMetadataText)
-            .appTypography(.metadata, fallback: .caption.weight(.medium))
-            .foregroundStyle(.secondary)
+            .appTypography(
+                usesHomeTypography ? .homeCardAuthor : .metadata,
+                fallback: .caption.weight(.medium)
+            )
+            .monospacedDigit()
+            .foregroundStyle(usesHomeTypography ? CommentPalette.authorName : .secondary)
             .lineLimit(usesAccessibilityLayout ? 2 : 1)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,48 +184,99 @@ struct YouTubeStyleVideoFeedMetadataRow: View {
         .joined(separator: " · ")
     }
 
+    @ViewBuilder
     private var genericAuthorSplitMetadataRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            HStack(spacing: 3) {
-                BilibiliUPBadge(size: Self.authorBadgeSide)
+        if usesHomeTypography {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .center, spacing: 4) {
+                    BilibiliUPBadge(size: 13, color: CommentPalette.secondaryMeta)
 
-                Text(genericAuthorLeadingMetadataText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    Text(genericAuthorLeadingMetadataText)
+                        .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                        .foregroundStyle(CommentPalette.authorName)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .layoutPriority(1)
+
+                Spacer(minLength: 8)
+
+                if !trailingMetadataText.isEmpty {
+                    Text(trailingMetadataText)
+                        .appTypography(.homeCardMeta, fallback: .caption)
+                        .monospacedDigit()
+                        .foregroundStyle(CommentPalette.secondaryMeta)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
-            .layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(spacing: 3) {
+                    BilibiliUPBadge(size: Self.authorBadgeSide)
 
-            Spacer(minLength: 8)
+                    Text(genericAuthorLeadingMetadataText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .layoutPriority(1)
 
-            if !trailingMetadataText.isEmpty {
-                Text(trailingMetadataText)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+
+                if !trailingMetadataText.isEmpty {
+                    Text(trailingMetadataText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
+            .appTypography(.metadata, fallback: .caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .appTypography(.metadata, fallback: .caption.weight(.medium))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder
     private var genericAuthorAccessibilityMetadata: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 3) {
-                BilibiliUPBadge(size: Self.authorBadgeSide)
+        if usesHomeTypography {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 4) {
+                    BilibiliUPBadge(size: 13, color: CommentPalette.secondaryMeta)
 
-                Text(genericAuthorLeadingMetadataText)
-                    .appTypography(.compactAuthor, fallback: .caption.weight(.medium))
-                    .lineLimit(2)
-            }
+                    Text(genericAuthorLeadingMetadataText)
+                        .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                        .foregroundStyle(CommentPalette.authorName)
+                        .lineLimit(2)
+                }
 
-            if !trailingMetadataText.isEmpty {
-                Text(trailingMetadataText)
-                    .appTypography(.metadata, fallback: .caption.weight(.medium))
-                    .lineLimit(2)
+                if !trailingMetadataText.isEmpty {
+                    Text(trailingMetadataText)
+                        .appTypography(.homeCardMeta, fallback: .caption)
+                        .monospacedDigit()
+                        .foregroundStyle(CommentPalette.secondaryMeta)
+                        .lineLimit(2)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 3) {
+                    BilibiliUPBadge(size: Self.authorBadgeSide)
+
+                    Text(genericAuthorLeadingMetadataText)
+                        .appTypography(.compactAuthor, fallback: .caption.weight(.medium))
+                        .lineLimit(2)
+                }
+
+                if !trailingMetadataText.isEmpty {
+                    Text(trailingMetadataText)
+                        .appTypography(.metadata, fallback: .caption.weight(.medium))
+                        .lineLimit(2)
+                }
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var usesAccessibilityLayout: Bool {

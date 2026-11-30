@@ -10,6 +10,8 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     var showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+    var commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit
+    var commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
 
     @MainActor
     init(libraryStore: LibraryStore) {
@@ -21,6 +23,8 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         self.videoDetailActionButtonStyle = libraryStore.videoDetailActionButtonStyle
         self.showsVideoCoverDurationBadges = libraryStore.showsVideoCoverDurationBadges
         self.visibleDynamicFeedKinds = libraryStore.visibleDynamicFeedKinds
+        self.commentBodyCollapseLineLimit = libraryStore.commentBodyCollapseLineLimit
+        self.commentInlineReplyExpandThreshold = libraryStore.commentInlineReplyExpandThreshold
     }
 
     init(
@@ -31,7 +35,9 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         appIconPreference: AppIconPreference = .system,
         videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain,
         showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled,
-        visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+        visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder,
+        commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit,
+        commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
     ) {
         self.appearanceMode = appearanceMode
         self.minimizesTabBarOnScroll = minimizesTabBarOnScroll
@@ -41,6 +47,8 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         self.videoDetailActionButtonStyle = videoDetailActionButtonStyle
         self.showsVideoCoverDurationBadges = showsVideoCoverDurationBadges
         self.visibleDynamicFeedKinds = visibleDynamicFeedKinds
+        self.commentBodyCollapseLineLimit = commentBodyCollapseLineLimit
+        self.commentInlineReplyExpandThreshold = commentInlineReplyExpandThreshold
     }
 
     var appTintColor: Color {
@@ -63,6 +71,7 @@ final class RootRuntimeSettingsStore: ObservableObject {
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle { snapshot.videoDetailActionButtonStyle }
     var showsVideoCoverDurationBadges: Bool { snapshot.showsVideoCoverDurationBadges }
     var visibleDynamicFeedKinds: [DynamicFeedKind] { snapshot.visibleDynamicFeedKinds }
+    var commentInlineReplyExpandThreshold: Int { snapshot.commentInlineReplyExpandThreshold }
 
     func currentSnapshot(fallback libraryStore: LibraryStore) -> RootRuntimeSettingsSnapshot {
         self.libraryStore != nil ? snapshot : RootRuntimeSettingsSnapshot(libraryStore: libraryStore)
@@ -209,6 +218,11 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var effectivePlaybackCDNPreference: PlaybackCDNPreference = .automatic
     var minimizesTabBarOnScroll = true
     var defersVideoDetailSecondaryContent = true
+    var defaultExpandDescriptionEnabled = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    var swipeTabSwitchEnabled = LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled
+    var usesCustomPlaybackControlsOverlay = true
+    var commentBodyCollapseLineLimit = LibraryStore.defaultCommentBodyCollapseLineLimit
+    var commentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.defaultThreshold
 }
 
 @MainActor
@@ -232,6 +246,11 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
     var effectivePlaybackCDNPreference: PlaybackCDNPreference { snapshot.effectivePlaybackCDNPreference }
     var minimizesTabBarOnScroll: Bool { snapshot.minimizesTabBarOnScroll }
     var defersVideoDetailSecondaryContent: Bool { snapshot.defersVideoDetailSecondaryContent }
+    var defaultExpandDescriptionEnabled: Bool { snapshot.defaultExpandDescriptionEnabled }
+    var swipeTabSwitchEnabled: Bool { snapshot.swipeTabSwitchEnabled }
+    var usesCustomPlaybackControlsOverlay: Bool { snapshot.usesCustomPlaybackControlsOverlay }
+    var commentBodyCollapseLineLimit: Int { snapshot.commentBodyCollapseLineLimit }
+    var commentInlineReplyExpandThreshold: Int { snapshot.commentInlineReplyExpandThreshold }
 
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
@@ -261,7 +280,12 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
             preferredVideoQuality: libraryStore.effectivePreferredVideoQuality,
             effectivePlaybackCDNPreference: libraryStore.effectivePlaybackCDNPreference,
             minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
-            defersVideoDetailSecondaryContent: true
+            defersVideoDetailSecondaryContent: true,
+            defaultExpandDescriptionEnabled: libraryStore.videoDetailDefaultExpandDescriptionEnabled,
+            swipeTabSwitchEnabled: libraryStore.videoDetailSwipeTabSwitchEnabled,
+            usesCustomPlaybackControlsOverlay: libraryStore.usesCustomPlaybackControlsOverlay,
+            commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,
+            commentInlineReplyExpandThreshold: libraryStore.commentInlineReplyExpandThreshold
         )
         guard next != snapshot else { return }
         snapshot = next
@@ -270,6 +294,20 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
 
 struct DynamicCommentsRuntimeSettingsSnapshot: Equatable {
     var blocksGoodsComments = true
+    var blocksAtOnlyComments = false
+    var blockedAtMentionLimit = 0
+    var blockedCommentKeywords: [String] = []
+    var blockedCommentAuthorMIDs: Set<Int64> = []
+
+    var filterPolicy: BiliCommentFilterPolicy {
+        BiliCommentFilterPolicy(
+            blocksGoodsComments: blocksGoodsComments,
+            blocksAtOnlyComments: blocksAtOnlyComments,
+            blockedAtMentionLimit: blockedAtMentionLimit,
+            blockedKeywords: blockedCommentKeywords,
+            blockedAuthorMIDs: blockedCommentAuthorMIDs
+        )
+    }
 }
 
 @MainActor
@@ -279,6 +317,7 @@ final class DynamicCommentsRuntimeSettingsStore: ObservableObject {
     private var cancellable: AnyCancellable?
 
     var blocksGoodsComments: Bool { snapshot.blocksGoodsComments }
+    var filterPolicy: BiliCommentFilterPolicy { snapshot.filterPolicy }
 
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
@@ -297,7 +336,11 @@ final class DynamicCommentsRuntimeSettingsStore: ObservableObject {
     private func refresh() {
         guard let libraryStore else { return }
         let next = DynamicCommentsRuntimeSettingsSnapshot(
-            blocksGoodsComments: libraryStore.blocksGoodsComments
+            blocksGoodsComments: libraryStore.blocksGoodsComments,
+            blocksAtOnlyComments: libraryStore.blocksAtOnlyComments,
+            blockedAtMentionLimit: libraryStore.blockedCommentAtLimit,
+            blockedCommentKeywords: libraryStore.blockedCommentKeywords,
+            blockedCommentAuthorMIDs: libraryStore.blockedCommentAuthorMIDs
         )
         guard next != snapshot else { return }
         snapshot = next

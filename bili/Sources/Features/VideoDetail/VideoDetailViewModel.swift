@@ -4,6 +4,11 @@ import OSLog
 import QuartzCore
 import UIKit
 
+struct VideoDetailTransientToast: Equatable {
+    let id = UUID()
+    let message: String
+}
+
 @MainActor
 final class VideoDetailViewModel: ObservableObject {
     @Published var detail: VideoItem {
@@ -22,6 +27,7 @@ final class VideoDetailViewModel: ObservableObject {
     var detailPresentationState = VideoDetailPresentationState()
     var relatedStateStorage = VideoDetailRelatedState()
     var commentListState = VideoDetailCommentListState()
+    let replyPreviewHydrator = CommentReplyPreviewHydrator()
     @Published var selectedCID: Int? { didSet { scheduleRenderStoreSync(.playback) } }
     @Published var state: LoadingState = .idle {
         didSet { scheduleRenderStoreSync(.playback) }
@@ -101,6 +107,7 @@ final class VideoDetailViewModel: ObservableObject {
             scheduleRenderStoreSync([.interaction, .networkDiagnostics])
         }
     }
+    @Published var transientFeedbackToast: VideoDetailTransientToast?
     @Published var danmakuItems: [DanmakuItem] = []
     @Published var danmakuItemsRevision = 0
     @Published var danmakuState: LoadingState = .idle
@@ -129,6 +136,7 @@ final class VideoDetailViewModel: ObservableObject {
         didSet { scheduleRenderStoreSync(.networkDiagnostics) }
     }
     var commentThreadState = VideoDetailCommentThreadState()
+    let commentActionCoordinator = CommentActionCoordinator()
 
     let serviceDependencies: VideoDetailViewModelDependencies
     let playbackOptions: VideoDetailPlaybackOptions
@@ -190,6 +198,7 @@ final class VideoDetailViewModel: ObservableObject {
         }
         self.isDanmakuEnabled = libraryStore.danmakuEnabled
         self.danmakuSettings = libraryStore.danmakuSettings
+        self.commentListState.selectedSort = libraryStore.defaultCommentSort
         self.isAwaitingInitialManualPlayback = !libraryStore.videoDetailAutoplayEnabled
         refreshDetailDisplayMetrics()
         refreshUploaderFanCountText()

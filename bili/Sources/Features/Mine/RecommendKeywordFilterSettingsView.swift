@@ -23,9 +23,10 @@ struct RecommendKeywordFilterSettingsView: View {
                 }
                 .disabled(normalizedDraftKeyword == nil)
             } header: {
-                Text("添加关键词")
-            } footer: {
-                Text("命中标题关键词的推荐视频会自动隐藏。")
+                MineSettingsSectionHeader(
+                    "添加关键词",
+                    info: "命中标题关键词的推荐视频会自动隐藏。"
+                )
             }
 
             Section {

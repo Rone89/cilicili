@@ -13,7 +13,9 @@ extension VideoDetailCommentThreadRenderStore {
             state: snapshot.replyThreadStates[comment.id] ?? .idle,
             replies: replies,
             replyDisplays: replyDisplays(for: comment, replies: replies),
-            hasMoreReplies: hasMoreReplies(for: comment, loadedCount: replies.count)
+            hasMoreReplies: hasMoreReplies(for: comment, loadedCount: replies.count),
+            foldCard: snapshot.replyThreadFoldCards[comment.id],
+            isLoadingFoldedReplies: snapshot.replyThreadLoadingFoldIDs.contains(comment.id)
         )
     }
 
@@ -31,5 +33,9 @@ extension VideoDetailCommentThreadRenderStore {
 
     func replyState(for comment: Comment) -> LoadingState {
         snapshot.replyThreadStates[comment.id] ?? .idle
+    }
+
+    func replySort(for comment: Comment) -> CommentSort {
+        snapshot.replyThreadSorts[comment.id] ?? .hot
     }
 }

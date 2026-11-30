@@ -63,6 +63,7 @@ extension VideoDetailViewModel {
         lastDanmakuScheduleKey = nil
         isDanmakuUnderPlaybackLoad = false
         if clearItems {
+            isDanmakuClosedByOwner = false
             updateDanmakuItems([])
         }
         danmakuState = .idle

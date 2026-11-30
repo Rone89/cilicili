@@ -7,20 +7,20 @@ struct DynamicCommentReplyAuthorLine: View {
     var avatarHeight: CGFloat = 36
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
-                CommentAuthorIdentity(name: display.authorName, owner: display.authorOwner)
-                    .foregroundStyle(.primary)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            CommentAuthorIdentity(
+                name: display.authorName,
+                owner: display.authorOwner,
+                isVIP: display.isVIPAuthor
+            )
 
-                Spacer(minLength: 0)
-
-                if !display.timeText.isEmpty {
-                    Text(display.timeText)
-                        .appTypography(.metadata, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                }
+            if !display.timeText.isEmpty {
+                Text(display.timeText)
+                    .appTypography(.commentMeta, fallback: .caption)
+                    .foregroundStyle(CommentPalette.secondaryMeta)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .frame(minHeight: avatarHeight, alignment: .topLeading)
 
             if showsLike {
                 Spacer(minLength: 8)
@@ -38,7 +38,7 @@ struct DynamicCommentReplyBody: View {
         DynamicCommentText(
             content: comment.content,
             font: .subheadline,
-            textColor: .primary,
+            textColor: CommentPalette.bodyText,
             emoteSize: 22,
             typographyRole: .commentBody
         )

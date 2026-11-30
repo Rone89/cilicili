@@ -44,6 +44,7 @@ nonisolated struct BiliAccountSummary: Codable, Hashable, Identifiable, Sendable
     var name: String?
     var face: String?
     var credentialKind: LoginCredentialKind
+    var isVIP: Bool? = nil
 
     var id: Int { mid }
 

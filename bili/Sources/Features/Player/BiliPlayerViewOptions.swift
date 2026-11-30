@@ -19,6 +19,7 @@ struct BiliPlayerViewOptions {
     let showsStartupLoadingIndicator: Bool
     let pausesOnDisappear: Bool
     let surfaceOverlay: AnyView?
+    let controlsLeadingAccessory: AnyView?
     let controlsAccessory: AnyView?
     let controlsCenterAccessory: AnyView?
     let topLeadingControlsAccessory: AnyView?
@@ -54,6 +55,7 @@ struct BiliPlayerViewOptions {
         showsStartupLoadingIndicator: Bool = true,
         pausesOnDisappear: Bool = true,
         surfaceOverlay: AnyView? = nil,
+        controlsLeadingAccessory: AnyView? = nil,
         controlsAccessory: AnyView? = nil,
         controlsCenterAccessory: AnyView? = nil,
         topLeadingControlsAccessory: AnyView? = nil,
@@ -88,6 +90,7 @@ struct BiliPlayerViewOptions {
         self.showsStartupLoadingIndicator = showsStartupLoadingIndicator
         self.pausesOnDisappear = pausesOnDisappear
         self.surfaceOverlay = surfaceOverlay
+        self.controlsLeadingAccessory = controlsLeadingAccessory
         self.controlsAccessory = controlsAccessory
         self.controlsCenterAccessory = controlsCenterAccessory
         self.topLeadingControlsAccessory = topLeadingControlsAccessory
@@ -125,6 +128,7 @@ struct BiliPlayerViewOptions {
             showsStartupLoadingIndicator: showsStartupLoadingIndicator,
             pausesOnDisappear: pausesOnDisappear,
             surfaceOverlay: surfaceOverlay,
+            controlsLeadingAccessory: controlsLeadingAccessory,
             controlsAccessory: controlsAccessory,
             controlsCenterAccessory: controlsCenterAccessory,
             topLeadingControlsAccessory: topLeadingControlsAccessory,

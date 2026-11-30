@@ -231,7 +231,7 @@ private struct BiliPlayerMoreControlsSheet: View {
             )
             .navigationBarTitleDisplayMode(.inline)
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .nativeTopNavigationChrome()
         .background {
             BiliPlayerGlassSheetBackground()
         }

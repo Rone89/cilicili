@@ -62,7 +62,6 @@ final class MineViewModel: ObservableObject {
             let user = try await api.fetchNavUser()
             if user.isLogin == true {
                 sessionStore.updateUser(user)
-                await refreshAccountLibrary()
             } else {
                 try? sessionStore.logout()
                 loginMessage = "登录已失效，请重新登录"

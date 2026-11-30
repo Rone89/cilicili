@@ -264,9 +264,10 @@ struct PlaybackCDNSelectionSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text("CDN 测速")
-        } footer: {
-            Text("测速通过拉取轻量真实视频分段（Wi-Fi 512 KB / 蜂窝 256 KB）同时评估延迟与真实吞吐，点击下方任意线路即可直接切换。")
+            MineSettingsSectionHeader(
+                "CDN 测速",
+                info: "测速通过拉取轻量真实视频分段（Wi-Fi 512 KB / 蜂窝 256 KB）同时评估延迟与真实吞吐，点击下方任意线路即可直接切换。"
+            )
         }
     }
 
@@ -276,9 +277,7 @@ struct PlaybackCDNSelectionSettingsView: View {
                 cdnRow(for: preference)
             }
         } header: {
-            Text(group.title)
-        } footer: {
-            Text(group.footer)
+            MineSettingsSectionHeader(group.title, info: group.footer)
         }
     }
 
@@ -319,9 +318,7 @@ struct PlaybackCDNSelectionSettingsView: View {
             }
             .disabled(isCustomHostDraftInvalid)
         } header: {
-            Text(PlaybackCDNGroup.custom.title)
-        } footer: {
-            Text(PlaybackCDNGroup.custom.footer)
+            MineSettingsSectionHeader(PlaybackCDNGroup.custom.title, info: PlaybackCDNGroup.custom.footer)
         }
     }
 
@@ -331,12 +328,11 @@ struct PlaybackCDNSelectionSettingsView: View {
                 get: { libraryStore.prefersBackupAudioURL },
                 set: { libraryStore.setPrefersBackupAudioURL($0) }
             )) {
-                VStack(alignment: .leading, spacing: 3) {
-                    MineSettingsLabel("音频不跟随手动 CDN", systemImage: "speaker.wave.2")
-                    Text("音频改用接口下发的纯净备用镜像，可减少部分视频无声或 403。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                MineSettingsLabel(
+                    "音频不跟随手动 CDN",
+                    systemImage: "speaker.wave.2",
+                    info: "音频改用接口下发的纯净备用镜像，可减少部分视频无声或 403。"
+                )
             }
         } header: {
             Text("音频线路")

@@ -6,7 +6,6 @@ struct DynamicImageCell: View {
     let previewItemID: String?
     let previewGroup: ZoomyImagePreviewGroup?
     let displayMode: DisplayMode
-    @AppStorage(MediaContentShadowSettings.storageKey) private var imageShadowEnabled = true
     @State private var thumbnailShadowOpacityScale = 1.0
     private let normalizedURLString: String?
     private let imageAspectRatio: CGFloat
@@ -42,7 +41,7 @@ struct DynamicImageCell: View {
                 .clipped()
                 .videoCoverSurface(
                     cornerRadius: 8,
-                    shadowLevel: imageShadowEnabled ? .regular : nil,
+                    shadowLevel: nil,
                     shadowOpacityScale: thumbnailShadowOpacityScale,
                     borderOpacityScale: thumbnailShadowOpacityScale,
                     appliesUnifiedBorder: false
@@ -54,7 +53,7 @@ struct DynamicImageCell: View {
                 .clipped()
                 .videoCoverSurface(
                     cornerRadius: cornerRadius,
-                    shadowLevel: imageShadowEnabled ? .regular : nil,
+                    shadowLevel: nil,
                     shadowOpacityScale: thumbnailShadowOpacityScale,
                     borderOpacityScale: thumbnailShadowOpacityScale,
                     appliesUnifiedBorder: false
@@ -65,7 +64,7 @@ struct DynamicImageCell: View {
                 .clipped()
                 .videoCoverSurface(
                     cornerRadius: cornerRadius,
-                    shadowLevel: imageShadowEnabled ? .subtle : nil,
+                    shadowLevel: nil,
                     shadowOpacityScale: thumbnailShadowOpacityScale,
                     borderOpacityScale: thumbnailShadowOpacityScale,
                     appliesUnifiedBorder: false
@@ -77,7 +76,7 @@ struct DynamicImageCell: View {
                 .clipped()
                 .videoCoverSurface(
                     cornerRadius: cornerRadius,
-                    shadowLevel: imageShadowEnabled ? .regular : nil,
+                    shadowLevel: nil,
                     shadowOpacityScale: thumbnailShadowOpacityScale,
                     borderOpacityScale: thumbnailShadowOpacityScale,
                     appliesUnifiedBorder: false
@@ -99,7 +98,7 @@ struct DynamicImageCell: View {
                 .clipped()
                 .videoCoverSurface(
                     cornerRadius: cornerRadius,
-                    shadowLevel: imageShadowEnabled ? .regular : nil,
+                    shadowLevel: nil,
                     shadowOpacityScale: thumbnailShadowOpacityScale,
                     borderOpacityScale: thumbnailShadowOpacityScale,
                     appliesUnifiedBorder: false

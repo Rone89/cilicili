@@ -8,11 +8,15 @@ struct CommentDialogStateContent: View {
     init(
         snapshot: VideoDetailCommentThreadDialogSnapshot,
         focusReplyID: Int,
-        reloadDialog: @escaping () async -> Void
+        reloadDialog: @escaping () async -> Void,
+        loadMoreDialog: @escaping () async -> Void = {}
     ) {
         self.snapshot = snapshot
         self.focusReplyID = focusReplyID
-        actions = CommentDialogStateContentActions(reloadDialog: reloadDialog)
+        actions = CommentDialogStateContentActions(
+            reloadDialog: reloadDialog,
+            loadMoreDialog: loadMoreDialog
+        )
     }
 
     var body: some View {
@@ -27,8 +31,11 @@ struct CommentDialogStateContent: View {
             CommentDialogLoadedContent(
                 items: snapshot.items,
                 focusReplyID: focusReplyID,
+                isLoadingMore: snapshot.state.isLoading,
+                hasMore: snapshot.hasMore,
                 footerFailureMessage: footerFailureMessage,
-                retryDialog: actions.reloadDialogAction
+                retryDialog: actions.reloadDialogAction,
+                loadMoreDialog: actions.loadMoreDialogAction
             )
         }
     }

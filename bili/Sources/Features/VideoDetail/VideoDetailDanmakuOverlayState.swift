@@ -13,9 +13,25 @@ final class VideoDetailDanmakuOverlayState: ObservableObject {
     var publishedSourceItemsRevision = -1
     var publishedWindowRange: Range<Int> = 0..<0
     var lastWindowCenterBucket: Int?
+    private(set) var usesLandscapePlaybackChrome = false
     let normalWindowLookBehind: TimeInterval = 12
     let normalWindowLookAhead: TimeInterval = 32
     let windowRecenterInterval: TimeInterval = 8
+
+    var isEffectivelyVisible: Bool {
+        snapshot.isEnabled
+            && (usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait)
+            && !snapshot.isPictureInPictureActive
+    }
+
+    func setUsesLandscapePlaybackChrome(_ usesLandscape: Bool) {
+        guard usesLandscapePlaybackChrome != usesLandscape else { return }
+        let wasVisible = isEffectivelyVisible
+        usesLandscapePlaybackChrome = usesLandscape
+        if !wasVisible, isEffectivelyVisible, let playerViewModel {
+            updateWindow(around: playerViewModel.playbackClock.currentTime, force: true)
+        }
+    }
 
     func bind(store: VideoDetailDanmakuRenderStore, playerViewModel: PlayerStateViewModel) {
         guard !playerViewModel.isTerminated else {
@@ -70,5 +86,6 @@ final class VideoDetailDanmakuOverlayState: ObservableObject {
     static func canRenderDanmaku(for playerViewModel: PlayerStateViewModel) -> Bool {
         playerViewModel.hasPresentedPlayback
             && playerViewModel.isCurrentPlaybackSurfaceReadyForDisplay
+            && !playerViewModel.isPictureInPictureActive
     }
 }

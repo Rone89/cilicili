@@ -55,6 +55,7 @@ struct CommentsSectionView: View {
             CommentsSectionHeader(
                 store: store,
                 style: style,
+                openCommentComposer: actions.openCommentComposer,
                 selectCommentSort: actions.selectCommentSortAction
             )
 

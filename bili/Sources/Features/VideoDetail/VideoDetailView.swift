@@ -19,6 +19,9 @@ struct VideoDetailView: View {
     @State private var presentationState = VideoDetailViewPresentationState()
     @State private var pendingCommentAnchor: VideoCommentAnchor?
     @State private var hidesSystemChrome = false
+    @State private var usesAdaptiveStatusBarStyle = false
+    @State private var isPausedCollapsedToolbarVisible = false
+    @State private var collapsedHeaderBridge = VideoDetailCollapsedHeaderBridge()
 
     init(
         seedVideo: VideoItem,
@@ -37,9 +40,14 @@ struct VideoDetailView: View {
     var body: some View {
         PlaybackDetailPageHost(
             hidesSystemChrome: $hidesSystemChrome,
-            background: .black,
+            background: isPausedCollapsedToolbarVisible && !hidesSystemChrome
+                ? VideoDetailTheme.background
+                : .black,
+            navigationBarBackgroundVisibility: isPausedCollapsedToolbarVisible && !hidesSystemChrome
+                ? .automatic
+                : .hidden,
             hidesBackButton: true,
-            statusBarStyle: .lightContent,
+            statusBarStyle: usesAdaptiveStatusBarStyle ? .default : .lightContent,
             performanceContext: .video(seedVideo),
             lifecycleActions: pageLifecycleActions
         ) {
@@ -51,10 +59,13 @@ struct VideoDetailView: View {
                 sheetRoute: $presentationState.sheetRoute,
                 pendingCommentAnchor: $pendingCommentAnchor,
                 hidesSystemChrome: $hidesSystemChrome,
+                usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
+                isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
                 isShowingDanmakuSettings: $presentationState.isShowingDanmakuSettings,
                 isShowingFavoriteFolders: $presentationState.isShowingFavoriteFolders,
                 isShowingCoinPicker: $presentationState.isShowingCoinPicker,
                 isShowingNetworkDiagnostics: $presentationState.isShowingNetworkDiagnostics,
+                collapsedHeaderBridge: collapsedHeaderBridge,
                 onNavigateBack: popOneVideoLevel,
                 lifecycleActions: contentLifecycleActions
             )
@@ -67,7 +78,16 @@ struct VideoDetailView: View {
                 holder.viewModel?.markRelatedVideoNavigation()
             }
         }
-        .toolbarVisibility(usesTransparentNavigationBar ? .visible : .hidden, for: .navigationBar)
+        .toolbarVisibility(
+            (usesTransparentNavigationBar || isPausedCollapsedToolbarVisible) && !hidesSystemChrome
+                ? .visible
+                : .hidden,
+            for: .navigationBar
+        )
+        .scrollEdgeEffectStyle(
+            isPausedCollapsedToolbarVisible && !hidesSystemChrome ? .hard : nil,
+            for: .top
+        )
         .navigationHistoryTitle(seedVideo.title)
         .environment(\.navigationHistoryBackAction, historyBackAction)
     }

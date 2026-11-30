@@ -203,11 +203,11 @@ final class ResourceLoadingExperimentTests: XCTestCase {
     func testAppRecommendHydrationPolicyLimitsFanoutByNetworkMode() {
         let normal = AppRecommendHydrationPolicy.resolve(isConservativeNetwork: false)
         XCTAssertEqual(normal.candidateLimit, 12)
-        XCTAssertEqual(normal.concurrencyLimit, 2)
+        XCTAssertEqual(normal.concurrencyLimit, 4)
 
         let conservative = AppRecommendHydrationPolicy.resolve(isConservativeNetwork: true)
         XCTAssertEqual(conservative.candidateLimit, 6)
-        XCTAssertEqual(conservative.concurrencyLimit, 1)
+        XCTAssertEqual(conservative.concurrencyLimit, 2)
     }
 
     func testPlayerDiagnosticsTimestampFormatterMatchesISO8601UTC() {
@@ -752,6 +752,29 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "deferNav", value: "true")))
         XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "commentPolicy", value: "0ms/240ms")))
         XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "relatedPolicy", value: "0ms/700ms")))
+
+        let homeSnapshotCheck = await PerformanceAcceptanceSelfTestRunner.runHomeColdStartSnapshotCheck(
+            libraryStore: testLibrary,
+            sessionStore: testSessionStore
+        )
+        XCTAssertEqual(homeSnapshotCheck.status, .pass)
+        XCTAssertTrue(homeSnapshotCheck.metrics.contains(.init(key: "scrollBannerGuard", value: "pass")))
+
+        let cdnCheck = await PerformanceAcceptanceSelfTestRunner.runCDNRoutingAndThroughputCheck(
+            api: testAPI,
+            libraryStore: testLibrary,
+            exercisesLiveProbe: false
+        )
+        XCTAssertEqual(cdnCheck.status, .pass)
+        XCTAssertTrue(cdnCheck.metrics.contains(.init(key: "akamaiIntact", value: "true")))
+        XCTAssertTrue(cdnCheck.metrics.contains(.init(key: "pcdnAvoided", value: "true")))
+        XCTAssertTrue(cdnCheck.metrics.contains(.init(key: "throughputSort", value: "true")))
+
+        let codecCheck = PerformanceAcceptanceSelfTestRunner.runVideoCodecDefaultAndAV1GateCheck(
+            libraryStore: testLibrary
+        )
+        XCTAssertEqual(codecCheck.status, .pass)
+        XCTAssertTrue(codecCheck.metrics.contains(.init(key: "unsupportedFallback", value: "HEVC→H.264")))
 
         let logSummary = PerformanceAcceptancePlayerLogAnalyzer.analyze(
             lines: [

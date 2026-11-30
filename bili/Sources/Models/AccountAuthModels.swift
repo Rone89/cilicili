@@ -170,21 +170,43 @@ enum QRCodeLoginPollStatus: Equatable {
     case unknown(Int)
 }
 
-nonisolated struct NavUserInfo: Decodable {
+nonisolated struct NavUserInfo: Decodable, Sendable {
     let isLogin: Bool?
     let face: String?
     let uname: String?
     let mid: Int?
     let wbiImg: WBIImage?
+    let vipStatus: Int?
+
+    var isVIP: Bool {
+        vipStatus == 1
+    }
+
+    init(
+        isLogin: Bool?,
+        face: String?,
+        uname: String?,
+        mid: Int?,
+        wbiImg: WBIImage?,
+        vipStatus: Int? = nil
+    ) {
+        self.isLogin = isLogin
+        self.face = face
+        self.uname = uname
+        self.mid = mid
+        self.wbiImg = wbiImg
+        self.vipStatus = vipStatus
+    }
 
     enum CodingKeys: String, CodingKey {
         case face, uname, mid
         case isLogin = "isLogin"
         case wbiImg = "wbi_img"
+        case vipStatus = "vipStatus"
     }
 }
 
-nonisolated struct WBIImage: Decodable {
+nonisolated struct WBIImage: Decodable, Sendable {
     let imgURL: String
     let subURL: String
 

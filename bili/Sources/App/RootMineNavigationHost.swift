@@ -53,6 +53,8 @@ struct RootMineNavigationDestination: View {
             MineInterfaceSettingsView(libraryStore: libraryStore)
         case .homeAndSearchSettings:
             MineHomeAndSearchSettingsView(libraryStore: libraryStore)
+        case .detailAndCommentSettings:
+            MineDetailAndCommentSettingsView(libraryStore: libraryStore)
         case .playbackSettings:
             MinePlaybackSettingsView(libraryStore: libraryStore, api: api)
         case .cacheSettings:

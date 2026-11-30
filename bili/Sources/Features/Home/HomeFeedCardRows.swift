@@ -1,11 +1,19 @@
 import SwiftUI
 
-struct HomeFeedSingleColumnCard: View {
+struct HomeFeedSingleColumnCard: View, Equatable {
     let metrics: HomeFeedLayoutMetrics
     let cell: HomeVideoCellModel
     let isFirstCell: Bool
     let loadMoreTriggerCellID: String?
     let actions: HomeFeedContentActions
+
+    static func == (lhs: HomeFeedSingleColumnCard, rhs: HomeFeedSingleColumnCard) -> Bool {
+        lhs.metrics == rhs.metrics
+            && lhs.cell == rhs.cell
+            && lhs.isFirstCell == rhs.isFirstCell
+            && (lhs.cell.id == lhs.loadMoreTriggerCellID) == (rhs.cell.id == rhs.loadMoreTriggerCellID)
+            && lhs.actions.recommendationFeedback?.isBusy == rhs.actions.recommendationFeedback?.isBusy
+    }
 
     var body: some View {
         HomeFeedVideoCardButton(

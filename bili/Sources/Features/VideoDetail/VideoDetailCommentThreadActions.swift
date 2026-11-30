@@ -15,7 +15,8 @@ extension VideoDetailViewModel {
                 type: target.type,
                 root: anchor.rootID,
                 page: 1,
-                sort: .time
+                sort: .time,
+                rpid: anchor.secondaryID
             )
             guard !Task.isCancelled,
                   isCurrentCommentTarget(target)
@@ -32,6 +33,8 @@ extension VideoDetailViewModel {
             var rawReplies = page.replies ?? []
             var replies = uniqueComments(filteredComments(rawReplies))
             var lastLoadedPage = 1
+            var latestCursor = page.cursor
+            var latestFoldCard = page.foldCard
             var reachedEmptyPage = rawReplies.isEmpty
             let additionalPages = VideoDetailCommentDeepLinkResolution.additionalPageNumbers(
                 replyCount: rootComment.replyCount,
@@ -48,6 +51,13 @@ extension VideoDetailViewModel {
                 else {
                     break
                 }
+                if latestCursor?.isEnd == true {
+                    break
+                }
+                let cursorOffset = latestCursor?.effectiveNext
+                if latestCursor != nil, cursorOffset == nil {
+                    break
+                }
 
                 do {
                     let nextPage = try await api.fetchCommentReplies(
@@ -55,7 +65,8 @@ extension VideoDetailViewModel {
                         type: target.type,
                         root: anchor.rootID,
                         page: pageNumber,
-                        sort: .time
+                        sort: .time,
+                        offset: cursorOffset
                     )
                     guard !Task.isCancelled,
                           isCurrentCommentTarget(target)
@@ -64,6 +75,10 @@ extension VideoDetailViewModel {
                     }
 
                     let nextRawReplies = nextPage.replies ?? []
+                    latestCursor = nextPage.cursor ?? latestCursor
+                    if let foldCard = nextPage.foldCard {
+                        latestFoldCard = foldCard
+                    }
                     guard !nextRawReplies.isEmpty else {
                         reachedEmptyPage = true
                         break
@@ -80,6 +95,8 @@ extension VideoDetailViewModel {
                 rootComment: rootComment,
                 replies: replies,
                 lastLoadedPage: lastLoadedPage,
+                cursor: latestCursor,
+                foldCard: latestFoldCard,
                 reachedEmptyPage: reachedEmptyPage,
                 target: target
             )
@@ -100,6 +117,8 @@ extension VideoDetailViewModel {
         rootComment: Comment,
         replies: [Comment],
         lastLoadedPage: Int,
+        cursor: CommentCursor?,
+        foldCard: CommentFoldCard?,
         reachedEmptyPage: Bool,
         target: VideoDetailCommentTarget
     ) {
@@ -109,11 +128,21 @@ extension VideoDetailViewModel {
         )
         replyThreads[rootComment.id] = replies
         replyThreadPages[rootComment.id] = lastLoadedPage
-        replyThreadHasMore[rootComment.id] = VideoDetailCommentDeepLinkResolution.hasMoreReplies(
-            replyCount: rootComment.replyCount,
-            loadedReplyCount: replies.count,
-            reachedEmptyPage: reachedEmptyPage
-        )
+        if let offset = cursor?.effectiveNext {
+            replyThreadOffsets[rootComment.id] = offset
+        } else {
+            replyThreadOffsets[rootComment.id] = nil
+        }
+        replyThreadFoldCards[rootComment.id] = foldCard
+        if let isEnd = cursor?.isEnd {
+            replyThreadHasMore[rootComment.id] = !isEnd && !(cursor?.effectiveNext ?? "").isEmpty
+        } else {
+            replyThreadHasMore[rootComment.id] = VideoDetailCommentDeepLinkResolution.hasMoreReplies(
+                replyCount: rootComment.replyCount,
+                loadedReplyCount: replies.count,
+                reachedEmptyPage: reachedEmptyPage
+            )
+        }
         replyThreadStates[rootComment.id] = .loaded
     }
 
@@ -134,18 +163,40 @@ extension VideoDetailViewModel {
         replyThreadStates[comment.id] ?? .idle
     }
 
-    func loadReplies(for comment: Comment) async {
+    func replySort(for comment: Comment) -> CommentSort {
+        replyThreadSorts[comment.id] ?? libraryStore.defaultCommentReplySort
+    }
+
+    func loadReplies(for comment: Comment, focusReplyID: Int? = nil) async {
         guard !(replyThreadStates[comment.id]?.isLoading ?? false) else { return }
-        if replyThreads[comment.id] != nil, replyThreadStates[comment.id] == .loaded {
-            return
+        if let existing = replyThreads[comment.id], replyThreadStates[comment.id] == .loaded {
+            if let focusReplyID, !existing.contains(where: { $0.id == focusReplyID }) {
+                // 重新以 focusReplyID 锚定拉取第一页
+            } else {
+                return
+            }
         }
         replyThreadPages[comment.id] = 0
+        replyThreadOffsets[comment.id] = nil
+        replyThreadFoldCards[comment.id] = nil
         replyThreadHasMore[comment.id] = true
-        await loadReplyPage(for: comment, reset: true)
+        await loadReplyPage(for: comment, reset: true, focusReplyID: focusReplyID)
     }
 
     func reloadReplies(for comment: Comment) async {
         replyThreadPages[comment.id] = 0
+        replyThreadOffsets[comment.id] = nil
+        replyThreadFoldCards[comment.id] = nil
+        replyThreadHasMore[comment.id] = true
+        await loadReplyPage(for: comment, reset: true)
+    }
+
+    func selectReplySort(_ sort: CommentSort, for comment: Comment) async {
+        guard replySort(for: comment) != sort else { return }
+        replyThreadSorts[comment.id] = sort
+        replyThreadPages[comment.id] = 0
+        replyThreadOffsets[comment.id] = nil
+        replyThreadFoldCards[comment.id] = nil
         replyThreadHasMore[comment.id] = true
         await loadReplyPage(for: comment, reset: true)
     }

@@ -131,14 +131,16 @@ struct BiliPlayerControlsOverlayLayer: View {
             if presentation.showsPlaybackControlsContainer {
                 Group {
                     if usesEdgeToEdgeBottomProgress {
+                        let bottomEdgeLeadingPadding = bottomEdgeHorizontalPadding + state.controlsHorizontalInset + leadingInset
+                        let bottomEdgeTrailingPadding = bottomEdgeHorizontalPadding + state.controlsHorizontalInset + trailingInset
                         playbackControls
                             .environment(
                                 \.playerBottomEdgeButtonRowInsets,
                                 EdgeInsets(
                                     top: 0,
-                                    leading: leadingControlsPadding,
+                                    leading: bottomEdgeLeadingPadding,
                                     bottom: bottomEdgeButtonRowClearance,
-                                    trailing: trailingControlsPadding
+                                    trailing: bottomEdgeTrailingPadding
                                 )
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -179,12 +181,16 @@ struct BiliPlayerControlsOverlayLayer: View {
         20
     }
 
+    private var bottomEdgeHorizontalPadding: CGFloat {
+        usesFullscreenChromeSpacing ? 20 : 16
+    }
+
     private var bottomControlsPadding: CGFloat {
         usesFullscreenChromeSpacing ? 14 : 8
     }
 
     private var bottomEdgeButtonRowClearance: CGFloat {
-        10
+        usesFullscreenChromeSpacing ? 14 : 8
     }
 }
 

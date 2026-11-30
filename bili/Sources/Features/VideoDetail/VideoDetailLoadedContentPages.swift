@@ -27,6 +27,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                 VideoDetailPgcEpisodeSection(
                     detail: detail,
                     api: viewModel.api,
+                    defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                     selectEpisode: renderPack.actions.selectPgcEpisode
                 ) {
                     VideoDetailSummaryCard(
@@ -34,6 +35,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                         contentWidth: renderPack.contentWidth,
                         showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
                         showsVideoInfo: false,
+                        defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
                         onShowFavoriteFolders: onShowFavoriteFolders,
                         onShowCoinPicker: onShowCoinPicker
@@ -45,6 +47,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                     viewModel: viewModel,
                     contentWidth: renderPack.contentWidth,
                     showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
+                    defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics,
                     onShowFavoriteFolders: onShowFavoriteFolders,
                     onShowCoinPicker: onShowCoinPicker

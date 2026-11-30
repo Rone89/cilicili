@@ -7,6 +7,8 @@ nonisolated enum BiliFormatters {
         calendar.timeZone = .autoupdatingCurrent
         return calendar
     }()
+    private nonisolated(unsafe) static var cachedCurrentYear: Int?
+    private nonisolated(unsafe) static var cachedCurrentYearTimestamp: TimeInterval = -.infinity
 
     static func compactCount(_ value: Int?) -> String {
         guard let value else { return "-" }
@@ -73,9 +75,18 @@ nonisolated enum BiliFormatters {
     }
 
     private static func formatDate(_ date: Date, relativeTo now: Date) -> String {
+        let nowReference = now.timeIntervalSinceReferenceDate
         let (dateComponents, nowYear) = calendarLock.withLock {
             let comps = gregorianCalendar.dateComponents([.year, .month, .day], from: date)
-            let currentYear = gregorianCalendar.component(.year, from: now)
+            let currentYear: Int
+            if let cachedCurrentYear, abs(nowReference - cachedCurrentYearTimestamp) < 60 {
+                currentYear = cachedCurrentYear
+            } else {
+                let resolvedYear = gregorianCalendar.component(.year, from: now)
+                cachedCurrentYear = resolvedYear
+                cachedCurrentYearTimestamp = nowReference
+                currentYear = resolvedYear
+            }
             return (comps, currentYear)
         }
         guard let year = dateComponents.year,

@@ -5,8 +5,8 @@ nonisolated struct AppRecommendHydrationPolicy: Equatable, Sendable {
     let candidateLimit: Int
     let concurrencyLimit: Int
 
-    static let normal = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 2)
-    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 6, concurrencyLimit: 1)
+    static let normal = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 4)
+    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 6, concurrencyLimit: 2)
 
     static func resolve(isConservativeNetwork: Bool) -> AppRecommendHydrationPolicy {
         isConservativeNetwork ? .conservative : .normal
@@ -669,7 +669,8 @@ extension BiliAPIClient {
 
     func hydrateRecommendMetadataIfNeeded(
         _ videos: [VideoItem],
-        policy: AppRecommendHydrationPolicy? = nil
+        policy: AppRecommendHydrationPolicy? = nil,
+        onBatchHydrated: (@Sendable ([VideoItem]) async -> Void)? = nil
     ) async -> [VideoItem] {
         guard !Task.isCancelled else { return videos }
         let effectivePolicy = policy ?? AppRecommendHydrationPolicy.resolve(
@@ -681,10 +682,11 @@ extension BiliAPIClient {
 
         let hydrationCandidates = Array(
             videos.enumerated().filter { _, video in
-                video.aid != nil && (video.pubdate == nil || video.owner?.face == nil)
+                video.aid != nil && video.pubdate == nil
             }.prefix(candidateLimit))
         guard !hydrationCandidates.isEmpty else { return videos }
 
+        let batchThreshold = 2
         let hydratedPairs = await withTaskGroup(of: (Int, VideoItem)?.self) { group in
             var nextCandidateIndex = 0
             let initialTaskCount = min(concurrencyLimit, hydrationCandidates.count)
@@ -692,22 +694,31 @@ extension BiliAPIClient {
             for _ in 0..<initialTaskCount {
                 let candidate = hydrationCandidates[nextCandidateIndex]
                 nextCandidateIndex += 1
-                group.addTask(priority: .utility) { [self] in
+                group.addTask(priority: .medium) { [self] in
                     guard !Task.isCancelled else { return nil }
                     let (index, video) = candidate
                     guard let aid = video.aid else { return nil }
                     guard let fullDetail = try? await fetchVideoDetail(
                         aid: aid,
-                        priority: URLSessionTask.lowPriority
+                        priority: URLSessionTask.defaultPriority
                     ) else { return nil }
                     return (index, video.mergingFilledValues(from: fullDetail))
                 }
             }
 
             var pairs = [(Int, VideoItem)]()
+            var pendingBatch = [VideoItem]()
             while let pair = await group.next() {
                 if let pair {
                     pairs.append(pair)
+                    if onBatchHydrated != nil {
+                        pendingBatch.append(pair.1)
+                        if pendingBatch.count >= batchThreshold {
+                            let batchToEmit = pendingBatch
+                            pendingBatch.removeAll(keepingCapacity: true)
+                            await onBatchHydrated?(batchToEmit)
+                        }
+                    }
                 }
                 if Task.isCancelled {
                     group.cancelAll()
@@ -716,17 +727,20 @@ extension BiliAPIClient {
                 if nextCandidateIndex < hydrationCandidates.count {
                     let candidate = hydrationCandidates[nextCandidateIndex]
                     nextCandidateIndex += 1
-                    group.addTask(priority: .utility) { [self] in
+                    group.addTask(priority: .medium) { [self] in
                         guard !Task.isCancelled else { return nil }
                         let (index, video) = candidate
                         guard let aid = video.aid else { return nil }
                         guard let fullDetail = try? await fetchVideoDetail(
                             aid: aid,
-                            priority: URLSessionTask.lowPriority
+                            priority: URLSessionTask.defaultPriority
                         ) else { return nil }
                         return (index, video.mergingFilledValues(from: fullDetail))
                     }
                 }
+            }
+            if !Task.isCancelled, !pendingBatch.isEmpty {
+                await onBatchHydrated?(pendingBatch)
             }
             return pairs
         }

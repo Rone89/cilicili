@@ -10,8 +10,10 @@ struct VideoDetailContentPage: View {
     let onShowFavoriteFolders: () -> Void
     let onShowCoinPicker: () -> Void
     let onReply: (Comment) -> Void
+    var onReplyInThread: ((Comment, Comment) -> Void)? = nil
     var showsSummary = true
     var onComposeReply: ((Comment) -> Void)? = nil
+    var onOpenCommentComposer: (() -> Void)? = nil
 
     var body: some View {
         PlaybackDetailContentPage(
@@ -30,14 +32,28 @@ struct VideoDetailContentPage: View {
                 onShowFavoriteFolders: onShowFavoriteFolders,
                 onShowCoinPicker: onShowCoinPicker,
                 onReply: onReply,
+                onReplyInThread: onReplyInThread,
                 showsSummary: showsSummary,
-                onComposeReply: onComposeReply
+                onComposeReply: onComposeReply,
+                onOpenCommentComposer: onOpenCommentComposer
             )
         }
         .commentLikeTarget(
             oid: viewModel.commentTarget?.oid,
             type: viewModel.commentTarget?.type,
             referer: videoReferer
+        )
+        .environment(
+            \.commentTimestampJumpContext,
+            viewModel.commentTimestampJumpContext
+        )
+        .environment(
+            \.commentModerationContext,
+            viewModel.makeCommentModerationContext()
+        )
+        .environment(
+            \.commentActionCoordinator,
+            viewModel.commentActionCoordinator
         )
     }
 

@@ -42,7 +42,7 @@ struct CommentAvatar: View {
         return AvatarRemoteImage(
             urlString: urlString,
             pixelSize: pixelSize,
-            displayCachePolicy: .transient
+            displayCachePolicy: .retained
         ) {
             Image(systemName: "person.crop.circle.fill")
                 .font(.system(size: size * 0.9))
@@ -59,6 +59,7 @@ struct CommentAuthorIdentity: View {
 
     let name: String
     let owner: VideoOwner?
+    var isVIP: Bool = false
 
     private var showsUPBadge: Bool {
         guard let contentOwnerMID, contentOwnerMID > 0 else { return false }
@@ -69,10 +70,12 @@ struct CommentAuthorIdentity: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(name)
                 .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
+                .foregroundStyle(CommentPalette.authorName)
                 .lineLimit(1)
+                .truncationMode(.tail)
 
             if showsUPBadge {
-                BilibiliUPBadge(size: 16, color: appTintColor)
+                BilibiliUPBadge(size: 15, color: appTintColor)
                     .alignmentGuide(.firstTextBaseline) { dimensions in
                         dimensions[.bottom] - 3
                     }

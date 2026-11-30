@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum CommentsSectionContentState {
+enum CommentsSectionContentState: Equatable {
     case loading
     case failed(String)
     case empty

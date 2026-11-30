@@ -25,21 +25,20 @@ struct DynamicCommentReplyRootView: View {
                 DynamicCommentAvatar(
                     urlString: display.avatarURLString,
                     owner: display.authorOwner,
-                    size: 40
+                    size: CommentRowMetrics.replyRootAvatarSize
                 )
 
                 VStack(alignment: .leading, spacing: 0) {
                     DynamicCommentReplyAuthorLine(
                         comment: comment,
                         display: display,
-                        showsLike: true,
-                        avatarHeight: 40
+                        showsLike: true
                     )
-                    DynamicCommentText(
-                        content: comment.content,
+                    CommentTranslatableBodyView(
+                        comment: comment,
                         font: .subheadline,
-                        textColor: .primary,
-                        emoteSize: 22,
+                        textColor: CommentPalette.bodyText,
+                        emoteSize: 20,
                         typographyRole: .commentBody,
                         onNonLinkTap: commentTapAction
                     )
@@ -61,7 +60,8 @@ struct DynamicCommentReplyRootView: View {
             longPressEnabled: longPressCommentActionsEnabled,
             text: comment.content?.message,
             copyTitle: "复制评论",
-            replyAction: reply
+            replyAction: reply,
+            comment: comment
         )
     }
 
@@ -76,6 +76,7 @@ struct DynamicCommentReplyDetailRow: View {
     private var longPressCommentActionsEnabled = false
     @Environment(\.appThemeTintColor) private var appTintColor
     let item: DynamicCommentReplyItem
+    var avatarSize: CGFloat = CommentRowMetrics.subReplyAvatarSize
     let showDialog: (() -> Void)?
     let replyAction: (() -> Void)?
 
@@ -89,10 +90,12 @@ struct DynamicCommentReplyDetailRow: View {
 
     init(
         item: DynamicCommentReplyItem,
+        avatarSize: CGFloat = CommentRowMetrics.subReplyAvatarSize,
         showDialog: (() -> Void)?,
         reply: (() -> Void)? = nil
     ) {
         self.item = item
+        self.avatarSize = avatarSize
         self.showDialog = showDialog
         self.replyAction = reply
     }
@@ -106,7 +109,7 @@ struct DynamicCommentReplyDetailRow: View {
                 DynamicCommentAvatar(
                     urlString: display.avatarURLString,
                     owner: display.authorOwner,
-                    size: 36
+                    size: avatarSize
                 )
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -116,11 +119,11 @@ struct DynamicCommentReplyDetailRow: View {
                         showsLike: true
                     )
                     .accessibilityIdentifier("ui.dynamicComments.reply.author.\(item.id)")
-                    DynamicCommentText(
-                        content: reply.content,
+                    CommentTranslatableBodyView(
+                        comment: reply,
                         font: .subheadline,
-                        textColor: .primary,
-                        emoteSize: 22,
+                        textColor: CommentPalette.bodyText,
+                        emoteSize: 20,
                         typographyRole: .commentBody,
                         onNonLinkTap: commentTapAction
                     )
@@ -142,7 +145,7 @@ struct DynamicCommentReplyDetailRow: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(appTintColor)
+                        .foregroundStyle(CommentPalette.replyAction)
                         .padding(.top, 8)
                         .zIndex(1)
                         .dynamicCommentHitArea(.control)
@@ -158,7 +161,8 @@ struct DynamicCommentReplyDetailRow: View {
             longPressEnabled: longPressCommentActionsEnabled,
             text: reply.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: reply
         )
     }
 
@@ -203,17 +207,17 @@ struct DynamicCommentDialogRow: View {
                 DynamicCommentAvatar(
                     urlString: display.avatarURLString,
                     owner: display.authorOwner,
-                    size: 36
+                    size: CommentRowMetrics.subReplyAvatarSize
                 )
 
                 VStack(alignment: .leading, spacing: 0) {
                     DynamicCommentReplyAuthorLine(comment: reply, display: display, showsLike: true)
                         .accessibilityIdentifier("ui.dynamicComments.dialog.author.\(item.id)")
-                    DynamicCommentText(
-                        content: reply.content,
+                    CommentTranslatableBodyView(
+                        comment: reply,
                         font: .subheadline,
-                        textColor: .primary,
-                        emoteSize: 22,
+                        textColor: CommentPalette.bodyText,
+                        emoteSize: 20,
                         typographyRole: .commentBody,
                         onNonLinkTap: commentTapAction
                     )
@@ -232,12 +236,17 @@ struct DynamicCommentDialogRow: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isFocused ? appTintColor.opacity(0.06) : Color.clear)
+        .commentHighlightFlash(
+            isHighlighted: isFocused,
+            tintColor: appTintColor,
+            steadyOpacity: 0.06
+        )
         .commentActionsMenu(
             longPressEnabled: longPressCommentActionsEnabled,
             text: reply.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: reply
         )
     }
 

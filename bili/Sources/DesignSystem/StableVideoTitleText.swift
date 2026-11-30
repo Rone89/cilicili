@@ -9,13 +9,39 @@ struct StableVideoTitleText: View {
         case feedHeadline
         case compactCard
         case related
+        case homeCompact
+        case homeHeadline
 
         var typographyRole: AppTypography.Role {
             switch self {
             case .feedStory, .feedHeadline:
                 return .feedVideoTitle
-            case .compactCard, .related:
+            case .compactCard:
                 return .compactVideoTitle
+            case .related:
+                return .relatedVideoTitle
+            case .homeCompact:
+                return .homeCardTitle
+            case .homeHeadline:
+                return .homeSingleTitle
+            }
+        }
+
+        var defaultLineSpacing: CGFloat {
+            switch self {
+            case .homeCompact, .homeHeadline:
+                return 1.5
+            case .feedStory, .feedHeadline, .compactCard, .related:
+                return 0
+            }
+        }
+
+        var textColorUI: UIColor {
+            switch self {
+            case .homeCompact, .homeHeadline:
+                return CommentPalette.bodyTextUI
+            case .feedStory, .feedHeadline, .compactCard, .related:
+                return .label
             }
         }
 
@@ -30,7 +56,11 @@ struct StableVideoTitleText: View {
                     .scaledFont(for: .systemFont(ofSize: 14.5, weight: .semibold))
             case .related:
                 return UIFontMetrics(forTextStyle: .subheadline)
-                    .scaledFont(for: .systemFont(ofSize: 14.5, weight: .semibold))
+                    .scaledFont(for: .systemFont(ofSize: 14, weight: .medium))
+            case .homeCompact:
+                return AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .large)
+            case .homeHeadline:
+                return AppTypography.Role.homeSingleTitle.uiFont(contentSizeCategory: .large)
             }
         }
     }
@@ -39,24 +69,29 @@ struct StableVideoTitleText: View {
     let style: Style
     let lineLimit: Int
     let preferredWidth: CGFloat?
+    let lineSpacing: CGFloat
 
     init(
         _ title: String,
         style: Style,
         lineLimit: Int = 2,
-        preferredWidth: CGFloat? = nil
+        preferredWidth: CGFloat? = nil,
+        lineSpacing: CGFloat? = nil
     ) {
         self.title = title
         self.style = style
         self.lineLimit = lineLimit
         self.preferredWidth = preferredWidth
+        self.lineSpacing = lineSpacing ?? style.defaultLineSpacing
     }
 
     var body: some View {
         StableVideoTitleLabel(
             title: title,
             font: resolvedFont,
+            textColor: style.textColorUI,
             lineLimit: lineLimit,
+            lineSpacing: lineSpacing,
             preferredWidth: preferredWidth,
             adjustsFontForContentSizeCategory: true,
             allowsNaturalHeight: true
@@ -68,12 +103,24 @@ struct StableVideoTitleText: View {
     private var resolvedFont: UIFont {
         style.typographyRole.uiFont(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)
     }
+
+    static func minimumTwoLineHeight(
+        for style: Style,
+        dynamicTypeSize: DynamicTypeSize,
+        lineSpacing: CGFloat? = nil
+    ) -> CGFloat {
+        let font = style.typographyRole.uiFont(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)
+        let resolvedSpacing = lineSpacing ?? style.defaultLineSpacing
+        return ceil(font.lineHeight * 2 + resolvedSpacing)
+    }
 }
 
 private struct StableVideoTitleLabel: UIViewRepresentable {
     let title: String
     let font: UIFont
+    let textColor: UIColor
     let lineLimit: Int
+    let lineSpacing: CGFloat
     let preferredWidth: CGFloat?
     let adjustsFontForContentSizeCategory: Bool
     let allowsNaturalHeight: Bool
@@ -115,7 +162,9 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
         let title: String
         let fontName: String
         let pointSize: CGFloat
+        let textColor: UIColor
         let lineLimit: Int
+        let lineSpacing: CGFloat
         let preferredWidth: CGFloat?
         let adjustsFontForContentSizeCategory: Bool
         let allowsNaturalHeight: Bool
@@ -145,7 +194,9 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
             title: title,
             fontName: font.fontName,
             pointSize: font.pointSize,
+            textColor: textColor,
             lineLimit: lineLimit,
+            lineSpacing: lineSpacing,
             preferredWidth: preferredWidth,
             adjustsFontForContentSizeCategory: adjustsFontForContentSizeCategory,
             allowsNaturalHeight: allowsNaturalHeight
@@ -178,25 +229,58 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
         let measured = uiView.sizeThatFits(
             CGSize(width: width, height: .greatestFiniteMagnitude)
         )
-        let maxHeight = ceil(font.lineHeight * CGFloat(max(lineLimit, 1)) + 2)
+        let maxHeight = ceil(font.lineHeight * CGFloat(max(lineLimit, 1)) + lineSpacing * CGFloat(max(lineLimit - 1, 0)) + 2)
         let height = allowsNaturalHeight ? ceil(measured.height) : min(ceil(measured.height), maxHeight)
         return CGSize(width: width, height: height)
     }
 
     private var attributedTitle: NSAttributedString {
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineBreakMode = titleLineBreakMode
-        paragraphStyle.alignment = .natural
-        paragraphStyle.hyphenationFactor = 0
-        paragraphStyle.lineBreakStrategy = titleLineBreakStrategy
-        return NSAttributedString(
+        NSAttributedString(
             string: title,
             attributes: [
                 .font: font,
-                .foregroundColor: UIColor.label,
-                .paragraphStyle: paragraphStyle
+                .foregroundColor: textColor,
+                .paragraphStyle: Self.cachedParagraphStyle(
+                    lineBreakMode: titleLineBreakMode,
+                    lineBreakStrategy: titleLineBreakStrategy,
+                    lineSpacing: lineSpacing
+                )
             ]
         )
+    }
+
+    private struct ParagraphStyleCacheKey: Hashable {
+        let lineBreakModeRawValue: Int
+        let lineBreakStrategyRawValue: UInt
+        let lineSpacing: CGFloat
+    }
+
+    private static var paragraphStyleCache: [ParagraphStyleCacheKey: NSParagraphStyle] = [:]
+
+    private static func cachedParagraphStyle(
+        lineBreakMode: NSLineBreakMode,
+        lineBreakStrategy: NSParagraphStyle.LineBreakStrategy,
+        lineSpacing: CGFloat
+    ) -> NSParagraphStyle {
+        let key = ParagraphStyleCacheKey(
+            lineBreakModeRawValue: lineBreakMode.rawValue,
+            lineBreakStrategyRawValue: lineBreakStrategy.rawValue,
+            lineSpacing: lineSpacing
+        )
+        if let cached = paragraphStyleCache[key] {
+            return cached
+        }
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineBreakMode = lineBreakMode
+        paragraphStyle.alignment = .natural
+        paragraphStyle.hyphenationFactor = 0
+        paragraphStyle.lineBreakStrategy = lineBreakStrategy
+        if lineSpacing > 0 {
+            paragraphStyle.lineSpacing = lineSpacing
+        }
+        let immutable = paragraphStyle.copy() as? NSParagraphStyle ?? paragraphStyle
+        paragraphStyleCache[key] = immutable
+        return immutable
     }
 
     private var titleLineBreakMode: NSLineBreakMode {

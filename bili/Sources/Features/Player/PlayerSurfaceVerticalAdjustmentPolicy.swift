@@ -132,3 +132,22 @@ nonisolated enum PlayerSurfaceVerticalAdjustmentPolicy {
         return abs(currentValue - previousValue) > 0.0001
     }
 }
+
+nonisolated enum PlayerSurfacePinchFullscreenPolicy {
+    static let enterFullscreenScaleThreshold: CGFloat = 1.22
+    static let exitFullscreenScaleThreshold: CGFloat = 0.80
+
+    static func action(
+        scale: CGFloat,
+        isFullscreenActive: Bool
+    ) -> PlayerSurfaceFullscreenSwipeDirection? {
+        guard scale.isFinite, scale > 0 else { return nil }
+        if !isFullscreenActive, scale >= enterFullscreenScaleThreshold {
+            return .enterFullscreen
+        }
+        if isFullscreenActive, scale <= exitFullscreenScaleThreshold {
+            return .exitFullscreen
+        }
+        return nil
+    }
+}

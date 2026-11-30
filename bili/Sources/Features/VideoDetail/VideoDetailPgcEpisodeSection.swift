@@ -4,6 +4,7 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     @Environment(\.videoDetailSplitColumnOverlay) private var splitOverlay
     let detail: VideoItem
     let api: BiliAPIClient
+    var defaultExpandDescription: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
     let selectEpisode: (VideoItem) -> Void
     @ViewBuilder let actionContent: () -> ActionContent
 
@@ -36,7 +37,8 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VideoDetailPgcSeasonInfoBlock(
                         season: season,
-                        detail: detail
+                        detail: detail,
+                        defaultExpanded: defaultExpandDescription
                     )
 
                     actionContent()

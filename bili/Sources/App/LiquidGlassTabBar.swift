@@ -4,11 +4,28 @@ struct RootNavigationTitleHiddenKey: EnvironmentKey {
     static let defaultValue = Binding<Bool>.constant(false)
 }
 
+enum TopScrollEdgePolicy {
+    /// Modal sheets and embedded sheet overlays use explicit `.soft` top scroll
+    /// edge blur because sheets have no system status bar edge effect (and
+    /// `.automatic` renders no blur on titleless sheets), while full-screen
+    /// root/pushed pages stay on `.automatic`. Both keep `.toolbarBackground(.hidden, for: .navigationBar)`
+    /// for transparent Liquid Glass bar chrome.
+    static func usesSoftTopScrollEdge(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
+        prefersSoftTopScrollEdgeEffect
+    }
+
+    static func hidesNavigationBarBackground(inSheetContainer _: Bool) -> Bool {
+        true
+    }
+}
+
 extension EnvironmentValues {
     var rootNavigationTitleHidden: Binding<Bool> {
         get { self[RootNavigationTitleHiddenKey.self] }
         set { self[RootNavigationTitleHiddenKey.self] = newValue }
     }
+
+    @Entry var prefersSoftTopScrollEdgeEffect: Bool = false
 }
 
 extension View {
@@ -85,12 +102,14 @@ extension View {
         )
     }
 
-    /// Keeps the system `.automatic` top scroll-edge effect while hiding the
-    /// navigation bar's automatic backdrop, matching Ibili's transparent bar chrome.
+    /// Restores the native iOS 26/27 `.soft` top scroll-edge progressive blur for
+    /// modal sheets and embedded sheet overlays while keeping `.toolbarBackground(.hidden, for: .navigationBar)`
+    /// uniform across sheets and full-screen pages.
     @ViewBuilder
     func softTopScrollEdgeContainer() -> some View {
-        scrollEdgeEffectStyle(.automatic, for: .top)
+        scrollEdgeEffectStyle(.soft, for: .top)
             .toolbarBackground(.hidden, for: .navigationBar)
+            .environment(\.prefersSoftTopScrollEdgeEffect, true)
     }
 
     func nativeBottomScrollEdgeBlur(isEnabled: Bool = true) -> some View {
@@ -306,6 +325,7 @@ struct TopScrollEdgeEffect: ViewModifier {
     static let defaultNavigationTitleHideDistance: CGFloat = 18
 
     @Environment(\.isPresented) private var isPresented
+    @Environment(\.prefersSoftTopScrollEdgeEffect) private var prefersSoftTopScrollEdgeEffect
     @Environment(\.rootNavigationTitleHidden) private var rootNavigationTitleHidden
     @State private var scrollState = TopScrollEdgeEffectScrollState()
     let hidesRootNavigationTitle: Bool
@@ -344,8 +364,18 @@ struct TopScrollEdgeEffect: ViewModifier {
     @ViewBuilder
     private func nativeStyledContent(_ content: Content) -> some View {
         content
-            .scrollEdgeEffectStyle(.automatic, for: .top)
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .scrollEdgeEffectStyle(
+                TopScrollEdgePolicy.usesSoftTopScrollEdge(
+                    inSheetContainer: prefersSoftTopScrollEdgeEffect
+                ) ? .soft : .automatic,
+                for: .top
+            )
+            .toolbarBackground(
+                TopScrollEdgePolicy.hidesNavigationBarBackground(
+                    inSheetContainer: prefersSoftTopScrollEdgeEffect
+                ) ? .hidden : .automatic,
+                for: .navigationBar
+            )
             .nativeBottomScrollEdgeBlur()
     }
 }

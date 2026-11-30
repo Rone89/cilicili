@@ -2,14 +2,9 @@ import SwiftUI
 
 struct MineDisplaySettingsSection: View {
     @ObservedObject var libraryStore: LibraryStore
-    @AppStorage(MediaContentShadowSettings.storageKey) private var imageShadowEnabled = true
-    @AppStorage(CommentInteractionSettings.longPressActionsEnabledKey)
-    private var commentLongPressActionsEnabled = false
-    @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey)
-    private var limitsCommentSheetMaxHeight = CommentInteractionSettings.defaultLimitsSheetMaxHeight
 
     var body: some View {
-        Section("显示") {
+        Section("外观与主题") {
             Picker(
                 selection: Binding(
                     get: { libraryStore.appearanceMode },
@@ -40,21 +35,20 @@ struct MineDisplaySettingsSection: View {
             .pickerStyle(.menu)
 
             MineThemeColorControl(libraryStore: libraryStore)
+        }
 
+        Section("文字与画质") {
             Toggle(
                 isOn: Binding(
                     get: { libraryStore.followsSystemFontSize },
                     set: { libraryStore.setFollowsSystemFontSize($0) }
                 )
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("使用系统字号", systemImage: "textformat.size")
-
-                    Text("关闭后可固定整个 App 的字号，不再随系统文字大小变化。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "使用系统字号",
+                    systemImage: "textformat.size",
+                    info: "关闭后可固定整个 App 的字号，不再随系统文字大小变化。"
+                )
             }
 
             if !libraryStore.followsSystemFontSize {
@@ -93,51 +87,27 @@ struct MineDisplaySettingsSection: View {
                     Text(preset.title).tag(preset)
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("图片清晰度", systemImage: "photo")
-
-                    Text(libraryStore.remoteImageClarityPreset.detail)
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "图片清晰度",
+                    systemImage: "photo",
+                    info: libraryStore.remoteImageClarityPreset.detail
+                )
             }
             .pickerStyle(.menu)
+        }
 
-            Toggle(isOn: $imageShadowEnabled) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("图片与视频封面阴影", systemImage: "square.on.square")
-
-                    Text("控制动态、评论图片和视频封面卡片的投影；关闭后仍保留边缘描边。自适应多图本身没有投影。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            Toggle(
-                isOn: Binding(
-                    get: { libraryStore.showsVideoCoverDurationBadges },
-                    set: { libraryStore.setShowsVideoCoverDurationBadges($0) }
-                )
-            ) {
-                MineSettingsLabel("显示视频封面时长", systemImage: "timer")
-            }
-
+        Section("导航与刷新") {
             Toggle(
                 isOn: Binding(
                     get: { libraryStore.minimizesTabBarOnScroll },
                     set: { libraryStore.setMinimizesTabBarOnScroll($0) }
                 )
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("滚动时最小化 TabBar", systemImage: "arrow.down.right.and.arrow.up.left")
-
-                    Text("关闭后底部 TabBar 会始终保持完整高度。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "滚动时最小化 TabBar",
+                    systemImage: "arrow.down.right.and.arrow.up.left",
+                    info: "关闭后底部 TabBar 会始终保持完整高度。"
+                )
             }
 
             DisclosureGroup {
@@ -153,79 +123,13 @@ struct MineDisplaySettingsSection: View {
                 Button("恢复全部显示") {
                     libraryStore.resetVisibleRootTabs()
                 }
-
-                Text("首页始终显示。用右上角的切换菜单可以打开隐藏页面，也可以切回首页。")
-                    .appTypography(.settingsSubtitle, fallback: .caption)
-                    .foregroundStyle(.secondary)
             } label: {
-                MineSettingsLabel("底部 Tab 显示", systemImage: "rectangle.bottomthird.inset.filled")
-            }
-
-            DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("动态页默认样式", systemImage: "square.grid.2x2")
-
-                    Text("每次打开或切回动态页时默认使用的布局（经典列表、瀑布流、等高网格）；页内右上角仍可临时切换。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityIdentifier("settings.display.dynamicDefaultLayoutMode")
-
-            NavigationLink {
-                DynamicFeedTabSettingsView(libraryStore: libraryStore)
-            } label: {
-                PlainSettingsNavigationRow(
-                    title: "动态页顶部选项",
-                    subtitle: dynamicFeedTabsSummary
+                MineSettingsLabel(
+                    "底部 Tab 显示",
+                    systemImage: "rectangle.bottomthird.inset.filled",
+                    info: "首页始终显示。用右上角的切换菜单可以打开隐藏页面，也可以切回首页。"
                 )
             }
-            .accessibilityIdentifier("settings.dynamicFeedTabs.entry")
-
-            Picker(
-                selection: Binding(
-                    get: { libraryStore.videoDetailActionButtonStyle },
-                    set: { libraryStore.setVideoDetailActionButtonStyle($0) }
-                )
-            ) {
-                ForEach(VideoDetailActionButtonStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("操作按钮样式", systemImage: "hand.tap")
-
-                    Text("影响详情页与动态中的操作按钮，可选择普通或液态玻璃。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .pickerStyle(.menu)
-
-            Toggle(isOn: $commentLongPressActionsEnabled) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("长按评论显示操作", systemImage: "hand.point.up.left")
-
-                    Text("开启后，轻点评论不会打开输入框；长按可选择“复制评论”或“回复”。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            Toggle(isOn: $limitsCommentSheetMaxHeight) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("评论弹窗不展开到最大高度", systemImage: "rectangle.bottomhalf.inset.filled")
-
-                    Text("开启后，视频页弹窗高度自动限制在视频区域下方不遮挡画面，动态页评论弹窗固定在 70% 高度并直接滚动内容。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityIdentifier("mine.display.commentSheetLimitsMaxHeight")
 
             Toggle(
                 isOn: Binding(
@@ -233,14 +137,11 @@ struct MineDisplaySettingsSection: View {
                     set: { libraryStore.setForce120HzScrollingEnabled($0) }
                 )
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("强制 120Hz 滚动", systemImage: "speedometer")
-
-                    Text("在支持高刷新率的 iPhone 上锁定 120Hz 滚动，可能增加耗电。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "强制 120Hz 滚动",
+                    systemImage: "speedometer",
+                    info: "在支持高刷新率的 iPhone 上锁定 120Hz 滚动，可能增加耗电。"
+                )
             }
         }
     }
@@ -254,13 +155,170 @@ struct MineDisplaySettingsSection: View {
             }
         )
     }
+}
 
-    private var dynamicFeedTabsSummary: String {
-        let kinds = libraryStore.visibleDynamicFeedKinds
-        if kinds.count == 1, let only = kinds.first {
-            return "仅显示\(only.title)"
+struct MineDetailAndCommentSettingsSection: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @AppStorage(CommentInteractionSettings.longPressActionsEnabledKey)
+    private var commentLongPressActionsEnabled = false
+    @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey)
+    private var limitsCommentSheetMaxHeight = CommentInteractionSettings.defaultLimitsSheetMaxHeight
+
+    var body: some View {
+        Section("视频详情页") {
+            Picker(
+                selection: Binding(
+                    get: { libraryStore.videoDetailActionButtonStyle },
+                    set: { libraryStore.setVideoDetailActionButtonStyle($0) }
+                )
+            ) {
+                ForEach(VideoDetailActionButtonStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            } label: {
+                MineSettingsLabel(
+                    "操作按钮样式",
+                    systemImage: "hand.tap",
+                    info: "影响详情页与动态中的操作按钮，可选择普通或液态玻璃。"
+                )
+            }
+            .pickerStyle(.menu)
+
+            Toggle(
+                isOn: Binding(
+                    get: { libraryStore.videoDetailDefaultExpandDescriptionEnabled },
+                    set: { libraryStore.setVideoDetailDefaultExpandDescriptionEnabled($0) }
+                )
+            ) {
+                MineSettingsLabel(
+                    "默认展开视频页简介",
+                    systemImage: "text.alignleft",
+                    info: "开启后，视频详情页始终展示完整标题与简介，不提供折叠功能。"
+                )
+            }
+            .accessibilityIdentifier("settings.display.videoDetailDefaultExpandDescription")
+
+            Toggle(
+                isOn: Binding(
+                    get: { libraryStore.videoDetailSwipeTabSwitchEnabled },
+                    set: { libraryStore.setVideoDetailSwipeTabSwitchEnabled($0) }
+                )
+            ) {
+                MineSettingsLabel(
+                    "左右滑切换简介和评论",
+                    systemImage: "hand.draw",
+                    info: "开启后，在视频详情页内容区可左右滑动切换简介与评论，且仅简介页支持全局右滑返回。"
+                )
+            }
+            .accessibilityIdentifier("settings.display.videoDetailSwipeTabSwitch")
         }
-        return kinds.map(\.title).joined(separator: "、")
+
+        Section("评论区") {
+            Toggle(isOn: $commentLongPressActionsEnabled) {
+                MineSettingsLabel(
+                    "长按评论显示操作",
+                    systemImage: "hand.point.up.left",
+                    info: "开启后，轻点评论不会打开输入框；长按可选择复制、回复、举报等操作。"
+                )
+            }
+
+            Picker(
+                selection: Binding(
+                    get: { libraryStore.defaultCommentSort },
+                    set: { libraryStore.setDefaultCommentSort($0) }
+                )
+            ) {
+                ForEach(CommentSort.allCases) { sort in
+                    Text(sort.title).tag(sort)
+                }
+            } label: {
+                MineSettingsLabel("评论默认排序", systemImage: "arrow.up.arrow.down")
+            }
+            .pickerStyle(.menu)
+
+            Picker(
+                selection: Binding(
+                    get: { libraryStore.defaultCommentReplySort },
+                    set: { libraryStore.setDefaultCommentReplySort($0) }
+                )
+            ) {
+                ForEach(CommentSort.allCases) { sort in
+                    Text(sort.title).tag(sort)
+                }
+            } label: {
+                MineSettingsLabel("楼中楼默认排序", systemImage: "text.bubble")
+            }
+            .pickerStyle(.menu)
+
+            Picker(
+                selection: Binding(
+                    get: { libraryStore.commentBodyCollapseLineLimit },
+                    set: { libraryStore.setCommentBodyCollapseLineLimit($0) }
+                )
+            ) {
+                ForEach(LibraryStore.supportedCommentCollapseLineLimits, id: \.self) { limit in
+                    Text(commentCollapseLineTitle(limit)).tag(limit)
+                }
+            } label: {
+                MineSettingsLabel("评论正文折叠行数", systemImage: "line.3.horizontal.decrease")
+            }
+            .pickerStyle(.menu)
+
+            Picker(
+                selection: Binding(
+                    get: { libraryStore.commentInlineReplyExpandThreshold },
+                    set: { libraryStore.setCommentInlineReplyExpandThreshold($0) }
+                )
+            ) {
+                ForEach(LibraryStore.supportedCommentInlineReplyExpandThresholds, id: \.self) { threshold in
+                    Text(commentInlineReplyExpandTitle(threshold)).tag(threshold)
+                }
+            } label: {
+                MineSettingsLabel(
+                    "评论默认展示回复数",
+                    systemImage: "text.bubble.rtl",
+                    info: "控制主评论下方默认直接展示的前几条回复（1～3 条）；当回复全部展示时自动隐藏「共 xx 条回复」。"
+                )
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.display.commentInlineReplyExpandThreshold")
+
+            Picker(
+                selection: Binding(
+                    get: { libraryStore.defaultCommentReplySheetViewMode },
+                    set: { libraryStore.setDefaultCommentReplySheetViewMode($0) }
+                )
+            ) {
+                ForEach(CommentReplySheetViewMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            } label: {
+                MineSettingsLabel(
+                    "评论弹窗默认查看方式",
+                    systemImage: "list.bullet.indent",
+                    info: "选择打开楼中楼评论弹窗时默认使用树状对话视图还是线性平铺视图。"
+                )
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.display.commentReplySheetDefaultViewMode")
+
+            Toggle(isOn: $limitsCommentSheetMaxHeight) {
+                MineSettingsLabel(
+                    "评论弹窗不展开到最大高度",
+                    systemImage: "rectangle.bottomhalf.inset.filled",
+                    info: "开启后，视频页弹窗高度自动限制在视频区域下方不遮挡画面，动态页评论弹窗固定在 70% 高度并直接滚动内容。"
+                )
+            }
+            .accessibilityIdentifier("mine.display.commentSheetLimitsMaxHeight")
+        }
+    }
+
+    private func commentCollapseLineTitle(_ limit: Int) -> String {
+        limit == 0 ? "不折叠" : "\(limit) 行"
+    }
+
+    private func commentInlineReplyExpandTitle(_ threshold: Int) -> String {
+        "前 \(threshold) 条"
     }
 }
 
@@ -270,11 +328,14 @@ private struct MineThemeColorControl: View {
     @State private var tintHexDraft = ""
 
     private let swatchHexes = AppThemeTintColor.toneHexes
-    private let swatchColumns = Array(repeating: GridItem(.fixed(32), spacing: 12), count: 6)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MineSettingsLabel("主色调", systemImage: "paintpalette")
+            MineSettingsLabel(
+                "主色调",
+                systemImage: "paintpalette",
+                info: "影响 App 选中状态、系统控件高亮和首页点击刷新颜色。"
+            )
 
             Picker("选择方式", selection: $selectionMode) {
                 ForEach(ThemeColorSelectionMode.allCases) { mode in
@@ -286,10 +347,6 @@ private struct MineThemeColorControl: View {
             selectedModeContent
 
             currentSelectionFooter
-
-            Text("影响 App 选中状态、系统控件高亮和首页点击刷新颜色。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
         .onAppear {
             tintHexDraft = libraryStore.appTintColorHex
@@ -305,19 +362,24 @@ private struct MineThemeColorControl: View {
     private var selectedModeContent: some View {
         switch selectionMode {
         case .tone:
-            LazyVGrid(columns: swatchColumns, alignment: .leading, spacing: 12) {
-                ForEach(swatchHexes, id: \.self) { hex in
+            HStack(spacing: 0) {
+                ForEach(Array(swatchHexes.enumerated()), id: \.element) { index, hex in
+                    if index > 0 {
+                        Spacer(minLength: 6)
+                    }
                     Button {
                         libraryStore.setAppTintColorHex(hex)
                         tintHexDraft = libraryStore.appTintColorHex
                     } label: {
                         colorSwatch(hex)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("选择颜色 \(hex)")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
         case .palette:
             VStack(alignment: .leading, spacing: 10) {
                 ColorPicker(
@@ -398,7 +460,7 @@ private struct MineThemeColorControl: View {
         let isSelected = libraryStore.appTintColorHex == hex
         return Circle()
             .fill(color)
-            .frame(width: 24, height: 24)
+            .frame(width: 26, height: 26)
             .overlay {
                 if isSelected {
                     Image(systemName: "checkmark")

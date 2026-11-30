@@ -27,6 +27,8 @@ struct VideoDetailCommentThreadSheetPresentation: Identifiable {
     let id = UUID()
     let rootComment: Comment
     let secondaryID: Int?
+    var targetReply: Comment? = nil
+    var opensDialogDirectly: Bool = true
 }
 
 @MainActor

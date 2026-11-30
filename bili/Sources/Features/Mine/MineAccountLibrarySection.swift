@@ -1,23 +1,18 @@
 import SwiftUI
 
 struct MineAccountLibrarySection: View {
-    @ObservedObject var viewModel: MineViewModel
-    @ObservedObject var accountMessageViewModel: AccountMessageCenterViewModel
+    let viewModel: MineViewModel
+    let accountMessageViewModel: AccountMessageCenterViewModel
     let isLoggedIn: Bool
     let onOpenRoute: (MineOverlayRoute) -> Void
 
     var body: some View {
         Section {
             if isLoggedIn {
-                MineOverlayNavigationButton {
-                    onOpenRoute(.accountMessages)
-                } label: {
-                    AccountLibraryButtonRow(
-                        title: "账号消息",
-                        systemImage: "bell.badge",
-                        badgeText: accountMessageViewModel.totalUnreadBadgeText
-                    )
-                }
+                MineAccountMessagesNavigationRow(
+                    accountMessageViewModel: accountMessageViewModel,
+                    onOpenMessages: { onOpenRoute(.accountMessages) }
+                )
             }
 
             MineOverlayNavigationButton {
@@ -25,7 +20,8 @@ struct MineAccountLibrarySection: View {
             } label: {
                 AccountLibraryButtonRow(
                     title: "观看记录",
-                    systemImage: "clock.arrow.circlepath"
+                    systemImage: "clock.arrow.circlepath",
+                    iconBackgroundColor: .teal
                 )
             }
 
@@ -34,7 +30,8 @@ struct MineAccountLibrarySection: View {
             } label: {
                 AccountLibraryButtonRow(
                     title: "账号收藏",
-                    systemImage: "star"
+                    systemImage: "star.fill",
+                    iconBackgroundColor: .orange
                 )
             }
 
@@ -43,11 +40,30 @@ struct MineAccountLibrarySection: View {
             } label: {
                 AccountLibraryButtonRow(
                     title: "稍后再看",
-                    systemImage: "clock.badge.checkmark"
+                    systemImage: "clock.badge.checkmark",
+                    iconBackgroundColor: .indigo
                 )
             }
         } header: {
             Text("账号内容")
+        }
+    }
+}
+
+private struct MineAccountMessagesNavigationRow: View {
+    @ObservedObject var accountMessageViewModel: AccountMessageCenterViewModel
+    let onOpenMessages: () -> Void
+
+    var body: some View {
+        MineOverlayNavigationButton {
+            onOpenMessages()
+        } label: {
+            AccountLibraryButtonRow(
+                title: "账号消息",
+                systemImage: "bell.badge",
+                badgeText: accountMessageViewModel.totalUnreadBadgeText,
+                iconBackgroundColor: .red
+            )
         }
     }
 }

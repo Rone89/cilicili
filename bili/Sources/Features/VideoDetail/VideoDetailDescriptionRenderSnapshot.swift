@@ -1,6 +1,7 @@
 import Foundation
 
 struct VideoDetailDescriptionRenderSnapshot: Equatable {
+    var videoIdentity = ""
     var titleText = ""
     var owner: VideoOwner?
     var viewCountText = "-"
@@ -22,6 +23,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
         let detail = viewModel.detail
         let trimmedTitle = detail.title.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        videoIdentity = Self.videoIdentity(for: detail)
         titleText = detail.title
         owner = detail.owner
         viewCountText = BiliFormatters.compactCount(detail.stat?.view)
@@ -37,6 +39,17 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
         shareMessage = trimmedTitle.isEmpty ? "来自哔哩哔哩的视频" : trimmedTitle
         isFollowing = viewModel.interactionState.isFollowing
         isMutatingInteraction = viewModel.isMutatingFollow
+    }
+
+    private static func videoIdentity(for video: VideoItem) -> String {
+        let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !bvid.isEmpty {
+            return bvid
+        }
+        if let aid = video.aid, aid > 0 {
+            return "aid:\(aid)"
+        }
+        return ""
     }
 
     private static func videoShareURL(for video: VideoItem) -> URL? {

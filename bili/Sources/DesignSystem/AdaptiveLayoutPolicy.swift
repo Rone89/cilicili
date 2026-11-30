@@ -33,7 +33,8 @@ nonisolated enum SplitDetailRotationFullscreenAction: Equatable, Sendable {
 /// Shared, pure-geometry layout policy for iPhone, iPhone Duo (cover/unfolded),
 /// iPad (full screen, Split View, Stage Manager), and external displays.
 nonisolated enum AdaptiveLayoutPolicy {
-    static let compactHorizontalInset: CGFloat = 20
+    static let compactSmallHorizontalInset: CGFloat = LibraryStore.compactPageHorizontalInset
+    static let compactHorizontalInset: CGFloat = LibraryStore.regularPageHorizontalInset
     static let mediumHorizontalInset: CGFloat = 24
     static let expandedHorizontalInset: CGFloat = 28
     static let wideHorizontalInset: CGFloat = 32
@@ -89,7 +90,17 @@ nonisolated enum AdaptiveLayoutPolicy {
             adaptiveEnabled: adaptiveEnabled
         ) {
         case .compact:
-            return compactHorizontalInset
+            let effectiveCompactWidth: CGFloat
+            if horizontalSizeClass == .compact,
+               containerHeight > 0,
+               containerHeight < 500,
+               containerWidth > containerHeight
+            {
+                effectiveCompactWidth = containerHeight
+            } else {
+                effectiveCompactWidth = containerWidth
+            }
+            return LibraryStore.standardPageHorizontalInset(forWidth: effectiveCompactWidth)
         case .medium:
             return mediumHorizontalInset
         case .expanded:

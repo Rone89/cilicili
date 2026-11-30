@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 
@@ -169,5 +170,24 @@ final class VideoDetailSubtitleStoreTests: XCTestCase {
         store.setSelectedLan("en")
         store.updateCurrentCue(at: 1)
         XCTAssertNil(store.currentCue)
+    }
+
+    @MainActor
+    func testUpdateCurrentCueDoesNotNotifyStoreObserversAndNormalizesNewlines() {
+        let store = VideoDetailSubtitleStore()
+        store.setSelectedLan("zh")
+        store.storeCues([VideoSubtitleCue(from: 0, to: 5, content: "第一行\n第二行")], for: "zh")
+
+        var storeChangeCount = 0
+        var cueChangeCount = 0
+        var cancellables: Set<AnyCancellable> = []
+        store.objectWillChange.sink { _ in storeChangeCount += 1 }.store(in: &cancellables)
+        store.cueState.objectWillChange.sink { _ in cueChangeCount += 1 }.store(in: &cancellables)
+
+        store.updateCurrentCue(at: 1)
+
+        XCTAssertEqual(storeChangeCount, 0, "Updating currentCue must not emit VideoDetailSubtitleStore.objectWillChange")
+        XCTAssertEqual(cueChangeCount, 1)
+        XCTAssertEqual(store.currentCue?.content, "第一行 第二行")
     }
 }

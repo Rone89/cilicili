@@ -1,32 +1,40 @@
 import SwiftUI
 
 struct VideoCardTextStack: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let display: VideoCardDisplayModel
     let showsPublishTimeInAuthorRow: Bool
     let showsAuthorIdentity: Bool
     let usesGenericAuthorIcon: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             titleLabel
             authorRow
         }
     }
 
     private var titleLabel: some View {
-        StableVideoTitleText(display.title, style: .compactCard)
-            .frame(minHeight: 36, alignment: .topLeading)
+        StableVideoTitleText(display.title, style: .homeCompact)
+            .frame(
+                minHeight: StableVideoTitleText.minimumTwoLineHeight(
+                    for: .homeCompact,
+                    dynamicTypeSize: dynamicTypeSize
+                ),
+                alignment: .topLeading
+            )
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var authorRow: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             if showsAuthorIdentity {
                 authorIdentityIcon
 
                 Text(display.authorName)
-                    .appTypography(.compactAuthor, fallback: .caption2)
-                    .foregroundStyle(.secondary)
+                    .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                    .foregroundStyle(CommentPalette.authorName)
                     .lineLimit(1)
             }
 
@@ -36,8 +44,9 @@ struct VideoCardTextStack: View {
                 }
 
                 Text(display.publishTimeText)
-                    .appTypography(.tertiaryMetadata, fallback: .caption2)
-                    .foregroundStyle(.secondary)
+                    .appTypography(.homeCardMeta, fallback: .caption)
+                    .monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -48,14 +57,14 @@ struct VideoCardTextStack: View {
     @ViewBuilder
     private var authorIdentityIcon: some View {
         if usesGenericAuthorIcon {
-            BilibiliUPBadge(size: 14)
+            BilibiliUPBadge(size: 14, color: CommentPalette.secondaryMeta)
         } else {
             AvatarRemoteImage(urlString: display.avatarURLString, pixelSize: 48) {
                 Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.tertiary)
             }
-            .frame(width: 14, height: 14)
+            .frame(width: 16, height: 16)
             .clipShape(Circle())
             .mediaShadow(.subtle)
         }

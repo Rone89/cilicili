@@ -12,6 +12,7 @@ extension HomeViewModel {
         let previousIDs = previousVideos.map(\.id)
         requestRevision += 1
         cancelRecommendMetadataHydrationTasks()
+        clearColdStartPendingState()
         let revision = requestRevision
         isRefreshing = true
         state = .loading

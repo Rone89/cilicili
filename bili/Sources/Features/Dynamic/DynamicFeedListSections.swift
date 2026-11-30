@@ -2,7 +2,7 @@ import SwiftUI
 
 struct DynamicFeedItemsList: View {
     let api: BiliAPIClient
-    @ObservedObject var viewModel: DynamicViewModel
+    let viewModel: DynamicViewModel
     let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
 
@@ -10,7 +10,13 @@ struct DynamicFeedItemsList: View {
         cells.last?.id
     }
 
+    private var prefetchTriggerID: String? {
+        DynamicFeedPaginationSentinel.triggerID(in: cells)
+    }
+
     var body: some View {
+        let lastID = lastItemID
+        let triggerID = prefetchTriggerID
         ForEach(cells) { cell in
             VStack(spacing: 0) {
                 DynamicFeedCard(
@@ -21,16 +27,24 @@ struct DynamicFeedItemsList: View {
                 )
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .dynamicLoadMoreTask(if: cell.id == lastItemID, id: cell.id) {
+                .dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id) {
                     await viewModel.loadMoreIfNeeded(current: cell.item)
                 }
 
-                if cell.id != lastItemID {
+                if cell.id != lastID {
                     Divider()
                         .padding(.leading, 66)
                 }
             }
         }
+    }
+}
+
+enum DynamicFeedPaginationSentinel {
+    static func triggerID(in cells: [DynamicFeedCellModel], window: Int = 4) -> String? {
+        guard !cells.isEmpty else { return nil }
+        let index = max(0, cells.count - max(1, window))
+        return cells[index].id
     }
 }
 

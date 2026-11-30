@@ -33,7 +33,7 @@ nonisolated struct DynamicCommentSignature: Equatable {
         likeState = comment.likeState
         pictureURLs = (comment.content?.pictures ?? []).map(\.url)
         replyPreviews = (comment.replies ?? [])
-            .prefix(2)
+            .prefix(CommentInlineReplyExpandPolicy.maximumEmbeddedPreviewCount)
             .map(DynamicCommentReplyPreviewSignature.init)
     }
 }

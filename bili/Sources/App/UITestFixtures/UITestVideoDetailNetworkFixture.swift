@@ -81,6 +81,8 @@ nonisolated private final class VideoDetailFixtureURLProtocol: URLProtocol {
                 ]]
             case "/x/v2/reply/main":
                 payload = Self.commentRepliesPayload(query: query)
+            case "/x/v2/dm/post":
+                payload = ["dmid": 987_654_321, "dmid_str": "987654321"]
             default:
                 payload = [:] as [String: Any]
             }

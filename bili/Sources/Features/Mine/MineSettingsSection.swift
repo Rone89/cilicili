@@ -12,9 +12,10 @@ struct MineSettingsSection: View {
 
     @ViewBuilder
     private var groupedSettings: some View {
-        Section("日常体验") {
+        Section("体验与浏览") {
             interfaceSettingsLink
             homeAndSearchSettingsLink
+            detailAndCommentSettingsLink
             playbackSettingsLink
         }
 
@@ -23,7 +24,7 @@ struct MineSettingsSection: View {
             privacySettingsLink
         }
 
-        Section("存储与诊断") {
+        Section("存储与高级") {
             cacheSettingsLink
             developerDiagnosticsLink
         }
@@ -32,9 +33,10 @@ struct MineSettingsSection: View {
     private var interfaceSettingsLink: some View {
         settingsLink(
             route: .interfaceSettings,
-            title: "界面显示",
+            title: "外观与显示",
             subtitle: interfaceSettingsSummary,
-            systemImage: "paintpalette"
+            systemImage: "paintpalette.fill",
+            iconBackgroundColor: .blue
         )
         .accessibilityIdentifier("mine.settings.interface")
     }
@@ -42,18 +44,32 @@ struct MineSettingsSection: View {
     private var homeAndSearchSettingsLink: some View {
         settingsLink(
             route: .homeAndSearchSettings,
-            title: "首页与搜索",
+            title: "首页、动态与搜索",
             subtitle: homeAndSearchSummary,
-            systemImage: "house"
+            systemImage: "newspaper.fill",
+            iconBackgroundColor: .pink
         )
+        .accessibilityIdentifier("mine.settings.homeAndSearch")
+    }
+
+    private var detailAndCommentSettingsLink: some View {
+        settingsLink(
+            route: .detailAndCommentSettings,
+            title: "详情与评论",
+            subtitle: detailAndCommentSummary,
+            systemImage: "bubble.left.and.bubble.right.fill",
+            iconBackgroundColor: .purple
+        )
+        .accessibilityIdentifier("mine.settings.detailAndComment")
     }
 
     private var playbackSettingsLink: some View {
         settingsLink(
             route: .playbackSettings,
-            title: "播放偏好",
+            title: "播放设置",
             subtitle: playbackSettingsSummary,
-            systemImage: "play.rectangle"
+            systemImage: "play.rectangle.fill",
+            iconBackgroundColor: .green
         )
     }
 
@@ -61,8 +77,9 @@ struct MineSettingsSection: View {
         settingsLink(
             route: .cacheSettings,
             title: "缓存空间与清理",
-            subtitle: "查看占用空间并清理可重新获取的内容",
-            systemImage: "internaldrive"
+            subtitle: "查看占用并清理可重新获取的内容",
+            systemImage: "internaldrive.fill",
+            iconBackgroundColor: .secondary
         )
     }
 
@@ -71,7 +88,8 @@ struct MineSettingsSection: View {
             route: .developerDiagnostics,
             title: "开发者与诊断",
             subtitle: "诊断、实验和高级播放工具",
-            systemImage: "wrench.and.screwdriver"
+            systemImage: "wrench.and.screwdriver.fill",
+            iconBackgroundColor: .secondary
         )
     }
 
@@ -80,7 +98,8 @@ struct MineSettingsSection: View {
             route: .contentFilterSettings,
             title: "内容过滤",
             subtitle: contentFilterSummary,
-            systemImage: "line.3.horizontal.decrease.circle"
+            systemImage: "line.3.horizontal.decrease.circle.fill",
+            iconBackgroundColor: .orange
         )
     }
 
@@ -89,7 +108,8 @@ struct MineSettingsSection: View {
             route: .privacySettings,
             title: "隐私",
             subtitle: privacySummary,
-            systemImage: "hand.raised"
+            systemImage: "hand.raised.fill",
+            iconBackgroundColor: .blue
         )
     }
 
@@ -97,7 +117,8 @@ struct MineSettingsSection: View {
         route: MineOverlayRoute,
         title: String,
         subtitle: String,
-        systemImage: String
+        systemImage: String,
+        iconBackgroundColor: Color
     ) -> some View {
         MineOverlayNavigationButton {
             onOpenRoute(route)
@@ -105,31 +126,21 @@ struct MineSettingsSection: View {
             SettingsNavigationRow(
                 title: title,
                 subtitle: subtitle,
-                systemImage: systemImage
+                systemImage: systemImage,
+                iconBackgroundColor: iconBackgroundColor
             )
         }
     }
 
     private var interfaceSettingsSummary: String {
-        let tabs = libraryStore.visibleRootTabs
-            .filter(\.participatesInRootTabVisibilitySettings)
-            .map(\.title)
-            .joined(separator: "、")
-        var parts = [
-            libraryStore.appearanceMode.title,
-            "动态：\(libraryStore.dynamicFeedDefaultLayoutMode.title)",
-            tabs
-        ]
+        let fontText = libraryStore.followsSystemFontSize
+            ? "系统字号"
+            : "字号 \(libraryStore.manualFontSize.title)"
+        var parts = [libraryStore.appearanceMode.title, fontText]
         if libraryStore.force120HzScrollingEnabled {
             parts.append("120Hz")
         }
-        if libraryStore.minimizesTabBarOnScroll {
-            parts.append("滚动最小化 TabBar")
-        }
-        if !libraryStore.followsSystemFontSize {
-            parts.append("固定字号：\(libraryStore.manualFontSize.title)")
-        }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.joined(separator: " · ")
     }
 
     private var homeAndSearchSummary: String {
@@ -138,7 +149,11 @@ struct MineSettingsSection: View {
             libraryStore.homeFeedLayout,
             restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid
         )
-        return "\(effectiveLayout.title) · \(libraryStore.homeRecommendFeedSourcePreference.title) · \(hotSearch)"
+        return "\(effectiveLayout.title) · 动态 \(libraryStore.dynamicFeedDefaultLayoutMode.title) · \(hotSearch)"
+    }
+
+    private var detailAndCommentSummary: String {
+        "\(libraryStore.defaultCommentReplySheetViewMode.title) · \(libraryStore.defaultCommentSort.title)"
     }
 
     private var privacySummary: String {

@@ -31,3 +31,18 @@ struct MineHomeAndSearchSettingsView: View {
         .hiddenInlineNavigationTitle()
     }
 }
+
+struct MineDetailAndCommentSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+
+    var body: some View {
+        Form {
+            MineDetailAndCommentSettingsSection(libraryStore: libraryStore)
+        }
+        .tint(libraryStore.appTintColor)
+        .formStyle(.grouped)
+        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .nativeTopScrollEdgeEffect()
+        .hiddenInlineNavigationTitle()
+    }
+}

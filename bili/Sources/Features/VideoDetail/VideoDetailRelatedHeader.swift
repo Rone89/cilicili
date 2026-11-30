@@ -4,16 +4,21 @@ struct VideoDetailRelatedHeader: View {
     let isLoading: Bool
 
     var body: some View {
-        HStack(spacing: VideoDetailRelatedStyle.headerSpacing) {
-            Text("相关推荐")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 14) {
+            Divider()
 
-            Spacer()
+            HStack(spacing: VideoDetailRelatedStyle.headerSpacing) {
+                Text("相关推荐")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
 
-            if isLoading {
-                NativeLoadingIndicator()
-                    .controlSize(.small)
-                    .tint(.secondary)
+                Spacer()
+
+                if isLoading {
+                    NativeLoadingIndicator()
+                        .controlSize(.small)
+                        .tint(.secondary)
+                }
             }
         }
     }

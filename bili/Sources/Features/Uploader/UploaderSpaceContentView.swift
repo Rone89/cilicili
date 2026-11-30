@@ -68,7 +68,7 @@ struct UploaderSpaceContentView: View {
                 }
         }
         .background(.background)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .nativeTopNavigationChrome()
         .task { await viewModel.loadInitial() }
         .task(id: selectedSection) {
             switch selectedSection {

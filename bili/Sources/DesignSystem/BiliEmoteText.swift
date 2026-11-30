@@ -1,10 +1,155 @@
 import SwiftUI
 import UIKit
 
-struct BiliEmoteText: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+struct CommentTimestampJumpContext {
+    let videoDurationSeconds: Int
+    let onSeek: @MainActor (TimeInterval, String) -> Void
 
+    init?(
+        videoDurationSeconds: Int?,
+        onSeek: @escaping @MainActor (TimeInterval, String) -> Void
+    ) {
+        guard let videoDurationSeconds, videoDurationSeconds > 0 else { return nil }
+        self.videoDurationSeconds = videoDurationSeconds
+        self.onSeek = onSeek
+    }
+}
+
+nonisolated struct BiliEmotePreviewItem: Identifiable, Hashable, Sendable {
+    let token: String
+    let imageURL: URL
+    let animatedURL: URL?
+    let jumpURL: URL?
+    let jumpTitle: String?
+    let sizeScale: Int
+
+    var id: String { "\(token)|\(imageURL.absoluteString)" }
+}
+
+private struct CommentTimestampJumpContextKey: EnvironmentKey {
+    static let defaultValue: CommentTimestampJumpContext? = nil
+}
+
+private struct CommentBodyCollapseLineLimitKey: EnvironmentKey {
+    static let defaultValue: Int = 6
+}
+
+private struct CommentEmoteTapHandlerKey: EnvironmentKey {
+    static let defaultValue: ((BiliEmotePreviewItem) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var commentTimestampJumpContext: CommentTimestampJumpContext? {
+        get { self[CommentTimestampJumpContextKey.self] }
+        set { self[CommentTimestampJumpContextKey.self] = newValue }
+    }
+
+    var commentBodyCollapseLineLimit: Int {
+        get { self[CommentBodyCollapseLineLimitKey.self] }
+        set { self[CommentBodyCollapseLineLimitKey.self] = newValue }
+    }
+
+    var commentEmoteTapHandler: ((BiliEmotePreviewItem) -> Void)? {
+        get { self[CommentEmoteTapHandlerKey.self] }
+        set { self[CommentEmoteTapHandlerKey.self] = newValue }
+    }
+}
+
+nonisolated enum BiliCommentTimestampExtractor {
+    struct Match: Hashable, Sendable {
+        let range: NSRange
+        let seconds: Int
+        let normalizedLabel: String
+    }
+
+    static let linkScheme = "cilicili-comment-seek"
+
+    private static let timestampRegex = try? NSRegularExpression(
+        pattern: #"(?<![0-9A-Za-z:：])(?:(\d{1,2})[:：])?(\d{1,2})[:：](\d{2})(?![0-9A-Za-z:：])"#
+    )
+
+    static func matches(in text: String, maxDurationSeconds: Int) -> [Match] {
+        guard maxDurationSeconds > 0,
+              !text.isEmpty,
+              text.contains(":") || text.contains("："),
+              let regex = timestampRegex
+        else { return [] }
+
+        let nsText = text as NSString
+        let fullRange = NSRange(location: 0, length: nsText.length)
+        return regex.matches(in: text, range: fullRange).compactMap { match in
+            guard match.numberOfRanges == 4,
+                  match.range(at: 2).location != NSNotFound,
+                  match.range(at: 3).location != NSNotFound
+            else { return nil }
+
+            let hours: Int?
+            if match.range(at: 1).location != NSNotFound {
+                hours = Int(nsText.substring(with: match.range(at: 1)))
+            } else {
+                hours = nil
+            }
+            guard let minutes = Int(nsText.substring(with: match.range(at: 2))),
+                  let seconds = Int(nsText.substring(with: match.range(at: 3))),
+                  seconds >= 0, seconds < 60, minutes >= 0
+            else { return nil }
+
+            let totalSeconds: Int
+            if let hours {
+                guard hours >= 0, minutes < 60 else { return nil }
+                totalSeconds = hours * 3600 + minutes * 60 + seconds
+            } else {
+                totalSeconds = minutes * 60 + seconds
+            }
+
+            guard totalSeconds >= 0, totalSeconds <= maxDurationSeconds else { return nil }
+            let raw = nsText.substring(with: match.range)
+            let normalizedLabel = raw.replacingOccurrences(of: "：", with: ":")
+            return Match(
+                range: match.range,
+                seconds: totalSeconds,
+                normalizedLabel: normalizedLabel
+            )
+        }
+    }
+
+    static func linkURL(seconds: Int, label: String) -> URL? {
+        guard seconds >= 0 else { return nil }
+        var components = URLComponents()
+        components.scheme = linkScheme
+        components.host = "jump"
+        components.queryItems = [
+            URLQueryItem(name: "s", value: String(seconds)),
+            URLQueryItem(name: "label", value: label),
+        ]
+        return components.url
+    }
+
+    static func parseLinkURL(_ url: URL) -> (seconds: Int, label: String)? {
+        guard url.scheme?.lowercased() == linkScheme,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let secondsString = components.queryItems?.first(where: { $0.name == "s" })?.value,
+              let seconds = Int(secondsString),
+              seconds >= 0
+        else { return nil }
+        let label = components.queryItems?.first(where: { $0.name == "label" })?.value
+            ?? formatSeconds(seconds)
+        return (seconds, label)
+    }
+
+    static func formatSeconds(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        let hours = clamped / 3600
+        let minutes = (clamped % 3600) / 60
+        let secs = clamped % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        }
+        return String(format: "%02d:%02d", minutes, secs)
+    }
+}
+
+struct BiliEmoteText: View {
     let content: CommentContent?
     let plainText: String?
     let inlineEmotes: [String: BiliInlineEmote]
@@ -13,16 +158,24 @@ struct BiliEmoteText: View {
     let emoteSize: CGFloat
     let leadingName: String?
     let leadingNameColor: Color
+    let linkColor: Color?
+    let showsLeadingUPBadge: Bool
     let lineSpacing: CGFloat
     let showsLinkButtons: Bool
     let fillsAvailableWidth: Bool
     let typographyRole: AppTypography.Role?
     let leadingNameTypographyRole: AppTypography.Role?
+    let onEmoteTap: ((BiliEmotePreviewItem) -> Void)?
     let onNonLinkTap: (() -> Void)?
     let onExpand: (() -> Void)?
 
     @Environment(\.lineLimit) private var lineLimit
+    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.openAppURLAction) private var openAppURL
+    @Environment(\.commentTimestampJumpContext) private var timestampJumpContext
+    @Environment(\.commentBodyCollapseLineLimit) private var commentBodyCollapseLineLimit
+    @Environment(\.commentEmoteTapHandler) private var commentEmoteTapHandler
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(
         content: CommentContent?,
@@ -33,11 +186,14 @@ struct BiliEmoteText: View {
         emoteSize: CGFloat = 22,
         leadingName: String? = nil,
         leadingNameColor: Color = .pink,
+        linkColor: Color? = nil,
+        showsLeadingUPBadge: Bool = false,
         lineSpacing: CGFloat = 0,
         showsLinkButtons: Bool = true,
         fillsAvailableWidth: Bool = true,
         typographyRole: AppTypography.Role? = nil,
         leadingNameTypographyRole: AppTypography.Role? = nil,
+        onEmoteTap: ((BiliEmotePreviewItem) -> Void)? = nil,
         onNonLinkTap: (() -> Void)? = nil,
         onExpand: (() -> Void)? = nil
     ) {
@@ -49,11 +205,14 @@ struct BiliEmoteText: View {
         self.emoteSize = emoteSize
         self.leadingName = leadingName
         self.leadingNameColor = leadingNameColor
+        self.linkColor = linkColor
+        self.showsLeadingUPBadge = showsLeadingUPBadge
         self.lineSpacing = lineSpacing
         self.showsLinkButtons = showsLinkButtons
         self.fillsAvailableWidth = fillsAvailableWidth
         self.typographyRole = typographyRole
         self.leadingNameTypographyRole = leadingNameTypographyRole
+        self.onEmoteTap = onEmoteTap
         self.onNonLinkTap = onNonLinkTap
         self.onExpand = onExpand
     }
@@ -67,20 +226,52 @@ struct BiliEmoteText: View {
                 baseFont: resolvedUIFont,
                 textColor: UIColor(textColor),
                 accentColor: UIColor(appTintColor),
+                linkColor: linkColor.map(UIColor.init) ?? BiliMentionTextRenderer.mentionColor,
+                expandTintColor: linkColor.map(UIColor.init) ?? UIColor(appTintColor),
                 leadingName: leadingName,
                 leadingNameColor: UIColor(leadingNameColor),
                 leadingNameFont: resolvedLeadingNameUIFont,
+                showsLeadingUPBadge: showsLeadingUPBadge,
                 emoteSize: resolvedEmoteSize,
-                lineLimit: onExpand == nil ? lineLimit : (lineLimit ?? 6),
-                lineSpacing: lineSpacing
+                lineLimit: resolvedLineLimit,
+                lineSpacing: lineSpacing,
+                timestampDurationLimitSeconds: timestampJumpContext?.videoDurationSeconds
             ),
             onURLTap: { url in
-                openAppURL?(url)
+                if let jump = BiliCommentTimestampExtractor.parseLinkURL(url),
+                   let timestampJumpContext {
+                    timestampJumpContext.onSeek(TimeInterval(jump.seconds), jump.label)
+                } else {
+                    openAppURL?(Self.normalizedActionURL(url))
+                }
             },
+            onEmoteTap: onEmoteTap ?? commentEmoteTapHandler,
             onNonLinkTap: onNonLinkTap,
             onExpand: onExpand
         )
         .frame(maxWidth: fillsAvailableWidth ? .infinity : nil, alignment: .leading)
+    }
+
+    private static func normalizedActionURL(_ url: URL) -> URL {
+        let lowerPath = url.path.lowercased()
+        if lowerPath.contains("note-app/view"),
+           let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let cvid = components.queryItems?.first(where: { $0.name == "cvid" })?.value,
+           !cvid.isEmpty,
+           let normalized = URL(string: "https://www.bilibili.com/read/cv\(cvid)") {
+            return normalized
+        }
+        return url
+    }
+
+    private var resolvedLineLimit: Int? {
+        if let lineLimit {
+            return lineLimit
+        }
+        guard onExpand != nil, commentBodyCollapseLineLimit > 0 else {
+            return nil
+        }
+        return commentBodyCollapseLineLimit
     }
 
     private var resolvedUIFont: UIFont {
@@ -113,6 +304,7 @@ struct BiliLinkedText: View {
     let font: UIFont
     let textColor: Color
     let lineLimit: Int?
+    let lineSpacing: CGFloat
 
     @Environment(\.openAppURLAction) private var openAppURL
 
@@ -120,12 +312,14 @@ struct BiliLinkedText: View {
         _ text: String,
         font: UIFont = UIFont.preferredFont(forTextStyle: .body),
         textColor: Color = .primary,
-        lineLimit: Int? = nil
+        lineLimit: Int? = nil,
+        lineSpacing: CGFloat = 0
     ) {
         self.text = text
         self.font = font
         self.textColor = textColor
         self.lineLimit = lineLimit
+        self.lineSpacing = lineSpacing
     }
 
     var body: some View {
@@ -142,7 +336,7 @@ struct BiliLinkedText: View {
                 leadingNameFont: nil,
                 emoteSize: font.lineHeight,
                 lineLimit: lineLimit,
-                lineSpacing: 0
+                lineSpacing: lineSpacing
             ),
             onURLTap: { url in
                 openAppURL?(url)
@@ -156,6 +350,7 @@ struct BiliLinkedText: View {
 private struct BiliAttributedEmoteLabel: UIViewRepresentable {
     let input: BiliEmoteRenderInput
     let onURLTap: (URL) -> Void
+    var onEmoteTap: ((BiliEmotePreviewItem) -> Void)? = nil
     let onNonLinkTap: (() -> Void)?
     var onExpand: (() -> Void)? = nil
     private static let sharedRenderCache = BiliEmoteRenderCache()
@@ -188,6 +383,7 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
                 onURLTap(url)
             }
         }
+        label.onEmoteTap = onEmoteTap
         label.onNonLinkTap = onNonLinkTap
         label.numberOfLines = input.lineLimit ?? 0
         label.lineBreakMode = input.lineBreakMode
@@ -206,7 +402,9 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
         }
 
         context.coordinator.currentInput = input
-        context.coordinator.loadMissingImages(renderResult.missingImageURLs, into: label)
+        if !context.environment.isOffscreenCommentHeightMeasurement {
+            context.coordinator.loadMissingImages(renderResult.missingImageURLs, into: label)
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: BiliInteractiveAttributedLabel, context: Context) -> CGSize? {
@@ -223,7 +421,7 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
         uiView.preferredMaxLayoutWidth = width
         if let onExpand, let limit = input.lineLimit {
             let source = context.coordinator.render(input)
-            let preview = context.coordinator.inlinePreview(source, width: width, limit: limit, tint: input.accentColor)
+            let preview = context.coordinator.inlinePreview(source, width: width, limit: limit, tint: input.expandTintColor)
             let displayText = preview ?? source.attributedString
             if uiView.attributedText != displayText {
                 uiView.attributedText = displayText
@@ -250,10 +448,16 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
         private var preview: NSAttributedString?
 
         func inlinePreview(_ source: BiliEmoteRenderResult, width: CGFloat, limit: Int, tint: UIColor) -> NSAttributedString? {
-            let key = source.key + "|\(width)"
+            let key = source.key + "|\(width)|\(limit)|\(tint.rgbaCacheKey)"
             if previewKey != key {
                 previewKey = key
-                preview = InlineTextExpansion.preview(source.attributedString, width: width, lineLimit: limit, tint: tint)
+                preview = InlineTextExpansion.preview(
+                    source.attributedString,
+                    width: width,
+                    lineLimit: limit,
+                    tint: tint,
+                    cacheKey: key
+                )
             }
             return preview
         }
@@ -275,26 +479,32 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
         }
 
         func render(_ input: BiliEmoteRenderInput) -> BiliEmoteRenderResult {
-            if cachedInputKey == input.cacheKey, let cachedRenderResult {
+            let inputKey = input.cacheKey
+            if cachedInputKey == inputKey, let cachedRenderResult {
                 return cachedRenderResult
             }
 
-            if let result = BiliAttributedEmoteLabel.sharedRenderCache.result(for: input.cacheKey) {
-                cachedInputKey = input.cacheKey
+            if let result = BiliAttributedEmoteLabel.sharedRenderCache.result(for: inputKey) {
+                cachedInputKey = inputKey
                 cachedRenderResult = result
                 return result
             }
 
-            let result = input.render()
+            let result = input.render(baseCacheKey: inputKey)
             if result.missingImageURLs.isEmpty {
-                BiliAttributedEmoteLabel.sharedRenderCache.set(result, for: input.cacheKey)
+                BiliAttributedEmoteLabel.sharedRenderCache.set(result, for: inputKey)
             }
-            cachedInputKey = input.cacheKey
+            cachedInputKey = inputKey
             cachedRenderResult = result
             return result
         }
 
         func loadMissingImages(_ urls: [URL], into label: BiliInteractiveAttributedLabel) {
+            let urlSet = Set(urls)
+            for (existingURL, task) in imageTasks where !urlSet.contains(existingURL) {
+                task.cancel()
+                imageTasks[existingURL] = nil
+            }
             guard !urls.isEmpty else { return }
 
             for url in urls where imageTasks[url] == nil {
@@ -302,7 +512,7 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
                     _ = await BiliEmoteImageStore.shared.image(for: url)
 
                     await MainActor.run {
-                        guard let self else { return }
+                        guard !Task.isCancelled, let self else { return }
                         self.imageTasks[url] = nil
                         guard let label, let currentInput = self.currentInput else { return }
                         self.cachedInputKey = nil
@@ -326,10 +536,12 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
 
 extension NSAttributedString.Key {
     static let biliMentionURL = NSAttributedString.Key("BiliMentionURL")
+    static let biliEmotePreview = NSAttributedString.Key("BiliEmotePreview")
 }
 
 final class BiliInteractiveAttributedLabel: UILabel {
     var onLinkTap: ((URL) -> Void)?
+    var onEmoteTap: ((BiliEmotePreviewItem) -> Void)?
     var onNonLinkTap: (() -> Void)?
 
     override init(frame: CGRect) {
@@ -364,6 +576,12 @@ final class BiliInteractiveAttributedLabel: UILabel {
               characterIndex < attributedText.length
         else {
             onNonLinkTap?()
+            return
+        }
+
+        if let emotePreview = attributedText.attribute(.biliEmotePreview, at: characterIndex, effectiveRange: nil) as? BiliEmotePreviewItem,
+           let onEmoteTap {
+            onEmoteTap(emotePreview)
             return
         }
 
@@ -431,13 +649,15 @@ enum BiliMentionTextRenderer {
         for text: String,
         baseColor: UIColor,
         font: UIFont,
-        mentions: [BiliMention]
+        mentions: [BiliMention],
+        linkColor: UIColor = mentionColor
     ) -> NSAttributedString {
         inlineAttributedString(
             for: text,
             baseColor: baseColor,
             font: font,
-            mentions: mentions
+            mentions: mentions,
+            linkColor: linkColor
         )
     }
 
@@ -445,11 +665,21 @@ enum BiliMentionTextRenderer {
         for text: String,
         baseColor: UIColor,
         font: UIFont,
-        mentions: [BiliMention]
+        mentions: [BiliMention],
+        timestampDurationLimitSeconds: Int? = nil,
+        topics: [String: CommentTopic] = [:],
+        vote: CommentVoteRef? = nil,
+        linkColor: UIColor = mentionColor
     ) -> NSAttributedString {
         guard !text.isEmpty else { return NSAttributedString(string: "") }
 
-        let runs = inlineRuns(in: text, mentions: mentions)
+        let runs = inlineRuns(
+            in: text,
+            mentions: mentions,
+            timestampDurationLimitSeconds: timestampDurationLimitSeconds,
+            topics: topics,
+            vote: vote
+        )
         guard !runs.isEmpty else {
             return plain(text, color: baseColor, font: font)
         }
@@ -467,11 +697,13 @@ enum BiliMentionTextRenderer {
             switch run.kind {
             case .mention(let url):
                 let displayText = nsText.substring(with: run.range)
-                result.append(linkStyledText(displayText, url: url, font: font))
+                result.append(linkStyledText(displayText, url: url, font: font, linkColor: linkColor))
             case .link(let url):
                 let rawTitle = nsText.substring(with: run.range)
                 let displayTitle = AppLinkRouter.inlineTitle(for: url, title: rawTitle)
-                result.append(linkStyledText(displayTitle, url: url, font: font))
+                result.append(linkStyledText(displayTitle, url: url, font: font, linkColor: linkColor))
+            case .directTokenLink(let url, let displayText):
+                result.append(linkStyledText(displayText, url: url, font: font, linkColor: linkColor))
             }
             cursor = run.range.location + run.range.length
         }
@@ -482,8 +714,8 @@ enum BiliMentionTextRenderer {
         return result
     }
 
-    static func linkAttributedString(title rawTitle: String, url: URL, font: UIFont) -> NSAttributedString {
-        linkStyledText(AppLinkRouter.inlineTitle(for: url, title: rawTitle), url: url, font: font)
+    static func linkAttributedString(title rawTitle: String, url: URL, font: UIFont, linkColor: UIColor = mentionColor) -> NSAttributedString {
+        linkStyledText(AppLinkRouter.inlineTitle(for: url, title: rawTitle), url: url, font: font, linkColor: linkColor)
     }
 
     private static func plain(_ text: String, color: UIColor, font: UIFont) -> NSAttributedString {
@@ -496,10 +728,10 @@ enum BiliMentionTextRenderer {
         )
     }
 
-    private static func linkStyledText(_ text: String, url: URL?, font: UIFont) -> NSAttributedString {
+    private static func linkStyledText(_ text: String, url: URL?, font: UIFont, linkColor: UIColor = mentionColor) -> NSAttributedString {
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: mentionColor
+            .foregroundColor: linkColor
         ]
         if let url {
             attributes[.biliMentionURL] = url
@@ -507,7 +739,21 @@ enum BiliMentionTextRenderer {
         return NSAttributedString(string: text, attributes: attributes)
     }
 
-    private static func inlineRuns(in text: String, mentions: [BiliMention]) -> [BiliInlineTextRun] {
+    private static let bareBiliIdentifierRegex = try? NSRegularExpression(
+        pattern: #"(?<![0-9A-Za-z/_=-])(?:(BV1[0-9A-Za-z]{9})|(?:[aA][vV](\d{4,12}))|(?:[cC][vV](\d{3,12})))(?![0-9A-Za-z])"#
+    )
+
+    private static let inlineVoteRegex = try? NSRegularExpression(
+        pattern: #"\{vote:(\d+)\}"#
+    )
+
+    private static func inlineRuns(
+        in text: String,
+        mentions: [BiliMention],
+        timestampDurationLimitSeconds: Int?,
+        topics: [String: CommentTopic],
+        vote: CommentVoteRef?
+    ) -> [BiliInlineTextRun] {
         var runs = mentionRanges(in: text, mentions: mentions).map {
             BiliInlineTextRun(range: $0.range, kind: .mention($0.url))
         }
@@ -517,6 +763,102 @@ enum BiliMentionTextRenderer {
                 continue
             }
             runs.append(BiliInlineTextRun(range: match.range, kind: .link(match.url)))
+        }
+
+        if !topics.isEmpty, text.contains("#") {
+            let nsText = text as NSString
+            let fullRange = NSRange(location: 0, length: nsText.length)
+            for (title, topic) in topics where !title.isEmpty {
+                let tagToken = "#\(title)#"
+                var searchRange = fullRange
+                while searchRange.length > 0 {
+                    let matchRange = nsText.range(of: tagToken, options: [], range: searchRange)
+                    guard matchRange.location != NSNotFound else { break }
+                    if !runs.contains(where: { NSIntersectionRange($0.range, matchRange).length > 0 }) {
+                        let resolvedURL: URL? = {
+                            if let raw = topic.link,
+                               let linkURL = URL(string: raw.normalizedBiliURL()) {
+                                return linkURL
+                            }
+                            let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? title
+                            return URL(string: "https://search.bilibili.com/all?keyword=\(encoded)")
+                        }()
+                        if let resolvedURL {
+                            runs.append(BiliInlineTextRun(
+                                range: matchRange,
+                                kind: .directTokenLink(resolvedURL, tagToken)
+                            ))
+                        }
+                    }
+                    let nextLocation = matchRange.location + max(matchRange.length, 1)
+                    searchRange = NSRange(location: nextLocation, length: max(nsText.length - nextLocation, 0))
+                }
+            }
+        }
+
+        if let voteRegex = inlineVoteRegex, text.contains("{vote:") {
+            let nsText = text as NSString
+            let fullRange = NSRange(location: 0, length: nsText.length)
+            for match in voteRegex.matches(in: text, range: fullRange) {
+                guard !runs.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }),
+                      match.range(at: 1).location != NSNotFound
+                else { continue }
+                let voteIDText = nsText.substring(with: match.range(at: 1))
+                let targetVoteID = (vote?.id ?? 0) > 0 ? (vote?.id ?? 0) : (Int(voteIDText) ?? 0)
+                if targetVoteID > 0,
+                   let voteURL = URL(string: "https://t.bilibili.com/vote/h5/index/#/result?vote_id=\(targetVoteID)") {
+                    let title = (vote?.title.isEmpty == false) ? "投票：\(vote!.title)" : "查看投票"
+                    runs.append(BiliInlineTextRun(
+                        range: match.range,
+                        kind: .directTokenLink(voteURL, title)
+                    ))
+                }
+            }
+        }
+
+        if let regex = bareBiliIdentifierRegex,
+           text.contains("BV") || text.contains("av") || text.contains("AV") || text.contains("cv") || text.contains("CV") {
+            let nsText = text as NSString
+            let fullRange = NSRange(location: 0, length: nsText.length)
+            for match in regex.matches(in: text, range: fullRange) {
+                guard !runs.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) else {
+                    continue
+                }
+                let rawToken = nsText.substring(with: match.range)
+                let urlString: String?
+                if match.range(at: 1).location != NSNotFound {
+                    urlString = "https://www.bilibili.com/video/\(rawToken)"
+                } else if match.range(at: 2).location != NSNotFound {
+                    let aid = nsText.substring(with: match.range(at: 2))
+                    urlString = "https://www.bilibili.com/video/av\(aid)"
+                } else if match.range(at: 3).location != NSNotFound {
+                    let cvid = nsText.substring(with: match.range(at: 3))
+                    urlString = "https://www.bilibili.com/read/cv\(cvid)"
+                } else {
+                    urlString = nil
+                }
+                if let urlString, let url = URL(string: urlString) {
+                    runs.append(BiliInlineTextRun(
+                        range: match.range,
+                        kind: .directTokenLink(url, rawToken)
+                    ))
+                }
+            }
+        }
+
+        if let maxDuration = timestampDurationLimitSeconds, maxDuration > 0 {
+            for match in BiliCommentTimestampExtractor.matches(in: text, maxDurationSeconds: maxDuration) {
+                guard !runs.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }),
+                      let url = BiliCommentTimestampExtractor.linkURL(
+                          seconds: match.seconds,
+                          label: match.normalizedLabel
+                      )
+                else { continue }
+                runs.append(BiliInlineTextRun(
+                    range: match.range,
+                    kind: .directTokenLink(url, match.normalizedLabel)
+                ))
+            }
         }
 
         return runs.sorted { lhs, rhs in
@@ -583,6 +925,7 @@ enum BiliMentionTextRenderer {
         enum Kind {
             case mention(URL?)
             case link(URL)
+            case directTokenLink(URL, String)
         }
     }
 }
@@ -651,12 +994,24 @@ struct BiliEmoteRenderInput {
     let baseFont: UIFont
     let textColor: UIColor
     let accentColor: UIColor
+    let linkColor: UIColor
+    let expandTintColor: UIColor
     let leadingName: String?
     let leadingNameColor: UIColor
     let leadingNameFont: UIFont?
+    let showsLeadingUPBadge: Bool
     let emoteSize: CGFloat
     let lineLimit: Int?
     let lineSpacing: CGFloat
+    let timestampDurationLimitSeconds: Int?
+    private let trimmedMessage: String
+    private let prefersCJKCharacterWrapping: Bool
+
+    private static let upBadgeCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 32
+        return cache
+    }()
 
     init(
         content: CommentContent?,
@@ -665,12 +1020,16 @@ struct BiliEmoteRenderInput {
         baseFont: UIFont,
         textColor: UIColor,
         accentColor: UIColor,
+        linkColor: UIColor = BiliMentionTextRenderer.mentionColor,
+        expandTintColor: UIColor? = nil,
         leadingName: String?,
         leadingNameColor: UIColor,
         leadingNameFont: UIFont?,
+        showsLeadingUPBadge: Bool = false,
         emoteSize: CGFloat,
         lineLimit: Int?,
-        lineSpacing: CGFloat
+        lineSpacing: CGFloat,
+        timestampDurationLimitSeconds: Int? = nil
     ) {
         self.content = content
         self.inlineEmotes = inlineEmotes
@@ -678,81 +1037,152 @@ struct BiliEmoteRenderInput {
         self.baseFont = baseFont
         self.textColor = textColor
         self.accentColor = accentColor
+        self.linkColor = linkColor
+        self.expandTintColor = expandTintColor ?? accentColor
         self.leadingName = leadingName
         self.leadingNameColor = leadingNameColor
         self.leadingNameFont = leadingNameFont
+        self.showsLeadingUPBadge = showsLeadingUPBadge
         self.emoteSize = emoteSize
         self.lineLimit = lineLimit
         self.lineSpacing = lineSpacing
+        self.timestampDurationLimitSeconds = timestampDurationLimitSeconds
+        let resolvedTrimmed = (plainText ?? content?.message)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.trimmedMessage = resolvedTrimmed
+        self.prefersCJKCharacterWrapping = resolvedTrimmed.prefersCharacterWrappingForCJKText
     }
 
     private var message: String {
-        (plainText ?? content?.message)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        trimmedMessage
     }
 
     private var mentions: [BiliMention] {
         content?.mentions ?? []
     }
 
+    private var topics: [String: CommentTopic] {
+        content?.topics ?? [:]
+    }
+
+    private var vote: CommentVoteRef? {
+        content?.vote
+    }
+
     var cacheKey: String {
         let commentEmoteKey = (content?.emotes ?? [:])
-            .map { "\($0.key)=\($0.value.displayURL ?? "")" }
+            .map { "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.effectiveSizeScale)" }
             .sorted()
             .joined(separator: "|")
         let inlineEmoteKey = inlineEmotes
-            .map { "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.width ?? 0)x\($0.value.height ?? 0)" }
+            .map { "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.width ?? 0)x\($0.value.height ?? 0):\($0.value.effectiveSizeScale)" }
             .sorted()
             .joined(separator: "|")
         let mentionKey = mentions
             .map { "\($0.text)=\($0.mid.map(String.init) ?? ""):\($0.url ?? "")" }
             .sorted()
             .joined(separator: "|")
+        let topicKey = topics
+            .map { "\($0.key)=\($0.value.link ?? "")" }
+            .sorted()
+            .joined(separator: "|")
+        let voteKey = vote.map { "\($0.id):\($0.title)" } ?? ""
         return [
             message,
             commentEmoteKey,
             inlineEmoteKey,
             mentionKey,
+            topicKey,
+            voteKey,
             leadingName ?? "",
+            showsLeadingUPBadge ? "up:\(accentColor.rgbaCacheKey)" : "no-up",
             baseFont.fontName,
             "\(baseFont.pointSize)",
             leadingNameFont?.fontName ?? "",
             "\(leadingNameFont?.pointSize ?? 0)",
             "\(textColor.rgbaCacheKey)",
+            "\(linkColor.rgbaCacheKey)",
+            "\(expandTintColor.rgbaCacheKey)",
             "\(leadingNameColor.rgbaCacheKey)",
             "\(emoteSize)",
             "\(lineLimit ?? -1)",
-            "\(lineSpacing)"
+            "\(lineSpacing)",
+            "\(timestampDurationLimitSeconds ?? -1)"
         ].joined(separator: "\u{1f}")
     }
 
-    func render() -> BiliEmoteRenderResult {
+    func render(baseCacheKey: String? = nil) -> BiliEmoteRenderResult {
         let result = NSMutableAttributedString(string: "")
         var missingImageURLs = [URL]()
+        var containsBigEmote = false
 
         if let leadingName, !leadingName.isEmpty {
-            result.append(
-                attributedText(
-                    "\(leadingName)：",
-                    color: leadingNameColor,
-                    font: leadingNameFont ?? emphasisFont
+            let nameFont = leadingNameFont ?? emphasisFont
+            if showsLeadingUPBadge {
+                result.append(
+                    attributedText(
+                        leadingName,
+                        color: leadingNameColor,
+                        font: nameFont
+                    )
                 )
-            )
-        }
-
-        let message = message.isEmpty ? " " : message
-        if let emote = inlineEmotes[message] {
-            result.append(emoteAttachment(for: message, emote: emote, missingImageURLs: &missingImageURLs))
-        } else {
-            for span in styledSpans(message) {
-                append(span.text, role: span.role, to: result, missingImageURLs: &missingImageURLs)
+                result.append(
+                    attributedText(
+                        " ",
+                        color: leadingNameColor,
+                        font: nameFont
+                    )
+                )
+                result.append(leadingUPBadgeAttachment(font: nameFont))
+                result.append(
+                    attributedText(
+                        "：",
+                        color: leadingNameColor,
+                        font: nameFont
+                    )
+                )
+            } else {
+                result.append(
+                    attributedText(
+                        "\(leadingName)：",
+                        color: leadingNameColor,
+                        font: nameFont
+                    )
+                )
             }
         }
 
-        result.addAttribute(.paragraphStyle, value: paragraphStyle, range: NSRange(location: 0, length: result.length))
+        let message = message.isEmpty ? " " : message
+
+        if let emote = inlineEmotes[message] {
+            result.append(emoteAttachment(
+                for: message,
+                emote: emote,
+                previewItem: previewItem(for: message, commentEmote: nil, inlineEmote: emote),
+                missingImageURLs: &missingImageURLs,
+                containsBigEmote: &containsBigEmote
+            ))
+        } else {
+            for span in styledSpans(message) {
+                append(
+                    span.text,
+                    role: span.role,
+                    to: result,
+                    missingImageURLs: &missingImageURLs,
+                    containsBigEmote: &containsBigEmote
+                )
+            }
+        }
+
+        result.addAttribute(
+            .paragraphStyle,
+            value: paragraphStyle(allowsBigEmoteExpansion: containsBigEmote),
+            range: NSRange(location: 0, length: result.length)
+        )
         let uniqueURLs = Array(Set(missingImageURLs))
+        let resolvedBaseKey = baseCacheKey ?? cacheKey
         return BiliEmoteRenderResult(
-            key: cacheKey + "|" + uniqueURLs.map(\.absoluteString).sorted().joined(separator: ","),
+            key: resolvedBaseKey + "|" + uniqueURLs.map(\.absoluteString).sorted().joined(separator: ","),
             attributedString: result,
             missingImageURLs: uniqueURLs
         )
@@ -762,13 +1192,68 @@ struct BiliEmoteRenderInput {
         UIFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
     }
 
-    private var paragraphStyle: NSParagraphStyle {
+    private func leadingUPBadgeAttachment(font: UIFont) -> NSAttributedString {
+        let badgeSize = max(round(font.pointSize * 1.15), 13)
+        let badgeCacheKey = "\(Int(badgeSize))|\(accentColor.rgbaCacheKey)" as NSString
+        let image: UIImage
+        if let cached = Self.upBadgeCache.object(forKey: badgeCacheKey) {
+            image = cached
+        } else if let asset = UIImage(named: "BilibiliUPBadge")?
+            .withRenderingMode(.alwaysTemplate)
+        {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: badgeSize, height: badgeSize))
+            let rendered = renderer.image { _ in
+                accentColor.set()
+                asset.draw(in: CGRect(x: 0, y: 0, width: badgeSize, height: badgeSize))
+            }
+            Self.upBadgeCache.setObject(rendered, forKey: badgeCacheKey)
+            image = rendered
+        } else {
+            let pillSize = CGSize(width: round(badgeSize * 1.35), height: badgeSize)
+            let renderer = UIGraphicsImageRenderer(size: pillSize)
+            let rendered = renderer.image { _ in
+                let rect = CGRect(origin: .zero, size: pillSize)
+                let path = UIBezierPath(roundedRect: rect, cornerRadius: 3)
+                accentColor.withAlphaComponent(0.16).setFill()
+                path.fill()
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: max(round(badgeSize * 0.62), 8), weight: .bold),
+                    .foregroundColor: accentColor,
+                ]
+                let label = "UP" as NSString
+                let textSize = label.size(withAttributes: attrs)
+                label.draw(
+                    at: CGPoint(
+                        x: (pillSize.width - textSize.width) / 2,
+                        y: (pillSize.height - textSize.height) / 2
+                    ),
+                    withAttributes: attrs
+                )
+            }
+            Self.upBadgeCache.setObject(rendered, forKey: badgeCacheKey)
+            image = rendered
+        }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        let verticalOffset = round((font.capHeight - image.size.height) / 2)
+        attachment.bounds = CGRect(
+            x: 0,
+            y: verticalOffset,
+            width: image.size.width,
+            height: image.size.height
+        )
+        return NSAttributedString(attachment: attachment)
+    }
+
+    private func paragraphStyle(allowsBigEmoteExpansion: Bool) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        // Keep one line box for every run. Without fixed bounds an image
-        // attachment can expand only the line that contains it.
+        // Keep one line box for regular runs so spacing stays consistent;
+        // release maximumLineHeight only when big (size >= 2) emotes are present.
         let lineHeight = baseFont.lineHeight + max(lineSpacing, 0)
         style.minimumLineHeight = lineHeight
-        style.maximumLineHeight = lineHeight
+        if !allowsBigEmoteExpansion {
+            style.maximumLineHeight = lineHeight
+        }
         style.paragraphSpacing = 0
         style.paragraphSpacingBefore = 0
         style.lineBreakMode = lineBreakMode
@@ -777,18 +1262,19 @@ struct BiliEmoteRenderInput {
     }
 
     var lineBreakMode: NSLineBreakMode {
-        message.prefersCharacterWrappingForCJKText ? .byCharWrapping : .byWordWrapping
+        prefersCJKCharacterWrapping ? .byCharWrapping : .byWordWrapping
     }
 
     var lineBreakStrategy: NSParagraphStyle.LineBreakStrategy {
-        message.prefersCharacterWrappingForCJKText ? [] : .standard
+        prefersCJKCharacterWrapping ? [] : .standard
     }
 
     private func append(
         _ text: String,
         role: BiliEmoteTextRole,
         to result: NSMutableAttributedString,
-        missingImageURLs: inout [URL]
+        missingImageURLs: inout [URL],
+        containsBigEmote: inout Bool
     ) {
         guard !text.isEmpty else { return }
 
@@ -803,8 +1289,14 @@ struct BiliEmoteRenderInput {
             result.append(attributedText(String(text[cursor..<tokenRange.lowerBound]), role: role))
 
             let token = String(text[tokenRange])
-            if let emote = emote(for: token) {
-                result.append(emoteAttachment(for: token, emote: emote, missingImageURLs: &missingImageURLs))
+            if let resolved = resolvedEmote(for: token) {
+                result.append(emoteAttachment(
+                    for: token,
+                    emote: resolved.inline,
+                    previewItem: resolved.preview,
+                    missingImageURLs: &missingImageURLs,
+                    containsBigEmote: &containsBigEmote
+                ))
             } else {
                 result.append(attributedText(token, role: role))
             }
@@ -859,7 +1351,11 @@ struct BiliEmoteRenderInput {
             for: text,
             baseColor: color(for: role),
             font: font(for: role),
-            mentions: mentions
+            mentions: mentions,
+            timestampDurationLimitSeconds: timestampDurationLimitSeconds,
+            topics: topics,
+            vote: vote,
+            linkColor: linkColor
         )
     }
 
@@ -876,15 +1372,26 @@ struct BiliEmoteRenderInput {
     private func emoteAttachment(
         for token: String,
         emote: BiliInlineEmote,
-        missingImageURLs: inout [URL]
+        previewItem: BiliEmotePreviewItem?,
+        missingImageURLs: inout [URL],
+        containsBigEmote: inout Bool
     ) -> NSAttributedString {
         guard let urlString = emote.displayURL, let url = URL(string: urlString) else {
             return attributedText(token, color: textColor, font: baseFont)
         }
 
         let fontEnvelopeHeight = baseFont.ascender - baseFont.descender
-        let resolvedEmoteSize = min(emoteSize, baseFont.lineHeight, fontEnvelopeHeight)
-        let verticalInset = max((fontEnvelopeHeight - resolvedEmoteSize) / 2, 0)
+        let isBigEmote = emote.effectiveSizeScale >= 2
+        let resolvedEmoteSize: CGFloat
+        if isBigEmote {
+            containsBigEmote = true
+            resolvedEmoteSize = min(max(round(emoteSize * 1.9), fontEnvelopeHeight * 1.4), 44)
+        } else {
+            resolvedEmoteSize = min(emoteSize, baseFont.lineHeight, fontEnvelopeHeight)
+        }
+        let verticalOffset: CGFloat = isBigEmote
+            ? round((baseFont.capHeight - resolvedEmoteSize) / 2)
+            : (baseFont.descender + max((fontEnvelopeHeight - resolvedEmoteSize) / 2, 0))
         let attachment = NSTextAttachment()
         if let image = BiliEmoteImageStore.shared.cachedImage(for: url) {
             attachment.image = image
@@ -901,33 +1408,71 @@ struct BiliEmoteRenderInput {
         )
         attachment.bounds = CGRect(
             x: 0,
-            y: baseFont.descender + verticalInset,
+            y: verticalOffset,
             width: attachmentWidth,
             height: resolvedEmoteSize
         )
         let result = NSMutableAttributedString(attachment: attachment)
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: textColor
+        ]
+        if let previewItem {
+            attributes[.biliEmotePreview] = previewItem
+        }
         result.addAttributes(
-            [
-                .font: baseFont,
-                .foregroundColor: textColor
-            ],
+            attributes,
             range: NSRange(location: 0, length: result.length)
         )
         return result
     }
 
-    private func emote(for token: String) -> BiliInlineEmote? {
+    private func resolvedEmote(
+        for token: String
+    ) -> (inline: BiliInlineEmote, preview: BiliEmotePreviewItem?)? {
         if let inlineEmote = inlineEmotes[token] {
-            return inlineEmote
+            return (
+                inlineEmote,
+                previewItem(for: token, commentEmote: nil, inlineEmote: inlineEmote)
+            )
         }
         guard let commentEmote = content?.emote(for: token),
               let url = commentEmote.displayURL
         else { return nil }
-        return BiliInlineEmote(
+        let inline = BiliInlineEmote(
             token: token,
             url: url,
             width: commentEmote.width.map(Double.init),
-            height: commentEmote.height.map(Double.init)
+            height: commentEmote.height.map(Double.init),
+            size: commentEmote.size,
+            jumpURL: commentEmote.jumpURL,
+            jumpTitle: commentEmote.jumpTitle
+        )
+        return (
+            inline,
+            previewItem(for: token, commentEmote: commentEmote, inlineEmote: inline)
+        )
+    }
+
+    private func previewItem(
+        for token: String,
+        commentEmote: CommentEmote?,
+        inlineEmote: BiliInlineEmote
+    ) -> BiliEmotePreviewItem? {
+        guard let urlString = inlineEmote.displayURL, let imageURL = URL(string: urlString) else {
+            return nil
+        }
+        let animatedURL = commentEmote?.animatedPreviewURL.flatMap(URL.init(string:))
+        let jumpURL = (commentEmote?.jumpURL ?? inlineEmote.jumpURL).flatMap {
+            URL(string: $0.normalizedBiliURL())
+        }
+        return BiliEmotePreviewItem(
+            token: token,
+            imageURL: imageURL,
+            animatedURL: animatedURL,
+            jumpURL: jumpURL,
+            jumpTitle: commentEmote?.jumpTitle ?? inlineEmote.jumpTitle,
+            sizeScale: inlineEmote.effectiveSizeScale
         )
     }
 
@@ -983,14 +1528,36 @@ private enum BiliEmoteTextRole {
     case accent
 }
 
-private extension UIColor {
+private struct IsOffscreenCommentHeightMeasurementKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var isOffscreenCommentHeightMeasurement: Bool {
+        get { self[IsOffscreenCommentHeightMeasurementKey.self] }
+        set { self[IsOffscreenCommentHeightMeasurementKey.self] = newValue }
+    }
+}
+
+extension UIColor {
+    private static let biliLightTraits = UITraitCollection(userInterfaceStyle: .light)
+    private static let biliDarkTraits = UITraitCollection(userInterfaceStyle: .dark)
+
     var rgbaCacheKey: String {
+        let light = resolvedColor(with: Self.biliLightTraits).singleResolvedRGBAKey
+        let dark = resolvedColor(with: Self.biliDarkTraits).singleResolvedRGBAKey
+        return "\(light)/\(dark)"
+    }
+
+    private var singleResolvedRGBAKey: String {
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0
         var alpha: CGFloat = 0
-        getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        return "\(red),\(green),\(blue),\(alpha)"
+        if getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            return "\(Int((red * 1000).rounded())),\(Int((green * 1000).rounded())),\(Int((blue * 1000).rounded())),\(Int((alpha * 1000).rounded()))"
+        }
+        return description
     }
 }
 
@@ -1018,7 +1585,7 @@ final class BiliEmoteImageStore {
         if let image = await RemoteImageCache.shared.load(
             url: url,
             scale: 2,
-            targetPixelSize: 96
+            targetPixelSize: 132
         ) {
             cache.setObject(image, forKey: url as NSURL, cost: image.memoryCost)
             return image

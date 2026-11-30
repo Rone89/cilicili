@@ -66,6 +66,8 @@ extension VideoDetailViewModel {
         }
         commentCursor = ""
         commentsEnd = false
+        commentFoldCard = nil
+        isLoadingFoldedComments = false
         resetCommentThreadStateForNewComments()
         comments = []
         if commentListState.needsThreadReload {

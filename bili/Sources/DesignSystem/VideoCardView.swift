@@ -17,6 +17,7 @@ struct VideoCardView: View, Equatable {
     private let coverAspectRatio: CGFloat
     private let fixedCoverSize: CGSize?
     private let coverMaximumPixelLength: Int
+    private let usesLightweightCoverDuration: Bool
     @State private var coverLoadedState = VideoCoverLoadedState()
 
     init(
@@ -28,7 +29,8 @@ struct VideoCardView: View, Equatable {
         surfaceStyle: SurfaceStyle = .elevated,
         coverAspectRatio: CGFloat = 16.0 / 9.0,
         fixedCoverSize: CGSize? = nil,
-        coverMaximumPixelLength: Int = 1280
+        coverMaximumPixelLength: Int = 1280,
+        usesLightweightCoverDuration: Bool = false
     ) {
         self.display = VideoCardDisplayModel(video: video)
         self.showsPublishTimeInAuthorRow = showsPublishTimeInAuthorRow
@@ -39,6 +41,7 @@ struct VideoCardView: View, Equatable {
         self.coverAspectRatio = coverAspectRatio
         self.fixedCoverSize = fixedCoverSize
         self.coverMaximumPixelLength = coverMaximumPixelLength
+        self.usesLightweightCoverDuration = usesLightweightCoverDuration
     }
 
     init(
@@ -50,7 +53,8 @@ struct VideoCardView: View, Equatable {
         surfaceStyle: SurfaceStyle = .elevated,
         coverAspectRatio: CGFloat = 16.0 / 9.0,
         fixedCoverSize: CGSize? = nil,
-        coverMaximumPixelLength: Int = 1280
+        coverMaximumPixelLength: Int = 1280,
+        usesLightweightCoverDuration: Bool = false
     ) {
         self.display = display
         self.showsPublishTimeInAuthorRow = showsPublishTimeInAuthorRow
@@ -61,6 +65,7 @@ struct VideoCardView: View, Equatable {
         self.coverAspectRatio = coverAspectRatio
         self.fixedCoverSize = fixedCoverSize
         self.coverMaximumPixelLength = coverMaximumPixelLength
+        self.usesLightweightCoverDuration = usesLightweightCoverDuration
     }
 
     static func == (lhs: VideoCardView, rhs: VideoCardView) -> Bool {
@@ -73,6 +78,7 @@ struct VideoCardView: View, Equatable {
             && lhs.coverAspectRatio == rhs.coverAspectRatio
             && lhs.fixedCoverSize == rhs.fixedCoverSize
             && lhs.coverMaximumPixelLength == rhs.coverMaximumPixelLength
+            && lhs.usesLightweightCoverDuration == rhs.usesLightweightCoverDuration
     }
 
     var body: some View {
@@ -126,7 +132,7 @@ struct VideoCardView: View, Equatable {
             .overlay {
                 ZStack(alignment: .bottom) {
                     coverImage
-                    if coverLoadedState.isLoaded(identity: display.coverLoadIdentity) {
+                    if needsCoverOverlay, coverLoadedState.isLoaded(identity: display.coverLoadIdentity) {
                         coverBottomScrim
                         coverMetaOverlay
                     }
@@ -136,6 +142,11 @@ struct VideoCardView: View, Equatable {
             .clipped()
     }
 
+    private var needsCoverOverlay: Bool {
+        (showsCoverViewCountBadge && !display.viewText.isEmpty)
+            || (showsVideoCoverDurationBadges && !display.durationText.isEmpty)
+    }
+
     @ViewBuilder
     private var coverImage: some View {
         AdaptiveVideoCoverImage(
@@ -143,9 +154,9 @@ struct VideoCardView: View, Equatable {
             style: .exactCrop,
             fixedSize: fixedCoverSize,
             maximumPixelLength: coverMaximumPixelLength,
-            onPhaseChange: { phase in
+            onPhaseChange: needsCoverOverlay ? { phase in
                 coverLoadedState.update(phase: phase, identity: display.coverLoadIdentity)
-            }
+            } : nil
         )
     }
 
@@ -154,8 +165,9 @@ struct VideoCardView: View, Equatable {
             viewText: display.viewText,
             durationText: display.durationText,
             showsViewCount: showsCoverViewCountBadge,
-            horizontalPadding: 10,
-            bottomPadding: 8,
+            usesLightweightDuration: usesLightweightCoverDuration,
+            horizontalPadding: usesLightweightCoverDuration ? 8 : 10,
+            bottomPadding: usesLightweightCoverDuration ? 6 : 8,
             spacing: 6
         )
     }

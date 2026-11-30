@@ -218,6 +218,20 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         let opacity: CGFloat
     }
 
+    private struct SyncFilterPolicy: Equatable {
+        let enablesFloating: Bool
+        let enablesTop: Bool
+        let enablesBottom: Bool
+        let blocksColorful: Bool
+
+        init(settings: DanmakuKitRenderSettings) {
+            self.enablesFloating = settings.enablesFloating
+            self.enablesTop = settings.enablesTop
+            self.enablesBottom = settings.enablesBottom
+            self.blocksColorful = settings.blocksColorful
+        }
+    }
+
     private static let schedulerInterval: Double = 0.25
     private static let schedulingLookAhead: Double = 2
     private static let prewarmLookAhead: Double = 4.5
@@ -238,6 +252,8 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     private var configuration: DanmakuOverlayConfiguration?
     private var layoutParameters: SyncLayoutParameters?
     private var lastAppliedMaxVisibleCount: Int?
+    private var lastAppliedFilterPolicy: SyncFilterPolicy?
+    private var lastAppliedItemsRevision: Int?
     private var viewportWidth: CGFloat { max(bounds.width, 1) }
 
     // MARK: Timeline state
@@ -405,8 +421,12 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         let previousParameters = layoutParameters
         let previousMaxVisibleCount = lastAppliedMaxVisibleCount
         let nextMaxVisibleCount = configuration.settings.danmakuKit.normalizedMaxVisibleCount
+        let previousFilterPolicy = lastAppliedFilterPolicy
+        let nextFilterPolicy = SyncFilterPolicy(settings: configuration.settings.danmakuKit)
+        let filterPolicyChanged = previousFilterPolicy.map { $0 != nextFilterPolicy } ?? false
         self.configuration = configuration
         self.lastAppliedMaxVisibleCount = nextMaxVisibleCount
+        self.lastAppliedFilterPolicy = nextFilterPolicy
         isLoadSheddingValue = configuration.isLoadShedding
 
         let parameters = resolveLayoutParameters(for: configuration)
@@ -420,6 +440,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
             if parametersChanged {
                 rebuildAllocatorIfNeeded(parameters: parameters)
             }
+            lastAppliedItemsRevision = nil
             sortedItems = []
             restartSchedulingAtPlaybackTime()
             updateRenderingActivity()
@@ -429,10 +450,20 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         // 窗口滑动（每 8s 重算 + 状态变化）走增量合并：飞行中子弹保留，
         // 不清场。全量重放仅限空集合、可见上限收紧与禁用切换；几何/布局参数
         // 变更（如横竖屏旋转、inset 切换）保留在途弹幕并重映射坐标。
-        let incoming = configuration.items.sorted { $0.time < $1.time }
-        let merged = Self.mergedById(current: sortedItems, incoming: incoming)
-        let itemsChanged = merged != sortedItems
-        sortedItems = merged
+        let itemsChanged: Bool
+        if lastAppliedItemsRevision == configuration.itemsRevision {
+            itemsChanged = false
+        } else {
+            lastAppliedItemsRevision = configuration.itemsRevision
+            let merged = Self.mergedById(current: sortedItems, incoming: configuration.items)
+            let didChange = merged != sortedItems
+            sortedItems = merged
+            pruneExpiredHistoryIfNeeded(
+                currentTime: resolvedPlaybackTime(),
+                incomingIDs: Set(configuration.items.map(\.id))
+            )
+            itemsChanged = didChange
+        }
 
         if sortedItems.isEmpty
             || (previousMaxVisibleCount.map { nextMaxVisibleCount < $0 } ?? false) {
@@ -440,6 +471,14 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
                 rebuildAllocatorIfNeeded(parameters: parameters)
             }
             restartSchedulingAtPlaybackTime()
+        } else if filterPolicyChanged {
+            reconcileActiveEntriesForFilterPolicyChange(
+                configuration: configuration,
+                parameters: parameters
+            )
+            if parametersChanged {
+                relayoutActiveEntriesForGeometryChange()
+            }
         } else if parametersChanged {
             relayoutActiveEntriesForGeometryChange()
         } else if let previousMaxVisibleCount,
@@ -452,7 +491,12 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         } else if itemsChanged {
             let now = resolvedPlaybackTime()
             positionCursor(at: now)
-            if isRenderingActive {
+            let hasUnmaterializedSelfSent = sortedItems.contains {
+                $0.isSelfSent && !materializedAheadIds.contains($0.id)
+            }
+            if hasUnmaterializedSelfSent, isRenderingActive, synchronizedLayer != nil {
+                scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
+            } else if isRenderingActive {
                 prewarmUpcomingTextCache(
                     after: now + Self.schedulingLookAhead,
                     through: now + Self.prewarmLookAhead,
@@ -465,21 +509,77 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         updateRenderingActivity()
     }
 
+    private func pruneExpiredHistoryIfNeeded(currentTime: Double, incomingIDs: Set<String>) {
+        guard sortedItems.count > 600, currentTime > 60 else { return }
+        let cutoff = currentTime - 45
+        let activeIDs = Set(activeEntries.map(\.item.id))
+        let originalCount = sortedItems.count
+        sortedItems.removeAll { item in
+            item.time < cutoff && !activeIDs.contains(item.id) && !incomingIDs.contains(item.id)
+        }
+        guard sortedItems.count != originalCount else { return }
+        let retainedIDs = Set(sortedItems.map(\.id)).union(activeIDs)
+        materializedAheadIds.formIntersection(retainedIDs)
+        positionCursor(at: currentTime)
+    }
+
     /// 按 id 去重的增量合并（当前集合保留，新窗口物品并入），保持时间序。
     nonisolated static func mergedById(
         current: [DanmakuItem],
         incoming: [DanmakuItem]
     ) -> [DanmakuItem] {
+        let sortedIncoming = isSortedByTime(incoming) ? incoming : incoming.sorted { $0.time < $1.time }
+        if current.isEmpty {
+            var seen = Set<String>()
+            seen.reserveCapacity(sortedIncoming.count)
+            return sortedIncoming.filter { seen.insert($0.id).inserted }
+        }
+        let sortedCurrent = isSortedByTime(current) ? current : current.sorted { $0.time < $1.time }
         var seen = Set<String>()
+        seen.reserveCapacity(sortedCurrent.count + sortedIncoming.count)
         var merged: [DanmakuItem] = []
-        merged.reserveCapacity(current.count + incoming.count)
-        for item in current where seen.insert(item.id).inserted {
-            merged.append(item)
+        merged.reserveCapacity(sortedCurrent.count + sortedIncoming.count)
+
+        var i = 0
+        var j = 0
+        while i < sortedCurrent.count, j < sortedIncoming.count {
+            let lhs = sortedCurrent[i]
+            let rhs = sortedIncoming[j]
+            if lhs.time <= rhs.time {
+                if seen.insert(lhs.id).inserted {
+                    merged.append(lhs)
+                }
+                i += 1
+            } else {
+                if seen.insert(rhs.id).inserted {
+                    merged.append(rhs)
+                }
+                j += 1
+            }
         }
-        for item in incoming where seen.insert(item.id).inserted {
-            merged.append(item)
+        while i < sortedCurrent.count {
+            let item = sortedCurrent[i]
+            if seen.insert(item.id).inserted {
+                merged.append(item)
+            }
+            i += 1
         }
-        return merged.sorted { $0.time < $1.time }
+        while j < sortedIncoming.count {
+            let item = sortedIncoming[j]
+            if seen.insert(item.id).inserted {
+                merged.append(item)
+            }
+            j += 1
+        }
+        return merged
+    }
+
+    private nonisolated static func isSortedByTime(_ items: [DanmakuItem]) -> Bool {
+        guard items.count > 1 else { return true }
+        for index in 1..<items.count where items[index].time < items[index - 1].time {
+            return false
+        }
+        return true
     }
 
     func synchronizePlaybackTime(_ time: TimeInterval, force: Bool) {
@@ -500,6 +600,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     }
 
     func stop() {
+        lastAppliedItemsRevision = nil
         cancelEmoteLoads()
         incompleteCacheKeysByURL.removeAll()
         failedEmoteCooldownByURL.removeAll()
@@ -694,6 +795,9 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         // 从游标向后扫描到 horizon。队头被泳道/容量阻塞时保留游标下一拍重试，
         // 后续弹幕仍可占用当前空闲的泳道（与 B 站逐泳道取弹幕一致，避免一条
         // 长弹幕堵住整条队列造成进场断流）；已放置/放弃的物品由去重集合记账。
+        var sortedActiveRollingStarts: [Double] = activeEntries.compactMap {
+            $0.mode == .scroll ? $0.startTime : nil
+        }.sorted()
         var firstBusyIndex: Int?
         var index = cursor
         while index < sortedItems.count, sortedItems[index].time <= horizon {
@@ -704,7 +808,8 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
                 configuration: configuration,
                 currentTime: currentTime,
                 horizon: horizon,
-                maximumActiveCount: maximumActiveCount
+                maximumActiveCount: maximumActiveCount,
+                sortedActiveRollingStarts: &sortedActiveRollingStarts
             ) {
             case .placed, .skipped:
                 index += 1
@@ -733,13 +838,14 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         configuration: DanmakuOverlayConfiguration,
         currentTime: Double,
         horizon: Double,
-        maximumActiveCount: Int
+        maximumActiveCount: Int,
+        sortedActiveRollingStarts: inout [Double]
     ) -> ItemSchedulingOutcome {
         // 游标会因窗口重发而回退重扫：已物化的物品必须跳过，否则同一句
         // 弹幕会被重复放置并叠在原弹幕上（Build 165 背压改造遗漏的判重）。
         guard !materializedAheadIds.contains(item.id) else { return .skipped }
-        guard activeEntries.count < maximumActiveCount else { return .busy }
-        guard DanmakuRenderPolicy.supports(item, settings: configuration.settings) else {
+        guard item.isSelfSent || activeEntries.count < maximumActiveCount else { return .busy }
+        guard item.isSelfSent || DanmakuRenderPolicy.supports(item, settings: configuration.settings) else {
             materializedAheadIds.insert(item.id)
             return .skipped
         }
@@ -753,51 +859,66 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         let mode: DanmakuSyncMode
         let requestedStart = max(plannedStart, currentTime)
         var effectiveStart = requestedStart
-        let cached = cachedText(for: item, configuration: configuration)
-        // 滚动弹幕按固定速度（pt/秒）计算时长：竖屏画布窄、时长自然更短，
-        // 与横屏观感速度一致，泳道周转也更快。静态弹幕仍用固定展示时长。
+        let allowsOverlap = configuration.settings.danmakuKit.allowsDanmakuOverlap || item.isSelfSent
+        let cached: DanmakuSyncCachedText
         let duration: Double
+        let lane: Int?
+
         if item.isTopAnchored {
             mode = .top
             duration = DanmakuRenderPolicy.duration(for: item, viewportWidth: viewportWidth)
+            guard let reservedLane = laneAllocator.reserveTopLane(
+                at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap
+            ) else {
+                return .busy
+            }
+            lane = reservedLane
+            cached = cachedText(for: item, configuration: configuration)
         } else if item.isBottomAnchored {
             mode = .bottom
             duration = DanmakuRenderPolicy.duration(for: item, viewportWidth: viewportWidth)
+            guard let reservedLane = laneAllocator.reserveBottomLane(
+                at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap
+            ) else {
+                return .busy
+            }
+            lane = reservedLane
+            cached = cachedText(for: item, configuration: configuration)
         } else {
             mode = .scroll
+            if let spacedStart = rollingStartTime(
+                afterSpacingFromSortedStarts: sortedActiveRollingStarts,
+                requestedStart: requestedStart,
+                horizon: horizon,
+                latestAllowedStart: plannedStart + Self.lateEntryGrace
+            ) {
+                effectiveStart = spacedStart
+            } else if item.isSelfSent {
+                effectiveStart = requestedStart
+            } else {
+                return .busy
+            }
+            cached = cachedText(for: item, configuration: configuration)
             duration = DanmakuRenderPolicy.scrollDuration(
                 viewportWidth: viewportWidth,
                 bitmapWidth: cached.size.width
             )
-            guard let spacedStart = rollingStartTime(
-                afterSpacingFromActiveStarts: requestedStart,
-                horizon: horizon,
-                latestAllowedStart: plannedStart + Self.lateEntryGrace
-            ) else { return .busy }
-            effectiveStart = spacedStart
-        }
-        let allowsOverlap = configuration.settings.danmakuKit.allowsDanmakuOverlap
-        let lane: Int?
-        switch mode {
-        case .scroll:
             let bitmapWidth = max(cached.size.width, 1)
             let canvasWidth = max(viewportWidth, 1)
             // 新弹幕进场点（画布右缘）扫过旧弹幕尾端后才复用该泳道。
             let reusableAt = effectiveStart
                 + duration * Double(bitmapWidth / (canvasWidth + bitmapWidth))
-            lane = laneAllocator.reserveScrollingLane(
+            guard let reservedLane = laneAllocator.reserveScrollingLane(
                 at: effectiveStart, reusableAt: reusableAt, allowsOverlap: allowsOverlap
-            )
-        case .top:
-            lane = laneAllocator.reserveTopLane(
-                at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap
-            )
-        case .bottom:
-            lane = laneAllocator.reserveBottomLane(
-                at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap
-            )
+            ) else {
+                return .busy
+            }
+            lane = reservedLane
         }
         guard let lane else { return .busy }
+        if mode == .scroll {
+            Self.insertSortedStart(effectiveStart, into: &sortedActiveRollingStarts)
+        }
         materialize(
             item,
             cached: cached,
@@ -857,15 +978,11 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     /// The active list is bounded by the existing load cap, and old starts disappear as
     /// their layers recycle, so this adds no separate queue or timeline state.
     private func rollingStartTime(
-        afterSpacingFromActiveStarts requestedStart: Double,
+        afterSpacingFromSortedStarts existingStarts: [Double],
+        requestedStart: Double,
         horizon: Double,
         latestAllowedStart: Double
     ) -> Double? {
-        let existingStarts = activeEntries.compactMap { entry -> Double? in
-            guard entry.mode == .scroll else { return nil }
-            return entry.startTime
-        }.sorted()
-
         var candidate = requestedStart
         let spacingTolerance = 0.000_001
         for existingStart in existingStarts {
@@ -879,6 +996,20 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         }
         guard candidate <= horizon, candidate <= latestAllowedStart else { return nil }
         return candidate
+    }
+
+    private static func insertSortedStart(_ start: Double, into sortedStarts: inout [Double]) {
+        var low = 0
+        var high = sortedStarts.count
+        while low < high {
+            let mid = (low + high) / 2
+            if sortedStarts[mid] <= start {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        sortedStarts.insert(start, at: low)
     }
 
     // MARK: Animation construction
@@ -1189,6 +1320,47 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         )
     }
 
+    private func reconcileActiveEntriesForFilterPolicyChange(
+        configuration: DanmakuOverlayConfiguration,
+        parameters: SyncLayoutParameters
+    ) {
+        var survivingEntries: [SyncActiveEntry] = []
+        survivingEntries.reserveCapacity(activeEntries.count)
+        for entry in activeEntries {
+            if entry.item.isSelfSent || DanmakuRenderPolicy.supports(entry.item, settings: configuration.settings) {
+                survivingEntries.append(entry)
+            } else {
+                recycleLayer(entry.layer)
+            }
+        }
+        activeEntries = survivingEntries
+
+        var nextAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))
+        let canvasWidth = max(viewportWidth, 1)
+        for entry in activeEntries {
+            let duration = max(0.001, entry.endTime - entry.startTime)
+            switch entry.mode {
+            case .scroll:
+                let bitmapWidth = max(entry.size.width, 1)
+                let reusableAt = entry.startTime
+                    + duration * Double(bitmapWidth / (canvasWidth + bitmapWidth))
+                nextAllocator.markScrollingLane(entry.lane, reusableAt: reusableAt)
+            case .top:
+                nextAllocator.markTopLane(entry.lane, freeAt: entry.endTime)
+            case .bottom:
+                nextAllocator.markBottomLane(entry.lane, freeAt: entry.endTime)
+            }
+        }
+        laneAllocator = nextAllocator
+        materializedAheadIds = Set(activeEntries.map(\.item.id))
+
+        if isRenderingActive, synchronizedLayer != nil {
+            let now = resolvedPlaybackTime()
+            positionCursor(at: now)
+            scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
+        }
+    }
+
     private func rebuildAllocatorIfNeeded(parameters: SyncLayoutParameters) {
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))
     }
@@ -1232,6 +1404,9 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         var base = "\(item.text)|\(item.color)|\(Int(item.fontSize))|\(item.mode)|\(widthBucket)|\(settings.danmakuKit.fontWeight)|\(settings.danmakuKit.fontScale)"
         if item.colorful != 0 {
             base += "|c\(item.colorful)"
+        }
+        if item.isSelfSent {
+            base += "|self"
         }
         if !item.inlineEmotes.isEmpty {
             let emoteDigest = item.inlineEmotes
@@ -1379,7 +1554,8 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         prewarmTask?.cancel()
         let cache = textCache
         prewarmTask = Task.detached(priority: .utility) { [weak self] in
-            var rasterizedCount = 0
+            var builtEntries: [(key: NSString, cached: DanmakuSyncCachedText, cost: Int)] = []
+            builtEntries.reserveCapacity(jobs.count)
             for job in jobs {
                 if Task.isCancelled { return }
                 let nsKey = job.key as NSString
@@ -1392,16 +1568,15 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
                     scale: job.scale,
                     cachedEmotes: job.emotes
                 )
-                cache.setObject(
-                    built.cached,
-                    forKey: nsKey,
-                    cost: built.cached.image.bytesPerRow * built.cached.image.height
-                )
-                rasterizedCount += 1
+                let cost = built.cached.image.bytesPerRow * built.cached.image.height
+                builtEntries.append((nsKey, built.cached, cost))
             }
-            if rasterizedCount > 0, !Task.isCancelled {
+            if !builtEntries.isEmpty, !Task.isCancelled {
                 await MainActor.run { [weak self] in
-                    self?.debugBackgroundPrewarmRasterizationCount += rasterizedCount
+                    for entry in builtEntries {
+                        cache.setObject(entry.cached, forKey: entry.key, cost: entry.cost)
+                    }
+                    self?.debugBackgroundPrewarmRasterizationCount += builtEntries.count
                 }
             }
         }
@@ -1520,9 +1695,11 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         ).size
+        let horizontalPadding: CGFloat = item.isSelfSent ? 16 : 12
+        let verticalPadding: CGFloat = item.isSelfSent ? 8 : 6
         let size = CGSize(
-            width: ceil(max(textSize.width, font.pointSize) + 12),
-            height: ceil(max(textSize.height, font.lineHeight) + 6)
+            width: ceil(max(textSize.width, font.pointSize) + horizontalPadding),
+            height: ceil(max(textSize.height, font.lineHeight) + verticalPadding)
         )
         let clampedSize = CGSize(
             width: min(size.width, 4096),
@@ -1532,7 +1709,8 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
             attributedText: rendered.attributedText,
             size: clampedSize,
             scale: scale,
-            isVIPGradientColorful: item.isVIPGradientColorful
+            isVIPGradientColorful: item.isVIPGradientColorful,
+            isSelfSent: item.isSelfSent
         )
         let cached = DanmakuSyncCachedText(
             image: cgImage,
@@ -1546,17 +1724,35 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         attributedText: NSAttributedString,
         size clampedSize: CGSize,
         scale: CGFloat,
-        isVIPGradientColorful: Bool
+        isVIPGradientColorful: Bool,
+        isSelfSent: Bool
     ) -> CGImage {
         let format = UIGraphicsImageRendererFormat()
         format.opaque = false
         format.scale = scale
         let renderer = UIGraphicsImageRenderer(size: clampedSize, format: format)
         let rect = CGRect(origin: .zero, size: clampedSize)
+        let textRect = isSelfSent
+            ? rect.insetBy(dx: 8, dy: 4)
+            : rect
         let image = renderer.image { context in
-            attributedText.draw(in: rect)
-            guard isVIPGradientColorful else { return }
             let cgContext = context.cgContext
+            if isSelfSent {
+                let borderRect = rect.insetBy(dx: 1.5, dy: 1.5)
+                let borderPath = UIBezierPath(roundedRect: borderRect, cornerRadius: 5)
+                cgContext.saveGState()
+                cgContext.setShadow(
+                    offset: CGSize(width: 0, height: 0.5),
+                    blur: 1.5,
+                    color: UIColor.black.withAlphaComponent(0.75).cgColor
+                )
+                UIColor.white.withAlphaComponent(0.92).setStroke()
+                borderPath.lineWidth = 1.25
+                borderPath.stroke()
+                cgContext.restoreGState()
+            }
+            attributedText.draw(in: textRect)
+            guard isVIPGradientColorful else { return }
             let unshadowed = NSMutableAttributedString(attributedString: attributedText)
             unshadowed.removeAttribute(.shadow, range: NSRange(location: 0, length: unshadowed.length))
             let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -1573,12 +1769,12 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
 
             cgContext.saveGState()
             cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
-            unshadowed.draw(in: rect)
+            unshadowed.draw(in: textRect)
             cgContext.setBlendMode(.sourceAtop)
             cgContext.drawLinearGradient(
                 gradient,
-                start: CGPoint(x: 0, y: clampedSize.height * 0.5),
-                end: CGPoint(x: clampedSize.width, y: clampedSize.height * 0.5),
+                start: CGPoint(x: textRect.minX, y: textRect.midY),
+                end: CGPoint(x: textRect.maxX, y: textRect.midY),
                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
             cgContext.endTransparencyLayer()

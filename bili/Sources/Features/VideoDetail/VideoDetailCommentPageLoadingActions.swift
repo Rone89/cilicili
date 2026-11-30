@@ -95,4 +95,33 @@ extension VideoDetailViewModel {
         }
     }
 
+    func loadFoldedComments() async {
+        guard let target = commentTarget,
+              let foldCard = commentFoldCard,
+              !isLoadingFoldedComments
+        else { return }
+        let sort = selectedCommentSort
+        let generation = commentPageLoadGeneration
+        isLoadingFoldedComments = true
+        defer { isLoadingFoldedComments = false }
+        do {
+            let page = try await api.fetchFoldedComments(
+                oid: target.oid,
+                type: target.type,
+                foldCard: foldCard
+            )
+            guard isCurrentCommentPageLoad(target: target, sort: sort, generation: generation),
+                  !Task.isCancelled
+            else { return }
+            appendUniqueComments(filteredComments(page.replies ?? []))
+            commentFoldCard = nil
+            if let title = page.subjectControl?.title, !title.isEmpty {
+                transientFeedbackToast = VideoDetailTransientToast(message: title)
+            }
+        } catch {
+            if !Self.isCommentLoadCancellation(error) {
+                transientFeedbackToast = VideoDetailTransientToast(message: error.localizedDescription)
+            }
+        }
+    }
 }

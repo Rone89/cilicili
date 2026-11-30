@@ -1862,6 +1862,7 @@ actor DanmakuResourceCache {
     private let danmakuLimit: Int
     private let byteCapacity: Int
     private var danmakuSegments: [DanmakuSegmentCacheKey: DanmakuEntry] = [:]
+    private var closedByOwnerCIDs: Set<Int> = []
     private var estimatedBytes = 0
     private var hits = 0
     private var misses = 0
@@ -1903,9 +1904,31 @@ actor DanmakuResourceCache {
         ResourceCacheAutoTrim.schedule()
     }
 
+    func isDanmakuClosedByOwner(for cid: Int) -> Bool {
+        closedByOwnerCIDs.contains(cid)
+    }
+
+    func storeDanmakuClosedByOwner(_ isClosed: Bool, for cid: Int) {
+        if isClosed {
+            closedByOwnerCIDs.insert(cid)
+        } else {
+            closedByOwnerCIDs.remove(cid)
+        }
+    }
+
+    func appendDanmaku(_ item: DanmakuItem, for cid: Int, segmentIndex: Int = 1) {
+        let key = DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)
+        guard let existing = danmakuSegments[key] else { return }
+        guard !existing.items.contains(where: { $0.id == item.id }) else { return }
+        var updated = existing.items
+        updated.append(item)
+        storeDanmaku(updated, for: cid, segmentIndex: segmentIndex)
+    }
+
     func clear() {
         evictions += danmakuSegments.count
         danmakuSegments.removeAll()
+        closedByOwnerCIDs.removeAll()
         estimatedBytes = 0
     }
 

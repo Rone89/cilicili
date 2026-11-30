@@ -4,13 +4,64 @@ import SwiftUI
 extension HomeViewModel {
     func loadInitial() async {
         guard videos.isEmpty else { return }
+        let requestedMode = mode
+        requestRevision += 1
+        let revision = requestRevision
+        cancelRecommendMetadataHydrationTasks()
+        clearColdStartPendingState()
         updateLastSeenMarkerIndex(nil)
         updateFeed([])
-        // Keep the first screen on its skeleton until fresh content arrives.
-        // refresh() still restores the snapshot on failure or an empty response.
+        pageCoordinator.resetCursor(for: requestedMode)
+        setBackgroundColdStartRefreshing(true)
+        isRefreshing = true
         state = .loading
+        defer {
+            if revision == requestRevision {
+                setBackgroundColdStartRefreshing(false)
+                isRefreshing = false
+            }
+        }
+
         await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .home)
-        await refresh(resetCursor: true)
+        guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else { return }
+
+        // Cold start always shows skeleton placeholders until fresh recommendations arrive
+        // instead of flashing the previous session's disk snapshot.
+        do {
+            let refreshedVideos = try await pageCoordinator.fetchFreshPage(
+                for: requestedMode,
+                replacing: [],
+                minimumFreshCount: nil,
+                maximumFreshCount: nil
+            )
+            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else {
+                return
+            }
+
+            let filteredFresh = filteredIncomingVideos(refreshedVideos, for: requestedMode)
+            guard !filteredFresh.isEmpty else {
+                state = .failed("暂无内容")
+                return
+            }
+
+            clearColdStartPendingState()
+            replaceVideos(
+                filteredFresh,
+                previousVideos: [],
+                preservingExistingRecommendations: false
+            )
+            snapshotCoordinator.save(
+                videos: videos,
+                mode: requestedMode,
+                lastSeenMarkerIndex: lastSeenMarkerIndex
+            )
+            state = .loaded
+        } catch {
+            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else {
+                return
+            }
+            state = .failed(error.localizedDescription)
+        }
     }
 
     func switchMode(
@@ -21,6 +72,7 @@ extension HomeViewModel {
         requestRevision += 1
         let revision = requestRevision
         cancelRecommendMetadataHydrationTasks()
+        clearColdStartPendingState()
         let previousMode = mode
         if previousMode == .recommend, !videos.isEmpty {
             retainedRecommendVideos = videos
@@ -70,8 +122,8 @@ extension HomeViewModel {
         requestRevision += 1
         let revision = requestRevision
         cancelRecommendMetadataHydrationTasks()
+        clearColdStartPendingState()
         state = .loading
-        await restoreCachedVideosIfAvailable()
         guard revision == requestRevision, !Task.isCancelled else { return }
         await refresh(resetCursor: true)
     }

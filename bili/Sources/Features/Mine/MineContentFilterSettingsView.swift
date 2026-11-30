@@ -12,14 +12,22 @@ struct MineContentFilterSettingsView: View {
                     get: { libraryStore.blocksAdDynamics },
                     set: { libraryStore.setBlocksAdDynamics($0) }
                 )) {
-                    MineSettingsLabel("屏蔽广告动态", systemImage: "megaphone.badge.minus")
+                    MineSettingsLabel(
+                        "屏蔽广告动态",
+                        systemImage: "megaphone.badge.minus",
+                        info: "按常见推广关键词过滤广告动态。"
+                    )
                 }
 
                 Toggle(isOn: Binding(
                     get: { libraryStore.blocksGoodsDynamics },
                     set: { libraryStore.setBlocksGoodsDynamics($0) }
                 )) {
-                    MineSettingsLabel("屏蔽带货动态", systemImage: "bag.badge.minus")
+                    MineSettingsLabel(
+                        "屏蔽带货动态",
+                        systemImage: "bag.badge.minus",
+                        info: "按 B 站商品组件和商品元数据过滤带货动态。"
+                    )
                 }
 
                 Toggle(isOn: Binding(
@@ -30,10 +38,42 @@ struct MineContentFilterSettingsView: View {
                 }
 
                 Toggle(isOn: Binding(
+                    get: { libraryStore.blocksAtOnlyComments },
+                    set: { libraryStore.setBlocksAtOnlyComments($0) }
+                )) {
+                    MineSettingsLabel("屏蔽纯 @ 评论", systemImage: "at.badge.minus")
+                }
+
+                Picker(selection: Binding(
+                    get: { libraryStore.blockedCommentAtLimit },
+                    set: { libraryStore.setBlockedCommentAtLimit($0) }
+                )) {
+                    ForEach(LibraryStore.supportedBlockedCommentAtLimits, id: \.self) { limit in
+                        Text(commentAtLimitTitle(limit)).tag(limit)
+                    }
+                } label: {
+                    MineSettingsLabel("屏蔽过多 @ 评论", systemImage: "person.2.slash")
+                }
+                .pickerStyle(.menu)
+
+                NavigationLink {
+                    CommentKeywordFilterSettingsView(libraryStore: libraryStore)
+                } label: {
+                    PlainSettingsNavigationRow(
+                        title: "自定义评论关键词 / 正则",
+                        subtitle: "\(libraryStore.blockedCommentKeywords.count) 条规则"
+                    )
+                }
+
+                Toggle(isOn: Binding(
                     get: { libraryStore.blocksChargingVideos },
                     set: { libraryStore.setBlocksChargingVideos($0) }
                 )) {
-                    MineSettingsLabel("屏蔽充电视频", systemImage: "bolt.slash")
+                    MineSettingsLabel(
+                        "屏蔽充电视频",
+                        systemImage: "bolt.slash",
+                        info: "在首页推荐、相关推荐、动态和搜索结果中隐藏充电专属视频。"
+                    )
                 }
                 .accessibilityIdentifier("mine.contentFilter.blocksChargingVideos")
 
@@ -45,10 +85,6 @@ struct MineContentFilterSettingsView: View {
                         subtitle: "\(libraryStore.blockedDynamicKeywords.count) 个关键词",
                     )
                 }
-
-                Text("广告动态会按常见推广关键词过滤；带货动态会按 B 站商品组件和商品元数据过滤；屏蔽充电视频会在首页推荐、相关推荐、动态和搜索结果中隐藏充电专属视频；自定义关键词会匹配动态正文、标题和转发内容。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -116,12 +152,12 @@ struct MineContentFilterSettingsView: View {
                     get: { libraryStore.appliesRecommendFiltersToRelatedVideos },
                     set: { libraryStore.setAppliesRecommendFiltersToRelatedVideos($0) }
                 )) {
-                    MineSettingsLabel("应用到相关推荐", systemImage: "rectangle.stack.badge.minus")
+                    MineSettingsLabel(
+                        "应用到相关推荐",
+                        systemImage: "rectangle.stack.badge.minus",
+                        info: "默认只过滤首页推荐；打开后也会过滤视频详情页相关推荐。"
+                    )
                 }
-
-                Text("默认只过滤首页推荐；打开后也会过滤视频详情页相关推荐。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
         .tint(libraryStore.appTintColor)
@@ -141,6 +177,10 @@ struct MineContentFilterSettingsView: View {
 
     private func recommendLikeRatioTitle(_ percent: Int) -> String {
         percent == 0 ? "不过滤" : "\(percent)%"
+    }
+
+    private func commentAtLimitTitle(_ limit: Int) -> String {
+        limit == 0 ? "不过滤" : "≥ \(limit) 个 @"
     }
 }
 
@@ -172,9 +212,10 @@ private struct LocalBlockedUPSettingsView: View {
                     }
                 }
             } header: {
-                Text("本地已屏蔽的 UP 主")
-            } footer: {
-                Text("仅管理本机首页推荐屏蔽，不会解除 Bilibili 服务器拉黑。解除后，该 UP 的内容可在后续推荐中再次出现。")
+                MineSettingsSectionHeader(
+                    "本地已屏蔽的 UP 主",
+                    info: "仅管理本机首页推荐屏蔽，不会解除 Bilibili 服务器拉黑。解除后，该 UP 的内容可在后续推荐中再次出现。"
+                )
             }
         }
         .tint(libraryStore.appTintColor)
@@ -231,9 +272,10 @@ private struct AccountBlacklistSettingsView: View {
                     if hasMore { Button("加载更多") { Task { await load(reset: false) } }.disabled(loading || removing) }
                 }
             } header: {
-                Text("账户黑名单")
-            } footer: {
-                Text("管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。")
+                MineSettingsSectionHeader(
+                    "账户黑名单",
+                    info: "管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。"
+                )
             }
         }
         .tint(libraryStore.appTintColor)
@@ -267,6 +309,7 @@ private struct AccountBlacklistSettingsView: View {
             let incoming = result.list ?? []
             let known = Set(users.map(\.mid))
             users += incoming.filter { !known.contains($0.mid) }
+            libraryStore.syncBlockedCommentAuthorMIDs(Set(users.map { Int64($0.mid) }))
             nextPage = page + 1
             hasMore = !incoming.isEmpty && page * 50 < result.total
         } catch {
@@ -281,6 +324,7 @@ private struct AccountBlacklistSettingsView: View {
         pendingRemoval = nil
         do {
             try await api.unblockUploader(mid: user.mid, expectedAccountMID: account)
+            libraryStore.removeBlockedCommentAuthorMID(Int64(user.mid))
             guard sessionStore.mainAccountMID == account else { removing = false; return }
             // Reload pagination after mutation so shifted server pages cannot skip a user.
             removing = false

@@ -11,6 +11,9 @@ extension VideoDetailViewModel {
             return
         }
         #endif
+        guard await waitForPlaybackStartupRelease(acceptsFailure: true) != nil,
+              !Task.isCancelled
+        else { return }
         guard let aid = detail.aid, let cid = selectedCID else {
             subtitleLogger.info("subtitle load skipped: aid=\(self.detail.aid.map(String.init) ?? "nil") cid=\(self.selectedCID.map(String.init) ?? "nil")")
             return

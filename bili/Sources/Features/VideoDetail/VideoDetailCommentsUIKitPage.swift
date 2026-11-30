@@ -15,6 +15,8 @@ struct VideoDetailCommentsPageContext {
     let minimumPlayerHeight: CGFloat
     let standardHorizontalInset: CGFloat
     let isActive: Bool
+    let tabSwipeDriver: VideoDetailTabSwipeDriver?
+    let sheetDriver: VideoDetailContentSheetDriver?
     /// 底部软边缘（.soft + 工具栏交互），与简介页滚动容器保持一致。
     let showsBottomEdgeEffect: Bool
     let scrollAdjustment: VideoDetailScrollAdjustment?
@@ -36,18 +38,25 @@ struct VideoDetailCommentsUIKitPage: View {
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.commentLikeTarget) private var commentLikeTarget
+    @Environment(\.commentTimestampJumpContext) private var commentTimestampJumpContext
+    @Environment(\.commentModerationContext) private var commentModerationContext
+    @Environment(\.commentActionCoordinator) private var commentActionCoordinator
     @Environment(\.openAppURLAction) private var openAppURL
 
     let viewModel: VideoDetailViewModel
     let onReply: (Comment) -> Void
+    var onReplyInThread: ((Comment, Comment) -> Void)? = nil
     let onComposeReply: ((Comment) -> Void)?
+    var onOpenCommentComposer: (() -> Void)? = nil
     let context: VideoDetailCommentsPageContext
 
     var body: some View {
         let renderPack = VideoDetailEmbeddedCommentsSectionRenderPack(
             viewModel: viewModel,
             onReply: onReply,
-            onComposeReply: onComposeReply
+            onReplyInThread: onReplyInThread,
+            onComposeReply: onComposeReply,
+            onOpenCommentComposer: onOpenCommentComposer
         )
 
         VideoDetailCommentsTableViewHost(
@@ -61,7 +70,12 @@ struct VideoDetailCommentsUIKitPage: View {
                 dependencies: dependencies,
                 libraryStore: libraryStore,
                 appTintColor: appTintColor,
+                commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,
+                commentInlineReplyExpandThreshold: libraryStore.commentInlineReplyExpandThreshold,
                 commentLikeTarget: commentLikeTarget,
+                commentTimestampJumpContext: commentTimestampJumpContext,
+                commentModerationContext: commentModerationContext,
+                commentActionCoordinator: commentActionCoordinator,
                 openAppURL: openAppURL
             ),
             context: context
@@ -74,6 +88,5 @@ struct VideoDetailCommentsUIKitPage: View {
             )
             .actions
         )
-        .background(VideoDetailTheme.background)
     }
 }

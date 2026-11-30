@@ -18,12 +18,15 @@ struct VideoDetailShellSurfaceRepresentable: UIViewRepresentable {
     let isBareSurfaceTransitionActive: Bool
     let retainsChromeDuringBareSurfaceTransition: Bool
     let isCollapsedChromeActive: Bool
+    var pageColorScheme: ColorScheme = .dark
+    var sheetDriver: VideoDetailContentSheetDriver? = nil
     let onShowMoreControls: (@escaping () -> Void) -> Void
     let onDismissMoreControls: () -> Void
     let onRequestFullscreen: () -> Void
     let onExitFullscreen: () -> Void
     let onToggleDanmaku: () -> Void
     let onShowDanmakuSettings: () -> Void
+    var onOpenDanmakuComposer: () -> Void = {}
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -31,7 +34,9 @@ struct VideoDetailShellSurfaceRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> VideoDetailShellSurfaceHost {
         let host = makeHost()
+        host.setPageColorScheme(pageColorScheme)
         guard !detailViewModel.didTransferToSystemMiniPlayer else { return host }
+        host.attachSheetDriver(sheetDriver)
         host.setDanmakuCanvasSize(danmakuCanvasSize)
         context.coordinator.configure(host: host, playerViewModel: playerViewModel)
         context.coordinator.attachIfPossible(to: host)
@@ -42,10 +47,13 @@ struct VideoDetailShellSurfaceRepresentable: UIViewRepresentable {
         _ uiView: VideoDetailShellSurfaceHost,
         context: Context
     ) {
+        uiView.setPageColorScheme(pageColorScheme)
         guard !uiView.isTornDown, !detailViewModel.didTransferToSystemMiniPlayer else {
+            uiView.attachSheetDriver(nil)
             context.coordinator.dismantle()
             return
         }
+        uiView.attachSheetDriver(sheetDriver)
         let coordinator = context.coordinator
         coordinator.configure(host: uiView, playerViewModel: playerViewModel)
         coordinator.scheduleConfigurationIfNeeded(
@@ -63,6 +71,7 @@ struct VideoDetailShellSurfaceRepresentable: UIViewRepresentable {
         _ uiView: VideoDetailShellSurfaceHost,
         coordinator: Coordinator
     ) {
+        uiView.attachSheetDriver(nil)
         uiView.prepareForMiniPlayerExitIfDismantled()
         coordinator.dismantle()
         uiView.tearDown()
@@ -80,7 +89,8 @@ struct VideoDetailShellSurfaceRepresentable: UIViewRepresentable {
             onRequestFullscreen: onRequestFullscreen,
             onExitFullscreen: onExitFullscreen,
             onToggleDanmaku: onToggleDanmaku,
-            onShowDanmakuSettings: onShowDanmakuSettings
+            onShowDanmakuSettings: onShowDanmakuSettings,
+            onOpenDanmakuComposer: onOpenDanmakuComposer
         )
     }
 

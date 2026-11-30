@@ -8,6 +8,7 @@ struct YouTubeStyleVideoFeedThumbnail: View {
     let fixedCoverSize: CGSize?
     let coverMaximumPixelLength: Int
     let coverShadowLevel: MediaShadowLevel
+    var usesLightweightDuration: Bool = false
     @State private var coverLoadedState = VideoCoverLoadedState()
 
     var body: some View {
@@ -20,12 +21,12 @@ struct YouTubeStyleVideoFeedThumbnail: View {
                         style: .maxSide,
                         fixedSize: fixedCoverSize,
                         maximumPixelLength: coverMaximumPixelLength,
-                        onPhaseChange: { phase in
+                        onPhaseChange: needsCoverOverlay ? { phase in
                             coverLoadedState.update(phase: phase, identity: display.coverLoadIdentity)
-                        }
+                        } : nil
                     )
 
-                    if coverLoadedState.isLoaded(identity: display.coverLoadIdentity) {
+                    if needsCoverOverlay, coverLoadedState.isLoaded(identity: display.coverLoadIdentity) {
                         thumbnailBottomScrim
                         playBadge
                         durationBadge
@@ -35,7 +36,11 @@ struct YouTubeStyleVideoFeedThumbnail: View {
                 .clipped()
             }
             .frame(maxWidth: .infinity)
-            .videoCoverSurface(cornerRadius: 18, shadowLevel: coverShadowLevel)
+            .videoCoverSurface(cornerRadius: usesLightweightDuration ? 16 : 18, shadowLevel: coverShadowLevel)
+    }
+
+    private var needsCoverOverlay: Bool {
+        showsPlayBadge || (showsVideoCoverDurationBadges && !display.durationText.isEmpty)
     }
 
     @ViewBuilder
@@ -57,9 +62,12 @@ struct YouTubeStyleVideoFeedThumbnail: View {
     @ViewBuilder
     private var durationBadge: some View {
         if showsVideoCoverDurationBadges, !display.durationText.isEmpty {
-            VideoCoverDurationBadge(display.durationText)
-                .padding(12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            VideoCoverDurationBadge(
+                display.durationText,
+                style: usesLightweightDuration ? .lightweight : .capsule
+            )
+            .padding(usesLightweightDuration ? 10 : 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
     }
 }

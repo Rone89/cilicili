@@ -65,16 +65,6 @@ final class DynamicFeedResourcePrefetchCoordinator {
                 try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000))
             }
             guard !Task.isCancelled else { return }
-            async let avatars: Void = RemoteImageCache.shared.prefetch(
-                avatarPrefetchSources,
-                targetPixelSize: 96,
-                maximumConcurrentLoads: 1
-            )
-            async let expandedImages: Void = RemoteImageCache.shared.prefetch(
-                expandedImagePrefetchSources,
-                targetPixelSize: expandedImageTargetPixelSize,
-                maximumConcurrentLoads: 1
-            )
             async let compactImages: Void = RemoteImageCache.shared.prefetch(
                 compactImagePrefetchSources,
                 targetPixelSize: compactImageTargetPixelSize,
@@ -83,9 +73,21 @@ final class DynamicFeedResourcePrefetchCoordinator {
             async let covers: Void = RemoteImageCache.shared.prefetch(
                 coverPrefetchSources,
                 targetPixelSize: coverTargetPixelSize,
+                maximumConcurrentLoads: environment.shouldPreferConservativePlayback ? 1 : 2
+            )
+            _ = await (compactImages, covers)
+            guard !Task.isCancelled else { return }
+            async let expandedImages: Void = RemoteImageCache.shared.prefetch(
+                expandedImagePrefetchSources,
+                targetPixelSize: expandedImageTargetPixelSize,
                 maximumConcurrentLoads: 1
             )
-            _ = await (avatars, expandedImages, compactImages, covers)
+            async let avatars: Void = RemoteImageCache.shared.prefetch(
+                avatarPrefetchSources,
+                targetPixelSize: 96,
+                maximumConcurrentLoads: 1
+            )
+            _ = await (expandedImages, avatars)
         }
     }
 

@@ -3,6 +3,78 @@ import Combine
 import SwiftUI
 import UIKit
 
+/// 桥接 SwiftUI `.toolbar` 顶部收起栏按钮回调到内嵌 `VideoDetailSwiftUIContainerModel`，
+/// 避免为按钮事件触发额外的 SwiftUI 视图树重建。
+@MainActor
+final class VideoDetailCollapsedHeaderBridge {
+    var onResumePlayback: (() -> Void)?
+    var onExpandPausedPlayer: (() -> Void)?
+}
+
+/// 暂停收起态挂载在系统 `UINavigationBar` 上的轻量向下拖拽手势控制器：
+/// 仅在明显向下拖拽（`v.y > 0 && |v.y| > |v.x|`）时介入，以 1:1 刚性位移拉回播放器，
+/// 不影响顶栏原生按钮点击与全局右滑返回。
+@MainActor
+private final class VideoDetailCollapsedBarDragController: NSObject, UIGestureRecognizerDelegate {
+    private weak var navigationBar: UINavigationBar?
+    private weak var driver: VideoDetailContentSheetDriver?
+    private var panGesture: UIPanGestureRecognizer?
+
+    func attach(to navigationBar: UINavigationBar?, driver: VideoDetailContentSheetDriver) {
+        self.driver = driver
+        guard let navigationBar else {
+            detach()
+            return
+        }
+        if self.navigationBar === navigationBar, panGesture != nil {
+            panGesture?.isEnabled = true
+            return
+        }
+        detach()
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        navigationBar.addGestureRecognizer(pan)
+        self.navigationBar = navigationBar
+        self.panGesture = pan
+    }
+
+    func detach() {
+        if let panGesture {
+            panGesture.view?.removeGestureRecognizer(panGesture)
+        }
+        panGesture = nil
+        navigationBar = nil
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === panGesture,
+              let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let bar = navigationBar
+        else { return false }
+        let velocity = pan.velocity(in: bar)
+        return velocity.y > 0 && abs(velocity.y) > abs(velocity.x)
+    }
+
+    @objc
+    private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let bar = navigationBar, let driver else { return }
+        let translationY = gesture.translation(in: bar).y
+        switch gesture.state {
+        case .began:
+            driver.beginHeaderDrag()
+            driver.updateHeaderDrag(translationY: translationY)
+        case .changed:
+            driver.updateHeaderDrag(translationY: translationY)
+        case .ended, .cancelled, .failed:
+            let velocityY = gesture.velocity(in: bar).y
+            driver.endHeaderDrag(translationY: translationY, velocityY: velocityY)
+        default:
+            break
+        }
+    }
+}
+
 /// 详情页保留的最小 UIKit 边界：方向锁、系统旋转和生命周期恢复。
 /// SwiftUI 容器宿主负责内容树和播放器布局，surface 由其内部的 representable 保持稳定。
 @MainActor
@@ -11,7 +83,12 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
     private let rotationCoordinator: PlaybackRotationCoordinator
     private let contentController: VideoDetailSwiftUIContainerViewController
     private let systemBackGestureDelegateLease = SystemBackGestureDelegateLease()
+    private var observedSystemBackGestures: [UIGestureRecognizer] = []
+    private var awaitsSystemBackTransitionCompletion = false
     private let onSystemChromeVisibilityChange: (Bool) -> Void
+    private let onStatusBarCoveredBySheetChange: (Bool) -> Void
+    private let onPausedCollapsedToolbarVisibilityChange: (Bool) -> Void
+    private weak var collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge?
     private var cancellables = Set<AnyCancellable>()
     private var isViewActive = false
     private var rotationCompletionTask: Task<Void, Never>?
@@ -20,8 +97,12 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
     private var didPrepareForDismantle = false
     private var didRegisterNavigationStopCompletion = false
     private var isImmersivePlayback = false
+    private var isStatusBarCoveredBySheet = false
+    private var isPausedCollapsedToolbarVisible = false
+    private var didAdjustNavigationHostTopSafeArea = false
     private let usesTransparentNavigationBar: Bool
     private let navigationBarTouchPassthrough = PlaybackNavigationBarTouchPassthrough()
+    private let collapsedBarDragController = VideoDetailCollapsedBarDragController()
 
     init(
         initialVideo: VideoItem,
@@ -37,18 +118,26 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
         onShowFavoriteFolders: @escaping () -> Void,
         onShowCoinPicker: @escaping () -> Void,
         onOpenCommentComposer: @escaping (Comment?) -> Void,
+        onOpenDanmakuComposer: @escaping () -> Void = {},
         onShowDanmakuSettings: @escaping () -> Void,
         onPresentPlayerMoreControls: @escaping (PlayerStateViewModel, @escaping () -> Void) -> Void,
         onDismissPlayerMoreControls: @escaping () -> Void,
         onReply: @escaping (Comment) -> Void,
+        onReplyInThread: ((Comment, Comment) -> Void)? = nil,
         onSystemChromeVisibilityChange: @escaping (Bool) -> Void,
         onInlineOverlayBottomToolbarHiddenChange: @escaping (Bool) -> Void = { _ in },
+        onStatusBarCoveredBySheetChange: @escaping (Bool) -> Void = { _ in },
+        onPausedCollapsedToolbarVisibilityChange: @escaping (Bool) -> Void = { _ in },
+        collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge? = nil,
         usesTransparentNavigationBar: Bool = false,
         onNavigateBack: @escaping () -> Void
     ) {
         let rotationCoordinator = PlaybackRotationCoordinator()
         self.rotationCoordinator = rotationCoordinator
         self.onSystemChromeVisibilityChange = onSystemChromeVisibilityChange
+        self.onStatusBarCoveredBySheetChange = onStatusBarCoveredBySheetChange
+        self.onPausedCollapsedToolbarVisibilityChange = onPausedCollapsedToolbarVisibilityChange
+        self.collapsedHeaderBridge = collapsedHeaderBridge
         self.usesTransparentNavigationBar = usesTransparentNavigationBar
         contentController = VideoDetailSwiftUIContainerViewController(
             initialVideo: initialVideo,
@@ -65,10 +154,12 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
             onShowFavoriteFolders: onShowFavoriteFolders,
             onShowCoinPicker: onShowCoinPicker,
             onOpenCommentComposer: onOpenCommentComposer,
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
             onShowDanmakuSettings: onShowDanmakuSettings,
             onPresentPlayerMoreControls: onPresentPlayerMoreControls,
             onDismissPlayerMoreControls: onDismissPlayerMoreControls,
             onReply: onReply,
+            onReplyInThread: onReplyInThread,
             onToggleDanmaku: viewModel.toggleDanmaku,
             onInlineOverlayBottomToolbarHiddenChange: onInlineOverlayBottomToolbarHiddenChange,
             usesTransparentNavigationBar: usesTransparentNavigationBar,
@@ -76,6 +167,18 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
         )
         super.init(nibName: nil, bundle: nil)
         contentController.rotationDelegate = self
+        contentController.contentModel.onStatusBarCoveredBySheetChange = { [weak self] isCovered in
+            self?.updateStatusBarCoveredBySheet(isCovered)
+        }
+        contentController.contentModel.onPausedCollapsedToolbarVisibilityChange = { [weak self] isVisible in
+            self?.updatePausedCollapsedToolbarVisible(isVisible)
+        }
+        collapsedHeaderBridge?.onResumePlayback = { [weak self] in
+            self?.contentController.contentModel.resumePlaybackFromCollapsedHeader()
+        }
+        collapsedHeaderBridge?.onExpandPausedPlayer = { [weak self] in
+            self?.contentController.contentModel.expandPausedPlayerFromCollapsedHeader()
+        }
         bindApplicationLifecycleForRotationRecovery()
     }
 
@@ -101,7 +204,7 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
     }
 
     func scheduleNavigationHistoryUpdate(_ history: NavigationHistoryContext?) {
-        guard history != nil || contentController.contentModel.navigationHistory != nil else { return }
+        guard contentController.contentModel.navigationHistory?.controller !== history?.controller else { return }
         DispatchQueue.main.async { [weak self] in self?.updateNavigationHistory(history) }
     }
 
@@ -116,7 +219,67 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        .lightContent
+        isStatusBarCoveredBySheet && !isImmersivePlayback ? .default : .lightContent
+    }
+
+    private func updateStatusBarCoveredBySheet(_ isCovered: Bool) {
+        guard isStatusBarCoveredBySheet != isCovered else { return }
+        isStatusBarCoveredBySheet = isCovered
+        UIView.animate(withDuration: 0.20) {
+            self.setNeedsStatusBarAppearanceUpdate()
+        }
+        onStatusBarCoveredBySheetChange(isCovered)
+        if usesTransparentNavigationBar, !isPausedCollapsedToolbarVisible {
+            navigationBarTouchPassthrough.reapplyIfNeeded()
+        }
+    }
+
+    private func updatePausedCollapsedToolbarVisible(_ isVisible: Bool) {
+        guard isPausedCollapsedToolbarVisible != isVisible else { return }
+        isPausedCollapsedToolbarVisible = isVisible
+        view.backgroundColor = isVisible ? UIColor(VideoDetailTheme.background) : .black
+        let sheetDriver = contentController.contentModel.contentState.sheetDriver
+        if isVisible {
+            navigationBarTouchPassthrough.end()
+            if isViewActive {
+                collapsedBarDragController.attach(
+                    to: navigationController?.navigationBar,
+                    driver: sheetDriver
+                )
+            }
+        } else {
+            collapsedBarDragController.detach()
+            if usesTransparentNavigationBar, isViewActive {
+                navigationBarTouchPassthrough.begin(in: navigationController)
+            }
+        }
+        onPausedCollapsedToolbarVisibilityChange(isVisible)
+        sheetDriver.refreshTopEdgeBindings(force: true)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.reconcileTransparentNavigationBarSafeAreaIfNeeded()
+            self.syncCollapsedNavigationBarMetricsIfNeeded()
+            if self.isPausedCollapsedToolbarVisible, self.isViewActive {
+                self.navigationBarTouchPassthrough.end()
+                self.collapsedBarDragController.attach(
+                    to: self.navigationController?.navigationBar,
+                    driver: self.contentController.contentModel.contentState.sheetDriver
+                )
+            }
+            self.contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
+        }
+    }
+
+    private func syncCollapsedNavigationBarMetricsIfNeeded() {
+        guard let bar = navigationController?.navigationBar,
+              !bar.isHidden,
+              bar.bounds.height >= 40,
+              bar.bounds.height <= 64
+        else { return }
+        // iOS 26/27 Liquid Glass 圆形工具栏按钮实际下沿会延伸至 ~54pt，
+        // 即使 `navigationBar.bounds.height` 名义上报告 44pt 也不压缩到 54pt 以下。
+        let effectiveHeight = max(bar.bounds.height, VideoDetailShellLayout.pausedCollapsedBarHeight)
+        contentController.contentModel.updateCollapsedNavigationBarHeight(effectiveHeight)
     }
 
     override var prefersHomeIndicatorAutoHidden: Bool {
@@ -182,6 +345,20 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
+        syncCollapsedNavigationBarMetricsIfNeeded()
+        if isViewActive {
+            if isPausedCollapsedToolbarVisible {
+                navigationBarTouchPassthrough.end()
+                collapsedBarDragController.attach(
+                    to: navigationController?.navigationBar,
+                    driver: contentController.contentModel.contentState.sheetDriver
+                )
+                contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: false)
+            } else if usesTransparentNavigationBar {
+                navigationBarTouchPassthrough.reapplyIfNeeded()
+            }
+            contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: false)
+        }
         if isViewActive, !rotationCoordinator.isTransitioning {
             setImmersivePlayback(
                 shouldUseImmersiveChrome(
@@ -225,10 +402,20 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
         }
         updateOrientationLock()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
+        awaitsSystemBackTransitionCompletion = false
+        contentController.setSystemBackGestureActive(false)
         restoreSystemBackGestures()
-        if usesTransparentNavigationBar {
+        if isPausedCollapsedToolbarVisible {
+            navigationBarTouchPassthrough.end()
+            collapsedBarDragController.attach(
+                to: navigationController?.navigationBar,
+                driver: contentController.contentModel.contentState.sheetDriver
+            )
+            contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
+        } else if usesTransparentNavigationBar {
             navigationBarTouchPassthrough.begin(in: navigationController)
         }
+        contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: true)
         contentController.setBackgroundRenderFreezeActive(false)
     }
 
@@ -238,18 +425,25 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
     /// 会沿 UIKit 视图树透传进内嵌 `AVPlayerViewController` 并挤压折叠顶部系统控件
     /// （全屏、AirPlay 与静音按钮在竖屏 16:9 播放器内归零隐藏）。
     private func reconcileTransparentNavigationBarSafeAreaIfNeeded() {
-        guard usesTransparentNavigationBar,
-              !isCoveredByNativePlayerFullscreenPresentation,
+        guard !isCoveredByNativePlayerFullscreenPresentation,
               let navHost = parent,
               let navController = navHost.parent as? UINavigationController,
               navController.viewControllers.first !== navHost,
               let window = view.window
         else { return }
-        let baseTopInset = navHost.view.safeAreaInsets.top - navHost.additionalSafeAreaInsets.top
-        let windowTopInset = window.safeAreaInsets.top
-        let desiredAdditionalTop = -max(0, baseTopInset - windowTopInset)
-        if abs(navHost.additionalSafeAreaInsets.top - desiredAdditionalTop) > 0.5 {
-            navHost.additionalSafeAreaInsets.top = desiredAdditionalTop
+        if usesTransparentNavigationBar || isPausedCollapsedToolbarVisible {
+            let baseTopInset = navHost.view.safeAreaInsets.top - navHost.additionalSafeAreaInsets.top
+            let windowTopInset = window.safeAreaInsets.top
+            let desiredAdditionalTop = -max(0, baseTopInset - windowTopInset)
+            if abs(navHost.additionalSafeAreaInsets.top - desiredAdditionalTop) > 0.5 {
+                navHost.additionalSafeAreaInsets.top = desiredAdditionalTop
+                didAdjustNavigationHostTopSafeArea = abs(desiredAdditionalTop) > 0.5
+            }
+        } else if didAdjustNavigationHostTopSafeArea {
+            didAdjustNavigationHostTopSafeArea = false
+            if abs(navHost.additionalSafeAreaInsets.top) > 0.5 {
+                navHost.additionalSafeAreaInsets.top = 0
+            }
         }
     }
 
@@ -273,6 +467,7 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        collapsedBarDragController.detach()
         navigationBarTouchPassthrough.end()
         isViewActive = false
         let isLeavingHierarchy = isRemovedOrLeavingNavigationHierarchy
@@ -303,7 +498,13 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
         cancelRotationTasks()
         rotationCoordinator.deactivate(in: view.window?.windowScene)
         contentController.setBackgroundRenderFreezeActive(!isLeavingHierarchy)
-        releaseSystemBackGestureOwnership()
+        // Always restore the navigation controller's inherited pop delegate in
+        // `viewWillDisappear` so iOS 26/27 `_UIParallaxTransitionPanGestureRecognizer`
+        // can commit interactive pops cleanly on `.ended`, while keeping gesture-state
+        // observation and `contentTapGuard` armed through interactive transitions.
+        releaseSystemBackGestureOwnership(
+            preserveSuppressionDuringInteractiveTransition: transitionCoordinator?.isInteractive == true
+        )
     }
 
     private func resolveDestinationHostingController(
@@ -460,6 +661,9 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
                 viewModel.stopPlaybackForDeallocation()
             }
         }
+        collapsedBarDragController.detach()
+        collapsedHeaderBridge?.onResumePlayback = nil
+        collapsedHeaderBridge?.onExpandPausedPlayer = nil
         navigationBarTouchPassthrough.end()
         setImmersivePlayback(false)
         recoverInterruptedRotationIfNeeded(reason: "dismantle")
@@ -873,10 +1077,53 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
     private func restoreSystemBackGestures() {
         guard let navigationController else { return }
         systemBackGestureDelegateLease.acquire(in: navigationController, owner: self)
+        let gestures = [
+            navigationController.interactivePopGestureRecognizer,
+            navigationController.interactiveContentPopGestureRecognizer,
+        ].compactMap { $0 }
+        for gesture in gestures where !observedSystemBackGestures.contains(where: { $0 === gesture }) {
+            gesture.addTarget(self, action: #selector(handleSystemBackGestureStateChanged(_:)))
+            observedSystemBackGestures.append(gesture)
+        }
     }
 
-    private func releaseSystemBackGestureOwnership() {
+    private func releaseSystemBackGestureOwnership(
+        preserveSuppressionDuringInteractiveTransition: Bool = false
+    ) {
         systemBackGestureDelegateLease.release()
+        guard !preserveSuppressionDuringInteractiveTransition else { return }
+        for gesture in observedSystemBackGestures {
+            gesture.removeTarget(self, action: #selector(handleSystemBackGestureStateChanged(_:)))
+        }
+        observedSystemBackGestures.removeAll()
+        awaitsSystemBackTransitionCompletion = false
+        contentController.resetSystemBackGestureSuppression()
+    }
+
+    @objc
+    private func handleSystemBackGestureStateChanged(_ gesture: UIGestureRecognizer) {
+        switch gesture.state {
+        case .began, .changed:
+            contentController.setSystemBackGestureActive(true)
+        case .ended, .cancelled, .failed:
+            let hasOtherActiveBackGesture = observedSystemBackGestures.contains {
+                $0 !== gesture && ($0.state == .began || $0.state == .changed)
+            }
+            guard !hasOtherActiveBackGesture else { return }
+            if let coordinator = navigationController?.transitionCoordinator,
+               !awaitsSystemBackTransitionCompletion {
+                awaitsSystemBackTransitionCompletion = true
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self else { return }
+                    self.awaitsSystemBackTransitionCompletion = false
+                    self.contentController.setSystemBackGestureActive(false)
+                }
+            } else if !awaitsSystemBackTransitionCompletion {
+                contentController.setSystemBackGestureActive(false)
+            }
+        default:
+            break
+        }
     }
 
     private func isSystemBackGesture(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -906,9 +1153,24 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
         guard !rotationCoordinator.isAnyFullscreen else { return false }
         guard !contentController.hasActiveSplitColumnOverlay else { return false }
         guard let navigationController,
-              navigationController.viewControllers.count > 1
+              navigationController.viewControllers.count > 1,
+              navigationController.transitionCoordinator == nil
         else { return false }
-        contentController.suppressContentActionsDuringSystemBackGesture()
+        let pan = gestureRecognizer as? UIPanGestureRecognizer
+        let velocity = pan?.velocity(in: navigationController.view)
+        let translation = pan?.translation(in: navigationController.view)
+        let isEdgeBackGesture = gestureRecognizer === navigationController.interactivePopGestureRecognizer
+        guard VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
+            swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+            selectedTab: contentController.currentSelectedContentTab,
+            velocity: velocity,
+            translation: translation,
+            isEdgeBackGesture: isEdgeBackGesture
+        ) else {
+            return false
+        }
+        contentController.finalizeActiveTabSwipeIfNeeded()
+        contentController.markSystemBackGestureShouldBegin()
         return true
     }
 
@@ -919,17 +1181,55 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
         guard isSystemBackGesture(gestureRecognizer) else { return true }
         guard !rotationCoordinator.isAnyFullscreen else { return false }
         guard !contentController.hasActiveSplitColumnOverlay else { return false }
+        guard VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
+            swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+            selectedTab: contentController.currentSelectedContentTab
+        ) else {
+            return false
+        }
         return !contentController.playerFrame.contains(touch.location(in: view))
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // Only require scroll views to wait for the left-edge `interactivePopGestureRecognizer`,
+        // which fails in <1 frame for non-edge touches. Requiring failure of the full-screen
+        // `interactiveContentPopGestureRecognizer` (`_UIParallaxTransitionPanGestureRecognizer`)
+        // stalls slow vertical drags for 175–400ms on iOS 26/27; horizontal vs. vertical
+        // arbitration for global content pop is handled cleanly by our vertical scroll views
+        // yielding predominantly horizontal pans in `gestureRecognizerShouldBegin`.
+        guard let navigationController,
+              gestureRecognizer === navigationController.interactivePopGestureRecognizer,
+              !rotationCoordinator.isAnyFullscreen,
+              !contentController.hasActiveSplitColumnOverlay,
+              VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
+                  swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+                  selectedTab: contentController.currentSelectedContentTab
+              ),
+              let scrollView = otherGestureRecognizer.view as? UIScrollView,
+              otherGestureRecognizer === scrollView.panGestureRecognizer,
+              scrollView.isDescendant(of: view),
+              !VideoDetailHorizontalTabSwipeController.isHorizontallyScrollable(scrollView)
+        else {
+            return false
+        }
+        return true
     }
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        guard isSystemBackGesture(gestureRecognizer)
-            || isSystemBackGesture(otherGestureRecognizer)
-        else { return true }
-        return !(gestureRecognizer is UITapGestureRecognizer
-            || otherGestureRecognizer is UITapGestureRecognizer)
+        if isSystemBackGesture(gestureRecognizer) || isSystemBackGesture(otherGestureRecognizer) {
+            // Never recognize system back simultaneously with SwiftUI's private
+            // `UIKitResponderGestureRecognizer` (Button / VideoRouteLink), taps, long-presses,
+            // horizontal tab swipe, or vertical scroll pans. Vertical scroll arbitration is
+            // owned by `shouldBeRequiredToFailBy`, so once system back enters `.began`,
+            // UIKit immediately cancels all in-flight child touches and button presses.
+            return isSystemBackGesture(gestureRecognizer) && isSystemBackGesture(otherGestureRecognizer)
+        }
+        return false
     }
 }

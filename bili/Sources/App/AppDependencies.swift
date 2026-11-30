@@ -178,6 +178,7 @@ final class AppDependencies: ObservableObject {
     }
 
     func scheduleStartupWorkIfNeeded() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard !hasScheduledStartupWork else { return }
         hasScheduledStartupWork = true
         StageOneBaselineMetricsStore.shared.markStartupWarmupStarted()
@@ -241,6 +242,7 @@ final class AppDependencies: ObservableObject {
     }
 
     private func handleAppDidBecomeActive() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard hasCompletedStartupMaintenance else {
             scheduleStartupWorkIfNeeded()
             return

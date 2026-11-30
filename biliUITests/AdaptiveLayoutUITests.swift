@@ -105,9 +105,9 @@ final class AdaptiveLayoutUITests: XCTestCase {
                 "Phone-style horizontal picker should sit at the bottom of the right column in landscape split"
             )
             let backButton = app.buttons["video.detail.history-back"].firstMatch
-            let commentButton = app.buttons["video.detail.toolbar-comment"].firstMatch
+            let danmakuButton = app.buttons["video.detail.toolbar-danmaku"].firstMatch
             XCTAssertTrue(backButton.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(commentButton.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(danmakuButton.waitForExistence(timeout: 5), app.debugDescription)
 
             let landscapeSplitPlayerFrame = playerFrameElement.frame
             XCTAssertLessThan(
@@ -126,9 +126,9 @@ final class AdaptiveLayoutUITests: XCTestCase {
                 "Detail/comments picker must sit inside the right column, not over the video: picker=\(toolbar.frame) player=\(landscapeSplitPlayerFrame)"
             )
             XCTAssertLessThanOrEqual(
-                commentButton.frame.maxX,
+                danmakuButton.frame.maxX,
                 landscapeWindow.frame.maxX + 4,
-                "Comment button must stay inside right column bounds: comment=\(commentButton.frame) window=\(landscapeWindow.frame)"
+                "Danmaku button must stay inside right column bounds: danmaku=\(danmakuButton.frame) window=\(landscapeWindow.frame)"
             )
 
             // Switch to comments tab and verify it renders in the right column
@@ -318,6 +318,13 @@ final class AdaptiveLayoutUITests: XCTestCase {
         XCTAssertTrue(modeMenu.waitForExistence(timeout: 5), app.debugDescription)
         if app.tabBars.buttons["我的"].exists && app.tabBars.buttons["我的"].isHittable {
             app.tabBars.buttons["我的"].tap()
+        } else if app.tabBars.buttons.firstMatch.exists && app.tabBars.buttons.firstMatch.isHittable {
+            // Scrolling down minimizes the iOS 26/27 Liquid Glass TabBar into a compact capsule;
+            // tap the minimized tab button to expand it before selecting Mine.
+            app.tabBars.buttons.firstMatch.tap()
+            let mineTab = app.tabBars.buttons["我的"].firstMatch
+            XCTAssertTrue(mineTab.waitForExistence(timeout: 5), app.debugDescription)
+            mineTab.tap()
         } else {
             modeMenu.tap()
             let mineEntry = app.buttons["我的"].firstMatch
@@ -343,6 +350,90 @@ final class AdaptiveLayoutUITests: XCTestCase {
         let backButton = app.navigationBars.buttons.firstMatch
         XCTAssertTrue(backButton.exists && backButton.isHittable, app.debugDescription)
         backButton.tap()
+    }
+
+    func testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-test-reset-state",
+            "--ui-test-enable-animations",
+            "--start-tab", "home",
+            "--ui-test-video-detail-network",
+            "--start-bvid", "BV1xx411c7mD",
+            "-cc.bili.videoDetail.swipeTabSwitchEnabled.v1", "YES",
+        ]
+        app.launch()
+        addTeardownBlock {
+            app.terminate()
+        }
+
+        let relatedHeading = app.staticTexts["相关推荐"].firstMatch
+        XCTAssertTrue(relatedHeading.waitForExistence(timeout: 15), app.debugDescription)
+
+        let window = app.windows.firstMatch
+        // 1. On Detail (`简介`), swipe LEFT across content area -> switches to Comments (`评论`).
+        let detailStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.65))
+        let detailEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.65))
+        detailStart.press(forDuration: 0.02, thenDragTo: detailEnd, withVelocity: .fast, thenHoldForDuration: 0)
+
+        let commentsList = app.tables["comments.list"].firstMatch
+        XCTAssertTrue(
+            waitForCondition(timeout: 8) { commentsList.exists && commentsList.isHittable },
+            "Swiping left on detail tab must switch to comments: \(app.debugDescription)"
+        )
+
+        // 2. On Comments (`评论`), swipe RIGHT (global right swipe) -> returns to Detail (`简介`) and MUST NOT pop the video page!
+        let commentsStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.65))
+        let commentsEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.65))
+        commentsStart.press(forDuration: 0.02, thenDragTo: commentsEnd, withVelocity: .fast, thenHoldForDuration: 0)
+
+        XCTAssertTrue(
+            waitForCondition(timeout: 8) { relatedHeading.exists && relatedHeading.isHittable },
+            "Swiping right on comments tab must return to detail without popping video detail: \(app.debugDescription)"
+        )
+        let homeModeMenu = app.buttons["home.feed.modeMenu"].firstMatch
+        XCTAssertFalse(
+            homeModeMenu.exists && homeModeMenu.isHittable,
+            "Swiping right on comments tab must never pop back to Home"
+        )
+
+        // 2b. Back on Detail (`简介`), a short right drag (~26pt, exceeds 10pt tap-cancel guard
+        //     without committing a pop) and a steeper diagonal right-down drag (`|dy| > |dx|`,
+        //     rejected by system back gesture) directly over the related videos area must NOT
+        //     accidentally tap/open a related video.
+        let initialSummaryTitle = app.descendants(matching: .any).matching(identifier: "video.detail.summary").firstMatch.label
+        let shortRightStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.70))
+        let shortRightEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.70))
+        shortRightStart.press(forDuration: 0.02, thenDragTo: shortRightEnd, withVelocity: .slow, thenHoldForDuration: 0)
+
+        let diagonalRightStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.68))
+        let diagonalRightEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.76))
+        diagonalRightStart.press(forDuration: 0.02, thenDragTo: diagonalRightEnd, withVelocity: .slow, thenHoldForDuration: 0)
+
+        XCTAssertTrue(
+            waitForCondition(timeout: 3) { relatedHeading.exists && relatedHeading.isHittable },
+            "Short or diagonal right swipe on detail must remain on the same detail page: \(app.debugDescription)"
+        )
+        let afterSwipeSummaryTitle = app.descendants(matching: .any).matching(identifier: "video.detail.summary").firstMatch.label
+        XCTAssertEqual(
+            afterSwipeSummaryTitle,
+            initialSummaryTitle,
+            "Short/diagonal right swipe over related recommendations must never navigate into a related video"
+        )
+
+        // 3. Back on Detail (`简介`), global swipe RIGHT from inside the content area (well away
+        //    from the left screen edge so it exercises `interactiveContentPopGestureRecognizer`,
+        //    with >60% travel so UIKit commits deterministically even under XCUITest end-ease)
+        //    -> pops back to Home!
+        let globalBackStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.65))
+        let globalBackEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.65))
+        globalBackStart.press(forDuration: 0.02, thenDragTo: globalBackEnd, withVelocity: .fast, thenHoldForDuration: 0)
+
+        XCTAssertTrue(
+            homeModeMenu.waitForExistence(timeout: 8),
+            "Global right swipe on detail tab must pop back to Home: \(app.debugDescription)"
+        )
     }
 
     private func tapRootTab(named title: String, aliases: [String] = [], in app: XCUIApplication) {

@@ -4174,3 +4174,1781 @@
   - **真机待人工验收项（`databaseSequenceNumber: 8176`，不推测通过）**：
     1. 在「我的 → 播放设置 → CDN 线路」实测「仅测国内主流 / 全部线路」一键测速（确认各节点实时显示 `ms · MB/s`、点击即切、一键切到最快节点、音频独立开关与自定义 Host 生效、导航返回无 `TabBar` 闪烁或异常隐藏），并在弱网/Wi-Fi 实播核对自动优选稳定避开 PCDN 且吞吐达标。
     2. 核对「播放体验 → 视频编码」默认解码顺序（未手改过时为 `AV1 → HEVC → H.264`）以及实播 AV1/HEVC 起播与首帧表现。
+
+### 2026-11-26（本地按主题切分提交 + 首页冷启快照秒开与无感更新）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`
+  - **已打本地提交（不推送远端、不合并 PR）**：
+    - `cb6dbb1f`：`feat(player): default decode order to AV1-HEVC-H264 and disable AV1 when unsupported`
+    - `6fd2eff9`：`refactor(playback,cdn): remove auto-optimization layer and overhaul CDN routing, throughput probing, and grouped selector`
+  - 本轮「首页冷启快照秒开」改动位于 `6fd2eff9` 之上工作区尚未提交、尚未重新编译安装至真机 `RCe2027`。
+- **已实现改动**：
+  1. **首页冷启并发恢复本地快照与拉取新推荐（[HomeViewModel.swift](bili/Sources/Features/Home/HomeViewModel.swift)、[HomeViewModelStartupActions.swift](bili/Sources/Features/Home/HomeViewModelStartupActions.swift)、[HomeViewModelRefreshActions.swift](bili/Sources/Features/Home/HomeViewModelRefreshActions.swift)）**：
+     - 改造 `HomeViewModel.loadInitial()`：在保持 0ms 网络延迟（并发启动磁盘快照读取与 `fetchFreshPage`，仍与冷启 `prewarmInitialRecommendFeed` 合流）的前提下，若有有效本地磁盘快照则立即渲染上次缓存卡片、触发 `markHomeFirstData()` 与前 8 张 `.webp` 封面预取，同时解除 `isRefreshing` 以避免锁死导航栏标题折叠、下拉刷新与翻页；无本地快照（新装/清缓存）仍保持骨架屏兜底。
+     - 新鲜推荐到达后按用户是否已开始滑动区分策略：
+       - **未开始滚动**：无感替换为最新推荐并落盘更新快照；
+       - **已开始滚动（偏移 `> 24pt`）**：绝不在手指下方强行替换卡片，而是将新推荐暂存到 `pendingColdStartFreshVideos` 并预取前 8 张封面，交由顶部胶囊一键应用并保留「上次看到这里」分割标记；
+       - **网络失败/离线**：直接保持已恢复的本地快照可用（`state = .loaded`），不弹报错遮罩；
+       - 主动下拉刷新、切换推荐/热门、切换账号或屏蔽/不喜欢推荐时均自动清理或过滤挂起队列，杜绝旧数据串入。
+  2. **滚动交互感知与原生 Liquid Glass「有 N 条新推荐」悬浮胶囊（[HomeFeedScrollView.swift](bili/Sources/Features/Home/HomeFeedScrollView.swift)、[HomeFeedScreenBody.swift](bili/Sources/Features/Home/HomeFeedScreenBody.swift)）**：
+     - 复用 `HomeFeedScrollView` 现有 `.onScrollGeometryChange` 监听，当用户冷启后向下滚动超过 `24pt` 时调用 `viewModel.markColdStartScrollInteractionIfNeeded()`。
+     - 在 `HomeFeedScreenBody` 顶部 overlay 挂载原生 `.glassEffect(.regular.interactive(), in: Capsule())` 悬浮按钮（`有 N 条新推荐`），点击后立即应用挂起的新推荐并平滑滚回顶部。
+  3. **单元测试更新与扩充（[BiliAPIClientRequestContractTests.swift](biliTests/BiliAPIClientRequestContractTests.swift)）**：
+     - 更新并新增 4 组首页冷启测试：`testHomeColdStartRestoresSnapshotImmediatelyThenUpgradesToFreshRecommendationsWhenUnscrolled`、`testHomeColdStartStagesFreshRecommendationsBehindBannerAfterUserScrolls`、`testHomeColdStartKeepsRestoredSnapshotWhenInitialNetworkRequestFails`、`testHomeColdStartKeepsSkeletonWhenNoSnapshotExists`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）；本次改动全部文件 **0 新增编译告警**。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：`BiliAPIClientRequestContractTests`（160/160）、`FeedChromeTitleStateTests`（5/5）、`HomeFeedSnapshotStorageTests`（10/10）、`ResourceLoadingExperimentTests`（26/26），合计 **201/201 全部通过**，0 失败，0 跳过（`** TEST SUCCEEDED **`）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮首页冷启快照秒开改动尚未打本地提交，也尚未编译安装至真机 `RCe2027`（当前真机 `databaseSequenceNumber: 8176` 对应 `6fd2eff9`）。
+  - **真机待验证项（装机后）**：
+    1. 杀进程二次冷启后实测「首页首数」是否由 `712–756ms` 降至 `~75–120ms` 内，且本地已缓存封面直接命中无灰框闪烁；
+    2. 分别手测冷启后「原地不动（无感换新）」与「立刻下滑（顶部弹出 Liquid Glass `有 N 条新推荐` 胶囊、点击平滑回顶并保留上次看到这里分割线）」两种交互。
+
+
+### 2026-11-26（升级 App 内 13 项 120Hz 一键自测 + 新增 Mac 端一键单元测试脚本 + 修复测试宿主后台预热污染）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，与前一轮「首页冷启快照秒开」共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  1. **App 内一键性能验收升级为 13 项 + 120Hz 逐帧真实滚动采样（[PerformanceAcceptanceSelfTestRunner.swift](bili/Sources/Features/Mine/PerformanceAcceptanceSelfTestRunner.swift)、[PerformanceAcceptanceSelfTestView.swift](bili/Sources/Features/Mine/PerformanceAcceptanceSelfTestView.swift)、[ResourceLoadingExperimentTests.swift](biliTests/ResourceLoadingExperimentTests.swift)）**：
+     - **第 8 项升级**：`PerformanceAcceptanceScrollBenchmarkController` 改为由 `CADisplayLink`（设置 `preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: maxScreenFPS, preferred: maxScreenFPS)`）逐帧驱动 `contentOffset` 连续高速滚动，解决旧版 `UIView.animate`（60Hz / 非 `.tracking` 模式）导致 120Hz 屏幕仅采到 59.3 FPS 的失真问题，并按高刷帧预算判定掉帧。
+     - **新增第 11 项「首页冷启快照秒开与防跳动胶囊」**：实测当前账号磁盘快照读取耗时与条数，并在隔离 `HomeViewModel` 中验证滑动后挂起新推荐胶囊及一键置顶带分割线逻辑（使用只读 `sessionStore` 与无落盘 `HomeFeedSnapshotStorage`，Debug/Release 均零副作用、不触碰 Keychain）。
+     - **新增第 12 项「CDN 防 PCDN / Akamai 签名与吞吐测速」**：校验 Akamai 签名原样保留、`.automatic`/`.backupURL` 跳过 PCDN 与全 PCDN 救援、限速节点降权排序，并在线抽测当前生效 CDN 节点的 256 KB 真实分段延迟与速率（`ms` + `MB/s`）。
+     - **新增第 13 项「默认解码顺序与 AV1 硬解门控」**：校验支持 AV1 设备默认 `AV1→HEVC→H.264`、不支持 AV1 设备自动关闭并剔除旧配置中的 AV1，并输出当前真机硬件 AV1 能力与生效顺序。
+  2. **新增 Mac 端一键单元测试回归脚本（[run-unit-tests.sh](Scripts/run-unit-tests.sh)、[cilicili-quick-test.command](Scripts/cilicili-quick-test.command)）**：
+     - 支持 `--quick`（默认 12 组核心回归套件 / 350 项用例）、`--all`（全量 `biliTests`）与可重复 `--suite <Name>`，自动复用共享 `Xcode-27` 缓存、固定 `iPhone 18 Pro Max`（`F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）、测前自动 `simctl terminate cc.bili`、禁用并行与 `collect-test-diagnostics` 防卡死，并输出兼容串/并行格式的套件汇总及改动 Swift 文件告警数；提供 Finder 可双击入口 `Scripts/cilicili-quick-test.command`。
+  3. **修复单元测试宿主后台发真实网络请求污染 `UserDefaults.standard`（[AppDependencies.swift](bili/Sources/App/AppDependencies.swift)）**：
+     - 为 `scheduleStartupWorkIfNeeded()` 与 `handleAppDidBecomeActive()` 补齐与 `shouldRunEarlyHomeRecommendPrefetch` 一致的 `XCTestConfigurationFilePath` 跳过门控（对真机与正常 App 运行零影响），彻底消除 `BiliAPIClientRequestContractTests.testPgcSigningWarmupFailureDoesNotBlockEpisodeResolution` 因宿主 App 启动后 2.7s 真实 `/x/web-interface/nav` 回写 WBI key 导致的竞态失败。
+- **已验证（于最后一次源码改动后执行）**：
+  - **Mac 端一键测试脚本全套快速回归**：`Scripts/run-unit-tests.sh --quick` 跑通 12 组套件合计 **350/350 全部通过**，0 失败，0 跳过，当前改动 Swift 文件 **0 编译告警**（耗时 `70s`，日志 `build/logs/unit-tests-quick-20261126-160149.log`）；修复 Release 下 `KeychainStore.inMemory` 仅限 `#if DEBUG` 问题后，复跑 `Scripts/run-unit-tests.sh --suite ResourceLoadingExperimentTests` **26/26 全通过**、**0 告警**（日志 `build/logs/unit-tests-custom-20261126-160739.log`）。
+  - **Release 真机签名构建、覆盖安装与启动已验证（`RCe2027` / `iPhone19,7` / UDID `00008160-001C311028434036`，`2026-11-26`）**：复用共享缓存 `build/DerivedData/Xcode-27` 与命令行临时手工签名覆盖执行 `-destination 'generic/platform=iOS'` Release 编译 **`** BUILD SUCCEEDED **`**（日志 `build/logs/release-install-home-coldstart-selftest13.log`）；`remove-empty-frameworks.sh` 移除 `0` 个空 framework，`codesign --verify --deep --strict` 通过，`bundleID: app.bamboo2779.brussels691`、`2.0 (234)`，`bili.app/bili` SHA-256 `ee5f5b78ccff6b7d2a44786d4d73c87364a563e700234c711b5d4dbd499a9fe1`；`xcrun devicectl device install app` 原位覆盖安装成功（`databaseUUID: 1FE24A23-7577-4CEE-9771-742F7EDAB3D3`，`databaseSequenceNumber: 8208`，`installationURL: file:///private/var/containers/Bundle/Application/74FAF5F5-25D1-4387-91CE-DB79E3422285/bili.app/`），`xcrun devicectl device process launch --terminate-existing` 已直接拉起运行。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机待人工验收项（`databaseSequenceNumber: 8208`，不推测通过）**：
+    1. 二次冷启后运行「我的 → 开发者与诊断 → 一键性能验收」（13 项），确认第 8 项在 ProMotion 屏幕达高刷帧率（~120Hz）、第 11～13 项全绿、冷启「首页首数」显著下降。
+    2. 分别手测冷启「原地不动（无感换新）」与「立刻下滑（顶部弹出 Liquid Glass `有 N 条新推荐` 胶囊、点击平滑回顶并保留上次看到这里分割线）」。
+    3. 确认本轮两项改动（「首页冷启快照秒开」+「13 项自测与 Mac 一键脚本」）验收满意后可打本地提交。
+
+
+### 2026-11-26（固化统一真机安装脚本 `make device-install` / `Scripts/install_device.sh` 并完成重装）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，与本轮前两项改动共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **[Scripts/install_device.sh](Scripts/install_device.sh)**（macOS APFS 下 `./scripts/install_device.sh` 等价）：
+    - 复用共享 `build/DerivedData/Xcode-27` 缓存与 `Scripts/build-cache.py run -- xcodebuild`，支持 `make device-install` 默认全自动模式（从本机 `~/Desktop/18pm证书/profile.mobileprovision` 动态提取 Team / Profile UUID / Bundle ID、自动从钥匙串匹配证书、自动选择当前在线的 `RCe2027`），仓库内零个人签名信息硬编码。
+    - 支持环境变量覆写：`DEVICE_UDID=... BUNDLE_ID=... ./scripts/install_device.sh`、`SKIP_BUILD=1 ./scripts/install_device.sh`（独立 staging 目录重签不污染 DerivedData 缓存，可配 `APP_PATH=...`）、`CONFIGURATION=Debug`、`LAUNCH=0`；可选加载已忽略的 `Config/LocalDeviceInstall.env`。
+  - **[Makefile](Makefile)**：提供 `make device-install`、`make device-resign`、`make test-quick`、`make test-all`。
+  - **[AGENTS.md](AGENTS.md)**、[docs/local-device-development.md](docs/local-device-development.md) 与 **[.gitignore](.gitignore)**：明确今后所有真机测试安装统一走 `make device-install` / `./scripts/install_device.sh` / `SKIP_BUILD=1 ./scripts/install_device.sh`，并将 `Config/LocalDeviceInstall.env` 加入忽略列表。
+- **已验证（真机 `RCe2027` / `iPhone19,7` / UDID `00008160-001C311028434036` 实跑）**：
+  - `make device-install`（完整构建 + 校签 + 安装 + 拉起，日志 `build/logs/device-install-Release-20261126-165532.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `ee5f5b78ccff6b7d2a44786d4d73c87364a563e700234c711b5d4dbd499a9fe1`，安装成功（`databaseSequenceNumber: 8260`）并拉起。
+  - `SKIP_BUILD=1 ./scripts/install_device.sh`（仅重签不构建 + 校签 + 安装 + 拉起，耗时 6s）：`codesign --verify --deep --strict` 通过，重签后 SHA-256 `a3bf68dc3ed224e43c27d6f9d102520949dfc368a42bb2d7efd62595dae5a8f1`，原位覆盖安装成功（`databaseSequenceNumber: 8268`，`installationURL: file:///private/var/containers/Bundle/Application/F619D379-B9D6-4996-B4F9-5C8AF013CFCF/bili.app/`）并成功拉起。
+- **未验证与待办**：
+  - 工作区尚有本轮改动（「首页冷启快照秒开」+「13 项 120Hz 一键自测与 Mac 一键测试脚本」+「统一真机安装脚本 `Makefile` / `install_device.sh`」）待真机手测验收后按需打本地提交。
+
+
+### 2026-11-26（13 项真机实测验收分析 + 修复蜂窝下覆盖显式 `.akamai`/外部 `.custom` CDN 的 Bug）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **真机实测结果（`databaseSequenceNumber: 8268`，`2026-11-26T09:11:34Z`，`iPhone19,7 / iOS 27.3`，蜂窝 / `nominal` / 低电量关 / 已登录）**：
+  - **验收汇总**：`PASS 12 / WARN 0 / FAIL 1 / SKIP 0`（总耗时 `4.47s`）。
+  - **核心收益已真机坐实**：
+    - **首页冷启快照秒开**：冷启 `首页首数` 由优化前的 `712–909ms` 骤降至 **`106–114ms`**（`08:19:46Z: 首交互=63ms · 首页首数=106ms`、`09:11:23Z: 首交互=71ms · 首页首数=114ms`）；第 11 项实测本地磁盘快照读取仅 **`4.41ms`（20 条）**，`scrollBannerGuard=pass`。
+    - **第 8 项 ProMotion 120Hz 高刷滚动采样**：平均 **`119.7 FPS` · `avgFrame=8.3ms` · `p95=8.3ms` · `maxFrame=8.3ms` · `hitches=0`（242 帧）**，确认升级后的采样器与 ProMotion 高刷均达满帧零掉帧。
+    - **第 13 项默认解码顺序与 AV1 硬解门控**：`deviceAV1=true`、`defaultOrder=AV1→HEVC→H.264`、`activeOrder=AV1→HEVC→H.264`、`unsupportedFallback=HEVC→H.264`。
+    - **第 9 项 CDN `.webp` 缩略图**：`32.7KB vs 225.1KB`（省流 `85.5%`）、`prefetchAligned=true`。
+  - **真机蜂窝环境实抓 1 个真实 Bug（第 12 项 FAIL）**：`akamaiIntact=false`（`pcdnAvoided=true`、`throughputSort=true`）——根因为 `PlaybackCDNPreference.preferredURLs` 末尾无条件调用 `CellularBiliTrafficCompatibility.prioritizedURLsForCurrentEnvironment`，导致在蜂窝网络下把用户显式手选的外部 CDN（`.akamai` / 外部 `.custom`）静默排到了 `*.bilivideo.com` 之后。
+- **已实现修复**：
+  - **[PlaybackCDNPreference.swift](bili/Sources/Models/PlaybackCDNPreference.swift)**：新增可注入 `isCellularNetwork` 的 `preferredURLs(primary:backups:isCellularNetwork:)` 重载；当用户显式选择了外部域名 CDN（`.akamai` 或外部 `.custom`）时，保持其显式匹配链接位于首位，仅对后续回落候选应用蜂窝 B 站域名优先策略；`.automatic` / `.backupURL` / `.baseURL` 与国内 B 站镜像节点继续保持完整蜂窝定向流量优先。
+  - **[PlaybackCDNRoutingAndThroughputTests.swift](biliTests/PlaybackCDNRoutingAndThroughputTests.swift)**：补充蜂窝态确定性断言（显式 `.akamai` 在蜂窝下保持首位，`.automatic` 在蜂窝下继续优先 `bilivideo.com`）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `Scripts/run-unit-tests.sh --suite PlaybackCDNRoutingAndThroughputTests --suite CellularBiliTrafficCompatibilityTests --suite ResourceLoadingExperimentTests`：合计 **37/37 全部通过**（`CellularBiliTrafficCompatibilityTests` 2/2、`PlaybackCDNRoutingAndThroughputTests` 9/9、`ResourceLoadingExperimentTests` 26/26），`PlaybackCDNPreference.swift` 与新增单测 **0 告警**（日志 `build/logs/unit-tests-custom-20261126-171528.log`）。
+  - `make device-install` 构建与校签阶段通过（日志 `build/logs/device-install-Release-20261126-171727.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `b6528c53ffcc688bb7564c2e8dabfe9a6f06223c99fdb2d24135b0bf14e6f9ce`。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机安装待执行**：推送 `RCe2027` 时因手机当前切在蜂窝网未连入局域网/USB 返回 `CoreDeviceError 4016`。已校签修复包就绪在共享缓存 `Release-iphoneos/bili.app`，手机连回 Wi-Fi 或插线后执行 `SKIP_BUILD=1 ./scripts/install_device.sh`（或 `make device-resign`）即可 6 秒装入并复测 13 项全绿（同时检验第 12 项 256 KB 实时吞吐速率）。
+
+
+### 2026-11-26（修复弹窗顶部缺失系统 `.soft` 渐进模糊，并保持主页面状态栏模糊零回归）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，与前序本轮改动共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **根因定位**：
+  1. `2b51cd3f` 为消除 5 个根页顶部状态栏下的 `156pt` 厚雾，把 `softTopScrollEdgeContainer()`、`TopScrollEdgeEffect`、`hiddenInlineNavigationTitle()` 与 `nativeTopNavigationChrome()` 一并改成了 `.scrollEdgeEffectStyle(.automatic, for: .top)` + `.toolbarBackground(.hidden, for: .navigationBar)`。
+  2. 独立弹出的 Sheet 弹窗没有系统状态栏边缘效应，仅依赖自身导航栏承接 `UIScrollEdgeEffect`；同时评论回复/对话/分P/合集弹窗内部的 `ScrollView` 又叠加调用 `.hiddenInlineNavigationTitle()` 与 `.nativeTopScrollEdgeEffect()`（以及 `UploaderSpaceContentView`、`SurfaceOnlyMoreControlsNavigationContent`、`BiliPlayerMoreControlsSheet` 的硬编码 `.toolbarBackground(.hidden, for: .navigationBar)`），导致弹窗滚动时文字与图片直接硬切穿过顶部抓手条与 `<` / `↻` 液态玻璃按钮、完全失去系统 `.soft` 渐进模糊。
+- **已实现改动**：
+  - **[LiquidGlassTabBar.swift](bili/Sources/App/LiquidGlassTabBar.swift)**：按用户确认的 **C 方案**收口——新增环境键 `prefersSoftTopScrollEdgeEffect`（默认 `false`）及策略 `TopScrollEdgePolicy`；`softTopScrollEdgeContainer()` 启用 `.scrollEdgeEffectStyle(.soft, for: .top)` 并向下注入 `.environment(\.prefersSoftTopScrollEdgeEffect, true)`，`TopScrollEdgeEffect` 按环境键分流（弹窗内走 `.soft`，主页面与全屏二级页保持 `.automatic`）；全站（含弹窗、主页面与二级页）统一保持 `.toolbarBackground(.hidden, for: .navigationBar)` 透明液态玻璃导航栏（A/B/C 实测证实 `.soft + .hidden` 与 `.soft + .automatic` 像素差为 `0.000`，而 `.automatic` 在无标题弹窗中完全无模糊）。
+  - **[UploaderSpaceContentView.swift](bili/Sources/Features/Uploader/UploaderSpaceContentView.swift)**、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) & **[BiliPlayerViewContent.swift](bili/Sources/Features/Player/BiliPlayerViewContent.swift)**：将 3 处导航栏背景统一收口为 `.nativeTopNavigationChrome()`。
+  - **[AccountLibraryVideoManagement.swift](bili/Sources/Features/Mine/AccountLibraryVideoManagement.swift)**、[AccountMessageCenterView.swift](bili/Sources/Features/Mine/AccountMessageCenterView.swift) & **[AccountPrivateMessageViews.swift](bili/Sources/Features/Mine/AccountPrivateMessageViews.swift)**：为 4 处漏挂容器的辅助弹窗（目标收藏夹选择、消息诊断、消息评论定位、私信举报）补挂 `.softTopScrollEdgeContainer()`。
+  - **[AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)** & **[AdaptiveLayoutUITests.swift](biliUITests/AdaptiveLayoutUITests.swift)**：新增 `testTopScrollEdgePolicySeparatesSheetSoftBlurFromRootAutomaticChrome` 策略单测（覆盖 C 方案：仅弹窗开启 `.soft`，全站统一隐藏导航栏背景底板），并修复 `testSoftTopScrollEdgeAllowsToolbarInteractionWhenScrolled` 在 iOS 26/27 首页滚动收起 TabBar 后点击最小化 TabBar 展开再切换「我的」的交互路径。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - 单元测试：`Scripts/run-unit-tests.sh --suite AdaptiveLayoutAndPlayerIdentityTests` **22/22 全部通过**，0 失败，0 跳过（日志 `build/logs/unit-tests-custom-20261126-215654.log`）。
+    - C 方案浅色 UI 回归：`DynamicRepliesPaginationUITests/testMoreRepliesAppearBelowCurrentBottomInDynamicDetailSheet` + `AdaptiveLayoutUITests/testSoftTopScrollEdgeAllowsToolbarInteractionWhenScrolled` **2/2 全部通过**（`build/logs/sheet-c-plan-ui-light.xcresult`）。
+    - C 方案深色实景对比验证：`DynamicRepliesPaginationUITests/testMoreRepliesAppearBelowCurrentBottomInDynamicDetailSheet` **1/1 通过**（`build/logs/sheet-soft-hidden-ui-dark.xcresult`，实景截图 `build/logs/sheet-soft-hidden-shots-dark/`），与 A 组对比像素差 `mean_diff = 0.000, max_diff = 0`；首页静止/滚动态与推入式「界面显示」设置页保持干净的 `.automatic` 状态栏渐进模糊、无 `156pt` 厚雾回归。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 C 方案 Release 增量构建、校签与覆盖安装（日志 `build/logs/device-install-Release-20261126-215927.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `8c4224aa34db6f4722a2fabf21313fa15cc9296dc14f3f1c56f6d6300f227e21`，原位覆盖安装成功（`databaseSequenceNumber: 8300`，`installationURL: file:///private/var/containers/Bundle/Application/00A2909F-EBDA-4105-A747-FD1BDA270E2C/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 真机 `RCe2027`（`databaseSequenceNumber: 8300`）上实测 C 方案评论回复弹窗 / 对话弹窗 / 有标题设置弹窗的顶部 `.soft` 渐进模糊与无导航栏底板观感，以及蜂窝网下复测 13 项自测第 12 项全绿待用户手测验收；工作区改动尚未提交或推送。
+
+
+### 2026-11-26（新增「默认展开视频页简介」开关，默认关闭）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，与前序本轮改动共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)** & **[LibrarySettingsSnapshots.swift](bili/Sources/Storage/LibrarySettingsSnapshots.swift)**：新增持久化开关 `videoDetailDefaultExpandDescriptionEnabled`（键名 `cc.bili.videoDetail.defaultExpandDescriptionEnabled.v1`，默认 `false`，零冷启写盘）及 `setVideoDetailDefaultExpandDescriptionEnabled(_:)`，同步接入 `VideoDetailRuntimeSettingsSnapshot` / `VideoDetailRuntimeSettingsStore`（不触发首页/动态快照扩散重绘）。
+  - **[VideoDetailDescriptionRenderSnapshot.swift](bili/Sources/Features/VideoDetail/VideoDetailDescriptionRenderSnapshot.swift)**、[VideoDetailDescriptionRenderStore.swift](bili/Sources/Features/VideoDetail/VideoDetailDescriptionRenderStore.swift)、[VideoDetailInfoSection.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoSection.swift)、[VideoDetailSummaryCard.swift](bili/Sources/Features/VideoDetail/VideoDetailSummaryCard.swift)、[VideoDetailPgcSeasonInfoBlock.swift](bili/Sources/Features/VideoDetail/VideoDetailPgcSeasonInfoBlock.swift)、[VideoDetailPgcEpisodeSection.swift](bili/Sources/Features/VideoDetail/VideoDetailPgcEpisodeSection.swift) & **[VideoDetailLoadedContentPages.swift](bili/Sources/Features/VideoDetail/VideoDetailLoadedContentPages.swift)**：普通视频简介区块（`VideoDetailInfoBlock`）与番剧简介区块（`VideoDetailPgcSeasonInfoBlock`）均按开关初始化展开态；页内切换视频或番剧季（`videoIdentity` / `season.seasonID` 变化）以及修改开关时自动同步至默认展开状态，且始终保留手动展开/收起交互。
+  - **[MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)** & **[MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)**：在「我的 → 界面显示」新增「默认展开视频页简介」开关（`settings.display.videoDetailDefaultExpandDescription`），并补齐「默认展开视频页简介」「视频简介」等搜索关键词。
+  - **[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)** & **[MineSearchCatalogTests.swift](biliTests/MineSearchCatalogTests.swift)**：新增默认值、持久化与 `VideoDetailRuntimeSettingsStore` 同步测试及设置搜索测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：`Scripts/run-unit-tests.sh --suite PlayerFormalPlaybackConfigurationTests --suite MineSearchCatalogTests --suite ResourceLoadingExperimentTests` 合计 **103/103 全部通过**（`MineSearchCatalogTests` 2/2、`PlayerFormalPlaybackConfigurationTests` 75/75、`ResourceLoadingExperimentTests` 26/26），新增改动零告警（日志 `build/logs/unit-tests-custom-20261126-222538.log`）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签与覆盖安装（日志 `build/logs/device-install-Release-20261126-222706.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `04deed5916ead558d50d24b5591908aadb29b00bb8a8f858c2f48cd04855f145`，原位覆盖安装成功（`databaseSequenceNumber: 8316`，`installationURL: file:///private/var/containers/Bundle/Application/6A5277B9-1DE1-4B81-8A65-8E723D395621/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 真机 `RCe2027`（`databaseSequenceNumber: 8316`）上在「我的 → 界面显示」开启/关闭「默认展开视频页简介」后，实测普通视频详情、页内切相关推荐视频与番剧详情的简介展开/手动收起体验待用户手测验收；工作区改动尚未提交或推送。
+
+
+### 2026-11-26（新增「左右滑切换简介和评论」功能，开启后仅简介页支持全局右滑返回）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，与前序本轮改动共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **持久化开关与轻量快照（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[LibrarySettingsSnapshots.swift](bili/Sources/Storage/LibrarySettingsSnapshots.swift)、[MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)、[MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)）**：
+    - 新增 `videoDetailSwipeTabSwitchEnabled`（键名 `cc.bili.videoDetail.swipeTabSwitchEnabled.v1`，默认 `false`）并接入 `VideoDetailRuntimeSettingsSnapshot` / `VideoDetailRuntimeSettingsStore`。
+    - 在「我的 → 界面显示」新增「左右滑切换简介和评论」开关（`settings.display.videoDetailSwipeTabSwitch`），并补齐「左右滑切换简介和评论」「全局右滑返回」等搜索关键词。
+  - **120Hz 原生跟手水平滑页与手势仲裁（[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)）**：
+    - 新增纯策略 `VideoDetailTabSwipeNavigationPolicy`、隔离刷新的 `VideoDetailTabSwipeState`（仅驱动 `VideoDetailTabSwipeDeckView` 中两页 `.offset(x:)` 与可见性，不触发外层详情页或评论行重建）及 UIKit 手势协调器 `VideoDetailHorizontalTabSwipeController`。
+    - **手势边界与零冲突**：排除播放器热区 `playerFrame`、双栏外区域、横向子滚动视图（如番剧分集横向列表）与原生滑块/分段控件/工具栏；对纵向 `UIScrollView` / `UITableView` 采用 `shouldBeRequiredToFailBy` 方向仲裁（竖滑瞬间放行，横滑锁定）；松手提交时使用代数无缝交接位移并触发弹簧回位。
+    - **全局右滑返回按标签分流**：`VideoDetailRotationBridgeViewController` 接入 `VideoDetailTabSwipeNavigationPolicy`——开关关闭时完全保持原行为；开关打开后，仅 `简介`（`.detail`）允许全局/边缘右滑返回且左滑立即放行给切页手势，`评论`（`.comments`）禁用系统返回手势、右滑跟手切回 `简介`。
+  - **顺带修复 UIKit 评论表切换回简介后残留遮挡命中问题（[VideoDetailCommentsUIKitPage.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsUIKitPage.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）**：
+    - 给 `VideoDetailCommentsTableView` 套入轻量透明容器 `VideoDetailCommentsTableContainerView`，防止 SwiftUI `UIViewRepresentable` 覆写根视图 `isHidden`，按 `isVisibleInViewport` / `isActive` 精确控制 `tableView.isHidden`、`isUserInteractionEnabled` 与 `accessibilityElementsHidden`，同时切页时确保激活页 `zIndex` 置顶。
+  - **测试覆盖（[VideoDetailTabSwipeNavigationTests.swift](biliTests/VideoDetailTabSwipeNavigationTests.swift)、[MineSearchCatalogTests.swift](biliTests/MineSearchCatalogTests.swift)、[AdaptiveLayoutUITests.swift](biliUITests/AdaptiveLayoutUITests.swift)）**：
+    - 新增策略、持久化、零跳变位移连续性、UIKit 返回手势仲裁与横/纵向 `UIScrollView` 优先级单测，以及端到端真实手势 UI 测试 `testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - 单元测试：全套回归 `MineSearchCatalogTests`（2/2）、`PlaybackDetailSharedLayoutTests`（48/48）、`ResourceLoadingExperimentTests`（26/26）、`SystemBackGestureDelegateLeaseTests`（2/2）、`VideoDetailTabSwipeNavigationTests`（4/4）共 **82/82 通过**；最后一次改动后复跑 `MineSearchCatalogTests`（2/2）+ `VideoDetailTabSwipeNavigationTests`（4/4）**6/6 通过**，当前改动 Swift 文件 **0 编译告警**（日志 `build/logs/unit-tests-custom-20261126-231635.log`）。
+    - 真实手势 UI 回归：`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` **1/1 通过**（`12.47s`，`build/logs/video-detail-swipe-tab-ui.xcresult`；注：测试通过后终止了卡住的 `simctl diagnose` 子进程，随后 `xcodebuild` 正常退出 0），实机级模拟验证了「简介左滑进评论 → 评论页右滑切回简介且不退页 → 简介页中部全局右滑返回首页」全链路。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签与覆盖安装（日志 `build/logs/device-install-Release-20261126-231644.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `491fd1326a3ac7b2da0d23ed13b1286fe1cd72b4f01babf7e30a0ad73ab32bf9`，原位覆盖安装成功（`databaseSequenceNumber: 8332`，`installationURL: file:///private/var/containers/Bundle/Application/8E6A8D1D-BF63-4B10-A2DD-BAD362D3B562/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 真机 `RCe2027`（`databaseSequenceNumber: 8332`）上开启「我的 → 界面显示 → 左右滑切换简介和评论」后的 120Hz 跟手滑页手感、简介/评论纵向滚动与横向番剧分集条互不干扰、评论页右滑回简介以及简介页全局右滑返回体验待用户手测验收；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（将左右滑切页升级为纯 UIKit 零 SwiftUI 重绘 GPU 驱动，并修复连续快滑回简介后全局右滑返回失效与离屏页护盾竞态）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，与前序本轮改动共同位于工作区尚未提交，未推送远端、未合并 PR）。
+- **问题背景与根因**：
+  1. **开启左右滑后掉帧**：旧实现基于 `ObservableObject`（`VideoDetailTabSwipeState`）在拖拽每帧发布 `@Published dragOffset` 驱动 SwiftUI `.offset(x:)`，导致 120Hz 跟手期间反复触发 SwiftUI `body` 重算与 `UIViewRepresentable.updateUIView` 桥接更新。
+  2. **升级为纯 UIKit GPU 驱动后 UI 回归偶发第 3 步失败（评论页右滑回简介后，在简介页中部全局右滑未退回首页）**：
+     - `VideoDetailTabSwipeDriver` 在 `finishInteractiveDrag` 的 `0.26s` CoreAnimation 弹簧收尾期间，`selectedContentTab` 直到动画结束回调才更新；若用户在弹簧尾段（视觉上简介已到位）紧接着落指右滑返回，`VideoDetailRotationBridgeViewController.gestureRecognizer(_:shouldReceive:)` 仍读到旧的 `.comments`，直接拒收系统全屏返回手势，随后切页手势提交 `.detail` 并拒收右滑，导致整次全局右滑被吞掉。
+     - `VideoDetailRotationBridgeViewController` 接管 `interactiveContentPopGestureRecognizer.delegate` 后，未声明竖向 `UIScrollView.panGestureRecognizer` 对系统返回手势的失败优先级（`shouldBeRequiredToFailBy`），在切页手势 fail 到系统返回手势 `shouldBegin` 之间存在约 `16ms` 竞态窗口；且 `shouldBeginSystemBackGesture` 未在首帧零速度时回落到 `translation` 判定方向。
+     - `VideoDetailTabSwipeDriver.resolvedActiveState` 原先用单个 `pendingCommittedTab` 标志在任一页首次回传时即清空护盾，若先收到 `detail` 更新、后收到过期 `comments` `isActive=true` 更新，会让离屏评论页重新解除隐藏；同时未同步设置 `slideView.accessibilityElementsHidden`。
+- **已实现改动**：
+  - **纯 UIKit 120Hz 零 SwiftUI 重绘驱动与双页稳定态护盾（[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailCommentsUIKitPage.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsUIKitPage.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）**：
+    - `VideoDetailTabSwipeDriver`（非 `ObservableObject`）直接驱动简介与评论容器子层 `slideView` 的 `CGAffineTransform` 与速度匹配 `UIViewPropertyAnimator` 弹簧，拖拽与回弹全程 `0` 次 SwiftUI `body` / `updateUIView` 刷新；容器覆写 `hitTest` 彻底阻断离屏页穿透。
+    - 新增 `effectiveSelectedTab(fallback:)`，在弹簧提交收尾期与 SwiftUI 同步前即对外报告目标标签；以按页追踪的 `pendingConfirmationTabs` 替代单值护盾，仅在双页均确认新状态或外部显式切页时才解锁；同步维护 `slideView.accessibilityElementsHidden` 与 `tableView`/`scrollView` 无障碍隐藏状态。
+    - `VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture` 新增 `translation` 可选参数，在首帧速度接近 0 时按位移方向准确放行右滑、拦截左滑与竖滑。
+  - **手势仲裁与即时收尾（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)）**：
+    - `VideoDetailSwiftUIContainerViewController.currentSelectedContentTab` 统一读取 `tabSwipeDriver.effectiveSelectedTab(fallback:)`，并暴露 `finalizeActiveTabSwipeIfNeeded()`。
+    - `VideoDetailRotationBridgeViewController` 在 `gestureRecognizerShouldBegin` 中增加 `transitionCoordinator == nil` 守卫、传入 `velocity` 与 `translation`，并在确认开始返回前调用 `finalizeActiveTabSwipeIfNeeded()`；新增 `gestureRecognizer(_:shouldBeRequiredToFailBy:)`，在开启左右滑时让页内竖向 `UIScrollView`（排除横向可滚分集条）等待系统返回手势判定，彻底消除 `16ms` 竞态窗口。
+  - **单测补强（[VideoDetailTabSwipeNavigationTests.swift](biliTests/VideoDetailTabSwipeNavigationTests.swift)）**：
+    - 补齐零速度位移兜底、弹簧收尾期 `effectiveSelectedTab`、双页 `pendingConfirmationTabs` 过期更新护盾与 `accessibilityElementsHidden`，以及 `VideoDetailRotationBridgeViewController` 对竖/横向 `UIScrollView` 的 `shouldBeRequiredToFailBy` 断言。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0），确认无残留调试日志。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试：`VideoDetailTabSwipeNavigationTests`（5/5）+ `AdaptiveLayoutAndPlayerIdentityTests`（22/22）+ `PrivateMessageScrollGesturePriorityTests`（3/3）合计 **30/30 全部通过**（`3.249s`，0 失败、0 跳过）。
+    - 真实手势 UI 回归：`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` **1/1 通过**（`12.906s`，`** TEST SUCCEEDED **`），完整验证「简介左滑进评论 → 评论右滑回简介且不退页 → 简介中部全局右滑退回首页」。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签与覆盖安装（日志 `build/logs/device-install-Release-20261127-005133.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `9c098040938451e16d01c99b4cf2533b3a13a18724233143de1178599fc6f32c`，原位覆盖安装成功（`databaseSequenceNumber: 8356`，`installationURL: file:///private/var/containers/Bundle/Application/43F48C5D-A433-4F24-BFD8-1822FA6CC0E3/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8356`）装机拉起，待用户实测开启「左右滑切换简介和评论」后的 120Hz 帧率稳定性、快速连滑「评论→简介→全局右滑退回首页」以及关闭开关后的原行为零回归。工作区改动尚未提交或推送。
+
+
+### 2026-11-27（修复开启左右滑切页后，简介页右滑容易误触进入相关推荐视频的问题 — 方案 A 四层防误触收口）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **问题根因**：
+  1. `VideoDetailRotationBridgeViewController.gestureRecognizer(_:shouldRecognizeSimultaneouslyWith:)` 原仅排除 `UITapGestureRecognizer`，对 SwiftUI `Button`（`VideoRouteLink`）底层的 `SwiftUI.UIKitResponderGestureRecognizer` 返回 `true`，导致系统全局右滑返回开始后仍未取消全宽相关推荐行的按压状态。
+  2. 开启左右滑后，竖向 `detailScrollView.panGestureRecognizer` 被 `shouldBeRequiredToFailBy` 延后等待 `horizontalTabSwipe` 与系统返回手势失败；当简介页右滑偏短或带斜角（`|dy| >= |dx|`）导致三者均未认领时，触摸在全宽相关推荐行内抬手即落成正常 `Button` 点击。
+  3. 原 `suppressContentActionsDuringSystemBackGesture()` 仅做 0.45 秒硬编码 `allowsHitTesting` 拦截，既无法取消已落指的按压，也未接入 `VideoRouteLink` / `VideoOwnerRouteLink` 跳转前门控。
+  4. **回归排查中额外发现的 iOS 27 转场边界**：`viewWillDisappear` 必须始终释放 `systemBackGestureDelegateLease` 将原代理交还 `_UIParallaxTransitionPanGestureRecognizer`，否则交互式全局返回即便拖过 `59%` 且正速度 `+424pt/s` 也会在 `.ended` 处被系统判为 `cancelled=1` 弹回。
+- **已实现改动**：
+  - **零重绘触摸位移守卫 + 方向首帧校准（[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)）**：
+    - 新增非 `ObservableObject` 的 `VideoDetailContentTapGuard`（支持水平 `> 10pt` / 总位移 `> 14pt` 熔断、系统返回活跃态、切页动画活跃态与 `0.25s` 尾段防抖，新一次正常落指立即解锁零延迟）及纯被动窗口坐标观察器 `VideoDetailTouchTravelObserverGestureRecognizer`（`touch.location(in: nil)` 避免跟手平移掩盖位移，永不抢占或延迟触摸）。
+    - 校准 `VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture`：新增 `isEdgeBackGesture` 参数保护左边缘首帧零样本，低速拖动手抖时优先采用累计 `translation` 方向，并在关闭开关时同样拒绝纯纵向/左滑内容手势。
+  - **系统返回严格互斥与真实转场生命周期追踪（[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：
+    - `shouldRecognizeSimultaneouslyWith` 不再对 `SwiftUI.UIKitResponderGestureRecognizer` 等内容区手势返回 `true`（竖向滚动优先级统一交给 `shouldBeRequiredToFailBy`）；通过给系统返回手势绑定 target-action 与 `transitionCoordinator` 完成回调追踪真实起止，取代 `0.45s` 硬编码定时器。
+    - `viewWillDisappear` 拆分释放逻辑：交互转场期间始终释放 `systemBackGestureDelegateLease` 保证 iOS 27 `.ended` 正常提交返回，同时保留 `observedSystemBackGestures` 与 `contentTapGuard` 至 `viewDidDisappear` / `prepareForDismantle`。
+  - **推荐卡片与 UP 主跳转门控接入（[VideoRouteLink.swift](bili/Sources/App/VideoRouteLink.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)）**：
+    - 新增 `@Environment(\.shouldAllowVideoRouteTap)` 零重绘闭包，在 `VideoRouteTapLink.open()`、`VideoOwnerRouteLink` 与评论回复回调前统一校验；在 `VideoDetailInteractiveScrollContainerView.slideView` 挂载被动触摸位移观察器。
+  - **单测与 UI 回归补强（[VideoDetailTabSwipeNavigationTests.swift](biliTests/VideoDetailTabSwipeNavigationTests.swift)、[AdaptiveLayoutUITests.swift](biliUITests/AdaptiveLayoutUITests.swift)）**：
+    - 补齐 `VideoDetailContentTapGuard` 全场景、系统返回对模拟 `SwiftUI` 手势/`UITapGestureRecognizer`/`UILongPressGestureRecognizer` 严格互斥、左边缘零样本与低速位移兜底单测；在 `testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` 中新增「在相关推荐区做 26pt 短右滑 + 斜向右下滑均不误触进入相关视频」端到端验证。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0），确认无残留诊断日志。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试：`VideoDetailTabSwipeNavigationTests`（6/6）+ `AdaptiveLayoutAndPlayerIdentityTests`（22/22）+ `RootTabBarVisibilityTests`（4/4）合计 **32/32 全部通过**（0 失败，日志 `build/logs/swipe-tap-guard-green-20261127-123313.log`）。
+    - 真实手势 UI 回归：`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` **1/1 通过**（`14.782s`，`** TEST SUCCEEDED **`；测试通过后终止退出阶段卡住的 `simctl diagnose` 子进程，随后 `xcodebuild` 正常退出 0），完整实证「简介左滑进评论 → 评论右滑回简介不退页 → 简介相关推荐区短右滑/斜向右下滑零误触 → 简介中部全局右滑一步退回首页」。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成最终版 Release 增量构建、校签与覆盖安装（日志 `build/logs/device-install-Release-20261127-123631.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `7c0e730b4431e866590df0a7c4dd661659a7dfe68db02404cd6fb85d4c9a3e54`，原位覆盖安装成功（`databaseSequenceNumber: 8396`，`installationURL: file:///private/var/containers/Bundle/Application/BE8595F3-AC17-4BF8-AF31-900E2C3ADAF8/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8396`）装机拉起，待用户实测在简介页相关推荐视频卡片上反复做右滑返回、半途取消右滑、斜向右滑以及紧接着正常点进相关推荐的手感与零误触表现；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（将全站评论区「最热 / 最新」排序控件升级为纯 iOS 原生 `Menu(primaryAction:)` 轻胶囊按钮 — 方案 1）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **统一原生评论排序控件（[CommentSortControl.swift](bili/Sources/DesignSystem/CommentSortControl.swift)、[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)）**：
+    - 为 `CommentSort` 补充 `shortSortLabel`（「按热度」/「按时间」，等宽三字避免切换抖动）、`menuItemTitle`（「按热度排序」/「按时间排序」）、`symbolName`（`flame` / `clock`）与 `toggled`。
+    - 新增共享原生 SwiftUI 控件 `CommentSortControl`：基于 `Menu(..., primaryAction:)` + 内嵌 `Picker`（带原生勾选 `✓` 与 SF Symbol），外观采用 `.buttonStyle(.bordered)` + `.buttonBorderShape(.capsule)` + `.controlSize(.small)` + `.tint(.secondary)` + `.menuIndicator(.hidden)`，配合 `arrow.up.arrow.down` 图标、`.contentTransition(.numericText())` 与 `.sensoryFeedback(.selection, trigger:)`；轻点一键切换最热↔最新，长按呼出原生 Liquid Glass 菜单，消除视频详情页“双分段控件”撞车与 `124pt` 写死宽度。
+  - **全站评论头统一替换（[VideoDetailCommentsSectionHeader.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionHeader.swift)、[VideoDetailInitialCommentsSection.swift](bili/Sources/Features/VideoDetail/VideoDetailInitialCommentsSection.swift)、[DynamicCommentsHeader.swift](bili/Sources/Features/Dynamic/DynamicCommentsHeader.swift)）**：
+    - 视频详情页评论头、评论加载骨架占位头与动态页评论头统一切换为 `CommentSortControl`（骨架占位态置 `isInteractive: false`，加载前后零跳变）。
+  - **单测与 UI 回归适配（[CommentSortControlTests.swift](biliTests/CommentSortControlTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增 `CommentSortControlTests` 校验双向切换、菜单文案、图标与等宽字数约束。
+    - 将 `VideoDetailFlowUITests` 中 3 处旧 `segmentedControls["评论排序"]` 断言更新为 `buttons["comments.sort"]`，并在 `testVideoDetailCommentSortUsesNativeMenuToggleButton` 中覆盖「轻点一键往返切换 + 长按呼出原生菜单选择」。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/comment-sort-verify-20261127-134210.log`）**：
+    - 单元测试：`CommentSortControlTests`（1/1）+ `VideoDetailTabSwipeNavigationTests`（6/6）合计 **7/7 全部通过**（`0.690s`，0 失败）。
+    - UI 回归：`VideoDetailFlowUITests/testVideoDetailCommentSortUsesNativeMenuToggleButton`（`19.195s`）+ `VideoDetailFlowUITests/testCommentsUIKitListStableAfterSortSwitches`（`27.387s`）合计 **2/2 全部通过**（`** TEST SUCCEEDED **`），验证轻点一键切换、长按原生菜单选择以及排序重载期间头部与首评几何零偏移。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签与覆盖安装（日志 `build/logs/device-install-Release-20261127-134347.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `a805e6728c4b90c3340101b7c229f8387ae136049b28aebdf788fc290130e538`，原位覆盖安装成功（`databaseSequenceNumber: 8420`，`installationURL: file:///private/var/containers/Bundle/Application/3DF9B786-5AAA-4AE8-B424-F0CE67B047B7/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8420`）装机拉起，待用户实测视频详情页与动态页评论区中深浅色下 `⇅ 按热度` / `⇅ 按时间` 轻胶囊观感、轻点一键切换与长按弹出原生勾选菜单的手感，以及前序简介页右滑防误触表现；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（评论区顶部移除标题与数量，改为普通样式“加入评论大军……”评论输入框 + 右侧“热度 / 时间”排序按钮）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **排序文案与统一评论顶栏组件（[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)、[CommentSortControl.swift](bili/Sources/DesignSystem/CommentSortControl.swift)）**：
+    - `CommentSort.shortSortLabel` 去掉「按」字，改为等宽两字 `「热度」` / `「时间」`（菜单展开项仍保留 `按热度排序` / `按时间排序`）。
+    - 新增普通样式输入触发按钮 `CommentComposerTriggerButton`（`ButtonStyle(.plain)` + `Color(uiColor: .secondarySystemFill)` 胶囊背景，左侧显示占位文案 `「加入评论大军……」`，保留 `.accessibilityIdentifier("comments.header")` 兼容已有布局定位测试）及统一顶栏容器 `CommentHeaderBar`（左侧输入触发框 + 右侧原生 `CommentSortControl`）。
+  - **全站评论区顶栏替换与输入弹窗回调打通**：
+    - **视频详情页**（[VideoDetailCommentsSectionHeader.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionHeader.swift)、[VideoDetailInitialCommentsSection.swift](bili/Sources/Features/VideoDetail/VideoDetailInitialCommentsSection.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailCommentsSectionView.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionView.swift)、[VideoDetailCommentsSectionActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionActions.swift)、[VideoDetailEmbeddedCommentsSectionActionsBuilder.swift](bili/Sources/Features/VideoDetail/VideoDetailEmbeddedCommentsSectionActionsBuilder.swift)、[VideoDetailEmbeddedCommentsSectionRenderPack.swift](bili/Sources/Features/VideoDetail/VideoDetailEmbeddedCommentsSectionRenderPack.swift)、[VideoDetailEmbeddedCommentsSection.swift](bili/Sources/Features/VideoDetail/VideoDetailEmbeddedCommentsSection.swift)、[VideoDetailLoadedCommentsContentPage.swift](bili/Sources/Features/VideoDetail/VideoDetailLoadedCommentsContentPage.swift)、[VideoDetailContentPageBody.swift](bili/Sources/Features/VideoDetail/VideoDetailContentPageBody.swift)、[VideoDetailContentPages.swift](bili/Sources/Features/VideoDetail/VideoDetailContentPages.swift)、[VideoDetailCommentsUIKitPage.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsUIKitPage.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：移除顶部「评论」标题与评论数量显示，改为 `CommentHeaderBar`，点击输入框经 `contentTapGuard` 防误触门控后唤起 `RichCommentComposerPresenter`（`openCommentComposer(for: nil)`）；评论首次加载骨架同步采用不可交互的 `CommentHeaderBar` 占位避免加载前后跳变。
+    - **动态与专栏评论区**（[DynamicCommentsHeader.swift](bili/Sources/Features/Dynamic/DynamicCommentsHeader.swift)、[DynamicCommentsSheetContent.swift](bili/Sources/Features/Dynamic/DynamicCommentsSheetContent.swift)、[DynamicComments.swift](bili/Sources/Features/Dynamic/DynamicComments.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift)、[ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift)）：移除动态评论弹窗、动态详情内联评论与专栏详情评论顶部的「全部评论」标题与数量，统一接入 `CommentHeaderBar`，点击输入框唤起对应评论弹窗（`.dynamic`）。
+  - **单测与 UI 回归更新（[CommentSortControlTests.swift](biliTests/CommentSortControlTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 断言 `shortSortLabel` 为「热度」/「时间」且字数等宽、`CommentComposerTriggerButton.placeholder == "加入评论大军……"`。
+    - `testVideoDetailCommentSortUsesNativeMenuToggleButton` 新增验证顶部 `comments.header` 文案为「加入评论大军……」、点击后弹出 `dynamic.comment.composer.editor` 评论编辑器，以及排序按钮轻点切换「热度 ↔ 时间」与长按原生菜单选择。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，日志 `build/logs/comment-header-composer-verify-20261127-140944.log`）**：
+    - 单元测试：`CommentSortControlTests`（1/1）+ `VideoDetailTabSwipeNavigationTests`（6/6）合计 **7/7 全部通过**（0 失败；本次命令漏传 `-parallel-testing-enabled NO` 导致 Xcode 临时创建了测试克隆器执行单测，完成后已核验 `xcrun simctl list devices` 无任何残留克隆，后续复跑应显式保持 `-parallel-testing-enabled NO`）。
+    - UI 回归：`VideoDetailFlowUITests/testVideoDetailCommentSortUsesNativeMenuToggleButton`（`32.500s`）+ `VideoDetailFlowUITests/testCommentsUIKitListStableAfterSortSwitches`（`34.225s`）合计 **2/2 全部通过**（`** TEST SUCCEEDED **`），确认「加入评论大军……」触发框点击可唤起输入弹窗、排序按钮显示「热度 / 时间」且轻点与长按菜单均正常、排序重载期间头部与首评几何距离稳定。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建（日志 `build/logs/device-install-Release-20261127-141326.log`，`** BUILD SUCCEEDED **`），并在设备重连后通过 `SKIP_BUILD=1 ./scripts/install_device.sh` 完成校签、覆盖安装与拉起：`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `38f1b7701cbfade49765da36f9e7a2781502c2fec0156dc713e30c258432e89b`，原位覆盖安装成功（`databaseSequenceNumber: 8436`，`installationURL: file:///private/var/containers/Bundle/Application/9EC4227D-3101-4965-98EF-B88302E81982/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8436`）装机拉起，待用户实测视频详情页、动态评论弹窗、动态详情与专栏详情的评论区顶部样式（普通胶囊输入框「加入评论大军……」点击唤起输入弹窗 + 右侧「热度 / 时间」轻点/长按排序切换）以及深浅色与 Dynamic Type 下的对齐观感；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（将评论区顶部输入框增高至 40pt 标准输入栏高度，并让右侧「热度 / 时间」排序按钮等高对齐）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **顶栏高度比例与左右等高对齐（[CommentSortControl.swift](bili/Sources/DesignSystem/CommentSortControl.swift)）**：
+    - 为 `CommentComposerTriggerButton` 新增 `static let minHeight: CGFloat = 40`，内边距调整为 `.padding(.horizontal, 14)`、`.padding(.vertical, 9)` 并配合 `.frame(maxWidth: .infinity, minHeight: Self.minHeight, alignment: .leading)`，消除原先 `~32pt` 在大屏宽度下过细的视觉失调，并保持 Dynamic Type 自动撑高不截断。
+    - 将右侧 `CommentSortControl` 从 `.controlSize(.small)` 调整为 `.controlSize(.regular)`，并在菜单标签内补充 `.padding(.vertical, 4)`，解决 iOS 27 下原生 `.bordered` 胶囊仅 `32pt` 低于左侧 `40pt` 输入框的问题，使左右两枚控件齐平协调。
+  - **高度契约单测与 UI 回归补强（[CommentSortControlTests.swift](biliTests/CommentSortControlTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 单测补充断言 `CommentComposerTriggerButton.minHeight >= 40`。
+    - `testVideoDetailCommentSortUsesNativeMenuToggleButton` 新增实测断言 `composerTrigger.frame.height >= 39` 且 `abs(composerTrigger.frame.height - sort.frame.height) <= 3`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/comment-composer-height-final-verify-20261127-144429.log`）**：
+    - 单元测试：`CommentSortControlTests` **1/1 通过**（`0.002s`）。
+    - UI 回归：`VideoDetailFlowUITests/testCommentsUIKitListStableAfterSortSwitches`（`31.713s`）+ `VideoDetailFlowUITests/testVideoDetailCommentSortUsesNativeMenuToggleButton`（`51.545s`）合计 **2/2 通过**（`** TEST SUCCEEDED **`），实测确认左侧输入框 `40pt`、右侧排序按钮高度差 `≤ 3pt`、点击输入弹窗与排序切换均正常，且排序重载前后列表头部几何稳定。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、覆盖安装与拉起（日志 `build/logs/device-install-Release-20261127-144704.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `811591924ce79c26110754adcf57da19fa646b4bef2ff9cf67f85e8343092b30`，原位覆盖安装成功（`databaseSequenceNumber: 8452`，`installationURL: file:///private/var/containers/Bundle/Application/30743783-4159-442E-88E1-850A05AFAB9A/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8452`）装机拉起，待用户实测调高至 `40pt` 等高对齐后的评论区顶部输入框与右侧「热度 / 时间」排序按钮观感及点击手感；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（评论顶栏左右控件共用 `CommentHeaderMetrics` 高度与胶囊布局规范，消除全字号/系统版本高度漂移）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **共享高度与胶囊布局规范（[CommentSortControl.swift](bili/Sources/DesignSystem/CommentSortControl.swift)）**：
+    - 抽离 `CommentHeaderMetrics`（`controlMinHeight = 40`、`controlVerticalPadding = 9`、`composerHorizontalPadding = 14`、`sortHorizontalPadding = 13`、`spacing = 10`）。
+    - `CommentSortControl` 不再依赖系统 `.buttonStyle(.bordered)` 的版本相关垂直内边距凑高，改为在 `Menu(primaryAction:)` 内部标签上与左侧 `CommentComposerTriggerButton` 共用同一套 `minHeight = 40`、`.padding(.vertical, 9)` 与 `Color(uiColor: .secondarySystemFill)` `Capsule()` 背景（`.buttonStyle(.plain)`），保留轻点一键切换与长按原生排序菜单的全部原生能力，彻底消除非默认系统字号或 iOS 小版本下左右不等高问题。
+  - **全字号档位单测与严格 UI 等高断言（[CommentSortControlTests.swift](biliTests/CommentSortControlTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增 `testCommentComposerAndSortControlMatchHeightAcrossDynamicTypeSizes`，遍历 `.xSmall`、`.small`、`.large`、`.xxLarge`、`.accessibility1` 共 5 档 Dynamic Type 实测 `UIHostingController.sizeThatFits`，断言左右高度差 `≤ 0.5pt` 且不低于 `40pt`；补齐 `@MainActor` 消除单测编译警告。
+    - `testVideoDetailCommentSortUsesNativeMenuToggleButton` 将左右高度差阈值从 `3pt` 收紧至 `1pt`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/comment-header-parity-clean-20261127-152738.log`）**：
+    - 单元测试：`CommentSortControlTests` **2/2 通过**（`testCommentComposerAndSortControlMatchHeightAcrossDynamicTypeSizes` `0.035s` + `testCommentSortToggleAndPresentationMetadata` `0.000s`）。
+    - UI 回归：`VideoDetailFlowUITests/testCommentsUIKitListStableAfterSortSwitches`（`29.663s`）+ `VideoDetailFlowUITests/testVideoDetailCommentSortUsesNativeMenuToggleButton`（`48.772s`）合计 **2/2 通过**（`** TEST SUCCEEDED **`），确认左右高度差 `≤ 1pt`、轻点一键切换、长按原生菜单选择、点击输入框唤起弹窗及排序重载列表几何稳定。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、覆盖安装与拉起（日志 `build/logs/device-install-Release-20261127-152956.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `f5d0a0c36380221b45afa438a37253fac24155774315c4e23a4564f09ac3eb31`，原位覆盖安装成功（`databaseSequenceNumber: 8488`，`installationURL: file:///private/var/containers/Bundle/Application/2555023E-DDFA-4A90-9129-2A59C84A71F5/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8488`）装机拉起，待用户实测真机当前系统字号（含调小/调大字体）下左侧输入框与右侧「热度 / 时间」排序按钮严格等高齐平的视觉表现及轻点/长按手感；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（实现视频点播发弹幕完整闭环：纯图标 `bubble.and.pencil` 双入口 + 贴键盘样式浮层 + 现役 `AVSynchronizedLayer` 即时上屏与自发边框）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **点播发弹幕接口、禁弹幕状态解析与大会员状态**（[BiliAPIClient+Danmaku.swift](bili/Sources/Services/BiliAPIClient+Danmaku.swift)、[DanmakuService.swift](bili/Sources/Services/DanmakuService.swift)、[ResourceLoadingServices.swift](bili/Sources/Utilities/ResourceLoadingServices.swift)、[AccountAuthModels.swift](bili/Sources/Models/AccountAuthModels.swift)、[MultiAccountSessionModels.swift](bili/Sources/Services/MultiAccountSessionModels.swift)、[SessionStore.swift](bili/Sources/Services/SessionStore.swift)、[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)）：
+    - 新增 `DanmakuPostRequest` / `DanmakuPostResponse` 与 `BiliAPIClient.sendVideoDanmaku`，请求 `POST /x/v2/dm/post`（表单编码、`requireInteractionCSRFContext()` 注入 Cookie/`csrf`、携带微秒级 `rnd` 使 B 站冷却由 90s 降至 5s、单次非幂等请求 `attempts = 1` 防止重发，并映射常见错误码为可读中文提示）。
+    - `DanmakuSegmentProtobufParser` 补解析 `DmSegMobileReply` field 2（`state == 1` 即 UP 主已关闭弹幕），同步缓存至 `DanmakuResourceCache` 并透传至 `VideoDetailViewModel.isDanmakuClosedByOwner`，点击发弹幕前直接拦截提示。
+    - `NavUserInfo` 补解码 `vipStatus`，`SessionStore.isInteractionAccountVIP` 判断是否开放 `60001` 大会员渐变色；`DanmakuSendStylePreference` 持久化至 `LibraryStore`。
+  - **现役 `AVSynchronizedLayer` 弹幕引擎即时上屏与自发外框**（[DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift)、[VideoDetailDanmakuItemSupport.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuItemSupport.swift)、[VideoDetailDanmakuLoadingState.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuLoadingState.swift)、[VideoDetailDanmakuSegmentLoadActions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuSegmentLoadActions.swift)、[VideoDetailDanmakuSupport.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuSupport.swift)）：
+    - `DanmakuItem` 新增 `isSelfSent: Bool = false`；发送成功后写入对应分段内存与 `DanmakuResourceCache`（回拖不丢失），若总弹幕开关关闭则自动开启。
+    - `DanmakuSynchronizedLayerView` 增量合入时仅对包含未物化 `isSelfSent` 弹幕的场景立即触发 `scheduleItems`（零清场、零等待 0.25s 周期，且不影响普通分段的后台预热路径）；`scheduleItem` 对 `isSelfSent` 豁免 `maximumActiveCount` 并在满轨时回落至最早可复用泳道；`rasterizeTextGlyph` 复用已有 CoreGraphics 管线（已自带 VIP 渐变色）补充 `isSelfSent` 圆角描边外框并纳入 `cacheKey`。
+  - **贴键盘弹幕输入浮层与播放联动**（[VideoDetailDanmakuComposer.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuComposer.swift)、[VideoDetailViewContentResolver.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContentResolver.swift)）：
+    - 新建 `VideoDetailDanmakuComposerPresenter`（继承呈现者支持方向并沿呈现链定位顶层控制器，支持竖屏、横屏原生 `AVFullScreenViewController` 全屏与 iPad 分栏，不触发退全屏或误旋转）与 `VideoDetailDanmakuComposerView`（Liquid Glass 浮层、单行限 100 字输入框、`Aa` 切换字号/位置/14 预设色/VIP 渐变/原生 `ColorPicker` 样式面板、按 `cid` 内存保留草稿与 5s 冷却保护）。
+    - 呼起前记录播放状态并自动暂停、锁定发送进度毫秒数；关闭或发送后按原状态恢复播放，并弹出非阻塞轻提示（竖屏开启隐藏弹幕时附带提示）。
+  - **双入口接入（纯图标 `bubble.and.pencil`，不进播放器设置菜单）**（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[VideoDetailToolbarCommentAction.swift](bili/Sources/Features/VideoDetail/VideoDetailToolbarCommentAction.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailToolbarSegmentedPicker.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailToolbarSegmentedPicker.swift)、[VideoDetailViewContent.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContent.swift)、[VideoDetailShellRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellRepresentable.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellSurfaceRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceRepresentable.swift)）：
+    - 在播放器 `NativeControlsGlassGroup` 并入纯图标 `bubble.and.pencil` 圆形玻璃控件（横竖屏均显示，排布 `[清晰度] [发弹幕] [设置]`，非全屏 `38×38` / 全屏 `44×44`，同步原生控件显隐，听视频模式自动隐藏；`makeNativeOptionsMenu` 保持不变）。
+    - 竖屏底栏右下角与分栏底栏按钮替换为同款 `bubble.and.pencil` 发弹幕快捷入口（`video.detail.toolbar-danmaku`）。
+  - **测试新增与适配**（[VideoDanmakuSendingTests.swift](biliTests/VideoDanmakuSendingTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)、[AdaptiveLayoutUITests.swift](biliUITests/AdaptiveLayoutUITests.swift)、[UITestVideoDetailNetworkFixture.swift](bili/Sources/App/UITestFixtures/UITestVideoDetailNetworkFixture.swift)）：
+    - 新增 6 项单测覆盖表单字段与 `rnd`/VIP 渐变、错误码映射、`state == 1` 解析、`vipStatus` 解码、`LibraryStore` 样式持久化以及 `DanmakuSynchronizedLayerView` 满载即时入轨与缓存隔离。
+    - 新增 `testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries` 验证右下角与播放器内双入口排布、弹幕输入浮层与样式面板交互，并同步适配受右下角按钮替换影响的既有测试断言。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/danmaku-send-final-verify-20261127-161259.log`）**：
+    - 单元测试：`VideoDanmakuSendingTests`（6/6）+ `DanmakuSynchronizedLayerTests`（26/26，含后台预热、方向重映射、泳道分配）+ `CommentSortControlTests`（2/2）合计 **34/34 全部通过**（`1.277s`，0 失败）。
+    - UI 回归：`VideoDetailFlowUITests/testVideoDetailCommentSortUsesNativeMenuToggleButton`（`22.747s`）+ `VideoDetailFlowUITests/testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries`（`23.312s`）合计 **2/2 全部通过**（`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建（日志 `build/logs/device-install-Release-20261127-161425.log`，`** BUILD SUCCEEDED **`），首次无线安装遇 `CoreDeviceError 4000` 闪断后，通过 `SKIP_BUILD=1 ./scripts/install_device.sh` 完成校签、覆盖安装与拉起：`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `7fcdfe9e0614bda2509002d907a731081392da7f476b34377caaea7a4c394fb0`，原位覆盖安装成功（`databaseSequenceNumber: 8540`，`installationURL: file:///private/var/containers/Bundle/Application/37308C81-D8DF-4C67-91B3-D8ED952C0DC3/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8540`）装机拉起，待用户登录真实账号后实测：竖屏右下角与播放器内 `[清晰度] [发弹幕] [设置]` 的 `bubble.and.pencil` 观感与点按手感、横屏全屏呼起键盘是否保持全屏与方向稳定、真实调用 `/x/v2/dm/post` 发送滚动/顶部/底部/彩色/大会员渐变弹幕后的即时上屏与自发圆角边框效果，以及 5s 冷却与 UP 主禁弹幕拦截；直播间发弹幕留作后续阶段；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（修复横竖屏播放器控制条缺失发弹幕按钮：将纯图标 `bubble.and.pencil` 挂载至现役自定义浮层 `SurfaceOnlyPlayerOverlayRoot` 并完成横屏全屏端到端验证）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **根因定位**：
+  - `LibraryStore.usesSystemNativePlaybackControlsUI` 固定为 `false`、`usesCustomPlaybackControlsOverlay` 固定为 `true`，视频详情页横竖屏现役播放控制栏始终由 `SurfaceOnlyPlayerOverlayRoot` 渲染；上一轮仅将发弹幕按钮挂入未启用的 `NativeControlsGlassGroup`，且原 UI 测试用条件 `if` 包裹了播放器按钮断言导致未拦截漏挂。
+- **已实现改动**：
+  - **自定义播放器控制条接入发弹幕纯图标按钮（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）**：
+    - 将 `onOpenDanmakuComposer` 从 `VideoDetailShellSurfaceHost` 透传至 `PlayerOverlayHostRoot` 与 `SurfaceOnlyPlayerOverlayRoot`。
+    - 在 `subtitleAndMoreControlsAccessory` 中清晰度（`qualityMenuControl`）与更多设置（`moreControlsButton`）之间新增 `sendDanmakuControlButton`（内部由 `SurfaceOnlyUIKitSendDanmakuButton` 通过 UIKit `UIButton` 承担触摸，避免 `UIHostingController` 内嵌浮层吞点击），使用纯图标 `bubble.and.pencil`（无文字，VoiceOver 标签 `"发弹幕"`，标识 `ui.player.danmaku.send`），复用同款 `.biliPlayerClearGlass(interactive: true, in: Circle())` 与 `.biliPlayerExpandedHitTarget(metrics:)`；竖屏 `28×28`、横屏 `34×34`，听视频纯音频模式下因槽位切换为 `videoListenQuickControls` 自动隐藏。
+  - **横屏弹窗方向锁与紧凑高度微调（[VideoDetailDanmakuComposer.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuComposer.swift)）**：
+    - `VideoDetailDanmakuComposerHostViewController.supportedInterfaceOrientations` 改为优先读取 `AppOrientationLock.resolvedSupportedOrientations(for: window)`，确保就地横屏全屏与原生全屏弹出弹幕输入框时均保持横屏不回弹。
+    - `VideoDetailDanmakuComposerView` 针对 `verticalSizeClass == .compact`（横屏紧凑高度）收紧卡片内边距与垂直间距。
+  - **横竖屏强断言端到端 UI 测试（[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 去掉 `testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries` 中原有的条件 `if`，改为无条件强断言：竖屏播放器 `ui.player.danmaku.send` 位于 `ui.player.quality.quick` 与 `ui.player.more` 之间且点击可弹出输入浮层；进入横屏全屏（`956×440`）后，`ui.player.danmaku.send` 同样严格位于清晰度（`midX = 683`）与设置（`midX = 792`）正中（`midX = 752`），点击可在横屏下直接弹出输入浮层、保持横屏方向、展开样式面板选择「顶部」并干净关闭与退出全屏。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试（日志 `build/logs/danmaku-landscape-verify-20261127-162710.log`）：`VideoDanmakuSendingTests` **6/6 通过**；UI 回归 `VideoDetailFlowUITests/testVideoDetailCommentSortUsesNativeMenuToggleButton` **通过**（`22.006s`）。
+    - 横竖屏发弹幕 UI 端到端测试（日志 `build/logs/danmaku-landscape-verify-20261127-163754.log`，结果包 `Test-bili-2026.11.27_16-37-54-+0800.xcresult`）：`VideoDetailFlowUITests/testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries` **通过**（`53.689s`，`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建（日志 `build/logs/device-install-Release-20261127-163912.log`，`** BUILD SUCCEEDED **`），在唤醒 CoreDevice 连接后通过 `SKIP_BUILD=1 ./scripts/install_device.sh` 完成校签、覆盖安装与拉起：`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `9d95d0802b2ff34ca4f9292b894f68dc53792a352699d042ac86a85148767c0d`，原位覆盖安装成功（`databaseSequenceNumber: 8564`，`installationURL: file:///private/var/containers/Bundle/Application/582D16D6-0383-4D76-ACBB-B9A9C57ACAC7/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8564`）装机拉起，待用户实测横屏与竖屏播放器内 `[清晰度] [发弹幕] [设置]` 的 `bubble.and.pencil` 图标观感、横屏全屏拉起键盘与样式面板的排版体验，以及真实账号发送弹幕后的即时上屏与自发圆角描边效果；直播间发弹幕留作后续阶段；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（落地自定义 Apple Custom Symbol「弹 + 右上笔」`DanmakuCompose.symbolset`，统一替换播放器与竖屏底栏发弹幕图标）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **自定义 SF Symbol 符号模板资源（[DanmakuCompose.symbolset](bili/Assets.xcassets/DanmakuCompose.symbolset)）**：
+    - 按 Apple Custom Symbol Template v3.0 规范生成 `DanmakuCompose.svg` 与 `Contents.json`，覆盖全 9 字重（`Ultralight`–`Black`）× 3 尺寸（`S`/`M`/`L`）共 27 档完整槽位；采用圆角方框右上开口 + 45° 笔尖 + `PingFangSC` CoreText 提取的「弹」字真实贝塞尔纯填充路径（零 `<text>` 依赖、零描边依赖），中号光学高度 `114` 与相邻 `square.and.pencil` / `captions.bubble` / `gearshape.fill` 齐平，支持动态字重、Liquid Glass 液态玻璃着色与深浅色自适应。
+    - `xcrun actool` 全量编译 `bili/Assets.xcassets` 零报错、零警告。
+  - **统一替换双入口发弹幕图标（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[VideoDetailToolbarCommentAction.swift](bili/Sources/Features/VideoDetail/VideoDetailToolbarCommentAction.swift)、[VideoDetailToolbarSegmentedPicker.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailToolbarSegmentedPicker.swift)）**：
+    - 播放器自定义浮层 `SurfaceOnlyUIKitSendDanmakuButton` 与原生控制组 `NativeControlsGlassGroup` 全部切换为 `UIImage(named: "DanmakuCompose")`，随 `UIImage.SymbolConfiguration` 匹配字号与字重。
+    - 竖屏底栏右下角 `VideoDetailToolbarDanmakuAction` 与分栏底栏 `VideoDetailSplitColumnBottomToolbar` 统一切换为 `Image("DanmakuCompose")`。
+  - **测试补强（[VideoDanmakuSendingTests.swift](biliTests/VideoDanmakuSendingTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增 `testDanmakuComposeCustomSymbolLoadsAsSymbolImage` 校验 `UIImage(named: "DanmakuCompose", in: .main, with:)` 非空且 `isSymbolImage == true`。
+    - `testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries` 补充竖屏控制条与底栏右下角同屏截图并已人工放大复核视觉效果。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/danmaku-custom-symbol-verify-20261127-165435.log`，结果包 `Test-bili-2026.11.27_16-54-36-+0800.xcresult`）**：
+    - 单元测试：`VideoDanmakuSendingTests` **7/7 全部通过**（含 `testDanmakuComposeCustomSymbolLoadsAsSymbolImage` `0.014s`）。
+    - UI 端到端测试：`VideoDetailFlowUITests/testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries` **通过**（`54.242s`，`** TEST SUCCEEDED **`），且已导出竖屏实拍截图并局部放大核对播放器 `[1080P+] [弹+笔] [设置] [全屏]` 与底栏右下角液态玻璃圆钮渲染锐利度及光学对齐。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建（日志 `build/logs/device-install-Release-20261127-165642.log`，`** BUILD SUCCEEDED **`），经 `devicectl device info details` 握手唤醒后通过 `SKIP_BUILD=1 ./scripts/install_device.sh` 完成校签与覆盖安装：`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `31c7b7d2db136bae4055880015b50dc88d1f4ac230582d88016cef5687121b9a`，原位覆盖安装成功（`databaseSequenceNumber: 8572`，`installationURL: file:///private/var/containers/Bundle/Application/813F5578-C5A7-44B1-A11B-B7816EA6D4BE/bili.app/`）；自动拉起一步因设备当前锁屏（`FBSOpenApplicationErrorDomain error 7: Locked`）被系统拦截，未自动拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8572`）完成覆盖安装，解锁手机手动打开应用后即可实测自定义「弹 + 右上笔」图标在竖屏播放器、横屏全屏播放器与底栏右下角深浅色模式下的观感，以及真实账号发弹幕全链路；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（将自定义发弹幕符号右上角铅笔改为圆头加号 `+`，并按像素质心严格对齐圆形背景容器视觉中心）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **自定义符号重绘与光学居中校准（[DanmakuCompose.svg](bili/Assets.xcassets/DanmakuCompose.symbolset/DanmakuCompose.svg)）**：
+    - 实测上一版斜铅笔图标在实拍截图中的像素质心相对圆钮中心偏左 `3.2px`（底栏偏左 `3.7px`、偏下 `3.4px`）。
+    - 将右上角斜铅笔替换为与圆角方框同线宽、同圆端帽的对称加号 `+`（`+` 中心 `(80.5, 19.5)`，臂长 `12.5`，与方框右上开口保持等距留白；`PingFangSC` 「弹」字置于 `(48.2, 52.2)` 消除任何贴边或碰撞）。
+    - 生成全 27 档（9 字重 × 3 尺寸）时先逐档光栅计算真实像素质心（与方框中心按 70%/30% 加权得光学中心 `(49.5, 50.5)`），将该光学中心精准对齐符号模板中心 `(colX, Baseline - capHeight/2)`，并强制 `left-margin` / `right-margin` 关于 `colX` 严格对称，使 UIKit 与 SwiftUI 均将其视觉重心精准落在下方圆形液态玻璃容器几何中心。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）；`xcrun actool` 全量编译 `bili/Assets.xcassets` 零报错、零警告。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/danmaku-plus-symbol-verify-20261127-170420.log`，结果包 `Test-bili-2026.11.27_17-04-21-+0800.xcresult`）**：
+    - 单元测试：`VideoDanmakuSendingTests` **7/7 通过**（含 `testDanmakuComposeCustomSymbolLoadsAsSymbolImage` `0.017s`）。
+    - UI 端到端测试：`VideoDetailFlowUITests/testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries` **通过**（`52.915s`，`** TEST SUCCEEDED **`）。
+    - 实拍像素质心复测（3× 局部放大裁切核验）：播放器 `danmaku.send` 相对 `84×84px` 圆钮中心质心偏移由 `(-3.2px, +1.2px)` 收敛至 **`(-1.4px, -0.7px)`**（约 `-0.47pt, -0.23pt`，与隔壁系统 `gearshape.fill` 的 `(-1.0px, 0.0px)` 基本齐平），底栏右下角液态玻璃圆钮肉眼与像素均严格居中。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签与原位覆盖安装（日志 `build/logs/device-install-Release-20261127-170633.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `1d615e14e7d2c25d17ca7ce7fd7dd21b93aba69ef88cf9e7dacf41256db1b176`，原位覆盖安装成功（`databaseSequenceNumber: 8580`，`installationURL: file:///private/var/containers/Bundle/Application/9036766C-61DC-4222-8A90-36F823463051/bili.app/`）；自动拉起一步因设备锁屏（`FBSOpenApplicationErrorDomain error 7: Locked`）未执行。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8580`）完成覆盖安装，解锁手机点开应用即可实测新版「弹 + 右上加号」图标在横竖屏播放器圆钮及底栏右下角液态玻璃圆钮内的视觉居中观感与发弹幕交互；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（弹幕输入框升级为自动软折行自适应多行 `UITextView`，支持横竖屏限高滚动、回车直发与中文拼音安全截断）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **多行自适应弹幕编辑器与输入栏排版（[VideoDetailDanmakuComposer.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuComposer.swift)）**：
+    - 新增 `DanmakuComposerTextView`（`UITextView` 子类，内置随 `textContainerInset` 像素对齐的 `placeholderLabel`、支持 `Dynamic Type`、通过 `measuredFittingHeight(forWidth:maxLines:)` 精确计算高度与滚动切换阈值）及 `DanmakuAutoGrowingTextView`（`UIViewRepresentable`，通过 `sizeThatFits` 无延迟驱动 SwiftUI 高度变化）。
+    - 自动软折行增高：**竖屏最多展开至 4 行**、**横屏紧凑高度（`verticalSizeClass == .compact`）最多展开至 2 行**，超过上限自动开启内部上下滚动，清空或缩短后自动回缩至单行（`38pt`）并复位滚动偏移。
+    - 键盘与输入法体验：`returnKeyType = .send`（`enablesReturnKeyAutomatically = true`），非组词态下按键盘回车直接触发发送不插入空换行；粘贴含 `\r\n`/`\n` 的长文本自动拍平为空格并按 100 字剩余配额精准截断；中文拼音组词态（`markedTextRange != nil`）放行输入、不打断候选词。
+    - 视觉细节：输入框外框从 `Capsule()` 改为 `RoundedRectangle(cornerRadius: 19, style: .continuous)`（单行与胶囊一致、多行不挤压两侧文字）；外层 `HStack` 改为 `.bottom` 底部对齐（`Aa` 与发送按钮 `1pt` 底部留白兼顾单行垂直居中与多行底行固定）；80 字起字数计数（`80/100`）与清空键固定在输入框右下角。
+  - **测试新增与适配（[VideoDanmakuSendingTests.swift](biliTests/VideoDanmakuSendingTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增 2 项 `@MainActor` 单测：`testDanmakuComposerTextViewAutoGrowsAndClampsByOrientationMaxLines`（单行基准、多行增高、横竖屏 2/4 行封顶与 `isScrollEnabled` 切换）、`testDanmakuAutoGrowingTextViewReturnSubmitsAndPasteSanitizesAt100Chars`（回车直接触发提交、粘贴多行拍平及 100 字截断）。
+    - UI 测试将编辑器查询同步至 `app.textViews["video.detail.danmakuComposer.editor"]`，并在 `testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries` 中补充真实输入长中文弹幕触发多行增高（`> singleLineHeight + 12`）、点击清空回缩（`<= singleLineHeight + 2`）以及多行实拍截图复核。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/danmaku-multiline-verify-20261127-180939.log`，结果包 `Test-bili-2026.11.27_18-09-40-+0800.xcresult`）**：
+    - 单元测试：`VideoDanmakuSendingTests` **9/9 全部通过**（`0.215s`，含 2 项新增多行编辑器单测）。
+    - UI 端到端测试：`VideoDetailFlowUITests/testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries`（`59.684s`）+ `VideoDetailFlowUITests/testVideoDetailToolbarCommentComposerIsAvailableByDefault`（`13.705s`）合计 **2/2 全部通过**（`** TEST SUCCEEDED **`），并已人工复核 3 行折行实拍截图（圆角、底对齐按钮、右下角清空键与中文键盘发送键均正常）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、覆盖安装与拉起（日志 `build/logs/device-install-Release-20261127-181227.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `4a213cd442de4a2a84f1dbf214839893d2f636b67f7a9946a3e71a5c553d7d36`，原位覆盖安装成功（`databaseSequenceNumber: 8588`，`installationURL: file:///private/var/containers/Bundle/Application/99D3CBA8-30A9-49A4-90B8-F822866B6A38/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8588`）装机拉起，待用户实测竖屏（最多 4 行）与横屏（最多 2 行）下输入长弹幕的自动软折行手感、超出上限后的内部滚动、中文拼音在 80–100 字临界区的输入稳定性以及键盘右下角发送键直发体验；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（按屏幕宽度动态适配 `16pt / 20pt` 页边距，并落地 PiliPlus 评论区可借鉴排版与信号增强）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示约束）。
+- **已实现改动**：
+  - **全仓按屏宽动态适配 `16pt / 20pt` 页边距（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift)、[DynamicCommentReplySheets.swift](bili/Sources/Features/Dynamic/DynamicCommentReplySheets.swift)、[DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift)）**：
+    - 参照 Apple HIG / UIKit `systemMinimumLayoutMargins` 规则，新增 `LibraryStore.standardPageHorizontalInset(forWidth:)`（断点 `414pt`：`< 414pt` 紧凑屏/标准机型/窄 Slide Over 返回 `16pt`，`≥ 414pt` Plus/Pro Max/常规 iPad 返回 `20pt`；iPhone 端按短边判定避免横屏跳变），并将 `AdaptiveLayoutPolicy.horizontalInset` 的 `.compact` 档位与动态楼中楼硬编码 `20pt` 全部收口到同一套动态逻辑。
+  - **评论社区信号编解码（[BiliModels.swift](bili/Sources/Models/BiliModels.swift)、[BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift)）**：
+    - 为 `Comment` 新增 `isPinned`、`isUpLiked`、`isUpReplied`（严禁解析/暴露任何 IP 属地字段），支持从 HTTP JSON（`top_replies`、`up_action.{like,reply}`、`reply_control.{up_like,up_reply,is_up_top,is_admin_top,is_vote_top}`）与 gRPC `BiliReplyMainListCodec`（`MainListReply` 置顶槽 `4/5/6/14` 及 `ReplyControl` 字段 `2/3/12`）双通道完整解码。
+  - **评论排版、行距、缩进分隔线与视频/动态双侧对称（[CommentTypography.swift](bili/Sources/DesignSystem/CommentTypography.swift)、[BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift)、[CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift)、[VideoDetailCommentRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRow.swift)、[VideoDetailCommentRowHeader.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRowHeader.swift)、[VideoDetailCommentDisplayModels.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDisplayModels.swift)、[CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift)、[VideoDetailCommentRowReplyPreviewSection.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRowReplyPreviewSection.swift)、[VideoDetailCommentReplyPreview.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPreview.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailCommentsSectionLoadedList.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionLoadedList.swift)、[VideoDetailCommentRepliesLoadedList.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesLoadedList.swift)、[DynamicCommentRow.swift](bili/Sources/Features/Dynamic/DynamicCommentRow.swift)、[DynamicCommentRowHeader.swift](bili/Sources/Features/Dynamic/DynamicCommentRowHeader.swift)、[DynamicCommentRowModels.swift](bili/Sources/Features/Dynamic/DynamicCommentRowModels.swift)、[DynamicCommentText.swift](bili/Sources/Features/Dynamic/DynamicCommentText.swift)、[DynamicCommentReplyPreviewViews.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyPreviewViews.swift)、[DynamicCommentsListContent.swift](bili/Sources/Features/Dynamic/DynamicCommentsListContent.swift)）**：
+    - 统一 `CommentRowMetrics`（一级与二级评论头像统一为 `36pt` + `10pt` 间距 = `46pt` 正文起始列），评论行距由 `2pt` 提升至 `3pt`（与信息流对齐）。
+    - 新增克制原生标签：时间行左侧展示 `置顶` 轻底色标签（不挤压昵称），正文下方展示 `UP主觉得很赞` 中性胶囊，回复入口按 `isUpReplied` 展示 `UP主等人 · N 条回复` / `UP主 · 1 条回复`。
+    - `BiliEmoteText` 新增 `showsLeadingUPBadge` 行内 `NSTextAttachment` 渲染与缓存键隔离，视频与动态回复预览行中作者为 UP 主时在昵称后内联展示 `UP` 徽标。
+    - 视频评论（UIKit TableView & SwiftUI）、动态评论及两边楼中楼列表项分隔线均改为对齐正文列左侧缩进（`horizontalPadding + 46pt`），不切断头像列。
+  - **楼中楼顶栏统计与「热度 / 时间」排序切换（[CommentSortControl.swift](bili/Sources/DesignSystem/CommentSortControl.swift)、[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)、[VideoDetailCommentThreadState.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentThreadState.swift)、[VideoDetailCommentThreadRenderSnapshots.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentThreadRenderSnapshots.swift)、[VideoDetailCommentThreadRenderStore.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentThreadRenderStore.swift)、[VideoDetailRenderStoreSyncActions.swift](bili/Sources/Features/VideoDetail/VideoDetailRenderStoreSyncActions.swift)、[VideoDetailCommentThreadRenderStoreReplies.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentThreadRenderStoreReplies.swift)、[VideoDetailCommentReplyPageActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPageActions.swift)、[VideoDetailCommentThreadActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentThreadActions.swift)、[VideoDetailReplySheetActions.swift](bili/Sources/Features/VideoDetail/VideoDetailReplySheetActions.swift)、[VideoDetailSheetContentBuilder.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetContentBuilder.swift)、[VideoDetailCommentRepliesSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheet.swift)、[VideoDetailCommentRepliesSheetContentHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheetContentHost.swift)、[DynamicCommentReplyModels.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyModels.swift)、[DynamicCommentReplyStore.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyStore.swift)）**：
+    - `CommentSortControl` 新增 `.compact` 紧凑样式并新增共享 `CommentRepliesHeaderBar`（左侧 `相关回复共 N 条`、右侧 `热度 ↔ 时间` 排序切换），同时接入视频与动态楼中楼弹层；`fetchCommentReplies` 映射 `.hot -> sort=2`、`.time -> sort=1`，切换排序时重置分页并按服务端顺序覆盖预览序。
+  - **测试更新与补强（[DynamicInteractionAndDetailTests.swift](biliTests/DynamicInteractionAndDetailTests.swift)、[AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)、[CommentTypographyTests.swift](biliTests/CommentTypographyTests.swift)、[BiliReplyMainListCodecTests.swift](biliTests/BiliReplyMainListCodecTests.swift)、[DynamicDetailNavigationTests.swift](biliTests/DynamicDetailNavigationTests.swift)）**：
+    - 更新并补充屏宽动态页边距（`<414pt -> 16pt`、`≥414pt -> 20pt`、紧凑横屏短边判断）、`bodyLineSpacing == 3`、行内 UP 徽标缓存与附件渲染、gRPC/HTTP 评论三项信号解码以及视频/动态楼中楼排序切换单测。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试（日志 `build/logs/comment-layout-unit-verify-20261127-213359.log` + `build/logs/comment-replies-contract-20261127-213833.log`）：**77/77 全部通过**（`AdaptiveLayoutAndPlayerIdentityTests` 22/22、`DynamicDetailNavigationTests` 25/25、`DynamicInteractionAndDetailTests` 15/15、`CommentTypographyTests` 5/5、`BiliReplyMainListCodecTests` 3/3、`HomeFeedImagePrefetchPolicyTests` 3/3、`CommentSortControlTests` 2/2、`BiliAPIClientRequestContractTests` 2/2，`** TEST SUCCEEDED **`）。
+    - UI 端到端测试（日志 `build/logs/comment-layout-and-margin-verify-20261127-212709.log`，结果包 `/tmp/comment-layout-verify-20261127-212709.xcresult`）：**5/5 全部通过**（`CommentSpacingUITests` 2/2 含无障碍字号严格 0.0pt 对齐，`VideoDetailFlowUITests` 3/3 覆盖评论 UIKit 列表滚动、排序切换与原生排序菜单），并已导出实拍截图人工复核 36pt 头像、3pt 行距及正文缩进分隔线效果。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签与原位覆盖安装（日志 `build/logs/device-install-Release-20261127-213900.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `555068493b9906a2e7a155c1ca46c93b59f3a1572e5c36e2b6399148e2461d63`，原位覆盖安装成功（`databaseSequenceNumber: 8636`，`installationURL: file:///private/var/containers/Bundle/Application/7020C907-1C74-4EAB-B2E3-11E0F1362713/bili.app/`）；自动拉起一步因设备锁屏（`FBSOpenApplicationErrorDomain error 7: Locked`）被系统拦截，未自动拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8636`）完成覆盖安装，解锁手机手动打开应用后可实测真实评论区的 `置顶` / `UP主觉得很赞` / `UP主等人 · N 条回复` / 预览行内联 `UP` 徽标、正文列对齐的缩进分隔线、`3pt` 行距以及楼中楼顶栏 `相关回复共 N 条` 与 `热度 ↔ 时间` 排序切换；`< 414pt` 小屏 `16pt` 页边距已通过 `AdaptiveLayoutPolicy` 与 `LibraryStore` 单元测试覆盖，尚未在实体小屏 iPhone 上目视实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（视频暂停时取消缩小画面，改为手动上滑由简介/评论整页覆盖视频窗口至状态栏下方，任意位置下滑跟手露出视频）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **暂停态覆盖状态机与播放器不缩小约束（[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)）**：
+    - 调整 `supportsInteractiveCollapse` 仅在**播放态**的 4:3/1:1/9:16 高视频生效，`minimumPlayerHeight` 收口为 `standardPlayerHeight`（无论播放或暂停，视频窗口均不再缩小到 `54pt` 折叠条），`contentTopInset` 保持稳定 `expandedPlayerHeight`。
+    - 新增纯几何状态机 `VideoDetailPausedContentCoverState`：
+      - 暂停瞬间绝不自动覆盖（`coverOffset` 维持 `0`，冻结当前播放器高度），仅在暂停后检测到用户手动拖动（`.tracking` / `.interacting`）才武装覆盖更新；
+      - 手动上滑 1:1 提升内容页覆盖静止的视频窗口，直至完全覆盖到状态栏下方（不展示 54pt 折叠条）；
+      - 覆盖后在简介/评论任意滚动位置只要用户手动下滑，即 1:1 跟手拉下内容页重新露出完整视频（不丢失当前浏览位置）；
+      - 惯性减速阶段按同向方向过滤，屏蔽顶部/底部橡皮筋回弹误触发，并保持 `coverOffset <= currentScrollOffset` 不变量（点击状态栏回顶自动复位）。
+  - **纯 UIKit 120Hz 命中裁剪与零重建分层覆盖（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）**：
+    - 新增非 `ObservableObject` 的 `VideoDetailContentHitTestMaskDriver`，将 `visibleTopY` 直接写入简介 `VideoDetailInteractiveScrollContainerView` 与评论 `VideoDetailCommentsTableContainerView` 的 `hitTest(_:with:)`，保证拖拽全程不重建内容树，且半覆盖时上方裸露的视频区域（`point.y < visibleTopY`）100% 透传触摸事件到底层播放器。
+    - `VideoDetailSwiftUIContainer` 在 `coverOffset > 0.5` 时将内容层以 `VideoDetailContentCoverShape`（顶部 `0 -> 12pt` 动态圆角 + 过渡期向上柔光阴影，贴顶时平滑淡出）盖在播放器上层；横滑切页（`VideoDetailHorizontalTabSwipeController`）消费 `visiblePlayerFrame`，支持在覆盖区域上半屏直接左右滑切简介/评论，并在切入未滚动页时自动对齐 `max(storedOffset, coverOffset)` 消除顶部留白。
+    - 覆盖态下若外部/耳机/控制中心恢复播放，自动平滑收起覆盖层并按 `-previousCoverOffset` 回补滚动位置，避免顶部内容被重新露出的视频遮挡。
+    - 简介与评论滚动容器上报虚拟偏移前统一按 `[minY, maxY]` 钳制，消除触底回弹对覆盖偏移的干扰，并在 `VideoDetailCommentsTableViewHost` 拖拽期关闭隐式动画保证 120Hz 跟手。
+  - **测试更新与补强（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增并更新单测覆盖：播放中滚动后暂停绝不自动覆盖、无手势残余偏移不覆盖、手动上滑 1:1 覆盖至状态栏且 `playerFrame.height` 不缩小、触底减速回弹不抖动、覆盖态切页自动对齐顶部、任意位置手动下滑 1:1 露出视频、恢复播放自动退盖并回补偏移。
+    - 更新 `testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll` 与 `testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll` 端到端验证简介与评论双侧「不缩小视频 + 手动上滑覆盖至状态栏 + 下滑恢复露出」，并将调试探针 `ui.videoDetail.contentCoverFrame` 置于视图底层避免影响无障碍命中。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试（日志 `build/logs/paused-cover-unit-final-20261127-224218.log`）：**54/54 全部通过**（`PlaybackDetailSharedLayoutTests` 48/48、`VideoDetailTabSwipeNavigationTests` 6/6，`** TEST SUCCEEDED **`）。
+    - UI 端到端测试（日志 `build/logs/paused-cover-verify2-20261127-223641.log`，结果包 `/tmp/paused-cover-verify2-20261127-223641.xcresult`）：**3/3 全部通过**（`testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`、`testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`、`testCommentsUIKitListStableAfterFullscreenRoundTrip`），并已导出实拍截图人工复核未覆盖、半覆盖（视频居中播放钮零偏移零缩放）与完全覆盖到状态栏下方（无顶部残留阴影）视觉效果。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261127-224253.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `1af6ad33541d9ab3d14451a336333dbfb211da02941e6d218851e71069ce8d65`，原位覆盖安装成功（`databaseSequenceNumber: 8660`，`installationURL: file:///private/var/containers/Bundle/Application/8C5F7EBC-45F2-45B2-96FA-C7C8BAA95979/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8660`）完成装机并拉起，待用户在真机实测：播放中滑到评论中段后点击暂停不自动覆盖、暂停后手动上滑简介/评论跟手覆盖视频到状态栏下方、半覆盖态点击上方露出视频画面正常交互、覆盖后任意位置下滑立即露出视频、覆盖态左右横滑切页以及耳机/控制中心恢复播放自动退盖手感；工作区改动尚未提交或推送。
+
+
+### 2026-11-27（暂停态覆盖下拉改为纯 UIKit 同步刚性整体下移，彻底消除下拉时的相对滑动）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示约束）。
+- **根因定位**：
+  1. V1 由 SwiftUI `.clipShape(VideoDetailContentCoverShape)` 驱动顶部覆盖边缘，经 `objectWillChange.send()` 在下一帧才生效，比 UIKit `UIScrollView`/`UITableView` 的 `bounds.origin.y` 慢 1–2 帧；下拉时列表先往下滚动而裁剪顶边滞后一帧，肉眼直接看到顶部内容相对滑动。
+  2. V1 状态机与滚动宿主中 `> 0.25pt` / `> 0.5pt` 的节流阈值在 120Hz 慢速下拉时会吞掉微小单帧位移，导致 `coverOffset` 漏更。
+  3. 下拉露出视频阶段允许 `UITableView` / `UIScrollView` 自身内部滚动，会触发上方 cell 复用与行高修正叠加相对滑动。
+- **已实现改动**：
+  - **刚性下拉锁滚动状态机与原子交接（[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)）**：
+    - 新增 `VideoDetailPausedCoverScrollStep` 与 `VideoDetailPausedContentCoverState.rigidPullDownY`，引入 `consumeScrollDelta(rawDelta:currentVirtualOffset:isPaused:isDragging:maxCoverDistance:locksScrollOnUncover:)`、`consumeRigidPullDownHandoff()`、`completeAnimatedUncoverToZero()`、`completeAnimatedReCover(maxCoverDistance:)` 与 `restoreInterruptedAnimation(...)`。
+    - 取消 `0.25pt` 吞步阈值（改为 `> 0.01pt`），在暂停覆盖态手动下拉时返回 `pinBackDelta = consumed` 锁死列表自身滚动，同时把下拉位移累加到 `rigidPullDownY` 驱动整页 GPU 刚性平移；当 `coverOffset` 降回 `0`、松手停稳 `.idle`、切页或恢复播放时，单帧原子将 `rigidPullDownY` 交接为 `contentOffset.y -= shift` 并重置 `transform = .identity`（视觉零跳变）。
+  - **纯 UIKit 3 层同步覆盖壳层与原生弹簧动画（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：
+    - 新增 `VideoDetailContentCoverAppearance` 与 `VideoDetailCoverSheetChrome`（三层容器：`container` → `topShadowView` + `coverSheetView`［独占垂直 `transform.ty` 与同步 `CAShapeLayer` 顶圆角遮罩］ → `slideView`［继续由 `tabSwipeDriver` 独占水平 `transform.tx`］），彻底与左右横滑切页解耦。
+    - 升级 `VideoDetailContentHitTestMaskDriver`：在 `scrollViewDidScroll` 同步消费增量（`CATransaction.setDisableActions(true)` 同帧更新遮罩与 `transform.ty`，120Hz 全程零 SwiftUI `body` 重建），在 `scrollViewWillEndDragging` 接管下拉快滑（`velocityY < -0.18` 刚性滑落至完全露出视频后单帧交接）、中途向上回甩（`velocityY > 0.18` 刚性回弹）及轻放松手止停（交由 `.idle` 单帧交接）；被再次触碰打断时按 `fractionComplete` 精确回写瞬时几何。
+    - `VideoDetailSwiftUIContainer` 移除滞后的 SwiftUI `.clipShape(VideoDetailContentCoverShape)`、顶部阴影 overlay 与 `.animation`，改为暂停态/退盖动画期间保持内容层位于 `.zIndex(2)`（播放态恢复 `.zIndex(0)` 与原行为一致），并将外层 `Color.clear` 背景从命中链移除，确保未覆盖/半覆盖时播放器区域 100% 透传点击。
+  - **测试补强（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增 `testVideoDetailPausedCoverRigidPullDownPinsScrollOffsetWithZeroRelativeSliding`，覆盖 120Hz `0.15pt/帧 × 400` 慢速下拉零丢步锁滚动、中途上推反转、跨 `coverOffset == 0` 单帧原子交接视觉连续性。
+    - 简介与评论两条 UI 端到端用例均新增「全覆盖后慢速下拉半程」刚性精度断言（校验内容标记/可见评论行下移距离与覆盖顶边下移距离一致，误差 `<= 2.5pt`）并保存实拍截图。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试（首次联合运行，见任务日志 `task-1750.log`）：**55/55 全部通过**（`PlaybackDetailSharedLayoutTests` 49/49 含新增刚性下拉单测、`VideoDetailTabSwipeNavigationTests` 6/6）。
+    - UI 端到端测试：**3/3 全部通过**——简介刚性下拉用例 `testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll` 于首轮即通过（`25.897s`）；首轮两条评论用例因另一工程并发使用同一台模拟器抢占前台并注入滑动事件误败（录屏逐帧已确证），模拟器空闲后重跑（结果包 `/tmp/rigid_cover_comments.xcresult`）两条全部通过（`testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll` `31.941s` + `testCommentsUIKitListStableAfterFullscreenRoundTrip`，`** TEST SUCCEEDED **`）。已人工复核简介与评论全覆盖及半程慢速下拉截图，确认顶部文字/评论行与圆角顶边像素级同步下移、零相对滑动。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261127-232056.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `7be5033d46df761dc10f355169e446ce6900745c2fb8a888785a267d01249e07`，原位覆盖安装成功（`databaseSequenceNumber: 8684`，`installationURL: file:///private/var/containers/Bundle/Application/2F35C71F-FEC7-499D-A3BE-2716894CB3B9/bili.app/`）并成功拉起。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8684`）完成装机并拉起，待用户在真机实测：暂停覆盖视频后在简介页与评论页任意位置慢速下拉/快滑下拉/中途反向回推的整体刚性跟手感（确认零相对滑动与交接无跳动）、半露视频时点击视频播放/控制栏透传、覆盖态左右横滑切页以及外部恢复播放时的刚性退盖手感；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（暂停态覆盖重构为嵌套原生 `UIScrollView` 独立 Sheet 面板 + 顶部胶囊把手，根除假裁剪、回拨与底部边缘色带）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示约束）。
+- **演进动机**：
+  - V1/V2 依赖外层 `CAShapeLayer` 假裁剪与 `pinBackDelta` 反向回拨模拟面板覆盖，仍存在回拨/原子交接边界复杂度；改为真实嵌套滚动独立面板结构后，内容列表自身 `topInset = 0`，面板整体平移期间列表 `contentOffset` 完全不动，从数学与布局层彻底消除相对滑动和交接跳动。
+- **已实现改动**：
+  - **统一独立面板几何与吸附策略（[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)）**：
+    - 新增 `VideoDetailContentSheetConfiguration`（统一描述 `restingTopY`、`minimumTopY`、`maxTravel`、`sheetTopY`、圆角 `0 -> 14pt`、过渡阴影透明度、顶部固定 `18pt` 把手栏高度与胶囊透明度）与 `VideoDetailContentSheetPolicy.snapTargetOffset(...)`（把手拖拽按速度和投影干净吸附至全覆/全露；内容区正常拖动支持快滑到底/全露与 12pt 边缘磁吸）。
+    - 精简 `VideoDetailPausedContentCoverState` 为轻量状态记录，彻底移除 `VideoDetailPausedCoverScrollStep`、`rigidPullDownY` 及旧回拨状态机。
+  - **真实嵌套 `UIScrollView` 独立面板壳层（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：
+    - 新增纯 UIKit（非 `ObservableObject`）`VideoDetailContentSheetDriver`、`VideoDetailSheetOuterScrollView`、`VideoDetailSheetGrabberView`（顶部 `18pt` 固定高度、播放态隐藏胶囊、暂停态显露胶囊并支持轻点切换覆盖/露出或任意滚动位置抓把手直拉）与 `VideoDetailNestedSheetChrome`。
+    - 简介与评论共用一套独立面板外层 `UIScrollView`：上方透明区 `hitTest` 100% 透传给底层播放器，仅与当前页内部垂直滚动容器同时识别手势，与左右横滑切页（`VideoDetailHorizontalTabSwipeController`）彻底解耦；双侧面板实时同步 `outerOffset` 与 `configuration`，覆盖态横滑切页零跳变。
+    - 关闭 `VideoDetailSheetOuterScrollView` 的四向系统 `EdgeEffect`（`top/bottom/left/rightEdgeEffect.isHidden = true`），避免 iOS 26/27 外层滚动容器默认 `bottomEdgeEffect` 与内层软边缘模糊叠加而在底部工具栏后方产生深灰色硬边色带。
+    - 全仓清理所有旧 `hitTestMaskDriver` / `VideoDetailContentCoverAppearance` / `VideoDetailCoverSheetChrome` / `VideoDetailPausedCoverScrollStep` / `rigidPullDownY` 符号（`grep` 确认为空）。
+  - **测试更新与补强（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增 `testVideoDetailNestedSheetConfigurationGrabberPolicyAndZeroRelativeSlideGeometry` 覆盖独立面板几何、把手吸附策略与零相对滑动不变量。
+    - 简介与评论双侧端到端 UI 用例均验证顶部把手跨中线刚性下拉（`150pt`）的零相对滑动与松手吸附，并保存 6 张关键态实拍截图复核。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试（结果包 `/tmp/nested_sheet_verify2.xcresult`）：**55/55 全部通过**（`PlaybackDetailSharedLayoutTests` 49/49、`VideoDetailTabSwipeNavigationTests` 6/6）。
+    - UI 端到端测试：**4/4 全部通过**——
+      - `VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`（通过，结果包 `/tmp/nested_sheet_verify2.xcresult`）
+      - `VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`（通过，结果包 `/tmp/nested_sheet_verify2.xcresult`）
+      - `VideoDetailFlowUITests/testCommentsUIKitListStableAfterFullscreenRoundTrip`（首轮与并发测试抢占模拟器后单独复跑一次性通过，`50.845s`，结果包 `/tmp/nested_sheet_fullscreen_retest.xcresult`）
+      - `AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack`（补测横滑切页与仅简介全局右滑手势兼容性一次性通过，`14.088s`，结果包 `/tmp/nested_sheet_swipe_check.xcresult`）
+    - 6 张实拍截图（评论初始态、半覆盖、全覆盖、把手刚性下拉、简介全覆盖、简介把手刚性下拉）已逐张人工目视确认：关闭外层四向 `EdgeEffect` 后底部液态玻璃边缘恢复纯净无色带，顶部胶囊把手、圆角过渡及刚性零相对滑动均正常。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-000640.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `39d91caf2302535397421f2c3af9e7809f415fb3882e7a64719d638e204d1289`，原位覆盖安装成功（`databaseSequenceNumber: 8716`，`installationURL: file:///private/var/containers/Bundle/Application/B48C5C27-EA4E-49F7-894D-637CF097E2A7/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8716`）完成装机并拉起，待用户在真机实测：暂停后手动上滑简介/评论独立面板覆盖至状态栏、任意深滚动位置直接拖顶部胶囊把手下拉露出视频或轻点把手切换展开/收起、列表到顶继续下拉自然露视频、覆盖态左右横滑切页同步以及底部液态玻璃软边缘在深/浅色模式下的实际观感；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（独立覆盖面板顶部改为直角并移除顶部过渡阴影层）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)**：移除 `VideoDetailContentSheetConfiguration.cornerRadius(forOuterOffset:)` 与 `shadowOpacity(forOuterOffset:)`。
+  - **[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)**：彻底删除 `VideoDetailNestedSheetChrome.TopShadowView` 阴影层及其布局/透明度更新，移除 `sheetView` 的圆角遮罩与动态 `cornerRadius`（全程保持 `0` 顶部直角），保留顶部胶囊把手与全部独立滚动/刚性下拉交互。
+  - **[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)**：更新 `testVideoDetailNestedSheetConfigurationGrabberPolicyAndZeroRelativeSlideGeometry`，校验真实 `VideoDetailNestedSheetChrome` 的 `sheetView.layer.cornerRadius == 0` 且 `outerScrollView.subviews.count == 1`（无顶部阴影视图）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **单元测试（`iPhone 18 Pro Max` / iOS 27.0，共享 `Xcode-27` 缓存，日志 `build/logs/unit-tests-custom-20261128-001337.log`）**：**55/55 全部通过**（`PlaybackDetailSharedLayoutTests` 49/49、`VideoDetailTabSwipeNavigationTests` 6/6，耗时 `22s`，`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-001400.log`）：`** BUILD SUCCEEDED **`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `cab1fd174b9e5d9c13e936a945e8dedf9f608dbf8e9ebafa1725266d62678e63`，原位覆盖安装成功（`databaseSequenceNumber: 8732`，`installationURL: file:///private/var/containers/Bundle/Application/96B9D5A9-F5FD-42CC-B745-8700EE065196/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮为纯视觉样式精简（去圆角、去顶部阴影层），未重跑 UI 端到端测试；已在 `RCe2027`（`databaseSequenceNumber: 8732`）完成装机并拉起，待用户真机目视确认直角顶边与无阴影过渡观感；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（方案 A：全覆盖无缝透顶至状态栏 + 透明胶囊把手 + 顶部渐进模糊柔化层，并修复全局右滑返回零样本误拒）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示约束）。
+- **已实现改动**：
+  - **全覆盖透顶几何与零位移同步（[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）**：
+    - `VideoDetailContentSheetConfiguration` 新增 `topSafeAreaInset`、`isStatusBarExtended(forOuterOffset:)`、`activeTopBleed(forOuterOffset:)`、`innerTopInset(forOuterOffset:)` 与 `topSoftEdgeHeight(forOuterOffset:)`，保持 `maxTravel == playerHeight` 不产生额外死区，并在暂停全覆盖抵达状态栏下沿（`outerOffset >= maxTravel - 1`）时无缝延展至屏幕顶端 `y = 0`。
+    - `VideoDetailSheetGrabberView` 改为完全透明（`backgroundColor = .clear`），`slideView` 全铺整个 `sheetView`，通过 `syncInnerTopInsetIfNeeded` 原子同步 `contentInset.top` 与 `contentOffset.y`（状态栏延展/收回瞬间所有内容行屏幕位移严格 `0.00pt`），并将内部锁滚动基准升级为 `lockedInnerVirtualOffsetY`（免疫 `contentInset.top` 切换）。
+    - 新增纯 UIKit GPU 合成的 `VideoDetailTopSoftEdgeBackdropView`（`UIVisualEffectView(.systemMaterial)` + 垂直渐变 `CAGradientLayer` 遮罩 + 响应深浅色切换的 `VideoDetailTheme.background` 可读性柔化渐变层；已实测确认 iOS 27 `UIScrollEdgeElementContainerInteraction(edge: .top)` 在 `contentInsetAdjustmentBehavior = .never` 的自定义非 bar 视图上渲染 0px 模糊，因此改用原生毛玻璃渐进遮罩层）：列表在顶（`virtualY == 0`）时 `alpha == 0` 保持完全通透无发雾，滚入 `0..12pt` 线性平滑显现，彻底消除浅色模式下顶部实色黑条与实色白条硬切。
+    - `VideoDetailContentSheetDriver.animate(to:)` 在退盖动画启动前原子回缩 `topBleed`（`0pt` 跳变），避免动画过程中改 `contentInset` 抖动。
+  - **状态栏动态切色与顶栏过渡遮罩（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)、[VideoDetailShellRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellRepresentable.swift)、[VideoDetailViewContentResolver.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContentResolver.swift)、[VideoDetailViewContent.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContent.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[PlaybackDetailChrome.swift](bili/Sources/Features/Player/PlaybackDetailChrome.swift)、[PlaybackDetailPageHost.swift](bili/Sources/Features/Player/PlaybackDetailPageHost.swift)）**：
+    - `VideoDetailSwiftUIContainer` 将竖屏堆叠态 `VideoDetailShellContentView` 宿主高度向上延展至 `y = 0`，覆盖态仅在布尔切换时通过 `onStatusBarCoveredBySheetChange` 通知一次（120Hz 拖拽期间 0 次 SwiftUI 刷新），并叠加 `0.20s` 黑色状态栏遮罩淡出动画。
+    - 打通 `VideoDetailRotationBridgeViewController.preferredStatusBarStyle`、`StatusBarStyleBridge`、`VideoDetailStatusBarContrastPreferenceKey` 与 `PlaybackDetailViewChrome.toolbarColorScheme` 四层链路：全覆盖透顶时自动切为 `.default`（浅色模式清晰黑字、深色模式清晰白字），下拉露回播放器后自动恢复 `.lightContent`。
+  - **顺带修复全局右滑返回偶发失效（[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)、[VideoDetailTabSwipeNavigationTests.swift](biliTests/VideoDetailTabSwipeNavigationTests.swift)、[AdaptiveLayoutUITests.swift](biliUITests/AdaptiveLayoutUITests.swift)）**：
+    - 实测捕获 iOS 27 `_UIParallaxTransitionPanGestureRecognizer`（`interactiveContentPopGestureRecognizer`）在简介页全局右滑时会偶发以未填充的 `translation = .zero, velocity = .zero` 调用 `gestureRecognizerShouldBegin`，此前策略仅对边缘返回放行而拒绝全局返回。现放行允许标签页（仅 `.detail`）的零样本探测，同时继续严格拦截一切左滑与垂直滑动，并同步更新单测契约；同时将 `testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` 第 3 步全局右滑行程调整为 `0.18 -> 0.94`（仍避开左边缘、确保越过 iOS 27 全局返回 `60%` 判定阈值）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-collect-test-diagnostics never`）**：
+    - 联合单测 + UI 回归（结果包 `/tmp/soft_top_sheet_final.xcresult`）：**58/58 全部通过**（`PlaybackDetailSharedLayoutTests` 49/49、`VideoDetailTabSwipeNavigationTests` 6/6、`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`、`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`、`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack`）。
+    - 全局右滑稳定性连跑（结果包 `/tmp/swipe_stability3.xcresult`）：`testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` 连续 3 轮 **3/3 全部通过**。
+    - 浅色 + 深色实拍截图目视复核：
+      - 浅色 6 张（`/tmp/soft_top_sheet_shots2`）：评论与简介全覆盖均无缝透顶至 `y = 0`，状态栏时钟/Wi-Fi/电量自动切换为清晰黑字；评论滚入顶部后在状态栏与透明把手下方平滑渐进模糊淡出，无实色分割线、无文字重叠，列表在顶时完全通透无发雾；下拉露视频后状态栏恢复白字且顶部渐进模糊无缝过渡。
+      - 深色 4 张（`/tmp/soft_top_sheet_dark_shots`，结果包 `/tmp/soft_top_sheet_dark.xcresult` 通过后已恢复模拟器为浅色模式）：全覆盖纯黑背景延伸至 `y = 0`、状态栏白字清晰，评论滚入顶部渐进雾化平滑自然，列表在顶无发雾。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-012004.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `873c02aef20909f4b6faaeea7a4655cdc3a4ea220ff033dc15c3762ed5564038`，原位覆盖安装成功（`databaseSequenceNumber: 8748`，`installationURL: file:///private/var/containers/Bundle/Application/255DDA90-BE76-4005-96FA-C2FB078FCC81/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8748`）完成装机并拉起，待用户在真机深/浅色双模式下实测：暂停后上拉评论/简介覆盖满视频透顶至状态栏（确认无黑条/白条硬切、状态栏文字自动反色且平滑过渡）、列表滚动进入把手与状态栏下方的渐进模糊观感、从任意深滚动位置下拉把手露出视频的零跳动与恢复播放自动退盖，以及简介页全局右滑返回手感；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（独立覆盖面板顶部改为完全透明：彻底移除顶部渐进模糊与柔化遮罩层）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示约束）。
+- **已实现改动**：
+  - **[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)**：删除 `VideoDetailTopSoftEdgeBackdropView`（`UIVisualEffectView` + `CAGradientLayer` 渐进模糊与背景柔化层）及其在 `VideoDetailNestedSheetChrome` 中的全部布局与透明度同步逻辑；`sheetView` 仅保留全铺 `slideView` 与完全透明的 `grabberView`（`backgroundColor = .clear`、`isOpaque = false`），并在 `install(...)` 显式设置 `innerScrollView.topEdgeEffect.isHidden = true` 屏蔽 iOS 26/27 系统顶部边缘模糊（底部 `bottomEdgeEffect` 保持不变）。
+  - **[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)**、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)：移除 `topSoftEdgeHeight(forOuterOffset:)` 与双侧滚动回调中的 `syncTopSoftEdgeBackdropAlpha` 调用，保留全覆盖无缝透顶至 `y = 0`、状态栏动态反色与 `0.00pt` 零相对位移同步。
+  - **[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)**：更新 `testVideoDetailNestedSheetConfigurationGrabberPolicyAndZeroRelativeSlideGeometry`，校验 `sheetView.subviews.count == 2`（无模糊遮罩层）、`grabberView` 完全透明且 `innerScroll.topEdgeEffect.isHidden == true`。
+- **已验证（于最后一次源码改动后执行）**：
+  - 全仓 `grep` 确认零 `topSoft`/`TopSoft` 残留；`git diff --check` 通过（exit 0）。
+  - **单元测试（`iPhone 18 Pro Max` / iOS 27.0，共享 `Xcode-27` 缓存，结果包 `/tmp/transparent_top_unit.xcresult`）**：**55/55 全部通过**（`PlaybackDetailSharedLayoutTests` 49/49、`VideoDetailTabSwipeNavigationTests` 6/6，`-collect-test-diagnostics never`）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-012957.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `e8e08ea84589446dfa1b01ae70d473c9ae669449d64a23dfd66e9f65c2e4f71a`，原位覆盖安装成功（`databaseSequenceNumber: 8756`，`installationURL: file:///private/var/containers/Bundle/Application/D3D3777D-9AC2-4679-BCFA-7ABE110BEE09/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - 本轮为顶部模糊层纯删除与 `topEdgeEffect` 隐藏，未重跑 UI 端到端测试；已在 `RCe2027`（`databaseSequenceNumber: 8756`）完成装机并拉起，待用户在真机深/浅色模式下实测完全透明顶部（含无模糊把手悬浮与全覆盖透顶状态栏）的实际阅读观感；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（参考 PiliPlus 重构播放页嵌套结构：播放器原比例上滑推出 + 顶部 `44pt`「▶ 继续播放」收起栏 + 修复慢速垂直拖拽卡滞与顶栏无障碍遮挡）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **已实现改动**：
+  - **PiliPlus 风格播放页头部联动结构（[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[VideoDetailShellSurfaceRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceRepresentable.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）**：
+    - `VideoDetailContentSheetConfiguration` 对标 PiliPlus 的单一外层联动模型：暂停态 `minimumTopY = 44pt`（`pausedCollapsedBarHeight`），引入 `standardPlayerHeight` 与 `collapsedHeaderRatio(forOuterOffset:)`（横屏视频从完整高度到 `44pt` 线性渐显；竖屏高视频先推出超出 16:9 的部分再渐显）及 `usesAdaptiveStatusBarStyle(forOuterOffset:)`（过半自动切换状态栏浅/深文字色）。
+    - 顶部播放器宿主（`VideoDetailShellSurfaceHost`）接入 `VideoDetailPausedHeaderSyncing`：暂停上滑时保持原始视频比例不压扁，仅在裁剪容器内 120Hz 原比例向上滑出，并在 `collapsedHeaderRatio > 0.15` 时退出命中测试与无障碍树、`>= 0.99` 时隐藏完全遮蔽的裁剪容器，避免持久控件栏从底部滑入 `y = 62..106` 遮挡顶栏。
+    - 新增纯 UIKit 120Hz 驱动的顶部状态栏背景 + `44pt` 收起栏（`VideoDetailPausedCollapsedHeaderView` / `VideoDetailPausedCollapsedHeaderRepresentable`）：状态栏背景从纯黑平滑插值至 `VideoDetailTheme.background`；收起栏提供左返回、中「▶ 继续播放」（一键续播并平滑展开播放器）、右「展开视频」（不强行播放仅展开），且支持在任意深滚动位置直接从 `44pt` 顶栏向下 1:1 刚性拉出播放器；移除旧的顶部胶囊把手与全覆盖透顶 `topBleed` 逻辑。
+  - **彻底消除慢速垂直拖拽 175–400ms 卡滞与双侧手势竞争（[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)、[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailBottomEdgeEffectBinding.swift](bili/Sources/Features/VideoDetail/VideoDetailBottomEdgeEffectBinding.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）**：
+    - `VideoDetailRotationBridgeViewController` 的 `shouldBeRequiredToFailBy` 改为仅约束左侧边缘 `interactivePopGestureRecognizer`（非边缘触点 `<1` 帧即失败），不再对全屏 `interactiveContentPopGestureRecognizer`（iOS 26/27 `_UIParallaxTransitionPanGestureRecognizer`）强加失败依赖，根治了此前慢速垂直上拖被系统返回手势冻结 `175–400ms` 导致 0px 无响应的问题。
+    - 提取 `VideoDetailContentSheetPolicy.shouldBeginVerticalPan(velocity:translation:)` 并在 `VideoDetailSheetOuterScrollView`、`VideoDetailEdgeEffectScrollView` 与 `VideoDetailCommentsTableView` 的 `gestureRecognizerShouldBegin` 中统一复用：水平分量大于垂直分量时立即让出，兼顾零延迟纵向跟手、简介页全局右滑返回与横向滑页切 Tab。
+  - **顶部 `44pt` 栏命中与无障碍层级修复（[PlaybackDetailChrome.swift](bili/Sources/Features/Player/PlaybackDetailChrome.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）**：
+    - `PlaybackNavigationBarTouchPassthrough` 同步设置并恢复透明 `UINavigationBar.accessibilityElementsHidden = true`，新增 `reapplyIfNeeded()` 在 `viewDidLayoutSubviews` 和状态栏反色切换时保活，防止 SwiftUI `toolbarColorScheme` 刷新重置导航栏阻挡 `y = 62..116` 命中。
+    - `#if DEBUG` `playerFrameDiagnosticsAccessibilityView` 改为 `insertSubview(..., at: 0)` 置于底层；`VideoDetailNestedSheetChrome.setActiveTab(_:)` 同步设置 `outerScrollView.accessibilityElementsHidden = !isActive`，确保非活跃 Tab 不再排在无障碍树最前干扰元素定位。
+  - **测试更新与补强（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)、[VideoDetailTabSwipeNavigationTests.swift](biliTests/VideoDetailTabSwipeNavigationTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 新增 `testPlaybackNavigationBarTouchPassthroughHidesAndRestoresAccessibility`、`testVerticalSheetScrollViewsYieldHorizontalPansImmediately`，并扩展 `testVideoDetailNestedSheetConfigurationGrabberPolicyAndZeroRelativeSlideGeometry` 覆盖 `44pt` 顶栏渐显、直接下拉 1:1 刚性位移和非活跃 `outerScrollView` 无障碍隐藏；更新 `testHorizontalSwipeControllerScrollFailureRequirementAndBackArbitration` 锁定“仅边缘返回要求纵向滚动等待、全屏内容返回不阻塞慢速纵向拖拽”契约。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - **最终回归（最后一次代码修改后执行，exit 0，`** TEST SUCCEEDED **`）**：
+      - 单元测试 **57/57 全部通过**：`PlaybackDetailSharedLayoutTests` 51/51、`VideoDetailTabSwipeNavigationTests` 6/6。
+      - UI 端到端核心回归 **3/3 全部通过**：
+        - `VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`（43.8s，含简介 1:1 上滑收起至 `44pt` 栏、顶栏三按钮命中、`44pt` 栏 1:1 刚性下拉零错动、点击展开平滑复原）
+        - `VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`（43.6s，含评论 1:1 上滑收起至 `44pt` 栏、`44pt` 栏命中、刚性下拉保持深滚动位置、点击「继续播放」平滑复原）
+        - `AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack`（16.5s，横滑切 Tab 与仅简介页全局右滑返回均正常）
+    - **同一套手势仲裁的紧前验证轮（仅在提取纯函数 `shouldBeginVerticalPan` 之前）同步通过的其余 UI 用例**：
+      - `VideoDetailFlowUITests/testVideoDetailInteractiveScrollCollapseDoesNotResizeLandscapeVideo`（10.1s）
+      - `VideoDetailFlowUITests/testVideoDetailPausingAutoplayKeepsCommentOriginBelowPlayer`（26.2s）
+      - `VideoDetailFlowUITests/testVideoDetailUsesLayeredPagesAndToolbarPicker`（26.8s）
+      - `VideoDetailFlowUITests/testVideoDetailStartingPausedKeepsCommentOrigin`（此前同轮通过）
+    - 关键态实拍截图目视确认（简介全收起 `44pt` 栏、简介 `44pt` 栏刚性下拉中间态、评论半收起、自动播放暂停原位）：状态栏背景平滑插值与文字自动反色正常，顶栏 `44pt` 按钮清晰无重叠遮挡，播放器保持原比例向上滑出无变形。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-110817.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `37fe78e6a152e9b30cdb9356a50abf28cf2565dd3ca579e4b469098e7f8064bb`，原位覆盖安装成功（`databaseSequenceNumber: 8764`，`installationURL: file:///private/var/containers/Bundle/Application/EA2A7473-FA64-4966-8813-17F93B07F22D/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8764`）完成装机并拉起，待用户在真机深/浅色双模式下实测：暂停后慢速与快速上滑简介/评论将播放器原比例推出至 `44pt`「▶ 继续播放」栏、状态栏颜色插值与文字反色观感、点击「▶ 继续播放」续播展开与点击右侧展开按钮纯展开的手感、在评论深滚动位置直接从 `44pt` 栏下拉 1:1 刚性拉出播放器、竖屏高视频暂停滑出曲线，以及简介页全局右滑返回与横滑切页的综合手感；未跑完整全仓 UI 套件；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（竖屏/非 16:9 视频未上滑遮挡简介与评论区根因修复，对齐 PiliPlus 同源高度与嵌套面板联动）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示约束）。
+- **根因定位与 PiliPlus 对照**：
+  - PiliPlus 2.0.9.2（`lib/pages/video/view.dart`、`controller.dart`）将全屏尺寸（含状态栏高度）作为基准计算 `minVideoHeight = shortestSide / (16/9)`、`maxVideoHeight = max(longestSide * 0.65, shortestSide)`，并由 `SliverPinnedDynamicHeader(maxExtent: height)` 与下方 `ExtendedNestedScrollView` 共用同一份高度，因此内容区首行永远紧贴播放器下沿、零遮挡；播放态上滑收起至 `minVideoHeight`（16:9）锁顶，暂停态继续收起至 `kToolbarHeight`（并在低于 `minVideoHeight` 后才开始渐显收起栏）。
+  - 本项目此前 `VideoDetailShellLayout.resolve` 使用全屏舞台高度 `bounds.height`（如 `956 * 0.65 = 621.4pt`）计算竖屏播放器展开高度，但 `VideoDetailSwiftUIContainerModel.sheetConfiguration(for:)` 及嵌套面板多处联动回调误传了已减去顶部安全区 `safeAreaTop`（`62pt`）的 `layout.contentFrame.size`（`894 * 0.65 = 581.1pt`），导致未上滑时面板顶边比播放器底边偏高 `safeAreaTop * 0.65 ≈ 40.3pt`，直接遮挡简介标题行与评论区顶栏；此外播放态竖屏折叠后继续滚动内层列表会用相对偏移覆盖 `interactiveScrollOffset` 导致播放器反弹盖住内容，切到评论 Tab 也会错误触发旧版 `collapseOffset` 滚动跳动。
+- **已实现改动**：
+  - **[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)**：
+    - 新增 `lastCompactStageBoundsSize` 与 `compactStageBoundsSize` / `resolvedStageBounds(fallback:)`，保证播放态展开高度、外层拖动联动、恢复播放与全屏返回均与 `VideoDetailShellLayout.resolve` 共用同一份整屏舞台高度（含 `safeAreaTop`）。
+    - `sheetConfiguration(for:)` 改为直接消费 `layout.contentTopInset`（单一真源），彻底消除竖屏与非 16:9 视频未上滑及折叠全程的 `~40pt` 顶部遮挡；`VideoDetailInteractivePlayerLayer.onChange(of: layout)` 补充监听 `contentTopInset` 变化以覆盖异步比例回填。
+    - `recordContentScrollOffset` 在嵌套面板模式（`sheetDriver.configuration.isCompactStacked`）下改为叠加 `sheetDriver.outerOffset + normalizedOffset`，确保竖屏播放态折叠至 `16:9` 后继续滚动内层简介/评论时播放器稳锁在 `16:9` 不反弹。
+    - `handleSelectedTabChange`、`prepareInteractiveSwipeTargetOffset` 与 `VideoDetailSwiftUIContainer.body` 切 Tab 回调在嵌套面板模式下保留双侧各自独立内层滚动偏移、清空 `pendingInteractiveTab`，不再叠加 `collapseOffset` 导致评论页跳过顶栏。
+    - `beginSystemRotation(toLandscape: false)` 与 `prepareForInPlaceFullscreenPortraitExit()` 同步归零 `interactiveScrollOffset`，避免退出全屏返回内联竖屏态时播放器与内容面板出现空隙。
+  - **[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)**：
+    - 新增 `testVerticalVideoPlayingAndPausedNestedSheetZeroOverlapAndInnerScrollPinning` 与 `testVerticalVideoContainerMaintainsZeroOverlapThroughActualScrollHost`（在 `440x956`、`safeAreaTop = 62` 真实窗口与 `UIHostingController(safeAreaRegions = [])` 下验证 `sheetView` 窗口坐标系顶边与 `playerFrame.maxY` 严格相等零遮挡、播放态 1:1 折叠至 `16:9` 且内层继续滚动锁顶、切评零跳动、暂停渐显曲线及全屏返回恢复）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - 单元测试（`** TEST SUCCEEDED **`）：**59/59 全部通过**（`PlaybackDetailSharedLayoutTests` 53/53、`VideoDetailTabSwipeNavigationTests` 6/6）。
+    - UI 端到端核心回归（同份生产代码执行，`** TEST SUCCEEDED **`）：**4/4 全部通过**（`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`、`testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`、`testVideoDetailInteractiveScrollCollapseDoesNotResizeLandscapeVideo`、`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack`）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 增量构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-114258.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `985c9a5c7578dc80d03bb13234b8f61e950a5574afce3b6de69991b83dd999e2`，原位覆盖安装成功（`databaseSequenceNumber: 8780`，`installationURL: file:///private/var/containers/Bundle/Application/D97C3EA9-FD39-4E30-ACDE-7E1618F7F5B7/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8780`）完成装机并拉起，待用户在真机上打开竖屏（`9:16` / `3:4`）与 `4:3` / `1:1` 非 16:9 视频实测：未上滑时简介标题与评论顶栏完整露出零遮挡、播放态上滑流畅折叠至 `16:9` 且继续浏览简介/评论不反弹、折叠态切到评论页首屏顶栏位置正常、暂停态继续上滑至 `44pt`「▶ 继续播放」栏及退出竖屏全屏回内联无缝衔接；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（暂停收起态顶栏迁移至系统原生 `.hard` 边缘效果 + SwiftUI `.toolbar` 液态玻璃按钮）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **已实现改动**：
+  - **系统原生 `.hard` 顶栏边缘与状态栏过渡（[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[PlaybackDetailPageHost.swift](bili/Sources/Features/Player/PlaybackDetailPageHost.swift)、[VideoDetailBottomEdgeEffectBinding.swift](bili/Sources/Features/VideoDetail/VideoDetailBottomEdgeEffectBinding.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）**：
+    - 移除自定义 UIKit `44pt` 收起栏（`VideoDetailPausedCollapsedHeaderView`），改为暂停收起态动态显示系统 `UINavigationBar` 并启用 `.scrollEdgeEffectStyle(.hard, for: .top)` 与 `navigationBarBackgroundVisibility = .automatic`。
+    - 新增 `VideoDetailTopEdgeEffectBinding`，在 `collapsedHeaderRatio >= 0.82` 时将活跃面板的 `outerScrollView.topEdgeEffect`（`.hard`）通过 `UIScrollEdgeElementContainerInteraction(edge: .top)` 绑定至系统 `UINavigationBar`，配合 `pausedTopBarContentInset = topSafeArea + minimumTopY` 使滚动内容自然滑入系统导航栏后方呈现原生 `.hard` 磨砂与硬分割线。
+    - `PlaybackDetailPageHost` 将 `.toolbarColorScheme` 由回退 `nil` 改为显式跟随 `@Environment(\.colorScheme)`，同步在收起态切换页面底色至 `VideoDetailTheme.background`，根治浅色模式下 `.hard` 导航栏被染暗灰（`#858585`）的问题；新增轻量 `VideoDetailPausedStatusBarScrimView` 仅在半滑出过渡期做状态栏底色插值并在 `ratio >= 0.995` 隐藏交由 `.hard` 接管。
+    - `VideoDetailShellSurfaceHost` 在最后 12% 行程（`0.88..0.99`）柔和淡出播放器并在 `>= 0.99` 隐藏，避免暗色视频像素渗过系统 `.hard` 半透明栏。
+  - **顶部收起按钮迁入系统 `.toolbar` 与导航栏下拉联动（[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailViewContent.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContent.swift)、[VideoDetailViewContentResolver.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContentResolver.swift)、[VideoDetailShellRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellRepresentable.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：
+    - `VideoDetailBottomToolbarModifier` 在暂停收起态通过 `.toolbar` 挂载三枚系统按钮：`.topBarLeading` 返回（`chevron.backward`）、`.principal` 液态玻璃胶囊「▶ 继续播放」（`.biliGlassEffect(interactive: true, in: Capsule())` + `.sharedBackgroundVisibility(.hidden)`）、`.topBarTrailing` 展开视频（`chevron.down`），通过 `VideoDetailCollapsedHeaderBridge` 无重建转发至 `VideoDetailSwiftUIContainerModel`。
+    - 新增 `VideoDetailCollapsedBarDragController` 挂接系统 `UINavigationBar`，仅在垂直向下拖动时 1:1 刚性拉回播放器，不影响按钮点击与全局右滑返回。
+    - 补修两处边界状态同步：将 `VideoDetailSwiftUIContainerModel.isPausedCollapsedToolbarVisible` 标记为 `@Published`（确保 `VideoDetailSwiftUIContainer` 底色在 `ratio >= 0.82` 同步切为 `VideoDetailTheme.background`，消除 `0.92..0.99` 状态栏淡出期黑边透出）；在 `VideoDetailRotationBridgeViewController.reconcileTransparentNavigationBarSafeAreaIfNeeded()` 中追踪 `didAdjustNavigationHostTopSafeArea`，确保非透明导航栏入口（`usesTransparentNavigationBar == false`）退出收起态时将 `navHost.additionalSafeAreaInsets.top` 清零复位。
+  - **测试更新（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 同步单测验证 `pausedTopBarContentInset`、`usesCollapsedToolbar`、`outerScrollView.topEdgeEffect.style == .hard`、过渡期 `VideoDetailPausedStatusBarScrimView` 隐藏与刚性下拉几何；UI 测试同步验证系统导航栏三枚 Toolbar 按钮命中、评论滑入 `.hard` 顶栏与刚性下拉。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - **浅色模式联合单测 + 核心 UI 回归（结果包 `/tmp/hard_top_final_light.xcresult`）**：**63/63 全部通过、0 失败、0 跳过**（`PlaybackDetailSharedLayoutTests` 53/53、`VideoDetailTabSwipeNavigationTests` 6/6、`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`、`testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`、`testVideoDetailInteractiveScrollCollapseDoesNotResizeLandscapeVideo`、`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack`）。
+    - **深色模式评论收起 UI 回归（结果包 `/tmp/hard_top_final_dark.xcresult`，结束后已自动切回浅色模式）**：**1/1 通过、0 失败、0 跳过**（`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`）。
+    - **深/浅色实拍截图目视核对（`/tmp/hard_top_light_shots`、`/tmp/hard_top_dark_shots`）**：双模式下顶部 `.hard` 磨砂硬边、内容滚入模糊截断、原生液态玻璃三按钮及刚性下拉均通透清晰无暗灰偏色。
+  - **Release 真机产物本地构建与校签（日志 `build/logs/device-install-Release-20261128-122840.log`）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，首轮构建产物 SHA-256 `da817f274353b1630fb71c7d92051399d450810859d3629b77eee5b9b9ceccbf`（`SKIP_BUILD=1` 重签重试 SHA-256 `48bcf3990e0dbdf3b06ea2171b8cd8f5bfeeec6c61b10e8ced95485bc20fce0e`）。
+  - **本地未签名 Release IPA 打包（`zsh Scripts/build-release-unsigned-ipa.sh`，日志 `build/logs/release-unsigned-ipa.log`）**：已输出 [bili-release-unsigned.ipa](build/release-unsigned-ipa/bili-release-unsigned.ipa)（`25M`，`com.rayc.cilicili`，`2.0 (234)`，最低 iOS `26.1`，已核验无 `_CodeSignature` 与 `embedded.mobileprovision`，SHA-256 `3680da34ceb7dbb8bf20a8705738195411d86efe1ae818bf9d1a8d962caf984b`），同步写入 `build/release-unsigned-ipa/build-info.json` 与 `.ipa.sha256`（本地工作区未提交源码产物，非远端 CI 产物）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机安装待执行**：推送至 `RCe2027`（UDID `00008160-001C311028434036`）时设备通道超时（`CoreDeviceError 4000 / NWError 60`），复查设备状态为 `unavailable`（`CoreDeviceError 4016`），本轮尚未完成向真机覆盖安装；手机重新连接/解锁后可直接执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 复用已编译 Release `.app` 原位安装，再于真机实测深/浅色 `.hard` 顶栏、Toolbar 按钮点击与导航栏下拉拉回播放器手感。未跑完整全仓 UI 套件；工作区改动尚未提交或推送。
+
+
+
+### 2026-11-28（「默认展开视频页简介」开启后改为始终展开且不提供折叠功能）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR）。
+- **已实现改动**：
+  - **普通视频详情简介区（[VideoDetailInfoSection.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoSection.swift)、[VideoDetailResolvedInfoContent.swift](bili/Sources/Features/VideoDetail/VideoDetailResolvedInfoContent.swift)、[VideoDetailInfoLoadingPlaceholder.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoLoadingPlaceholder.swift)）**：
+    - `VideoDetailResolvedInfoContent` 新增 `allowsCollapse: Bool = true` 与 `effectiveIsExpanded`；当「默认展开视频页简介」开启（`defaultExpanded == true`）时传入 `allowsCollapse = false` 与 `.constant(true)`，标题区直接全宽展示完整多行 `VideoDetailInfoTitleText` 并移除右侧展开/收起箭头按钮（不再提供折叠交互），简介全文始终展示；加载占位 `VideoDetailInfoLoadingPlaceholder` 同步透传 `isExpanded: defaultExpanded` 避免加载前后标题行数跳变。开关关闭时行为不变。
+  - **PGC 番剧详情简介区（[VideoDetailPgcSeasonInfoBlock.swift](bili/Sources/Features/VideoDetail/VideoDetailPgcSeasonInfoBlock.swift)）**：
+    - 新增 `effectiveIsDescriptionExpanded = defaultExpanded || isDescriptionExpanded`；开启该开关时简介不限行（`lineLimit(nil)`）且隐藏「展开简介 / 收起简介」按钮，不提供折叠功能。开关关闭时行为不变。
+  - **设置说明与搜索关键词（[MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)、[MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)）**：
+    - 保留原开关与持久化键，将副标题说明更新为「开启后，视频详情页始终展示完整标题与简介，不提供折叠功能。」，并在搜索目录补充「始终展开视频页简介」「视频页简介不折叠」「不折叠」关键词。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成包含 `.hard` 顶栏与「默认展开视频页简介不提供折叠」全部工作区改动的 Release 构建、校签、原位覆盖安装与自动拉起（日志 `build/logs/device-install-Release-20261128-145440.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `f4ded7c1ae6a4aacd702b3775ec0b25370273ddf17475ed770e7265462f74f8f`，原位覆盖安装成功（`databaseSequenceNumber: 8804`，`installationURL: file:///private/var/containers/Bundle/Application/D8923306-03BC-4C98-8F46-15136B1F6901/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **自动化单测 / UI 测试未重跑**：本轮「默认展开视频页简介不折叠」改动按先前指令尚未重跑单元测试与 UI 回归（此前已生成的未签名 IPA 也不包含这 6 个文件的最新改动，如需最新版未签名 IPA 需重新打包）。
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8804`）完成覆盖安装并拉起，待用户实测暂停收起态系统 `.hard` 顶栏与 Toolbar 按钮手感，以及在「界面显示」中开启/关闭「默认展开视频页简介」后普通视频与 PGC 番剧简介区的展开与无折叠表现；工作区改动尚未提交或推送。
+
+
+
+### 2026-11-28（暂停上滑 120Hz 掉帧深度优化 + 收起态顶栏改为「左继续播放 + 中视频标题 + 右展开」）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **已实现改动**：
+  - **暂停上滑 120Hz 零布局重算优化**：
+    - **面板高度冻结与非活跃页延迟同步（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：拖拽/减速/顶栏下拉/弹簧动画期间冻结活跃 `sheetView`/`slideView` 高度至 `maxTravel` 满高（`setSheetHeightPinnedToMaxTravel(true)`），松手静置时一次性复原；隐藏非活跃 Tab 延迟同步（`deferInactiveLayout: true`），在静置、切 Tab 或横向滑页前（`flushPendingInactiveChromes()`）一次性校准，彻底消除 120Hz 逐帧改尺寸引发的双 Tab `layoutSubviews` 与评论 `UITableView` 单元格反复布局。
+    - **播放器纯 GPU `CGAffineTransform` 滑出（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）**：`playerClipContainerView` 改为透明固定 `bounds`，`playerContentContainerView` 固定 `bounds`/`center` 并仅更新 `transform.ty = -clampedSlide` 与 `alpha`，避免 120Hz 逐帧改 `frame` 触发布局重算 `AVPlayerViewController`、弹幕层与系统控件浮层树。
+    - **状态栏遮罩零分配双层 GPU 合成与 EdgeEffect / `onLayout` 缓存守卫（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailBottomEdgeEffectBinding.swift](bili/Sources/Features/VideoDetail/VideoDetailBottomEdgeEffectBinding.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）**：`VideoDetailPausedStatusBarScrimView` 改用 `VideoDetailTheme.background` + `.black` 叠层 `alpha` 线性插值，消除每帧 `UIColor` 桥接与 trait 解析分配；`refreshTopEdgeEffectBinding(force:)` 增加 O(1) 布尔状态与 `cachedNavigationBar` 守卫；`VideoDetailEdgeEffectScrollView` 与 `VideoDetailCommentsTableView` 的 `layoutSubviews()` 仅在 `bounds.size` 变化或尚未绑定时才刷新底边绑定与触发 `onLayout`，消除每帧响应链遍历和 120Hz `DispatchQueue.main.async` 调度。
+    - **消除拖拽期 SwiftUI 整树重建（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)）**：移除 `VideoDetailSwiftUIContainerModel` 上 `isStatusBarCoveredBySheet` 与 `isPausedCollapsedToolbarVisible` 的 `@Published`，将底层背景色切换下沉至 `VideoDetailRotationBridgeViewController.view.backgroundColor`（`VideoDetailSwiftUIContainerViewController.view.backgroundColor = .clear`），并避免 `scheduleNavigationHistoryUpdate` 重复异步入队。
+  - **收起态系统 `.toolbar` 布局调整（[VideoDetailViewContent.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContent.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)）**：
+    - `.topBarLeading` 由原返回键改为「继续播放」按钮（`play.fill`，主题色 `appTintColor`，`accessibilityIdentifier = "video.detail.collapsedBar.resume"`）；
+    - `.principal` 取消原胶囊按钮，改为 `VideoDetailCollapsedToolbarTitleView` 居中展示单行实时视频标题（窄观察 `VideoDetailDescriptionRenderStore`，`.sharedBackgroundVisibility(.hidden)` 无多余胶囊底框，`accessibilityIdentifier = "video.detail.collapsedBar.title"`）；
+    - `.topBarTrailing` 保留「展开视频」按钮（`chevron.down`）。
+  - **测试同步与补强（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 单测补充验证拖拽期 `sheetView.frame.height` 冻结不变、隐藏非活跃 Tab 延迟同步及 `flushPendingInactiveChromes()` 校准。
+    - UI 测试更新校验左上继续播放、居中视频标题、右上展开、无顶部返回键，以及从顶部标题区向下 1:1 刚性拉回播放器。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - **浅色联合单测 + 核心 UI 回归（结果包 `/tmp/hard_top_perf_light.xcresult`）**：**66/66 全部通过、0 失败、0 跳过**（`PlaybackDetailSharedLayoutTests` 53/53、`VideoDetailTabSwipeNavigationTests` 6/6、`PlayerFormalPlaybackConfigurationTests/testVideoDetailDefaultExpandDescriptionDefaultsOffPersistsAndUpdatesSnapshot` 1/1、`MineSearchCatalogTests` 2/2、`VideoDetailFlowUITests` 3/3、`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` 1/1）。
+    - **深色模式评论收起 UI 回归（结果包 `/tmp/hard_top_perf_dark.xcresult`，结束后已自动恢复浅色模式）**：**1/1 通过、0 失败、0 跳过**（`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`）。
+    - **双模式实拍截图目视复核（`/tmp/hard_top_perf_light_shots`、`/tmp/hard_top_perf_dark_shots`）**：浅色与深色下左上粉色 `▶` 圆钮、居中单行视频标题、右上 `⌄` 展开圆钮、`.hard` 磨砂硬边与刚性下拉均清晰无错位。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 构建、校签、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-151207.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `5c321d8475d5c646c38024526f9665eb7331c462f8d37cfe8ec109cae58c53a7`，原位覆盖安装成功（`databaseSequenceNumber: 8828`，`installationURL: file:///private/var/containers/Bundle/Application/54AE2411-425B-4285-A8C7-AF021950BF70/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：已在 `RCe2027`（`databaseSequenceNumber: 8828`）完成装机并拉起，待用户在真机实测暂停后慢速/快速上滑简介与评论区的 120Hz 流畅度提升、深/浅色下新版顶栏（左 `▶` 继续播放 + 中视频标题 + 右 `⌄` 展开）观感与长标题截断、顶栏标题区下拉拉回播放器以及「默认展开视频页简介」开启后不提供折叠功能的实际体验；未跑完整全仓 UI 套件；工作区改动尚未提交或推送。
+
+
+
+### 2026-11-28（对照 PiliPlus 优化暂停上滑掉帧 + 修复暂停收起态横滑遮挡另一页）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **已实现改动**：
+  - **对照 PiliPlus `ExtendedNestedScrollView` 固定视口与单主控滚动架构，根除暂停上滑掉帧的 5 处热路径瓶颈**：
+    - **消除暗色/拖拽中途全 App 根视图重建（[RootTabView.swift](bili/Sources/App/RootTabView.swift)）**：`.onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self)` 仅在解析外观非 `.dark` 时写入 `usesVideoStatusBarContrast`，并在 `.onChange(of: systemColorScheme)` 切暗色时清零复位，消除深色模式下暂停上滑跨过阈值时触发整棵 `RootTabView` 与窗口 `.preferredColorScheme` 重建的明显卡顿。
+    - **滞回延后系统导航栏与状态栏切换（[VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）**：将 `usesAdaptiveStatusBarStyle`、`usesCollapsedToolbar` 及 `topEdgeEffect` 绑定统一为滞回阈值（进入 `>= 0.98`、下拉退出 `< 0.85`），`VideoDetailPausedStatusBarScrimView` 改为二次缓入并在 `>= 0.985` 隐藏，确保 `0.00..0.979` 高速滑动全程零 SwiftUI / `UINavigationBar` / Liquid Glass / `.hard` 管线同步挂载尖峰。
+    - **常驻满屏视口高度与单一垂直滚动归属（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）**：紧凑叠放可折叠模式下 `sheetView`/`slideView` 高度常驻为完整视口高度 `bounds.height`（对齐 PiliPlus 固定 `TabBarView` 高度），消除拖拽首帧 `+194pt` 增高引起的 `UITableView`/`LazyVStack` 同步批量建行卡顿；`VideoDetailSheetOuterScrollView` 改用单主控垂直手势仲裁（`shouldClaimVerticalPan(dy:)` + `shouldBeRequiredToFailBy` 对内层 `panGestureRecognizer` 互斥，不再同时识别），在播放器滑出/拉回全程零触碰内层 `UITableView` `contentOffset` 与 `_updateVisibleCellsNow:`。
+    - **移除播放器离屏合成（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）**：`playerContentContainerView.alpha` 永久保持 `1.0`（彻底避免对 `AVPlayerViewController` + `UIGlassEffect` 触发 CoreAnimation `allowsGroupOpacity` 离屏渲染），改为在 `playerClipContainerView` 顶层叠加轻量纯色 `playerFadeCoverView`（`0.88..0.98` 柔和衔接顶栏），全程纯 GPU `transform.ty` 位移。
+  - **修复暂停收起态左右横滑遮挡另一页与首帧对齐缺陷**：
+    - **前景外层滚动容器永久透明（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）**：`refreshTopEdgeEffectBinding` 中 `outerScrollView.backgroundColor` 永久保持 `.clear`，根除此前收起态给前台 `zIndex(1)` `outerScrollView` 刷不透明底色把后台 `zIndex(0)` 另一页整块挡黑的问题。
+    - **修复评论宿主初始顶距被覆写与未展示页首帧同步布局（[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)）**：调整 `VideoDetailCommentsTableViewHost.Coordinator.attach` 先初始化基础 `contentInset` 再 `sheetChrome.attach(to:)`，防止暂停进页挂载评论时将 `pausedTopBarContentInset` 覆写回 `0`；`flushDeferredInactiveSyncIfNeeded()` 兜底同步 `syncInnerTopInset`；`VideoDetailTabSwipeDriver.beginInteractiveDrag` 取消隐藏双页后在关闭隐式动画的 `CATransaction` 内调用 `layoutIfNeeded()`，确保首次横滑第 0 帧即完整渲染另一页细胞。
+    - **测试诊断视图层级修正（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：`#if DEBUG` 的 `playerFrameDiagnosticsAccessibilityView` 改为 `view.insertSubview(..., at: 0)`，避免在收起态遮挡上移后的简介区元素 `isHittable` 查询。
+  - **测试补强（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)、[VideoDetailFlowUITests.swift](biliUITests/VideoDetailFlowUITests.swift)）**：
+    - 单测更新滞回阈值断言、常驻满高与 `outerScrollView.backgroundColor == .clear` 断言，并新增 `testPausedCollapsedMidHorizontalSwipeRevealsIncomingCommentsPageWithoutOcclusion`，通过 `UIGraphicsImageRenderer` 对 50% 横滑双页叠加宿主做真实像素采样，断言左半屏可见简介、右半屏可见评论不被前景挡黑。
+    - `testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll` 开启 `-cc.bili.videoDetail.swipeTabSwitchEnabled.v1 YES`，覆盖暂停收起后左滑切评论（校验顶栏下方对齐）与右滑回简介（不误退首页）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - **单元测试（结果包 `/tmp/pili_perf_unit_v4.xcresult`）**：**63/63 全部通过、0 失败、0 跳过**（`PlaybackDetailSharedLayoutTests` 54/54 含 50% 横滑像素可见性测试、`VideoDetailTabSwipeNavigationTests` 6/6、`PlayerFormalPlaybackConfigurationTests/testVideoDetailDefaultExpandDescriptionDefaultsOffPersistsAndUpdatesSnapshot` 1/1、`MineSearchCatalogTests` 2/2）。
+    - **浅色核心 UI 回归（结果包 `/tmp/pili_perf_light_ui_v4.xcresult`）**：**4/4 全部通过、0 失败、0 跳过**（`VideoDetailFlowUITests` 3/3 含暂停收起态横滑切评论与滑回简介、`AdaptiveLayoutUITests/testVideoDetailSwipeTabSwitchAndDetailOnlyGlobalBack` 1/1）。
+    - **深色暂停收起与横滑 UI 回归（日志执行记录 `Selected tests passed`，2/2 均通过、0 失败，仅末尾 `xcodebuild` 进程退出挂起，结束后已恢复浅色模式，实拍 PNG 提取于 `/tmp/pili_perf_dark_ui_v4_shots`）**：`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll` 与 `testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll` 全部通过。
+    - **实拍截图与录屏逐帧目视复核**：从录屏抽帧（`/tmp/v2_mp4_frames/frame_032_t37.56.png`、`frame_033_t37.71.png`）实拍确认暂停收起态横滑中段左侧简介与右侧评论完全同屏可见、零黑块遮挡；浅色（`/tmp/pili_perf_light_ui_v4_shots`）与深色（`/tmp/pili_perf_dark_ui_v4_shots`）收起后 `.hard` 顶栏、评论顶距、横滑落地与刚性下拉均对齐清晰。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 构建、签名校验与原位覆盖安装（日志 `build/logs/device-install-Release-20261128-160843.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `c93affda5b7f95d0b2fd567b9de2125f34446ce9aaa890edbb60578d446cd46f`，原位覆盖安装成功（`databaseSequenceNumber: 8856`，`installationURL: file:///private/var/containers/Bundle/Application/18FB68AE-486A-4BC8-ACF4-2FB10F26620D/bili.app/`）；仅末尾自动拉起阶段因真机处于锁屏状态被系统拒绝（`CoreDeviceError 10002 / Locked`）。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：安装包已写入 `RCe2027`（`databaseSequenceNumber: 8856`），解锁后直接点开应用即可实测：① 深/浅色模式下暂停上滑简介与评论区是否已消除掉帧；② 开启「左右滑动切换简介/评论」后，在暂停展开态与暂停收起态左右横滑时能否实时看到另一页内容且无顶栏错位；③ 暂停收起后从顶栏标题区下拉拉回播放器及单手继续滚动衔接手感。此前生成的未签名 IPA（`build/release-unsigned-ipa/bili-release-unsigned.ipa`）未包含本轮改动；未跑完整全仓 UI 套件；工作区改动尚未提交或推送。
+
+
+
+### 2026-11-28（修复暂停态完全收缩视频窗口临界点闪烁）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **根因定位**：
+  - **视频窗口整块闪黑（浅色与深色模式均触发）**：`playerFadeCoverView` 此前按满高 `playerClipContainerView.bounds`（约 248pt）平铺，未随 `playerContentContainerView` 同步上移，且所在 `VideoDetailShellSurfaceRepresentable` 外层挂有 `.environment(\.colorScheme, .dark)`，导致 `0.88 → 0.98` 阶段在整片原视频窗口（含已上移露出的约 190pt 简介/评论区）盖出一块纯黑幕布，随后在 `0.99` 时因 `playerClipContainerView.isHidden = true` 单帧撤除而明显闪动。
+  - **浅色模式状态栏暗闪与临界点错位**：`VideoDetailPausedStatusBarScrimView` 在 `0.92 → 0.985` 提前淡出容器 `alpha`，在 `0.98` 根背景从 `.black` 切至页面底色前露出黑色底色，且受 `RootTabView` 浅色态 `.preferredColorScheme(.dark)` 影响存在 UIKit 动态色解析偏差；同时 `UIViewPropertyAnimator` 动画步骤直接修改非动画属性 `isHidden` 会在首帧跳变。
+- **已实现改动**：
+  - **播放器纯色遮罩与视频内容区同频平移 + 真实页面配色解析（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[VideoDetailShellSurfaceRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceRepresentable.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：
+    - 在 `.environment(\.colorScheme, .dark)` 之前读取真实页面配色（`appContentColorScheme ?? inheritedColorScheme`）透传至 `VideoDetailShellSurfaceHost.setPageColorScheme(_:)`，通过显式 `UITraitCollection(userInterfaceStyle:)` 解析 `VideoDetailTheme.background`，确保浅色模式精准为 `#F2F2F7`、深色模式精准为 `#000000`。
+    - `playerFadeCoverView` 与 `playerContentContainerView` 共享完全一致的 `bounds`、`center` 与纯 GPU `transform.ty = -clampedSlide`，在 `clipsToBounds = true` 的裁剪窗内仅覆写剩余视频尾条，绝不覆盖下方简介/评论内容。
+    - 改为 `0.68 → 0.98` 三次平滑曲线（smoothstep）淡入至 `alpha == 1.0`，并在 `>= 0.99` 隐藏整个 `playerClipContainerView` 时保持 `playerFadeCoverView` 处于未隐藏 `alpha == 1.0` 就绪状态，保证下拉拉回与动画展开首帧零闪屏；同时在 `animatePausedHeaderStep`（`isAnimatedStep: true`）期间延迟切换 `isHidden`，避免属性动画首帧跳隐。
+  - **状态栏过渡遮罩零色差交接（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：
+    - `VideoDetailPausedStatusBarScrimRepresentable` / `VideoDetailPausedStatusBarScrimView` 显式接收页面真实 `pageColorScheme` 解析 `VideoDetailTheme.background`；移除 `0.92 → 0.985` 提前淡出，容器 `alpha` 全程保持 `1.0`，黑层 `alpha` 按二次缓入在 `0.98` 精准归零并在 `>= 0.99` 与播放器同步隐藏（`isAnimatedStep: true` 同样不提前隐藏）。
+  - **单元测试补强（[VideoDetailSurfaceHostTests.swift](biliTests/VideoDetailSurfaceHostTests.swift)、[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)）**：
+    - 新增 `testPausedHeaderFadeCoverTracksSlidingPlayerBoundsAndResolvesLightPageColorScheme`，覆盖强制 `.dark` UIKit trait 下的浅/深色背景解析、`0.90 / 0.98` 遮罩底边与视频底边严格对齐、`1.00` 隐藏就绪态与动画步不早隐断言。
+    - 新增 `testPausedStatusBarScrimResolvesPageColorSchemeAndAvoidsPrematureFadeOutBeforeFullCollapse`，覆盖强制 `.dark` trait 下浅色解析、`0.95` 不提前淡出、`0.98` 精准到色与 `1.00` / 动画步边界断言。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - **单元测试**：**62/62 全部通过、0 失败、0 跳过**（`PlaybackDetailSharedLayoutTests` 55/55、`VideoDetailSurfaceHostTests/testPausedHeaderFadeCoverTracksSlidingPlayerBoundsAndResolvesLightPageColorScheme` 1/1、`VideoDetailTabSwipeNavigationTests` 6/6）。
+    - **浅色核心 UI 回归**：**3/3 全部通过、0 失败、0 跳过**（`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`、`testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`、`testCommentsUIKitListStableAfterFullscreenRoundTrip`）。
+    - **深色暂停折叠 UI 回归（结束后已自动恢复浅色外观）**：**1/1 通过、0 失败、0 跳过**（`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`；Xcode 27 beta 尾部 `simctl diagnose` 挂起经终止该诊断子进程后正常收尾 `** TEST SUCCEEDED **`）。
+    - **60fps 浅色与 20fps 深色录屏逐帧亮度分析 + 实拍帧目视复核**：浅色模式连续 60fps 帧（`120.727s → 120.843s`）显示状态栏、剩余视频尾条同步平滑溶入 `#F2F2F7` 后无缝出现 `.hard` 顶栏，下方简介区亮度单调无回跳；深色模式连续帧（`23.80s → 24.10s` 与 `34.70s` 下拉）下方内容区亮度稳定在 `12.9–13.0`，零闪黑、零内容遮挡（临时录屏与抽帧文件已清理）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 构建、签名校验、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-172416.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `77bc1da5b23b4e2331542771e7a5f6273ce666b6723441e253697b781f024eb0`，原位覆盖安装成功（`databaseSequenceNumber: 8864`，`installationURL: file:///private/var/containers/Bundle/Application/60EACF6D-D971-449E-8EE4-B895C090C616/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：新版已装入 `RCe2027`（`databaseSequenceNumber: 8864`）并已拉起，待用户在真机实测深/浅色模式下暂停慢拖/快滑至完全收缩、从顶栏下拉拉回以及点击「展开视频 / 继续播放」时，视频窗口与状态栏是否完全消除闪烁。此前生成的未签名 IPA（`build/release-unsigned-ipa/bili-release-unsigned.ipa`）未包含本轮改动；未跑完整全仓 UI 套件；工作区改动尚未提交或推送。
+
+
+
+### 2026-11-28（恢复视频播放页底部 `.soft` 渐进模糊效果）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **根因定位（经 iOS 27.0 模拟器实机窗口对照探针实证）**：
+  - 引入 `VideoDetailNestedSheetChrome` 嵌套滚动结构（外层 `VideoDetailSheetOuterScrollView` 包裹内层简介 `UIScrollView` / 评论 `UITableView`）后，iOS 26/27 上被父级 `UIScrollView` 嵌套的内层滚动容器即使贴齐屏幕底边并显式添加 `UIScrollEdgeElementContainerInteraction(edge: .bottom)` 也不会渲染 `bottomEdgeEffect`，而外层 `outerScrollView` 自身设置了 `bottomEdgeEffect.isHidden = true`，导致播放态、暂停静置态、拖拽态及完全收起态的底部渐进模糊全部消失；同时暂停静置态常驻满屏高还把内层底边推至屏幕下方 `+194pt`。
+- **已实现改动**：
+  - **底部 `.soft` 边缘效果归口至外层 `outerScrollView`（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailBottomEdgeEffectBinding.swift](bili/Sources/Features/VideoDetail/VideoDetailBottomEdgeEffectBinding.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift)）**：
+    - `VideoDetailNestedSheetChrome` 与顶部 `.hard` 边缘效果对称，新增 `bottomEdgeBinding`（`VideoDetailBottomEdgeEffectBinding`）、`configureBottomEdgeEffect(enabled:isActiveContent:)` 与 O(1) 缓存守卫的 `refreshBottomEdgeEffectBinding(force:)`，由始终贴齐视口底边 `y = bounds.maxY` 的 `outerScrollView` 统一拥有底部 `.soft` 渐进模糊并绑定系统 `UIToolbar`，同时隐藏内层 `innerScrollView.bottomEdgeEffect`。
+    - `VideoDetailSheetOuterScrollView` 在 `didMoveToWindow()` / `layoutSubviews()` 触发轻量绑定检查，`VideoDetailRotationBridgeViewController` 在 `viewDidAppear` / `viewDidLayoutSubviews` 补刷 `sheetDriver.refreshBottomEdgeBindings`，且 `VideoDetailBottomEdgeEffectBinding.isBoundToVisibleContainer` 同步校验 `style == .soft && !isHidden`，避免工具栏刷新重置边缘效果。
+    - 简介页与评论页全部切换为通过 `container.sheetChrome.configureBottomEdgeEffect` 驱动，继续保持 `sheetView` 满高冻结与 120Hz 零布局重排。
+  - **回归单测（[FormalStartupFeatureTests.swift](biliTests/FormalStartupFeatureTests.swift)）**：
+    - 新增 `testNestedSheetChromeOwnsBottomSoftEdgeEffectOnOuterScrollViewAcrossStates`，验证 `outerScrollView` 接管 `.soft` 底部边缘效果与 `UIToolbar` 交互、内层保持隐藏、切 Tab 平滑移交 `UIToolbar` 交互，以及全屏/隐藏底栏时干净解绑复原。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - **单元测试**：**77/77 全部通过、0 失败、0 跳过**（`FormalStartupFeatureTests` 16/16、`PlaybackDetailSharedLayoutTests` 55/55、`VideoDetailTabSwipeNavigationTests` 6/6）。
+    - **浅色核心 UI 回归**：**2/2 全部通过、0 失败、0 跳过**（`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll`、`testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`）。
+    - **深色评论折叠 UI 回归（结束后已自动恢复浅色外观）**：**1/1 通过、0 失败、0 跳过**（`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll`；Xcode 27 beta 尾部 `simctl diagnose` 挂起经终止该诊断子进程后正常收尾 `** TEST SUCCEEDED **`）。
+    - **双模式实拍截图目视复核**：浅色与深色下暂停静置态、半收起拖拽态、完全收起滚动态及简介下拉态均已稳定呈现原生 `.soft` 底部渐进模糊，且完全收起滚动态顶部 `.hard` 磨砂顶栏与底部 `.soft` 渐进模糊同屏共存清晰（临时截屏目录已清理）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 构建、签名校验、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-175733.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `d4ff3d42e181b77a7d76e586cbd3d581e6a24b0f5f04ee2358d56325c6b55c0a`，原位覆盖安装成功（`databaseSequenceNumber: 8896`，`installationURL: file:///private/var/containers/Bundle/Application/5A0E9C0D-6C49-4610-8F07-BC02E158E923/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：新版已装入 `RCe2027`（`databaseSequenceNumber: 8896`）并已拉起，待用户在真机实测浅/深色模式下播放态、暂停静置态、上滑折叠与完全收起态、以及简介/评论切 Tab 时的底部渐进模糊观感与 120Hz 流畅度。此前生成的未签名 IPA（`build/release-unsigned-ipa/bili-release-unsigned.ipa`）未包含本轮改动；未跑完整全仓 UI 套件；工作区改动尚未提交或推送。
+
+
+
+### 2026-11-28（对齐 GitHub `origin/main` 修正底部渐进模糊发暗问题）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，对比参考远端最新 `origin/main` `9a60456d` / `v1.1.8`；改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **根因定位（对比 `origin/main` 与实拍截屏实证）**：
+  - `origin/main` 在 `VideoDetailNativeContentTabView.tabContent` 与内容宿主背后保留了不透明的 `.background(VideoDetailTheme.background)`（浅色 `#F2F2F7` / 深色 `#000000`），因此 iOS 26/27 `.soft` `bottomEdgeEffect` 在将滚动内容底部羽化透明时柔和融进页面底色；
+  - 当前分支此前为延展顶栏把这两处 `.background(VideoDetailTheme.background)` 限制在 `if !placesTopInsetInScrollContent`（竖屏叠放恒为 `false`）中，导致未收起态下透明 `outerScrollView` 背后直接露出 `VideoDetailRotationBridgeViewController.view.backgroundColor = .black`，`.soft` 羽化后在浅色模式底部产生明显黑灰暗影并令底部 Liquid Glass 按钮泛灰。
+- **已实现改动**：
+  - **恢复与 `origin/main` 一致的 `VideoDetailTheme.background` 页面垫底（[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）**：
+    - 移除 `VideoDetailNativeContentTabView.tabContent` 与 `VideoDetailShellContentBody` 上对 `.background(VideoDetailTheme.background)` 的 `if !placesTopInsetInScrollContent` 门控，使其始终位于 `ZStack` 双 Tab 底层（既保证 `outerScrollView.backgroundColor == .clear` 不遮挡横滑切页，又让 `.soft` 底部渐进模糊在播放态、暂停静置态、拖拽态、横滑态与完全收起态均柔和融进真实页面底色；顶部状态栏与播放器区分别由更高 `zIndex(3)` 状态栏遮罩与 `zIndex(2)` 播放器层严密覆盖）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - **单元测试 + 浅色核心 UI 回归**：**79/79 全部通过、0 失败、0 跳过**（`FormalStartupFeatureTests` 16/16、`PlaybackDetailSharedLayoutTests` 55/55、`VideoDetailTabSwipeNavigationTests` 6/6、`VideoDetailFlowUITests/testVideoDetailInteractiveCollapseMovesContentWithPlayerBeforeContentScroll` 与 `testVideoDetailInteractiveCollapseMovesCommentSectionWithPlayerBeforeCommentScroll` 2/2；Xcode 27 beta 尾部 `simctl diagnose` 挂起经终止该诊断子进程后正常收尾并导出截屏）。
+    - **浅色实拍截屏目视对比**：暂停静置评论页、半收起拖拽态、简介下拉态、横滑落地评论页与完全收起滚动态底部的黑灰暗影均已彻底消除，呈现与 `origin/main` 一致的通透明亮 `#F2F2F7` 原生 `.soft` 渐进模糊与纯白 Liquid Glass 按钮（临时截屏与 `.xcresult` 已清理）。
+  - **真机 `RCe2027`（iPhone19,7 / iOS 27.3 / UDID `00008160-001C311028434036`）**：已通过 `make device-install` 完成 Release 构建、签名校验、原位覆盖安装并自动拉起（日志 `build/logs/device-install-Release-20261128-181014.log`）：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `01390bb147ae0b8f7ff6d3782e9a0eb77bb2790729899cbe59eb14c6d857f2cd`，原位覆盖安装成功（`databaseSequenceNumber: 8904`，`installationURL: file:///private/var/containers/Bundle/Application/5FBEA0F9-39F3-4BE1-972E-F3AFD2610630/bili.app/`）并已成功拉起应用。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：新版已装入 `RCe2027`（`databaseSequenceNumber: 8904`）并已拉起，待用户在真机实测浅/深色下视频详情页播放态、暂停静置态、半收起拖拽与完全收起态的底部渐进模糊是否已与 GitHub `origin/main`（`v1.1.8`）效果一致。此前生成的未签名 IPA（`build/release-unsigned-ipa/bili-release-unsigned.ipa`）未包含本轮改动；未跑完整全仓 UI 套件；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（评论区第一阶段优化：gRPC 直出模型与字段补全、点赞态复用同步、时间戳空降、表情分包 Tab、发评乐观插入）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **已实现改动**：
+  - **gRPC 评论解码补全与直出 Swift 模型（[BiliListenerPlaylistService.swift](bili/Sources/Services/BiliListenerPlaylistService.swift)、[BiliModels.swift](bili/Sources/Models/BiliModels.swift)、[BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift)）**：
+    - `BiliProtoReader` / `BiliProtoWriter` 补充 `fixed64` / `Double` 读写能力。
+    - `CommentPage`、`Comment`、`CommentContent`、`CommentMember`、`CommentEmote`、`CommentCursor` 补充直出构造器并新增 `CommentSubjectControl` 与 `Comment.withInsertedSubReply(_:)`。
+    - 重构 `BiliReplyMainListCodec.decodePage` 直接构造 Swift 模型，移除 `[String: Any]` → `JSONSerialization` → `JSONDecoder` 中间往返；补齐 `Content.urls`（`Url_Extra.goodsCmControl` / `goodsItemId` / `goodsPrefetchedCache` 精准带货识别与 `jumpURLs`）、`Content.at_name_to_mid` / `Content.members`（`@用户` 精准 MID 提及）、`Picture` 浮点（`fixed64`）宽高与大小（兼容既有 `varint`）、`ReplyInfo` `mid`/`root`/`parent`/`dialog`/`isAdminTop`/`isVoteTop`、`CursorReply.next`（兼容 `varint` 与字符串）及 `SubjectControl`（`upMid`、`inputDisable`、`rootText`、`count`、`title`）。
+  - **修复 `CommentLikeButton` 复用回弹与跨弹窗同步（[CommentMetricBadge.swift](bili/Sources/Features/VideoDetail/CommentMetricBadge.swift)）**：
+    - 新增 `CommentLikeStateStore`（按 `accountScope/oid/type/rpid` 分域、上限 512 条的点赞状态覆盖层 + 定向 Combine 广播 + 防重入互斥），`CommentLikeButton` 同步读写覆盖层并在点赞态切换实心 `hand.thumbsup.fill` 图标，解决 `UITableView` cell 复用清 `rootView` 后点赞回弹及主列表/楼中楼/对话弹窗点赞不同步问题。
+  - **评论正文时间戳空降跳转与裸 `BV/av/cv` 识别（[BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift)、[VideoDetailViewModel.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)、[VideoDetailCommentListState.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentListState.swift)、[VideoDetailCommentPageStateActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentPageStateActions.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailCommentsUIKitPage.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsUIKitPage.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailContentPages.swift](bili/Sources/Features/VideoDetail/VideoDetailContentPages.swift)、[VideoDetailSheetHost.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetHost.swift)、[VideoDetailSplitColumnSheetHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailSplitColumnSheetHost.swift)、[VideoDetailViewContentResolver.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContentResolver.swift)）**：
+    - 新增 `BiliCommentTimestampExtractor` 与 `CommentTimestampJumpContext`：仅在存在有效视频时长时识别 `MM:SS` / `HH:MM:SS`（兼容全角冒号 `：`）并校验 `0...videoDuration` 范围后高亮，点击直接调用播放器 `seekAfterSliderCommit(to:)` 并弹出顶部液态玻璃轻提示「已跳转至 MM:SS」；同时支持正文裸 `BV/av/cv` 号点击直跳对应视频/专栏；覆盖主列表、嵌入式列表、楼中楼、对话与横屏分栏弹窗。
+  - **表情面板分包 Tab + 颜文字支持 + 楼中楼隐藏发图（[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)、[DynamicCommentComposerSheet.swift](bili/Sources/Features/Dynamic/DynamicCommentComposerSheet.swift)、[RichCommentComposer.swift](bili/Sources/Features/Dynamic/RichCommentComposer.swift)）**：
+    - 新增 `CommentEmotePackageModel` 与 `fetchCommentEmotePackages()` 保留各表情包名称、图标、大小表情层级（`meta.size`）与颜文字分组（`type == 4`）；`DynamicInlineCommentEmotePicker` 底部提供横向表情包图标 Tab 栏并按分组自适应列数（颜文字 4 列、大表情 5 列、常规 7 列），颜文字直接作为可编辑纯文本插入光标处；`RichCommentEmoteInputView` 保持当前选中分组不随输入重置；子回复（`target.rootID != nil`）隐藏相册发图按钮避免触发服务端限制。
+  - **发评成功后乐观插入与禁评管控提示（[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)、[VideoDetailCommentPageStateActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentPageStateActions.swift)、[VideoDetailViewContentResolver.swift](bili/Sources/Features/VideoDetail/VideoDetailViewContentResolver.swift)、[VideoDetailCommentRepliesSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheet.swift)、[VideoDetailCommentDialogSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDialogSheet.swift)、[DynamicCommentsViewModel.swift](bili/Sources/Features/Dynamic/DynamicCommentsViewModel.swift)、[DynamicCommentReplyStore.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyStore.swift)、[DynamicComments.swift](bili/Sources/Features/Dynamic/DynamicComments.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift)、[ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift)、[DynamicCommentReplySheets.swift](bili/Sources/Features/Dynamic/DynamicCommentReplySheets.swift)）**：
+    - `addDynamicComment` 解析 `/x/v2/reply/add` 返回的 `data.reply`（`@discardableResult -> Comment?`）。
+    - 视频、动态与专栏发评成功后将新主评乐观插入置顶评论之后首位，将子回复插入对应父评之后并同步更新主评回复数、预览与已打开的对话缓存，不重置已翻页列表与滚动位置；服务端未返回 `reply` 时平滑回退原重载路径。视频页开启输入前校验 `SubjectControl.inputDisable` 并弹出管控提示。
+  - **单元测试补强（[BiliReplyMainListCodecTests.swift](biliTests/BiliReplyMainListCodecTests.swift)、[BiliAPIClientRequestContractTests.swift](biliTests/BiliAPIClientRequestContractTests.swift)、[CommentPhaseOneEnhancementTests.swift](biliTests/CommentPhaseOneEnhancementTests.swift)）**：
+    - 覆盖 gRPC `urls` 带货识别、`at_name_to_mid`、`Picture` double 尺寸、`SubjectControl`、时间戳/裸号提取与归零边界、点赞覆盖层复用/跨账号隔离/防重入、颜文字纯文本插入、表情分包接口解析、发评返回 `Comment` 契约及视频/动态发评乐观插入。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/comment-phase1-final.log`）**：
+    - **评论与接口契约单元测试**：**225/225 全部通过、0 失败、0 跳过**（`BiliAPIClientRequestContractTests` 162/162、`RichCommentDraftTests` 18/18、`CommentDraftPersistenceTests` 12/12、`VideoDetailCommentDeepLinkResolutionTests` 10/10、`CommentPhaseOneEnhancementTests` 7/7、`BiliReplyMainListCodecTests` 4/4、`ScopedCommentDraftCacheTests` 4/4、`VideoDetailCommentAuthorIdentityTests` 4/4、`BiliEmoteCacheBudgetTests` 2/2、`CommentSortControlTests` 2/2）。
+    - **富文本评论与表情面板 UI 回归**：**1/1 通过、0 失败、0 跳过**（`DynamicDetailFlowUITests/testRichCommentComposerUsesNativeTextEditorAndEmoteInputView`，验证原生键盘、表情输入视图高度、删除按钮对齐与插删表情）。
+  - **Release 真机构建与深度签名校验（日志 `build/logs/device-install-Release-20261128-191139.log`）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s)`、`codesign --verify --deep --strict` 通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `607c42124e67fee5dcf2690844472c9698688d089e71a0fd85d594c5119b639e`。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机安装待执行**：推送至 `RCe2027`（UDID `00008160-001C311028434036`）时因设备未连接/未解锁返回 `CoreDeviceError 4016`，尚未完成覆盖安装；解锁连线后可直接执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 复用已校签 Release `.app` 原位安装。
+  - **真机手测待验收**：装机后待用户实测：① gRPC 评论区带货屏蔽与 `@用户` 跳转个人页；② 评论点赞后大距离上下滑动与打开/关闭楼中楼观察点赞态同步；③ 点击评论区时间戳空降与顶部提示；④ 发评面板切换多套表情包/颜文字、回复楼中楼隐藏发图按钮；⑤ 发送主评与楼中楼回复后原位乐观插入效果。未跑完整全仓单元测试与全量 UI 套件；此前未签名 IPA 未包含本轮改动；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（评论区第二阶段优化：gRPC 子回复/对话/折叠与直达定位、过滤与个性化、长按操作面板与发评增强）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，Phase 1 与 Phase 2 改动位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示与未授权不合并 PR 约束）。
+- **已实现改动**：
+  - **gRPC 协议扩展与 HTTP 互动/管控接口（[BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift)、[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)、[BiliModels.swift](bili/Sources/Models/BiliModels.swift)）**：
+    - 新增 `BiliReplyDetailListCodec`、`BiliReplyDialogListCodec`、`BiliReplyFoldListCodec`，完善 `BiliReplyMainListCodec` `mixedCards` `FoldCard`（field 27）与深链 `rpid`（field 6）编解码，并抽取共享 `performCommentsGrpcRequest`、`decodeCursorReply`、`decodeFeedPaginationReplyOffset`、`decodeFoldCardFromMixedCard`。
+    - 新增 `CommentFoldCard`、`CommentPage.foldCard`、`Comment.withPinned(_:)`、`Comment.removingReplies(matching:)` 与 `BiliCommentFilterPolicy`。
+    - `fetchCommentReplies` 与 `fetchCommentDialog` 优先走 gRPC 游标分页并兼容既有 Web 请求契约测试，新增 `fetchFoldedComments`、`setCommentDislike`、`deleteComment`、`setCommentPinned` 与 `reportComment`；`addDynamicComment` 扩展支持 `atNameToMid`（`at_name_to_mid`）与 `syncToDynamic`（`sync_to_dynamic`）；`CommentSort` 补充 `Sendable`。
+  - **评论过滤与个性化设置持久化（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[LibrarySettingsSnapshots.swift](bili/Sources/Storage/LibrarySettingsSnapshots.swift)、[BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift)、[DynamicKeywordFilterSettingsView.swift](bili/Sources/Features/Mine/DynamicKeywordFilterSettingsView.swift)、[MineContentFilterSettingsView.swift](bili/Sources/Features/Mine/MineContentFilterSettingsView.swift)、[MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)、[MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）**：
+    - 持久化 `blocksAtOnlyComments`、`blockedCommentAtLimit`、`blockedCommentKeywords`（支持明文关键词与 `/regex/`）、`blockedCommentAuthorMIDs`、`defaultCommentSort`、`defaultCommentReplySort` 与 `commentBodyCollapseLineLimit`（经 `EnvironmentValues.commentBodyCollapseLineLimit` 驱动 `BiliEmoteText`，默认 6 行、`0` 表示不折叠）。
+    - 抽取共享 `KeywordFilterSettingsView` 并新增 `CommentKeywordFilterSettingsView`，接入内容过滤设置、显示设置与设置搜索目录；`AccountBlacklistSettingsView` 同步维护 `blockedCommentAuthorMIDs`；视频详情与动态/专栏评论区实时响应式重过滤并按需刷新布局高度缓存。
+  - **gRPC 楼中楼/对话游标分页、折叠评论展开与消息直达高亮（`VideoDetail*`、[AccountMessageService.swift](bili/Sources/Services/AccountMessageService.swift)、[CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift)、[DynamicCommentsViewModel.swift](bili/Sources/Features/Dynamic/DynamicCommentsViewModel.swift)、[DynamicCommentsFooter.swift](bili/Sources/Features/Dynamic/DynamicCommentsFooter.swift)、[DynamicCommentReplyModels.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyModels.swift)、[DynamicCommentReplyStore.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyStore.swift)、[DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift)、[DynamicCommentDialogContent.swift](bili/Sources/Features/Dynamic/DynamicCommentDialogContent.swift)、[DynamicCommentReplyRows.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyRows.swift)）**：
+    - 视频与动态楼中楼及对话弹窗改为 gRPC `offset` 游标分页；主评论区与楼中楼列表支持折叠评论计数提示与展开加载；深链直达传递 `rpid` 定位并触发 `.commentHighlightFlash` 高亮闪烁提示。
+  - **完整长按操作菜单、自由复制与举报/屏蔽闭环（[CommentMetricBadge.swift](bili/Sources/Features/VideoDetail/CommentMetricBadge.swift)、[CommentModerationSupport.swift](bili/Sources/Features/VideoDetail/CommentModerationSupport.swift)、[CommentCopySupport.swift](bili/Sources/Features/VideoDetail/CommentCopySupport.swift) 及视频/动态/专栏/楼中楼/对话宿主视图）**：
+    - `CommentLikeStateStore` 新增点踩状态覆盖（`dislikedKeys`、`setDisliked`、`isDisliked`）并与点赞互斥。
+    - 长按菜单在保留「复制评论」与「回复」基础上新增「自由复制 / 加词屏蔽」（`CommentFreeCopySheet` + 原生可选 `SelectableCommentTextView`）、点踩、UP 主置顶/取消置顶、删除评论、按 B 站分类/原因编码举报（`CommentReportSheet`）以及屏蔽用户（联动拉黑并即时本地剔除）；所有弹窗通过 `CommentActionModalsModifier` 挂载在外层 SwiftUI 宿主视图上。
+  - **发评面板增强（[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[RichCommentComposer.swift](bili/Sources/Features/Dynamic/RichCommentComposer.swift)、[DynamicCommentComposerSheet.swift](bili/Sources/Features/Dynamic/DynamicCommentComposerSheet.swift)、[ScopedCommentDraftCache.swift](bili/Sources/Features/Dynamic/ScopedCommentDraftCache.swift) 等）**：
+    - 支持 `@` 提及选择器（作者/UP 主建议 + `searchUsers` 实时搜索）并自动维护 `resolvedAtNameToMid`；视频页支持一键插入当前播放时间戳与截取当前视频帧画面配图（`captureVideoFrameImage()`）；支持「同时转发到动态」（`syncToDynamic`）经 `submitWithMetadata` 发送。
+  - **单元与契约测试补强（[CommentPhaseTwoEnhancementTests.swift](biliTests/CommentPhaseTwoEnhancementTests.swift)、[BiliReplyMainListCodecTests.swift](biliTests/BiliReplyMainListCodecTests.swift)、[BiliAPIClientRequestContractTests.swift](biliTests/BiliAPIClientRequestContractTests.swift)）**：
+    - 新增过滤策略、设置持久化、点踩与点赞互斥、视频/动态删评置顶屏蔽与默认排序、`RichCommentDraft` `@`/时间戳/转发动态、gRPC `DetailList`/`DialogList`/`FoldList`/`MainList foldCard` 编解码与 HTTP 契约测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/comment-phase2.log`）**：
+    - **单元测试（`biliTests.xctest`）**：**239/239 全部通过、0 失败、0 跳过**（`BiliAPIClientRequestContractTests` 163/163、`BiliReplyMainListCodecTests` 5/5、`CommentDraftPersistenceTests` 12/12、`CommentPhaseOneEnhancementTests` 7/7、`CommentPhaseTwoEnhancementTests` 5/5、`DynamicDetailNavigationTests` 25/25、`RichCommentDraftTests` 18/18、`ScopedCommentDraftCacheTests` 4/4）。
+    - **UI 回归测试（`biliUITests.xctest`）**：**5/5 全部通过、0 失败、0 跳过**（`AccountLibraryManagementUITests/testCommentDraftReturnsAfterHostRecreationWithoutCrossingContentTargets` 1/1、`CommentActionFlowUITests` 1/1、`CommentSpacingUITests` 2/2、`DynamicDetailFlowUITests/testRichCommentComposerUsesNativeTextEditorAndEmoteInputView` 1/1）。
+  - **Release 真机构建与签名校验（日志 `build/logs/device-install-Release-20261128-195054.log`）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 签名校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `daab0a360dfd976e8758f47ca922f88d222d873f0ab4aaed362405089ab7b533`。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机安装待执行**：推送至 `RCe2027`（UDID `00008160-001C311028434036`）时因设备未连接或未解锁返回 `CoreDeviceError 4016`，尚未完成覆盖安装；解锁连线后可执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 复用已校签 Release `.app` 原位安装。
+  - **真机手测待验收**：装机后待用户实测：① 过滤规则（关键词/正则、纯 `@`、`@` 数量上限、拉黑同步、正文折叠行数、默认排序）；② 长按操作面板（自由复制/加词屏蔽、点踩、举报、删评、置顶、屏蔽）；③ gRPC 楼中楼/对话游标翻页、折叠评论展开与消息直达评论高亮闪烁；④ 发评面板 `@` 搜索、插入时间戳、截取当前视频帧配图与同时转发到动态。未跑完整全仓单元测试与全量 UI 套件；此前未签名 IPA 未包含本轮改动；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（评论区第三阶段优化：大表情预览与行内富媒体、行内翻译、楼中楼树形视图、评论/对话链卡片存图与长列表可视窗口高度预热，不含评论反诈与 IP 显示）
+
+- **当前分支与基线**：`codex/v2-adaptive-layout-build234`（基于本地提交 `6fd2eff9`，Phase 1–3 改动均位于工作区尚未提交，未推送远端、未合并 PR；严守不开发评论 IP 显示、不开发评论反诈与未授权不合并 PR 约束）。
+- **已实现改动**：
+  - **扩展 Protobuf / Web 元数据与 gRPC `Reply/TranslateReply`（[BiliModels.swift](bili/Sources/Models/BiliModels.swift)、[DanmakuService.swift](bili/Sources/Services/DanmakuService.swift)、[BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift)、[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)）**：
+    - 新增 `CommentTopic`、`CommentVoteRef`、`CommentRichNote`、`CommentCardLabel`、`CommentVoteOption`、`CommentTranslationSwitch`；扩展 `Comment`（`isNote`）、`CommentReplyControl`（`cardLabels`、`voteOption`、`translationSwitch`）、`CommentMember`（`isSeniorMember`）、`CommentContent`（话题/投票/富文本笔记）与 `CommentEmote`（`size`、`webpURL`、`jumpURL`、`jumpTitle`）；同步扩展 `BiliInlineEmote`（`size`、`jumpURL`、`jumpTitle`、`effectiveSizeScale`）。
+    - 新增 `BiliReplyTranslateCodec`、`translateCommentsViaGrpc` 与 `translateComment(oid:type:rpid:)`，并扩展主评与内容 Protobuf 解码（`decodeTopic`、`decodeVote`、`decodeRichNote`、`decodeCardLabel`、`decodeVoteOption`）。
+  - **大表情、点击预览弹窗、行内富媒体、硬核会员徽章与行内翻译（[BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift)、[CommentTypography.swift](bili/Sources/DesignSystem/CommentTypography.swift)、[DynamicCommentText.swift](bili/Sources/Features/Dynamic/DynamicCommentText.swift)、[CommentAvatar.swift](bili/Sources/Features/VideoDetail/CommentAvatar.swift)、[CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift)、[CommentModerationSupport.swift](bili/Sources/Features/VideoDetail/CommentModerationSupport.swift) 及视频/动态/楼中楼/对话评论行视图）**：
+    - `size >= 2` 大表情支持放大渲染并仅在含大表情时放开最大行高限制，保持小表情（`size == 1`）与现有排版 1pt 一致性；点击任意行内表情触发 `.biliEmotePreview` 弹出 `CommentEmotePreviewSheet` 查看大图/动图与套装跳转链接。
+    - 正文支持 `#话题#`、`{vote:\d+}` 链接与 `[笔记] ` 前缀及富媒体附卡/投票立场徽标（`CommentRichMetadataView`）；`CommentMemberLevelBadge` 为硬核会员展示 `LVn` + `bolt.fill` 标识。
+    - 新增 `CommentTranslationStore.shared` 与 `CommentTranslatableBodyView`，接入视频详情、动态主评、楼中楼与对话行视图，并在切换译文/原文时联动 `VideoDetailCommentsTableViewHost` 刷新单元格高度。
+  - **楼中楼树形视图（[CommentReplyTreeBuilder.swift](bili/Sources/Features/VideoDetail/CommentReplyTreeBuilder.swift)、[CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift) 及视频/动态楼中楼与对话弹窗）**：
+    - 新增 `CommentReplyTreeBuilder`、`CommentReplyTreeCoordinator` 与 `CommentThreadedNodeRow`，支持彩色缩进竖线、分支折叠/展开、`回看父评` 跳转高亮以及缺失或已屏蔽父评占位提示；在视频详情与动态楼中楼顶部复用 `CommentRepliesHeaderBar` 切换列表/树形模式，并对剩余超过 4 页的全量拉取增加二次确认保护（`commentTreeLoadConfirmation`）。
+  - **评论 / 对话链存图卡片与长列表高度窗口预热（[ZoomyFullScreenImageViewer.swift](bili/Sources/DesignSystem/ZoomyFullScreenImageViewer.swift)、[CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift)、[CommentCopySupport.swift](bili/Sources/Features/VideoDetail/CommentCopySupport.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）**：
+    - 长按菜单新增「保存评论图片」与「保存对话链图片」，通过 `\.commentReplyChainProvider` 构造对话链，在 `CommentShareCardSheet` 内借助 `ImageRenderer` 3x 渲染 PNG 与二维码并支持系统分享（`CommentActivityShareSheet`）及通过 `ZoomyPhotoLibrarySaver.saveImage(_:)` 存入系统相册。
+    - `VideoDetailCommentHeightSeedPlanner` 优先同步计算可视窗口 ±12 条（预算 24 条）行高，其余条目以每批 12 条通过 `Task.yield()` 渐进预热。
+  - **单元与契约测试（[CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift)、[BiliAPIClientRequestContractTests.swift](biliTests/BiliAPIClientRequestContractTests.swift)）**：
+    - 覆盖 Phase 3 Protobuf 扩展字段、gRPC `TranslateReply` 编解码与接口契约、`CommentTranslationStore`、`CommentReplyTreeBuilder`（含已折叠子分支不回流为孤儿节点）、大表情/话题/投票/笔记正文属性与 `VideoDetailCommentHeightSeedPlanner`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/comment-phase3.log`）**：
+    - **单元测试（`biliTests.xctest`）**：**264/264 全部通过、0 失败、0 跳过**（`BiliAPIClientRequestContractTests` 164/164、`BiliEmoteCacheBudgetTests` 2/2、`BiliReplyMainListCodecTests` 5/5、`CommentDraftPersistenceTests` 12/12、`CommentPhaseOneEnhancementTests` 7/7、`CommentPhaseThreeEnhancementTests` 6/6、`CommentPhaseTwoEnhancementTests` 5/5、`CommentSortControlTests` 2/2、`DynamicDetailNavigationTests` 25/25、`RichCommentDraftTests` 18/18、`ScopedCommentDraftCacheTests` 4/4、`VideoDetailCommentAuthorIdentityTests` 4/4、`VideoDetailCommentDeepLinkResolutionTests` 10/10）。
+    - **UI 回归测试（`biliUITests.xctest`）**：**5/5 全部通过、0 失败、0 跳过**（`AccountLibraryManagementUITests/testCommentDraftReturnsAfterHostRecreationWithoutCrossingContentTargets` 1/1、`CommentActionFlowUITests` 1/1、`CommentSpacingUITests` 2/2、`DynamicDetailFlowUITests/testRichCommentComposerUsesNativeTextEditorAndEmoteInputView` 1/1）。
+  - **Release 真机构建、签名、安装与拉起（日志 `build/logs/device-install-Release-20261128-232617.log`、`build/logs/comment-phase3-device-install.log`）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `6d5c90966a6dd724c9aa352503464ace4d2ffc223329115f6276ec51157ea259`，已原位安装至真机 `00008160-001C311028434036` 并拉起运行。
+- **未验证与待办（明确区分，不推测通过）**：
+  - **真机手测待验收**：装机后待用户真机实测 Phase 1–3 全链路交互（尤其 Phase 3 大表情展示与点击预览、`#话题#`/`{vote:}`/笔记与硬核会员徽标、行内评论翻译切换、楼中楼树形视图切换/折叠/回看父评、长按「保存评论图片」/「保存对话链图片」导出相册、以及长列表快速滚动帧率）。
+  - **边界说明**：未跑完整全仓单元测试与全量 UI 套件；模拟器跑完上述测试前重置过 `F0B4287D` 模拟器 `com.apple.keyboard.preferences` 的 `AutomaticMinimizationEnabled` / `HardwareKeyboardLastSeen`（因软键盘被最小化导致首跑失败，重置后 5/5 全过）；此前未签名 IPA 未包含 Phase 1–3 改动；工作区改动尚未提交或推送。
+
+
+### 2026-11-28（移除评论区等级展示）
+
+- **已实现改动**：
+  - 删除 [CommentAvatar.swift](bili/Sources/Features/VideoDetail/CommentAvatar.swift) 中的 `CommentMemberLevelBadge` 及 `CommentAuthorIdentity` 的 `memberLevel` / `isSeniorMember` 展示参数，评论作者行恢复仅展示昵称与 UP 主徽标。
+  - 清理 7 处评论 UI 调用点的等级传参或徽标渲染：[VideoDetailCommentRowHeader.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRowHeader.swift)、[VideoDetailCommentReplyRootView.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyRootView.swift)、[VideoDetailCommentReplyDetailRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyDetailRow.swift)、[VideoDetailCommentDialogRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDialogRow.swift)、[DynamicCommentRowHeader.swift](bili/Sources/Features/Dynamic/DynamicCommentRowHeader.swift)、[DynamicCommentReplyRowSections.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyRowSections.swift) 及导出分享卡片渲染区 [CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift)（保留底层 `CommentLevelInfo` / `isSeniorMember` 协议解码兼容与既有单测）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `grep -rn -E "CommentMemberLevelBadge|memberLevel" bili/Sources biliTests`：无残留 UI 引用（`NO_UI_LEVEL_REFERENCES`）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，日志 `build/logs/comment-phase3-no-level.log`）**：**单元测试 264/264 全部通过、UI 回归测试 5/5 全部通过**（`0 failures, 0 skipped`；所有测试套件输出 `Selected tests passed`，`xcodebuild` 在写入 `.xcresult` 末尾停滞后人工终止进程，不影响各测试套件已记录通过结果）。
+  - **Release 真机构建、签名与覆盖安装（日志 `build/logs/device-install-Release-20261128-234854.log`、`build/logs/comment-phase3-no-level-device-install.log`）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `ba0146fd4e6d26d8418ce41eb1b75deb8af3cdfeb43dfb8d4850a0e969c69718`，已覆盖安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/C4BC840B-E5F0-4409-934E-B03303C2C495/bili.app/`）；仅末尾自动拉起步骤因设备锁屏返回 `CoreDeviceError 10002`（`Locked`）。
+- **未验证与待办**：待解锁真机后手动打开核对评论区主评/楼中楼/对话/分享卡片均已无等级徽标；另 `[笔记]` 前缀仍保留当前较宽松的 `isNote || isNoteV2 || richNote != nil` 触发规则，若需严格对齐 PiliPlus 的 `isNote && isNoteV2` 或去除该前缀需用户确认后再改。
+
+
+### 2026-11-29（移除 `[笔记]` 前缀与修复楼中楼线序/树状切换）
+
+- **已实现改动**：
+  - **彻底移除 `[笔记] ` 前缀展示**：清理 [BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift)、[CommentTypography.swift](bili/Sources/DesignSystem/CommentTypography.swift)、[DynamicCommentText.swift](bili/Sources/Features/Dynamic/DynamicCommentText.swift) 与 [CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift) 中的 `showsNotePrefix`、`noteURL` 与 `[笔记] ` 拼接逻辑（同步更新 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 断言不再以 `[笔记]` 开头）。
+  - **修复楼中楼弹窗「线序 / 树状」切换无反应问题**：
+    - 将视频与动态楼中楼内容链路 6 个视图（[VideoDetailCommentRepliesSheetContent.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheetContent.swift)、[VideoDetailCommentRepliesContentStateView.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesContentStateView.swift)、[VideoDetailCommentRepliesLoadedList.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesLoadedList.swift) 以及 [DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift) 中的 `DynamicCommentRepliesContent` / `DynamicCommentRepliesStateContent` / `DynamicCommentRepliesLoadedList`）对 `CommentReplyTreeCoordinator` 的持有全部改为非可选 `@ObservedObject`，消除 SwiftUI 因属性与闭包指针未变而跳过重绘导致列表不动的问题。
+    - 优化 [CommentReplyTreeBuilder.swift](bili/Sources/Features/VideoDetail/CommentReplyTreeBuilder.swift)：`startLoadingAllAndEnableTree` 改为立即切换 `isTreeMode = true` 并增量刷新树形列表，新增停滞页防空转退出与切回线序取消正在拉取任务、`focusScrollRevision` 保证重复点击「回看父评」仍可滚动定位；将大数据量确认弹窗由 `ScrollView` 内易失效的 `.confirmationDialog` 改为外层 `.alert`（[VideoDetailCommentRepliesSheetContentHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheetContentHost.swift)、[DynamicCommentReplySheets.swift](bili/Sources/Features/Dynamic/DynamicCommentReplySheets.swift)），补充「先看已加载回复」入口并保留「加载全部并建树」。
+    - 更新 [CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift) `CommentRepliesHeaderBar` 为明确标示当前激活状态的双段胶囊 `[ 线序 | 树状 ]`；并在当前已加载回复全部为直回主评（`depth == 0` 且无子分支）时在树状列表顶部显示轻提示，避免用户误以为未切换。
+  - 补充 `CommentPhaseThreeEnhancementTests/testCommentReplyTreeCoordinatorTogglesConfirmationAndStagnantLoadGuard` 单元测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - `grep -rn -E "showsNotePrefix|noteURL|\[笔记\]" bili/Sources biliTests`：源码已零引用，仅剩测试负向断言 `XCTAssertFalse(bigRender.attributedString.string.hasPrefix("[笔记]"))`。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - 统一回归日志 [comment-phase3-tree-fix.log](build/logs/comment-phase3-tree-fix.log)：**单元测试 `biliTests.xctest` 265/265 全部通过、0 失败、0 跳过**（含 `CommentPhaseThreeEnhancementTests` 7/7）；UI 套件中 4/5 通过（`CommentSpacingUITests` 2/2、`AccountLibraryManagementUITests` 1/1、`CommentActionFlowUITests` 1/1），`DynamicDetailFlowUITests/testRichCommentComposerUsesNativeTextEditorAndEmoteInputView` 因模拟器 `AutomaticMinimizationEnabled` 再次恢复为 `1` 导致软键盘最小化在屏幕外而失败。
+    - 重置 `AutomaticMinimizationEnabled = false` / `HardwareKeyboardLastSeen = false` 后复测（`xcodebuild test-without-building`，无任何源码或测试修改，日志 [comment-phase3-tree-fix-emote-ui.log](build/logs/comment-phase3-tree-fix-emote-ui.log)）：**`DynamicDetailFlowUITests/testRichCommentComposerUsesNativeTextEditorAndEmoteInputView` 1/1 通过**（`RICH_LAYOUT ... keyboard=(0.0, 646.0, 440.0, 252.0) ... panel=(0.0, 563.0, 440.0, 393.0)`）。
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261129-001447.log](build/logs/device-install-Release-20261129-001447.log)、[comment-phase3-tree-fix-device-install.log](build/logs/comment-phase3-tree-fix-device-install.log)）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `6f4ea6aaa11a98b21dfe5f0ab11ee2b7abd22fd5176ffe26df3403443221a434`，已安装至真机 `00008160-001C311028434036` 并成功拉起运行。
+- **未验证与待办**：真机端待核对笔记前缀已消失，并在带多级楼中楼追评的视频/动态评论弹窗实测 `[ 线序 | 树状 ]` 切换、缩进竖线、分支收起/展开与「回看父评」；未跑完整全仓单元测试与全量 UI 套件，工作区改动尚未提交或推送。
+
+
+### 2026-11-29（树状视图改为 iOS 原生大纲克制风格）
+
+- **已实现改动**：
+  - 在 [CommentReplyTreeBuilder.swift](bili/Sources/Features/VideoDetail/CommentReplyTreeBuilder.swift) 新增共享布局帮助枚举 `CommentThreadedLayout`，将最大视觉缩进收敛至 3 层（`0 / 12 / 22 / 32pt`），避免移动端深层评论正文被无限挤窄；同步在 [VideoDetailCommentRepliesLoadedList.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesLoadedList.swift) 与 [DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift) 让 `Divider` 左边距随 `CommentThreadedLayout.indentWidth(for: node.depth)` 对齐正文起点。
+  - 重构 `CommentThreadedNodeRow` 视觉为 Apple Mail / HIG Outline 克制风格：以单条系统 `.separator` 细导引线替换 6 色彩虹竖线（仅在跳转/高亮节点亮起主题色），将「展开 N 条回复 / 收起 / 父评论」折叠操作对齐到正文列起点（`CommentRowMetrics.contentLeadingOffset`），折叠态采用紧凑灰色胶囊+`chevron.right` 提示、展开态收敛为轻量文本按钮。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 补充 `CommentThreadedLayout.indentWidth(for:)` 的 `0 / 12 / 22 / 32pt` 封顶断言。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，前置关闭软键盘最小化，日志 [comment-phase3-ios-outline.log](build/logs/comment-phase3-ios-outline.log)）**：
+    - `** TEST SUCCEEDED **`：**单元测试 `biliTests.xctest` 265/265 全部通过、UI 回归测试 `biliUITests.xctest` 5/5 全部通过**（`0 failures, 0 skipped`；其中 `CommentPhaseThreeEnhancementTests` 7/7、`CommentSpacingUITests` 2/2、`AccountLibraryManagementUITests` 1/1、`CommentActionFlowUITests` 1/1、`DynamicDetailFlowUITests/testRichCommentComposerUsesNativeTextEditorAndEmoteInputView` 1/1）。
+  - **Release 真机构建、签名与覆盖安装（日志 [device-install-Release-20261129-003054.log](build/logs/device-install-Release-20261129-003054.log)、[comment-phase3-ios-outline-device-install.log](build/logs/comment-phase3-ios-outline-device-install.log)）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `119f9f79578c63962c233ffc3b6da2e508fc5e353ec3d788f578cb52692f8574`，已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/414B6A60-648B-419B-937A-E5D073E3A514/bili.app/`）；仅末尾自动拉起步骤因设备锁屏返回 `CoreDeviceError 10002`（`Locked`）。
+- **未验证与待办**：解锁真机打开应用后，在视频或动态评论楼中楼弹窗切换「树状」即可实测新视觉与交互；未跑完整全仓单元测试与全量 UI 套件，工作区改动尚未提交或推送。
+
+
+### 2026-11-29（去除回复区主题色、统一预览引导线、点击预览回复直跳定位）
+
+- **已实现改动**：
+  - **取消回复/导航控件主题色并统一引导线**：
+    - [CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift) `CommentRepliesHeaderBar` 的 `[ 线序 | 树状 ]` 选中态改为系统 `.primary` + `.systemBackground.opacity(0.92)` 胶囊，进度条改用 `.secondary`。
+    - [CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift) 与 [DynamicCommentReplyPreviewViews.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyPreviewViews.swift) 主评下方子回复引导线改为 `2pt` 宽度、`Color(uiColor: .separator).opacity(0.65)` `Capsule`，与树状视图导引线一致；`N 条回复` / `UP主等人 · N 条回复` 改为 `.secondary`。
+    - [CommentReplyTreeBuilder.swift](bili/Sources/Features/VideoDetail/CommentReplyTreeBuilder.swift) 将「展开 N 条回复」按钮文字由主题色改为 `.primary`，聚焦高亮 `steadyOpacity` 统一收敛为 `0.0`（不再残留粉色底色）。
+    - [VideoDetailCommentRepliesFooter.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesFooter.swift)、[VideoDetailCommentReplyDetailRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyDetailRow.swift)、[CommentDialogLoadedContent.swift](bili/Sources/Features/VideoDetail/CommentDialogLoadedContent.swift)、[DynamicCommentsFooter.swift](bili/Sources/Features/Dynamic/DynamicCommentsFooter.swift)、[DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift)、[DynamicCommentReplyRows.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyRows.swift) 与 [DynamicCommentDialogContent.swift](bili/Sources/Features/Dynamic/DynamicCommentDialogContent.swift) 中的「查看更多回复 / 折叠评论 / 查看对话 / 查看更多对话」按钮均取消主题色，统一使用 `.secondary`。
+  - **点击评论预览回复弹出弹窗并自动跳转到对应回复**：
+    - 视频详情链路：[VideoDetailSheetState.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetState.swift) 增加 `opensDialogDirectly: Bool = true`；[VideoDetailSheetHost.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetHost.swift) 与 [VideoDetailSplitColumnSheetHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailSplitColumnSheetHost.swift) 将 `initialReplyID` 改为 `presentation.secondaryID`（仅深链场景优先直开对话树，点预览回复固定打开楼中楼列表弹窗）；[VideoDetailCommentRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRow.swift)、[VideoDetailCommentRowReplyPreviewSection.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRowReplyPreviewSection.swift)、[VideoDetailCommentsSectionActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionActions.swift) 及详情壳层链路透传 `onReplyInThread`（带默认 `nil` 保持测试兼容）；[VideoDetailCommentThreadActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentThreadActions.swift)、[VideoDetailCommentReplyPageActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPageActions.swift)、[VideoDetailReplySheetActions.swift](bili/Sources/Features/VideoDetail/VideoDetailReplySheetActions.swift) 与 [VideoDetailSheetContentBuilder.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetContentBuilder.swift) 支持按 `focusReplyID`（`rpid`）锚定拉取，若首页或时间排序未返回对应预览回复则兜底合并保留，并在 [VideoDetailCommentRepliesSheetContentHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheetContentHost.swift) 通过 `.task` 延迟稳态滚动居中及高亮闪烁。
+    - 动态 / 专栏链路：在 [DynamicCommentReplySheets.swift](bili/Sources/Features/Dynamic/DynamicCommentReplySheets.swift) 新增 `DynamicCommentRepliesSheetPresentation` 并为 `DynamicCommentRepliesSheet` 增加 `initialReplyID`、锚定 `focusReplyID` 加载与 `.task` 居中滚屏高亮；同步打通 [DynamicCommentRow.swift](bili/Sources/Features/Dynamic/DynamicCommentRow.swift)、[DynamicCommentsListContent.swift](bili/Sources/Features/Dynamic/DynamicCommentsListContent.swift)、[DynamicCommentsSheetContent.swift](bili/Sources/Features/Dynamic/DynamicCommentsSheetContent.swift)、[DynamicComments.swift](bili/Sources/Features/Dynamic/DynamicComments.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift)、[ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift) 与 [DynamicCommentReplyStore.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyStore.swift)。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 新增 `testFocusedReplyPreservesPreviewReplyAndDetailRouteWhenOmittedFromFirstPage` 验证兜底保留与路由传递。
+- **已验证（于最后一次源码改动后执行）**：
+  - `grep -rn "appTintColor" bili/Sources/Features/VideoDetail bili/Sources/Features/Dynamic | grep -i -E "CommentReply|CommentRow|ReplyFooter|RepliesContent|Dialog|Footer"`：所有上述控件已移除主题色，仅保留点赞/高亮瞬时动画与置顶图标。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`，前置关闭软键盘最小化，日志 [comment-phase3-neutral-jump.log](build/logs/comment-phase3-neutral-jump.log)）**：**单元测试 `biliTests.xctest` 266/266 全部通过、UI 回归测试 `biliUITests.xctest` 5/5 全部通过**（`0 failures, 0 skipped`；其中 `CommentPhaseThreeEnhancementTests` 8/8；全部测试报告 `Selected tests passed` 后 `xcodebuild` 在 `.xcresult` 收尾停滞，随后人工终止释放锁）。
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261129-010240.log](build/logs/device-install-Release-20261129-010240.log)、[comment-phase3-neutral-jump-device-install.log](build/logs/comment-phase3-neutral-jump-device-install.log)）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `9ea1c296f7cca80d231ec4cc51694436dda3b5c3118f86594ddecf4798d55de2`，已安装至真机 `00008160-001C311028434036` 并拉起应用运行。
+- **未验证与待办**：真机端待实测预览回复点击拉起弹窗自动定位闪烁及玻璃弹窗下的线序/树状与各回复按钮对比度；未跑完整全仓单元测试与全量 UI 套件，工作区改动尚未提交或推送。
+
+
+### 2026-11-29（“UP主觉得很赞”去重为主题色单一徽章 & 官方明暗评论文字配色）
+
+- **已实现改动**：
+  - **“UP主觉得很赞”去重并收口为主题色**：
+    - 在 [BiliModels.swift](bili/Sources/Models/BiliModels.swift) 为 `Comment` 新增 `hasUpLikedCardLabel` 判断 `cardLabels` 是否已包含「UP主觉得很赞」；将 [CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift) 的 `CommentUpLikedBadge` 样式统一为主题色胶囊（`appTintColor` 文字 + `appTintColor.opacity(0.1)` 底色）。
+    - 在 [CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift) 的 `CommentRichMetadataView` 统一承担回退渲染（`showsFallbackUpLikedBadge = comment.isUpLiked && !comment.hasUpLikedCardLabel`），同时移除 [VideoDetailCommentRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRow.swift)、[DynamicCommentRow.swift](bili/Sources/Features/Dynamic/DynamicCommentRow.swift)、[VideoDetailCommentReplyDetailRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyDetailRow.swift) 与 [VideoDetailCommentReplyRootView.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyRootView.swift) 中的重复灰色 `CommentUpLikedBadge` 渲染。
+  - **评论区文字颜色对齐 B 站官方明暗设计（含年度大会员粉色昵称）**：
+    - 在 [BiliModels.swift](bili/Sources/Models/BiliModels.swift) 为 `CommentMember` 新增 `vipType`、`vipStatus`、`nicknameColor`（兼容 REST JSON `member.vip` 解码）与 `hasVIPNicknameColor`（有有效 `nickname_color` 或 `vipStatus == 1 && vipType >= 2`）；在 [BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift) 解析 gRPC `Member` 字段 `7 (vipType)` / `8 (vipStatus)`；透传 `isVIPAuthor` 至 [VideoDetailCommentDisplayModels.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDisplayModels.swift) 与 [DynamicCommentRowModels.swift](bili/Sources/Features/Dynamic/DynamicCommentRowModels.swift)。
+    - 在 [CommentTypography.swift](bili/Sources/DesignSystem/CommentTypography.swift) 新增动态 `CommentPalette`（`bodyText` `#18191C`/`#E7E8EA`、`authorName` `#80868E`/`#84868B`、`vipAuthorName` `#D4507F`/`#B86A86`、`secondaryMeta` `#9499A0`/`#7A7C82`、`tertiaryMeta` `#A9AEB5`/`#63656A`、`linkText` `#086DA0`/`#74A3B6`）；在 [BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift) 支持评论专属 `linkColor` / `expandTintColor`，并将 `UIColor.rgbaCacheKey` 与 `inlinePreview` 缓存键扩展为同时编码 Light/Dark 与着色参数。
+    - 全量更新视频详情与动态/专栏评论（[CommentAvatar.swift](bili/Sources/Features/VideoDetail/CommentAvatar.swift)、[CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift)、[DynamicCommentText.swift](bili/Sources/Features/Dynamic/DynamicCommentText.swift)、[CommentMetricBadge.swift](bili/Sources/Features/VideoDetail/CommentMetricBadge.swift)、[CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift)、[CommentReplyTreeBuilder.swift](bili/Sources/Features/VideoDetail/CommentReplyTreeBuilder.swift)、[CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[DynamicCommentsFooter.swift](bili/Sources/Features/Dynamic/DynamicCommentsFooter.swift)、[DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift)、[DynamicCommentDialogContent.swift](bili/Sources/Features/Dynamic/DynamicCommentDialogContent.swift) 及所有行/头部/楼中楼/对话视图）。
+  - 在 [BiliReplyMainListCodecTests.swift](biliTests/BiliReplyMainListCodecTests.swift) 与 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 补充 gRPC/JSON VIP 字段解析、赞标签去重与 `CommentPalette` 明暗动态色单测。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - UI 回归（日志 [comment-up-like-palette.log](build/logs/comment-up-like-palette.log)）：**`biliUITests.xctest` 3/3 全部通过**（`CommentActionFlowUITests` 1/1、`CommentSpacingUITests` 2/2；`0 failures, 0 skipped`，随后 `xcodebuild` 在 `.xcresult` 清理阶段停滞，已单独补跑单测验证）。
+    - 单元测试（日志 [comment-up-like-palette-unit.log](build/logs/comment-up-like-palette-unit.log)，`.xcresult` 汇总 `Passed`）：**`biliTests.xctest` 220/220 全部通过**（`0 failures, 0 skipped`；含 `BiliAPIClientRequestContractTests` 164、`DynamicDetailNavigationTests` 25、`CommentPhaseThreeEnhancementTests` 9、`CommentPhaseOneEnhancementTests` 7、`BiliReplyMainListCodecTests` 6、`CommentPhaseTwoEnhancementTests` 5、`VideoDetailCommentAuthorIdentityTests` 4）。
+  - **Release 真机构建、签名与安装（日志 [device-install-Release-20261129-202020.log](build/logs/device-install-Release-20261129-202020.log)、[comment-up-like-palette-device-install.log](build/logs/comment-up-like-palette-device-install.log)）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `dfa8973bdbbba81e4cd3a624fb57383ec4a2407c72cf5fb3660425bb4dbce33f`，已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/E8191638-0E1E-4D75-9BDD-3FB3DC612AD9/bili.app/`）；仅末尾自动拉起步骤因设备锁屏返回 `CoreDeviceError 10002`（`Locked`，`make: *** [device-install] Error 1`）。
+- **未验证与待办**：真机端待解锁人工验收「UP主觉得很赞」单一主题色显示以及浅色/深色模式下官方分层文字配色效果；未跑完整全仓单元测试与全量 UI 套件，工作区改动尚未提交或推送。
+
+
+### 2026-11-29（定稿评论配色：4 级 iOS 原生中性墨色 + 单一主题色锚点 + 「共 xx 条回复」）
+
+- **已实现改动**：
+  - **重构 `CommentPalette` 与正文主题色联动**：
+    - 在 [CommentTypography.swift](bili/Sources/DesignSystem/CommentTypography.swift) 将 `CommentPalette` 更新为 4 级 iOS 原生半透明中性墨色 hierarchy（`bodyText` `#141416`/`#F2F2F7`、`authorName` `60,60,67 @ 80%` / `235,235,245 @ 78%`、`previewAuthorName` `60%`、`replyAction` `70%`、`secondaryMeta` `52%`、`tertiaryMeta` `34%`），移除独立暗玫红与暗青蓝；为 `CommentBodyText` 接入 `@Environment(\.appThemeTintColor)` 并将默认 `linkColor` 设为 `appTintColor`（视频时间节点、`@提及`、`#话题#`、链接与长文末尾 `… 展开` 均跟随主题色）。
+    - 在 [DynamicCommentText.swift](bili/Sources/Features/Dynamic/DynamicCommentText.swift) 接入 `@Environment(\.appThemeTintColor)` 并设置默认 `leadingNameColor` 为 `CommentPalette.previewAuthorName`。
+  - **统一作者名与「共 xx 条回复」中性入口**：
+    - 在 [CommentAvatar.swift](bili/Sources/Features/VideoDetail/CommentAvatar.swift) 将 `CommentAuthorIdentity` 统一固定使用 `CommentPalette.authorName`（取消大会员区分色与主题色）；在 [VideoDetailCommentReplyPreview.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPreview.swift) 与 [DynamicCommentReplyPreviewViews.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyPreviewViews.swift) 将预览前缀名颜色设为 `CommentPalette.previewAuthorName`。
+    - 在 [CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift) 新增 `replyCountTitle(replyCount:isUpReplied:)`，将回复数文案调整为「`共 N 条回复`」/「`UP主等人 · 共 N 条回复`」/「`UP主 · 共 1 条回复`」，并将入口颜色与 [VideoDetailCommentRepliesFooter.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesFooter.swift)、[VideoDetailCommentReplyDetailRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyDetailRow.swift)、[CommentDialogLoadedContent.swift](bili/Sources/Features/VideoDetail/CommentDialogLoadedContent.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[DynamicCommentsFooter.swift](bili/Sources/Features/Dynamic/DynamicCommentsFooter.swift)、[DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift)、[DynamicCommentReplyRows.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyRows.swift)、[DynamicCommentDialogContent.swift](bili/Sources/Features/Dynamic/DynamicCommentDialogContent.swift) 中的查看对话 / 查看更多 / 折叠入口统一设为中性克制灰 `CommentPalette.replyAction`。
+    - 在 [CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift) 中保持 `translationToggleButton` 译文激活态（「查看原文」）使用 `appTintColor`。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 更新 `testUpLikedCardLabelDeduplicationAndCommentPaletteDynamicColors` 验证新版 6 个动态色彩与 `共 N 条回复` 文案格式化。
+- **已验证（于最后一次源码改动后执行）**：
+  - `grep -rn "CommentPalette\.linkText\|CommentPalette\.vipAuthorName" bili/`：确认旧色板符号已 0 残留。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - 单元测试（日志 [comment-final-palette-unit.log](build/logs/comment-final-palette-unit.log)，`xcodebuild` exit 0）：**`biliTests.xctest` 220/220 全部通过**（`0 failures, 0 skipped`；`BiliAPIClientRequestContractTests` 164、`DynamicDetailNavigationTests` 25、`CommentPhaseThreeEnhancementTests` 9、`CommentPhaseOneEnhancementTests` 7、`BiliReplyMainListCodecTests` 6、`CommentPhaseTwoEnhancementTests` 5、`VideoDetailCommentAuthorIdentityTests` 4）。
+    - UI 回归（日志 [comment-final-palette-ui.log](build/logs/comment-final-palette-ui.log)）：**`biliUITests.xctest` 5/5 全部通过**（`CommentActionFlowUITests` 1/1、`CommentSpacingUITests` 2/2、`DynamicRepliesPaginationUITests` 2/2；`0 failures, 0 skipped`；打印 `Selected tests passed` 后 `xcodebuild` 在 `.xcresult` 清理阶段停滞，已清理释放锁）。
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261129-220729.log](build/logs/device-install-Release-20261129-220729.log)、[comment-final-palette-device-install.log](build/logs/comment-final-palette-device-install.log)，`make device-install` exit 0）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `8ce7c3bc05d4b36fc880ec12e568467b4d3f991f53c22cea7cc2e766ff56c401`，已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/A50EE59A-0056-4981-A480-39D7882BA364/bili.app/`）并拉起应用运行。
+- **未验证与待办**：真机端待人工目检浅色/深色与切换不同主题色下的评论分层观感及「共 xx 条回复」显示；未跑完整全仓单元测试与全量 UI 套件，工作区改动尚未提交或推送。
+
+
+### 2026-11-29（方案 A：Apple HIG 评论区排版、单行基线头栏与楼中楼弹窗布局优化）
+
+- **已实现改动**：
+  - **校准评论区字号阶梯与角色透传**：
+    - 在 [FeedTypography.swift](bili/Sources/DesignSystem/FeedTypography.swift) 新增 `.commentPreviewAuthor`（`13pt Medium`）与 `.commentMeta`（`12pt Regular`）；将 `.commentBody` 对齐 `.subheadline`（`15pt Regular`，与标称 `pointSize == 15` 保持一致），`.commentAuthor` 通过 `UIFontMetrics(forTextStyle: .subheadline).scaledFont` 输出支持 Dynamic Type 的 **`14pt Semibold`**（同步适配 `AppTypographyModifier`）。
+    - 在 [CommentTypography.swift](bili/Sources/DesignSystem/CommentTypography.swift)（`CommentBodyText`）与 [DynamicCommentText.swift](bili/Sources/Features/Dynamic/DynamicCommentText.swift) 透传可选 `leadingNameTypographyRole`，并在 [VideoDetailCommentReplyPreview.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPreview.swift) 与 [DynamicCommentReplyPreviewViews.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyPreviewViews.swift) 传入 `.commentPreviewAuthor`；保持 `CommentTypography.bodyLineSpacing == 3` 及非评论字体不变。
+  - **统一单行基线头栏、阶梯头像与弹窗分组布局**：
+    - 在 [CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift) 更新 `CommentRowMetrics`（`avatarSize = 34`、`replyRootAvatarSize = 36`、`subReplyAvatarSize = 30`、`nestedSubReplyAvatarSize = 28` 及对应内容左基准），行垂直间距改为 `12pt`，新增 `CommentSheetSectionBand`（`6pt` 浅分组分隔带），并将 `CommentRepliesHeaderBar` 调整为左标题「`全部回复 · N`」（`.footnote.weight(.semibold)`）+ 右侧等高 `28pt` 聚合操作组（`[ 线序 | 树状 ]` + 排序胶囊）。
+    - 将 [VideoDetailCommentRowHeader.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRowHeader.swift)、[DynamicCommentRowHeader.swift](bili/Sources/Features/Dynamic/DynamicCommentRowHeader.swift)、[VideoDetailCommentReplyRootView.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyRootView.swift)、[VideoDetailCommentReplyDetailRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyDetailRow.swift)、[VideoDetailCommentDialogRow.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDialogRow.swift)、[DynamicCommentReplyRowSections.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyRowSections.swift) 与 [DynamicCommentReplyRows.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyRows.swift) 统一为单行 `firstTextBaseline` 头栏（作者名 + UP + 置顶 + `12pt` 时间，右对齐等宽 `12pt` 点赞数），移除 `36pt` 撑高空隙，子评正文字体表情尺寸收敛为 `20pt`。
+    - 在 [CommentMetricBadge.swift](bili/Sources/Features/VideoDetail/CommentMetricBadge.swift) 使用 `.font(.caption.weight(.medium)).monospacedDigit()`；在 [CommentAvatar.swift](bili/Sources/Features/VideoDetail/CommentAvatar.swift) 对超长昵称启用 `.truncationMode(.tail)` 并将 UP 标改为 `15pt`；在 [CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift) 收紧预览间距 `4pt` 并将回复操作标签设为 `13pt Medium`；同步更新 [CommentReplyTreeBuilder.swift](bili/Sources/Features/VideoDetail/CommentReplyTreeBuilder.swift)、[VideoDetailCommentRepliesSheetContentHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheetContentHost.swift)、[DynamicCommentReplySheets.swift](bili/Sources/Features/Dynamic/DynamicCommentReplySheets.swift)、[VideoDetailCommentRepliesLoadedList.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesLoadedList.swift)、[DynamicCommentRepliesContent.swift](bili/Sources/Features/Dynamic/DynamicCommentRepliesContent.swift)、[CommentDialogLoadedContent.swift](bili/Sources/Features/VideoDetail/CommentDialogLoadedContent.swift) 与 [DynamicCommentDialogContent.swift](bili/Sources/Features/Dynamic/DynamicCommentDialogContent.swift) 的分组带、动态头像缩进及分支控件对齐。
+  - 在 [CommentTypographyTests.swift](biliTests/CommentTypographyTests.swift) 新增 `testHIGCommentTypographyScaledPointSizes` 验证 `15 / 14 / 13 / 12pt` 阶梯及 Dynamic Type 放大。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - 单元测试（日志 [comment-hig-layout-unit.log](build/logs/comment-hig-layout-unit.log)，`xcodebuild` exit 0）：**`biliTests.xctest` 139/139 全部通过**（`0 failures, 0 skipped`；`PlayerFormalPlaybackConfigurationTests` 75、`DynamicDetailNavigationTests` 25、`CommentPhaseThreeEnhancementTests` 9、`CommentPhaseOneEnhancementTests` 7、`BiliReplyMainListCodecTests` 6、`CommentTypographyTests` 6、`CommentPhaseTwoEnhancementTests` 5、`VideoDetailCommentAuthorIdentityTests` 4、`CommentSortControlTests` 2）。
+    - UI 回归（日志 [comment-hig-layout-ui.log](build/logs/comment-hig-layout-ui.log)）：**`biliUITests.xctest` 5/5 全部通过**（`CommentActionFlowUITests` 1/1、`CommentSpacingUITests` 2/2、`DynamicRepliesPaginationUITests` 2/2；`0 failures, 0 skipped`；输出 `Selected tests passed` 后 `xcodebuild` 在 `.xcresult` 收尾阶段停滞，已释放构建锁）。
+  - **Release 真机构建、签名与安装（日志 [device-install-Release-20261129-224401.log](build/logs/device-install-Release-20261129-224401.log)、[comment-hig-layout-device-install.log](build/logs/comment-hig-layout-device-install.log)）**：`** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `5c604297abc14299bba16299d2eeaca33903da5ee27b3915808da20fdaed11e5`，已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/35401867-8982-442F-B15C-0E09DB8E9490/bili.app/`）；仅末尾自动拉起步骤因设备锁屏返回 `CoreDeviceError 10002`（`Locked`，`make: *** [device-install] Error 1` / exit code `2`）。
+- **未验证与待办**：解锁真机打开应用即可目检方案 A 单行基线头栏、15/14/13/12pt 字号对比度及楼中楼弹窗布局密度；未跑完整全仓单元测试与全量 UI 套件，工作区改动尚未提交或推送。
+
+
+### 2026-11-29（真机冷启动闪退排查与 `RemoteImageCache` / `RemoteImageLoadSuppressionGate` Actor 隔离修复）
+
+- **闪退抓取与符号化**：
+  - 从真机 `00008160-001C311028434036` 导出崩溃日志 `bili-2026-11-29-231146.ips`（已备份至本次会话 scratch 目录），基于 Release `bili.app.dSYM`（slice UUID `5c9204fc-c677-3b1a-b686-70533bfe3c9b`，版本 `2.0 (234)`，iOS `27.3`）完成符号化。
+  - **崩溃定位**：`EXC_BAD_ACCESS / SIGSEGV`（`KERN_INVALID_ADDRESS at 0x0`），Thread 4 死在 `RemoteImageCache.loadSingle` 闭包写入 `inFlight` 字典时 `_NativeDictionary._insert` 空指针解引用；同时 Thread 8 也在 `RemoteImageCache.makeLoadTask`（经 `prefetch -> load -> loadSingle`），Thread 10 刚执行完 `RemoteImageCache.refreshNetworkSessionForPathChange()` 中的 `inFlight.removeAll()` —— 三个线程同时并发读写同一个 `actor RemoteImageCache`。
+  - **反汇编确认根因**：在 Xcode 27 `SWIFT_APPROACHABLE_CONCURRENCY = YES`（`NonisolatedNonsendingByDefault`）下，当 `actor` 方法把非抛错的 `await withCheckedContinuation` 直接嵌套在非抛错的 `withTaskCancellationHandler` 内部时，Release `-O` 编译产物在 continuation 唤醒后的恢复段（`loadSingle` 闭包 `TQ0_` 及 `load` 重试路径 `TQ4_`）**遗漏了回切 actor 串行执行器的 `swift_task_switch`**，`RemoteImageLoadSuppressionGate.waitUntilAllowed` 存在同类问题；冷启动网络路径变化触发 `refreshNetworkSessionForPathChange()` 恢复挂起 waiter 为 `.cancelled` 后，多条任务直接在通用并发池上脱离 actor 锁重入并并发写 `inFlight`。
+- **已实现改动**：
+  - 在 [PerformanceServices.swift](bili/Sources/Utilities/PerformanceServices.swift) 中为 `RemoteImageCache`：
+    - 将 `withCheckedContinuation` 抽离到独立的 `@inline(never)` actor 隔离方法 `awaitSingleLoadWaiter(...)`，并在 continuation 注册、恢复与 `load` 返回路径增加 `assertIsolated()` 断言；
+    - 优化 `clearMemoryCache(cancelInFlight:)` 与 `refreshNetworkSessionForPathChange()`：先快照 `activeLoads`、清空 `inFlight`/`failedLoads` 并切换 `session`，再批量 `cancel()` 与 `resume(returning: .cancelled)`；
+    - 注入 `makeSession` 及 `#if DEBUG init(sessionFactory:)` 以便并发单测隔离运行。
+  - 在 [RemoteImageScrollLoadSuppression.swift](bili/Sources/Utilities/RemoteImageScrollLoadSuppression.swift) 中将 `waitUntilAllowed` 的 `withCheckedContinuation` 抽离为 `@inline(never)` actor 隔离方法 `awaitUnsuppressedWaiter(id:)` 并补充 `assertIsolated()`。
+  - 在 [RemoteImageCDNFailoverTests.swift](biliTests/RemoteImageCDNFailoverTests.swift) 新增 `StubDelayedImageURLProtocol` 与 `testConcurrentLoadsPrefetchCancellationsAndPathChangeRefreshStayActorIsolated`；在 [RemoteImageScrollLoadSuppressionTests.swift](biliTests/RemoteImageScrollLoadSuppressionTests.swift) 新增 `testConcurrentSuppressionToggleAndCancellationStayActorIsolated`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - 单元测试（日志 [remote-image-concurrency-tests.log](build/logs/remote-image-concurrency-tests.log)，`xcodebuild` exit 0）：**`biliTests.xctest` 17/17 全部通过**（`0 failures, 0 skipped`；`RemoteImageCDNFailoverTests` 12/12、`RemoteImageScrollLoadSuppressionTests` 5/5，含高并发混合负载 + 取消 + 路径切换刷新压测，`assertIsolated()` 零触发）。
+  - **Release 真机构建、签名、安装与反汇编验证（日志 [device-install-Release-20261129-232617.log](build/logs/device-install-Release-20261129-232617.log)、[device-install-remote-image-fix.log](build/logs/device-install-remote-image-fix.log)，`make device-install` exit 0）**：
+    - `** BUILD SUCCEEDED **`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `5bb3e07906d82b26973f330c07a5db0ff6c91ef4b58d8b322229239d9ca3ae84`，已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/CC482CDF-6201-4726-8D5C-8BBF95225264/bili.app/`）并成功拉起应用。
+    - `objdump -d` 复核 Release `bili.app/bili`：`awaitSingleLoadWaiter` 与 `awaitUnsuppressedWaiter` 的 `TQ1_` 恢复段均已稳定生成 `bl <__swift_implicitisolationactor_to_executor_cast>` 与 `b <swift_task_switch>`，回跳 `TY2_` 继续在 actor 执行器上运行。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：真机冷启动与首页/图片高并发交互的长期稳定性待用户实际使用观察验证；同模式下其余 2 个非核心嵌套点（[VideoDetailPlaybackStartupWaiterWaitActions.swift](bili/Sources/Features/VideoDetail/VideoDetailPlaybackStartupWaiterWaitActions.swift) 与 `BiliAPIClient+PlaybackWebPageHedge.swift` 中已通过生成状态验证有 `TY1_` 的位置）本次未触发异常，保持未动；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（方案 B：视频播放页简介页 Apple HIG 排版与布局优化，含选集弹窗与相关推荐）
+
+- **已实现改动**（不修改搜索列表样式）：
+  - **字号与字重阶梯**：在 [FeedTypography.swift](bili/Sources/DesignSystem/FeedTypography.swift) 将 `.videoDetailTitle` 调整为 `.headline`（`17pt Semibold`），新增按 Dynamic Type 缩放的 `.videoDetailMetaAuthor`（`13pt Semibold`）、`.videoDetailBody`（`14pt Regular`）、`.videoDetailEntryValue`（`14pt Medium`）及 `.relatedVideoTitle`（`14pt Medium`）；在 [BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift) 为 `BiliLinkedText` 增加可选 `lineSpacing`。
+  - **标题、元数据与展开简介卡片**：
+    - 在 [VideoDetailInfoTextViews.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoTextViews.swift) 将收起态标题放宽至 2 行并加 `2pt` 行距。
+    - 在 [VideoDetailInfoPresentation.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoPresentation.swift) 与 [VideoDetailInfoMetadataRow.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoMetadataRow.swift) 中分离 UP 主名与详情元数据：UP 主名以 `13pt Semibold`（`CommentPalette.authorName`）置于首位，后接 ` · ` 分隔、等宽数字的 `12pt`（`CommentPalette.secondaryMeta`）观看数/日期/简介预览。
+    - 在 [VideoDetailExpandedDescriptionText.swift](bili/Sources/Features/VideoDetail/VideoDetailExpandedDescriptionText.swift) 将展开简介正文字号提升至 `14pt Regular`（`lineSpacing = 3.5`），放进 `VideoDetailTheme.surface` `12pt` 圆角分组卡片。
+    - 在 [VideoDetailResolvedInfoContent.swift](bili/Sources/Features/VideoDetail/VideoDetailResolvedInfoContent.swift) 支持点击整个头部区域展开/收起（标题超长、换行或有简介时展示流畅旋转 chevron），并为展开卡片增加 `6pt` 顶部间距。
+  - **互动条整行均分、合集入口与选集弹窗**：
+    - 在 [VideoDetailActionStripLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailActionStripLayout.swift) 按 `contentWidth` 将 5 个圆形控件（头像 + 赞/币/藏/更多）均匀分布铺满整行，消除右侧大片留空；在 [VideoDetailActionStrip.swift](bili/Sources/Features/VideoDetail/VideoDetailActionStrip.swift) 限制 `GlassEffectContainer` 合并阈值，在 [VideoDetailSummaryCard.swift](bili/Sources/Features/VideoDetail/VideoDetailSummaryCard.swift) 将区段垂直间距设为 `14pt`。
+    - 在 [VideoDetailCompactSelectionSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCompactSelectionSheet.swift) 中将 `VideoDetailCompactEntryButton` 调整为 `48pt` 高、去描边、`14pt` 圆角，使用 `13pt` 区段标签 + `14pt Medium` 当前项 + `12pt` 等宽计数 + 原生 `chevron.right`；将 `VideoDetailCompactSelectionRow` 选中项调整为 `10%` 主题色浅底圆角行、主题色标题加粗与 `waveform`「正在播放」标识。
+  - **相关推荐与番剧简介对齐**：
+    - 在 [VideoDetailRelatedStyle.swift](bili/Sources/Features/VideoDetail/VideoDetailRelatedStyle.swift) 与 [VideoDetailRelatedHeader.swift](bili/Sources/Features/VideoDetail/VideoDetailRelatedHeader.swift) 为相关推荐顶部增加 `Divider` 与 `12pt` 留白，标题调整为 `15pt Semibold`。
+    - 在 [StableVideoTitleText.swift](bili/Sources/DesignSystem/StableVideoTitleText.swift)、[VideoCompactListRow.swift](bili/Sources/DesignSystem/VideoCompactListRow.swift) 与 [VideoCompactListTextColumn.swift](bili/Sources/DesignSystem/VideoCompactListTextColumn.swift) 仅对 `.related` 样式启用 `.relatedVideoTitle`（`14pt Medium`）、`12pt` 封面图文间距、`60%` 作者灰及 `52%` 等宽数字元数据（搜索列表保持原样）。
+    - 在 [VideoDetailPgcSeasonInfoBlock.swift](bili/Sources/Features/VideoDetail/VideoDetailPgcSeasonInfoBlock.swift) 同步对齐番剧标题（`.videoDetailTitle`）、等宽 `12pt` 评分集数行及 `14pt` 圆角卡片简介。
+  - 在 [PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)、[DynamicInteractionAndDetailTests.swift](biliTests/DynamicInteractionAndDetailTests.swift) 与 [VideoDetailOwnerMenuTests.swift](biliTests/VideoDetailOwnerMenuTests.swift) 更新并新增简介排版、均分互动条几何及元数据拆分测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：
+    - 单元测试（日志 [video-info-hig-unit.log](build/logs/video-info-hig-unit.log)，`xcodebuild` exit 0）：**`biliTests.xctest` 98/98 全部通过**（`0 failures, 0 skipped`；`PlayerFormalPlaybackConfigurationTests` 75、`DynamicInteractionAndDetailTests` 14、`CommentTypographyTests` 6、`VideoDetailOwnerMenuTests` 3）。
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261130-000253.log](build/logs/device-install-Release-20261130-000253.log)、[device-install-video-info-hig.log](build/logs/device-install-video-info-hig.log)，`make device-install` exit 0）**：
+    - `** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过，`2.0 (234)` / `app.bamboo2779.brussels691`，SHA-256 `7720ee830f854f27544a2f914977a713309d03b889f6fada8a2cece91e044c89`，已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/EC045FED-BC2D-4683-8491-4B631BBC7088/bili.app/`）并成功拉起应用。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：真机端待用户人工目检浅色/深色与不同主题色下的简介页 2 行标题、展开卡片、5 钮均分互动条、无描边合集入口、选集弹窗「正在播放」高亮及番剧简介卡片效果；未跑完整全仓单元测试与 UI 套件，工作区改动尚未提交或推送。
+
+
+### 2026-11-30（视频详情页折叠简介时视频标题闪烁修复，暂不装真机）
+
+- **闪屏根因与修复**：
+  - [VideoDetailExpandedDescriptionText.swift](bili/Sources/Features/VideoDetail/VideoDetailExpandedDescriptionText.swift) 原先对带不透明卡片背景的展开简介使用 `.transition(.opacity.combined(with: .move(edge: .top)))`，折叠时卡片上滑从 `headerBlock` 上方滑过遮挡标题；改为 `.transition(.opacity)`，并在 [VideoDetailResolvedInfoContent.swift](bili/Sources/Features/VideoDetail/VideoDetailResolvedInfoContent.swift) 为 `headerBlock` 设置 `.zIndex(1)`、展开卡片设置 `.zIndex(0)`。
+  - 在 [VideoDetailInfoTextViews.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoTextViews.swift) 对 `PlaybackDetailTitleText` 及在 `VideoDetailResolvedInfoContent` 对 `VideoDetailInfoMetadataRow` 添加 `.transaction { $0.animation = nil }`，同时固定传入 `presentation.hasDescriptionContent ? presentation.descriptionText : nil`（避免 `CommentCopyContextMenu` `if/else` 分支切换导致元数据行重建与文本交叉渐隐）。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [video-info-collapse-fix-unit.log](build/logs/video-info-collapse-fix-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 17/17 全部通过**（`0 failures, 0 skipped`；`DynamicInteractionAndDetailTests` 14、`VideoDetailOwnerMenuTests` 3）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：按用户要求本轮**未执行真机安装**（真机当前仍为上一版 SHA-256 `7720ee830f854f27544a2f914977a713309d03b889f6fada8a2cece91e044c89`），真机折叠动画流畅度待后续重装后目检；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（评论预览子评单 Sheet 预置 NavigationStack 直达对话，返回回楼中楼）
+
+- **已实现改动**（视频详情页 + 动态/专栏页同步改造）：
+  - **统一判定与单 Sheet 导航容器**：
+    - 在 [VideoDetailCommentReplyDialogEligibility.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyDialogEligibility.swift) 新增 `initialDialogReply(for:rootComment:)`（有 `dialogID > 0`、`parentID != rootComment.rpid` 或 `回复 @xxx:` 前缀返回目标子评，普通直接回复返回 `nil`）。
+    - 在 [CommentOwnerProfilePresentation.swift](bili/Sources/Features/VideoDetail/CommentOwnerProfilePresentation.swift) 新增 `CommentThreadNavigationContainer`：竖屏使用 `NavigationStack(path:)`，支持预置 `[destination]` 无二次弹窗直达对话、保留原生 `<` 返回与左边缘右滑返回到栈底楼中楼；横屏分栏模式（`splitSheetDismiss != nil`）使用等距步骤栈弹出/回退并保持 Glass 顶栏与刷新分流。
+  - **视频详情页（含横屏分栏）**：
+    - 在 [VideoDetailSheetState.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetState.swift)、[VideoDetailShellRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellRepresentable.swift)、[VideoDetailSheetContentBuilder.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetContentBuilder.swift)、[VideoDetailSheetHost.swift](bili/Sources/Features/VideoDetail/VideoDetailSheetHost.swift) 与 [VideoDetailSplitColumnSheetHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailSplitColumnSheetHost.swift) 统一把 `.commentThread` 收口至 `VideoDetailReplySheetHost` 并透传 `initialDialogReply`。
+    - 在 [VideoDetailCommentDialogSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDialogSheet.swift) 抽离 `CommentDialogPageView` 并完善加载后居中定位高亮；在 [VideoDetailCommentRepliesSheetContentHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheetContentHost.swift) 增加 `isActiveScreen` 门控（直达对话时不抢先拉取楼中楼，返回楼中楼后再加载并滚到高亮条）；在 [VideoDetailCommentRepliesSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheet.swift) 移除二次 `.sheet(item: $dialogReply)`，改用 `dialogPath: [Comment]` 统一驱动。
+  - **动态/专栏页**：
+    - 在 [DynamicCommentDialogContent.swift](bili/Sources/Features/Dynamic/DynamicCommentDialogContent.swift) 为 `DynamicCommentDialogRow` 增加 `.id(item.id)`；在 [DynamicCommentReplySheets.swift](bili/Sources/Features/Dynamic/DynamicCommentReplySheets.swift) 将 `DynamicCommentRepliesSheet` 改为 `CommentThreadNavigationContainer` + `DynamicCommentDialogPageView`（带 `ScrollViewReader` 定位滚动），并更新 [DynamicComments.swift](bili/Sources/Features/Dynamic/DynamicComments.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift) 与 [ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift) 三处调用。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 新增 `testDirectDialogEligibilityAndSheetPresentations` 验证直达对话判定与展示模型状态。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [comment-direct-dialog-unit.log](build/logs/comment-direct-dialog-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 62/62 全部通过**（`0 failures, 0 skipped`；`DynamicDetailNavigationTests` 25、`DynamicInteractionAndDetailTests` 15、`CommentPhaseThreeEnhancementTests` 10、`CommentPhaseOneEnhancementTests` 7、`CommentPhaseTwoEnhancementTests` 5）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），真机上单 Sheet 直达对话滚动定位与右滑返回楼中楼的手感待真机实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（竖屏视频进度条方案 B：Apple TV / AVPlayer 原生双侧时间轴）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**（仅作用于竖屏内嵌播放器 `.bottomEdgeHairline` 样式，横屏 `.telegram` 与 `.standard` 保持不变）：
+  - **Liquid Glass 胶囊轨道与触觉反馈**：在 [PlayerNativeProgressSlider.swift](bili/Sources/Features/Player/PlayerNativeProgressSlider.swift) 将底部轨道从直角 `Rectangle` 改为圆角 Liquid Glass `Capsule()`（常态 `5pt` → 拖拽 `9pt` 居中对称平滑膨胀，搭配 `0.5pt` 高光描边与阴影），将触控热区扩大至 `32pt`，并在起拖与落点提交时通过 `Haptics.light()` 提供轻触觉反馈。
+  - **双侧等宽时间戳与按钮行去重**：在 [PlayerNativeTimeLabel.swift](bili/Sources/Features/Player/PlayerNativeTimeLabel.swift) 新增 `PlayerNativeEdgeTimestampLabel`（等宽数字、拖拽时自动加粗高亮并带文字阴影），并在 [PlayerNativeControlButtonRow.swift](bili/Sources/Features/Player/PlayerNativeControlButtonRow.swift) 新增 `hidesTimeLabel` 参数以在竖屏底部按钮行隐藏冗余 `104pt` 时间胶囊。
+  - **零重叠双行布局与安全边距**：在 [PlayerNativeControls.swift](bili/Sources/Features/Player/PlayerNativeControls.swift) 与 [BiliPlayerControlsOverlayLayer.swift](bili/Sources/Features/Player/BiliPlayerControlsOverlayLayer.swift) 将竖屏底部控制区重构为「上行双侧时间轴 + 下行按钮行」零重叠 `VStack`（左右 `16pt` 安全边距避开系统边缘右滑返回，底部 `8pt` 留白；拖拽时保留与按钮行等高的透明占位防止时间轴下跳）。
+  - **上拉微调变速（Fine Scrubbing）**：在 [PlayerNativeProgressScrubCalculator.swift](bili/Sources/Features/Player/PlayerNativeProgressScrubCalculator.swift) 与 [PlayerNativeProgressGestureCaptureLayer.swift](bili/Sources/Features/Player/PlayerNativeProgressGestureCaptureLayer.swift) 新增 `1.0x` / `0.5x`（上拉 `>=32pt`）/ `0.25x`（上拉 `>=64pt`）三档微调，并在跨档位时无缝重锚定当前进度与触点坐标（附 `Haptics.light()` 提示）。
+  - 在 [PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift) 更新 `testBottomEdgeHairlineProgressStyleUsesSlimTrackAndExpandsWhileEditing`（`5.0pt` / `9.0pt` / `32.0pt`）并新增 `testFineScrubCalculatorScalesProgressAndClampsCleanly`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [portrait-progress-b-unit.log](build/logs/portrait-progress-b-unit.log)，`xcodebuild` exit 0）**`PlayerFormalPlaybackConfigurationTests` 76/76 全部通过**（`0 failures, 0 skipped`）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），真机上竖屏进度条 Liquid Glass 胶囊质感、双侧时间戳对齐、32pt 触控区及上拉 0.5x/0.25x 微调手感待真机实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（弹幕设置新增「屏蔽彩色弹幕」）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**（点播竖屏设置 Sheet、横屏设置抽屉、直播间弹幕设置及双渲染引擎共用）：
+  - **持久化模型与彩色判定**：在 [DanmakuService.swift](bili/Sources/Services/DanmakuService.swift) 为 `DanmakuKitRenderSettings` 新增 `blocksColorful: Bool`（默认 `false`，兼容旧配置解码与 `normalized` 保留，并在 `summaryDescription` 追加「已屏蔽彩色」提示）；为 `DanmakuItem` 新增 `isColorful`（识别非默认纯白 `(color & 0xFF_FF_FF) != 0xFF_FF_FF` 及 `colorful != 0` 如大会员渐变彩色弹幕 `60001`）。
+  - **统一过滤策略与即时剔除**：在 [DanmakuRenderPolicy.swift](bili/Sources/Features/Player/DanmakuRenderPolicy.swift) 的 `supports(_:settings:)` 中拦截 `blocksColorful && item.isColorful`；在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 新增 `SyncFilterPolicy` 与 `reconcileActiveEntriesForFilterPolicyChange`，播放中切换屏蔽开关时立即回收在屏被屏蔽弹幕并重算泳道（保留 `isSelfSent` 自发弹幕）。Metal 路径通过 `MetalDanmakuView` 配置变更触发 `rebuild` 调用 `DanmakuRenderPolicy.supports` 同步生效。
+  - **设置界面开关**：在 [VideoDetailDanmakuSettingsSheetContent.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuSettingsSheetContent.swift) 的 `DanmakuKitSettingsContent` 底部弹幕开关下方新增「屏蔽彩色弹幕」开关（覆盖视频竖屏、横屏与直播间设置）。
+  - 在 [DanmakuSettingsTests.swift](biliTests/DanmakuSettingsTests.swift)、[MetalDanmakuTimelineTests.swift](biliTests/MetalDanmakuTimelineTests.swift) 与 [DanmakuSynchronizedLayerTests.swift](biliTests/DanmakuSynchronizedLayerTests.swift) 补充持久化、彩色/渐变弹幕过滤与在屏即时回收单元测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [danmaku-block-colorful-unit.log](build/logs/danmaku-block-colorful-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 50/50 全部通过**（`0 failures, 0 skipped`；涵盖 `DanmakuSettingsTests`、`MetalDanmakuTimelineTests` 与 `DanmakuSynchronizedLayerTests`）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），真机上点播/直播切换「屏蔽彩色弹幕」的视觉效果待真机实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（真机 Release 构建、签名与安装）
+
+- **已验证（于上述全部源码改动后执行）**：
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261130-132727.log](build/logs/device-install-Release-20261130-132727.log)、[device-install-latest.log](build/logs/device-install-latest.log)，`make device-install` exit 0）**：
+    - `** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过；
+    - 版本 `2.0 (234)` · Bundle ID `app.bamboo2779.brussels691` · SHA-256 `dc338323e92c2f70beab4173d12a644bf98ba41b930259393588ce7a869f0d0a`；
+    - 已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/8A273749-755D-4A88-B38D-15F6BC113749/bili.app/`）并成功拉起应用。
+- **待真机人工实测**：视频详情页折叠简介不闪烁、评论区点击子评单 Sheet 直达对话与右滑返回楼中楼、竖屏进度条方案 B（Liquid Glass 胶囊轨道、双侧时间戳、32pt 热区及上拉 0.5x/0.25x 微调）、以及「屏蔽彩色弹幕」在点播/直播中的实时过滤效果；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（横竖屏进度条统一、清晰度/字幕按钮前置及屏蔽滑动调音系统 HUD）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - **横竖屏进度条统一为方案 B**：在 [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 将 `usesPortraitBottomEdgeProgressBar` 收口为 `usesUnifiedBottomProgressBar`（`!isAudioOnlyPlayback`），使竖屏、竖屏全屏与横屏全屏均统一使用方案 B 双侧时间轴 Liquid Glass 胶囊进度条（5pt→9pt、32pt 热区、上拉微调与触觉反馈）；在 [BiliPlayerControlsOverlayLayer.swift](bili/Sources/Features/Player/BiliPlayerControlsOverlayLayer.swift) 为全屏模式适配 `20pt` 左右边距与 `14pt` 底部留白。
+  - **清晰度与字幕按钮移至播放键右侧（横竖屏一致）**：在 [BiliPlayerViewOptions.swift](bili/Sources/Features/Player/BiliPlayerViewOptions.swift)、[BiliPlayerViewConfiguration.swift](bili/Sources/Features/Player/BiliPlayerViewConfiguration.swift)、[BiliPlayerNativeControlsHost.swift](bili/Sources/Features/Player/BiliPlayerNativeControlsHost.swift)、[PlayerNativeControls.swift](bili/Sources/Features/Player/PlayerNativeControls.swift) 与 [PlayerNativeControlButtonRow.swift](bili/Sources/Features/Player/PlayerNativeControlButtonRow.swift) 新增 `controlsLeadingAccessory` 槽位（紧邻播放/暂停按钮右侧）；在 [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 将 `qualityMenuControl` 与可选 `subtitleControlButton` 放入 `leadingQualityAndSubtitleControlsAccessory`，右侧保留发弹幕、横屏设置及全屏按钮。
+  - **屏蔽滑动调节音量时的系统音量控件（HUD）**：在 [PlayerSystemControlsHost.swift](bili/Sources/Features/Player/PlayerSystemControlsHost.swift)、[BiliPlayerSurfaceGestureLayer.swift](bili/Sources/Features/Player/BiliPlayerSurfaceGestureLayer.swift) 与 [NativePlayerSurfaceGestureController.swift](bili/Sources/Features/Player/NativePlayerSurfaceGestureController.swift) 修复隐藏 `MPVolumeView` 的挂载方式——移除 `alpha = 0.01`，保持 `MPVolumeView` 为 `120×40` 完整尺寸且 `alpha = 1.0`、清空滑块轨道与滑块图片，并置于 `1×1` 且 `clipsToBounds = true` 的透明宿主视图内，同时递归查找内部 `UISlider` 更新音量。
+  - 在 [PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift) 新增 `testLeadingControlsAccessoryMountsRightOfPlaybackToggleAndLeftOfTrailingAccessory` 与 `testSystemControlsHostViewKeepsVolumeViewVisibleAndFullSizedInsideClippedHost`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [player-controls-unified-unit.log](build/logs/player-controls-unified-unit.log)，`xcodebuild` exit 0）**`PlayerFormalPlaybackConfigurationTests` 78/78 全部通过**（`0 failures, 0 skipped`）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），由于系统音量 HUD 行为仅能在物理 iPhone 上真实触发，屏蔽系统音量弹窗效果及横竖屏进度条/按钮排布手感待装机实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（真机 Release 构建、签名与安装 #2）
+
+- **已验证（于上述全部源码改动后执行）**：
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261130-140347.log](build/logs/device-install-Release-20261130-140347.log)、[device-install-latest.log](build/logs/device-install-latest.log)，`make device-install` exit 0）**：
+    - `** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过；
+    - 版本 `2.0 (234)` · Bundle ID `app.bamboo2779.brussels691` · SHA-256 `97fd4bb97c8f0693a9d2ba4ba415d093c55d2d80b62afe2a51e238822ecdb3a8`；
+    - 已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/B6368B2C-5BB6-48F3-A84C-FD90FE08AFE8/bili.app/`）并成功拉起应用。
+- **待真机人工实测**：横竖屏进度条方案 B 统一效果、清晰度与字幕按钮在播放键右侧的布局、以及滑动调节音量时是否已屏蔽系统音量 HUD；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（视频详情页默认单行标题、隐藏折叠态简介并收口末端展开按钮）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - **折叠态不显示简介**：在 [VideoDetailInfoPresentation.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoPresentation.swift) 移除折叠态向 `detailMetadataText` 拼接 `descriptionPreview` 的逻辑（保持作者名、观看数与发布日期），同时保留 `hasDescriptionContent` 判定。
+  - **默认单行标题**：在 [VideoDetailInfoTextViews.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoTextViews.swift) 为 `VideoDetailInfoTitleText` 新增 `resolvedLineLimit(isExpanded:)`，折叠态限制为 `1` 行，展开后无行数限制（同时作用于已加载与加载占位态）。
+  - **仅标题行末端按钮或默认展开开关可展开**：在 [VideoDetailResolvedInfoContent.swift](bili/Sources/Features/VideoDetail/VideoDetailResolvedInfoContent.swift) 移除整个 `headerBlock` 的点击手势，仅保留标题行右侧 `chevron.down` 展开按钮（`ui.videoDetail.info.expandToggle`，`allowsCollapse && (hasDescriptionContent || titleNewline || title.count > 12)`）；开启「默认展开简介」（`defaultExpandDescription`）时保持直接展示多行标题与完整简介卡片并保留防闪屏层级规则。
+  - 在 [VideoDetailOwnerMenuTests.swift](biliTests/VideoDetailOwnerMenuTests.swift) 更新 `testVideoDetailInfoPresentationSplitsOwnerNameAndFormatsDotMetadata` 并新增 `testCollapsedInfoTitleUsesSingleLineAndExpandButtonPolicy`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [video-info-single-line-unit.log](build/logs/video-info-single-line-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 19/19 全部通过**（`0 failures, 0 skipped`；`DynamicInteractionAndDetailTests` 15、`VideoDetailOwnerMenuTests` 4）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），真机上默认单行标题、末端箭头点击触感及开启「默认展开简介」后的切换效果待实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（真机 Release 构建、签名与安装 #3）
+
+- **已验证（于上述全部源码改动后执行）**：
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261130-142330.log](build/logs/device-install-Release-20261130-142330.log)、[device-install-latest.log](build/logs/device-install-latest.log)，`make device-install` exit 0）**：
+    - `** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过；
+    - 版本 `2.0 (234)` · Bundle ID `app.bamboo2779.brussels691` · SHA-256 `c2e8643178edfdf5b25df152629af4186f2eb417a4235e1133ec59cdd7126e79`；
+    - 已安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/6B72FC67-B7D9-4E94-874E-3964302F7A13/bili.app/`）并成功拉起应用。
+- **待真机人工实测**：视频详情页折叠态默认单行标题、隐藏简介、仅标题末端按钮/默认展开简介开关展开多行标题与简介效果；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（查看对话恢复 Liquid Glass 液态玻璃风格：方案 A 单层根页切换 + 左缘右滑返回）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - **单层 `NavigationStack` 根页切换**：在 [CommentOwnerProfilePresentation.swift](bili/Sources/Features/VideoDetail/CommentOwnerProfilePresentation.swift) 将 `CommentThreadNavigationContainer` 从 `NavigationStack(path:)` + `.navigationDestination` 改为第 0 层单根 `NavigationStack`（内部按 `path.last` 互斥切换楼中楼 `rootContent` 与查看对话 `destinationContent`），消除系统给推入二级 `UIHostingController` 强制填充不透明 `systemBackground` 导致的实色问题，同时保持单一活跃 `ScrollView` 与原生玻璃顶栏按钮（返回 / 刷新）。
+  - **左缘右滑返回手势**：新增 `CommentThreadEdgeSwipeBackPolicy` 与 `edgeSwipeBackCaptureZone`（`28pt` 左侧热区、跟手位移与渐隐、`>= 72pt` 或预测滑动 `>= 140pt` 提交回退至楼中楼），同时支持视频详情页与动态/专栏评论页。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 新增 `testCommentThreadEdgeSwipeBackPolicyThresholdsAndOpacity`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [comment-dialog-liquid-glass-unit.log](build/logs/comment-dialog-liquid-glass-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 36/36 全部通过**（`0 failures, 0 skipped`；涵盖 `DynamicDetailNavigationTests` 与 `CommentPhaseThreeEnhancementTests`）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），真机上「查看对话」的 Liquid Glass 透明材质、左缘右滑返回手感与无文字重影效果待装机实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（真机 Release 构建、签名与安装 #4）
+
+- **已验证（于上述全部源码改动后执行）**：
+  - **Release 真机构建、签名与安装（日志 [device-install-Release-20261130-152127.log](build/logs/device-install-Release-20261130-152127.log)、[device-install-latest.log](build/logs/device-install-latest.log)）**：
+    - `** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过；
+    - 版本 `2.0 (234)` · Bundle ID `app.bamboo2779.brussels691` · SHA-256 `d62145d968a28370984e66e9fe9584c597190fa2734e3aea91d8defde5d54c7e`；
+    - 已成功安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/668D57E7-8E5E-40FD-8972-49557FEF6146/bili.app/`）。
+    - 自动拉起阶段因真机处于锁屏状态被系统拒绝（`CoreDeviceError 10002 / FBSOpenApplicationErrorDomain 7 Locked`），需解锁后手动打开应用。
+- **待真机人工实测**：解锁手机打开应用后，实测「查看对话」的 Liquid Glass 液态玻璃材质、左缘右滑返回楼中楼手感与无文字重影效果；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（撤销查看对话方案 A 液态玻璃单层改造，保留单 Sheet 直达对话）
+
+- **已撤销改动**：
+  - 在 [CommentOwnerProfilePresentation.swift](bili/Sources/Features/VideoDetail/CommentOwnerProfilePresentation.swift) 移除 `CommentThreadEdgeSwipeBackPolicy`、单层根页切换及自定义左缘右滑手势，恢复为原先 `NavigationStack(path: $path)` + `.navigationDestination(for: Destination.self)` 实现（保留先前的「单 Sheet 预置 `dialogPath` 直达对话 + 返回回楼中楼」完整功能）。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 移除 `testCommentThreadEdgeSwipeBackPolicyThresholdsAndOpacity`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [comment-dialog-revert-scheme-a-unit.log](build/logs/comment-dialog-revert-scheme-a-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 35/35 全部通过**（`0 failures, 0 skipped`；涵盖 `DynamicDetailNavigationTests` 与 `CommentPhaseThreeEnhancementTests`）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（当前真机上仍是含方案 A 的上一版构建 `d62145d9...`，如需同步撤销至手机请执行 `make device-install`）；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（真机 Release 构建、签名与安装 #5）
+
+- **已验证（于撤销方案 A 后执行）**：
+  - **Release 真机构建、签名、安装与拉起（日志 [device-install-Release-20261130-153207.log](build/logs/device-install-Release-20261130-153207.log)、[device-install-latest.log](build/logs/device-install-latest.log)，`make device-install` exit 0）**：
+    - `** BUILD SUCCEEDED **`、`Removed 0 empty framework(s) from bili.app.`、`codesign` 校验通过；
+    - 版本 `2.0 (234)` · Bundle ID `app.bamboo2779.brussels691` · SHA-256 `1a94d879ce1fd084117c68ed11b362d95e6fe9ea53782b60813a38148971e804`；
+    - 已成功安装至真机 `00008160-001C311028434036`（`file:///private/var/containers/Bundle/Application/D937823B-D450-478C-A5CC-CB9FF6EBB832/bili.app/`）并成功拉起应用。
+- **待办**：工作区改动尚未提交或推送。
+
+
+### 2026-11-30（修复评论弹窗假性显示「查看更多回复 / 查看更多对话」）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - **gRPC `DetailList` / `DialogList` 游标解码收口**：在 [BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift) 中，`BiliReplyDetailListCodec.decodePage` 与 `BiliReplyDialogListCodec.decodePage` 不再把旧版 `CursorReply.next`（如 `"0"`）混入 `CommentCursor`，仅使用 `paginationReply.nextOffset` 作为分页游标；当 `nextOffset` 为空或本页回复列表为空时直接将 `isEnd` 置为 `true`。
+  - **统一楼中楼 / 对话分页终止策略**：在 [BiliModels.swift](bili/Sources/Models/BiliModels.swift) 新增 `CommentThreadPaginationPolicy`，在 [VideoDetailCommentReplyPageActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPageActions.swift)、[VideoDetailCommentDialogActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDialogActions.swift) 与 [DynamicCommentReplyStore.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyStore.swift) 统一拦截「返回为空、翻页合并去重零新增、游标停滞（`nextOffset == requestOffset`）、已达服务端楼层总数 `root.replyCount`」等场景，立即将 `hasMore` 置 `false` 并清空游标。
+  - 在 [BiliReplyMainListCodecTests.swift](biliTests/BiliReplyMainListCodecTests.swift) 与 [VideoDetailCommentDeepLinkResolutionTests.swift](biliTests/VideoDetailCommentDeepLinkResolutionTests.swift) 补充编解码与分页终止边界单元测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [comment-reply-hasmore-fix-unit.log](build/logs/comment-reply-hasmore-fix-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 43/43 全部通过**（`0 failures, 0 skipped`；涵盖 `BiliReplyMainListCodecTests`、`VideoDetailCommentDeepLinkResolutionTests` 与 `DynamicDetailNavigationTests`）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），真机上楼中楼与对话弹窗到底后按钮是否按预期消失待实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（评论区新增「少量回复直接展示」功能）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**（零额外请求、紧凑完整正文直展、视频详情 + 动态/专栏全覆盖）：
+  - **策略与配置持久化**：在 [CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift) 新增 `CommentInlineReplyExpandPolicy`（支持 `关闭(0) / ≤1 / ≤2(默认) / ≤3 条`，要求主评附带回复已全量返回方隐藏「共 xx 条回复」）及 `commentInlineReplyExpandThreshold` 环境键；在 [LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 与 [LibrarySettingsSnapshots.swift](bili/Sources/Storage/LibrarySettingsSnapshots.swift) 持久化并同步至 [RootTabView.swift](bili/Sources/App/RootTabView.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[VideoDetailSplitColumnSheetHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailSplitColumnSheetHost.swift)、[VideoDetailCommentsUIKitPage.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsUIKitPage.swift) 与 [VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)（切换阈值时立即重算列表行高）。
+  - **评论区预览直展与隐藏「共 xx 条回复」**：在 [VideoDetailCommentDisplayModels.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentDisplayModels.swift)、[DynamicCommentRowModels.swift](bili/Sources/Features/Dynamic/DynamicCommentRowModels.swift) 与 [DynamicCommentSignatures.swift](bili/Sources/Features/Dynamic/DynamicCommentSignatures.swift) 保留最多 3 条随主评返回的回复；在 [VideoDetailCommentRowReplyPreviewSection.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRowReplyPreviewSection.swift)、[DynamicCommentRow.swift](bili/Sources/Features/Dynamic/DynamicCommentRow.swift)、[VideoDetailCommentReplyPreview.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPreview.swift) 与 [DynamicCommentReplyPreviewViews.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyPreviewViews.swift) 中，满足阈值条件时取消 `lineLimit(2)` 截断直接展示完整正文并隐藏「共 xx 条回复」按钮（点击回复文本仍可直接进入对话/楼中楼）。
+  - **显示设置入口与搜索**：在 [MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift) 的「评论正文折叠行数」下方新增「少量回复直接展示」选择器（`关闭 / ≤ 1 条 / ≤ 2 条 / ≤ 3 条`），并在 [MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift) 补充搜索关键词。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 新增 `testCommentInlineReplyExpandPolicyAndLibraryStorePersistence`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：单元测试（日志 [comment-inline-reply-expand-unit.log](build/logs/comment-inline-reply-expand-unit.log)，`xcodebuild` exit 0）**`biliTests.xctest` 51/51 全部通过**（`0 failures, 0 skipped`；涵盖 `CommentPhaseThreeEnhancementTests`、`DynamicDetailNavigationTests` 与 `DynamicInteractionAndDetailTests`）。
+  - `git diff --check`：通过（exit 0）。
+- **未验证与待办**：本轮未执行真机安装（待需要时执行 `make device-install`），真机上视频与动态评论区少量回复直接展示及设置实时切换效果待实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（iPhone Duo 模拟器 Debug 构建、安装与拉起）
+
+- **已验证（于上述全部源码改动后执行）**：
+  - **`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`，共享 `Xcode-27` 缓存）**：
+    - 编译（日志 [duo-sim-build.log](build/logs/duo-sim-build.log)，`xcodebuild build` exit 0）：`** BUILD SUCCEEDED **`。
+    - 安装与拉起：`xcrun simctl install` 与 `xcrun simctl launch` 成功，Bundle ID `cc.bili`，进程 PID `73833`（产物路径 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27/Build/Products/Debug-iphonesimulator/bili.app`）。
+- **待办**：工作区改动尚未提交或推送。
+
+
+### 2026-11-30（修复 iPhone Duo 折叠外屏根页面大标题顶部被遮挡）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - 在 [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift) 新增 `RootFloatingFeedTitleLayout` 与 `RootFloatingFeedTitleModifier`，替换 `rootFloatingFeedTitle` 原先硬编码的 `.offset(y: -50)`：
+    - 当检测到 iPhone Duo 折叠外屏竖向右侧系统栏（`AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail`）时，将标题改为落在顶部安全区内的行内位置（`titleOffsetY = 0`），并为滚动内容叠加 `.safeAreaPadding(.top, 48)`，同步覆盖首页、动态、搜索、直播、我的 5 个根页面。
+    - 常规带横向顶部导航栏的屏幕（iPhone、iPad、Duo 展开内屏）保持 `.offset(y: -50)`；紧凑横屏薄导航栏则按顶部安全区自动夹紧偏移量避免触顶裁切。
+  - 在 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 新增 `testRootFloatingFeedTitleLayoutAdaptsForDuoFoldedCoverDisplay()`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`，共享 `Xcode-27` 缓存）**：
+    - `AdaptiveLayoutAndPlayerIdentityTests`：`testRootFloatingFeedTitleLayoutAdaptsForDuoFoldedCoverDisplay()` 及全部自适应布局用例均通过；同文件中与本改动无关的既有异步用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry()` 在该次运行中失败（exit 65）。
+    - 重装拉起 `cc.bili`（PID `76241`）并截取外屏（`--display=1`）目视验收：首页“推荐”大标题完整展示、无顶部裁切，与首排视频卡片间距均匀，右侧竖向系统栏不受影响。
+- **未验证与待办**：本轮未执行真机安装（当前真机尚未同步此修复与前述评论改动）；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（iPhone Duo 折叠外屏普通页面强制竖屏与合盖自动回竖屏）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**（按用户选择：仅普通页面强制竖屏 + 合盖自动回竖屏，视频/直播页外屏仍允许横屏全屏播放）：
+  - 在 [AppOrientationLock.swift](bili/Sources/App/AppOrientationLock.swift) 新增 `reconcileDisplayOrientation(in:)`、`shouldSnapSceneToPortraitOnDisplayTransition(...)` 与 `primaryOrientationWindow(in:)`，并在 `AppDelegate.handleSceneWillEnterForeground` 同步调用，确保切换到 Duo 折叠外屏或前台恢复时刷新 UIKit 方向约束并在非播放页自动回竖屏。
+  - 在 [RootTabView.swift](bili/Sources/App/RootTabView.swift) 扩展 `RootDisplayLayoutTraits.isLandscape`，在内/外屏折叠切换、`!isDuoUnfoldedInnerDisplay && isLandscape` 且未持有播放横屏锁时以及 `.onAppear` 启动阶段触发 `AppOrientationLock.reconcileDisplayOrientation`。
+  - 在 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 新增 `testDuoCoverDisplayLocksRootOrientationToPortraitAndAllowsPlaybackLandscape()`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：定向单元测试 3/3 全部通过（`testOrientationLockAllowsLandscapeOnRegularOrPadWindowAndLocksCompactPhone`、`testDuoCoverDisplayLocksRootOrientationToPortraitAndAllowsPlaybackLandscape`、`testRootFloatingFeedTitleLayoutAdaptsForDuoFoldedCoverDisplay`，`** TEST SUCCEEDED **`）。
+  - 已重新安装至 `iPhone Duo` 模拟器并启动。
+- **未验证与待办**：模拟器中「从内屏横屏直接合盖自动转回竖屏」待交互实测确认；本轮未执行真机安装；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（修复 Duo 双栏内嵌弹窗顶部 `.soft` 渐进模糊）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - 在 [VideoDetailSplitColumnSheetHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailSplitColumnSheetHost.swift) 新增 `VideoDetailSplitSheetHeaderMetrics`，并为 `SplitLiquidGlassSheetPresenter` 增加 `extendsContentUnderGrabber` 开关（对 `syncSelectionSheet`、`syncCommentThreadIfNeeded` 与 `syncCommentDialog` 开启，`syncUtilitySheet` 保持默认），使内部滚动宿主延伸至顶部抓取条下方。
+  - 在 [CommentOwnerProfilePresentation.swift](bili/Sources/Features/VideoDetail/CommentOwnerProfilePresentation.swift) 与 [VideoDetailCompactSelectionSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCompactSelectionSheet.swift) 中，将双栏内嵌分支（`splitSheetDismiss != nil`）从 `VStack(spacing: 0)` 上下拼接改为 `.safeAreaInset(edge: .top, spacing: 0) { inlineSplitHeader }` 悬浮头栏，并显式附加 `.scrollEdgeEffectStyle(.soft, for: .top)` / `.softTopScrollEdgeContainer()`，恢复与单栏真机一致的原生 `.soft` 顶部渐进模糊。
+  - 在 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 补充 `VideoDetailSplitSheetHeaderMetrics` 抓取条安全间距断言。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：定向单元测试 3/3 全部通过（`testTopScrollEdgePolicySeparatesSheetSoftBlurFromRootAutomaticChrome`、`testSplitColumnSheetDismissRemovesOverlayContainerAndNotifiesVisibilityChange`、`testVideoDetailSplitColumnOverlayControllerManagesOwnershipAndDismissesOnExit`，`** TEST SUCCEEDED **`）。
+  - 已重新安装至 `iPhone Duo` 模拟器并启动。
+- **未验证与待办**：双栏弹窗内滚动触发 `.soft` 渐进模糊的视觉效果待用户在 Duo 模拟器上点开评论/选集弹窗交互确认；本轮未执行真机安装；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（动态页默认等高网格/样式化骨架屏、首页冷启动纯骨架屏、评论前 1～3 条展示与弹窗默认树状查看）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **动态页默认样式改为等高网格**：将 [LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 的 `defaultDynamicFeedLayoutMode` 改为 `.uniformGrid`，同步更新 [DynamicTopBar.swift](bili/Sources/Features/Dynamic/DynamicTopBar.swift) 与 [DynamicFeedScrollContent.swift](bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift) 默认值。
+  2. **动态页加载占位组件随样式变化**：在 [FeedSkeletonCards.swift](bili/Sources/DesignSystem/FeedSkeletonCards.swift) 新增 `DynamicUniformGridSkeletonCard` 与 `DynamicWaterfallSkeletonCard`；在 [DynamicFeedScreenContent.swift](bili/Sources/Features/Dynamic/DynamicFeedScreenContent.swift) 抽取 `DynamicFeedLayoutGeometry` 共享边距/宽度/列数计算；在 [DynamicFeedStateViews.swift](bili/Sources/Features/Dynamic/DynamicFeedStateViews.swift)、[DynamicFeedScrollContent.swift](bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift) 与 [DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift) 接入 `DynamicFeedSkeletonContent` 与 `DynamicFeedSkeletonScrollContent(layoutMode:)`。
+  3. **首页冷启动仅展示占位组件**：在 [HomeViewModelStartupActions.swift](bili/Sources/Features/Home/HomeViewModelStartupActions.swift) 移除 `loadInitial()` 与 `reloadForRecommendContextChange()` 的冷启动磁盘快照恢复，冷启动期间保持空列表与 `.loading` 骨架屏占位，待最新推荐返回后直接展示。
+  4. **评论默认展示前 1～3 条回复**：在 [CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift) 将 `CommentInlineReplyExpandPolicy` 调整为 `supportedThresholds = [1, 2, 3]`（默认 `2`，旧值 `0` 自动归一化为 `2`），统一控制主评论下方直接展示前 1/2/3 条回复并在全量展示时隐藏「共 xx 条回复」；同步更新 [MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift) 文案为「评论默认展示回复数（前 1/2/3 条）」及 [MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)。
+  5. **评论弹窗默认查看方式（树状/线性，默认树状）**：在 [LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 新增 `CommentReplySheetViewMode`（默认 `.tree`）及持久化；在 [CommentReplyTreeBuilder.swift](bili/Sources/Features/VideoDetail/CommentReplyTreeBuilder.swift)、[VideoDetailCommentRepliesSheetContentHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheetContentHost.swift)、[VideoDetailCommentRepliesSheet.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRepliesSheet.swift) 与 [DynamicCommentReplySheets.swift](bili/Sources/Features/Dynamic/DynamicCommentReplySheets.swift) 接入默认视图模式；在 [MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift) 新增「评论弹窗默认查看方式」选择器。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`biliTests` 定向测试 **16/16 全部通过**（`0 failures, 0 skipped`；涵盖 `CommentPhaseThreeEnhancementTests` 全部 12 项、`AdaptiveLayoutAndPlayerIdentityTests/testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle` 与 `BiliAPIClientRequestContractTests` 4 项首页冷启动测试，`** TEST SUCCEEDED **`）。
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）**：已将最新构建安装至模拟器并拉起 `cc.bili`（PID `85394`）。
+- **未验证与待办**：本轮未执行真机安装（5 项改动在真机上的表现待需要时执行 `make device-install` 实测）；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（评论预览回复可视区域按需补拉）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - **模型与限流调度器**：在 [BiliModels.swift](bili/Sources/Models/BiliModels.swift) 新增 `Comment.withReplies(_:)`；在 [CommentReplyPreviewContainer.swift](bili/Sources/Features/VideoDetail/CommentReplyPreviewContainer.swift) 新增 `CommentInlineReplyExpandPolicy.needsPreviewHydration(...)` 与 `CommentReplyPreviewHydrator`（最多 2 并发、待请求队列上限 8 且自动淘汰滑出队列的旧项、请求间隔 120ms、去重与重置取消）。
+  - **视频详情页评论按需补拉**：在 [VideoDetailCommentReplyPageActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPageActions.swift)、[VideoDetailViewModel.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)、[VideoDetailCommentPageStateActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentPageStateActions.swift)、[VideoDetailCommentsSectionActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionActions.swift)、[VideoDetailEmbeddedCommentsSectionActionsBuilder.swift](bili/Sources/Features/VideoDetail/VideoDetailEmbeddedCommentsSectionActionsBuilder.swift) 与 [VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift) 中，仅在 `willDisplay` 对当前可见且服务端附带回复少于所选前 X 条的主评论异步补拉第 1 页楼中楼，结果直接写入 `replyThreads` 缓存（后续点开弹窗零重复请求），并在 `reconfigureChangedItems` 重算行高避免裁切。
+  - **动态/专栏评论按需补拉**：在 [DynamicCommentReplyStore.swift](bili/Sources/Features/Dynamic/DynamicCommentReplyStore.swift)、[DynamicCommentsViewModel.swift](bili/Sources/Features/Dynamic/DynamicCommentsViewModel.swift) 与 [DynamicCommentsListContent.swift](bili/Sources/Features/Dynamic/DynamicCommentsListContent.swift) 通过 `.onAppear` 接入同样的限流补拉与缓存复用；后台补拉失败静默忽略，不影响点击进弹窗手动加载。
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 新增 `testCommentReplyPreviewHydrationPolicyAndHydrator`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`CommentPhaseThreeEnhancementTests`、`DynamicDetailNavigationTests` 与 `DynamicInteractionAndDetailTests` **53/53 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）**：已重新安装并拉起 `cc.bili`。
+- **未验证与待办**：本轮未执行真机安装；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（评论弹窗「线性 / 树状」切换改为原生分段 Picker 并修复 Duo 横屏截断）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - 在 [CommentRowLayout.swift](bili/Sources/Features/VideoDetail/CommentRowLayout.swift) 的 `CommentRepliesHeaderBar` 中，将自定义胶囊双按钮替换为原生 SwiftUI 分段 `Picker`（`.pickerStyle(.segmented)` + `.controlSize(.small)` + `.fixedSize()`），选项使用 `CommentReplySheetViewMode.linear`（`线性`）与 `.tree`（`树状`）。
+  - 为左侧「全部回复 · X」增加 `.lineLimit(1).minimumScaleFactor(0.75)`，并为 `CommentSortControl` 补充 `.fixedSize()`，避免 Duo 横屏分栏较窄宽度下将「线性」挤压截断为 `…`。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`CommentPhaseThreeEnhancementTests` 与 `CommentSortControlTests` **15/15 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+  - `git diff --check`：通过（exit 0）。
+  - **`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）**：已重新安装并拉起 `cc.bili`。
+- **未验证与待办**：Duo 横屏评论弹窗内原生分段 `Picker` 的显示效果待用户在模拟器打开弹窗实测；本轮未执行真机安装；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（视频详情页性能优化 · 阶段 1：播放器起播首帧与播放期 CPU/GPU/功耗）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **`AVPlayerItemVideoOutput` 原生格式与首帧异步降采样截帧**（[AVPlayerHLSBridgeEngine.swift](bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift)）：改用共享静态 `sharedVideoFrameContext`（禁用中间缓存）；`attachVideoOutput` 移除强制 `32BGRA` 像素格式转换以保留原生 4:2:0 / 10-bit HDR 直显；新增 `pixelBufferLooksLikeBlackFrame(_:)` 直接在 `CVPixelBuffer` 平面做 8×8 亮度采样判黑；`makeRecoveryImage(from:maxDimension:)` 降采样至 ≤720px；首帧采用后台线程异步生成恢复帧并在已有非黑首帧时跳过 40ms 二次截帧；主动拖动期间跳过冗余截帧。
+  2. **消除 `PlayerStateViewModel` 与 `PlayerRemoteControlSession` 无效高频广播**（[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[VideoDetailDanmakuOverlayPlaybackStateSubscriptions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayPlaybackStateSubscriptions.swift)）：所有定期刷新路径（`refreshPlaybackState`、`updatePhaseFromSnapshot`、`updatePlaybackTime`、`skipSponsorBlockSegmentIfNeeded`、`syncPictureInPictureState`）赋值前增加相等性守卫；SponsorBlock 仅在 `!sponsorBlockSegments.isEmpty` 时降频至 0.5s；`PlayerRemoteControlSession` 去重 `beginReceivingRemoteControlEvents()` 与上下曲命令使能写入；弹幕状态订阅补充 `.removeDuplicates`。
+  3. **`PlaybackAudioSession` 激活态缓存与串行后台队列激活**（[PlaybackAudioSession.swift](bili/Sources/Features/Player/PlaybackAudioSession.swift)、[AVPlayerHLSBridgeEngine.swift](bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift)、[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)）：新增 `.shared` 后台串行队列异步激活与激活态缓存（已激活时零 XPC 直接返回，系统打断/媒体服务重置自动失效，`prepare` 时预先预热，打断恢复走 `force: true`）。
+  4. **字幕启动门控与 `currentCue` 订阅拆分**（[VideoDetailSubtitleStore.swift](bili/Sources/Features/VideoDetail/VideoDetailSubtitleStore.swift)、[VideoDetailPlayerSurfaceSubtitleLayer.swift](bili/Sources/Features/VideoDetail/VideoDetailPlayerSurfaceSubtitleLayer.swift)、[VideoDetailSubtitleControlButton.swift](bili/Sources/Features/VideoDetail/VideoDetailSubtitleControlButton.swift)、[VideoDetailSubtitleActions.swift](bili/Sources/Features/VideoDetail/VideoDetailSubtitleActions.swift)）：字幕拉取接入 `waitForPlaybackStartupRelease(acceptsFailure: true)`；将 `currentCue` 拆至 `CueState` 子对象，按钮/菜单不再随每句字幕重建并缓存 `UIButton.Configuration` 与 `UIMenu`；入库时预规整 `\n` 为空格。
+  5. 在 [PlaybackAudioSessionTests.swift](biliTests/PlaybackAudioSessionTests.swift)、[VideoDetailSubtitleStoreTests.swift](biliTests/VideoDetailSubtitleStoreTests.swift) 与 [PlaybackSnapshotSelectionTests.swift](biliTests/PlaybackSnapshotSelectionTests.swift) 补充针对新优化的回归单元测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`PlaybackAudioSessionTests`、`DeterministicAVPlayerTransportTests`、`VideoDetailSubtitleStoreTests`、`PlaybackSnapshotSelectionTests`、`PlaybackStartupRequestSchedulingTests`、`PlayerFormalPlaybackConfigurationTests`、`PlaybackRecoveryVideoObservationTests` 与 `PlaybackRecoveryWorkTimingTests` **156/156 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+- **未验证与待办**：待继续按顺序落地阶段 2（评论区 120Hz 滚动）、阶段 3（弹幕管线）、阶段 4（详情页外壳与简介/推荐清理）；本轮未执行真机安装与真机功耗/帧率实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（视频详情页性能优化 · 阶段 2：评论区 120Hz 滚动与翻页/预览补拉防掉帧）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **评论 Cell 真正结构复用**（[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[CommentMetricBadge.swift](bili/Sources/Features/VideoDetail/CommentMetricBadge.swift)）：移除 `prepareForReuse()` 中的 `EmptyView()` 拆树及外层 `.id(displayItem.id)`；新增强类型 `VideoDetailCommentRowHostView` 与 `VideoDetailCommentRowCell` 消除 `AnyView` 擦除；`CommentLikeButton` 显式监听 `comment.rpid` 切换重置局部状态。
+  2. **`InlineTextExpansion` 与 `BiliEmoteText` 渲染热路径优化**（[InlineTextExpansion.swift](bili/Sources/DesignSystem/InlineTextExpansion.swift)、[BiliEmoteText.swift](bili/Sources/DesignSystem/BiliEmoteText.swift)）：新增无附件短评 `boundingRect` 快速放行（跳过 TextKit 堆分配）、长评 `O(log L)` 二分截断与共享有界 `NSCache`（400 条）；`BiliEmoteRenderInput` 预计算 `trimmedMessage` 与 `prefersCJKCharacterWrapping`，`cacheKey` 单次计算，UP 主角标位图静态缓存；`UIColor.rgbaCacheKey` 复用静态 traits 与整数格式；离屏测高通过 `isOffscreenCommentHeightMeasurement` 跳过表情网络拉取。
+  3. **增量评论快照与空闲帧预算测高**（[Formatters.swift](bili/Sources/DesignSystem/Formatters.swift)、[VideoDetailCommentListSignature.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentListSignature.swift)、[VideoDetailCommentRenderSnapshots.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentRenderSnapshots.swift)、[VideoDetailCommentsRenderStoreUpdateActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsRenderStoreUpdateActions.swift)、[VideoDetailCommentPageStateActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentPageStateActions.swift)、[VideoDetailCommentReplyPageActions.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentReplyPageActions.swift)、[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)）：`BiliFormatters` 按分钟缓存 `currentYear`；`VideoDetailCommentsRenderSnapshot` 新增 `appendComments` 与 `replaceComment(at:with:)` 且 `setComments` 复用未变更行；分页加载合并为单次批量快照提交；回复预览补拉改为单行增量替换；立即测高缩至 `immediateBudget: 8` / `viewportBuffer: 4`，延迟测高在滚动期间自动挂起并于空闲时按 3ms 帧预算执行。
+  4. **头像缓存、`RemoteImageCache` 解码去重、正则预编译与精准翻译广播**（[CommentAvatar.swift](bili/Sources/Features/VideoDetail/CommentAvatar.swift)、[PerformanceServices.swift](bili/Sources/Utilities/PerformanceServices.swift)、[BiliModels.swift](bili/Sources/Models/BiliModels.swift)、[CommentRichPresentationSupport.swift](bili/Sources/Features/VideoDetail/CommentRichPresentationSupport.swift)）：评论头像改用 `.retained` 主线程显示缓存；`RemoteImageCache` 合并单次 `CGImageSource` 解析与缩略图解码并跳过冗余 `preparingForDisplay()`，给 `diskRequests` / `storedKeys` 加上限裁剪；`BiliCommentFilterPolicy` 缓存已编译 `NSRegularExpression`；`CommentTranslationStore` 改按 `rpid` 精准广播 (`entryChangedPublisher`)，避免单条翻译引发全表重绘。
+  5. 在 [CommentTypographyTests.swift](biliTests/CommentTypographyTests.swift) 与 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 补充针对上述优化的回归单测。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`CommentTypographyTests`、`CommentPhaseOneEnhancementTests`、`CommentPhaseTwoEnhancementTests`、`CommentPhaseThreeEnhancementTests`、`CommentSortControlTests`、`BiliEmoteCacheBudgetTests`、`VideoDetailCommentAuthorIdentityTests`、`VideoDetailCommentDeepLinkResolutionTests`、`RemoteImageScrollLoadSuppressionTests` 与 `RemoteImageURLClarityTests` **74/74 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+- **未验证与待办**：待继续推进阶段 3（弹幕管线）与阶段 4（详情页外壳与简介/推荐清理）；本轮未执行真机滚动帧率实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（视频详情页性能优化 · 阶段 3：弹幕管线 CPU/内存与不可见零开销）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **`DanmakuSynchronizedLayerView` 修订号短路、过期历史修剪、线性合并与延迟光栅化**（[DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift)、[DanmakuRenderPolicy.swift](bili/Sources/Features/Player/DanmakuRenderPolicy.swift)）：`apply(configuration:)` 按 `lastAppliedItemsRevision` 短路；`mergedById` 改为有序双指针线性合并；历史弹幕超 600 条时自动清理过期条目与 `materializedAheadIds`；`scheduleItems` 每轮仅排一次滚动起点并在通过时间槽/泳道分配后才光栅化；`DanmakuRenderPolicy.supports` 消除每条弹幕的 `trimmingCharacters` 分配；`prewarmUpcomingTextCache` 合并后台光栅化后的缓存写入与主线程计数，消除时序竞态。
+  2. **不可见场景有效可见性门控**（[VideoDetailDanmakuOverlaySnapshot.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlaySnapshot.swift)、[VideoDetailDanmakuOverlaySnapshotActions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlaySnapshotActions.swift)、[VideoDetailDanmakuOverlayState.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayState.swift)、[VideoDetailDanmakuOverlayPlaybackStateSubscriptions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayPlaybackStateSubscriptions.swift)、[VideoDetailDanmakuOverlaySubscriptions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlaySubscriptions.swift)、[VideoDetailDanmakuOverlay.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlay.swift)、[DanmakuOverlayView.swift](bili/Sources/Features/Player/DanmakuOverlayView.swift)）：统一以「开启 && (横屏 || !竖屏隐藏) && !画中画」作为 `isEffectivelyVisible` 门控，不可见期间自动断开 `clock.$currentTime` 订阅、8s 滑窗重算和 1Hz 分片拉取，切回可见时立刻对齐并补拉当前分片。
+  3. **分片后台排序合并、零拷贝 Protobuf 解析与 Metal 管线瘦身**（[VideoDetailDanmakuItemSupport.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuItemSupport.swift)、[VideoDetailDanmakuSegmentLoadActions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuSegmentLoadActions.swift)、[DanmakuService.swift](bili/Sources/Services/DanmakuService.swift)、[MetalDanmakuRenderer.swift](bili/Sources/Features/Player/MetalDanmaku/MetalDanmakuRenderer.swift)、[MetalDanmakuTimeline.swift](bili/Sources/Features/Player/MetalDanmaku/MetalDanmakuTimeline.swift)）：分片排序与跨分片合并移至 `.utility` 后台线程；`ProtobufWireReader` 改用零拷贝 `Range<Int>` 切片；`MetalDanmakuRenderer` 仅在阶段过渡 (`stage != nil`) 时按需构建 `stageInstances`；`MetalDanmakuTimeline` 维护 `activeIDs` 实现 `O(1)` 判重并消除每泳道临时数组过滤。
+  4. 在 [DanmakuSynchronizedLayerTests.swift](biliTests/DanmakuSynchronizedLayerTests.swift) 补充 `mergedById` 线性合并、有效可见性门控与零拷贝 Protobuf 解析 3 项回归测试。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`DanmakuSynchronizedLayerTests`、`DanmakuParserConcurrencyTests`、`DanmakuSettingsTests`、`DanmakuGlyphAtlasTests`、`MetalDanmakuTimelineTests`、`MetalDanmakuIntegrationTests`、`MetalDanmakuStageTransitionTests`、`MetalDanmakuFrameRatePolicyTests` 与 `VideoDanmakuSendingTests` **98/98 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+- **未验证与待办**：待继续推进阶段 4（详情页外壳状态瘦身、竖屏滚动与简介/推荐清理）；本轮未执行真机长视频功耗/内存实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（视频详情页性能优化 · 阶段 4：详情页外壳状态瘦身、滚动布局守卫与简介/推荐/预览清理）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **外壳滚动 `layoutSubviews` 守卫与外层宿主 `@ObservedObject` 收窄**（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailShellRepresentable.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellRepresentable.swift)、[LibrarySettingsSnapshots.swift](bili/Sources/Storage/LibrarySettingsSnapshots.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：`VideoDetailOuterSheetScrollView.layoutSubviews` 仅在 `bounds.size` 变化时重查边缘效果；`VideoDetailShellRepresentable` 移除未读取的 `@ObservedObject viewModel` / `runtimeSettings`；`VideoDetailRuntimeSettingsSnapshot` 纳管 `usesCustomPlaybackControlsOverlay`、`commentBodyCollapseLineLimit` 与 `commentInlineReplyExpandThreshold`，`SurfaceOnlyPlayerOverlayRoot` 移除对全局 `LibraryStore` 的 `@ObservedObject` 订阅。
+  2. **退出清理补全与潜伏 120Hz `CADisplayLink` 死循环修复**（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)）：`tearDown()` 清空 `overlayHostingController.rootView`；`NativeControlsVisibilitySynchronizer.handleDisplayLinkTick()` 避免每帧重置 `settleFramesRemaining`；`PlayerStateViewModel.deinit` 补全取消 `liveScrubPreviewTask`、`manualResumeFrameObservationTask` 与 `pictureInPictureInlineRecoveryTask`。
+  3. **推荐封面预取对齐、简介去重复正则与预览图集二分查找**（[VideoDetailRelatedApplyActions.swift](bili/Sources/Features/VideoDetail/VideoDetailRelatedApplyActions.swift)、[VideoDetailResolvedInfoContent.swift](bili/Sources/Features/VideoDetail/VideoDetailResolvedInfoContent.swift)、[VideoDetailInfoPresentation.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoPresentation.swift)、[PlayerSeekPreviewModel.swift](bili/Sources/Features/Player/PlayerSeekPreviewModel.swift)）：`prefetchRelatedArtwork` 通过 `relatedArtworkPrefetchSpec` 对齐 `VideoDetailRelatedRow` 实际请求的缩放尺寸与 `targetPixelSize`；`VideoDetailResolvedInfoContent` 单次 `body` 仅构造一次 `VideoDetailInfoPresentation`；`hasMeaningfulDescription` 移除正则开销；`VideoShotMetadata.tile(for:)` 改用 `O(log N)` 二分查找。
+  4. 在 [VideoDetailOwnerMenuTests.swift](biliTests/VideoDetailOwnerMenuTests.swift) 与 [PlayerSeekPreviewTests.swift](biliTests/PlayerSeekPreviewTests.swift) 补充针对上述优化的回归单测。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`VideoDetailOwnerMenuTests`、`VideoDetailTabSwipeNavigationTests`、`VideoDetailInteractionReliabilityTests`、`PlayerSeekPreviewTests`、`PlaybackDetailSharedLayoutTests`、`AdaptiveLayoutAndPlayerIdentityTests` 及 `VideoDetailSurfaceHostTests` 共跑 112 项，**110 通过、2 失败**（`testQualityTransitionFrameCoversRebindAndTracksGeometry` 与 `testQualityTransitionReleaseIgnoresStaleFirstFrameDuringRapidReplacement` 因 `playbackTransitionImageView` 在基线中已迁至 `playerContentContainerView` 子视图下导致 `host.subviews` 找不到 `UIImageView`，与本轮改动无关）。
+- **未验证与待办**：视频播放页 4 个性能优化阶段已全部完成；待后续按需要安装真机/模拟器实测或整理提交（工作区改动尚未提交或推送）。
+
+
+### 2026-11-30（视频窗口双指缩放全屏，默认关闭）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **设置持久化与播放偏好 UI**（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[MinePlaybackPreferenceSection.swift](bili/Sources/Features/Mine/MinePlaybackPreferenceSection.swift)、[MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)）：新增 `playerPinchFullscreenGestureEnabled`（key `cc.bili.player.pinchFullscreenGesture.v1`，默认 `false`），在「我的 → 播放偏好 → 播放体验」新增「双指缩放全屏」开关并同步加入设置搜索关键词。
+  2. **双指缩放策略与播放器手势层接入**（[PlayerSurfaceVerticalAdjustmentPolicy.swift](bili/Sources/Features/Player/PlayerSurfaceVerticalAdjustmentPolicy.swift)、[BiliPlayerSurfaceGestureLayerHost.swift](bili/Sources/Features/Player/BiliPlayerSurfaceGestureLayerHost.swift)、[BiliPlayerSurfaceGestureLayer.swift](bili/Sources/Features/Player/BiliPlayerSurfaceGestureLayer.swift)）：新增 `PlayerSurfacePinchFullscreenPolicy`（非全屏 `scale >= 1.22` 进入全屏、全屏 `scale <= 0.80` 退出全屏）；在 `BiliPlayerUIKitSurfaceGestureOverlay` 接入 `UIPinchGestureRecognizer`，开关关闭时禁用识别器，开启时在视频窗口任意位置触发进/退全屏并带触感反馈，同时在双指手势期间抑制单指水平寻址、亮度/音量滑动、单击、双击和长按倍速，避免手势冲突。
+  3. 在 [PlayerSurfaceVerticalAdjustmentPolicyTests.swift](biliTests/PlayerSurfaceVerticalAdjustmentPolicyTests.swift) 新增阈值边界与设置默认关闭/持久化/搜索回归单测。
+- **已验证（于最后一次源码改动后执行）**：
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`PlayerSurfaceVerticalAdjustmentPolicyTests` **12/12 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+- **未验证与待办**：尚待重新安装到 `iPhone Duo` 或真机进行双指捏合手势实测；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（关闭 iPad 根 TabView 侧边栏模式，移除视频页/全屏左上角侧边栏按钮）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **关闭根 `TabView` 侧边栏模式**（[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：将 `.tabViewStyle(.sidebarAdaptable)` 改为 `.tabViewStyle(.tabBarOnly)`，彻底关闭 iPad 侧边栏并移除视频播放页及全屏左上角残留的系统侧边栏开关按钮。
+  2. **清理侧边栏隐藏残留逻辑**（[NativeBottomBarVisibility.swift](bili/Sources/App/NativeBottomBarVisibility.swift)）：移除 `didHideSidebarForDetail` 与 `tabBarController.sidebar.isHidden` 操作，将 `enforceHiddenSidebarAndTabBarIfNeeded()` 简化为 `enforceHiddenTabBarIfNeeded()`，保留 `setTabBarHidden` 与横竖屏切换时的隐藏保持逻辑。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`cilicili-iPad-Pro-13`（iOS 27.0，UDID `F3373D0E-7DA7-43FF-BD0D-3B112C8A1859`，共享 `Xcode-27` 缓存）**：`xcodebuild build`（Debug-iphonesimulator）编译通过（`** BUILD SUCCEEDED **`），已安装并启动 `cc.bili`（PID `15767`）。
+- **未验证与待办**：待用户在 iPad 模拟器实测视频页与全屏左上角无侧边栏按钮；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（放开评论 gRPC 游客/未登录匿名通道，解决未登录仅返回 3 条热评限制）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **支持无 `accessKey` 构造 gRPC 请求头**（[BiliListenerPlaylistService.swift](bili/Sources/Services/BiliListenerPlaylistService.swift)）：`BiliListenerPlaylistCodec.grpcHeaders` 在 `accessKey` 为空时省略 `authorization` 请求头及 `metadata` 字段 1，有 `accessKey` 时保持完全不变。
+  2. **放开评论 gRPC 游客/未登录匿名通道**（[BiliAPIClient+CommentsGrpc.swift](bili/Sources/Services/BiliAPIClient+CommentsGrpc.swift)、[BiliAPIClient+Comments.swift](bili/Sources/Services/BiliAPIClient+Comments.swift)）：`canUseCommentsGrpcChannel()` 与 `performCommentsGrpcRequest` 在显式游客态或完全未登录态（无 `accessKey` 且无已登录 `SESSDATA`）时允许走匿名 gRPC（使用 `anonymousCookieHeader` 与空 `accessKey`，不带登录态 Cookie）；仅网页 `SESSDATA` 登录态及显式传入 `cookieHeader` 的调用继续走网页接口；`translateCommentsViaGrpc` 维持 `requiresAuthentication: true` 强校验。
+  3. **补充与修正契约测试**（[BiliAPIClientRequestContractTests.swift](biliTests/BiliAPIClientRequestContractTests.swift)）：新增 `testMainCommentsInGuestModeUsesAnonymousGrpcWithoutAuthorizationHeader` 验证游客态 gRPC 通道与无 `authorization` 头；为 `testMainCommentsBuildsRequestAndDecodesPaginationAndComments` 与 `testCommentDialogBuildsRequestAndDecodesResponse` 补齐 `DedeUserID=1001` 以准确代表网页 Cookie 登录态。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`BiliReplyMainListCodecTests` 与 7 项 `BiliAPIClientRequestContractTests` 评论契约用例共 **14/14 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+  - **`cilicili-iPad-Pro-13`（iOS 27.0，UDID `F3373D0E-7DA7-43FF-BD0D-3B112C8A1859`，共享 `Xcode-27` 缓存）**：`xcodebuild build`（Debug-iphonesimulator）编译通过（`** BUILD SUCCEEDED **`），已安装并启动 `cc.bili`（PID `20424`）。
+- **未验证与待办**：待用户在 iPad 模拟器未登录状态下实测打开视频评论区，确认首屏与上拉翻页条数恢复正常；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（调整三项设置默认状态：左右滑切换简介/评论与空降助手默认打开，默认展开简介保持默认关闭）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **默认值调整与复核**（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift)）：
+     - 将 `defaultVideoDetailSwipeTabSwitchEnabled`（「左右滑切换简介和评论」）由 `false` 改为 `true`，并将 `VideoDetailNativeContentTabView.swipeTabSwitchEnabled` 默认值对齐为 `LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled`。
+     - 核实 `defaultVideoDetailDefaultExpandDescriptionEnabled`（「默认展开视频页简介」）及详情页相关入口均为 `false`（保持默认关闭）。
+     - 新增 `defaultSponsorBlockEnabled = true` 并将 `sponsorBlockEnabled`（「空降助手」）缺省值改为 `Self.defaultSponsorBlockEnabled`（默认打开）。
+  2. **更新与补充单元测试**（[VideoDetailTabSwipeNavigationTests.swift](biliTests/VideoDetailTabSwipeNavigationTests.swift)、[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)）：将 `testSwipeTabSwitchSettingDefaultsOffPersistsAndSyncsRuntimeSnapshot` 更新为 `testSwipeTabSwitchSettingDefaultsOnPersistsAndSyncsRuntimeSnapshot`，并新增 `testSponsorBlockEnabledDefaultsOnAndPersists` 验证默认开启及持久化。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`VideoDetailTabSwipeNavigationTests`（6 项）与 `PlayerFormalPlaybackConfigurationTests` 中 `testVideoDetailDefaultExpandDescriptionDefaultsOffPersistsAndUpdatesSnapshot`、`testSponsorBlockEnabledDefaultsOnAndPersists`（2 项）共 **8/8 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+- **未验证与待办**：按用户要求暂未安装到模拟器或真机；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（设置页全量接入 `?` 原生 Popover 说明气泡）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **核心组件实现**（[MineSettingsRows.swift](bili/Sources/Features/Mine/MineSettingsRows.swift)）：参考本地 `iboard` 的 `DesignInfoTip` / `DesignInfoBubble` 架构并增强 Dynamic Type 自适应测宽，新增 `MineSettingsInfoTip`（`.buttonStyle(.borderless)`、`28×28` 热区、原生 `.popover` + `.presentationCompactAdaptation(.popover)`、VoiceOver「`<标题>`的说明：`<正文>`」）、`MineSettingsInfoBubble`（按 `UIFontMetrics` 实际字体精确测宽，短说明单行紧贴、长说明最多 `280pt` 折行不裁切）、`MineSettingsSectionHeader(_:info:)`，并扩展 `MineSettingsLabel(_:systemImage:info:)`。
+  2. **全量设置页迁移**：将以下页面中的解释性行副标题与解释性分组 `footer` 收进 `?` 气泡（保留当前值、状态、校验与报错提示在原处）：
+     - [MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)（显示区全部 14 项开关/选择器/分组说明及主色调说明）
+     - [MineHomeSettingsSection.swift](bili/Sources/Features/Mine/MineHomeSettingsSection.swift)（首页推荐内容来源说明）
+     - [MinePlaybackPreferenceSection.swift](bili/Sources/Features/Mine/MinePlaybackPreferenceSection.swift)（播放体验各开关/门槛说明、音频 CDN 说明、CDN 自动测速说明、弹幕与高级播放设置分组说明）
+     - [DynamicFeedTabSettingsView.swift](bili/Sources/Features/Mine/DynamicFeedTabSettingsView.swift)、[VideoCodecSelectionSettingsView.swift](bili/Sources/Features/Mine/VideoCodecSelectionSettingsView.swift)、[MinePrivacySettingsView.swift](bili/Sources/Features/Mine/MinePrivacySettingsView.swift)
+     - [MineContentFilterSettingsView.swift](bili/Sources/Features/Mine/MineContentFilterSettingsView.swift)、[RecommendKeywordFilterSettingsView.swift](bili/Sources/Features/Mine/RecommendKeywordFilterSettingsView.swift)、[DynamicKeywordFilterSettingsView.swift](bili/Sources/Features/Mine/DynamicKeywordFilterSettingsView.swift)
+     - [MultiAccountExperimentSettingsView.swift](bili/Sources/Features/Mine/MultiAccountExperimentSettingsView.swift)、[PlaybackCDNSelectionSettingsView.swift](bili/Sources/Features/Mine/PlaybackCDNSelectionSettingsView.swift)、[MineDeveloperDiagnosticsView.swift](bili/Sources/Features/Mine/MineDeveloperDiagnosticsView.swift)、[ResourceCacheLimitSection.swift](bili/Sources/Features/Mine/ResourceCacheLimitSection.swift)
+  3. **补充单元测试**（[MineSearchCatalogTests.swift](biliTests/MineSearchCatalogTests.swift)）：新增 `testInfoTipAccessibilityLabelIncludesSubjectWhenPresent` 与 `testInfoBubbleLongHintWrapsWithoutClippingAndShortHintHugsOneLine`（使用 `ImageRenderer` 验证长短说明气泡尺寸与多档 Dynamic Type 宽度上限）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`MineSearchCatalogTests` **4/4 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`）。
+- **未验证与待办**：待安装到模拟器或真机实测各设置页气泡弹出视觉与交互；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（修复主色调 8 个预设色块 6+2 换行）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - [MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)：`MineThemeColorControl` 原使用固定 6 列 `LazyVGrid` 渲染 `AppThemeTintColor.toneHexes`（8 色）导致 6+2 换行；已改为单行 `HStack` + `Spacer(minLength: 6)` 等距铺满排布，色块尺寸由 `24×24` 微调为 `26×26` 并保留上下点击热区，左右边缘与上方分段控件对齐。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存）**：`xcodebuild build` 编译通过（`** BUILD SUCCEEDED **`）。
+- **未验证与待办**：按用户要求暂未安装；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（首页按 iOS 设计规范优化：方案 B + 轻量时长 + 通栏断点 + 可撤销提示 + 详情页同款字阶）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **详情页同款字阶与灰阶层级**（[FeedTypography.swift](bili/Sources/DesignSystem/FeedTypography.swift)、[StableVideoTitleText.swift](bili/Sources/DesignSystem/StableVideoTitleText.swift)、[VideoCardTextStack.swift](bili/Sources/DesignSystem/VideoCardTextStack.swift)、[YouTubeStyleVideoFeedMetadataRow.swift](bili/Sources/DesignSystem/YouTubeStyleVideoFeedMetadataRow.swift)、[YouTubeStyleVideoFeedCardView.swift](bili/Sources/DesignSystem/YouTubeStyleVideoFeedCardView.swift)、[VideoCardBodies.swift](bili/Sources/DesignSystem/VideoCardBodies.swift)）：
+     - 在 `AppTypography.Role` 新增 `usesScaledCustomBase = true` 的首页专属字阶 `.homeSingleTitle`（16pt Semibold / `.headline`）、`.homeCardTitle`（14pt Semibold / `.subheadline`）、`.homeCardAuthor`（13pt Medium / `.footnote`）与 `.homeCardMeta`（12pt Regular / `.caption1`），完整保留原有 `.feedVideoTitle`/`.compactVideoTitle`/`.author`/`.metadata` 不变。
+     - `StableVideoTitleText` 新增 `.homeCompact` 与 `.homeHeadline` 样式（`1.5pt` 行距 + `CommentPalette.bodyTextUI` 柔墨文字，并按实际字高动态计算双行占位高度 `minimumTwoLineHeight`）；作者与统计/时间层级对齐 `CommentPalette.authorName` / `CommentPalette.secondaryMeta` 及 `.monospacedDigit()`；单列首页卡片启用 2 行标题截断并真实展示 UP 主圆形头像（无头像时回退占位）。
+  2. **方案 B 顶部导航栏、封面轻量时长、同心圆角与留白**（[HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)、[VideoCoverBadges.swift](bili/Sources/DesignSystem/VideoCoverBadges.swift)、[VideoCoverMetaOverlay.swift](bili/Sources/DesignSystem/VideoCoverMetaOverlay.swift)、[VideoCardView.swift](bili/Sources/DesignSystem/VideoCardView.swift)、[YouTubeStyleVideoFeedThumbnail.swift](bili/Sources/DesignSystem/YouTubeStyleVideoFeedThumbnail.swift)、[HomeFeedVideoCardLabel.swift](bili/Sources/Features/Home/HomeFeedVideoCardLabel.swift)、[HomeFeedScrollView.swift](bili/Sources/Features/Home/HomeFeedScrollView.swift)）：
+     - `FeedToolbarTitle` 改用动态字号 `.appTypography(.pageTitle)`，频道菜单按钮图标由筛选符号 `line.3.horizontal.decrease` 替换为 `square.grid.2x2`（保留 `home.feed.modeMenu` / `home.feed.title` 标识符），新增滚离大标题后渐显的 `HomeScrolledInlineTitle`（`.principal` 槽位显示当前频道名称，竖排 Duo 窄条下自动隐藏）。
+     - 恢复 `VideoCoverBottomScrim` 柔和底部渐隐遮罩（无需 `GeometryReader`）；`VideoCoverDurationBadge` 新增无胶囊纯白等宽数字 `.lightweight` 样式并在首页默认展示，同时保持 `LibraryStore.showsVideoCoverDurationBadges` 默认 `false` 与原有开关测试契约。
+     - `VideoCardBorderedBody`（首页带框双列）改用 `Color(.secondarySystemGroupedBackground)` 分组表面与齐平 `16pt` 连续同心圆角；`VideoCardBorderedCompactBody`（首页带框单列）改用 `20pt` 外圆角 + `10pt` 内边距 + `10pt` 封面同心圆角；`HomeFeedScrollView` 顶部增加 `6pt` 内容呼吸边距，iPad（`.regular`）底部改用 `20pt` 安全留白替换无底栏时的 `92pt` 占位。
+  3. **通栏断点、轻量右键高亮与双链路可撤销提示**（[HomeFeedLastSeenMarkerCard.swift](bili/Sources/Features/Home/HomeFeedLastSeenMarkerCard.swift)、[HomeFeedDoubleColumnContent.swift](bili/Sources/Features/Home/HomeFeedDoubleColumnContent.swift)、[HomeFeedSingleColumnContent.swift](bili/Sources/Features/Home/HomeFeedSingleColumnContent.swift)、[HomeRecommendationFeedbackMenu.swift](bili/Sources/Features/Home/HomeRecommendationFeedbackMenu.swift)、[HomeViewModel.swift](bili/Sources/Features/Home/HomeViewModel.swift)、[HomeFeedScreenBody.swift](bili/Sources/Features/Home/HomeFeedScreenBody.swift)）：
+     - 「上次看到这里」重做为带双侧细线的居中胶囊断点，在双列和自适应单列网格中通过 `.gridCellColumns(...)` 跨全列显示。
+     - 将长按反馈菜单选中时的 `3pt` 高饱和主色边框替换为按卡片圆角贴合的 `0.98` 微缩与轻度高亮描边。
+     - `HomeViewModel` 新增 `canUndoRecommendationFeedback` 与 `undoLastRecommendationFeedback()`：不感兴趣撤回调用 `/x/feed/dislike/cancel`，本机屏蔽 UP 撤回移除本机记录，同步拉黑 UP 撤回调用 `unblockUploader(mid:expectedAccountMID:)` 并按精确插入偏移还原列表与 `lastSeenMarkerIndex`；`HomeRecommendationFeedbackNoticeView` 升级为带可点击「撤销」按钮的 Liquid Glass 胶囊提示（失败态同步改用 Liquid Glass 胶囊）。
+  4. **补充单元测试**（[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)、[BiliAPIClientRequestContractTests.swift](biliTests/BiliAPIClientRequestContractTests.swift)）：新增首页 4 个字阶角色断言与动态字体缩放校验，以及不感兴趣远程取消与本机/远程拉黑 UP 撤回 + 断点索引精准还原两条契约用例。
+- **已验证（于最后一次 Swift 源码与测试代码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`BiliAPIClientRequestContractTests`（7 项首页/反馈/拉黑契约）、`CommentTypographyTests`（7 项）、`HomeFeedImagePrefetchPolicyTests`（3 项）、`HomeFeedModeSwitchTests`（3 项）、`HomeFeedSnapshotStorageTests`（10 项）、`HomeRecommendationFeedbackTests`（5 项）与 `PlayerFormalPlaybackConfigurationTests`（79 项）共 **114/114 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-hig-test.log](build/logs/home-hig-test.log)）。
+- **未验证与待办**：全量 `biliUITests`、`HomeView` 真机/模拟器交互视觉与 `iPad` / `iPhone Duo` 实测待后续按需安装验证；工作区改动尚未提交或推送。
+
+
+### 2026-11-30（真机安装包含首页 HIG 优化的 Release 包）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：本轮无源码修改；执行 `make device-install` 完成本地 Release 打包、签名校验并直接安装拉起到测试真机（含首页方案 B + 轻量时长 + 通栏断点 + 可撤销提示 + 详情页同款字阶及此前设置页 `?` 气泡与主色调排布修复）。
+- **已验证（本地真机安装与启动）**：
+  - `make device-install` 成功（退出码 0，`** BUILD SUCCEEDED **`）：版本 `2.0 (234)`、Bundle ID `app.bamboo2779.brussels691`、证书 `iPhone Distribution: Nazar Aryan (G933USCY46)`、描述文件 `882865dd-38a8-4ea7-80c7-e1f3072e784b`、产物 `bili.app` SHA-256 `10aa27340e1bc7bc82e5ae1e9e7d10035e4c70c09d1d0670348d022f55779cc6`，构建日志 [device-install-Release-20261130-234952.log](build/logs/device-install-Release-20261130-234952.log)。
+  - 已安装到设备 `00008160-001C311028434036` 并拉起 `app.bamboo2779.brussels691`。
+- **未验证与待办**：首页新版排版、轻量时长、通栏断点、长按菜单高亮与撤销提示，以及设置页主色调单行排布尚待用户在真机上手实测确认；全量 `biliUITests` 与多形态适配尚待验证；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（首页细节二轮打磨：顶部 `.soft` 边缘、非主题色 UP 图标与按布局分型断点控件）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **恢复首页顶部 `.soft` 滚动边缘效果**（[HomeFeedScrollView.swift](bili/Sources/Features/Home/HomeFeedScrollView.swift)、[LiveFeedView.swift](bili/Sources/Features/Live/LiveFeedView.swift)）：`HomeTopBar` 加入 `.principal` 居中标题后系统 `.automatic` 会切换为 `.hard` 边缘效果；已在 `HomeFeedScrollView` 与首页内嵌 `LiveFeedView`（`titleState != nil`）的 `.nativeTopScrollEdgeEffect` 外侧显式注入 `.environment(\.prefersSoftTopScrollEdgeEffect, true)` 切回 `.soft` 渐隐边缘，且不波及外部弹窗或详情页。
+  2. **作者信息改为同行左侧非主题色 UP 主图标**（[HomeFeedVideoCardLabel.swift](bili/Sources/Features/Home/HomeFeedVideoCardLabel.swift)、[VideoCardTextStack.swift](bili/Sources/DesignSystem/VideoCardTextStack.swift)、[VideoCardBodies.swift](bili/Sources/DesignSystem/VideoCardBodies.swift)、[YouTubeStyleVideoFeedMetadataRow.swift](bili/Sources/DesignSystem/YouTubeStyleVideoFeedMetadataRow.swift)）：将 `HomeFeedVideoCardLabel.usesGenericAuthorIcon` 恢复为 `true`（`Uploader` 调用方仍保持显式 `false` 不受影响），四种首页布局均移除作者圆形头像并在作者名前同行左侧显示 `BilibiliUPBadge(color: CommentPalette.secondaryMeta)` 中性灰 UP 图标（不使用主题色），同时在 `YouTubeStyleVideoFeedMetadataRow` 的通用 UP 图标分支补齐详情页同款 `.homeCardAuthor`/`.homeCardMeta` 字阶与墨色层级。
+  3. **按四种布局分化「上次看到这里」控件**（[HomeFeedLastSeenMarkerCard.swift](bili/Sources/Features/Home/HomeFeedLastSeenMarkerCard.swift)、[HomeFeedDoubleColumnContent.swift](bili/Sources/Features/Home/HomeFeedDoubleColumnContent.swift)、[HomeFeedSingleColumnContent.swift](bili/Sources/Features/Home/HomeFeedSingleColumnContent.swift)）：
+     - `singleColumn` 与 `borderedSingleColumn` 统一使用带可见底部胶囊容器的居中断点（`singleColumn` 白/黑底使用 `Color(.secondarySystemBackground)`，`borderedSingleColumn` 灰底使用 `Color(.secondarySystemGroupedBackground)`），并在 `HomeFeedSingleColumnContent` 多列网格场景通过拆分子网格彻底避开 SwiftUI `ForEach` 内 `.gridCellColumns` 失效问题。
+     - `doubleColumn` 与 `borderedDoubleColumn` 恢复与各自视频卡片完全同款的 16:9 / 16:10 单格网格卡片样式（15pt 封面阴影表面或 16pt 齐平同心圆角分组框 + 详情页字阶双行标题），消除双列网格半行留白。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：上述首页/反馈/排版/播放器配置 7 个测试集共 **114/114 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-hig-round2-test.log](build/logs/home-hig-round2-test.log)）。
+- **未验证与待办**：尚待重新执行 `make device-install` 安装到真机验证顶部 `.soft` 渐隐边缘、四种布局 UP 图标与断点效果；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（真机安装首页二轮打磨 Release 包）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：本轮无源码修改；执行 `make device-install` 完成本地 Release 打包、签名校验并直接安装拉起到测试真机（包含首页 `.soft` 顶部边缘、非主题色 UP 图标以及单列/双列「上次看到这里」分型样式）。
+- **已验证（本地真机安装与启动）**：
+  - `make device-install` 成功（退出码 0，`** BUILD SUCCEEDED **`）：版本 `2.0 (234)`、Bundle ID `app.bamboo2779.brussels691`、证书 `iPhone Distribution: Nazar Aryan (G933USCY46)`、描述文件 `882865dd-38a8-4ea7-80c7-e1f3072e784b`、产物 `bili.app` SHA-256 `fc5c5b7a3ea1cdc625f0e30ce5817a8df24d426acce415dda1ecfd7a2dbcd884`，构建日志 [device-install-Release-20261201-001439.log](build/logs/device-install-Release-20261201-001439.log)。
+  - 已安装到设备 `00008160-001C311028434036` 并拉起 `app.bamboo2779.brussels691`。
+- **未验证与待办**：尚待用户在真机实测确认顶部 `.soft` 滚动边缘、四种布局的 UP 图标及「上次看到这里」视觉表现；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（修复有边框自适应背景融合、删除封面阴影功能、恢复首页上滑标题消失）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **修复有边框自适应卡片与背景融在一起**（[HomeAdaptiveBackground.swift](bili/Sources/Features/Home/HomeAdaptiveBackground.swift)）：`homeFeedBackground` 为 `.borderedDoubleColumn` 补充返回 `Color(.systemGroupedBackground)`（与 `.borderedSingleColumn` 一致），使 `Color(.secondarySystemGroupedBackground)` 白色/深灰带框卡片在浅色与深色模式下均能与页面底色清晰分离。
+  2. **删除「图片与视频封面阴影」功能**（[MineDisplaySettingsSection.swift](bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)、[MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)、[MediaShadow.swift](bili/Sources/DesignSystem/MediaShadow.swift)、[VideoCardBodies.swift](bili/Sources/DesignSystem/VideoCardBodies.swift)、[CompactDynamicImageThumbnail.swift](bili/Sources/DesignSystem/CompactDynamicImageThumbnail.swift)、[DynamicImageCell.swift](bili/Sources/Features/Dynamic/DynamicImageCell.swift)）：移除显示设置中的「图片与视频封面阴影」开关、设置搜索关键词及 `MediaContentShadowSettings`，图片与视频封面容器保留边缘描边并移除阴影投放。
+  3. **恢复首页标题上滑后消失**（[HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)）：移除 `HomeTopBar` 中 `.principal` 槽位的 `HomeScrolledInlineTitle`，使首页大标题在上滑后与其他根页面一样淡出消失，仅保留右侧胶囊按钮组与 `.soft` 顶部滚动边缘。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`CommentTypographyTests`（7 项）、`HomeFeedImagePrefetchPolicyTests`（3 项）、`HomeFeedModeSwitchTests`（3 项）、`HomeFeedSnapshotStorageTests`（10 项）、`HomeRecommendationFeedbackTests`（5 项）、`MineSearchCatalogTests`（4 项）与 `PlayerFormalPlaybackConfigurationTests`（79 项）共 **111/111 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-hig-round3-test.log](build/logs/home-hig-round3-test.log)）。
+- **未验证与待办**：尚待重新执行 `make device-install` 安装到真机验证上述三项视觉效果；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（首页封面时长显示交回设置开关控制）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - [VideoCoverBadges.swift](bili/Sources/DesignSystem/VideoCoverBadges.swift)、[VideoCoverMetaOverlay.swift](bili/Sources/DesignSystem/VideoCoverMetaOverlay.swift)、[VideoCardView.swift](bili/Sources/DesignSystem/VideoCardView.swift)、[YouTubeStyleVideoFeedThumbnail.swift](bili/Sources/DesignSystem/YouTubeStyleVideoFeedThumbnail.swift)、[VideoCardBodies.swift](bili/Sources/DesignSystem/VideoCardBodies.swift)：移除 `VideoCoverDurationBadge` 的 `isAlwaysVisible` 强制展示逻辑与各封面组件对 `usesLightweightDuration` 的可见性覆盖，封面时长与底部渐隐遮罩均严格由设置项「显示视频封面时长」（`@Environment(\.showsVideoCoverDurationBadges)`，默认 `false`）控制；开启开关后首页继续采用 `.lightweight` 纯白等宽数字样式。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`HomeFeedImagePrefetchPolicyTests`（3 项）、`HomeFeedModeSwitchTests`（3 项）、`HomeFeedSnapshotStorageTests`（10 项）、`HomeRecommendationFeedbackTests`（5 项）与 `PlayerFormalPlaybackConfigurationTests`（79 项）共 **100/100 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-hig-round4-test.log](build/logs/home-hig-round4-test.log)）。
+- **未验证与待办**：尚待执行 `make device-install` 安装到真机验证首页默认隐藏时长及设置开关联动；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（单列断点原生 `Divider()` 与单列标题单行省略）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. [HomeFeedLastSeenMarkerCard.swift](bili/Sources/Features/Home/HomeFeedLastSeenMarkerCard.swift)：将 `singleColumn` 与 `borderedSingleColumn`「上次看到这里」两侧自定义低透明度细线替换为 iOS 原生 `Divider()`，保持系统分隔线对比度与自适应像素线宽。
+  2. [HomeFeedVideoCardLabel.swift](bili/Sources/Features/Home/HomeFeedVideoCardLabel.swift)：将 `.singleColumn` 传入 `YouTubeStyleVideoFeedCardView` 的 `titleLineLimit` 由 `2` 改回 `1`（由 `StableVideoTitleLabel` 的 `.byTruncatingTail` 负责超长末尾省略号）。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`HomeFeedModeSwitchTests`（3 项）、`HomeRecommendationFeedbackTests`（5 项）与 `PlayerFormalPlaybackConfigurationTests`（79 项）共 **87/87 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-hig-round5-test.log](build/logs/home-hig-round5-test.log)）。
+- **未验证与待办**：尚待执行 `make device-install` 安装到真机实测确认；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（首页 5 项精细打磨与真机安装）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **Compact 大屏双列外边距收紧**（[HomeFeedLayoutMetrics.swift](bili/Sources/Features/Home/HomeFeedLayoutMetrics.swift)、[AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)）：`doubleColumn` 与 `borderedDoubleColumn` 在 `tier == .compact` 时 `feedHorizontalPadding` 上限收紧至 `16pt`（对齐标准网格外边距），并同步更新 `testHomeFeedLayoutMetricsAdaptsColumnsWithoutAffectingCompact` 的大屏手机与折叠屏外屏 `16pt` 断言。
+  2. **移除单列无头像最小高度约束**（[YouTubeStyleVideoFeedMetadataRow.swift](bili/Sources/DesignSystem/YouTubeStyleVideoFeedMetadataRow.swift)）：`usesGenericAuthorIcon == true` 时不再强制 `.frame(minHeight: 34)`，使单行标题与元数据行间距更自然紧凑。
+  3. **优化双列「上次看到这里」封面融入度**（[HomeFeedLastSeenMarkerCard.swift](bili/Sources/Features/Home/HomeFeedLastSeenMarkerCard.swift)）：改用主题色微渐变底色 + `40×40` 柔和圆形刷新徽标与 `CommentPalette.authorName` 标签，降低与高饱和视频封面的割裂感。
+  4. **骨架屏对齐新版圆角与字阶**（[FeedSkeletonCards.swift](bili/Sources/DesignSystem/FeedSkeletonCards.swift)）：`VideoFeedSkeletonCard` 的 `.singleColumn` 改用 `16pt` 封面 + 单行标题 + 左侧 UP 图标骨架，`.grid` 对齐 `37pt` 双行标题高度，`.borderedSingleColumn` 对齐 `20pt / 10pt` 同心圆角，`LiveRoomSkeletonCard` 对齐 `16pt` 同心圆角分组卡。
+  5. **直播频道卡片与背景对齐**（[LiveRoomCard.swift](bili/Sources/Features/Live/LiveRoomCard.swift)、[LiveRoomCardMetadataRow.swift](bili/Sources/Features/Live/LiveRoomCardMetadataRow.swift)、[LiveFeedView.swift](bili/Sources/Features/Live/LiveFeedView.swift)）：直播卡片采用 `.videoCardBorderedCover(cornerRadius: 16)` + `.videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)` 与详情页同款字阶/墨色层级，`LiveFeedView` 背景同步切换为 `Color(.systemGroupedBackground)`。
+- **已验证（于最后一次源码与测试改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`AdaptiveLayoutAndPlayerIdentityTests`（2 项布局指标用例）、`HomeFeedImagePrefetchPolicyTests`（3 项）、`HomeFeedModeSwitchTests`（3 项）、`HomeFeedSnapshotStorageTests`（10 项）、`HomeRecommendationFeedbackTests`（5 项）与 `PlayerFormalPlaybackConfigurationTests`（79 项）共 **102/102 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-hig-round6-verify.log](build/logs/home-hig-round6-verify.log)）。此前整组 `AdaptiveLayoutAndPlayerIdentityTests` 跑过时，与本轮无关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 曾出现一次失败，未作修改。
+  - **真机安装**：`make device-install` 成功（退出码 0，`** BUILD SUCCEEDED **`），版本 `2.0 (234)`、Bundle ID `app.bamboo2779.brussels691`、证书 `iPhone Distribution: Nazar Aryan (G933USCY46)`、描述文件 `882865dd-38a8-4ea7-80c7-e1f3072e784b`、产物 `bili.app` SHA-256 `b80d731d601676dcaa8b4d9f3db1e5fef424ad45560bbc8deb3032f37dd8574d`（构建日志 [device-install-Release-20261201-004836.log](build/logs/device-install-Release-20261201-004836.log)），已安装到真机 `00008160-001C311028434036` 并拉起应用。
+- **未验证与待办**：尚待用户在真机实测确认上述 5 项加上一轮改动（`.soft` 顶栏、原生 `Divider()` 断点、单列单行标题、默认由设置控制时长）的整体视觉表现；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（修复首页顶部边缘与其他页面一致性及断点横向 `Divider` 方向）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. [HomeFeedScrollView.swift](bili/Sources/Features/Home/HomeFeedScrollView.swift)、[LiveFeedView.swift](bili/Sources/Features/Live/LiveFeedView.swift)：移除 `.environment(\.prefersSoftTopScrollEdgeEffect, ...)` 强制 `.soft` 覆盖，使首页与首页直播流恢复与其他根页面（动态、我的）一致的 `.automatic` 顶部渐进边缘效果。
+  2. [HomeFeedLastSeenMarkerCard.swift](bili/Sources/Features/Home/HomeFeedLastSeenMarkerCard.swift)：将 `HStack` 内直接放置导致变成竖线的 `Divider()` 改用 `VStack(spacing: 0) { Divider() }` 包裹为 `horizontalDivider`，确保「上次看到这里」两侧按横向 1px 原生分隔线渲染。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`HomeFeedModeSwitchTests`（3 项）与 `HomeRecommendationFeedbackTests`（5 项）共 **8/8 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-hig-round7-test.log](build/logs/home-hig-round7-test.log)）。
+- **未验证与待办**：尚待执行 `make device-install` 安装到真机实测确认；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（真机安装修复 `.automatic` 顶栏与横向分割线的 Release 包）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：本轮无源码修改；执行 `make device-install` 完成本地 Release 打包、签名校验并直接安装拉起到测试真机（包含首页恢复 `.automatic` 顶部边缘效果与「上次看到这里」横向原生 `Divider`）。
+- **已验证（本地真机安装与启动）**：
+  - `make device-install` 成功（退出码 0，`** BUILD SUCCEEDED **`）：版本 `2.0 (234)`、Bundle ID `app.bamboo2779.brussels691`、证书 `iPhone Distribution: Nazar Aryan (G933USCY46)`、描述文件 `882865dd-38a8-4ea7-80c7-e1f3072e784b`、产物 `bili.app` SHA-256 `f5f0c2106877976964e1bb8f257a4d883db843e32b8dce535d7d3ef30f633c18`，构建日志 [device-install-Release-20261201-010405.log](build/logs/device-install-Release-20261201-010405.log)。
+  - 已安装到设备 `00008160-001C311028434036` 并拉起 `app.bamboo2779.brussels691`。
+- **未验证与待办**：尚待用户在真机实测确认首页顶部边缘效果与断点横向分割线显示效果；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（修复视频播放页评论区空态一直显示骨架屏并接入原生 `ContentUnavailableView`）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **修复 UIKit 评论宿主骨架屏死锁**（[VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift)、[VideoDetailCommentsSectionContentState.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionContentState.swift)）：`VideoDetailCommentsTableViewHost` 原硬编码 `shouldShowLoadingPlaceholder: true` 导致无评论或加载失败时永远卡在 `.loading`；已改为仅在 `store.state.isLoading || (store.state == .idle && !store.didCompleteInitialLoad)` 时展示骨架屏，使 `.empty`、`.reloadPrompt` 与 `.failed` 状态正常触发；同时补充 `CommentsSectionContentState: Equatable` 与 `.reloadPrompt` 独立表格行类型，优化 `emptyStateMinimumHeight` 计算使居中空态不过度撑高滚动区域。
+  2. **方案 A 原生 `ContentUnavailableView` 空态与操作按钮**（[VideoDetailCommentStateViews.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentStateViews.swift)、[VideoDetailCommentsSectionContentStateView.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionContentStateView.swift)）：新增 `CommentUnavailableStateView`，统一承载：
+     - `.empty`：「还没有评论」+「还没有人留下看法，来发表第一条评论吧。」+「写评论」主色调胶囊按钮（`openCommentComposer`）；
+     - `.reloadPrompt`：「暂无可显示的评论」+「评论可能被 UP 主隐藏、筛选，或暂未返回内容。」+「重新加载」胶囊按钮；
+     - `.failed`：「评论加载失败」+ 错误描述 +「重试」胶囊按钮。
+  3. **补充单元测试**（[CommentPhaseOneEnhancementTests.swift](biliTests/CommentPhaseOneEnhancementTests.swift)）：新增 `testCommentsSectionContentStateResolvesEmptyReloadPromptAndFailed` 验证空评论、隐藏/过滤无返回与失败态状态机转换。
+- **已验证（于最后一次源码与测试改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`CommentPhaseOneEnhancementTests`（8 项）、`CommentTypographyTests`（7 项）与 `VideoDetailTabSwipeNavigationTests`（6 项）共 **21/21 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [comments-empty-state-test.log](build/logs/comments-empty-state-test.log)）。
+- **未验证与待办**：尚待执行 `make device-install` 安装到真机实测零评论视频与异常态界面表现；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（首页 6 项性能优化：砍掉冗余请求/二次重绘、卡片 `Equatable`、几何合并与排版缓存）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **去除已无用的头像元数据补全请求**（[HomeViewModelRecommendMetadataHydrationActions.swift](bili/Sources/Features/Home/HomeViewModelRecommendMetadataHydrationActions.swift)）：首页已不再显示作者头像，`needsRecommendMetadataHydration` 由 `video.pubdate == nil || video.owner?.face == nil` 收敛为 `video.pubdate == nil`，减少冗余后台详情请求与二次列表重建。
+  2. **默认态跳过封面 `onPhaseChange` 二次重绘**（[VideoCardView.swift](bili/Sources/DesignSystem/VideoCardView.swift)、[YouTubeStyleVideoFeedThumbnail.swift](bili/Sources/DesignSystem/YouTubeStyleVideoFeedThumbnail.swift)、[VideoCardBodies.swift](bili/Sources/DesignSystem/VideoCardBodies.swift)）：仅当需要展示浏览量/播放角标或封面时长（`showsVideoCoverDurationBadges`）时挂载 `onPhaseChange` 回调与 `VideoCoverLoadedState` 叠加层，默认状态下不再在图片加载完成时二次重算卡片 `body`。
+  3. **隔离提示条与冷启条状态订阅**（[HomeFeedScreenBody.swift](bili/Sources/Features/Home/HomeFeedScreenBody.swift)）：抽离 `HomeFeedTopBannerOverlay` 独立观察反馈提示与冷启更新计数，避免提示条变化连带重算 `HomeFeedScreenBody` 与整个列表。
+  4. **外层卡片接入 `Equatable` 并移除菜单 `GeometryReader`**（[HomeFeedLayoutMetrics.swift](bili/Sources/Features/Home/HomeFeedLayoutMetrics.swift)、[HomeFeedVideoCardLabel.swift](bili/Sources/Features/Home/HomeFeedVideoCardLabel.swift)、[HomeFeedVideoCardButton.swift](bili/Sources/Features/Home/HomeFeedVideoCardButton.swift)、[HomeFeedDoubleColumnCard.swift](bili/Sources/Features/Home/HomeFeedDoubleColumnCard.swift)、[HomeFeedCardRows.swift](bili/Sources/Features/Home/HomeFeedCardRows.swift)、[HomeFeedDoubleColumnContent.swift](bili/Sources/Features/Home/HomeFeedDoubleColumnContent.swift)、[HomeFeedSingleColumnContent.swift](bili/Sources/Features/Home/HomeFeedSingleColumnContent.swift)、[HomeRecommendationFeedbackMenu.swift](bili/Sources/Features/Home/HomeRecommendationFeedbackMenu.swift)）：为外层卡片视图实现 `Equatable` 并在网格/列表使用 `.equatable()` 拦截无变化卡片重绘；长按高亮移除 `GeometryReader` 改用 `aspectRatio(16 / 9)` 叠加。
+  5. **合并滚动与几何尺寸监听**（[HomeFeedScrollView.swift](bili/Sources/Features/Home/HomeFeedScrollView.swift)）：合并双 `.onScrollGeometryChange` 为单次 `HomeTitleScrollSample` 采样，并用 `.onGeometryChange` 替代 `GeometryReader + PreferenceKey` 的宽高读取。
+  6. **复用 `NSParagraphStyle` 静态缓存**（[StableVideoTitleText.swift](bili/Sources/DesignSystem/StableVideoTitleText.swift)）：按 `(lineBreakMode, lineBreakStrategy, lineSpacing)` 缓存不可变 `NSParagraphStyle`，减少快速滑动新卡片入屏时的对象分配。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`AdaptiveLayoutAndPlayerIdentityTests`（2 项）、`BiliAPIClientRequestContractTests`（3 项首页反馈/撤回契约）、`HomeFeedImagePrefetchPolicyTests`（3 项）、`HomeFeedModeSwitchTests`（3 项）、`HomeFeedSnapshotStorageTests`（10 项）、`HomeRecommendationFeedbackTests`（5 项）与 `PlayerFormalPlaybackConfigurationTests`（79 项）共 **105/105 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [home-perf-test.log](build/logs/home-perf-test.log)）。
+- **未验证与待办**：尚待执行 `make device-install` 安装到真机实测首页滑动流畅度与评论区空态表现；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（真机安装首页 6 项性能优化与评论区空态 Release 包）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：本轮无源码修改；执行 `make device-install` 完成本地 Release 打包、签名校验并直接安装拉起到测试真机（包含视频播放页评论区原生 `ContentUnavailableView` 空态修复与首页 6 项性能优化）。
+- **已验证（本地真机安装与启动）**：
+  - `make device-install` 成功（退出码 0，`** BUILD SUCCEEDED **`）：版本 `2.0 (234)`、Bundle ID `app.bamboo2779.brussels691`、证书 `iPhone Distribution: Nazar Aryan (G933USCY46)`、描述文件 `882865dd-38a8-4ea7-80c7-e1f3072e784b`、产物 `bili.app` SHA-256 `7e88399d16e9367c4f822158bff4952a7fa6511efbe5e18a32c3dc78eb28d38f`，构建日志 [device-install-Release-20261201-012115.log](build/logs/device-install-Release-20261201-012115.log)。
+  - 已安装到设备 `00008160-001C311028434036` 并拉起 `app.bamboo2779.brussels691`。
+- **未验证与待办**：尚待用户在真机实测确认首页滑动流畅度与零评论视频的提示交互表现；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（动态页 iOS HIG 全面优化：顶栏与 iPad 留白、经典列表字阶/16pt 圆角、等高/瀑布流同心分组卡）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  1. **顶栏与 iPad 自适应留白**（[DynamicTopBar.swift](bili/Sources/Features/Dynamic/DynamicTopBar.swift)、[DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift)、[DynamicFeedScrollContent.swift](bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift)）：`DynamicTopBarTitle` 改用 `.appTypography(.pageTitle)` 支持 Dynamic Type；新增 `DynamicAdaptiveBottomPadding` 在 iPad（`.regular`）改用 `20pt` 底部留白替代 `92pt` 浮栏占位；`DynamicFeedScrollContent` 在等高/瀑布流网格模式下切为 `Color(.systemGroupedBackground)` 底色。
+  2. **「最常访问」横条与经典列表字阶/16pt 封面圆角**（[DynamicFollowedLiveStrip.swift](bili/Sources/Features/Dynamic/DynamicFollowedLiveStrip.swift)、[DynamicFeedAuthorHeader.swift](bili/Sources/Features/Dynamic/DynamicFeedAuthorHeader.swift)、[DynamicFeedVideoCover.swift](bili/Sources/Features/Dynamic/DynamicFeedVideoCover.swift)、[DynamicArchivePreview.swift](bili/Sources/Features/Dynamic/DynamicArchivePreview.swift)、[DynamicActionControls.swift](bili/Sources/Features/Dynamic/DynamicActionControls.swift)）：去除残留投影修饰符（`.mediaShadow` / `coverShadowLevel`），统一接入 `CommentPalette.bodyText` / `authorName` / `secondaryMeta` 与 `.monospacedDigit()`，并将视频封面统一收敛为 `16pt` 连续圆角与详情页同款字阶。
+  3. **等高网格与瀑布流同心分组卡**（[DynamicWaterfallFeedView.swift](bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift)、[FeedSkeletonCards.swift](bili/Sources/DesignSystem/FeedSkeletonCards.swift)）：将网格卡片及对应骨架屏由 `.ultraThinMaterial` + `14pt`/`18pt` 圆角升级为 `Color(.secondarySystemGroupedBackground)` 分组表面 + `16pt` 齐平同心圆角 + `0.5pt` 细线描边，标题/作者/赞数改用动态缩放字阶与 `.monospacedDigit()`，「直播中」徽标改用 `appThemeTintColor`。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：执行 6 个测试集共 137 项（136 通过、1 失败），其中 `CommentTypographyTests`（7 项）、`DynamicFeedTabConfigurationTests`、`DynamicPGCCardTests`、`DynamicRichTextInteractionTests` 与 `PlayerFormalPlaybackConfigurationTests`（79 项）全部通过；仅 `DynamicInteractionAndDetailTests/testStandardPageInsetAdaptsToScreenWidth` 因读取宿主屏幕宽度（`16.0 != 20.0`）失败（与本轮动态页改造无关，日志 [dynamic-hig-test.log](build/logs/dynamic-hig-test.log)）。
+- **未验证与待办**：尚待执行 `make device-install` 安装到真机实测动态页三种布局、评论时间点图标修复与首页性能整体表现；工作区改动尚未提交或推送。
+
+
+### 2026-12-01（真机安装动态页 HIG 优化及评论时间点图标修复 Release 包）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：本轮无源码修改；执行 `make device-install` 完成本地 Release 打包、签名校验并直接安装拉起到测试真机（包含动态页经典列表与等高/瀑布流网格 HIG 改造、评论输入框时间点 `"clock"` 图标修复及此前首页性能优化）。
+- **已验证（本地真机安装与启动）**：
+  - `make device-install` 成功（退出码 0，`** BUILD SUCCEEDED **`）：版本 `2.0 (234)`、Bundle ID `app.bamboo2779.brussels691`、证书 `iPhone Distribution: Nazar Aryan (G933USCY46)`、描述文件 `882865dd-38a8-4ea7-80c7-e1f3072e784b`、产物 `bili.app` SHA-256 `90a1ed48f616c9a07863ba442910341ac9ab7d71874e419d9ca8b5ae6309da9d`，构建日志 [device-install-Release-20261201-013833.log](build/logs/device-install-Release-20261201-013833.log)。
+  - 已安装到设备 `00008160-001C311028434036` 并拉起 `app.bamboo2779.brussels691`。
+- **未验证与待办**：尚待用户在真机实测动态页经典列表与等高/瀑布流网格视觉效果、评论区时间点按钮图标以及「稍后再看」菜单图标表现；工作区改动尚未提交或推送。
+
+### 2026-12-01（首页推荐上传时间流式分批补全与并发提速）
+
+- **改动说明**：
+  - [BiliAPIClient+HomeFeed.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Services/BiliAPIClient+HomeFeed.swift)：将 `AppRecommendHydrationPolicy.normal` 的 `concurrencyLimit` 从 `2` 提升至 `4`（`candidateLimit` 保持 `12`），`.conservative` 从 `1` 提升至 `2`（`candidateLimit` 保持 `6`）；`hydrateRecommendMetadataIfNeeded(_:policy:onBatchHydrated:)` 过滤条件移除 `|| video.owner?.face == nil`，仅保留 `video.aid != nil && video.pubdate == nil`，并将 `TaskGroup` 子任务优先级与 `fetchVideoDetail` 请求优先级分别调整为 `.medium` 与 `URLSessionTask.defaultPriority`，新增按每批 `batchThreshold = 2` 条流式回调的 `onBatchHydrated`。
+  - [HomeViewModelRecommendMetadataHydrationActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Home/HomeViewModelRecommendMetadataHydrationActions.swift)：补全任务升级为 `Task(priority: .medium)`，并通过 `applyHydratedMetadataBatch(_:revision:)` 与共享辅助方法 `mergeHydratedVideosIfNeeded(_:revision:)` 按批增量刷新首页卡片 `pubdate`，在全部补全完成后由 `finishRecommendMetadataHydration` 执行 `snapshotCoordinator.save` 与 `scheduleImagePrefetch`。
+  - [ResourceLoadingExperimentTests.swift](file:///Users/rayc/Desktop/ccswift/biliTests/ResourceLoadingExperimentTests.swift)：同步更新 `testAppRecommendHydrationPolicyLimitsFanoutByNetworkMode()` 断言为 `normal.concurrencyLimit == 4`、`conservative.concurrencyLimit == 2`。
+- **测试验证**：在 `iPhone 18 Pro Max`（iOS 27.0，`-parallel-testing-enabled NO`）完成定向回归，`HomeFeedModeSwitchTests`（3/3）、`HomeFeedSnapshotStorageTests`（10/10）、`HomeRecommendationFeedbackTests`（5/5）、`ResourceLoadingExperimentTests`（26/26）共 `44/44` 全部通过（日志：[home-hydration-speedup-test.log](file:///Users/rayc/Desktop/ccswift/build/logs/home-hydration-speedup-test.log)）。
+- **未验证与待办**：本轮提速改动尚未执行 `make device-install` 真机安装与首屏实测；工作区改动尚未提交或推送。
+
+### 2026-12-01（动态页全模式左右边距统一对齐 Apple HIG）
+
+- **改动说明**：
+  - [DynamicFeedScreenContent.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicFeedScreenContent.swift)：移除 `DynamicFeedLayoutGeometry.resolve(...)` 中多列网格/瀑布流模式单独收窄到 `10 / 14 / 20pt` 的分支，所有动态页布局模式（经典列表、等高网格、瀑布流）统一采用 `AdaptiveLayoutPolicy.horizontalInset`（iPhone 窄屏 `16pt`、大屏 `>= 414pt` 为 `20pt`，平板按 `24 / 28 / 32pt` 递增），确保顶部 UP 主横条、筛选行与内容区保持同一条系统对齐线。
+  - [AdaptiveLayoutAndPlayerIdentityTests.swift](file:///Users/rayc/Desktop/ccswift/biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)：同步更新 `testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle()` 中 `compactGrid`（440×956）断言为 `horizontalInset == 20`、`contentWidth == 400`。
+- **测试验证**：在 `iPhone 18 Pro Max`（iOS 27.0，`-parallel-testing-enabled NO`）运行 `AdaptiveLayoutAndPlayerIdentityTests`，`testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle` 通过（`0.012s`）；同组共 24 个测试中 23 个通过，1 个无关既有评论回复取消测试 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败（日志：[dynamic-inset-hig-test.log](file:///Users/rayc/Desktop/ccswift/build/logs/dynamic-inset-hig-test.log)）。
+- **未验证与待办**：尚待真机安装体验动态页统一边距后的视觉效果；工作区改动尚未提交或推送。
+
+### 2026-12-01（动态页滚动、分页哨兵、布局缓存与图片预取性能优化）
+
+- **改动说明**：
+  - [DynamicFeedScrollRestoration.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicFeedScrollRestoration.swift) & [DynamicFeedScrollContent.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift)：将原先分别挂载的滚动偏移采样与导航栏大标题折叠采样合并为单一 `onScrollGeometryChange(for: DynamicTitleScrollSample.self)`，减少每帧滚动几何回调次数。
+  - [DynamicFeedListSections.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicFeedListSections.swift) & [DynamicWaterfallFeedView.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift)：
+    - 移除 `DynamicFeedItemsList`、`DynamicWaterfallFeedView`、`DynamicUniformGridFeedView` 对 `DynamicViewModel` 的 `@ObservedObject` 订阅，避免 `state`、`isRefreshing` 或顶部 UP 主条状态变化时整页重求值与重算分桶。
+    - 新增 `DynamicFeedPaginationSentinel.triggerID(in:window:)`（默认窗口 `4`），在经典列表、等高网格、瀑布流三种布局中统一仅在尾部第 4 条与末条哨兵卡片挂载 `.dynamicLoadMoreTask(...)`，移除等高网格原先每张卡片 `.onAppear { Task { ... } }` 的主线程开销。
+    - 为 `DynamicWaterfallLayoutPlanner.columns(for cells:...)` 增加按 `(count, columnCount, cardWidth, rowSpacing, firstID, lastID)` 的 $O(1)$ 结果缓存，避免未变更时重复遍历全量 `cells`。
+  - [DynamicFeedLifecycleCoordinator.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicFeedLifecycleCoordinator.swift) & [DynamicFeedResourcePrefetchCoordinator.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicFeedResourcePrefetchCoordinator.swift)：将分页追加预取基础延迟从 `0.75s` 缩短至 `0.15s`（首屏 `0.05s`），并调整预取顺序优先完成列表封面与小图（`compactImages` / `covers`），再跟进大图与头像（`expandedImages` / `avatars`）。
+- **测试验证**：在 `iPhone 18 Pro Max`（iOS 27.0，`-parallel-testing-enabled NO`）完成定向回归，`DynamicFeedDiskSnapshotStoreTests`、`DynamicImagePrefetchSizingTests`、`DynamicFeedCategoriesTests`、`DynamicVideoFilterTests`、`ResourceLoadingExperimentTests` 及 `AdaptiveLayoutAndPlayerIdentityTests/testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle` 共 `40/40` 全部通过（日志：[dynamic-perf-optimization-test.log](file:///Users/rayc/Desktop/ccswift/build/logs/dynamic-perf-optimization-test.log)）。
+- **真机安装**：已执行 `make device-install`（Release，`2.0 (234)`，`app.bamboo2779.brussels691`）构建签名并安装拉起到真机 `00008160-001C311028434036`（构建日志：[device-install-Release-20261201-020119.log](file:///Users/rayc/Desktop/ccswift/build/logs/device-install-Release-20261201-020119.log)）。
+- **未验证与待办**：尚待用户在真机实测首页推荐上传时间刷新速度、动态页统一边距及滑动流畅度；工作区改动尚未提交或推送。
+
+### 2026-12-01（「我的」页 Apple HIG 优化与设置分组重构）
+
+- **改动说明**：
+  - [MineOverlayNavigation.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineOverlayNavigation.swift) & [RootMineNavigationHost.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/App/RootMineNavigationHost.swift)：新增 `MineOverlayRoute.detailAndCommentSettings`（「详情与评论」），并将 `.interfaceSettings`、`.homeAndSearchSettings` 标题分别更新为「外观与显示」「首页、动态与搜索」。
+  - [MineSettingsRows.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineSettingsRows.swift)、[AccountLibraryViews.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/AccountLibraryViews.swift) & [MineAccountLibrarySection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineAccountLibrarySection.swift)：为 `SettingsNavigationRow` 与 `AccountLibraryButtonRow` 增加可选 `iconBackgroundColor`，采用 iOS 原生设置风格的 28×28 彩色圆角图标徽章，按功能语义统一着色。
+  - [MineAccountSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineAccountSection.swift) & [MineContentView.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineContentView.swift)：顶部账号区新增显式「账号管理与分流」入口，移除紧贴账号卡片下方的重复「退出登录」按钮，将危险退出操作独立移至「我的」页最底部独立 `Section`。
+  - [MineSettingsSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineSettingsSection.swift)：主设置列表重构为「体验与浏览」（外观与显示、首页、动态与搜索、详情与评论、播放设置）、「内容与隐私」、「存储与高级」，精简各行副标题为单行状态摘要。
+  - [MineDisplaySettingsSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineDisplaySettingsSection.swift)、[MineDisplayAndHomeSettingsView.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineDisplayAndHomeSettingsView.swift)、[MineHomeSettingsSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineHomeSettingsSection.swift) & [MinePlaybackPreferenceSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MinePlaybackPreferenceSection.swift)：将原「界面显示」20 项拆分为「外观与显示」（外观与主题 / 文字与画质 / 导航与刷新）、「首页、动态与搜索」（首页 / 动态 / 搜索，含封面时长角标与动态样式设置）及「详情与评论」（视频详情页 / 评论区）；将「播放设置」拆分为「播放行为」「画质与解码」「手势与播放参数」「弹幕」「高级播放设置」。
+  - [MineSearchCatalog.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineSearchCatalog.swift)、[MineSearchCatalogTests.swift](file:///Users/rayc/Desktop/ccswift/biliTests/MineSearchCatalogTests.swift)、[AdaptiveLayoutAndPlayerIdentityTests.swift](file:///Users/rayc/Desktop/ccswift/biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) & [CommentPhaseThreeEnhancementTests.swift](file:///Users/rayc/Desktop/ccswift/biliTests/CommentPhaseThreeEnhancementTests.swift)：同步更新搜索目录路由映射与单元测试断言。
+- **测试验证**：在 `iPhone 18 Pro Max`（iOS 27.0，`-parallel-testing-enabled NO`）完成定向回归，`MineSearchCatalogTests`、`DynamicFeedCategoriesTests`、`VideoPlaybackOrderPolicyTests`、`AdaptiveLayoutAndPlayerIdentityTests/testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle` 与 `CommentPhaseThreeEnhancementTests/testCommentReplySheetViewModePersistenceAndCoordinatorInitialization` 共 `15/15` 全部通过（日志：[mine-hig-settings-test.log](file:///Users/rayc/Desktop/ccswift/build/logs/mine-hig-settings-test.log)）。
+- **真机安装**：已执行 `make device-install`（Release，`2.0 (234)`，`app.bamboo2779.brussels691`）构建签名并安装拉起到真机 `00008160-001C311028434036`（构建日志：[device-install-Release-20261201-021742.log](file:///Users/rayc/Desktop/ccswift/build/logs/device-install-Release-20261201-021742.log)）。
+- **未验证与待办**：尚待用户在真机实测重构后的「我的」页及各设置子页分组；工作区改动尚未提交或推送。
+
+### 2026-12-01（「我的」页性能优化与确认动态页默认等高网格）
+
+- **改动说明**：
+  - [MineView.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineView.swift)、[MineContentView.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineContentView.swift)、[MineAccountSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineAccountSection.swift) & [MineAccountLibrarySection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineAccountLibrarySection.swift)：移除 `MineView` 与 `MineContentView` 对 `LibraryStore`、`MineViewModel` 与 `AccountMessageCenterViewModel` 的全局 `@ObservedObject` / `@EnvironmentObject` 订阅，改由 `MineSettingsSection`、`MineLoggedOutPanelContainer`、`MineAccountMessagesNavigationRow` 在各自最小作用域内局部观察，避免播放进度心跳或历史/收藏数据变化引发整页 `Form` 重建。
+  - [MineViewModel.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineViewModel.swift) & [MineView.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineView.swift)：`refreshUser()` 不再在进入「我的」页时预拉取历史/收藏/稍后再看全量列表；凭证切换时仅刷新已加载过的对应列表，未打开的列表保持懒加载。
+  - 动态页默认样式核对：[LibraryStore.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Storage/LibraryStore.swift#L506) 中 `defaultDynamicFeedLayoutMode` 已为 `.uniformGrid`（「等高网格」），无需额外修改。
+- **测试验证**：在 `iPhone 18 Pro Max`（iOS 27.0，`-parallel-testing-enabled NO`）运行定向测试（日志：[mine-perf-optimization-test.log](file:///Users/rayc/Desktop/ccswift/build/logs/mine-perf-optimization-test.log)），`MineSearchCatalogTests`（4/4）、`DynamicFeedCategoriesTests`（4/4）、`AdaptiveLayoutAndPlayerIdentityTests/testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle`（1/1）全部通过；`BiliAPIClientRequestContractTests` 155 个测试中仅 1 个无关既有测试 `testCommentDialogPropagatesAPIError` 因多次 `fulfill()` 报错失败。
+- **未验证与待办**：尚待执行 `make device-install` 在真机实测「我的」页滑动与切换流畅度；工作区改动尚未提交或推送。
+
+### 2026-12-01（「我的」页图标徽章柔和化配色优化）
+
+- **改动说明**：
+  - [MineSettingsRows.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineSettingsRows.swift) & [AccountLibraryViews.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/AccountLibraryViews.swift)：将 `SettingsNavigationRow` 与 `AccountLibraryButtonRow` 的实心高饱和底色 + 白色图标调整为 `13%` 透明度同色系浅底 + 同色系前景符号，保留分组色彩语义同时大幅降低视觉刺眼感。
+  - [MineSettingsSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineSettingsSection.swift)：「缓存空间与清理」「开发者与诊断」徽章配色调整为自适应浅深色的 `.secondary`。
+- **测试验证**：在 `iPhone 18 Pro Max`（iOS 27.0，`-parallel-testing-enabled NO`）通过 `MineSearchCatalogTests`（4/4，`** TEST SUCCEEDED **`，日志：[mine-icon-tone-test.log](file:///Users/rayc/Desktop/ccswift/build/logs/mine-icon-tone-test.log)）与 `git diff --check`。
+- **真机安装**：已执行 `make device-install`（Release，`2.0 (234)`，`app.bamboo2779.brussels691`）构建签名并安装拉起到真机 `00008160-001C311028434036`（构建日志：[device-install-Release-20261201-023112.log](file:///Users/rayc/Desktop/ccswift/build/logs/device-install-Release-20261201-023112.log)）。
+- **未验证与待办**：尚待用户在真机实测「我的」页柔和图标、性能优化与动态页默认等高网格；工作区改动尚未提交或推送。
+
+### 2026-12-01（移除应用内构建号、打包未签名 IPA 与发布 v2.0.0 Release）
+
+- **改动说明**：
+  - [MineAboutSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineAboutSection.swift)：`versionText` 移除括号内的 `CFBundleVersion` 构建号，仅显示 `CFBundleShortVersionString`（如 `2.0`）。
+- **IPA 打包**：执行 `zsh Scripts/build-release-unsigned-ipa.sh` 生成未签名 Release IPA（[bili-release-unsigned.ipa](file:///Users/rayc/Desktop/ccswift/build/release-unsigned-ipa/bili-release-unsigned.ipa)，`SHA-256: 4b79143ab0b0028c5cc51b1c610b7b1d717258cf710d0dfe15b50cb7df266761`，日志：[release-unsigned-ipa.log](file:///Users/rayc/Desktop/ccswift/build/logs/release-unsigned-ipa.log)）。
+- **分支与发布**：提交并推送 `codex/v2-adaptive-layout-build234` 至 GitHub，创建 `v2.0.0` Release 并上传未签名 IPA 与版本更新说明。
+
+
+### 2026-12-01（修复评论输入框时间点按钮及详情菜单失效 SF Symbol `"clock.badge.plus"`）
+
+- **分支与基线**：当前分支 `codex/v2-adaptive-layout-build234`（本地基线 `6fd2eff9`，工作区改动未提交、未推送）。
+- **已实现改动**：
+  - [RichCommentComposer.swift](bili/Sources/Features/Dynamic/RichCommentComposer.swift)、[VideoDetailMoreMenu.swift](bili/Sources/Features/VideoDetail/VideoDetailMoreMenu.swift)：将系统不存在的 SF Symbol `"clock.badge.plus"` 替换为标准图标 `"clock"`，修复评论输入框插入时间点按钮与视频详情「稍后再看」菜单图标空白的问题。
+- **已验证（于最后一次源码改动后执行）**：
+  - `git diff --check` 通过（退出码 0）。
+  - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`CommentPhaseOneEnhancementTests` **8/8 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [comment-timestamp-icon-test.log](build/logs/comment-timestamp-icon-test.log)）。
+- **未验证与待办**：尚待执行 `make device-install` 安装到真机实测确认；工作区改动尚未提交或推送。

@@ -11,6 +11,9 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     let sheetState: VideoDetailSheetState
     let sheetActions: VideoDetailSheetActions
     let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
+    let submitReplyWithMetadata: (
+        (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws -> Void
+    )?
 
     func body(content: Content) -> some View {
         content
@@ -18,53 +21,47 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 switch route {
                 case .commentThread(let presentation):
                     let comment = presentation.rootComment
-                    if let replyID = presentation.secondaryID,
-                       let reply = viewModel.replies(for: comment).first(where: { $0.id == replyID }) {
-                        CommentDialogSheet(
-                            rootComment: comment,
-                            focusReply: reply,
-                            store: viewModel.commentThreadRenderStore,
-                            loadDialog: sheetActions.replies.loadDialog,
-                            reloadDialog: sheetActions.replies.reloadDialog,
-                            submitReply: submitReply
+                    let resolvedTargetReply = presentation.targetReply
+                        ?? presentation.secondaryID.flatMap { replyID in
+                            viewModel.replies(for: comment).first(where: { $0.id == replyID })
+                        }
+                    let initialDialogReply = presentation.opensDialogDirectly
+                        ? VideoDetailCommentReplyDialogEligibility.initialDialogReply(
+                            for: resolvedTargetReply,
+                            rootComment: comment
                         )
-                        .environment(
-                            \.videoDetailStandardHorizontalInset,
-                            libraryStore.standardPageHorizontalInset
-                        )
-                        .environment(
-                            \.videoDetailBelowPlayerSheetMaxHeight,
-                            splitColumnOverlay.stackedBelowPlayerSheetMaxHeight
-                        )
-                        .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
-                        .commentLikeTarget(
-                            oid: viewModel.commentTarget?.oid,
-                            type: viewModel.commentTarget?.type,
-                            referer: videoReferer
-                        )
-                    } else {
-                        VideoDetailReplySheetHost(
-                            rootComment: comment,
-                            viewModel: viewModel,
-                            initialReplyID: nil,
-                            actions: sheetActions.replies,
-                            submitReply: submitReply
-                        )
-                        .environment(
-                            \.videoDetailStandardHorizontalInset,
-                            libraryStore.standardPageHorizontalInset
-                        )
-                        .environment(
-                            \.videoDetailBelowPlayerSheetMaxHeight,
-                            splitColumnOverlay.stackedBelowPlayerSheetMaxHeight
-                        )
-                        .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
-                        .commentLikeTarget(
-                            oid: viewModel.commentTarget?.oid,
-                            type: viewModel.commentTarget?.type,
-                            referer: videoReferer
-                        )
-                    }
+                        : nil
+                    VideoDetailReplySheetHost(
+                        rootComment: comment,
+                        viewModel: viewModel,
+                        initialReplyID: presentation.secondaryID,
+                        initialDialogReply: initialDialogReply,
+                        actions: sheetActions.replies,
+                        submitReply: submitReply,
+                        submitReplyWithMetadata: submitReplyWithMetadata
+                    )
+                    .environment(
+                        \.videoDetailStandardHorizontalInset,
+                        libraryStore.standardPageHorizontalInset
+                    )
+                    .environment(
+                        \.videoDetailBelowPlayerSheetMaxHeight,
+                        splitColumnOverlay.stackedBelowPlayerSheetMaxHeight
+                    )
+                    .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
+                    .commentLikeTarget(
+                        oid: viewModel.commentTarget?.oid,
+                        type: viewModel.commentTarget?.type,
+                        referer: videoReferer
+                    )
+                    .environment(
+                        \.commentTimestampJumpContext,
+                        viewModel.commentTimestampJumpContext
+                    )
+                    .environment(
+                        \.commentModerationContext,
+                        viewModel.makeCommentModerationContext()
+                    )
                 case .moreControls(let presentation):
                     SurfaceOnlyMoreControlsSheet(
                         detailViewModel: viewModel,
@@ -250,7 +247,10 @@ extension View {
             DynamicCommentComposerTarget,
             String,
             [DynamicCommentImage]?
-        ) async throws -> Void
+        ) async throws -> Void,
+        submitReplyWithMetadata: (
+            (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws -> Void
+        )? = nil
     ) -> some View {
         modifier(
             VideoDetailSheetHostModifier(
@@ -259,7 +259,8 @@ extension View {
                 splitColumnOverlay: splitColumnOverlay,
                 sheetState: sheetState,
                 sheetActions: VideoDetailSheetActions(viewModel: viewModel),
-                submitReply: submitReply
+                submitReply: submitReply,
+                submitReplyWithMetadata: submitReplyWithMetadata
             )
         )
     }

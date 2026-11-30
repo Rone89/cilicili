@@ -21,6 +21,7 @@ final class DanmakuSettingsTests: XCTestCase {
 
         XCTAssertTrue(settings.hidesInPortrait)
         XCTAssertTrue(settings.danmakuKit.allowsDanmakuOverlap)
+        XCTAssertFalse(settings.danmakuKit.blocksColorful)
         XCTAssertEqual(settings.danmakuKit.displayArea.fraction, 0.75)
         XCTAssertEqual(settings.danmakuKit.fontScale, 1.25)
         XCTAssertEqual(settings.danmakuKit.opacity, 0.75)
@@ -31,12 +32,14 @@ final class DanmakuSettingsTests: XCTestCase {
         settings.danmakuKit.allowsDanmakuOverlap = true
         settings.danmakuKit.trackHeight = 36
         settings.danmakuKit.enablesTop = false
+        settings.danmakuKit.blocksColorful = true
 
         let encoded = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(DanmakuSettings.self, from: encoded)
 
         XCTAssertEqual(decoded.danmakuKit, settings.danmakuKit)
         XCTAssertTrue(decoded.danmakuKit.allowsDanmakuOverlap)
+        XCTAssertTrue(decoded.danmakuKit.blocksColorful)
     }
 
     func testDisplayAreaReadsLegacyPresetAndWritesFraction() throws {
@@ -107,5 +110,64 @@ final class DanmakuSettingsTests: XCTestCase {
         XCTAssertLessThanOrEqual(lowLandscape, 30)
         XCTAssertGreaterThanOrEqual(highLandscape, 140)
         XCTAssertGreaterThanOrEqual(unlimitedLandscape, 300)
+    }
+
+    @MainActor
+    func testBlockColorfulFiltersColoredAndVIPGradientDanmaku() {
+        let whiteItem = DanmakuItem(
+            id: "white",
+            time: 1,
+            mode: 1,
+            fontSize: 25,
+            color: 0xFF_FF_FF,
+            colorful: 0,
+            text: "白色默认弹幕"
+        )
+        let redItem = DanmakuItem(
+            id: "red",
+            time: 1,
+            mode: 1,
+            fontSize: 25,
+            color: 0xFE_03_02,
+            colorful: 0,
+            text: "红色弹幕"
+        )
+        let darkItem = DanmakuItem(
+            id: "dark",
+            time: 1,
+            mode: 5,
+            fontSize: 25,
+            color: 0x22_22_22,
+            colorful: 0,
+            text: "深色顶部弹幕"
+        )
+        let vipGradientItem = DanmakuItem(
+            id: "vip-gradual",
+            time: 1,
+            mode: 1,
+            fontSize: 25,
+            color: 0xFF_FF_FF,
+            colorful: DanmakuItem.vipGradualColorType,
+            text: "大会员渐变弹幕"
+        )
+
+        XCTAssertFalse(whiteItem.isColorful)
+        XCTAssertTrue(redItem.isColorful)
+        XCTAssertTrue(darkItem.isColorful)
+        XCTAssertTrue(vipGradientItem.isColorful)
+
+        var settings = DanmakuSettings.default
+        XCTAssertFalse(settings.danmakuKit.summaryDescription.contains("已屏蔽彩色"))
+        XCTAssertTrue(DanmakuRenderPolicy.supports(whiteItem, settings: settings))
+        XCTAssertTrue(DanmakuRenderPolicy.supports(redItem, settings: settings))
+        XCTAssertTrue(DanmakuRenderPolicy.supports(darkItem, settings: settings))
+        XCTAssertTrue(DanmakuRenderPolicy.supports(vipGradientItem, settings: settings))
+
+        settings.danmakuKit.blocksColorful = true
+        XCTAssertTrue(settings.danmakuKit.summaryDescription.contains("已屏蔽彩色"))
+        XCTAssertTrue(DanmakuRenderPolicy.supports(whiteItem, settings: settings))
+        XCTAssertFalse(DanmakuRenderPolicy.supports(redItem, settings: settings))
+        XCTAssertFalse(DanmakuRenderPolicy.supports(darkItem, settings: settings))
+        XCTAssertFalse(DanmakuRenderPolicy.supports(vipGradientItem, settings: settings))
     }
 }

@@ -282,62 +282,50 @@ final class PerformanceAcceptanceScrollBenchmarkController: ObservableObject {
     private var lastTimestamp: CFTimeInterval?
     private var intervals: [Double] = []
     private var targetSeconds: CFTimeInterval = 1.0 / 60.0
+    private var scrollOffsetY: CGFloat = 0
+    private var scrollDirection: CGFloat = 1
+    private var scrollMaxOffset: CGFloat = 0
+    private let scrollVelocityPointsPerSecond: CGFloat = 1_120
 
     func run(durationSeconds: Double = 2.0) async -> PerformanceAcceptanceScrollSample? {
         guard let scrollView else { return nil }
         intervals.removeAll(keepingCapacity: true)
         lastTimestamp = nil
-        targetSeconds = 1.0 / Double(max(scrollView.window?.screen.maximumFramesPerSecond ?? 60, 60))
+        let maxScreenFPS = max(scrollView.window?.screen.maximumFramesPerSecond ?? 60, 60)
+        targetSeconds = 1.0 / Double(maxScreenFPS)
+        scrollMaxOffset = max(scrollView.contentSize.height - scrollView.bounds.height, 0)
+        scrollOffsetY = 0
+        scrollDirection = 1
+        scrollView.setContentOffset(.zero, animated: false)
 
         let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        let maxFPSFloat = Float(maxScreenFPS)
+        link.preferredFrameRateRange = CAFrameRateRange(
+            minimum: min(60, maxFPSFloat),
+            maximum: maxFPSFloat,
+            preferred: maxFPSFloat
+        )
         link.add(to: .main, forMode: .common)
         displayLink = link
         defer {
             displayLink?.invalidate()
             displayLink = nil
+            scrollView.setContentOffset(.zero, animated: false)
         }
 
         let start = CACurrentMediaTime()
-        let end = start + durationSeconds
-        let maxOffset = max(scrollView.contentSize.height - scrollView.bounds.height, 0)
-        var offsetY: CGFloat = 0
-        var direction: CGFloat = 1
-        let step: CGFloat = 180
+        let sleepNanoseconds = UInt64(max(durationSeconds, 0.2) * 1_000_000_000)
+        try? await Task.sleep(nanoseconds: sleepNanoseconds)
 
-        scrollView.setContentOffset(.zero, animated: false)
-
-        while CACurrentMediaTime() < end && !Task.isCancelled {
-            if maxOffset > 20 {
-                offsetY += direction * step
-                if offsetY >= maxOffset {
-                    offsetY = maxOffset
-                    direction = -1
-                } else if offsetY <= 0 {
-                    offsetY = 0
-                    direction = 1
-                }
-                UIView.animate(
-                    withDuration: 0.16,
-                    delay: 0,
-                    options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]
-                ) {
-                    scrollView.setContentOffset(CGPoint(x: 0, y: offsetY), animated: false)
-                }
-            }
-            try? await Task.sleep(nanoseconds: 160_000_000)
-        }
-
-        scrollView.setContentOffset(.zero, animated: false)
         let elapsed = max(CACurrentMediaTime() - start, 0.001)
         let sorted = intervals.sorted()
         let count = sorted.count
         let avgMs = count > 0 ? (sorted.reduce(0, +) / Double(count)) * 1_000 : 0
         let p95Ms = count > 0 ? sorted[min(count - 1, Int(Double(count) * 0.95))] * 1_000 : 0
         let maxMs = (sorted.last ?? 0) * 1_000
-        let hitchThreshold = max(targetSeconds * 1.8, 0.034)
+        let hitchThreshold = max(targetSeconds * 2.1, 0.018)
         let hitches = sorted.filter { $0 > hitchThreshold }.count
         let avgFPS = Double(count) / elapsed
-        let maxScreenFPS = scrollView.window?.screen.maximumFramesPerSecond ?? 60
 
         return PerformanceAcceptanceScrollSample(
             durationSeconds: elapsed,
@@ -354,13 +342,26 @@ final class PerformanceAcceptanceScrollBenchmarkController: ObservableObject {
     @objc private func handleDisplayLink(_ link: CADisplayLink) {
         let now = link.timestamp
         targetSeconds = max(link.targetTimestamp - link.timestamp, 0.001)
+        var stepDelta: CFTimeInterval = targetSeconds
         if let lastTimestamp {
             let delta = now - lastTimestamp
             if delta > 0, delta < 0.5 {
                 intervals.append(delta)
+                stepDelta = delta
             }
         }
         lastTimestamp = now
+
+        guard let scrollView, scrollMaxOffset > 20 else { return }
+        scrollOffsetY += scrollDirection * scrollVelocityPointsPerSecond * CGFloat(stepDelta)
+        if scrollOffsetY >= scrollMaxOffset {
+            scrollOffsetY = scrollMaxOffset
+            scrollDirection = -1
+        } else if scrollOffsetY <= 0 {
+            scrollOffsetY = 0
+            scrollDirection = 1
+        }
+        scrollView.contentOffset = CGPoint(x: 0, y: scrollOffsetY)
     }
 }
 
@@ -369,7 +370,7 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var currentStepTitle: String = ""
     @Published private(set) var completedSteps: Int = 0
-    @Published private(set) var totalSteps: Int = 10
+    @Published private(set) var totalSteps: Int = 13
     @Published private(set) var checks: [PerformanceAcceptanceCheckResult] = []
     @Published private(set) var report: PerformanceAcceptanceReport?
 
@@ -386,7 +387,7 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
         checks = []
         report = nil
         completedSteps = 0
-        totalSteps = 10
+        totalSteps = 13
         currentStepTitle = "准备运行自测..."
 
         runTask = Task { @MainActor [weak self] in
@@ -402,32 +403,32 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
             }
 
             // 1. Cold-start storage & lazy decode
-            self.currentStepTitle = "1/10 检测冷启写盘与播放进度懒解码"
+            self.currentStepTitle = "1/13 检测冷启写盘与播放进度懒解码"
             appendResult(Self.runLibraryColdStartCheck())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 2. Runtime snapshot isolation
-            self.currentStepTitle = "2/10 检测全局与动态设置快照隔离"
+            self.currentStepTitle = "2/13 检测全局与动态设置快照隔离"
             appendResult(await Self.runRuntimeSnapshotIsolationCheck())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 3. DynamicFeedCellStore & Waterfall planner benchmark
-            self.currentStepTitle = "3/10 运行动态流模型缓存与瀑布流排布基准"
+            self.currentStepTitle = "3/13 运行动态流模型缓存与瀑布流排布基准"
             appendResult(Self.runDynamicCellStoreBenchmark())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 4. Image display cache hot path & BiliFormatters benchmark
-            self.currentStepTitle = "4/10 运行图片显示缓存与日期格式化基准"
+            self.currentStepTitle = "4/13 运行图片显示缓存与日期格式化基准"
             appendResult(await Self.runImageCacheAndFormatterBenchmark())
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 5. PlaybackHitchMonitor gate verification
-            self.currentStepTitle = "5/10 校验卡顿探针门控与闲置状态"
+            self.currentStepTitle = "5/13 校验卡顿探针门控与闲置状态"
             appendResult(Self.runHitchMonitorGateCheck(libraryStore: libraryStore))
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 6. Live Home & Dynamic feed latency
-            self.currentStepTitle = "6/10 实测首页推荐与动态首屏耗时"
+            self.currentStepTitle = "6/13 实测首页推荐与动态首屏耗时"
             let (feedCheck, sampleAID, sampleCoverURL) = await Self.runLiveFeedsCheck(
                 api: api,
                 isLoggedIn: sessionStore.isLoggedIn
@@ -436,28 +437,53 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 7. Live Comments initial + pagination check
-            self.currentStepTitle = "7/10 实测评论首屏与第 2 页分页耗时"
+            self.currentStepTitle = "7/13 实测评论首屏与第 2 页分页耗时"
             appendResult(await Self.runLiveCommentsCheck(api: api, sampleAID: sampleAID))
             if Task.isCancelled { self.finishCancelled(); return }
 
-            // 8. Real-device scroll FPS sampling
-            self.currentStepTitle = "8/10 运行 2 秒真机高速滚动帧率采样"
+            // 8. Real-device 120Hz scroll FPS sampling
+            self.currentStepTitle = "8/13 运行 2 秒真机高刷滚动帧率采样"
             appendResult(await Self.runScrollFPSCheck(scrollBenchmark: scrollBenchmark))
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 9. CDN .webp thumbnail byte savings & waterfall prefetch alignment
-            self.currentStepTitle = "9/10 实测 CDN .webp 缩略图降流量与预取对齐"
+            self.currentStepTitle = "9/13 实测 CDN .webp 缩略图降流量与预取对齐"
             appendResult(await Self.runCDNThumbnailSavingsCheck(sampleCoverURLString: sampleCoverURL))
             if Task.isCancelled { self.finishCancelled(); return }
 
             // 10. Cold-start recommend handoff, deferred /nav, and post-first-frame comment delay
-            self.currentStepTitle = "10/10 实测冷启预热交接与首帧评论 0ms 策略"
+            self.currentStepTitle = "10/13 实测冷启预热交接与首帧评论 0ms 策略"
             appendResult(
                 await Self.runLoadingAccelerationCheck(
                     api: api,
                     libraryStore: libraryStore
                 )
             )
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 11. Home cold-start instant snapshot restore & scroll-safe banner staging
+            self.currentStepTitle = "11/13 校验首页冷启快照秒开与防跳动胶囊"
+            appendResult(
+                await Self.runHomeColdStartSnapshotCheck(
+                    libraryStore: libraryStore,
+                    sessionStore: sessionStore
+                )
+            )
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 12. CDN PCDN avoidance, Akamai signature preservation & real throughput
+            self.currentStepTitle = "12/13 校验 CDN 防 PCDN / Akamai 签名与吞吐测速"
+            appendResult(
+                await Self.runCDNRoutingAndThroughputCheck(
+                    api: api,
+                    libraryStore: libraryStore
+                )
+            )
+            if Task.isCancelled { self.finishCancelled(); return }
+
+            // 13. Default video codec order (AV1 -> HEVC -> H.264) & hardware gate
+            self.currentStepTitle = "13/13 校验默认解码顺序与 AV1 硬解门控"
+            appendResult(Self.runVideoCodecDefaultAndAV1GateCheck(libraryStore: libraryStore))
             if Task.isCancelled { self.finishCancelled(); return }
 
             self.currentStepTitle = "汇总冷启历史与播放器日志..."
@@ -1030,9 +1056,12 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
             )
         }
 
+        let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         let status: PerformanceAcceptanceCheckStatus
-        if sample.hitchCount == 0 && sample.p95FrameMilliseconds <= 20.0 {
+        if sample.hitchCount == 0 && (sample.maxScreenFPS < 120 || isLowPower || sample.p95FrameMilliseconds <= 12.5) {
             status = .pass
+        } else if sample.hitchCount == 0 && sample.p95FrameMilliseconds <= 20.0 {
+            status = .warn
         } else if sample.hitchCount <= 3 {
             status = .warn
         } else {
@@ -1042,7 +1071,7 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
         return PerformanceAcceptanceCheckResult(
             id: "scroll_frame_rate",
             category: "真机帧率",
-            title: "2 秒高速滚动帧率采样",
+            title: "2 秒高刷滚动帧率采样",
             status: status,
             elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
             summary: String(
@@ -1060,6 +1089,7 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
                 .init(key: "hitches", value: "\(sample.hitchCount)"),
                 .init(key: "frames", value: "\(sample.frameCount)"),
                 .init(key: "screenMaxHz", value: "\(sample.maxScreenFPS)"),
+                .init(key: "requestedHz", value: "\(sample.maxScreenFPS)"),
             ]
         )
     }
@@ -1302,7 +1332,315 @@ final class PerformanceAcceptanceSelfTestRunner: ObservableObject {
         }
     }
 
+    static func runHomeColdStartSnapshotCheck(
+        libraryStore: LibraryStore,
+        sessionStore: SessionStore
+    ) async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let guestMode = libraryStore.guestModeEnabled
+        let feedSource = libraryStore.homeRecommendFeedSourcePreference
+        let identityKey = sessionStore.recommendCacheIdentityKey(guestModeEnabled: guestMode)
+
+        let diskReadStart = CACurrentMediaTime()
+        let diskSnapshot = await Task.detached(priority: .userInitiated) {
+            HomeFeedSnapshotCache.load(
+                mode: .recommend,
+                guestModeEnabled: guestMode,
+                recommendSource: feedSource,
+                accountIdentityKey: identityKey
+            )
+        }.value
+        let diskReadMs = (CACurrentMediaTime() - diskReadStart) * 1_000
+
+        // Exercise cold-start scroll-safe banner staging inside a completely isolated ViewModel.
+        let suiteName = "cc.bili.selftest.homeSnapshot.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let isolatedLibrary = LibraryStore(userDefaults: defaults)
+        let isolatedAPI = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral),
+            sessionStore: sessionStore,
+            libraryStore: isolatedLibrary,
+            homeRecommendDiagnosticsStore: .shared
+        )
+        let isolatedStorage = HomeFeedSnapshotStorage(
+            delay: 0.01,
+            read: { _ in nil },
+            write: { _, _, _ in },
+            removeAll: {}
+        )
+        let model = HomeViewModel(
+            api: isolatedAPI,
+            libraryStore: isolatedLibrary,
+            sessionStore: sessionStore,
+            snapshotStorage: isolatedStorage
+        )
+
+        var bannerGuardPassed = false
+        if let cachedVideo = try? makeSyntheticVideoItem(aid: 1001, bvid: "BV1ColdCached"),
+           let freshVideo = try? makeSyntheticVideoItem(aid: 1002, bvid: "BV1ColdFresh") {
+            model.updateFeed([cachedVideo])
+            model.isDisplayingColdStartSnapshot = true
+            model.setBackgroundColdStartRefreshing(true)
+            model.markColdStartScrollInteractionIfNeeded()
+            model.stagePendingColdStartFreshVideos([freshVideo])
+            let stayedOnCached = model.videos.map(\.bvid) == ["BV1ColdCached"]
+                && model.hasUserScrolledDuringColdStartRefresh
+                && model.pendingColdStartFreshCount == 1
+            model.applyPendingColdStartFreshVideos()
+            let appliedFreshWithDivider = model.videos.map(\.bvid) == ["BV1ColdFresh", "BV1ColdCached"]
+                && model.lastSeenMarkerIndex == 1
+                && model.pendingColdStartFreshCount == 0
+            bannerGuardPassed = stayedOnCached && appliedFreshWithDivider
+        }
+
+        let diskHit = (diskSnapshot?.videos.isEmpty == false)
+        let diskCount = diskSnapshot?.videos.count ?? 0
+        let metrics: [PerformanceAcceptanceMetric] = [
+            .init(key: "diskSnapshotHit", value: diskHit ? "true" : "false"),
+            .init(key: "diskSnapshotCount", value: "\(diskCount)"),
+            .init(key: "diskReadMs", value: PerformanceAcceptanceReport.formatMs(diskReadMs)),
+            .init(key: "scrollBannerGuard", value: bannerGuardPassed ? "pass" : "fail"),
+            .init(key: "feedSource", value: feedSource.rawValue),
+        ]
+
+        let summary: String
+        if !bannerGuardPassed {
+            summary = "首页冷启防跳动胶囊逻辑校验失败"
+        } else if diskHit {
+            summary = "本地首页快照读取仅 \(PerformanceAcceptanceReport.formatMs(diskReadMs))（\(diskCount) 条），二次冷启可秒开且滑动防跳动策略正常"
+        } else {
+            summary = "冷启防跳动胶囊逻辑正常；当前账号暂无磁盘快照（返回首页加载一次后二次冷启即秒开）"
+        }
+
+        return PerformanceAcceptanceCheckResult(
+            id: "home_cold_start_snapshot",
+            category: "首页冷启",
+            title: "首页冷启快照秒开与防跳动胶囊",
+            status: bannerGuardPassed ? .pass : .fail,
+            elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+            summary: summary,
+            metrics: metrics
+        )
+    }
+
+    static func runCDNRoutingAndThroughputCheck(
+        api: BiliAPIClient,
+        libraryStore: LibraryStore,
+        exercisesLiveProbe: Bool = true
+    ) async -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+
+        let cosov = URL(string: "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/01/v.m4s?os=cosovbv&upsig=cosov")!
+        let akamai = URL(string: "https://upos-hz-mirrorakam.akamaized.net/upgcxcode/01/v.m4s?os=akam&hdnts=exp%3D1~hmac%3Dabc")!
+        let mcdn = URL(string: "https://xy11x22x33x44xy.mcdn.bilivideo.cn:4483/v1/resource/v.m4s?t=1")!
+        let hw = URL(string: "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/01/v.m4s?os=hw&upsig=hw")!
+
+        let akamaiIntact = PlaybackCDNPreference.akamai.preferredURLs(primary: cosov, backups: [akamai]).primary?.absoluteString == akamai.absoluteString
+        let akamaiNoFabrication = PlaybackCDNPreference.akamai.preferredURLs(primary: cosov, backups: []).primary?.absoluteString == cosov.absoluteString
+        let autoSkipsMCDN = PlaybackCDNPreference.automatic.preferredURLs(primary: mcdn, backups: [hw]).primary == hw
+        let backupSkipsMCDN = PlaybackCDNPreference.backupURL.preferredURLs(primary: mcdn, backups: [cosov]).primary == cosov
+        let backupRescuesAllMCDN = PlaybackCDNPreference.backupURL.preferredURLs(primary: mcdn, backups: []).primary?.host == "proxy-tf-all-ws.bilivideo.com"
+
+        let throttled = PlaybackCDNProbeResult(
+            preference: .cos,
+            elapsedMilliseconds: 25,
+            didSucceed: true,
+            errorDescription: nil,
+            probeMode: .realPlaybackURL,
+            measuredBytes: 262_144,
+            downloadKilobytesPerSecond: 300
+        )
+        let fast = PlaybackCDNProbeResult(
+            preference: .hw,
+            elapsedMilliseconds: 55,
+            didSucceed: true,
+            errorDescription: nil,
+            probeMode: .realPlaybackURL,
+            measuredBytes: 262_144,
+            downloadKilobytesPerSecond: 10_240
+        )
+        let throughputOrderValid = PlaybackCDNProbeService.sortedResults([throttled, fast]).first?.preference == .hw
+        let routingContractValid = akamaiIntact
+            && akamaiNoFabrication
+            && autoSkipsMCDN
+            && backupSkipsMCDN
+            && backupRescuesAllMCDN
+            && throughputOrderValid
+
+        let activePref = libraryStore.playbackCDNPreference
+        let effectivePref = libraryStore.effectivePlaybackCDNPreference
+        let existingSnapshot = libraryStore.playbackCDNProbeSnapshotForCurrentContext
+        let existingRecommended = existingSnapshot?.recommendedPreference.flatMap { existingSnapshot?.result(for: $0) }
+
+        var metrics: [PerformanceAcceptanceMetric] = [
+            .init(key: "akamaiIntact", value: (akamaiIntact && akamaiNoFabrication) ? "true" : "false"),
+            .init(key: "pcdnAvoided", value: (autoSkipsMCDN && backupSkipsMCDN && backupRescuesAllMCDN) ? "true" : "false"),
+            .init(key: "throughputSort", value: throughputOrderValid ? "true" : "false"),
+            .init(key: "cdnPref", value: activePref.rawValue),
+            .init(key: "effectiveCDN", value: effectivePref.rawValue),
+            .init(key: "audioIndependent", value: libraryStore.prefersBackupAudioURL ? "true" : "false"),
+        ]
+
+        if let existingRecommended {
+            metrics.append(.init(key: "cachedProbe", value: "\(existingRecommended.preference.rawValue)(\(existingRecommended.formattedMetricsSummary))"))
+        }
+
+        guard routingContractValid else {
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_routing_and_throughput",
+                category: "CDN 链路",
+                title: "CDN 防 PCDN / Akamai 签名与吞吐测速",
+                status: .fail,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "CDN 路由或吞吐排序校验异常",
+                metrics: metrics
+            )
+        }
+
+        guard exercisesLiveProbe else {
+            metrics.append(.init(key: "liveProbe", value: "staticOnly"))
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_routing_and_throughput",
+                category: "CDN 链路",
+                title: "CDN 防 PCDN / Akamai 签名与吞吐测速",
+                status: .pass,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "Akamai 签名保留、自动/备用避开 PCDN 与限速节点降权全部通过",
+                metrics: metrics
+            )
+        }
+
+        do {
+            let resolved = libraryStore.resolvedPlaybackCDNProbeVideo
+            let playData = try await api.fetchPlayURLUncached(bvid: resolved.video.bvid, cid: resolved.video.cid)
+            let urls = PlaybackCDNSettingsProbe.playbackURLs(in: playData)
+            guard !urls.isEmpty else {
+                metrics.append(.init(key: "liveProbe", value: "noURLs"))
+                return PerformanceAcceptanceCheckResult(
+                    id: "cdn_routing_and_throughput",
+                    category: "CDN 链路",
+                    title: "CDN 防 PCDN / Akamai 签名与吞吐测速",
+                    status: .warn,
+                    elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                    summary: "路由策略全部通过，但样本未返回可用播放流",
+                    metrics: metrics
+                )
+            }
+
+            let targetPref = effectivePref.isManualHost ? effectivePref : .hw
+            let targetURL = targetPref.preferredURLs(primary: urls.first, backups: Array(urls.dropFirst())).primary ?? urls[0]
+            var request = URLRequest(url: targetURL)
+            request.httpMethod = "GET"
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            request.timeoutInterval = 4.0
+            request.setValue("bytes=0-262143", forHTTPHeaderField: "Range")
+            request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Referer")
+            request.setValue(BiliURLSessionFactory.mobileUserAgent, forHTTPHeaderField: "User-Agent")
+
+            let t0 = CACurrentMediaTime()
+            let (data, response) = try await BiliNetworkRetry.data(
+                sessionProvider: { BiliPlaybackNetworkSessionPool.shared.playbackProbeSessionLease() },
+                request: request,
+                policy: .playbackProbe
+            )
+            let sec = max(CACurrentMediaTime() - t0, 0.005)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let kbps = (Double(data.count) / 1024.0) / sec
+            let speedText = kbps >= 1024
+                ? String(format: "%.1f MB/s", kbps / 1024.0)
+                : "\(Int(kbps.rounded())) KB/s"
+            let elapsedMs = Int(sec * 1_000)
+            metrics.append(.init(key: "liveNode", value: targetPref.rawValue))
+            metrics.append(.init(key: "liveHTTP", value: "\(statusCode)"))
+            metrics.append(.init(key: "liveBytes", value: "\(data.count)"))
+            metrics.append(.init(key: "liveRTT", value: "\(elapsedMs)ms"))
+            metrics.append(.init(key: "liveSpeed", value: speedText))
+
+            let ok = (statusCode == 206 || statusCode == 200) && data.count >= 8 * 1024
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_routing_and_throughput",
+                category: "CDN 链路",
+                title: "CDN 防 PCDN / Akamai 签名与吞吐测速",
+                status: ok ? .pass : .warn,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: ok
+                    ? "防 PCDN 与 Akamai 签名校验通过；实测 \(targetPref.title) 256KB 耗时 \(elapsedMs)ms（\(speedText)）"
+                    : "路由策略通过，但实测节点返回 HTTP \(statusCode)（\(data.count)B）",
+                metrics: metrics
+            )
+        } catch {
+            metrics.append(.init(key: "liveError", value: error.localizedDescription))
+            return PerformanceAcceptanceCheckResult(
+                id: "cdn_routing_and_throughput",
+                category: "CDN 链路",
+                title: "CDN 防 PCDN / Akamai 签名与吞吐测速",
+                status: .warn,
+                elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+                summary: "防 PCDN 与 Akamai 签名校验通过，实网单节点吞吐抽测异常：\(error.localizedDescription)",
+                metrics: metrics
+            )
+        }
+    }
+
+    static func runVideoCodecDefaultAndAV1GateCheck(
+        libraryStore: LibraryStore
+    ) -> PerformanceAcceptanceCheckResult {
+        let started = CACurrentMediaTime()
+        let av1SupportedOrder = VideoCodecPreference.defaultPreference(supportsAV1Decode: true).codecOrder
+        let av1UnsupportedOrder = VideoCodecPreference.defaultPreference(supportsAV1Decode: false).codecOrder
+
+        let suiteName = "cc.bili.selftest.codec.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set("av1", forKey: VideoCodecPreference.storageKey)
+        let strippedStoredOrder = VideoCodecPreference.stored(in: defaults, supportsAV1Decode: false).codecOrder
+
+        let deviceSupportsAV1 = PlaybackCodecPolicy.canDecodeAV1
+        let activeOrder = libraryStore.videoCodecPreference.codecOrder
+        let policyValid = av1SupportedOrder == [.av1, .hevc, .h264]
+            && av1UnsupportedOrder == [.hevc, .h264]
+            && strippedStoredOrder == [.hevc, .h264]
+            && (deviceSupportsAV1 || !activeOrder.contains(.av1))
+
+        let activeOrderText = activeOrder.map(\.title).joined(separator: "→")
+        let defaultOrderText = VideoCodecPreference.defaultValue.codecOrder.map(\.title).joined(separator: "→")
+
+        return PerformanceAcceptanceCheckResult(
+            id: "codec_default_and_av1_gate",
+            category: "解码策略",
+            title: "默认解码顺序与 AV1 硬解门控",
+            status: policyValid ? .pass : .fail,
+            elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
+            summary: policyValid
+                ? "设备 AV1 硬解=\(deviceSupportsAV1 ? "支持" : "不支持")，默认顺序=\(defaultOrderText)，当前生效=\(activeOrderText)"
+                : "默认解码顺序或不支持 AV1 设备关闭门控校验异常",
+            metrics: [
+                .init(key: "deviceAV1", value: deviceSupportsAV1 ? "true" : "false"),
+                .init(key: "defaultOrder", value: defaultOrderText),
+                .init(key: "activeOrder", value: activeOrderText),
+                .init(key: "unsupportedFallback", value: av1UnsupportedOrder.map(\.title).joined(separator: "→")),
+            ]
+        )
+    }
+
     // MARK: - Helpers
+
+    private static func makeSyntheticVideoItem(aid: Int, bvid: String) throws -> VideoItem {
+        let json = """
+        {
+          "aid": \(aid),
+          "bvid": "\(bvid)",
+          "cid": \(aid * 10),
+          "title": "SelfTestVideo",
+          "pic": "https://i0.hdslb.com/bfs/archive/\(bvid).jpg",
+          "duration": 120,
+          "owner": {"mid": 1001, "name": "SelfTestUP"},
+          "stat": {"view": 1000, "danmaku": 10, "like": 50}
+        }
+        """
+        return try JSONDecoder.bili.decode(VideoItem.self, from: Data(json.utf8))
+    }
 
     private static func formatStartupBaselineLines() -> [String] {
         let snapshots = Array(StageOneBaselineMetricsStore.shared.history.snapshots.suffix(8).reversed())

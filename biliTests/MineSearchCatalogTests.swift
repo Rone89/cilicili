@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import bili
 
@@ -27,10 +29,83 @@ final class MineSearchCatalogTests: XCTestCase {
             MineSearchCatalog.search("强制-120hz").map(\.id),
             ["interface-settings"]
         )
+        XCTAssertEqual(
+            MineSearchCatalog.search("默认展开视频页简介").map(\.id),
+            ["detail-comment-settings"]
+        )
+        XCTAssertEqual(
+            MineSearchCatalog.search("视频简介").map(\.id),
+            ["detail-comment-settings"]
+        )
+        XCTAssertEqual(
+            MineSearchCatalog.search("左右滑切换简介和评论").map(\.id),
+            ["detail-comment-settings"]
+        )
+        XCTAssertEqual(
+            MineSearchCatalog.search("全局右滑返回").map(\.id),
+            ["detail-comment-settings"]
+        )
     }
 
     func testSearchReturnsNoResultsForEmptyOrUnknownQuery() {
         XCTAssertTrue(MineSearchCatalog.search("   ").isEmpty)
         XCTAssertTrue(MineSearchCatalog.search("不存在的设置").isEmpty)
+    }
+
+    func testInfoTipAccessibilityLabelIncludesSubjectWhenPresent() {
+        XCTAssertEqual(
+            MineSettingsInfoTip.accessibilityLabel(subject: "双指缩放全屏", text: "双指放大进全屏"),
+            "双指缩放全屏的说明：双指放大进全屏"
+        )
+        XCTAssertEqual(
+            MineSettingsInfoTip.accessibilityLabel(subject: nil, text: "双指放大进全屏"),
+            "说明：双指放大进全屏"
+        )
+        XCTAssertEqual(
+            MineSettingsInfoTip.accessibilityLabel(subject: "   ", text: "双指放大进全屏"),
+            "说明：双指放大进全屏"
+        )
+    }
+
+    @MainActor
+    func testInfoBubbleLongHintWrapsWithoutClippingAndShortHintHugsOneLine() throws {
+        let longHint = "主账号负责首页、消息、关注和评论。视频取流账号负责普通视频、番剧和画面预览；动态页取流账号负责动态列表和顶部关注 UP；互动账号负责点赞、投币、收藏及收藏夹。直播仍使用主账号。选择“不上传记录”后不会上传新进度，但仍可查看主账号已有历史。"
+        let shortHint = "双指放大进全屏"
+        let font = MineSettingsInfoBubble.resolvedFont(for: .large)
+        let horizontalPadding = MineSettingsInfoBubble.horizontalPadding * 2
+        let verticalPadding = MineSettingsInfoBubble.verticalPadding * 2
+
+        let wrappedHeight = (longHint as NSString).boundingRect(
+            with: CGSize(width: MineSettingsInfoBubble.maxTextWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        ).height
+        let longSize = try idealSize(MineSettingsInfoBubble(text: longHint).environment(\.dynamicTypeSize, .large))
+        XCTAssertGreaterThan(longSize.width, MineSettingsInfoBubble.maxTextWidth + horizontalPadding - 2)
+        XCTAssertLessThanOrEqual(longSize.width, MineSettingsInfoBubble.maxTextWidth + horizontalPadding)
+        XCTAssertGreaterThan(longSize.height, wrappedHeight + verticalPadding - font.lineHeight)
+
+        let shortOneLineWidth = (shortHint as NSString).size(withAttributes: [.font: font]).width
+        let shortSize = try idealSize(MineSettingsInfoBubble(text: shortHint).environment(\.dynamicTypeSize, .large))
+        XCTAssertLessThan(shortSize.width, MineSettingsInfoBubble.maxTextWidth + horizontalPadding)
+        XCTAssertGreaterThanOrEqual(shortSize.width, ceil(shortOneLineWidth) + horizontalPadding)
+        XCTAssertLessThan(shortSize.height, font.lineHeight * 2 + verticalPadding)
+
+        for category in [UIContentSizeCategory.small, .large, .extraExtraExtraLarge, .accessibilityLarge] {
+            for sample in [longHint, shortHint, String(repeating: "W", count: 300), ""] {
+                let width = MineSettingsInfoBubble.textWidth(for: sample, contentSizeCategory: category)
+                XCTAssertGreaterThan(width, 0)
+                XCTAssertLessThanOrEqual(width, MineSettingsInfoBubble.maxTextWidth)
+            }
+        }
+    }
+
+    @MainActor
+    private func idealSize<Content: View>(_ view: Content) throws -> CGSize {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.uiImage)
+        return image.size
     }
 }

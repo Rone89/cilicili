@@ -5259,11 +5259,16 @@ actor RemoteImageCache {
     private var appliedBudget: RemoteImageAdaptiveBudget?
     private var diskTrimTask: Task<Void, Never>?
     private var session: URLSession
+    private let makeSession: @Sendable () -> URLSession
     private let failedLoadTTL: TimeInterval = 2
     private let diskTrimDelayNanoseconds: UInt64 = 1_500_000_000
 
     private init() {
-        session = BiliURLSessionFactory.makeImageSession()
+        let sessionFactory: @Sendable () -> URLSession = {
+            BiliURLSessionFactory.makeImageSession()
+        }
+        makeSession = sessionFactory
+        session = sessionFactory()
         let initialBudget = RemoteImageAdaptiveBudget.current
         appliedBudget = initialBudget
         sourcePixelSizes.countLimit = 2_048
@@ -5272,6 +5277,18 @@ actor RemoteImageCache {
         BiliURLSessionFactory.imageURLCache.memoryCapacity = initialBudget.urlCacheMemoryCapacity
         BiliURLSessionFactory.imageURLCache.diskCapacity = initialBudget.diskCapacity
     }
+
+#if DEBUG
+    init(sessionFactory: @escaping @Sendable () -> URLSession) {
+        makeSession = sessionFactory
+        session = sessionFactory()
+        let initialBudget = RemoteImageAdaptiveBudget.current
+        appliedBudget = initialBudget
+        sourcePixelSizes.countLimit = 2_048
+        cache.countLimit = initialBudget.memoryEntryLimit
+        cache.totalCostLimit = initialBudget.memoryCostLimit
+    }
+#endif
 
     func applyAdaptiveBudget() {
         applyAdaptiveBudgetIfNeeded()
@@ -5284,30 +5301,32 @@ actor RemoteImageCache {
         }
         storedKeys.removeAll()
         guard cancelInFlight else { return }
-        for load in inFlight.values {
+        let activeLoads = Array(inFlight.values)
+        inFlight.removeAll()
+        failedLoads.removeAll()
+        for load in activeLoads {
             load.task.cancel()
             for waiter in load.waiters.values {
                 waiter.continuation.resume(returning: .cancelled)
             }
         }
-        inFlight.removeAll()
-        failedLoads.removeAll()
     }
 
     func refreshNetworkSessionForPathChange() {
         applyAdaptiveBudgetIfNeeded()
         RemoteImageCDNHealthMemory.shared.reset()
-        for load in inFlight.values {
+        let activeLoads = Array(inFlight.values)
+        inFlight.removeAll()
+        failedLoads.removeAll()
+        let oldSession = session
+        session = makeSession()
+        oldSession.finishTasksAndInvalidate()
+        for load in activeLoads {
             load.task.cancel()
             for waiter in load.waiters.values {
                 waiter.continuation.resume(returning: .cancelled)
             }
         }
-        inFlight.removeAll()
-        failedLoads.removeAll()
-        let oldSession = session
-        session = BiliURLSessionFactory.makeImageSession()
-        oldSession.finishTasksAndInvalidate()
     }
 
     func image(
@@ -5516,6 +5535,7 @@ actor RemoteImageCache {
                 priority: priority,
                 decodePolicy: decodePolicy
             )
+            assertIsolated()
             if case .cancelled = result {
                 guard !Task.isCancelled else { return nil }
                 result = await loadSingle(
@@ -5527,6 +5547,7 @@ actor RemoteImageCache {
                     priority: priority,
                     decodePolicy: decodePolicy
                 )
+                assertIsolated()
             }
             if Task.isCancelled { return nil }
             switch result {
@@ -5579,51 +5600,81 @@ actor RemoteImageCache {
         guard !Task.isCancelled else { return .cancelled }
 
         let waiterID = UUID()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled {
-                    continuation.resume(returning: .cancelled)
-                    return
-                }
-                if cachePolicy == .standard, var load = inFlight[key] {
-                    if RemoteImageDiagnosticsSettings.isRecordingEnabled {
-                        inFlightReuseCount += 1
-                    }
-                    load.waiters[waiterID] = ImageLoadWaiter(
-                        priority: priority,
-                        continuation: continuation
-                    )
-                    if priority == .visible,
-                        load.priority == .prefetch
-                    {
-                        load.priority = .visible
-                        load.priorityHandle?.promote(to: priority.networkTaskPriority)
-                        ResourceLoadingDiagnostics.shared.record(.visibleImagePromoted)
-                    }
-                    inFlight[key] = load
-                    touchDiskRequest(key)
-                    return
-                }
-
-                let load = makeLoadTask(
-                    key: key,
-                    url: url,
-                    originalURL: originalURL,
-                    scale: scale,
-                    targetPixelSize: targetPixelSize,
-                    cachePolicy: cachePolicy,
-                    priority: priority,
-                    decodePolicy: decodePolicy,
-                    initialWaiterID: waiterID,
-                    initialContinuation: continuation
-                )
-                inFlight[key] = load
-            }
+        let result = await withTaskCancellationHandler {
+            await self.awaitSingleLoadWaiter(
+                waiterID: waiterID,
+                key: key,
+                url: url,
+                originalURL: originalURL,
+                scale: scale,
+                targetPixelSize: targetPixelSize,
+                cachePolicy: cachePolicy,
+                priority: priority,
+                decodePolicy: decodePolicy
+            )
         } onCancel: {
             Task {
                 await self.cancelWaiter(waiterID, for: key)
             }
         }
+        assertIsolated()
+        return result
+    }
+
+    @inline(never)
+    private func awaitSingleLoadWaiter(
+        waiterID: UUID,
+        key: ImageCacheKey,
+        url: URL,
+        originalURL: URL,
+        scale: CGFloat,
+        targetPixelSize: Int?,
+        cachePolicy: RemoteImageCachePolicy,
+        priority: RemoteImageLoadPriority,
+        decodePolicy: RemoteImageDecodePolicy
+    ) async -> ImageTaskResult {
+        let result: ImageTaskResult = await withCheckedContinuation { continuation in
+            assertIsolated()
+            if Task.isCancelled {
+                continuation.resume(returning: .cancelled)
+                return
+            }
+            if cachePolicy == .standard, var load = inFlight[key] {
+                if RemoteImageDiagnosticsSettings.isRecordingEnabled {
+                    inFlightReuseCount += 1
+                }
+                load.waiters[waiterID] = ImageLoadWaiter(
+                    priority: priority,
+                    continuation: continuation
+                )
+                if priority == .visible,
+                    load.priority == .prefetch
+                {
+                    load.priority = .visible
+                    load.priorityHandle?.promote(to: priority.networkTaskPriority)
+                    ResourceLoadingDiagnostics.shared.record(.visibleImagePromoted)
+                }
+                inFlight[key] = load
+                touchDiskRequest(key)
+                return
+            }
+
+            let load = makeLoadTask(
+                key: key,
+                url: url,
+                originalURL: originalURL,
+                scale: scale,
+                targetPixelSize: targetPixelSize,
+                cachePolicy: cachePolicy,
+                priority: priority,
+                decodePolicy: decodePolicy,
+                initialWaiterID: waiterID,
+                initialContinuation: continuation
+            )
+            inFlight[key] = load
+        }
+        assertIsolated()
+        return result
     }
 
     private func cancelWaiter(
@@ -5663,6 +5714,9 @@ actor RemoteImageCache {
             failedLoads[key] = nil
             cache.setObject(image, forKey: key.nsKey, cost: image.memoryCost)
             storedKeys.insert(key)
+            if storedKeys.count > 4_096 {
+                storedKeys = storedKeys.filter { cache.object(forKey: $0.nsKey) != nil }
+            }
             if RemoteImageDiagnosticsSettings.isRecordingEnabled {
                 stores += 1
             }
@@ -5773,14 +5827,18 @@ actor RemoteImageCache {
                         for: url
                     )
                     guard
-                        let decoded = UIImage.downsampledImage(
-                            data: data, scale: scale, targetPixelSize: effectiveTargetPixelSize)
+                        let decodedResult = UIImage.downsampledImageWithSourcePixelSize(
+                            data: data,
+                            scale: scale,
+                            targetPixelSize: effectiveTargetPixelSize
+                        )
                     else {
                         RemoteImageCDNHealthMemory.shared.recordDecodeFailure(for: url)
                         return .failed
                     }
-                    let sourcePixelSize = UIImage.sourcePixelSize(data: data)
-                    guard !decoded.hasAlphaChannel else {
+                    let decoded = decodedResult.image
+                    let sourcePixelSize = decodedResult.sourcePixelSize
+                    if decodedResult.didDecodeImmediately || decoded.hasAlphaChannel {
                         return .image(decoded, sourcePixelSize: sourcePixelSize)
                     }
                     return .image(decoded.preparingForDisplay() ?? decoded, sourcePixelSize: sourcePixelSize)
@@ -5930,6 +5988,15 @@ actor RemoteImageCache {
 
     private func recordDiskRequest(key: ImageCacheKey, request: URLRequest) {
         diskRequests[key] = DiskRequestEntry(request: request, lastAccessedAt: Date())
+        if diskRequests.count > 2_400 {
+            let oldestKeys = diskRequests
+                .sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt })
+                .prefix(diskRequests.count - 1_800)
+                .map(\.key)
+            for oldKey in oldestKeys {
+                diskRequests.removeValue(forKey: oldKey)
+            }
+        }
     }
 
     private func touchDiskRequest(_ key: ImageCacheKey) {
@@ -6044,14 +6111,28 @@ extension UIImage {
         return CGSize(width: width.doubleValue, height: height.doubleValue)
     }
 
-    nonisolated static func downsampledImage(data: Data, scale: CGFloat, targetPixelSize: Int?) -> UIImage? {
+    nonisolated static func downsampledImageWithSourcePixelSize(
+        data: Data,
+        scale: CGFloat,
+        targetPixelSize: Int?
+    ) -> (image: UIImage, sourcePixelSize: CGSize?, didDecodeImmediately: Bool)? {
         let options: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
             kCGImageSourceShouldCacheImmediately: false,
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
-            return UIImage(data: data, scale: scale)
+            guard let fallback = UIImage(data: data, scale: scale) else { return nil }
+            return (fallback, nil, false)
         }
+
+        let sourcePixelSize: CGSize? = {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+                  let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+                  width.doubleValue > 0, height.doubleValue > 0
+            else { return nil }
+            return CGSize(width: width.doubleValue, height: height.doubleValue)
+        }()
 
         let maxPixelSize = max(96, targetPixelSize ?? Int(1200 * max(scale, 1)))
         let thumbnailOptions: [CFString: Any] = [
@@ -6060,10 +6141,19 @@ extension UIImage {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
-            return UIImage(data: data, scale: scale)
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) {
+            return (UIImage(cgImage: cgImage, scale: scale, orientation: .up), sourcePixelSize, true)
         }
-        return UIImage(cgImage: cgImage, scale: scale, orientation: .up)
+        guard let fallback = UIImage(data: data, scale: scale) else { return nil }
+        return (fallback, sourcePixelSize, false)
+    }
+
+    nonisolated static func downsampledImage(data: Data, scale: CGFloat, targetPixelSize: Int?) -> UIImage? {
+        downsampledImageWithSourcePixelSize(
+            data: data,
+            scale: scale,
+            targetPixelSize: targetPixelSize
+        )?.image
     }
 
     nonisolated var memoryCost: Int {

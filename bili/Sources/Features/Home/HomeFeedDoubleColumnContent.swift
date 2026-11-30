@@ -35,6 +35,7 @@ struct HomeFeedDoubleColumnContent: View {
                     loadMoreTriggerCellID: loadMoreTriggerCellID,
                     actions: actions
                 )
+                .equatable()
             }
 
             if isLoadingMore {

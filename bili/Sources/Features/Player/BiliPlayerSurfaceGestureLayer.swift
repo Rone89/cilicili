@@ -18,6 +18,7 @@ struct BiliPlayerSurfaceGestureLayer<Content: View>: View {
     let onHorizontalSeekCancelled: () -> Void
     let onHorizontalSeekCancelPendingChanged: (Bool) -> Void
     var threeZoneVerticalGestureEnabled: Bool = false
+    var pinchFullscreenGestureEnabled: Bool = false
     var isFullscreenActive: Bool = false
     var onRequestFullscreen: (() -> Void)? = nil
     var onExitFullscreen: (() -> Void)? = nil
@@ -37,7 +38,6 @@ struct BiliPlayerSurfaceGestureLayer<Content: View>: View {
 
             PlayerSystemControlsHost(controller: systemControlsController)
                 .frame(width: 1, height: 1)
-                .opacity(0.01)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
@@ -57,6 +57,7 @@ struct BiliPlayerSurfaceGestureLayer<Content: View>: View {
                 onHorizontalSeekCancelled: onHorizontalSeekCancelled,
                 onHorizontalSeekCancelPendingChanged: onHorizontalSeekCancelPendingChanged,
                 threeZoneVerticalGestureEnabled: threeZoneVerticalGestureEnabled,
+                pinchFullscreenGestureEnabled: pinchFullscreenGestureEnabled,
                 isFullscreenActive: isFullscreenActive,
                 onRequestFullscreen: onRequestFullscreen,
                 onExitFullscreen: onExitFullscreen,
@@ -188,6 +189,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
     let onHorizontalSeekCancelled: () -> Void
     let onHorizontalSeekCancelPendingChanged: (Bool) -> Void
     var threeZoneVerticalGestureEnabled: Bool = false
+    var pinchFullscreenGestureEnabled: Bool = false
     var isFullscreenActive: Bool = false
     var onRequestFullscreen: (() -> Void)? = nil
     var onExitFullscreen: (() -> Void)? = nil
@@ -243,6 +245,10 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             target: self,
             action: #selector(handleLongPress(_:))
         )
+        private lazy var pinchGesture = UIPinchGestureRecognizer(
+            target: self,
+            action: #selector(handlePinch(_:))
+        )
 
         private var panMode: PanMode = .undecided
         private var panStartLocation: CGPoint = .zero
@@ -251,6 +257,8 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         private var isHorizontalSeekCancelPending = false
         private var isSpeedBoostActive = false
         private var speedBoostStartLocation: CGPoint = .zero
+        private var isPinchInteractionActive = false
+        private var didTriggerPinchFullscreen = false
 
         init(parent: BiliPlayerUIKitSurfaceGestureOverlay) {
             self.parent = parent
@@ -281,16 +289,27 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             longPressGesture.delaysTouchesEnded = true
             longPressGesture.delegate = self
 
+            pinchGesture.cancelsTouchesInView = true
+            pinchGesture.delaysTouchesBegan = false
+            pinchGesture.delegate = self
+
             view.addGestureRecognizer(singleTapGesture)
             view.addGestureRecognizer(doubleTapGesture)
             view.addGestureRecognizer(panGesture)
             view.addGestureRecognizer(longPressGesture)
+            view.addGestureRecognizer(pinchGesture)
             syncDoubleTapRequirement()
+            syncGestureEnablement()
         }
 
         func update(parent: BiliPlayerUIKitSurfaceGestureOverlay, on _: UIView) {
             self.parent = parent
             syncDoubleTapRequirement()
+            syncGestureEnablement()
+        }
+
+        private func syncGestureEnablement() {
+            pinchGesture.isEnabled = parent.pinchFullscreenGestureEnabled
         }
 
         private func syncDoubleTapRequirement() {
@@ -308,6 +327,8 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 parent.onVerticalAdjustmentEnded()
             }
             resetPanState()
+            isPinchInteractionActive = false
+            didTriggerPinchFullscreen = false
             if isSpeedBoostActive {
                 isSpeedBoostActive = false
                 parent.onEndSpeedBoost(speedBoostReason)
@@ -315,14 +336,15 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         }
 
         @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
-            guard gesture.state == .ended, !isSpeedBoostActive, !isPanInteractionActive else { return }
+            guard gesture.state == .ended, !isSpeedBoostActive, !isPanInteractionActive, !isPinchInteractionActive else { return }
             parent.onSingleTap()
         }
 
         @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
             guard gesture.state == .ended,
                   let view = gesture.view,
-                  !isSpeedBoostActive
+                  !isSpeedBoostActive,
+                  !isPinchInteractionActive
             else { return }
             let location = gesture.location(in: view)
             if PlayerDoubleTapGesturePolicy.shouldTogglePlayback(
@@ -338,7 +360,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
             case .began:
-                guard !isSpeedBoostActive, !isPanInteractionActive else { return }
+                guard !isSpeedBoostActive, !isPanInteractionActive, !isPinchInteractionActive else { return }
                 if let view = gesture.view {
                     let location = gesture.location(in: view)
                     guard PlayerSpeedBoostPolicy.allowsGestureStart(
@@ -384,9 +406,9 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 lastHorizontalTranslationX = 0
                 currentSeekProgress = nil
                 isHorizontalSeekCancelPending = false
-                panMode = isSpeedBoostActive ? .ignored : .undecided
+                panMode = (isSpeedBoostActive || isPinchInteractionActive) ? .ignored : .undecided
             case .changed:
-                guard !isSpeedBoostActive else { return }
+                guard !isSpeedBoostActive, !isPinchInteractionActive else { return }
                 let translation = gesture.translation(in: view)
                 let location = gesture.location(in: view)
                 let velocity = gesture.velocity(in: view)
@@ -591,6 +613,52 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 && (location.x <= edgeCancelWidth || location.x >= size.width - edgeCancelWidth)
         }
 
+        @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                guard parent.pinchFullscreenGestureEnabled, !isSpeedBoostActive, !isPanInteractionActive else { return }
+                isPinchInteractionActive = true
+                didTriggerPinchFullscreen = false
+                if case .undecided = panMode {
+                    panMode = .ignored
+                }
+            case .changed:
+                guard isPinchInteractionActive,
+                      parent.pinchFullscreenGestureEnabled,
+                      !didTriggerPinchFullscreen,
+                      !isSpeedBoostActive
+                else { return }
+                guard let direction = PlayerSurfacePinchFullscreenPolicy.action(
+                    scale: gesture.scale,
+                    isFullscreenActive: parent.isFullscreenActive
+                ) else { return }
+                switch direction {
+                case .enterFullscreen:
+                    guard let onRequestFullscreen = parent.onRequestFullscreen else { return }
+                    didTriggerPinchFullscreen = true
+                    Haptics.light()
+                    onRequestFullscreen()
+                case .exitFullscreen:
+                    guard let onExitFullscreen = parent.onExitFullscreen else { return }
+                    didTriggerPinchFullscreen = true
+                    Haptics.light()
+                    onExitFullscreen()
+                }
+            case .ended, .cancelled, .failed:
+                isPinchInteractionActive = false
+                didTriggerPinchFullscreen = false
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === pinchGesture {
+                return parent.pinchFullscreenGestureEnabled && !isSpeedBoostActive && !isPanInteractionActive
+            }
+            return true
+        }
+
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
@@ -598,6 +666,10 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             if (gestureRecognizer === panGesture && otherGestureRecognizer === longPressGesture)
                 || (gestureRecognizer === longPressGesture && otherGestureRecognizer === panGesture) {
                 return true
+            }
+            if (gestureRecognizer === pinchGesture && otherGestureRecognizer === panGesture)
+                || (gestureRecognizer === panGesture && otherGestureRecognizer === pinchGesture) {
+                return !isPanInteractionActive
             }
             return false
         }

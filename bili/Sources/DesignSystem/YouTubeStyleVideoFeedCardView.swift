@@ -10,6 +10,9 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
     private let fixedCoverSize: CGSize?
     private let coverMaximumPixelLength: Int
     private let coverShadowLevel: MediaShadowLevel
+    private let usesHomeTypography: Bool
+    private let titleLineLimit: Int?
+    private let usesLightweightCoverDuration: Bool
 
     init(
         video: VideoItem,
@@ -20,7 +23,10 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
         fixedCoverAspectRatio: CGFloat? = nil,
         fixedCoverSize: CGSize? = nil,
         coverMaximumPixelLength: Int = 1280,
-        coverShadowLevel: MediaShadowLevel = .control
+        coverShadowLevel: MediaShadowLevel = .control,
+        usesHomeTypography: Bool = false,
+        titleLineLimit: Int? = nil,
+        usesLightweightCoverDuration: Bool = false
     ) {
         self.display = VideoCardDisplayModel(video: video)
         self.showsMetadataSummary = showsMetadataSummary
@@ -31,6 +37,9 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
         self.fixedCoverSize = fixedCoverSize
         self.coverMaximumPixelLength = coverMaximumPixelLength
         self.coverShadowLevel = coverShadowLevel
+        self.usesHomeTypography = usesHomeTypography
+        self.titleLineLimit = titleLineLimit
+        self.usesLightweightCoverDuration = usesLightweightCoverDuration
     }
 
     init(
@@ -42,7 +51,10 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
         fixedCoverAspectRatio: CGFloat? = nil,
         fixedCoverSize: CGSize? = nil,
         coverMaximumPixelLength: Int = 1280,
-        coverShadowLevel: MediaShadowLevel = .control
+        coverShadowLevel: MediaShadowLevel = .control,
+        usesHomeTypography: Bool = false,
+        titleLineLimit: Int? = nil,
+        usesLightweightCoverDuration: Bool = false
     ) {
         self.display = display
         self.showsMetadataSummary = showsMetadataSummary
@@ -53,6 +65,9 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
         self.fixedCoverSize = fixedCoverSize
         self.coverMaximumPixelLength = coverMaximumPixelLength
         self.coverShadowLevel = coverShadowLevel
+        self.usesHomeTypography = usesHomeTypography
+        self.titleLineLimit = titleLineLimit
+        self.usesLightweightCoverDuration = usesLightweightCoverDuration
     }
 
     static func == (lhs: YouTubeStyleVideoFeedCardView, rhs: YouTubeStyleVideoFeedCardView) -> Bool {
@@ -65,24 +80,30 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
             && lhs.fixedCoverSize == rhs.fixedCoverSize
             && lhs.coverMaximumPixelLength == rhs.coverMaximumPixelLength
             && lhs.coverShadowLevel == rhs.coverShadowLevel
+            && lhs.usesHomeTypography == rhs.usesHomeTypography
+            && lhs.titleLineLimit == rhs.titleLineLimit
+            && lhs.usesLightweightCoverDuration == rhs.usesLightweightCoverDuration
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: usesHomeTypography ? 8 : 6) {
             YouTubeStyleVideoFeedThumbnail(
                 display: display,
                 showsPlayBadge: showsPlayBadge,
                 coverAspectRatio: effectiveCoverAspectRatio,
                 fixedCoverSize: fixedCoverSize,
                 coverMaximumPixelLength: coverMaximumPixelLength,
-                coverShadowLevel: coverShadowLevel
+                coverShadowLevel: coverShadowLevel,
+                usesLightweightDuration: usesLightweightCoverDuration
             )
 
             YouTubeStyleVideoFeedMetadataRow(
                 display: display,
                 showsMetadataSummary: showsMetadataSummary,
                 usesGenericAuthorIcon: usesGenericAuthorIcon,
-                placesViewAndPublishTimeTrailing: placesViewAndPublishTimeTrailing
+                placesViewAndPublishTimeTrailing: placesViewAndPublishTimeTrailing,
+                usesHomeTypography: usesHomeTypography,
+                titleLineLimit: titleLineLimit
             )
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

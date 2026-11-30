@@ -10,6 +10,8 @@ import SwiftUI
 @MainActor
 struct VideoDetailShellLayout: Equatable {
     static let collapsedToolbarHeight: CGFloat = 54
+    /// 暂停态播放器向上滑出屏幕后顶部系统导航栏收起态的默认高度（与 iOS 26/27 紧凑竖屏 `UINavigationBar` 一致，运行时优先采用实际导航栏高度）。
+    static let pausedCollapsedBarHeight: CGFloat = 54
 
     let adaptiveMode: VideoDetailAdaptiveMode
     let playerStageFrame: CGRect
@@ -29,7 +31,7 @@ struct VideoDetailShellLayout: Equatable {
         videoAspectRatio: CGFloat,
         isPlaybackActive: Bool = false
     ) -> Bool {
-        videoAspectRatio > 0 && (!isPlaybackActive || videoAspectRatio < 0.9
+        videoAspectRatio > 0 && isPlaybackActive && (videoAspectRatio < 0.9
             || usesFullWidthAspectRatioVideo(videoAspectRatio: videoAspectRatio))
     }
 
@@ -74,12 +76,10 @@ struct VideoDetailShellLayout: Equatable {
 
     static func minimumPlayerHeight(
         forWidth width: CGFloat,
-        isPlaybackActive: Bool,
-        videoAspectRatio: CGFloat = 16.0 / 9
+        isPlaybackActive _: Bool,
+        videoAspectRatio _: CGFloat = 16.0 / 9
     ) -> CGFloat {
-        isPlaybackActive || usesFullWidthAspectRatioVideo(videoAspectRatio: videoAspectRatio)
-            ? standardPlayerHeight(forWidth: width)
-            : collapsedToolbarHeight
+        standardPlayerHeight(forWidth: width)
     }
 
     static func resolvedPlayerHeight(
@@ -198,9 +198,9 @@ struct VideoDetailShellLayout: Equatable {
         let stageWidth = duoFoldedBounds?.width ?? bounds.width
         let stageBoundsSize = CGSize(width: stageWidth, height: bounds.height)
 
-        let canInteractivelyCollapse = supportsInteractiveCollapse(
-            videoAspectRatio: videoAspectRatio,
-            isPlaybackActive: isPlaybackActive
+        let expandedHeight = expandedPlayerHeight(
+            bounds: stageBoundsSize,
+            videoAspectRatio: videoAspectRatio
         )
         let playerHeight = resolvedPlayerHeight(
             bounds: stageBoundsSize,
@@ -220,7 +220,7 @@ struct VideoDetailShellLayout: Equatable {
             playerFrame: playerFrame,
             danmakuCanvasSize: CGSize(
                 width: stageWidth,
-                height: expandedPlayerHeight(bounds: stageBoundsSize, videoAspectRatio: videoAspectRatio)
+                height: expandedHeight
             ),
             contentFrame: CGRect(
                 x: stageMinX,
@@ -228,12 +228,7 @@ struct VideoDetailShellLayout: Equatable {
                 width: stageWidth,
                 height: max(bounds.height - max(0, safeAreaTop), 0)
             ),
-            contentTopInset: canInteractivelyCollapse
-                ? expandedPlayerHeight(
-                    bounds: stageBoundsSize,
-                    videoAspectRatio: videoAspectRatio
-                )
-                : max(playerHeight, 0),
+            contentTopInset: expandedHeight,
             usesFullscreenLayout: false,
             usesDuoFoldedHorizontalBounds: duoFoldedBounds != nil
         )
@@ -264,5 +259,144 @@ struct VideoDetailInteractiveScrollMetrics: Equatable {
 
     var isPlayerCollapsed: Bool {
         collapseOffset >= collapseDistance - 0.5
+    }
+}
+
+/// 借鉴 PiliPlus 播放页的「单一外层联动 + 播放器原比例上滑推出 + 顶部 44pt 继续播放收起栏」纯几何与吸附规则。
+///
+/// 与播放态高视频折叠共用同一套内容区本地坐标系（`y = 0` 对齐顶部安全区下沿 `safeAreaTop`）：
+/// - `restingTopY`：播放器自然展开时的底部位置（等于当前播放器高度）；
+/// - `minimumTopY`：最远可上移到的底部位置（暂停态为 `pausedCollapsedBarHeight` 即 `44pt`，播放态高视频折叠为 `standardPlayerHeight`）；
+/// - `standardPlayerHeight`：标准 16:9 播放器高度，用于计算 `collapsedHeaderRatio`（竖屏高视频暂停时先缩至 16:9 再开始渐显顶栏，与 PiliPlus 一致）；
+/// - `outerOffset`：外层滚动量，范围 `[0, maxTravel]`；
+/// - 暂停态上滑期间播放器始终保持原始高度不缩放变形，仅在裁剪窗内向上滑出屏幕顶部，
+///   同时顶部状态栏背景按 `collapsedHeaderRatio` 从纯黑平滑过渡到页面背景色，并在 `>= 0.5` 时自动反色。
+@MainActor
+struct VideoDetailContentSheetConfiguration: Equatable {
+    var restingTopY: CGFloat = 0
+    var minimumTopY: CGFloat = 0
+    var standardPlayerHeight: CGFloat = 0
+    /// 顶部状态栏安全区高度（仅 `isCompactStacked` 下有效）：用于让暂停态内容区延展至屏幕顶部 `y = 0`
+    /// 并同步施加 `contentInset.top = topSafeArea + minimumTopY`，驱动系统原生 `.hard` `topEdgeEffect`。
+    var topSafeArea: CGFloat = 0
+    var isPausedCoverMode: Bool = false
+    var isCompactStacked: Bool = false
+
+    var maxTravel: CGFloat {
+        max(restingTopY - minimumTopY, 0)
+    }
+
+    /// 暂停态下为系统 `.hard` 顶部边缘效果（状态栏 + 系统导航栏）预留的内层滚动视图顶部内边距。
+    var pausedTopBarContentInset: CGFloat {
+        guard isCompactStacked, isPausedCoverMode, minimumTopY > 0.5 else { return 0 }
+        return max(topSafeArea, 0) + minimumTopY
+    }
+
+    func sheetTopY(forOuterOffset outerOffset: CGFloat) -> CGFloat {
+        let clamped = min(max(outerOffset, 0), maxTravel)
+        return max(minimumTopY, restingTopY - clamped)
+    }
+
+    func coverOffset(forOuterOffset outerOffset: CGFloat) -> CGFloat {
+        guard isPausedCoverMode else { return 0 }
+        return min(max(outerOffset, 0), maxTravel)
+    }
+
+    /// 顶部系统导航栏收起态与状态栏过渡比例（`0.0 ... 1.0`）。
+    /// 对标 PiliPlus `scrollRatio`：横屏视频从 `restingTopY -> minimumTopY` 全程线性过渡；
+    /// 竖屏高视频暂停后先滑出超过 16:9 高度的部分（`ratio == 0`），进入最后 `16:9 -> minimumTopY` 区间再线性过渡。
+    func collapsedHeaderRatio(forOuterOffset outerOffset: CGFloat) -> CGFloat {
+        guard isCompactStacked, isPausedCoverMode, maxTravel > 0.5 else {
+            return 0
+        }
+        let visibleHeight = sheetTopY(forOuterOffset: outerOffset)
+        let referenceHeight = standardPlayerHeight > minimumTopY + 1 ? standardPlayerHeight : restingTopY
+        let fadeStartHeight = max(min(restingTopY, referenceHeight), minimumTopY + 1)
+        let span = max(fadeStartHeight - minimumTopY, 1)
+        return min(max((fadeStartHeight - visibleHeight) / span, 0), 1)
+    }
+
+    /// 当顶部抵顶（进入 `>= 0.98`、退出 `< 0.85` 带滞回）时统一切换自适应状态栏文字色与系统导航栏，
+    /// 保证 120Hz 上滑运动全程零 SwiftUI / `RootTabView` / `UINavigationBar` 同步重建。
+    func usesAdaptiveStatusBarStyle(
+        forOuterOffset outerOffset: CGFloat,
+        currentlyActive: Bool = false
+    ) -> Bool {
+        usesCollapsedToolbar(forOuterOffset: outerOffset, currentlyVisible: currentlyActive)
+    }
+
+    /// 当顶部抵顶收起（进入 `>= 0.98`、下拉退出 `< 0.85`）时展示系统导航栏 `.toolbar` 按钮并放开导航栏触摸命中，
+    /// 避免上滑途中在高速减速阶段同步挂载液态玻璃按钮与 `.hard` 管线造成掉帧。
+    func usesCollapsedToolbar(
+        forOuterOffset outerOffset: CGFloat,
+        currentlyVisible: Bool = false
+    ) -> Bool {
+        let ratio = collapsedHeaderRatio(forOuterOffset: outerOffset)
+        return currentlyVisible ? ratio >= 0.85 : ratio >= 0.98
+    }
+}
+
+@MainActor
+enum VideoDetailContentSheetPolicy {
+    /// 计算松手时的吸附目标 `outerOffset`：
+    /// - 快滑（`|velocityY| > 0.25`）一滑到底收起为 44pt 顶栏，或一拉全露完整播放器；
+    /// - 轻放松手停在原地并在 12pt 边缘磁吸贴齐。
+    static func snapTargetOffset(
+        currentOffset: CGFloat,
+        velocityY: CGFloat,
+        maxTravel: CGFloat,
+        isPausedCoverMode: Bool
+    ) -> CGFloat {
+        guard maxTravel > 0.5 else { return 0 }
+        let clamped = min(max(currentOffset, 0), maxTravel)
+        guard isPausedCoverMode else {
+            return clamped
+        }
+        if velocityY > 0.25 { return maxTravel }
+        if velocityY < -0.25 { return 0 }
+        if clamped < 12 { return 0 }
+        if maxTravel - clamped < 12 { return maxTravel }
+        return clamped
+    }
+
+    /// 纵向内容滚动容器（外层嵌套 `UIScrollView`、简介 `UIScrollView`、评论 `UITableView`）的手势方向判定：
+    /// 水平分量大于垂直分量时立即让出，保证全局右滑返回与横向切 Tab 零竞争，同时无需让纵向滚动等待系统全屏返回手势超时失败。
+    static func shouldBeginVerticalPan(velocity: CGPoint, translation: CGPoint) -> Bool {
+        if abs(velocity.x) > abs(velocity.y), abs(velocity.x) > 1 {
+            return false
+        }
+        if abs(translation.x) > abs(translation.y), abs(translation.x) > 1 {
+            return false
+        }
+        return true
+    }
+}
+
+/// 暂停态下简介/评论页手动覆盖视频的轻量状态记录（供模型层查询与单测验证）。
+@MainActor
+struct VideoDetailPausedContentCoverState: Equatable {
+    private(set) var coverOffset: CGFloat = 0
+
+    mutating func reset() {
+        coverOffset = 0
+    }
+
+    mutating func handlePlaybackPaused() {
+        coverOffset = 0
+    }
+
+    @discardableResult
+    mutating func handlePlaybackResumed() -> CGFloat {
+        let previous = coverOffset
+        coverOffset = 0
+        return previous
+    }
+
+    @discardableResult
+    mutating func updateCoverOffset(_ nextOffset: CGFloat, maxCoverDistance: CGFloat) -> Bool {
+        let clamped = min(max(nextOffset, 0), max(maxCoverDistance, 0))
+        let changed = abs(clamped - coverOffset) > 0.01
+        coverOffset = clamped
+        return changed
     }
 }

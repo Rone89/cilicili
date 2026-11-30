@@ -43,7 +43,8 @@ struct DynamicArchivePreview: View {
             showsMetadataSummary: false,
             showsPlayBadge: true,
             fixedCoverAspectRatio: 16 / 9,
-            coverShadowLevel: .control
+            usesHomeTypography: true,
+            titleLineLimit: 2
         )
             .accessibilityElement(children: .combine)
             .accessibilityLabel("瑙嗛 \(video.title)")
@@ -106,7 +107,7 @@ struct DynamicArchivePreview: View {
             }
         }
         .background(BiliMediaPlaceholder(style: .video, iconSize: 16))
-        .videoCoverSurface(cornerRadius: 16, shadowLevel: .control)
+        .videoCoverSurface(cornerRadius: 16, shadowLevel: nil)
     }
 
     private var metadata: some View {
@@ -116,7 +117,7 @@ struct DynamicArchivePreview: View {
                     .lineLimit(1)
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .appTypography(.homeCardAuthor, fallback: .caption)
+        .foregroundStyle(CommentPalette.authorName)
     }
 }

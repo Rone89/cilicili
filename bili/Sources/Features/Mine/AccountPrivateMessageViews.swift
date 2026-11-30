@@ -597,6 +597,7 @@ struct AccountPrivateMessageConversationView: View {
                 message: message,
                 viewModel: viewModel
             )
+            .softTopScrollEdgeContainer()
             .presentationDetents([.medium, .large])
         }
         .confirmationDialog(

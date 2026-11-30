@@ -51,7 +51,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 isEditing: false,
                 sliderVisualScale: 0.82
             ),
-            2.5,
+            5.0,
             accuracy: 0.001
         )
         XCTAssertEqual(
@@ -60,9 +60,10 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 isEditing: true,
                 sliderVisualScale: 0.82
             ),
-            6.0,
+            9.0,
             accuracy: 0.001
         )
+        XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeHitHeight, 32.0, accuracy: 0.001)
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(
                 for: .telegram,
@@ -80,6 +81,83 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             ),
             10.0,
             accuracy: 0.001
+        )
+    }
+
+    @MainActor
+    func testFineScrubCalculatorScalesProgressAndClampsCleanly() {
+        XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 31.9), 1.0, accuracy: 0.001)
+        XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 32), 0.5, accuracy: 0.001)
+        XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 63.9), 0.5, accuracy: 0.001)
+        XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 64), 0.25, accuracy: 0.001)
+        XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 120), 0.25, accuracy: 0.001)
+
+        XCTAssertEqual(
+            PlayerNativeProgressScrubCalculator.adjustedProgress(
+                anchorProgress: 0.5,
+                anchorX: 100,
+                currentX: 140,
+                width: 200,
+                scale: 1.0
+            ),
+            0.7,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressScrubCalculator.adjustedProgress(
+                anchorProgress: 0.5,
+                anchorX: 100,
+                currentX: 140,
+                width: 200,
+                scale: 0.5
+            ),
+            0.6,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressScrubCalculator.adjustedProgress(
+                anchorProgress: 0.5,
+                anchorX: 100,
+                currentX: 140,
+                width: 200,
+                scale: 0.25
+            ),
+            0.55,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressScrubCalculator.adjustedProgress(
+                anchorProgress: 0.9,
+                anchorX: 100,
+                currentX: 300,
+                width: 200,
+                scale: 1.0
+            ),
+            1.0,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressScrubCalculator.adjustedProgress(
+                anchorProgress: 0.1,
+                anchorX: 100,
+                currentX: 0,
+                width: 200,
+                scale: 1.0
+            ),
+            0.0,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            PlayerNativeProgressScrubCalculator.adjustedProgress(
+                anchorProgress: 0.5,
+                anchorX: 100,
+                currentX: 140,
+                width: 0,
+                scale: 1.0
+            ),
+            0.0,
+            accuracy: 0.0001
         )
     }
 
@@ -343,6 +421,91 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
+    }
+
+    @MainActor
+    func testLeadingControlsAccessoryMountsRightOfPlaybackToggleAndLeftOfTrailingAccessory() {
+        let leadingProbeID = "test.player.controls.leadingProbe"
+        let trailingProbeID = "test.player.controls.trailingProbe"
+        for width in [CGFloat(390), CGFloat(852)] {
+            let clock = PlayerPlaybackClock()
+            clock.update(time: 30, duration: 120, force: true)
+            let actions = PlayerNativePlaybackControlsActions(
+                onScrubStart: { _ in },
+                onScrubChanged: { _ in },
+                onScrubEnded: { _ in },
+                onScrubCancelled: {},
+                onTogglePlayback: {},
+                onToggleDanmaku: {},
+                onToggleFullscreen: {}
+            )
+            let row = PlayerNativeControlButtonRow(
+                clock: clock,
+                metrics: width > 600 ? .landscape : .portrait,
+                layout: .standard,
+                isPlaying: true,
+                isDanmakuEnabled: true,
+                showsDanmakuButton: false,
+                canToggleFullscreen: true,
+                isFullscreenActive: width > 600,
+                controlsLeadingAccessory: AnyView(ScrubButtonRowUIKitProbe(identifier: leadingProbeID)),
+                controlsAccessory: AnyView(ScrubButtonRowUIKitProbe(identifier: trailingProbeID)),
+                controlsCenterAccessory: nil,
+                hidesTimeLabel: true,
+                actions: actions
+            )
+            .frame(width: width, height: 44)
+
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 44))
+            let host = UIHostingController(rootView: row)
+            host.view.frame = window.bounds
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            host.view.layoutIfNeeded()
+
+            func findProbe(id: String, in view: UIView) -> UIButton? {
+                if let button = view as? UIButton, button.accessibilityIdentifier == id {
+                    return button
+                }
+                for subview in view.subviews {
+                    if let match = findProbe(id: id, in: subview) {
+                        return match
+                    }
+                }
+                return nil
+            }
+
+            let leadingButton = findProbe(id: leadingProbeID, in: host.view)
+            let trailingButton = findProbe(id: trailingProbeID, in: host.view)
+            XCTAssertNotNil(leadingButton, "Width \(width): leading accessory should mount")
+            XCTAssertNotNil(trailingButton, "Width \(width): trailing accessory should mount")
+            if let leadingButton, let trailingButton {
+                let leadingFrame = leadingButton.convert(leadingButton.bounds, to: window)
+                let trailingFrame = trailingButton.convert(trailingButton.bounds, to: window)
+                XCTAssertGreaterThan(leadingFrame.minX, 0)
+                XCTAssertLessThan(leadingFrame.maxX, trailingFrame.minX)
+            }
+
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+    }
+
+    @MainActor
+    func testSystemControlsHostViewKeepsVolumeViewVisibleAndFullSizedInsideClippedHost() {
+        let host = PlayerSystemControlsHostView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        host.setNeedsLayout()
+        host.layoutIfNeeded()
+
+        XCTAssertTrue(host.clipsToBounds)
+        XCTAssertEqual(host.alpha, 1.0, accuracy: 0.001)
+        XCTAssertFalse(host.volumeView.isHidden)
+        XCTAssertEqual(host.volumeView.alpha, 1.0, accuracy: 0.001)
+        XCTAssertTrue(host.volumeView.showsVolumeSlider)
+        XCTAssertEqual(host.volumeView.frame, PlayerSystemControlsHostView.hiddenVolumeViewFrame)
     }
 
     @MainActor
@@ -690,6 +853,48 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     }
 
     @MainActor
+    func testVideoDetailDefaultExpandDescriptionDefaultsOffPersistsAndUpdatesSnapshot() async {
+        let defaults = makeUserDefaults()
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        runtimeSettings.bind(libraryStore)
+
+        XCTAssertFalse(LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled)
+        XCTAssertFalse(libraryStore.videoDetailDefaultExpandDescriptionEnabled)
+        XCTAssertFalse(runtimeSettings.defaultExpandDescriptionEnabled)
+
+        libraryStore.setVideoDetailDefaultExpandDescriptionEnabled(true)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+
+        XCTAssertTrue(libraryStore.videoDetailDefaultExpandDescriptionEnabled)
+        XCTAssertTrue(runtimeSettings.defaultExpandDescriptionEnabled)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).videoDetailDefaultExpandDescriptionEnabled)
+
+        libraryStore.setVideoDetailDefaultExpandDescriptionEnabled(false)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+
+        XCTAssertFalse(runtimeSettings.defaultExpandDescriptionEnabled)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).videoDetailDefaultExpandDescriptionEnabled)
+    }
+
+    @MainActor
+    func testSponsorBlockEnabledDefaultsOnAndPersists() {
+        let defaults = makeUserDefaults()
+        let libraryStore = LibraryStore(userDefaults: defaults)
+
+        XCTAssertTrue(LibraryStore.defaultSponsorBlockEnabled)
+        XCTAssertTrue(libraryStore.sponsorBlockEnabled)
+
+        libraryStore.setSponsorBlockEnabled(false)
+        XCTAssertFalse(libraryStore.sponsorBlockEnabled)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).sponsorBlockEnabled)
+
+        libraryStore.setSponsorBlockEnabled(true)
+        XCTAssertTrue(libraryStore.sponsorBlockEnabled)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).sponsorBlockEnabled)
+    }
+
+    @MainActor
     func testLibraryStoreDefaultsAppIconPreferenceToSystemAndPersistsSelection() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
@@ -764,7 +969,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     func testNativeTypographyMapsRolesToSystemStylesAndConservativeWeights() {
         XCTAssertEqual(
             AppTypography.Role.videoDetailTitle.nativeUITextStyle.rawValue,
-            UIFont.TextStyle.title3.rawValue
+            UIFont.TextStyle.headline.rawValue
         )
         XCTAssertEqual(
             AppTypography.Role.feedVideoTitle.nativeUITextStyle.rawValue,
@@ -775,6 +980,13 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             UIFont.TextStyle.body.rawValue
         )
         XCTAssertEqual(AppTypography.Role.videoDetailTitle.nativeWeight, .semibold)
+        XCTAssertEqual(AppTypography.Role.videoDetailMetaAuthor.nativeWeight, .semibold)
+        XCTAssertEqual(AppTypography.Role.videoDetailMetaAuthor.pointSize, 13)
+        XCTAssertEqual(AppTypography.Role.videoDetailBody.pointSize, 14)
+        XCTAssertEqual(AppTypography.Role.videoDetailEntryValue.pointSize, 14)
+        XCTAssertEqual(AppTypography.Role.videoDetailEntryValue.nativeWeight, .medium)
+        XCTAssertEqual(AppTypography.Role.relatedVideoTitle.pointSize, 14)
+        XCTAssertEqual(AppTypography.Role.relatedVideoTitle.nativeWeight, .medium)
         XCTAssertNil(AppTypography.Role.feedVideoTitle.nativeWeight)
         XCTAssertNil(AppTypography.Role.author.nativeWeight)
         XCTAssertEqual(AppTypography.Role.commentAuthor.nativeWeight, .semibold)
@@ -783,6 +995,35 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             UIFont.TextStyle.caption1.rawValue
         )
         XCTAssertEqual(AppTypography.Role.diagnostic.design, .monospaced)
+
+        let bodyLarge = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: .large)
+        let bodyA11y = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: .accessibilityMedium)
+        XCTAssertEqual(bodyLarge.pointSize, 14, accuracy: 0.001)
+        XCTAssertGreaterThan(bodyA11y.pointSize, bodyLarge.pointSize)
+
+        let entryLarge = AppTypography.Role.videoDetailEntryValue.uiFont(contentSizeCategory: .large)
+        let relatedLarge = AppTypography.Role.relatedVideoTitle.uiFont(contentSizeCategory: .large)
+        XCTAssertEqual(entryLarge.pointSize, 14, accuracy: 0.001)
+        XCTAssertEqual(relatedLarge.pointSize, 14, accuracy: 0.001)
+
+        XCTAssertEqual(AppTypography.Role.homeCardTitle.pointSize, 14)
+        XCTAssertEqual(AppTypography.Role.homeCardTitle.nativeWeight, .semibold)
+        XCTAssertEqual(AppTypography.Role.homeSingleTitle.pointSize, 16)
+        XCTAssertEqual(AppTypography.Role.homeSingleTitle.nativeWeight, .semibold)
+        XCTAssertEqual(AppTypography.Role.homeCardAuthor.pointSize, 13)
+        XCTAssertEqual(AppTypography.Role.homeCardAuthor.nativeWeight, .medium)
+        XCTAssertEqual(AppTypography.Role.homeCardMeta.pointSize, 12)
+        XCTAssertNil(AppTypography.Role.homeCardMeta.nativeWeight)
+
+        let homeCardLarge = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .large)
+        let homeCardA11y = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .accessibilityMedium)
+        XCTAssertEqual(homeCardLarge.pointSize, 14, accuracy: 0.001)
+        XCTAssertGreaterThan(homeCardA11y.pointSize, homeCardLarge.pointSize)
+        XCTAssertEqual(
+            AppTypography.Role.homeCardAuthor.uiFont(contentSizeCategory: .large).pointSize,
+            13,
+            accuracy: 0.001
+        )
     }
 
     @MainActor

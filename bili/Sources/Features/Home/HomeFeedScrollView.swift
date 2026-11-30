@@ -16,10 +16,12 @@ enum HomeNativeRefreshLayout {
 private struct HomeTitleScrollSample: Equatable {
     let sum: CGFloat
     let insetsTop: CGFloat
+    let isAtTop: Bool
 }
 
 struct HomeFeedScrollView<FeedContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.feedChromeTitleState) private var chromeTitleState
     @State private var isAtTop = false
@@ -41,9 +43,15 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                         feedContent: feedContent
                     )
                 }
+                .padding(.top, 6)
                 .id(HomeFeedScrollAnchor.top)
-                .background {
-                    HomeFeedWidthReader()
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { width in
+                    let updatedState = scrollActions.updateFeedContainerWidth(width, state: viewportState)
+                    if updatedState != viewportState {
+                        viewportState = updatedState
+                    }
                 }
                 .background {
                     NativeFeedRefreshControlTrigger(
@@ -64,25 +72,31 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                     .frame(width: 0, height: 0)
                 }
             }
-            .rootFloatingTabBarContentPadding()
+            .modifier(HomeFeedBottomSafeAreaPadding(isRegularWidth: horizontalSizeClass == .regular))
             .contentMargins(.top, 0, for: .scrollContent)
-            .background(HomeViewportHeightReader())
-            .homeFeedScrollPreferenceHandling(
-                viewportState: $viewportState,
-                scrollActions: scrollActions
-            )
-            .refreshable(action: viewModel.refreshFromUserPull)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top <= 0.5
-            } action: { _, atTop in
-                isAtTop = atTop
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                let updatedState = scrollActions.updateViewportHeight(height, state: viewportState)
+                if updatedState != viewportState {
+                    viewportState = updatedState
+                }
             }
+            .refreshable(action: viewModel.refreshFromUserPull)
             .onScrollGeometryChange(for: HomeTitleScrollSample.self) { geometry in
-                HomeTitleScrollSample(
-                    sum: geometry.contentOffset.y + geometry.contentInsets.top,
-                    insetsTop: geometry.contentInsets.top
+                let sum = geometry.contentOffset.y + geometry.contentInsets.top
+                return HomeTitleScrollSample(
+                    sum: sum,
+                    insetsTop: geometry.contentInsets.top,
+                    isAtTop: sum <= 0.5
                 )
             } action: { _, sample in
+                if isAtTop != sample.isAtTop {
+                    isAtTop = sample.isAtTop
+                }
+                if sample.sum > 24 {
+                    viewModel.markColdStartScrollInteractionIfNeeded()
+                }
                 chromeTitleState?.update(
                     scrollSum: sample.sum,
                     insetsTop: sample.insetsTop,
@@ -249,6 +263,19 @@ struct NativeFeedRefreshControlTrigger: UIViewRepresentable {
                 try? await Task.sleep(for: .milliseconds(40))
             }
             return nil
+        }
+    }
+}
+
+private struct HomeFeedBottomSafeAreaPadding: ViewModifier {
+    let isRegularWidth: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isRegularWidth {
+            content.safeAreaPadding(.bottom, 20)
+        } else {
+            content.rootFloatingTabBarContentPadding()
         }
     }
 }

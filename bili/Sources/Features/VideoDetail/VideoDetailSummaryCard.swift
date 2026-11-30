@@ -5,6 +5,7 @@ struct VideoDetailSummaryCard: View {
     let contentWidth: CGFloat
     let showsNetworkDiagnosticsButton: Bool
     let showsVideoInfo: Bool
+    let defaultExpandDescription: Bool
     let onShowNetworkDiagnostics: () -> Void
     let onShowCoinPicker: () -> Void
     let renderPack: VideoDetailSummaryCardRenderPack
@@ -14,6 +15,7 @@ struct VideoDetailSummaryCard: View {
         contentWidth: CGFloat,
         showsNetworkDiagnosticsButton: Bool,
         showsVideoInfo: Bool = true,
+        defaultExpandDescription: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled,
         onShowNetworkDiagnostics: @escaping () -> Void,
         onShowFavoriteFolders: @escaping () -> Void,
         onShowCoinPicker: @escaping () -> Void
@@ -22,6 +24,7 @@ struct VideoDetailSummaryCard: View {
         self.contentWidth = contentWidth
         self.showsNetworkDiagnosticsButton = showsNetworkDiagnosticsButton
         self.showsVideoInfo = showsVideoInfo
+        self.defaultExpandDescription = defaultExpandDescription
         self.onShowNetworkDiagnostics = onShowNetworkDiagnostics
         self.onShowCoinPicker = onShowCoinPicker
         renderPack = VideoDetailSummaryCardRenderPack(
@@ -31,10 +34,11 @@ struct VideoDetailSummaryCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if showsVideoInfo {
                 VideoDetailInfoBlock(
-                    store: renderPack.descriptionStore
+                    store: renderPack.descriptionStore,
+                    defaultExpanded: defaultExpandDescription
                 )
             }
 

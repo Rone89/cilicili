@@ -3,7 +3,9 @@ import SwiftUI
 struct DynamicReplyPreviewRow: View {
     @AppStorage(CommentInteractionSettings.longPressActionsEnabledKey)
     private var longPressCommentActionsEnabled = false
+    @Environment(\.commentContentOwnerMID) private var contentOwnerMID
     let reply: Comment
+    var isFullyExpandedInline: Bool = false
     var replyAction: (() -> Void)? = nil
     let showReplies: () -> Void
 
@@ -11,20 +13,29 @@ struct DynamicReplyPreviewRow: View {
         DynamicCommentText(
             content: reply.content,
             font: .caption,
-            textColor: .primary,
+            textColor: CommentPalette.bodyText,
             emoteSize: 18,
             leadingName: reply.member?.uname ?? "Unknown",
-            leadingNameColor: .secondary,
+            leadingNameColor: CommentPalette.previewAuthorName,
+            showsLeadingUPBadge: isContentOwnerReply,
             typographyRole: .metadata,
+            leadingNameTypographyRole: .commentPreviewAuthor,
             onNonLinkTap: commentTapAction
         )
-        .lineLimit(2)
+        .lineLimit(isFullyExpandedInline ? nil : 2)
+        .fixedSize(horizontal: false, vertical: true)
         .commentActionsMenu(
             longPressEnabled: longPressCommentActionsEnabled,
             text: reply.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: reply
         )
+    }
+
+    private var isContentOwnerReply: Bool {
+        guard let contentOwnerMID, contentOwnerMID > 0 else { return false }
+        return reply.member?.videoOwner?.mid == contentOwnerMID
     }
 
     private var commentTapAction: () -> Void {
@@ -33,8 +44,6 @@ struct DynamicReplyPreviewRow: View {
 }
 
 struct DynamicCommentReplyPreviewContainer<Content: View>: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
-
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -46,11 +55,11 @@ struct DynamicCommentReplyPreviewContainer<Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 11)
+        .padding(.leading, 10)
         .background(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(appTintColor.opacity(0.42))
-                .frame(width: 3)
+            Capsule()
+                .fill(Color(uiColor: .separator).opacity(0.65))
+                .frame(width: 2)
                 .padding(.vertical, 2)
         }
         .padding(.horizontal, 8)

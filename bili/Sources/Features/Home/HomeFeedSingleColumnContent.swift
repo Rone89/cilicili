@@ -22,33 +22,26 @@ struct HomeFeedSingleColumnContent: View {
     var body: some View {
         Group {
             if metrics.singleColumnColumns.count > 1 {
-                LazyVGrid(
-                    columns: metrics.singleColumnColumns,
-                    alignment: .leading,
-                    spacing: metrics.singleColumnGridSpacing
-                ) {
-                    ForEach(cells) { cell in
-                        if visibleLastSeenMarkerIndex == cell.index {
-                            HomeFeedLastSeenMarkerCard(
-                                metrics: metrics,
-                                action: actions.onRefreshFromLastSeenMarker
-                            )
+                if let markerIndex = visibleLastSeenMarkerIndex,
+                   let splitOffset = cells.firstIndex(where: { $0.index == markerIndex }) {
+                    let beforeCells = Array(cells.prefix(splitOffset))
+                    let afterCells = Array(cells.dropFirst(splitOffset))
+                    LazyVStack(spacing: metrics.singleColumnGridSpacing) {
+                        if !beforeCells.isEmpty {
+                            singleColumnGrid(cells: beforeCells, includesLoadingMore: false)
                         }
 
-                        HomeFeedSingleColumnCard(
+                        HomeFeedLastSeenMarkerCard(
                             metrics: metrics,
-                            cell: cell,
-                            isFirstCell: cell.id == cells.first?.id,
-                            loadMoreTriggerCellID: loadMoreTriggerCellID,
-                            actions: actions
+                            action: actions.onRefreshFromLastSeenMarker
                         )
-                    }
 
-                    if isLoadingMore {
-                        InlineLoadingStateView(title: "正在加载更多")
-                            .padding(.vertical, 8)
-                            .gridCellColumns(metrics.singleColumnColumns.count)
+                        if !afterCells.isEmpty || isLoadingMore {
+                            singleColumnGrid(cells: afterCells, includesLoadingMore: isLoadingMore)
+                        }
                     }
+                } else {
+                    singleColumnGrid(cells: cells, includesLoadingMore: isLoadingMore)
                 }
             } else {
                 LazyVStack(spacing: 0) {
@@ -58,8 +51,7 @@ struct HomeFeedSingleColumnContent: View {
                                 metrics: metrics,
                                 action: actions.onRefreshFromLastSeenMarker
                             )
-                            .padding(.top, metrics.mode == .borderedSingleColumn ? 6 : 9)
-                            .padding(.bottom, metrics.mode == .borderedSingleColumn ? 6 : 14)
+                            .padding(.vertical, metrics.mode == .borderedSingleColumn ? 6 : 8)
                         }
 
                         HomeFeedSingleColumnCard(
@@ -69,6 +61,7 @@ struct HomeFeedSingleColumnContent: View {
                             loadMoreTriggerCellID: loadMoreTriggerCellID,
                             actions: actions
                         )
+                        .equatable()
                     }
 
                     if isLoadingMore {
@@ -83,5 +76,33 @@ struct HomeFeedSingleColumnContent: View {
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.top, 0)
         .padding(.bottom, 18)
+    }
+
+    private func singleColumnGrid(
+        cells gridCells: [HomeVideoCellModel],
+        includesLoadingMore: Bool
+    ) -> some View {
+        LazyVGrid(
+            columns: metrics.singleColumnColumns,
+            alignment: .leading,
+            spacing: metrics.singleColumnGridSpacing
+        ) {
+            ForEach(gridCells) { cell in
+                HomeFeedSingleColumnCard(
+                    metrics: metrics,
+                    cell: cell,
+                    isFirstCell: cell.id == cells.first?.id,
+                    loadMoreTriggerCellID: loadMoreTriggerCellID,
+                    actions: actions
+                )
+                .equatable()
+            }
+
+            if includesLoadingMore {
+                InlineLoadingStateView(title: "正在加载更多")
+                    .padding(.vertical, 8)
+                    .gridCellColumns(metrics.singleColumnColumns.count)
+            }
+        }
     }
 }

@@ -50,11 +50,21 @@ enum AppTypography {
         case videoDetailTitle
         case feedVideoTitle
         case compactVideoTitle
+        case homeCardTitle
+        case homeSingleTitle
         case dynamicBody
         case author
         case compactAuthor
+        case homeCardAuthor
+        case homeCardMeta
         case commentAuthor
+        case commentPreviewAuthor
         case commentBody
+        case commentMeta
+        case videoDetailMetaAuthor
+        case videoDetailBody
+        case videoDetailEntryValue
+        case relatedVideoTitle
         case metadata
         case tertiaryMetadata
         case action
@@ -75,15 +85,16 @@ enum AppTypography {
                 return 34
             case .navigationTitle, .sectionTitle, .videoDetailTitle, .dynamicBody, .messageBody:
                 return 17
-            case .liveRoomTitle, .messageName, .settingsRow:
+            case .liveRoomTitle, .messageName, .settingsRow, .homeSingleTitle:
                 return 16
             case .feedVideoTitle, .author, .commentBody:
                 return 15
-            case .compactVideoTitle, .commentAuthor, .liveChatBody, .messagePreview:
+            case .compactVideoTitle, .homeCardTitle, .commentAuthor, .liveChatBody, .messagePreview,
+                 .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
                 return 14
-            case .liveChatName, .settingsSubtitle:
+            case .liveChatName, .homeCardAuthor, .settingsSubtitle, .commentPreviewAuthor, .videoDetailMetaAuthor:
                 return 13
-            case .compactAuthor, .metadata, .action, .diagnostic:
+            case .compactAuthor, .metadata, .homeCardMeta, .commentMeta, .action, .diagnostic:
                 return 12
             case .tertiaryMetadata, .badge:
                 return 11
@@ -98,22 +109,23 @@ enum AppTypography {
             switch self {
             case .pageTitle:
                 return .largeTitle
-            case .videoDetailTitle:
-                return .title3
-            case .navigationTitle, .sectionTitle, .feedVideoTitle, .liveRoomTitle, .messageName:
+            case .videoDetailTitle, .navigationTitle, .sectionTitle, .feedVideoTitle, .homeSingleTitle, .liveRoomTitle, .messageName:
                 return .headline
-            case .compactVideoTitle, .commentAuthor, .liveChatBody, .messagePreview:
+            case .compactVideoTitle, .homeCardTitle, .commentAuthor, .commentBody, .liveChatBody, .messagePreview,
+                 .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
                 return .subheadline
-            case .dynamicBody, .commentBody, .messageBody, .settingsRow:
+            case .dynamicBody, .messageBody, .settingsRow:
                 return .body
             case .author:
                 return .subheadline
-            case .compactAuthor, .liveChatName:
+            case .compactAuthor, .homeCardAuthor, .liveChatName, .videoDetailMetaAuthor:
                 return .footnote
-            case .metadata, .settingsSubtitle:
+            case .metadata, .commentPreviewAuthor, .settingsSubtitle:
                 return .footnote
             case .action:
                 return .subheadline
+            case .commentMeta, .homeCardMeta:
+                return .caption
             case .tertiaryMetadata:
                 return .caption
             case .badge:
@@ -127,22 +139,23 @@ enum AppTypography {
             switch self {
             case .pageTitle:
                 return .largeTitle
-            case .videoDetailTitle:
-                return .title3
-            case .navigationTitle, .sectionTitle, .feedVideoTitle, .liveRoomTitle, .messageName:
+            case .videoDetailTitle, .navigationTitle, .sectionTitle, .feedVideoTitle, .homeSingleTitle, .liveRoomTitle, .messageName:
                 return .headline
-            case .compactVideoTitle, .commentAuthor, .liveChatBody, .messagePreview:
+            case .compactVideoTitle, .homeCardTitle, .commentAuthor, .commentBody, .liveChatBody, .messagePreview,
+                 .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
                 return .subheadline
-            case .dynamicBody, .commentBody, .messageBody, .settingsRow:
+            case .dynamicBody, .messageBody, .settingsRow:
                 return .body
             case .author:
                 return .subheadline
-            case .compactAuthor, .liveChatName:
+            case .compactAuthor, .homeCardAuthor, .liveChatName, .videoDetailMetaAuthor:
                 return .footnote
-            case .metadata, .settingsSubtitle:
+            case .metadata, .commentPreviewAuthor, .settingsSubtitle:
                 return .footnote
             case .action:
                 return .subheadline
+            case .commentMeta, .homeCardMeta:
+                return .caption1
             case .tertiaryMetadata:
                 return .caption1
             case .badge:
@@ -156,12 +169,25 @@ enum AppTypography {
             switch self {
             case .pageTitle:
                 return .bold
-            case .videoDetailTitle, .compactVideoTitle, .commentAuthor, .badge:
+            case .videoDetailTitle, .compactVideoTitle, .homeCardTitle, .homeSingleTitle,
+                 .commentAuthor, .badge, .videoDetailMetaAuthor:
                 return .semibold
-            case .liveChatName:
+            case .liveChatName, .homeCardAuthor, .commentPreviewAuthor, .videoDetailEntryValue, .relatedVideoTitle:
                 return .medium
             default:
                 return nil
+            }
+        }
+
+        /// Roles whose HIG size sits between system text styles: a fixed base size
+        /// scaled by the matching style's `UIFontMetrics`, so Dynamic Type still applies.
+        var usesScaledCustomBase: Bool {
+            switch self {
+            case .commentAuthor, .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle,
+                 .homeCardTitle, .homeSingleTitle, .homeCardAuthor, .homeCardMeta:
+                return true
+            default:
+                return false
             }
         }
 
@@ -178,6 +204,10 @@ enum AppTypography {
 
         func uiFont(contentSizeCategory: UIContentSizeCategory) -> UIFont {
             let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+            if usesScaledCustomBase {
+                let baseFont = UIFont.systemFont(ofSize: pointSize, weight: (nativeWeight ?? .regular).uiKitWeight)
+                return UIFontMetrics(forTextStyle: nativeUITextStyle).scaledFont(for: baseFont, compatibleWith: traits)
+            }
             let preferredFont = UIFont.preferredFont(
                 forTextStyle: nativeUITextStyle,
                 compatibleWith: traits
@@ -242,10 +272,15 @@ enum AppTypography {
 }
 
 private struct AppTypographyModifier: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let role: AppTypography.Role
 
     func body(content: Content) -> some View {
-        content.font(role.nativeFont())
+        if role.usesScaledCustomBase {
+            content.font(Font(role.uiFont(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)))
+        } else {
+            content.font(role.nativeFont())
+        }
     }
 }
 

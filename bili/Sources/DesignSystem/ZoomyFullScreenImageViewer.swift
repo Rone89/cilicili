@@ -1264,8 +1264,13 @@ private enum ZoomyShareItemBuilder {
 }
 
 @MainActor
-private enum ZoomyPhotoLibrarySaver {
-    static func save(_ snapshot: ZoomyViewerMediaSnapshot) async -> Bool {
+enum ZoomyPhotoLibrarySaver {
+    static func saveImage(_ image: UIImage) async -> Bool {
+        guard await requestAddAuthorization() else { return false }
+        return await saveStaticImage(image)
+    }
+
+    fileprivate static func save(_ snapshot: ZoomyViewerMediaSnapshot) async -> Bool {
         guard await requestAddAuthorization() else { return false }
 
         if snapshot.isLivePhoto,

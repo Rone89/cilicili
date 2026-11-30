@@ -1,10 +1,5 @@
 import SwiftUI
 
-enum MediaContentShadowSettings {
-    // Keep the original key so existing image shadow preferences also apply to video covers.
-    static let storageKey = "cc.bili.dynamicImageShadowEnabled.v1"
-}
-
 enum MediaShadowLevel {
     case control
     case subtle
@@ -78,12 +73,11 @@ private struct MediaShadowModifier: ViewModifier {
 }
 
 private struct MediaContentShadowModifier: ViewModifier {
-    @AppStorage(MediaContentShadowSettings.storageKey) private var shadowEnabled = true
     let level: MediaShadowLevel
     let opacityScale: Double
 
     func body(content: Content) -> some View {
-        content.mediaShadow(level, opacityScale: shadowEnabled ? opacityScale : 0)
+        content
     }
 }
 

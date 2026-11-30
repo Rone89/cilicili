@@ -1,6 +1,19 @@
 import SwiftUI
 
-struct HomeFeedLayoutMetrics {
+struct HomeFeedLayoutMetrics: Equatable {
+    static func == (lhs: HomeFeedLayoutMetrics, rhs: HomeFeedLayoutMetrics) -> Bool {
+        lhs.mode == rhs.mode
+            && lhs.doubleColumns.count == rhs.doubleColumns.count
+            && lhs.singleColumnColumns.count == rhs.singleColumnColumns.count
+            && lhs.singleColumnGridSpacing == rhs.singleColumnGridSpacing
+            && lhs.feedSpacing == rhs.feedSpacing
+            && lhs.feedHorizontalPadding == rhs.feedHorizontalPadding
+            && lhs.singleColumnHorizontalPadding == rhs.singleColumnHorizontalPadding
+            && lhs.maxContentWidth == rhs.maxContentWidth
+            && lhs.singleColumnFixedCoverSize == rhs.singleColumnFixedCoverSize
+            && lhs.doubleColumnFixedCoverSize == rhs.doubleColumnFixedCoverSize
+            && lhs.borderedSingleColumnCoverSize == rhs.borderedSingleColumnCoverSize
+    }
     let mode: HomeFeedLayout
     let doubleColumns: [GridItem]
     let feedColumns: [GridItem]
@@ -104,11 +117,11 @@ struct HomeFeedLayoutMetrics {
         case .doubleColumn:
             feedColumns = doubleColumns
             feedSpacing = 22
-            feedHorizontalPadding = effectiveInset
+            feedHorizontalPadding = tier == .compact ? min(effectiveInset, 16) : effectiveInset
         case .borderedDoubleColumn:
             feedColumns = doubleColumns
             feedSpacing = 18
-            feedHorizontalPadding = effectiveInset
+            feedHorizontalPadding = tier == .compact ? min(effectiveInset, 16) : effectiveInset
         }
 
         let effectiveContainerWidth = maxContentWidth.map { min(containerWidth, $0) } ?? containerWidth

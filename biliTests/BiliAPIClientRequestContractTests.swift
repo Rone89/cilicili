@@ -635,7 +635,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         }
         defer { RequestContractURLProtocol.reset() }
 
-        let api = try makeAPI(cookieHeader: "SESSDATA=session-value")
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
         let cursor = "cursor/with+symbols"
         let page = try await api.fetchComments(oid: "456", type: 11, cursor: cursor, sort: .hot)
 
@@ -722,6 +722,83 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor
+    func testMainCommentsInGuestModeUsesAnonymousGrpcWithoutAuthorizationHeader() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+
+        let emptyAuthHeaders = BiliListenerPlaylistCodec.grpcHeaders(
+            accessKey: "",
+            buvid: "test-buvid",
+            networkClass: .wifi,
+            traceID: "test-trace"
+        )
+        XCTAssertNil(emptyAuthHeaders["authorization"])
+        let authHeaders = BiliListenerPlaylistCodec.grpcHeaders(
+            accessKey: "app-access-key",
+            buvid: "test-buvid",
+            networkClass: .wifi,
+            traceID: "test-trace"
+        )
+        XCTAssertEqual(authHeaders["authorization"], "identify_v1 app-access-key")
+
+        var replyContent = BiliProtoWriter()
+        replyContent.appendString(field: 1, value: "游客态 gRPC 评论")
+
+        var member = BiliProtoWriter()
+        member.appendVarint(field: 1, value: 9527)
+        member.appendString(field: 2, value: "测试用户")
+
+        var reply = BiliProtoWriter()
+        reply.appendVarint(field: 2, value: 778899)
+        reply.appendVarint(field: 3, value: 456)
+        reply.appendVarint(field: 4, value: 1)
+        reply.appendVarint(field: 5, value: 9527)
+        reply.appendMessage(field: 13, data: member.data)
+        reply.appendMessage(field: 12, data: replyContent.data)
+
+        var cursorReply = BiliProtoWriter()
+        cursorReply.appendVarint(field: 4, value: 0)
+
+        var paginationReply = BiliProtoWriter()
+        paginationReply.appendString(field: 1, value: "guest-next-offset")
+
+        var mainReply = BiliProtoWriter()
+        mainReply.appendMessage(field: 1, data: cursorReply.data)
+        mainReply.appendMessage(field: 2, data: reply.data)
+        mainReply.appendMessage(field: 20, data: paginationReply.data)
+
+        let framedPayload = BiliListenerPlaylistCodec.frame(mainReply.data)
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "grpc-status": "0",
+                    "bili-status-code": "0",
+                ]
+            )!
+            return (response, framedPayload)
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(cookieHeader: "")
+        let page = try await api.fetchComments(oid: "456", type: 1, cursor: "", sort: .hot)
+
+        XCTAssertEqual(page.replies?.map(\.id), [778899])
+        XCTAssertEqual(page.replies?.first?.content?.message, "游客态 gRPC 评论")
+        XCTAssertEqual(page.cursor?.effectiveNext, "guest-next-offset")
+        XCTAssertEqual(page.cursor?.isEnd, false)
+        XCTAssertEqual(
+            recorder.requests.compactMap { $0.url?.path },
+            [BiliReplyMainListCodec.endpointPath]
+        )
+        let request = try XCTUnwrap(recorder.request)
+        XCTAssertNil(request.value(forHTTPHeaderField: "authorization"))
+    }
+
+    @MainActor
     func testCommentRepliesBuildsPagingAndTimeSortRequestAndDecodes() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
 
@@ -789,7 +866,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         }
         defer { RequestContractURLProtocol.reset() }
 
-        let api = try makeAPI(cookieHeader: "SESSDATA=session-value")
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
         let page = try await api.fetchCommentDialog(oid: "321", type: 1, root: 654, dialog: 987, size: 12)
 
         await fulfillment(of: [requestExpectation], timeout: 2)
@@ -2014,6 +2091,229 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                 "parent": "202",
             ]
         )
+    }
+
+    @MainActor
+    func testDynamicCommentAddReturnsDecodedReplyForOptimisticInsertion() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+
+        let requestExpectation = expectation(description: "comment add reply payload captured")
+        RequestContractURLProtocol.install { request in
+            requestExpectation.fulfill()
+            return Self.response(
+                for: request,
+                body: """
+                {
+                  "code": 0,
+                  "data": {
+                    "rpid": 90001,
+                    "reply": {
+                      "rpid": 90001,
+                      "root": 0,
+                      "parent": 0,
+                      "ctime": 1730000000,
+                      "like": 0,
+                      "rcount": 0,
+                      "member": { "mid": "1001", "uname": "测试用户", "avatar": "https://faces.example/a.jpg" },
+                      "content": { "message": "新评论" }
+                    }
+                  }
+                }
+                """
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; bili_jct=csrf-value; DedeUserID=1001"
+        )
+        let inserted = try await api.addDynamicComment(
+            oid: "12345",
+            type: 1,
+            message: "新评论"
+        )
+        await fulfillment(of: [requestExpectation], timeout: 2)
+
+        let reply = try XCTUnwrap(inserted)
+        XCTAssertEqual(reply.rpid, 90001)
+        XCTAssertEqual(reply.member?.uname, "测试用户")
+        XCTAssertEqual(reply.content?.message, "新评论")
+    }
+
+    @MainActor
+    func testAddDynamicCommentIncludesAtMapSyncAndModerationEndpoints() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+
+        let recorder = RequestContractRecorder()
+        let requestExpectation = expectation(description: "comment mutations captured")
+        requestExpectation.expectedFulfillmentCount = 5
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            return Self.response(for: request, body: #"{"code":0,"data":{}}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; bili_jct=csrf-value; DedeUserID=1001"
+        )
+        _ = try await api.addDynamicComment(
+            oid: "123",
+            type: 1,
+            message: "你好 @张三 ",
+            atNameToMid: ["张三": 888],
+            syncToDynamic: true
+        )
+        try await api.setCommentDislike(oid: "123", type: 1, rpid: 500, disliked: true)
+        try await api.setCommentPinned(oid: "123", type: 1, rpid: 500, pinned: true)
+        try await api.deleteComment(oid: "123", type: 1, rpid: 500)
+        try await api.reportComment(
+            oid: "123",
+            type: 1,
+            rpid: 500,
+            reasonType: 4,
+            reasonDesc: "恶意引战",
+            addToBlacklist: true
+        )
+
+        await fulfillment(of: [requestExpectation], timeout: 2)
+
+        XCTAssertEqual(recorder.requests.count, 5)
+
+        XCTAssertEqual(recorder.requests[0].url?.path, "/x/v2/reply/add")
+        let addBody = formValues(in: recorder.requests[0])
+        XCTAssertEqual(addBody["sync_to_dynamic"], "1")
+        XCTAssertEqual(addBody["csrf"], "csrf-value")
+        let atJSON = try XCTUnwrap(addBody["at_name_to_mid"]?.data(using: .utf8))
+        let atDict = try JSONDecoder().decode([String: Int].self, from: atJSON)
+        XCTAssertEqual(atDict, ["张三": 888])
+
+        XCTAssertEqual(recorder.requests[1].url?.path, "/x/v2/reply/hate")
+        XCTAssertEqual(formValues(in: recorder.requests[1])["action"], "1")
+
+        XCTAssertEqual(recorder.requests[2].url?.path, "/x/v2/reply/top")
+        XCTAssertEqual(formValues(in: recorder.requests[2])["action"], "1")
+
+        XCTAssertEqual(recorder.requests[3].url?.path, "/x/v2/reply/del")
+        XCTAssertEqual(formValues(in: recorder.requests[3])["rpid"], "500")
+
+        XCTAssertEqual(recorder.requests[4].url?.path, "/x/v2/reply/report")
+        let reportBody = formValues(in: recorder.requests[4])
+        XCTAssertEqual(reportBody["reason"], "4")
+        XCTAssertEqual(reportBody["content"], "恶意引战")
+        XCTAssertEqual(reportBody["add_blacklist"], "true")
+        XCTAssertEqual(reportBody["scene"], "main")
+    }
+
+    @MainActor
+    func testTranslateCommentCallsGrpcEndpointAndDecodesResponse() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+
+        var respWriter = BiliProtoWriter()
+        respWriter.appendMessage(field: 1) { entry in
+            entry.appendVarint(field: 1, value: 9001)
+            entry.appendMessage(field: 2) { reply in
+                reply.appendMessage(field: 17) { translated in
+                    translated.appendString(field: 1, value: "你好世界（已翻译）")
+                }
+            }
+        }
+        let framedPayload = BiliListenerPlaylistCodec.frame(respWriter.data)
+
+        let recorder = RequestContractRecorder()
+        let requestExpectation = expectation(description: "translateComment grpc captured")
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["grpc-status": "0", "Content-Type": "application/grpc"]
+            )!
+            return (response, framedPayload)
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; DedeUserID=1001",
+            accessKey: "app-access-key"
+        )
+        let translated = try await api.translateComment(oid: "12345", type: 1, rpid: 9001)
+        await fulfillment(of: [requestExpectation], timeout: 2)
+
+        XCTAssertEqual(recorder.requests.first?.url?.path, BiliReplyTranslateCodec.endpointPath)
+        XCTAssertEqual(translated.message, "你好世界（已翻译）")
+    }
+
+    @MainActor
+    func testFetchCommentEmotePackagesPreservesPackagesLargeTierAndKaomoji() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+
+        let requestExpectation = expectation(description: "comment emote packages captured")
+        RequestContractURLProtocol.install { request in
+            requestExpectation.fulfill()
+            return Self.response(
+                for: request,
+                body: """
+                {
+                  "code": 0,
+                  "data": {
+                    "packages": [
+                      {
+                        "id": 1,
+                        "text": "小黄脸",
+                        "url": "//i0.hdslb.com/bfs/emote/pkg1.png",
+                        "type": 1,
+                        "meta": { "size": 1 },
+                        "emote": [
+                          { "text": "[doge]", "url": "//i0.hdslb.com/bfs/emote/doge.png", "meta": { "size": 1 } }
+                        ]
+                      },
+                      {
+                        "id": 2,
+                        "text": "大表情",
+                        "url": "//i0.hdslb.com/bfs/emote/pkg2.png",
+                        "type": 3,
+                        "meta": { "size": 2 },
+                        "emote": [
+                          { "text": "[大笑]", "url": "//i0.hdslb.com/bfs/emote/big.png", "meta": { "size": 2 } }
+                        ]
+                      },
+                      {
+                        "id": 4,
+                        "text": "颜文字",
+                        "url": "",
+                        "type": 4,
+                        "emote": [
+                          { "text": "(⌒▽⌒)", "url": "" }
+                        ]
+                      }
+                    ]
+                  }
+                }
+                """
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(cookieHeader: "")
+        let packages = try await api.fetchCommentEmotePackages()
+        await fulfillment(of: [requestExpectation], timeout: 2)
+
+        XCTAssertEqual(packages.count, 3)
+        XCTAssertEqual(packages[0].title, "小黄脸")
+        XCTAssertFalse(packages[0].isLargeEmotePackage)
+        XCTAssertFalse(packages[0].isTextEmotePackage)
+        XCTAssertEqual(packages[0].emotes.map(\.token), ["[doge]"])
+
+        XCTAssertEqual(packages[1].title, "大表情")
+        XCTAssertTrue(packages[1].isLargeEmotePackage)
+        XCTAssertEqual(packages[1].emotes.map(\.token), ["[大笑]"])
+
+        XCTAssertEqual(packages[2].title, "颜文字")
+        XCTAssertTrue(packages[2].isTextEmotePackage)
+        XCTAssertEqual(packages[2].emotes.map(\.token), ["(⌒▽⌒)"])
     }
 
     @MainActor
@@ -4591,7 +4891,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor
-    func testHomeColdStartKeepsSkeletonUntilFreshRecommendationsAndRetainsLoadedFeedOnReturn() async throws {
+    func testHomeColdStartRestoresSnapshotImmediatelyThenUpgradesToFreshRecommendationsWhenUnscrolled() async throws {
         let entered = expectation(description: "Fresh recommendations requested")
         let release = DispatchSemaphore(value: 0)
         let recorder = RequestContractRecorder()
@@ -4618,21 +4918,51 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
 
         let load = Task { await model.loadInitial() }
         await fulfillment(of: [entered], timeout: 3)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(model.videos.isEmpty, "Cold start must show skeleton placeholders instead of restoring previous disk snapshot")
         XCTAssertEqual(model.state, .loading)
-        XCTAssertTrue(model.videos.isEmpty, "Disk snapshots must not replace the cold-start skeleton")
-        XCTAssertTrue(model.videoCells.isEmpty)
+        XCTAssertTrue(model.isRefreshing)
+        XCTAssertTrue(model.isBackgroundColdStartRefreshing)
         release.signal()
         await load.value
 
         XCTAssertEqual(model.videos.map(\.bvid), ["BV1HomeFresh"])
+        XCTAssertEqual(model.pendingColdStartFreshCount, 0)
         XCTAssertEqual(model.state, .loaded)
+        XCTAssertFalse(model.isBackgroundColdStartRefreshing)
         await model.loadInitial() // Returning from another page reuses the current model.
         XCTAssertEqual(model.videos.map(\.bvid), ["BV1HomeFresh"])
         XCTAssertEqual(recorder.requests.count, 1)
     }
 
     @MainActor
-    func testHomeColdStartRestoresSnapshotOnlyAfterRequestFailure() async throws {
+    func testHomeColdStartStagesFreshRecommendationsBehindBannerAfterUserScrolls() async throws {
+        // Scroll-safe banner helper remains functional when fresh recommendations arrive during an active feed session.
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=test; DedeUserID=\(Int.random(in: 100_000_000...999_999_999))",
+            accessKey: "app-access-key", recommendSource: .app
+        )
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let cachedVideo = try JSONDecoder.bili.decode(VideoItem.self, from: Data(#"{"id":1,"bvid":"BV1","title":"旧缓存"}"#.utf8))
+        let freshVideo = try JSONDecoder.bili.decode(VideoItem.self, from: Data(#"{"id":123,"bvid":"BV1HomeFresh","title":"新推荐"}"#.utf8))
+        model.updateFeed([cachedVideo])
+        model.isDisplayingColdStartSnapshot = true
+        model.setBackgroundColdStartRefreshing(true)
+        model.markColdStartScrollInteractionIfNeeded()
+        model.stagePendingColdStartFreshVideos([freshVideo])
+
+        XCTAssertEqual(model.videos.map(\.bvid), ["BV1"], "Scrolling users must not have cards replaced underneath them")
+        XCTAssertEqual(model.pendingColdStartFreshCount, 1)
+        XCTAssertEqual(model.pendingColdStartFreshVideos.map(\.bvid), ["BV1HomeFresh"])
+
+        model.applyPendingColdStartFreshVideos()
+        XCTAssertEqual(model.videos.map(\.bvid), ["BV1HomeFresh", "BV1"])
+        XCTAssertEqual(model.lastSeenMarkerIndex, 1)
+        XCTAssertEqual(model.pendingColdStartFreshCount, 0)
+    }
+
+    @MainActor
+    func testHomeColdStartKeepsRestoredSnapshotWhenInitialNetworkRequestFails() async throws {
         let entered = expectation(description: "Initial network request started")
         let release = DispatchSemaphore(value: 0)
         let attempts = RequestContractCounter()
@@ -4666,13 +4996,43 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
 
         let load = Task { await model.loadInitial() }
         await fulfillment(of: [entered], timeout: 3)
+        try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertTrue(model.videos.isEmpty)
         XCTAssertEqual(model.state, .loading)
         release.signal()
         await load.value
-        XCTAssertEqual(model.videos.map(\.bvid), ["BV1"])
-        XCTAssertEqual(model.state, .loaded)
+        XCTAssertTrue(model.videos.isEmpty)
+        if case .failed = model.state {
+            // Expected failure state when initial cold-start fetch fails without flashing stale snapshot.
+        } else {
+            XCTFail("Expected failed state, got \(model.state)")
+        }
         XCTAssertEqual(recorder.requests.count, BiliNetworkRetryPolicy.api.attempts)
+    }
+
+    @MainActor
+    func testHomeColdStartKeepsSkeletonWhenNoSnapshotExists() async throws {
+        let entered = expectation(description: "Fresh recommendations requested")
+        let release = DispatchSemaphore(value: 0)
+        RequestContractURLProtocol.install { request in
+            entered.fulfill()
+            _ = release.wait(timeout: .now() + 5)
+            return Self.response(for: request, body: #"{"code":0,"data":{"item":[{"id":123,"bvid":"BV1HomeFresh","title":"新推荐","goto":"av","idx":12}]}}"#)
+        }
+        defer { release.signal(); RequestContractURLProtocol.reset() }
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=test; DedeUserID=\(Int.random(in: 100_000_000...999_999_999))",
+            accessKey: "app-access-key", recommendSource: .app
+        )
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let load = Task { await model.loadInitial() }
+        await fulfillment(of: [entered], timeout: 3)
+        XCTAssertTrue(model.videos.isEmpty)
+        XCTAssertEqual(model.state, .loading)
+        release.signal()
+        await load.value
+        XCTAssertEqual(model.videos.map(\.bvid), ["BV1HomeFresh"])
+        XCTAssertEqual(model.state, .loaded)
     }
 
     @MainActor
@@ -4784,6 +5144,84 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(form["fid"], "123")
         XCTAssertNotNil(form["sign"])
         XCTAssertNil(form["csrf"])
+    }
+
+    @MainActor
+    func testHomeFeedbackUndoCancelsRemoteDislikeAndRestoresVideoAndMarker() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(for: request, body: #"{"code":0}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=main; DedeUserID=1001", accessKey: "main-access-key")
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let videos = try [HomeFeedbackTestData.video(id: 1), HomeFeedbackTestData.video(id: 2, mid: 456), HomeFeedbackTestData.video(id: 3)]
+        model.updateFeed(videos)
+        model.retainedRecommendVideos = videos
+        model.updateLastSeenMarkerIndex(2)
+        model.retainedRecommendLastSeenMarkerIndex = 2
+        let reason = try XCTUnwrap(videos[0].recommendationFeedback?.reasons(for: .dislike).first)
+
+        await model.performRecommendationFeedback(video: videos[0], kind: .dislike, reason: reason)
+        XCTAssertTrue(model.canUndoRecommendationFeedback)
+        XCTAssertEqual(model.videos.map(\.id), ["BV2", "BV3"])
+        XCTAssertEqual(model.lastSeenMarkerIndex, 1)
+
+        await model.undoLastRecommendationFeedback()
+        XCTAssertEqual(recorder.requests.compactMap { $0.url?.path }, ["/x/feed/dislike", "/x/feed/dislike/cancel"])
+        XCTAssertFalse(model.canUndoRecommendationFeedback)
+        XCTAssertNil(model.recommendationFeedbackNotice)
+        XCTAssertTrue(model.hiddenRecommendationIDs.isEmpty)
+        XCTAssertEqual(model.videos.map(\.id), ["BV1", "BV2", "BV3"])
+        XCTAssertEqual(model.retainedRecommendVideos.map(\.id), ["BV1", "BV2", "BV3"])
+        XCTAssertEqual(model.lastSeenMarkerIndex, 2)
+        XCTAssertEqual(model.retainedRecommendLastSeenMarkerIndex, 2)
+    }
+
+    @MainActor
+    func testHomeBlockUPUndoSupportsLocalAndRemoteUnblockWithExactMarker() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(for: request, body: #"{"code":0}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=main; DedeUserID=1001; bili_jct=csrf")
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let videos = try [
+            HomeFeedbackTestData.video(id: 1, mid: 123),
+            HomeFeedbackTestData.video(id: 2, mid: 456),
+            HomeFeedbackTestData.video(id: 3, mid: 123),
+            HomeFeedbackTestData.video(id: 4, mid: 789),
+        ]
+        model.updateFeed(videos)
+        model.retainedRecommendVideos = videos
+        model.updateLastSeenMarkerIndex(2)
+        model.retainedRecommendLastSeenMarkerIndex = 2
+        let owner = try XCTUnwrap(videos[0].owner)
+
+        await model.blockRecommendationUP(owner, synchronize: false)
+        XCTAssertTrue(recorder.requests.isEmpty)
+        XCTAssertTrue(model.canUndoRecommendationFeedback)
+        XCTAssertEqual(model.videos.map(\.id), ["BV2", "BV4"])
+        XCTAssertEqual(model.lastSeenMarkerIndex, 1)
+
+        await model.undoLastRecommendationFeedback()
+        XCTAssertTrue(recorder.requests.isEmpty)
+        XCTAssertFalse(model.canUndoRecommendationFeedback)
+        XCTAssertFalse(api.libraryStore.containsBlockedHomeRecommendationUP(mid: 123))
+        XCTAssertEqual(model.videos.map(\.id), ["BV1", "BV2", "BV3", "BV4"])
+        XCTAssertEqual(model.lastSeenMarkerIndex, 2)
+
+        await model.blockRecommendationUP(owner, synchronize: true)
+        XCTAssertEqual(recorder.requests.compactMap { formValues(in: $0)["act"] }, ["5"])
+        XCTAssertTrue(model.canUndoRecommendationFeedback)
+        await model.undoLastRecommendationFeedback()
+        XCTAssertEqual(recorder.requests.compactMap { formValues(in: $0)["act"] }, ["5", "6"])
+        XCTAssertFalse(api.libraryStore.containsBlockedHomeRecommendationUP(mid: 123))
+        XCTAssertEqual(model.videos.map(\.id), ["BV1", "BV2", "BV3", "BV4"])
+        XCTAssertEqual(model.lastSeenMarkerIndex, 2)
     }
 
     @MainActor

@@ -1,5 +1,6 @@
 import AVFoundation
 import QuartzCore
+import SwiftUI
 import UIKit
 import XCTest
 @testable import bili
@@ -597,6 +598,92 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
 
         XCTAssertEqual(layer.frame, CGRect(origin: .zero, size: targetSize))
         XCTAssertTrue(layer.animationKeys()?.isEmpty ?? true)
+    }
+
+    func testPausedHeaderFadeCoverTracksSlidingPlayerBoundsAndResolvesLightPageColorScheme() throws {
+        let dependencies = AppDependencies()
+        let runtime = VideoDetailRuntimeSettingsStore()
+        let detail = try makeDetail(dependencies: dependencies)
+        let player = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/fade-probe.mp4")!,
+            audioURL: nil,
+            title: "Fade probe",
+            referer: "https://www.bilibili.com"
+        )
+        let host = makeShellHost(
+            player: player,
+            detail: detail,
+            dependencies: dependencies,
+            runtime: runtime
+        )
+        host.frame = CGRect(x: 0, y: 0, width: 440, height: 248)
+        // Simulate `.environment(\.colorScheme, .dark)` applied around `VideoDetailShellSurfaceRepresentable`.
+        host.overrideUserInterfaceStyle = .dark
+        host.setPageColorScheme(.light)
+        host.layoutIfNeeded()
+
+        let expectedLightBg = UIColor(VideoDetailTheme.background)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        let expectedDarkBg = UIColor(VideoDetailTheme.background)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.backgroundColor, expectedLightBg)
+
+        host.setPageColorScheme(.dark)
+        XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.backgroundColor, expectedDarkBg)
+        host.setPageColorScheme(.light)
+        XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.backgroundColor, expectedLightBg)
+
+        let config = VideoDetailContentSheetConfiguration(
+            restingTopY: 248,
+            minimumTopY: 54,
+            standardPlayerHeight: 248,
+            topSafeArea: 62,
+            isPausedCoverMode: true,
+            isCompactStacked: true
+        )
+
+        // Ratio 0.90 (slide = 174.6pt): fade cover moves 1:1 with sliding player and never extends over content below.
+        let offset90 = config.maxTravel * 0.90
+        host.applyPausedHeaderState(outerOffset: offset90, configuration: config)
+        XCTAssertFalse(host.pausedHeaderClipContainerForTesting.isHidden)
+        XCTAssertFalse(host.pausedHeaderFadeCoverForTesting.isHidden)
+        XCTAssertGreaterThan(host.pausedHeaderFadeCoverForTesting.alpha, 0.5)
+        XCTAssertLessThan(host.pausedHeaderFadeCoverForTesting.alpha, 0.99)
+        XCTAssertEqual(
+            host.pausedHeaderFadeCoverForTesting.frame.maxY,
+            host.pausedHeaderContentContainerForTesting.frame.maxY,
+            accuracy: 0.5,
+            "fade cover must track playerContentContainerView so it never dims or flashes content rows below the sliding video"
+        )
+        XCTAssertEqual(
+            host.pausedHeaderFadeCoverForTesting.frame.maxY,
+            248 - offset90,
+            accuracy: 0.5
+        )
+
+        // Ratio 0.98: fade cover reaches exact opaque page background before top bar handoff.
+        let offset98 = config.maxTravel * 0.98
+        host.applyPausedHeaderState(outerOffset: offset98, configuration: config)
+        XCTAssertFalse(host.pausedHeaderClipContainerForTesting.isHidden)
+        XCTAssertFalse(host.pausedHeaderFadeCoverForTesting.isHidden)
+        XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
+        XCTAssertEqual(
+            host.pausedHeaderFadeCoverForTesting.frame.maxY,
+            host.pausedHeaderContentContainerForTesting.frame.maxY,
+            accuracy: 0.5
+        )
+
+        // Ratio 1.00 (live scroll): clip container hides cleanly while fade cover stays primed at alpha 1 for pull-down.
+        host.applyPausedHeaderState(outerOffset: config.maxTravel, configuration: config)
+        XCTAssertTrue(host.pausedHeaderClipContainerForTesting.isHidden)
+        XCTAssertFalse(host.pausedHeaderFadeCoverForTesting.isHidden)
+        XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
+
+        // Animated collapse step must not snap clip container hidden on animation frame 0.
+        host.applyPausedHeaderState(outerOffset: offset90, configuration: config)
+        host.animatePausedHeaderStep(outerOffset: config.maxTravel, configuration: config)
+        XCTAssertFalse(host.pausedHeaderClipContainerForTesting.isHidden)
+        XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
     }
 
     private func makeDetail(dependencies: AppDependencies) throws -> VideoDetailViewModel {

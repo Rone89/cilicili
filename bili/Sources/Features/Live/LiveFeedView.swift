@@ -64,7 +64,7 @@ struct LiveFeedView: View {
         .scrollsToTopOnRootTabReselection()
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
         .scrollBounceBehavior(.always, axes: .vertical)
-        .background(Color(.systemBackground))
+        .background(Color(.systemGroupedBackground))
         .toolbar {
             if showsNativeRefreshButton {
                 ToolbarItem(placement: .topBarTrailing) {

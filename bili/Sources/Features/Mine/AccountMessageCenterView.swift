@@ -106,6 +106,7 @@ struct AccountMessageCenterView: View {
         }
         .sheet(isPresented: $showsDiagnostics) {
             AccountMessageDiagnosticsView(store: viewModel.diagnosticsStore)
+                .softTopScrollEdgeContainer()
         }
         .alert(
             "操作失败",
@@ -651,8 +652,10 @@ private struct AccountMessageRouteButton<Label: View>: View {
             switch presentation {
             case .comment(let target):
                 AccountMessageCommentThreadSheet(target: target, viewModel: viewModel)
+                    .softTopScrollEdgeContainer()
             case .unavailable(let target):
                 AccountMessageUnavailableView(target: target)
+                    .softTopScrollEdgeContainer()
             }
         }
     }

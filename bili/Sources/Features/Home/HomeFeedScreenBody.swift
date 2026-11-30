@@ -49,15 +49,12 @@ struct HomeFeedScreenBody: View {
         }
         .background(layout.homeFeedBackground)
         .overlay(alignment: .top) {
-            if let notice = viewModel.recommendationFeedbackNotice {
-                HomeRecommendationFeedbackNoticeView(notice: notice)
-                    .accessibilityIdentifier("home.recommendation.feedbackMessage")
-            }
-        }
-        .task(id: viewModel.recommendationFeedbackNotice) {
-            guard viewModel.recommendationFeedbackNotice != nil else { return }
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            viewModel.recommendationFeedbackNotice = nil
+            HomeFeedTopBannerOverlay(
+                viewModel: viewModel,
+                onScrollToTop: {
+                    actionStore.scroll.requestScrollToTop(animated: true)
+                }
+            )
         }
         .homeFeedScreenLifecycle(
             viewModel: viewModel,
@@ -94,7 +91,46 @@ struct HomeFeedScreenBody: View {
     }
 }
 
-/// Both outcomes reuse the existing top notice presentation. Only success is icon-only.
+/// Liquid Glass pill notice supporting optional interactive undo on recommendation feedback.
+private struct HomeFeedTopBannerOverlay: View {
+    @ObservedObject var viewModel: HomeViewModel
+    let onScrollToTop: () -> Void
+
+    var body: some View {
+        Group {
+            if let notice = viewModel.recommendationFeedbackNotice {
+                HomeRecommendationFeedbackNoticeView(
+                    notice: notice,
+                    isUndoing: viewModel.isSubmittingRecommendationFeedback,
+                    onUndo: viewModel.canUndoRecommendationFeedback ? {
+                        Task { await viewModel.undoLastRecommendationFeedback() }
+                    } : nil
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier("home.recommendation.feedbackMessage")
+            } else if viewModel.pendingColdStartFreshCount > 0 {
+                HomeColdStartFreshFeedBanner(
+                    count: viewModel.pendingColdStartFreshCount,
+                    action: {
+                        viewModel.applyPendingColdStartFreshVideos()
+                        onScrollToTop()
+                    }
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier("home.coldStart.freshFeedBanner")
+            }
+        }
+        .animation(.smooth(duration: 0.24), value: viewModel.recommendationFeedbackNotice)
+        .animation(.smooth(duration: 0.24), value: viewModel.pendingColdStartFreshCount > 0)
+        .task(id: viewModel.recommendationFeedbackNotice) {
+            guard viewModel.recommendationFeedbackNotice != nil else { return }
+            let delaySeconds = viewModel.canUndoRecommendationFeedback ? 4 : 3
+            do { try await Task.sleep(for: .seconds(delaySeconds)) } catch { return }
+            viewModel.clearRecommendationFeedbackNotice()
+        }
+    }
+}
+
 enum HomeRecommendationFeedbackNotice: Equatable {
     case success(String)
     case failure(String)
@@ -107,25 +143,77 @@ enum HomeRecommendationFeedbackNotice: Equatable {
 }
 
 struct HomeRecommendationFeedbackNoticeView: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let notice: HomeRecommendationFeedbackNotice
+    var isUndoing = false
+    var onUndo: (() -> Void)? = nil
 
     var body: some View {
         Group {
             switch notice {
-            case .success:
-                Image(systemName: "checkmark")
-                    .font(.system(size: 28, weight: .semibold))
-                    .frame(width: 32, height: 32)
-                    .padding(12)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
-                    .accessibilityLabel(notice.message)
+            case .success(let message):
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appTintColor)
+
+                    Text(message)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    if let onUndo {
+                        Divider()
+                            .frame(height: 14)
+
+                        Button {
+                            onUndo()
+                        } label: {
+                            Text("撤销")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appTintColor)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isUndoing)
+                        .accessibilityIdentifier("home.recommendation.undo")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(message)
             case .failure(let message):
                 VideoDetailNoticeLabel(message: message, systemImage: "info.circle")
-                    .padding(12)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .glassEffect(.regular, in: Capsule())
+                    .allowsHitTesting(false)
             }
         }
-        .padding()
-        .allowsHitTesting(false)
+        .padding(.top, 10)
+        .padding(.horizontal, 16)
+    }
+}
+
+private struct HomeColdStartFreshFeedBanner: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up")
+                    .font(.caption.weight(.bold))
+                Text("有 \(count) 条新推荐")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .glassEffect(.regular.interactive(), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
     }
 }

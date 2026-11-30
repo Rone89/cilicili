@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DynamicFeedScrollContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var refreshRequestID = 0
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
@@ -9,7 +10,7 @@ struct DynamicFeedScrollContent: View {
     let isLoggedIn: Bool
     let contentWidth: CGFloat
     let horizontalInset: CGFloat
-    var layoutMode: DynamicFeedLayoutMode = .list
+    var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var waterfallColumnCount: Int = 2
     var selectedUP: VideoOwner? = nil
     var onChooseUP: (() -> Void)? = nil
@@ -38,29 +39,23 @@ struct DynamicFeedScrollContent: View {
                     .frame(width: 0, height: 0)
             }
         }
-        .rootFloatingTabBarContentPadding()
+        .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
         .environment(\.dynamicArticleFeedContext, viewModel.feedKind == .article)
         .modifier(DynamicFeedScrollRestoration(
             viewModel: viewModel,
             canRefresh: isLoggedIn && !viewModel.isRefreshing,
+            isRefreshing: viewModel.isRefreshing,
+            titleState: titleState,
             refresh: { refreshRequestID &+= 1 }
         ))
         .contentMargins(.top, 0, for: .scrollContent)
-        .onScrollGeometryChange(for: DynamicTitleScrollSample.self) { geometry in
-            DynamicTitleScrollSample(
-                sum: geometry.contentOffset.y + geometry.contentInsets.top,
-                insetsTop: geometry.contentInsets.top
-            )
-        } action: { _, sample in
-            titleState?.update(
-                scrollSum: sample.sum,
-                insetsTop: sample.insetsTop,
-                isRefreshing: viewModel.isRefreshing
-            )
-        }
         .scrollBounceBehavior(.always, axes: .vertical)
         .defersRemoteImageLoadsDuringFastScroll()
-        .background(Color(.systemBackground))
+        .background(
+            layoutMode == .list
+                ? Color(.systemBackground)
+                : Color(.systemGroupedBackground)
+        )
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .task(id: DynamicFeedLoadIdentity(model: ObjectIdentifier(viewModel), isLoggedIn: isLoggedIn)) {
             if viewModel.feedKind != .all {
@@ -126,7 +121,11 @@ private struct DynamicFeedBodyContent: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 110)
             } else if viewModel.items.isEmpty && viewModel.state != .loaded {
-                DynamicFeedSkeletonList()
+                DynamicFeedSkeletonContent(
+                    layoutMode: layoutMode,
+                    contentWidth: contentWidth,
+                    columnCount: waterfallColumnCount
+                )
             } else if viewModel.items.isEmpty {
                 DynamicFeedEmptyState(isVideoFeed: viewModel.feedKind == .video, feedKind: viewModel.feedKind)
                     .frame(maxWidth: .infinity)
@@ -185,7 +184,15 @@ private struct DynamicFeedLoadIdentity: Hashable {
     let isLoggedIn: Bool
 }
 
-private struct DynamicTitleScrollSample: Equatable {
-    let sum: CGFloat
-    let insetsTop: CGFloat
+struct DynamicAdaptiveBottomPadding: ViewModifier {
+    let isRegularWidth: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isRegularWidth {
+            content.safeAreaPadding(.bottom, 20)
+        } else {
+            content.rootFloatingTabBarContentPadding()
+        }
+    }
 }

@@ -9,21 +9,12 @@ struct InitialCommentsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("评论")
-                    .font(.headline)
-
-                Spacer()
-
-                Picker("评论排序", selection: .constant(CommentSort.hot)) {
-                    ForEach(CommentSort.allCases) { sort in
-                        Text(sort.title).tag(sort)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 124)
-                .controlSize(.small)
-            }
+            CommentHeaderBar(
+                selectedSort: .hot,
+                isInteractive: false,
+                onOpenCommentComposer: nil,
+                selectSort: { _ in }
+            )
             .padding(.horizontal, horizontalPadding)
 
             CommentsSkeletonContent(horizontalPadding: horizontalPadding)

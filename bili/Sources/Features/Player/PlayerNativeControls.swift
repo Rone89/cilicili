@@ -1,7 +1,7 @@
 import SwiftUI
 
 private struct PlayerBottomEdgeButtonRowInsetsKey: EnvironmentKey {
-    static let defaultValue = EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20)
+    static let defaultValue = EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16)
 }
 
 private struct PlayerScrubProgressOnlyActiveKey: EnvironmentKey {
@@ -43,6 +43,7 @@ struct PlayerNativePlaybackControls: View {
     let showsDanmakuButton: Bool
     let canToggleFullscreen: Bool
     let isFullscreenActive: Bool
+    var controlsLeadingAccessory: AnyView? = nil
     let controlsAccessory: AnyView?
     let controlsCenterAccessory: AnyView?
     let progressStyle: PlayerNativeProgressStyle
@@ -55,21 +56,38 @@ struct PlayerNativePlaybackControls: View {
     var body: some View {
         Group {
             if progressStyle.usesEdgeToEdgeBottomAlignment {
-                ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
                     if layout.showsProgress {
-                        PlayerNativeProgressSection(
-                            metrics: metrics,
-                            clock: clock,
-                            canSeek: canSeek,
-                            sliderVisualScale: metrics.sliderVisualScale,
-                            style: progressStyle,
-                            reportsBoundsPreference: false,
-                            onScrubStart: actions.onScrubStart,
-                            onScrubChanged: actions.onScrubChanged,
-                            onScrubEnded: actions.onScrubEnded,
-                            onScrubCancelled: actions.onScrubCancelled
-                        )
-                        .id(ObjectIdentifier(clock))
+                        HStack(spacing: 8) {
+                            PlayerNativeEdgeTimestampLabel(
+                                clock: clock,
+                                metrics: metrics,
+                                kind: .current,
+                                isEmphasized: isScrubProgressOnlyActive
+                            )
+
+                            PlayerNativeProgressSection(
+                                metrics: metrics,
+                                clock: clock,
+                                canSeek: canSeek,
+                                sliderVisualScale: metrics.sliderVisualScale,
+                                style: progressStyle,
+                                reportsBoundsPreference: true,
+                                onScrubStart: actions.onScrubStart,
+                                onScrubChanged: actions.onScrubChanged,
+                                onScrubEnded: actions.onScrubEnded,
+                                onScrubCancelled: actions.onScrubCancelled
+                            )
+                            .id(ObjectIdentifier(clock))
+
+                            PlayerNativeEdgeTimestampLabel(
+                                clock: clock,
+                                metrics: metrics,
+                                kind: .duration,
+                                isEmphasized: isScrubProgressOnlyActive
+                            )
+                        }
+                        .frame(maxWidth: .infinity)
                     }
 
                     if showsControlButtonRow {
@@ -83,17 +101,24 @@ struct PlayerNativePlaybackControls: View {
                                 showsDanmakuButton: showsDanmakuButton,
                                 canToggleFullscreen: canToggleFullscreen,
                                 isFullscreenActive: isFullscreenActive,
+                                controlsLeadingAccessory: controlsLeadingAccessory,
                                 controlsAccessory: controlsAccessory,
                                 controlsCenterAccessory: controlsCenterAccessory,
+                                hidesTimeLabel: layout.showsProgress,
                                 actions: actions
                             )
                         }
-                        .padding(.leading, bottomEdgeButtonRowInsets.leading)
-                        .padding(.trailing, bottomEdgeButtonRowInsets.trailing)
-                        .padding(.bottom, bottomEdgeButtonRowInsets.bottom)
-                        .anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
+                        .modifier(PlayerProgressBoundsFallbackModifier(isEnabled: !layout.showsProgress))
+                    } else {
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .frame(height: metrics.controlHeight)
+                            .allowsHitTesting(false)
                     }
                 }
+                .padding(.leading, bottomEdgeButtonRowInsets.leading)
+                .padding(.trailing, bottomEdgeButtonRowInsets.trailing)
+                .padding(.bottom, bottomEdgeButtonRowInsets.bottom)
                 .frame(maxWidth: .infinity)
             } else {
                 GlassEffectContainer(spacing: metrics.groupSpacing) {
@@ -123,6 +148,7 @@ struct PlayerNativePlaybackControls: View {
                                 showsDanmakuButton: showsDanmakuButton,
                                 canToggleFullscreen: canToggleFullscreen,
                                 isFullscreenActive: isFullscreenActive,
+                                controlsLeadingAccessory: controlsLeadingAccessory,
                                 controlsAccessory: controlsAccessory,
                                 controlsCenterAccessory: controlsCenterAccessory,
                                 actions: actions
@@ -141,5 +167,18 @@ struct PlayerNativePlaybackControls: View {
         .frame(maxWidth: .infinity)
         .biliLiquidGlassForeground(shadowOpacity: 0.20)
         .controlSize(.mini)
+    }
+}
+
+private struct PlayerProgressBoundsFallbackModifier: ViewModifier {
+    let isEnabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
+        } else {
+            content
+        }
     }
 }

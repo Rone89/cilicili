@@ -479,6 +479,18 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
     }
 
     nonisolated func preferredURLs(primary: URL?, backups: [URL]) -> (primary: URL?, backups: [URL]) {
+        preferredURLs(
+            primary: primary,
+            backups: backups,
+            isCellularNetwork: CellularBiliTrafficCompatibility.currentState.isCellularNetwork
+        )
+    }
+
+    nonisolated func preferredURLs(
+        primary: URL?,
+        backups: [URL],
+        isCellularNetwork: Bool
+    ) -> (primary: URL?, backups: [URL]) {
         let candidates = ([primary].compactMap { $0 } + backups).removingDuplicateURLs()
         guard !candidates.isEmpty else { return (primary, backups) }
 
@@ -500,8 +512,24 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
             }
         }
 
-        let compatibleOrder = CellularBiliTrafficCompatibility
-            .prioritizedURLsForCurrentEnvironment(ordered)
+        let compatibleOrder: [URL]
+        if let explicitHost = host?.lowercased(),
+           CellularBiliTrafficCompatibility.classify(host: explicitHost) == .external {
+            // Respect an explicit user-selected external CDN (.akamai or external .custom)
+            // even on cellular networks, while still prioritizing Bili domains in fallbacks.
+            let explicitMatches = ordered.filter { $0.host?.lowercased() == explicitHost }
+            let fallbackTail = ordered.filter { $0.host?.lowercased() != explicitHost }
+            let prioritizedTail = CellularBiliTrafficCompatibility.prioritizedURLs(
+                fallbackTail,
+                isCellularNetwork: isCellularNetwork
+            )
+            compatibleOrder = (explicitMatches + prioritizedTail).removingDuplicateURLs()
+        } else {
+            compatibleOrder = CellularBiliTrafficCompatibility.prioritizedURLs(
+                ordered,
+                isCellularNetwork: isCellularNetwork
+            )
+        }
         return (compatibleOrder.first, Array(compatibleOrder.dropFirst()))
     }
 

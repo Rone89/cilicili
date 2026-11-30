@@ -271,7 +271,9 @@ nonisolated enum BiliListenerPlaylistCodec {
         fawkes.appendString(field: 3, value: sessionID)
 
         var metadata = BiliProtoWriter()
-        metadata.appendString(field: 1, value: accessKey)
+        if !accessKey.isEmpty {
+            metadata.appendString(field: 1, value: accessKey)
+        }
         metadata.appendString(field: 2, value: profile.mobiApp)
         metadata.appendString(field: 3, value: "android")
         metadata.appendVarint(field: 4, value: build)
@@ -279,10 +281,9 @@ nonisolated enum BiliListenerPlaylistCodec {
         metadata.appendString(field: 6, value: resolvedBuvid)
         metadata.appendString(field: 7, value: profile.platform)
 
-        return [
+        var headers: [String: String] = [
             "Accept": "application/grpc",
             "Content-Type": "application/grpc",
-            "authorization": "identify_v1 \(accessKey)",
             "grpc-encoding": "gzip",
             "grpc-accept-encoding": "gzip,identity",
             "gzip-accept-encoding": "gzip,identity",
@@ -299,6 +300,10 @@ nonisolated enum BiliListenerPlaylistCodec {
             "x-bili-fawkes-req-bin": fawkes.data.base64EncodedString(),
             "x-bili-metadata-bin": metadata.data.base64EncodedString(),
         ]
+        if !accessKey.isEmpty {
+            headers["authorization"] = "identify_v1 \(accessKey)"
+        }
+        return headers
     }
 
     private static func listenerNetworkValue(_ networkClass: PlaybackEnvironment.NetworkClass) -> UInt64 {
@@ -599,6 +604,12 @@ nonisolated struct BiliProtoWriter {
         appendRawVarint(value)
     }
 
+    mutating func appendDouble(field: Int, value: Double) {
+        appendRawVarint(UInt64(field << 3) | UInt64(BiliProtoWire.fixed64.rawValue))
+        var bits = value.bitPattern.littleEndian
+        withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+    }
+
     mutating func appendString(field: Int, value: String) {
         appendMessage(field: field, data: Data(value.utf8))
     }
@@ -681,6 +692,22 @@ nonisolated struct BiliProtoReader {
 
     mutating func readString() throws -> String {
         String(decoding: try readLengthDelimited(), as: UTF8.self)
+    }
+
+    mutating func readFixed64() throws -> UInt64 {
+        guard index + 8 <= bytes.count else {
+            throw BiliListenerPlaylistError.invalidResponse
+        }
+        var result: UInt64 = 0
+        for offset in 0..<8 {
+            result |= UInt64(bytes[index + offset]) << UInt64(offset * 8)
+        }
+        index += 8
+        return result
+    }
+
+    mutating func readDouble() throws -> Double {
+        Double(bitPattern: try readFixed64())
     }
 
     mutating func skipField(wire: BiliProtoWire) throws {
