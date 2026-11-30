@@ -76,6 +76,7 @@ Packages/FFmpegKit/Sources/*.xcframework/
 !bili/Assets.xcassets/LaunchSplash.imageset/*.jpg
 !bili/Resources/*.png
 !assets/alipay-support.jpg
+!assets/screenshots/*.png
 
 # Agent session artifacts
 .zcode/
