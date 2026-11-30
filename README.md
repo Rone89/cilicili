@@ -1,29 +1,34 @@
 # cilicili
 
-cilicili 是一个使用 SwiftUI 开发的第三方 iOS 客户端实验项目，重点探索更轻量的 B 站浏览、动态、视频播放和弹幕体验。
+cilicili 是一个使用原生 SwiftUI 开发的第三方 B 站 iOS / iPadOS 客户端项目，遵循 Apple Human Interface Guidelines（HIG），专注于轻量流畅的浏览、动态、视频播放与弹幕评论体验。
 
 > 本项目仅用于学习、研究和个人使用。项目不隶属于哔哩哔哩，也不包含任何账号凭据、签名证书或私有接口密钥。请遵守目标平台服务条款和当地法律法规。
 
 官方 Telegram 频道：[@cilicili89](https://t.me/cilicili89)
 
-## 功能概览
+## 界面预览
 
-- 首页推荐、搜索、UP 主空间、视频详情和相关推荐。
-- 动态页支持图文、视频动态、转发动态展示。
-- 视频详情页包含评论、弹幕、点赞、投币、收藏、分享等交互入口。
-- 基于 AVPlayer 的 HLS Bridge 播放链路，面向 iOS 26+ 设备优化 HEVC 硬件解码体验。
-- 支持弹幕开关、弹幕样式设置、内容关键词过滤、图片大图预览和组图切换。
-- 支持二维码登录和 Web 登录，登录态存储在本机 Keychain 中。
-- GitHub Actions 可自动构建 Release 未签名 IPA。
+| 首页推荐 | 动态信息流 | 搜索 | 我的与设置 |
+| :---: | :---: | :---: | :---: |
+| <img src="assets/screenshots/home.png" width="210" alt="首页推荐" /> | <img src="assets/screenshots/dynamic.png" width="210" alt="动态信息流" /> | <img src="assets/screenshots/search.png" width="210" alt="搜索" /> | <img src="assets/screenshots/mine.png" width="210" alt="我的与设置" /> |
+
+## 核心特性
+
+- **原生 iOS 设计语言**：全面对齐 Apple HIG，支持 Liquid Glass 浮动底栏与操作按钮、原生滚动边缘效果、自适应布局（iPhone / iPad / 折叠大屏）。
+- **首页推荐与搜索**：支持双列/单列切换、App/Web 双源推荐、上传时间流式补全、热门搜索、关键词与时长/播放量/点赞率过滤。
+- **动态信息流**：支持等高网格（默认）、瀑布流与经典列表三种模式，支持 UP 主筛选、图文九宫格、转发与专栏阅读。
+- **视频详情与评论区**：支持原生 HLS Bridge 播放、AV1/HEVC/H.264 硬解与多线路 CDN 测速切换、树状/线性楼中楼评论、富文本与时间戳跳转、实时发送弹幕与 Metal/DanmakuKit 弹幕渲染。
+- **多账号与隐私安全**：支持短信验证码、扫码与网页登录，支持多账号独立分配视频取流、动态取流与互动身份；支持无痕模式、游客推荐模式；所有凭据均保存在本地 Keychain。
 
 ## 环境要求
 
-- macOS + Xcode 26.5 或更新版本。
-- iOS 26.1+。
-- Swift 6 工具链、Swift 5 language mode / SwiftUI。工程已启用 Approachable Concurrency 和默认 MainActor 隔离，并会逐步迁移到完整 Swift 6 language mode。
-- 目标设备建议 iPhone 16 及以上机型。
+- macOS + Xcode 26.5 或更新版本
+- iOS 26.1+
+- Swift 6 工具链（已启用 Approachable Concurrency 与默认 MainActor 隔离）
 
 ## 本地运行
+
+使用 Xcode 打开 `bili.xcodeproj`，选择 `bili` scheme 后即可运行；也可通过命令行构建：
 
 ```bash
 python3 Scripts/build-cache.py run -- xcodebuild \
@@ -31,52 +36,49 @@ python3 Scripts/build-cache.py run -- xcodebuild \
   -scheme bili \
   -configuration Debug \
   -sdk iphonesimulator \
-  -destination 'platform=iOS Simulator,name=iPhone Air' \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro Max' \
   build
 ```
 
-也可以直接用 Xcode 打开 `bili.xcodeproj`，选择 `bili` scheme 后运行。
-
-命令行构建和 IPA 脚本共用按 Xcode 主版本隔离的增量缓存。并行或冲突构建、缓存占用查看及安全清理方式见 [构建缓存说明](docs/build-cache.md)。
+命令行构建、真机安装与 IPA 脚本共用按 Xcode 主版本隔离的增量缓存，详见 [构建缓存说明](docs/build-cache.md)。本地真机签名安装流程见 [本地真机开发说明](docs/local-device-development.md)（`make device-install`）。
 
 ## 构建未签名 IPA
 
-未签名 IPA 适合上传到 GitHub Release 或交给其他签名工具继续处理，不能直接作为 App Store/TestFlight 包发布。
+未签名 IPA 适合上传到 GitHub Release 或交给第三方签名工具继续处理：
 
 ```bash
 zsh Scripts/build-release-unsigned-ipa.sh
 ```
 
+产物输出至 `build/release-unsigned-ipa/bili-release-unsigned.ipa`。
+
 ## GitHub Actions
 
-仓库内置两类自动化：
-
-- Pull Request 和主分支推送会执行模拟器编译、单元测试、覆盖率摘要和增量格式检查。
-- `.github/workflows/unsigned-ipa.yml` 只在版本 Tag 或手动触发时构建 Release 未签名 IPA，普通提交不再重复打包。
+- Pull Request 与主分支推送会执行模拟器编译、单元测试与增量格式检查。
+- `.github/workflows/unsigned-ipa.yml` 在版本 Tag 或手动触发时自动构建 Release 未签名 IPA。
 
 ## 本地签名配置
 
-仓库不保存个人 Team ID、发布 Bundle ID、Provisioning Profile 或证书路径。本地真机和发布签名通过以下忽略文件配置：
+仓库不保存个人 Team ID、发布 Bundle ID、Provisioning Profile 或证书路径。本地真机和发布签名通过以下被 `.gitignore` 忽略的文件配置：
 
 ```bash
 cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig
 cp Config/Signing.local.env.example Config/Signing.local.env
 ```
 
-`Signing.local.xcconfig` 供 Xcode Release 配置使用，`Signing.local.env` 供签名和真机安装脚本读取。未签名 IPA 构建不需要这些文件。
+`Signing.local.xcconfig` 供 Xcode Release 配置使用，`Signing.local.env` 供签名与真机安装脚本读取。构建未签名 IPA 不需要这些文件。
 
 ## 隐私与安全
 
-- 仓库不提交 `.ipa`、`.dSYM`、签名证书、Provisioning Profile、`.env` 或本地配置文件。
+- 仓库不提交 `.ipa`、`.dSYM`、签名证书、Provisioning Profile、`.env` 或本地签名配置文件。
 - 登录态仅保存在本机 Keychain，不应提交到 Git。
-- 如果 fork 或二次开发，请自行检查是否引入了个人账号、token、证书或本地路径。
+- 如需 fork 或二次开发，请自行检查是否引入了个人账号、Token、证书或本地路径。
 
 ## 致谢
 
 感谢以下开源项目与社区实现带来的启发和支持：
 
 - [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)
-- [MiniBili](https://github.com/ResistanceTo/MiniBili-WEB)
 - [PiliPod](https://github.com/BPTPW/PiliPod)
 - [DanmakuKit](https://github.com/qyz777/DanmakuKit)
 
