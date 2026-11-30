@@ -9,5 +9,7 @@ nonisolated struct VideoDetailCommentsRenderChangeSignature: Equatable {
     let selectedSort: CommentSort
     let didCompleteInitialLoad: Bool
     let hasMoreComments: Bool
+    let foldCard: CommentFoldCard?
+    let isLoadingFoldedComments: Bool
     let replyCountText: String?
 }

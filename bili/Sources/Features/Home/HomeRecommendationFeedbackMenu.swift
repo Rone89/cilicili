@@ -23,6 +23,7 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
         if let actions,
            (video.owner?.mid ?? 0) > 0 || (actions.canSubmit && video.recommendationFeedback?.hasReasons == true) {
             content
+            .scaleEffect(isMenuPresented ? 0.98 : 1.0)
             .overlay {
                 HomeRecommendationMenuInteraction(
                     menu: { nativeMenu(actions: actions) },
@@ -34,11 +35,12 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
             }
             .overlay {
                 if isMenuPresented {
-                    selectionOutline
+                    selectionHighlight
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
+            .animation(.smooth(duration: 0.18), value: isMenuPresented)
             .accessibilityElement(children: .combine)
             .accessibilityValue(isMenuPresented ? "菜单已打开" : "")
             .accessibilityActions {
@@ -74,16 +76,34 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
     }
 
     @ViewBuilder
-    private var selectionOutline: some View {
+    private var selectionHighlight: some View {
         switch metrics.mode {
-        case .borderedSingleColumn, .borderedDoubleColumn:
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(.tint, lineWidth: 3)
+        case .borderedSingleColumn:
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            shape
+                .fill(Color.primary.opacity(0.04))
+                .overlay {
+                    shape.strokeBorder(Color(.label).opacity(0.14), lineWidth: 1)
+                }
+        case .borderedDoubleColumn:
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            shape
+                .fill(Color.primary.opacity(0.04))
+                .overlay {
+                    shape.strokeBorder(Color(.label).opacity(0.14), lineWidth: 1)
+                }
         case .singleColumn, .doubleColumn:
-            GeometryReader { geometry in
-                RoundedRectangle(cornerRadius: metrics.mode == .singleColumn ? 18 : 15, style: .continuous)
-                    .strokeBorder(.tint, lineWidth: 3)
-                    .frame(width: geometry.size.width, height: geometry.size.width * 9 / 16)
+            let radius: CGFloat = metrics.mode == .singleColumn ? 16 : 15
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            VStack(spacing: 0) {
+                shape
+                    .fill(Color.primary.opacity(0.05))
+                    .overlay {
+                        shape.strokeBorder(Color(.label).opacity(0.16), lineWidth: 1)
+                    }
+                    .aspectRatio(16 / 9, contentMode: .fit)
+
+                Spacer(minLength: 0)
             }
         }
     }

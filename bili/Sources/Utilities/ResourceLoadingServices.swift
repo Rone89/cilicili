@@ -364,7 +364,8 @@ nonisolated enum BiliURLSessionFactory {
     static let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
     static let webUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     static let imageUserAgent = mobileUserAgent
-    static let responseCompressionHeader = "br, gzip, deflate"
+    static let responseCompressionHeader = "zstd, br, gzip, deflate"
+    static let sharedMediaDownloadSession: URLSession = makeImageSession()
 
     private static let apiURLCache = URLCache(
         memoryCapacity: 32 * 1024 * 1024,
@@ -473,6 +474,18 @@ nonisolated enum BiliURLSessionFactory {
         return configuration
     }
 
+    static let sharedRedirectResolutionSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        configuration.httpMaximumConnectionsPerHost = 2
+        configuration.waitsForConnectivity = false
+        configuration.networkServiceType = .responsiveData
+        configuration.timeoutIntervalForRequest = 4
+        configuration.timeoutIntervalForResource = 8
+        return URLSession(configuration: configuration, delegate: nil, delegateQueue: nil)
+    }()
+
     static func makePlaybackProbeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -522,7 +535,6 @@ nonisolated enum BiliURLSessionFactory {
             "Referer": "https://www.bilibili.com/",
             "User-Agent": imageUserAgent,
             "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-            "Accept-Encoding": responseCompressionHeader,
             "Accept-Language": "zh-CN,zh;q=0.9"
         ]
     }
@@ -532,7 +544,6 @@ nonisolated enum BiliURLSessionFactory {
             "User-Agent": mobileUserAgent,
             "Referer": referer,
             "Accept": "*/*",
-            "Accept-Encoding": responseCompressionHeader,
             "Accept-Language": "zh-CN,zh;q=0.9"
         ]
         if let cookieHeader, !cookieHeader.isEmpty {
@@ -958,6 +969,23 @@ nonisolated struct BiliNetworkRetryPolicy: Sendable {
     }
 }
 
+nonisolated enum RetryAfterHTTPDateParser {
+    private static let lock = NSLock()
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
+        return formatter
+    }()
+
+    static func parse(_ header: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.date(from: header)
+    }
+}
+
 nonisolated enum BiliNetworkRetry {
     static func data(
         session: URLSession,
@@ -1078,11 +1106,7 @@ nonisolated enum BiliNetworkRetry {
             guard integer <= 2 else { return nil }
             seconds = TimeInterval(integer)
         } else {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
-            guard let date = formatter.date(from: header) else { return fallback }
+            guard let date = RetryAfterHTTPDateParser.parse(header) else { return fallback }
             seconds = max(0, date.timeIntervalSince(now))
             guard seconds <= 2 else { return nil }
         }
@@ -1224,10 +1248,29 @@ nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
         requestedPriority = Self.normalized(priority)
     }
 
+    var currentPriority: Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestedPriority
+    }
+
     func promote(to priority: Float) {
         let normalizedPriority = Self.normalized(priority)
         lock.lock()
         guard normalizedPriority > requestedPriority else {
+            lock.unlock()
+            return
+        }
+        requestedPriority = normalizedPriority
+        let task = task
+        lock.unlock()
+        task?.priority = normalizedPriority
+    }
+
+    func setPriority(_ priority: Float) {
+        let normalizedPriority = Self.normalized(priority)
+        lock.lock()
+        guard requestedPriority != normalizedPriority else {
             lock.unlock()
             return
         }
@@ -1260,9 +1303,16 @@ nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
 actor BiliReadRequestCoalescer {
     static let shared = BiliReadRequestCoalescer()
 
+    private struct Waiter {
+        let priority: Float
+        let continuation: CheckedContinuation<Data, Error>
+    }
+
     private struct Entry {
         let id: UUID
-        let task: Task<Data, Error>
+        let task: Task<Void, Never>
+        let priorityHandle: BiliNetworkTaskPriorityHandle
+        var waiters: [UUID: Waiter]
     }
 
     private var entries: [String: Entry] = [:]
@@ -1271,39 +1321,61 @@ actor BiliReadRequestCoalescer {
         for key: String,
         operation: @escaping @Sendable () async throws -> Data
     ) async throws -> Data {
-        let startedAt = Date()
-        if let entry = entries[key] {
-            do {
-                let data = try await entry.task.value
-                ResourceLoadingDiagnostics.shared.record(
-                    .readRequestShared,
-                    durationMilliseconds: elapsedMilliseconds(since: startedAt)
-                )
-                return data
-            } catch {
-                ResourceLoadingDiagnostics.shared.record(
-                    .readRequestFailure,
-                    durationMilliseconds: elapsedMilliseconds(since: startedAt),
-                    details: ["role": "shared"]
-                )
-                throw error
-            }
+        try await data(for: key, priority: URLSessionTask.defaultPriority) { _ in
+            try await operation()
         }
+    }
 
-        let entry = Entry(
-            id: UUID(),
-            task: Task { try await operation() }
-        )
-        entries[key] = entry
-        defer {
-            if entries[key]?.id == entry.id {
-                entries[key] = nil
-            }
-        }
+    func data(
+        for key: String,
+        priority: Float = URLSessionTask.defaultPriority,
+        operation: @escaping @Sendable (BiliNetworkTaskPriorityHandle) async throws -> Data
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        let startedAt = Date()
+        let waiterID = UUID()
+        let isShared = entries[key] != nil
+
         do {
-            let data = try await entry.task.value
+            let data: Data = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    if var existing = entries[key] {
+                        existing.waiters[waiterID] = Waiter(priority: priority, continuation: continuation)
+                        if let maxPriority = existing.waiters.values.map(\.priority).max() {
+                            existing.priorityHandle.promote(to: maxPriority)
+                        }
+                        entries[key] = existing
+                    } else {
+                        let priorityHandle = BiliNetworkTaskPriorityHandle(priority: priority)
+                        let entryID = UUID()
+                        let createdTask = Task { [weak self, priorityHandle] in
+                            let result: Result<Data, Error>
+                            do {
+                                result = .success(try await operation(priorityHandle))
+                            } catch {
+                                result = .failure(error)
+                            }
+                            await self?.completeEntry(for: key, entryID: entryID, result: result)
+                        }
+                        entries[key] = Entry(
+                            id: entryID,
+                            task: createdTask,
+                            priorityHandle: priorityHandle,
+                            waiters: [waiterID: Waiter(priority: priority, continuation: continuation)]
+                        )
+                    }
+                }
+            } onCancel: {
+                Task {
+                    await self.cancelWaiter(waiterID, for: key)
+                }
+            }
             ResourceLoadingDiagnostics.shared.record(
-                .readRequestOwner,
+                isShared ? .readRequestShared : .readRequestOwner,
                 durationMilliseconds: elapsedMilliseconds(since: startedAt)
             )
             return data
@@ -1311,10 +1383,34 @@ actor BiliReadRequestCoalescer {
             ResourceLoadingDiagnostics.shared.record(
                 .readRequestFailure,
                 durationMilliseconds: elapsedMilliseconds(since: startedAt),
-                details: ["role": "owner"]
+                details: ["role": isShared ? "shared" : "owner"]
             )
             throw error
         }
+    }
+
+    private func completeEntry(for key: String, entryID: UUID, result: Result<Data, Error>) {
+        guard let entry = entries[key], entry.id == entryID else { return }
+        entries[key] = nil
+        for waiter in entry.waiters.values {
+            waiter.continuation.resume(with: result)
+        }
+    }
+
+    private func cancelWaiter(_ waiterID: UUID, for key: String) {
+        guard var entry = entries[key],
+            let waiter = entry.waiters.removeValue(forKey: waiterID)
+        else { return }
+        if entry.waiters.isEmpty {
+            entries[key] = nil
+            entry.task.cancel()
+        } else {
+            if let maxPriority = entry.waiters.values.map(\.priority).max() {
+                entry.priorityHandle.setPriority(maxPriority)
+            }
+            entries[key] = entry
+        }
+        waiter.continuation.resume(throwing: CancellationError())
     }
 
     private func elapsedMilliseconds(since startedAt: Date) -> Int {
@@ -1766,6 +1862,7 @@ actor DanmakuResourceCache {
     private let danmakuLimit: Int
     private let byteCapacity: Int
     private var danmakuSegments: [DanmakuSegmentCacheKey: DanmakuEntry] = [:]
+    private var closedByOwnerCIDs: Set<Int> = []
     private var estimatedBytes = 0
     private var hits = 0
     private var misses = 0
@@ -1807,9 +1904,31 @@ actor DanmakuResourceCache {
         ResourceCacheAutoTrim.schedule()
     }
 
+    func isDanmakuClosedByOwner(for cid: Int) -> Bool {
+        closedByOwnerCIDs.contains(cid)
+    }
+
+    func storeDanmakuClosedByOwner(_ isClosed: Bool, for cid: Int) {
+        if isClosed {
+            closedByOwnerCIDs.insert(cid)
+        } else {
+            closedByOwnerCIDs.remove(cid)
+        }
+    }
+
+    func appendDanmaku(_ item: DanmakuItem, for cid: Int, segmentIndex: Int = 1) {
+        let key = DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)
+        guard let existing = danmakuSegments[key] else { return }
+        guard !existing.items.contains(where: { $0.id == item.id }) else { return }
+        var updated = existing.items
+        updated.append(item)
+        storeDanmaku(updated, for: cid, segmentIndex: segmentIndex)
+    }
+
     func clear() {
         evictions += danmakuSegments.count
         danmakuSegments.removeAll()
+        closedByOwnerCIDs.removeAll()
         estimatedBytes = 0
     }
 

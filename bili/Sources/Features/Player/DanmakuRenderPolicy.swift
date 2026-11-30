@@ -4,7 +4,10 @@ import UIKit
 enum DanmakuRenderPolicy {
     static func supports(_ item: DanmakuItem, settings: DanmakuSettings) -> Bool {
         guard item.isSupported,
-              !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+              item.text.contains(where: { !$0.isWhitespace && !$0.isNewline }) else { return false }
+        if settings.danmakuKit.blocksColorful && item.isColorful {
+            return false
+        }
         if item.isScrolling { return settings.danmakuKit.enablesFloating }
         if item.isTopAnchored { return settings.danmakuKit.enablesTop }
         return settings.danmakuKit.enablesBottom

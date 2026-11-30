@@ -6,6 +6,7 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
     var isEnabled = true
     var hasPresentedPlayback = false
     var isLoadShedding = false
+    var isPictureInPictureActive = false
     var settings: DanmakuSettings = .default
 
     static func == (lhs: VideoDetailDanmakuOverlaySnapshot, rhs: VideoDetailDanmakuOverlaySnapshot) -> Bool {
@@ -15,6 +16,7 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
             && lhs.isEnabled == rhs.isEnabled
             && lhs.hasPresentedPlayback == rhs.hasPresentedPlayback
             && lhs.isLoadShedding == rhs.isLoadShedding
+            && lhs.isPictureInPictureActive == rhs.isPictureInPictureActive
             && lhs.settings == rhs.settings
     }
 }

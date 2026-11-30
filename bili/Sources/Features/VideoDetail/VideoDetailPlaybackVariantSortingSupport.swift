@@ -2,8 +2,7 @@ import Foundation
 
 extension VideoDetailViewModel {
     func sortedPlayVariants(_ variants: [PlayVariant]) -> [PlayVariant] {
-        let shouldPreferEfficientVideo = playbackAdaptationProfile.prefersEnergyEfficientVideo
-            || PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let shouldPreferEfficientVideo = PlaybackEnvironment.current.shouldPreferConservativePlayback
         return variants.sorted { lhs, rhs in
             if lhs.isPlayable != rhs.isPlayable {
                 return lhs.isPlayable && !rhs.isPlayable

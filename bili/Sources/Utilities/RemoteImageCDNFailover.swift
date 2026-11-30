@@ -37,7 +37,8 @@ nonisolated final class RemoteImageDiagnosticsRuntime: @unchecked Sendable {
 }
 
 nonisolated enum RemoteImageCDNFailoverPolicy {
-    static let failureTTL: TimeInterval = 90
+    static let failureTTL: TimeInterval = 30
+    static let failureThreshold = 2
     static let interchangeableHosts = [
         "i0.hdslb.com",
         "i1.hdslb.com",
@@ -77,7 +78,6 @@ nonisolated enum RemoteImageCDNFailoverPolicy {
              .cannotConnectToHost,
              .dnsLookupFailed,
              .networkConnectionLost,
-             .notConnectedToInternet,
              .cannotLoadFromNetwork,
              .badServerResponse,
              .resourceUnavailable:
@@ -136,7 +136,9 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
 
     private let lock = NSLock()
     private let failureTTL: TimeInterval
+    private let failureThreshold: Int
     private var unhealthyUntilByHost: [String: Date] = [:]
+    private var consecutiveFailuresByHost: [String: (count: Int, lastAt: Date)] = [:]
     private var requestCount = 0
     private var successCount = 0
     private var transientFailureCount = 0
@@ -147,8 +149,12 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
     private var automaticSwitchCount = 0
     private var countersByHost: [String: HostCounters] = [:]
 
-    init(failureTTL: TimeInterval = RemoteImageCDNFailoverPolicy.failureTTL) {
+    init(
+        failureTTL: TimeInterval = RemoteImageCDNFailoverPolicy.failureTTL,
+        failureThreshold: Int = RemoteImageCDNFailoverPolicy.failureThreshold
+    ) {
         self.failureTTL = max(failureTTL, 1)
+        self.failureThreshold = max(failureThreshold, 1)
     }
 
     func orderedCandidates(
@@ -205,7 +211,15 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
                 transientFailureCount += 1
                 countersByHost[host, default: HostCounters()].transientFailureCount += 1
             }
-            unhealthyUntilByHost[host] = now.addingTimeInterval(failureTTL)
+            let previous = consecutiveFailuresByHost[host]
+            let isWithinWindow = previous.map { now.timeIntervalSince($0.lastAt) <= failureTTL } ?? false
+            let nextCount = isWithinWindow ? (previous?.count ?? 0) + 1 : 1
+            if nextCount >= failureThreshold {
+                unhealthyUntilByHost[host] = now.addingTimeInterval(failureTTL)
+                consecutiveFailuresByHost[host] = nil
+            } else {
+                consecutiveFailuresByHost[host] = (count: nextCount, lastAt: now)
+            }
         }
     }
 
@@ -263,6 +277,7 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
                 countersByHost[host, default: HostCounters()].successCount += 1
             }
             unhealthyUntilByHost[host] = nil
+            consecutiveFailuresByHost[host] = nil
         }
     }
 
@@ -321,6 +336,7 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
     func reset() {
         lock.withLock {
             unhealthyUntilByHost.removeAll()
+            consecutiveFailuresByHost.removeAll()
         }
     }
 

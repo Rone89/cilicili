@@ -1,6 +1,13 @@
 import Foundation
 
 nonisolated enum VideoDetailCommentReplyDialogEligibility {
+    static func initialDialogReply(for targetReply: Comment?, rootComment: Comment) -> Comment? {
+        guard let targetReply, canShowDialog(for: targetReply, rootComment: rootComment) else {
+            return nil
+        }
+        return targetReply
+    }
+
     static func canShowDialog(for reply: Comment, rootComment: Comment) -> Bool {
         guard reply.id != rootComment.id else { return false }
         if let dialogID = reply.dialogID, dialogID > 0 {

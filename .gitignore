@@ -50,6 +50,7 @@ Signing/password.txt
 Local.xcconfig
 Config/Signing.local.xcconfig
 Config/Signing.local.env
+Config/LocalDeviceInstall.env
 Config/Secrets*.plist
 Config/Local*.plist
 
@@ -75,6 +76,7 @@ Packages/FFmpegKit/Sources/*.xcframework/
 !bili/Assets.xcassets/LaunchSplash.imageset/*.jpg
 !bili/Resources/*.png
 !assets/alipay-support.jpg
+!assets/screenshots/*.png
 
 # Agent session artifacts
 .zcode/

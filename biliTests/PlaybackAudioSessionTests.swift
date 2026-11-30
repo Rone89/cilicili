@@ -82,6 +82,65 @@ final class PlaybackAudioSessionTests: XCTestCase {
         XCTAssertFalse(session.isDeactivating)
     }
 
+    func testActiveSessionSkipsRedundantActivationUntilInvalidatedOrForced() async throws {
+        var activationCount = 0
+        let session = PlaybackAudioSession(deactivate: { true }, activate: {
+            activationCount += 1
+            return true
+        })
+
+        var firstSucceeded = false
+        session.activate(when: { true }) { firstSucceeded = $0 }
+        XCTAssertTrue(firstSucceeded)
+        XCTAssertEqual(activationCount, 1)
+
+        var secondSucceeded = false
+        session.activate(when: { true }) { secondSucceeded = $0 }
+        XCTAssertTrue(secondSucceeded)
+        XCTAssertEqual(activationCount, 1, "Already-active session must skip redundant activation")
+
+        session.activate(force: true, when: { true }) { _ in }
+        XCTAssertEqual(activationCount, 2, "Forced activation must re-run")
+
+        session.invalidateActiveState()
+        session.activate(when: { true }) { _ in }
+        XCTAssertEqual(activationCount, 3, "Invalidated session must re-activate")
+
+        var deactivated = false
+        session.deactivate { _, _ in deactivated = true }
+        try await wait { deactivated }
+        session.activate(when: { true }) { _ in }
+        XCTAssertEqual(activationCount, 4, "Deactivated session must re-activate")
+    }
+
+    func testBackgroundActivationLeavesMainThread() async throws {
+        final class ThreadFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _ranOnMainThread = true
+            var ranOnMainThread: Bool {
+                get { lock.withLock { _ranOnMainThread } }
+                set { lock.withLock { _ranOnMainThread = newValue } }
+            }
+        }
+        let flag = ThreadFlag()
+        let session = PlaybackAudioSession(
+            usesBackgroundActivation: true,
+            deactivate: { true },
+            asyncActivate: {
+                flag.ranOnMainThread = Thread.isMainThread
+                return true
+            }
+        )
+
+        var completed = false
+        session.activate(when: { true }) { succeeded in
+            XCTAssertTrue(succeeded)
+            completed = true
+        }
+        try await wait { completed }
+        XCTAssertFalse(flag.ranOnMainThread)
+    }
+
     private func wait(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(3)
         while !predicate(), Date() < deadline {

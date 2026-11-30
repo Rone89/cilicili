@@ -5,6 +5,7 @@ struct VideoCoverMetaOverlay: View {
     let viewText: String
     let durationText: String
     var showsViewCount = true
+    var usesLightweightDuration = false
     var durationMaxWidth: CGFloat = 96
     var horizontalPadding: CGFloat = 10
     var bottomPadding: CGFloat = 8
@@ -19,7 +20,11 @@ struct VideoCoverMetaOverlay: View {
             Spacer(minLength: spacing)
 
             if showsVideoCoverDurationBadges, !durationText.isEmpty {
-                VideoCoverDurationBadge(durationText, maxWidth: durationMaxWidth)
+                VideoCoverDurationBadge(
+                    durationText,
+                    maxWidth: durationMaxWidth,
+                    style: usesLightweightDuration ? .lightweight : .capsule
+                )
             }
         }
         .padding(.horizontal, horizontalPadding)
@@ -29,6 +34,7 @@ struct VideoCoverMetaOverlay: View {
     }
 
     var showsAnyMetadata: Bool {
-        (showsViewCount && !viewText.isEmpty) || (showsVideoCoverDurationBadges && !durationText.isEmpty)
+        (showsViewCount && !viewText.isEmpty)
+            || (showsVideoCoverDurationBadges && !durationText.isEmpty)
     }
 }

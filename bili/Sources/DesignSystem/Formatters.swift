@@ -1,7 +1,14 @@
 import Foundation
 
 nonisolated enum BiliFormatters {
-    private static let zhCNLocale = Locale(identifier: "zh_CN")
+    private static let calendarLock = NSLock()
+    private static let gregorianCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        return calendar
+    }()
+    private nonisolated(unsafe) static var cachedCurrentYear: Int?
+    private nonisolated(unsafe) static var cachedCurrentYearTimestamp: TimeInterval = -.infinity
 
     static func compactCount(_ value: Int?) -> String {
         guard let value else { return "-" }
@@ -29,7 +36,6 @@ nonisolated enum BiliFormatters {
         guard let timestamp, timestamp > 0 else { return "" }
         let date = Date(timeIntervalSince1970: TimeInterval(timestamp))
         let now = Date()
-        let calendar = Calendar.current
         let seconds = max(0, Int(now.timeIntervalSince(date)))
 
         if seconds < 60 {
@@ -45,45 +51,56 @@ nonisolated enum BiliFormatters {
             return "\(seconds / 86_400)天前"
         }
 
-        return calendar.component(.year, from: date) == calendar.component(.year, from: now)
-            ? monthDayFormatter.string(from: date)
-            : yearMonthDayFormatter.string(from: date)
+        return formatDate(date, relativeTo: now)
     }
 
     static func publishDate(_ timestamp: Int?) -> String {
         guard let timestamp, timestamp > 0 else { return "-" }
         let date = Date(timeIntervalSince1970: TimeInterval(timestamp))
-        let now = Date()
-        let calendar = Calendar.current
-        return calendar.component(.year, from: date) == calendar.component(.year, from: now)
-            ? monthDayFormatter.string(from: date)
-            : yearMonthDayFormatter.string(from: date)
+        return formatDate(date, relativeTo: Date())
     }
 
     static func accountMessageDateTime(_ date: Date?) -> String? {
         guard let date else { return nil }
-        return accountMessageDateTimeFormatter.string(from: date)
+        let components = dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        guard let year = components.year,
+            let month = components.month,
+            let day = components.day,
+            let hour = components.hour,
+            let minute = components.minute
+        else {
+            return nil
+        }
+        return String(format: "%04d-%02d-%02d %02d:%02d", year, month, day, hour, minute)
     }
 
-    private static let monthDayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = zhCNLocale
-        formatter.dateFormat = "M月d日"
-        return formatter
-    }()
+    private static func formatDate(_ date: Date, relativeTo now: Date) -> String {
+        let nowReference = now.timeIntervalSinceReferenceDate
+        let (dateComponents, nowYear) = calendarLock.withLock {
+            let comps = gregorianCalendar.dateComponents([.year, .month, .day], from: date)
+            let currentYear: Int
+            if let cachedCurrentYear, abs(nowReference - cachedCurrentYearTimestamp) < 60 {
+                currentYear = cachedCurrentYear
+            } else {
+                let resolvedYear = gregorianCalendar.component(.year, from: now)
+                cachedCurrentYear = resolvedYear
+                cachedCurrentYearTimestamp = nowReference
+                currentYear = resolvedYear
+            }
+            return (comps, currentYear)
+        }
+        guard let year = dateComponents.year,
+            let month = dateComponents.month,
+            let day = dateComponents.day
+        else {
+            return "-"
+        }
+        return year == nowYear ? "\(month)月\(day)日" : "\(year)年\(month)月\(day)日"
+    }
 
-    private static let yearMonthDayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = zhCNLocale
-        formatter.dateFormat = "yyyy年M月d日"
-        return formatter
-    }()
-
-    private static let accountMessageDateTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter
-    }()
+    private static func dateComponents(_ components: Set<Calendar.Component>, from date: Date) -> DateComponents {
+        calendarLock.withLock {
+            gregorianCalendar.dateComponents(components, from: date)
+        }
+    }
 }

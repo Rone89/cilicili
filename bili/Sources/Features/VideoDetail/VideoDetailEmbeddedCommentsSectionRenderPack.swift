@@ -8,13 +8,17 @@ struct VideoDetailEmbeddedCommentsSectionRenderPack {
     init(
         viewModel: VideoDetailViewModel,
         onReply: @escaping (Comment) -> Void,
-        onComposeReply: ((Comment) -> Void)?
+        onReplyInThread: ((Comment, Comment) -> Void)? = nil,
+        onComposeReply: ((Comment) -> Void)?,
+        onOpenCommentComposer: (() -> Void)? = nil
     ) {
         store = viewModel.commentsRenderStore
         actions = VideoDetailEmbeddedCommentsSectionActionsBuilder(
             viewModel: viewModel,
             onReply: onReply,
-            onComposeReply: onComposeReply
+            onReplyInThread: onReplyInThread,
+            onComposeReply: onComposeReply,
+            onOpenCommentComposer: onOpenCommentComposer
         )
         .actions
     }

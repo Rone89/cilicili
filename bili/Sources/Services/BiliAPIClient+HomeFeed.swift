@@ -1,12 +1,22 @@
 import Foundation
 import OSLog
 
+nonisolated struct AppRecommendHydrationPolicy: Equatable, Sendable {
+    let candidateLimit: Int
+    let concurrencyLimit: Int
+
+    static let normal = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 4)
+    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 6, concurrencyLimit: 2)
+
+    static func resolve(isConservativeNetwork: Bool) -> AppRecommendHydrationPolicy {
+        isConservativeNetwork ? .conservative : .normal
+    }
+}
+
 extension BiliAPIClient {
     private static let appRecommendProfiles: [BiliAppSigner.Profile] = [.androidHD, .androidPhone]
     private static let primaryAppRecommendProfile: BiliAppSigner.Profile = .androidHD
     private static let recommendLogger = Logger(subsystem: "cc.bili", category: "HomeRecommend")
-    private static let appRecommendHydrationCandidateLimit = 24
-    private static let appRecommendHydrationConcurrencyLimit = 6
 
     func homeRecommendTask(for key: String) async -> Task<[VideoItem], Error>? {
         await state.videoListTask(for: key)
@@ -41,7 +51,29 @@ extension BiliAPIClient {
         await clearHomeRecommendState()
     }
 
+    func prewarmInitialRecommendFeed() async {
+        let context = await homeRecommendRequestContext()
+        guard !(context.feedSource == .web && context.guestModeEnabled) else { return }
+        _ = try? await fetchRecommendFeed(
+            freshIndex: 0,
+            limit: nil,
+            isPrewarm: true
+        )
+    }
+
     func fetchRecommendFeed(freshIndex: Int = 0, limit: Int? = nil) async throws -> [VideoItem] {
+        try await fetchRecommendFeed(
+            freshIndex: freshIndex,
+            limit: limit,
+            isPrewarm: false
+        )
+    }
+
+    private func fetchRecommendFeed(
+        freshIndex: Int,
+        limit: Int?,
+        isPrewarm: Bool
+    ) async throws -> [VideoItem] {
         let context = await homeRecommendRequestContext()
         let feedSource = context.feedSource
         let requestLimit = Self.normalizedRecommendLimit(limit)
@@ -55,8 +87,22 @@ extension BiliAPIClient {
             "identity-\(context.identityKey)",
             "accessKey-\(context.appAccessKey == nil ? "0" : "1")",
         ].joined(separator: "|")
-        if let task = await homeRecommendTask(for: taskKey) {
-            return try await task.value
+        if isPrewarm {
+            if await homeRecommendTask(for: taskKey) != nil {
+                return []
+            }
+        } else {
+            switch await state.claimPrewarmOrActiveRecommendTask(
+                for: taskKey,
+                allowPrewarmHandoff: freshIndex == 0 && requestLimit == nil
+            ) {
+            case .prewarmedVideos(let videos):
+                return videos
+            case .inFlightTask(let task):
+                return try await task.value
+            case .none:
+                break
+            }
         }
         let task = Task<[VideoItem], Error>(priority: .userInitiated) { [self] in
             switch feedSource {
@@ -114,10 +160,18 @@ extension BiliAPIClient {
         await setHomeRecommendTask(task, for: taskKey)
         do {
             let videos = try await task.value
-            await clearHomeRecommendTask(for: taskKey)
+            if isPrewarm {
+                await state.finishPrewarmRecommendTask(for: taskKey, videos: videos)
+            } else {
+                await clearHomeRecommendTask(for: taskKey)
+            }
             return videos
         } catch {
-            await clearHomeRecommendTask(for: taskKey)
+            if isPrewarm {
+                await state.failPrewarmRecommendTask(for: taskKey)
+            } else {
+                await clearHomeRecommendTask(for: taskKey)
+            }
             throw error
         }
     }
@@ -201,7 +255,8 @@ extension BiliAPIClient {
                 query: signed,
                 cookieHeader: await homeRecommendGuestModeCookieHeader(),
                 cachePolicy: .reloadIgnoringLocalCacheData,
-                responseCachePolicy: .brief
+                responseCachePolicy: .brief,
+                priority: URLSessionTask.highPriority
             )
         } catch {
             homeRecommendDiagnosticsStore.recordResponse(
@@ -376,7 +431,8 @@ extension BiliAPIClient {
                 userAgent: profile.userAgent,
                 cookieHeader: cookieHeader,
                 additionalHeaders: headerContext.headers,
-                cachePolicy: .reloadIgnoringLocalCacheData
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                priority: URLSessionTask.highPriority
             )
         } catch {
             homeRecommendDiagnosticsStore.recordResponse(
@@ -611,43 +667,80 @@ extension BiliAPIClient {
         )
     }
 
-    func hydrateRecommendMetadataIfNeeded(_ videos: [VideoItem]) async -> [VideoItem] {
+    func hydrateRecommendMetadataIfNeeded(
+        _ videos: [VideoItem],
+        policy: AppRecommendHydrationPolicy? = nil,
+        onBatchHydrated: (@Sendable ([VideoItem]) async -> Void)? = nil
+    ) async -> [VideoItem] {
+        guard !Task.isCancelled else { return videos }
+        let effectivePolicy = policy ?? AppRecommendHydrationPolicy.resolve(
+            isConservativeNetwork: PlaybackEnvironment.current.shouldPreferConservativePlayback
+        )
+        let candidateLimit = max(0, effectivePolicy.candidateLimit)
+        let concurrencyLimit = max(1, effectivePolicy.concurrencyLimit)
+        guard candidateLimit > 0 else { return videos }
+
         let hydrationCandidates = Array(
             videos.enumerated().filter { _, video in
-                video.aid != nil && (video.pubdate == nil || video.owner?.face == nil)
-            }.prefix(Self.appRecommendHydrationCandidateLimit))
+                video.aid != nil && video.pubdate == nil
+            }.prefix(candidateLimit))
         guard !hydrationCandidates.isEmpty else { return videos }
 
+        let batchThreshold = 2
         let hydratedPairs = await withTaskGroup(of: (Int, VideoItem)?.self) { group in
             var nextCandidateIndex = 0
-            let initialTaskCount = min(Self.appRecommendHydrationConcurrencyLimit, hydrationCandidates.count)
+            let initialTaskCount = min(concurrencyLimit, hydrationCandidates.count)
 
             for _ in 0..<initialTaskCount {
                 let candidate = hydrationCandidates[nextCandidateIndex]
                 nextCandidateIndex += 1
-                group.addTask { [self] in
+                group.addTask(priority: .medium) { [self] in
+                    guard !Task.isCancelled else { return nil }
                     let (index, video) = candidate
                     guard let aid = video.aid else { return nil }
-                    guard let fullDetail = try? await fetchVideoDetail(aid: aid) else { return nil }
+                    guard let fullDetail = try? await fetchVideoDetail(
+                        aid: aid,
+                        priority: URLSessionTask.defaultPriority
+                    ) else { return nil }
                     return (index, video.mergingFilledValues(from: fullDetail))
                 }
             }
 
             var pairs = [(Int, VideoItem)]()
+            var pendingBatch = [VideoItem]()
             while let pair = await group.next() {
                 if let pair {
                     pairs.append(pair)
+                    if onBatchHydrated != nil {
+                        pendingBatch.append(pair.1)
+                        if pendingBatch.count >= batchThreshold {
+                            let batchToEmit = pendingBatch
+                            pendingBatch.removeAll(keepingCapacity: true)
+                            await onBatchHydrated?(batchToEmit)
+                        }
+                    }
+                }
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
                 }
                 if nextCandidateIndex < hydrationCandidates.count {
                     let candidate = hydrationCandidates[nextCandidateIndex]
                     nextCandidateIndex += 1
-                    group.addTask { [self] in
+                    group.addTask(priority: .medium) { [self] in
+                        guard !Task.isCancelled else { return nil }
                         let (index, video) = candidate
                         guard let aid = video.aid else { return nil }
-                        guard let fullDetail = try? await fetchVideoDetail(aid: aid) else { return nil }
+                        guard let fullDetail = try? await fetchVideoDetail(
+                            aid: aid,
+                            priority: URLSessionTask.defaultPriority
+                        ) else { return nil }
                         return (index, video.mergingFilledValues(from: fullDetail))
                     }
                 }
+            }
+            if !Task.isCancelled, !pendingBatch.isEmpty {
+                await onBatchHydrated?(pendingBatch)
             }
             return pairs
         }

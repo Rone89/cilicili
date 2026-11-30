@@ -27,11 +27,30 @@ struct DynamicCommentsFooter: View {
                     await viewModel.loadMore()
                 }
         } else {
-            Text("没有更多评论了")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
+            VStack(spacing: 4) {
+                if let foldCard = viewModel.foldCard {
+                    if viewModel.isLoadingFoldedComments {
+                        InlineLoadingStateView(title: "正在展开折叠评论")
+                            .padding(.vertical, 6)
+                    } else {
+                        Button {
+                            Task { await viewModel.loadFoldedComments() }
+                        } label: {
+                            Label(foldCard.bottomText, systemImage: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(CommentPalette.replyAction)
+                    }
+                }
+                Text("没有更多评论了")
+                    .font(.caption)
+                    .foregroundStyle(CommentPalette.tertiaryMeta)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
         }
     }
 

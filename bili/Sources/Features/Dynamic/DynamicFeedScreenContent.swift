@@ -1,12 +1,60 @@
 import SwiftUI
 
+nonisolated enum DynamicFeedLayoutGeometry {
+    nonisolated struct Metrics: Equatable, Sendable {
+        let horizontalInset: CGFloat
+        let contentWidth: CGFloat
+        let columnCount: Int
+    }
+
+    static func resolve(
+        containerSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        layoutMode: DynamicFeedLayoutMode
+    ) -> Metrics {
+        let horizontalInset = AdaptiveLayoutPolicy.horizontalInset(
+            for: containerSize.width,
+            horizontalSizeClass: horizontalSizeClass,
+            containerHeight: containerSize.height,
+            adaptiveEnabled: true
+        )
+        let contentWidth: CGFloat = {
+            if layoutMode.usesMultiColumnFeed {
+                return AdaptiveLayoutPolicy.centeredContentWidth(
+                    containerWidth: containerSize.width,
+                    maxContentWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                    horizontalInset: horizontalInset
+                )
+            }
+            return AdaptiveLayoutPolicy.centeredContentWidth(
+                containerWidth: containerSize.width,
+                maxContentWidth: AdaptiveLayoutPolicy.readingColumnMaxWidth,
+                horizontalInset: horizontalInset
+            )
+        }()
+        let columnCount = AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
+            containerWidth: containerSize.width,
+            containerHeight: containerSize.height,
+            horizontalSizeClass: horizontalSizeClass,
+            horizontalInset: horizontalInset,
+            columnSpacing: 12
+        )
+        return Metrics(
+            horizontalInset: horizontalInset,
+            contentWidth: contentWidth,
+            columnCount: columnCount
+        )
+    }
+}
+
 struct DynamicInitialFeedContent: View {
     let isLoggedIn: Bool
+    var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
 
     var body: some View {
         Group {
             if isLoggedIn {
-                DynamicFeedSkeletonScrollContent()
+                DynamicFeedSkeletonScrollContent(layoutMode: layoutMode)
             } else {
                 DynamicLoginEmptyState()
             }
@@ -18,54 +66,21 @@ struct DynamicInitialFeedContent: View {
 
 struct DynamicFeedScreenContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var libraryStore: LibraryStore
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
     let topUploaderStripViewModel: DynamicViewModel
     let isLoggedIn: Bool
+    var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var selectedUP: VideoOwner? = nil
     var onChooseUP: (() -> Void)? = nil
     var titleState: FeedChromeTitleState? = nil
 
     var body: some View {
         GeometryReader { proxy in
-            let layoutMode = libraryStore.dynamicFeedLayoutMode
-            let horizontalInset: CGFloat = {
-                if layoutMode.usesMultiColumnFeed {
-                    switch proxy.size.width {
-                    case ..<560:
-                        return 10
-                    case 560..<840:
-                        return 14
-                    default:
-                        return 20
-                    }
-                }
-                return AdaptiveLayoutPolicy.horizontalInset(
-                    for: proxy.size.width,
-                    horizontalSizeClass: horizontalSizeClass,
-                    containerHeight: proxy.size.height,
-                    adaptiveEnabled: true
-                )
-            }()
-            let contentWidth: CGFloat = {
-                if layoutMode.usesMultiColumnFeed {
-                    return AdaptiveLayoutPolicy.centeredContentWidth(
-                        containerWidth: proxy.size.width,
-                        maxContentWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                        horizontalInset: horizontalInset
-                    )
-                }
-                return AdaptiveLayoutPolicy.centeredContentWidth(
-                    containerWidth: proxy.size.width,
-                    maxContentWidth: AdaptiveLayoutPolicy.readingColumnMaxWidth,
-                    horizontalInset: horizontalInset
-                )
-            }()
-            let waterfallColumnCount = AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
-                containerWidth: proxy.size.width,
-                horizontalInset: horizontalInset,
-                columnSpacing: 12
+            let metrics = DynamicFeedLayoutGeometry.resolve(
+                containerSize: proxy.size,
+                horizontalSizeClass: horizontalSizeClass,
+                layoutMode: layoutMode
             )
 
             DynamicFeedScrollContent(
@@ -73,10 +88,10 @@ struct DynamicFeedScreenContent: View {
                 viewModel: viewModel,
                 topUploaderStripViewModel: topUploaderStripViewModel,
                 isLoggedIn: isLoggedIn,
-                contentWidth: contentWidth,
-                horizontalInset: horizontalInset,
+                contentWidth: metrics.contentWidth,
+                horizontalInset: metrics.horizontalInset,
                 layoutMode: layoutMode,
-                waterfallColumnCount: waterfallColumnCount,
+                waterfallColumnCount: metrics.columnCount,
                 selectedUP: selectedUP, onChooseUP: onChooseUP,
                 titleState: titleState
             )

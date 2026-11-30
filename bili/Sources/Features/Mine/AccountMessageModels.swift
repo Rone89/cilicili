@@ -453,9 +453,13 @@ nonisolated struct AccountMessageTextSegment: Equatable, Sendable {
 }
 
 nonisolated enum AccountMessageRichTextParser {
+    private static let segmentRegex = try? NSRegularExpression(
+        pattern: #"#\{([^}]*)\}\{([^}]*)\}|https?://[^\s，。！？、；：【】（）]+|www\.[^\s，。！？、；：【】（）]+|【((?:BV[0-9A-Za-z]+)|(?:av)?[0-9]+)】|（([0-9]+)）"#,
+        options: [.caseInsensitive]
+    )
+
     static func segments(from text: String) -> [AccountMessageTextSegment] {
-        let pattern = #"#\{([^}]*)\}\{([^}]*)\}|https?://[^\s，。！？、；：【】（）]+|www\.[^\s，。！？、；：【】（）]+|【((?:BV[0-9A-Za-z]+)|(?:av)?[0-9]+)】|（([0-9]+)）"#
-        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        guard let expression = segmentRegex else {
             return [AccountMessageTextSegment(text: text, url: nil)]
         }
 

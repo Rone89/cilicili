@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DynamicFeedMediaMetrics {
-    static let coverCornerRadius: CGFloat = 20
+    static let coverCornerRadius: CGFloat = 16
 }
 
 struct DynamicFeedVideoCover: View {
@@ -38,6 +38,6 @@ struct DynamicFeedVideoCover: View {
                 }
             }
         }
-        .videoCoverSurface(cornerRadius: DynamicFeedMediaMetrics.coverCornerRadius, shadowLevel: .control)
+        .videoCoverSurface(cornerRadius: DynamicFeedMediaMetrics.coverCornerRadius, shadowLevel: nil)
     }
 }

@@ -23,6 +23,7 @@ struct BiliPlayerSurfaceChrome: View {
             BiliPlayerControlsOverlayLayer(
                 state: state,
                 playbackControls: playbackControls,
+                scrubState: seekPreviewModel.scrubState
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)

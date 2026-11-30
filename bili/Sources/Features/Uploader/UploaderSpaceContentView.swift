@@ -4,7 +4,6 @@ struct UploaderSpaceContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     let allowsPullToRefresh: Bool
@@ -69,7 +68,7 @@ struct UploaderSpaceContentView: View {
                 }
         }
         .background(.background)
-        .toolbarBackground(backgroundURL == nil ? .automatic : .hidden, for: .navigationBar)
+        .nativeTopNavigationChrome()
         .task { await viewModel.loadInitial() }
         .task(id: selectedSection) {
             switch selectedSection {
@@ -129,8 +128,7 @@ struct UploaderSpaceContentView: View {
                 .background(.background)
             }
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .nativeBottomScrollEdgeBlur()
+        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .onPreferenceChange(UploaderContentWidthPreferenceKey.self) { width in
             let rounded = width.rounded(.down)
             if abs(rounded - contentWidth) > 0.5 { contentWidth = rounded }

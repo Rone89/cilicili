@@ -10,8 +10,13 @@ extension VideoDetailViewModel {
         return detail.duration.map(TimeInterval.init)
     }
 
-    func selectPage(_ page: VideoPage) {
+    func selectPage(_ page: VideoPage, cancelsCompletionTask: Bool = true) {
         guard !isPlaybackTerminatedForNavigation else { return }
+        if cancelsCompletionTask {
+            playbackCompletionTask?.cancel()
+            playbackCompletionTask = nil
+            playbackCompletionTaskToken = nil
+        }
         captureVideoListenPlaybackIntentForContentSwitch()
         isPlaybackInvalidatedForNavigation = false
         cancelBackgroundTasks()

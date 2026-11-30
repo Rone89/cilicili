@@ -4,7 +4,6 @@ struct LiveFeedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.feedChromeTitleState) private var titleState
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var libraryStore: LibraryStore
     @ObservedObject var viewModel: LiveViewModel
     var showsNativeRefreshButton = true
     @State private var containerSize: CGSize = .zero
@@ -65,7 +64,7 @@ struct LiveFeedView: View {
         .scrollsToTopOnRootTabReselection()
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
         .scrollBounceBehavior(.always, axes: .vertical)
-        .background(Color(.systemBackground))
+        .background(Color(.systemGroupedBackground))
         .toolbar {
             if showsNativeRefreshButton {
                 ToolbarItem(placement: .topBarTrailing) {

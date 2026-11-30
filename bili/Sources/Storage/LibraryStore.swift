@@ -129,6 +129,27 @@ nonisolated enum DynamicFeedLayoutMode: String, CaseIterable, Identifiable, Send
     }
 }
 
+nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, Sendable {
+    case tree
+    case linear
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tree: "树状"
+        case .linear: "线性"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .tree: "list.bullet.indent"
+        case .linear: "list.bullet"
+        }
+    }
+}
+
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published private(set) var appearanceMode: AppAppearanceMode
@@ -140,11 +161,11 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var playbackHistorySyncThresholdSeconds: Int
     @Published private(set) var preferredVideoQuality: Int?
     @Published private(set) var cellularPreferredVideoQuality: Int?
-    @Published private(set) var playbackAutoOptimizationMode: PlaybackAutoOptimizationMode
     @Published private(set) var playbackStreamSourcePreference: PlaybackStreamSourcePreference
     @Published private(set) var videoCodecPreference: VideoCodecPreference
     @Published private(set) var forceHardwareDecodeEnabled: Bool
     @Published private(set) var playerThreeZoneVerticalGestureEnabled: Bool
+    @Published private(set) var playerPinchFullscreenGestureEnabled: Bool
     @Published private(set) var playbackCDNPreference: PlaybackCDNPreference
     @Published private(set) var playbackCustomCDNHost: String?
     @Published private(set) var playbackCDNProbeRefreshPolicy: PlaybackCDNProbeRefreshPolicy
@@ -155,6 +176,15 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var blocksAdDynamics: Bool
     @Published private(set) var blocksGoodsDynamics: Bool
     @Published private(set) var blocksGoodsComments: Bool
+    @Published private(set) var blocksAtOnlyComments: Bool
+    @Published private(set) var blockedCommentAtLimit: Int
+    @Published private(set) var blockedCommentKeywords: [String]
+    @Published private(set) var blockedCommentAuthorMIDs: Set<Int64>
+    @Published private(set) var defaultCommentSort: CommentSort
+    @Published private(set) var defaultCommentReplySort: CommentSort
+    @Published private(set) var commentBodyCollapseLineLimit: Int
+    @Published private(set) var commentInlineReplyExpandThreshold: Int
+    @Published private(set) var defaultCommentReplySheetViewMode: CommentReplySheetViewMode
     @Published private(set) var blocksChargingVideos: Bool
     @Published private(set) var blockedDynamicKeywords: [String]
     @Published private(set) var recommendMinimumDurationSeconds: Int
@@ -164,6 +194,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var appliesRecommendFiltersToRelatedVideos: Bool
     @Published private(set) var danmakuEnabled: Bool
     @Published private(set) var danmakuSettings: DanmakuSettings
+    @Published private(set) var danmakuSendStyle: DanmakuSendStylePreference
     @Published private(set) var sponsorBlockEnabled: Bool
     @Published private(set) var pictureInPictureEnabled: Bool
     @Published private(set) var autoPictureInPictureOnExitEnabled: Bool
@@ -177,6 +208,10 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var showsVideoDetailNetworkDiagnosticsButton: Bool
     @Published private(set) var showsVideoDetailPinnedProgressBar: Bool
     @Published private(set) var videoDetailAutoplayEnabled: Bool
+    @Published private(set) var videoDetailLandscapeRotationAutoFullscreenEnabled: Bool
+    @Published private(set) var videoDetailDefaultExpandDescriptionEnabled: Bool
+    @Published private(set) var videoDetailSwipeTabSwitchEnabled: Bool
+    @Published private(set) var videoPlaybackOrder: VideoPlaybackOrder
     @Published private(set) var videoListenPlaybackOrder: VideoListenPlaybackOrder
     @Published private(set) var videoListenPlaylistSortOrder: VideoListenPlaylistSortOrder
     @Published private(set) var videoSubtitlePreference: VideoSubtitlePreference
@@ -202,6 +237,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var force120HzScrollingEnabled: Bool
     @Published private(set) var visibleRootTabs: [AppTab]
     @Published private(set) var visibleDynamicFeedKinds: [DynamicFeedKind]
+    @Published private(set) var dynamicFeedDefaultLayoutMode: DynamicFeedLayoutMode
     @Published private(set) var dynamicFeedLayoutMode: DynamicFeedLayoutMode
     @Published private(set) var homeFeedLayout: HomeFeedLayout
     @Published private(set) var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference
@@ -222,11 +258,11 @@ final class LibraryStore: ObservableObject {
     private static let playbackHistorySyncThresholdSecondsKey = "cc.bili.playback.historySyncThresholdSeconds.v1"
     private static let preferredVideoQualityKey = "cc.bili.playback.preferredVideoQuality.v1"
     private static let cellularPreferredVideoQualityKey = "cc.bili.playback.cellularPreferredVideoQuality.v1"
-    private static let playbackAutoOptimizationModeKey = "cc.bili.playback.autoOptimizationMode.v1"
     private static let playbackStreamSourcePreferenceKey = "cc.bili.playback.streamSourcePreference.v1"
     private static let videoCodecPreferenceKey = VideoCodecPreference.storageKey
     private static let forceHardwareDecodeKey = PlaybackHardwareDecodePolicy.storageKey
     private static let playerThreeZoneVerticalGestureKey = "cc.bili.playback.threeZoneVerticalGesture.v1"
+    private static let playerPinchFullscreenGestureKey = "cc.bili.player.pinchFullscreenGesture.v1"
     private static let playbackCDNPreferenceKey = "cc.bili.playback.cdnPreference.v1"
     private static let playbackCustomCDNHostKey = PlaybackCDNPreference.customHostStorageKey
     private static let playbackCDNProbeRefreshPolicyKey = "cc.bili.playback.cdnProbeRefreshPolicy.v1"
@@ -239,8 +275,24 @@ final class LibraryStore: ObservableObject {
     private static let blocksAdDynamicsKey = "cc.bili.content.blocksAdDynamics.v1"
     private static let blocksGoodsDynamicsKey = "cc.bili.content.blocksGoodsDynamics.v1"
     private static let blocksGoodsCommentsKey = "cc.bili.content.blocksGoodsComments.v1"
+    private static let blocksAtOnlyCommentsKey = "cc.bili.content.blocksAtOnlyComments.v1"
+    private static let blockedCommentAtLimitKey = "cc.bili.content.blockedCommentAtLimit.v1"
+    private static let blockedCommentKeywordsKey = "cc.bili.content.blockedCommentKeywords.v1"
+    private static let blockedCommentAuthorMIDsKey = "cc.bili.content.blockedCommentAuthorMIDs.v1"
+    private static let defaultCommentSortKey = "cc.bili.comments.defaultSort.v1"
+    private static let defaultCommentReplySortKey = "cc.bili.comments.defaultReplySort.v1"
+    private static let commentBodyCollapseLineLimitKey = "cc.bili.comments.bodyCollapseLineLimit.v1"
+    private static let commentInlineReplyExpandThresholdKey = "cc.bili.comments.inlineReplyExpandThreshold.v1"
+    private static let defaultCommentReplySheetViewModeKey = "cc.bili.comments.replySheetDefaultViewMode.v1"
     private static let blocksChargingVideosKey = "cc.bili.content.blocksChargingVideos.v1"
     private static let blockedDynamicKeywordsKey = "cc.bili.content.blockedDynamicKeywords.v1"
+
+    static let supportedBlockedCommentAtLimits = [0, 1, 2, 3, 5, 10]
+    static let defaultCommentBodyCollapseLineLimit = 6
+    static let supportedCommentCollapseLineLimits = [0, 3, 4, 6, 8, 12]
+    static let defaultCommentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.defaultThreshold
+    static let supportedCommentInlineReplyExpandThresholds = CommentInlineReplyExpandPolicy.supportedThresholds
+    nonisolated static let defaultCommentReplySheetViewMode: CommentReplySheetViewMode = .tree
     private static let recommendMinimumDurationSecondsKey = "cc.bili.content.recommendMinimumDurationSeconds.v1"
     private static let recommendMinimumViewCountKey = "cc.bili.content.recommendMinimumViewCount.v1"
     private static let recommendMinimumLikeRatioPercentKey = "cc.bili.content.recommendMinimumLikeRatioPercent.v1"
@@ -249,11 +301,12 @@ final class LibraryStore: ObservableObject {
         "cc.bili.content.appliesRecommendFiltersToRelatedVideos.v1"
     private static let danmakuEnabledKey = "cc.bili.playback.danmakuEnabled.v1"
     private static let danmakuSettingsKey = "cc.bili.playback.danmakuSettings.v1"
+    private static let danmakuSendStyleKey = "cc.bili.playback.danmakuSendStyle.v1"
     private static let sponsorBlockEnabledKey = "cc.bili.playback.sponsorBlockEnabled.v1"
     private static let pictureInPictureEnabledKey = "cc.bili.playback.pictureInPictureEnabled.v1"
     private static let autoPictureInPictureOnExitEnabledKey = "cc.bili.playback.autoPictureInPictureOnExitEnabled.v1"
     private static let backgroundPlaybackEnabledKey = "cc.bili.playback.backgroundPlaybackEnabled.v1"
-    private static let playerPerformanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
+    nonisolated static let playerPerformanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
     private static let resourceLoadingResumePacketWarmupEnabledKey = ResourceLoadingExperiment.Feature
         .resumePacketWarmup.storageKey
     private static let playbackPlayableFallbackDeadlineExperimentEnabledKey =
@@ -271,6 +324,13 @@ final class LibraryStore: ObservableObject {
         "cc.bili.videoDetail.showsNetworkDiagnosticsButton.v1"
     private static let showsVideoDetailPinnedProgressBarKey = "cc.bili.videoDetail.showsPinnedProgressBar.v1"
     private static let videoDetailAutoplayEnabledKey = "cc.bili.videoDetail.autoplayEnabled.v1"
+    private static let videoDetailLandscapeRotationAutoFullscreenEnabledKey =
+        "cc.bili.videoDetail.landscapeRotationAutoFullscreenEnabled.v1"
+    private static let videoDetailDefaultExpandDescriptionEnabledKey =
+        "cc.bili.videoDetail.defaultExpandDescriptionEnabled.v1"
+    private static let videoDetailSwipeTabSwitchEnabledKey =
+        "cc.bili.videoDetail.swipeTabSwitchEnabled.v1"
+    private static let videoPlaybackOrderKey = "cc.bili.playback.videoPlaybackOrder.v1"
     private static let videoListenPlaybackOrderKey = "cc.bili.playback.videoListenPlaybackOrder.v1"
     private static let videoListenPlaylistSortOrderKey = "cc.bili.playback.videoListenPlaylistSortOrder.v1"
     private static let videoSubtitlePreferenceKey = "cc.bili.playback.videoSubtitlePreference.v1"
@@ -302,6 +362,7 @@ final class LibraryStore: ObservableObject {
         "cc.bili.playback.metalDanmakuStageTransitionExperimentEnabled.v1",
         "cc.bili.display.mineSettingsGroupingExperimentEnabled.v1",
         "cc.bili.playback.cellularBiliTrafficCompatibilityExperimentEnabled.v1",
+        "cc.bili.playback.autoOptimizationMode.v1",
         "cc.bili.playback.bilibiliResourceLoaderManifestExperimentEnabled.v1",
         "cc.bili.videoDetail.bottomHistoryBackButtonExperimentEnabled.v1",
         "cc.bili.experimental.videoDetailToolbarCommentComposer.v1",
@@ -419,6 +480,11 @@ final class LibraryStore: ObservableObject {
         "cc.bili.home.nativePullRefreshEnabled.v1",
         "cc.bili.home.refreshTriggerDistance.v1",
         "cc.bili.pullRefresh.unifiedDetailStyleExperimentEnabled.v1",
+        "cc.bili.videoDetail.fixedBottomBarExperimentEnabled.v1",
+        "cc.bili.experimental.personalSpaceEnhancement.v1",
+        "cc.bili.dynamic.pgcCardExperimentEnabled.v1",
+        "cc.bili.videoDetail.compactPageSelectorExperimentEnabled.v1",
+        "cc.bili.experimental.aiSubtitle.v1",
         legacyPlayerIconOnlyControlsExperimentEnabledKey,
         legacyPlayerFullscreenStatusExperimentEnabledKey,
     ]
@@ -426,7 +492,8 @@ final class LibraryStore: ObservableObject {
     private static let force120HzScrollingEnabledKey = RefreshRateManager.isEnabledKey
     private static let visibleRootTabsKey = "cc.bili.display.visibleRootTabs.v1"
     private static let visibleDynamicFeedKindsKey = "cc.bili.display.visibleDynamicFeedKinds.v1"
-    private static let dynamicFeedLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
+    // Keep the v1 key so existing user preferences migrate as the default-on-open layout.
+    private static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
     private static let homeFeedLayoutKey = "cc.bili.home.feedLayout.v1"
     private static let homeRecommendFeedSourcePreferenceKey = "cc.bili.home.recommendFeedSourcePreference.v1"
     private static let showsHotSearchesKey = "cc.bili.search.showsHotSearches.v1"
@@ -436,7 +503,12 @@ final class LibraryStore: ObservableObject {
     nonisolated static let defaultAppTintColorHex = AppThemeTintColor.defaultHex
     nonisolated static let defaultPlaybackStreamSourcePreference: PlaybackStreamSourcePreference = .app
     nonisolated static let defaultHomeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference = .app
-    nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .singleColumn
+    nonisolated static let defaultDynamicFeedLayoutMode: DynamicFeedLayoutMode = .uniformGrid
+    nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .doubleColumn
+    nonisolated static let defaultSponsorBlockEnabled = true
+    nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
+    nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
+    nonisolated static let defaultVideoDetailSwipeTabSwitchEnabled = true
     nonisolated static let defaultPlaybackHistorySyncThresholdSeconds = 5
     nonisolated static let supportedPlaybackHistorySyncThresholdSeconds = [5, 10, 30]
     nonisolated static let supportedVideoQualities = BiliVideoQuality.supportedQualities
@@ -450,6 +522,11 @@ final class LibraryStore: ObservableObject {
     private var playbackCDNProbeSnapshotsByContext: [String: PlaybackCDNProbeSnapshot] = [:]
     private var temporarilyAvoidedPlaybackCDNPreferences: [PlaybackCDNPreference: Date] = [:]
     private var playbackProgressByBVID: [String: StoredPlaybackProgress] = [:]
+    private var hasLoadedPlaybackProgress = false
+
+    var hasDecodedPlaybackProgress: Bool {
+        hasLoadedPlaybackProgress
+    }
 
     var effectivePlaybackCDNPreference: PlaybackCDNPreference {
         effectivePlaybackCDNPreference(for: playbackCDNPreference)
@@ -457,10 +534,6 @@ final class LibraryStore: ObservableObject {
 
     var effectivePreferredVideoQuality: Int? {
         effectivePreferredVideoQuality(for: PlaybackEnvironment.current.networkClass)
-    }
-
-    var isPlaybackAutoOptimizationEnabled: Bool {
-        playbackAutoOptimizationMode.isEnabled
     }
 
     var automaticPlaybackCDNRecommendation: PlaybackCDNPreference? {
@@ -492,18 +565,65 @@ final class LibraryStore: ObservableObject {
     }
 
     var recentPlaybackCDNProbeVideo: PlaybackCDNProbeVideo? {
-        PlaybackCDNSettingsProbe.latestVideo(in: Array(playbackProgressByBVID.values))
+        ensurePlaybackProgressLoaded()
+        return PlaybackCDNSettingsProbe.latestVideo(in: Array(playbackProgressByBVID.values))
+    }
+
+    var resolvedPlaybackCDNProbeVideo: PlaybackCDNSettingsProbe.ResolvedProbeVideo {
+        ensurePlaybackProgressLoaded()
+        return PlaybackCDNSettingsProbe.resolveProbeVideo(in: Array(playbackProgressByBVID.values))
     }
 
     var appTintColor: Color {
         AppThemeTintColor.color(for: appTintColorHex)
     }
 
+    nonisolated static let compactPageHorizontalInset: CGFloat = 16
+    nonisolated static let regularPageHorizontalInset: CGFloat = 20
+    nonisolated static let largeScreenHorizontalInsetBreakpoint: CGFloat = 414
+
+    nonisolated static func standardPageHorizontalInset(forWidth width: CGFloat) -> CGFloat {
+        guard width.isFinite, width > 0 else { return regularPageHorizontalInset }
+        return width >= largeScreenHorizontalInsetBreakpoint
+            ? regularPageHorizontalInset
+            : compactPageHorizontalInset
+    }
+
     /// The app-wide horizontal content inset for standard pages.
     ///
-    /// Keeping this in one place makes regular content, details, comments and
-    /// related lists use the same 20pt rhythm on iPhone.
-    var standardPageHorizontalInset: CGFloat { 20 }
+    /// Follows Apple HIG / UIKit `systemMinimumLayoutMargins`:
+    /// - Compact widths (`< 414pt`, e.g. 375/393/402pt iPhones or narrow Slide Over): `16pt`
+    /// - Large widths (`>= 414pt`, e.g. Plus / Pro Max 414/430/440pt or regular iPad): `20pt`
+    @MainActor
+    static var standardPageHorizontalInset: CGFloat {
+        standardPageHorizontalInset(forWidth: activeReferenceScreenWidth)
+    }
+
+    var standardPageHorizontalInset: CGFloat { Self.standardPageHorizontalInset }
+
+    @MainActor
+    private static var activeReferenceScreenWidth: CGFloat {
+        let windowScenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let activeScene = windowScenes.first { $0.activationState == .foregroundActive }
+            ?? windowScenes.first { $0.activationState == .foregroundInactive }
+            ?? windowScenes.first
+        let keyWindow = activeScene?.windows.first(where: \.isKeyWindow)
+            ?? activeScene?.windows.first
+        if let keyWindow, keyWindow.bounds.width > 0, keyWindow.bounds.height > 0 {
+            if keyWindow.traitCollection.userInterfaceIdiom == .phone {
+                return min(keyWindow.bounds.width, keyWindow.bounds.height)
+            }
+            return keyWindow.bounds.width
+        }
+        if let screenBounds = activeScene?.screen.bounds, screenBounds.width > 0, screenBounds.height > 0 {
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                return min(screenBounds.width, screenBounds.height)
+            }
+            return screenBounds.width
+        }
+        return largeScreenHorizontalInsetBreakpoint
+    }
 
     var needsPlaybackCDNProbeRefresh: Bool {
         guard playbackCDNPreference == .automatic else { return false }
@@ -565,9 +685,15 @@ final class LibraryStore: ObservableObject {
         } else {
             self.appTintColorHex = storedAppTintColorHex ?? Self.defaultAppTintColorHex
         }
-        userDefaults.set(true, forKey: Self.appTintColorDefaultToneMigrationKey)
-        userDefaults.set(true, forKey: Self.appTintColorPreviousDefaultMigrationKey)
-        userDefaults.set(true, forKey: Self.appTintColorDefaultMigrationKey)
+        if !hasMigratedLegacyAppTintDefaults {
+            userDefaults.set(true, forKey: Self.appTintColorDefaultToneMigrationKey)
+        }
+        if !hasMigratedPreviousAppTintDefault {
+            userDefaults.set(true, forKey: Self.appTintColorPreviousDefaultMigrationKey)
+        }
+        if !userDefaults.bool(forKey: Self.appTintColorDefaultMigrationKey) {
+            userDefaults.set(true, forKey: Self.appTintColorDefaultMigrationKey)
+        }
         self.defaultPlaybackRate = Self.normalizedPlaybackRate(
             userDefaults.object(forKey: Self.defaultPlaybackRateKey) as? Double ?? 1.0)
         self.playbackHistorySyncThresholdSeconds = Self.normalizedPlaybackHistorySyncThresholdSeconds(
@@ -585,10 +711,6 @@ final class LibraryStore: ObservableObject {
         } else {
             self.cellularPreferredVideoQuality = Self.defaultCellularPreferredVideoQuality
         }
-        self.playbackAutoOptimizationMode =
-            PlaybackAutoOptimizationMode(
-                rawValue: userDefaults.string(forKey: Self.playbackAutoOptimizationModeKey) ?? ""
-            ) ?? .automatic
         self.playbackStreamSourcePreference =
             PlaybackStreamSourcePreference(
                 rawValue: userDefaults.string(forKey: Self.playbackStreamSourcePreferenceKey) ?? ""
@@ -596,6 +718,7 @@ final class LibraryStore: ObservableObject {
         self.videoCodecPreference = VideoCodecPreference.stored(in: userDefaults)
         self.forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.stored(in: userDefaults)
         self.playerThreeZoneVerticalGestureEnabled = userDefaults.bool(forKey: Self.playerThreeZoneVerticalGestureKey)
+        self.playerPinchFullscreenGestureEnabled = userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey)
         self.playbackCDNPreference =
             PlaybackCDNPreference(
                 rawValue: userDefaults.string(forKey: Self.playbackCDNPreferenceKey) ?? ""
@@ -634,14 +757,35 @@ final class LibraryStore: ObservableObject {
         } else {
             self.playbackCDNProbeSnapshot = nil
         }
-        if let progressData = userDefaults.data(forKey: Self.playbackProgressByBVIDKey),
-            let progress = try? JSONDecoder().decode([String: StoredPlaybackProgress].self, from: progressData)
-        {
-            self.playbackProgressByBVID = progress
-        }
         self.blocksAdDynamics = userDefaults.object(forKey: Self.blocksAdDynamicsKey) as? Bool ?? true
         self.blocksGoodsDynamics = userDefaults.object(forKey: Self.blocksGoodsDynamicsKey) as? Bool ?? true
         self.blocksGoodsComments = userDefaults.object(forKey: Self.blocksGoodsCommentsKey) as? Bool ?? true
+        self.blocksAtOnlyComments = userDefaults.object(forKey: Self.blocksAtOnlyCommentsKey) as? Bool ?? false
+        self.blockedCommentAtLimit = Self.normalizedRecommendFilterValue(
+            userDefaults.object(forKey: Self.blockedCommentAtLimitKey) as? Int,
+            supportedValues: Self.supportedBlockedCommentAtLimits
+        )
+        self.blockedCommentKeywords = Self.normalizedBlockedKeywords(
+            userDefaults.stringArray(forKey: Self.blockedCommentKeywordsKey) ?? []
+        )
+        self.blockedCommentAuthorMIDs = Set(
+            (userDefaults.stringArray(forKey: Self.blockedCommentAuthorMIDsKey) ?? [])
+                .compactMap(Int64.init)
+                .filter { $0 > 0 }
+        )
+        self.defaultCommentSort = userDefaults.string(forKey: Self.defaultCommentSortKey)
+            .flatMap(CommentSort.init(rawValue:)) ?? .hot
+        self.defaultCommentReplySort = userDefaults.string(forKey: Self.defaultCommentReplySortKey)
+            .flatMap(CommentSort.init(rawValue:)) ?? .hot
+        self.commentBodyCollapseLineLimit = Self.normalizedCommentCollapseLineLimit(
+            userDefaults.object(forKey: Self.commentBodyCollapseLineLimitKey) as? Int
+        )
+        self.commentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.normalizedThreshold(
+            userDefaults.object(forKey: Self.commentInlineReplyExpandThresholdKey) as? Int
+        )
+        self.defaultCommentReplySheetViewMode = userDefaults.string(
+            forKey: Self.defaultCommentReplySheetViewModeKey
+        ).flatMap(CommentReplySheetViewMode.init(rawValue:)) ?? Self.defaultCommentReplySheetViewMode
         self.blocksChargingVideos = userDefaults.object(forKey: Self.blocksChargingVideosKey) as? Bool ?? false
         self.blockedDynamicKeywords = Self.normalizedBlockedDynamicKeywords(
             userDefaults.stringArray(forKey: Self.blockedDynamicKeywordsKey) ?? []
@@ -671,13 +815,15 @@ final class LibraryStore: ObservableObject {
         } else {
             self.danmakuSettings = .default
         }
-        userDefaults.removeObject(forKey: "cc.bili.videoDetail.fixedBottomBarExperimentEnabled.v1")
-        userDefaults.removeObject(forKey: "cc.bili.experimental.personalSpaceEnhancement.v1")
-        userDefaults.removeObject(forKey: "cc.bili.dynamic.pgcCardExperimentEnabled.v1")
-        // 已退役实验：分P/分集紧凑选择（转为默认功能）、AI 字幕（整体移除）。
-        userDefaults.removeObject(forKey: "cc.bili.videoDetail.compactPageSelectorExperimentEnabled.v1")
-        userDefaults.removeObject(forKey: "cc.bili.experimental.aiSubtitle.v1")
-        self.sponsorBlockEnabled = userDefaults.object(forKey: Self.sponsorBlockEnabledKey) as? Bool ?? false
+        if let sendStyleData = userDefaults.data(forKey: Self.danmakuSendStyleKey),
+            let sendStyle = try? JSONDecoder().decode(DanmakuSendStylePreference.self, from: sendStyleData)
+        {
+            self.danmakuSendStyle = sendStyle.normalized
+        } else {
+            self.danmakuSendStyle = .default
+        }
+        self.sponsorBlockEnabled = userDefaults.object(forKey: Self.sponsorBlockEnabledKey) as? Bool
+            ?? Self.defaultSponsorBlockEnabled
         let initialPictureInPictureEnabled = userDefaults.object(forKey: Self.pictureInPictureEnabledKey) as? Bool ?? false
         let initialAutoPictureInPictureOnExitEnabled =
             userDefaults.object(forKey: Self.autoPictureInPictureOnExitEnabledKey) as? Bool ?? false
@@ -708,6 +854,19 @@ final class LibraryStore: ObservableObject {
             userDefaults.object(forKey: Self.showsVideoDetailPinnedProgressBarKey) as? Bool ?? false
         self.videoDetailAutoplayEnabled =
             Self.boolValue(forKey: Self.videoDetailAutoplayEnabledKey, in: userDefaults) ?? true
+        self.videoDetailLandscapeRotationAutoFullscreenEnabled =
+            Self.boolValue(forKey: Self.videoDetailLandscapeRotationAutoFullscreenEnabledKey, in: userDefaults)
+                ?? Self.defaultVideoDetailLandscapeRotationAutoFullscreenEnabled
+        self.videoDetailDefaultExpandDescriptionEnabled =
+            Self.boolValue(forKey: Self.videoDetailDefaultExpandDescriptionEnabledKey, in: userDefaults)
+                ?? Self.defaultVideoDetailDefaultExpandDescriptionEnabled
+        self.videoDetailSwipeTabSwitchEnabled =
+            Self.boolValue(forKey: Self.videoDetailSwipeTabSwitchEnabledKey, in: userDefaults)
+                ?? Self.defaultVideoDetailSwipeTabSwitchEnabled
+        self.videoPlaybackOrder =
+            userDefaults.string(
+                forKey: Self.videoPlaybackOrderKey
+            ).flatMap(VideoPlaybackOrder.init(rawValue:)) ?? .pause
         self.videoListenPlaybackOrder =
             userDefaults.string(
                 forKey: Self.videoListenPlaybackOrderKey
@@ -744,8 +903,11 @@ final class LibraryStore: ObservableObject {
         )
         let clarityPreset = RemoteImageClarityPreset.stored(in: userDefaults)
         self.remoteImageClarityPreset = clarityPreset
-        // Persist the migrated value so the one-time legacy fallback settles.
-        userDefaults.set(clarityPreset.rawValue, forKey: Self.remoteImageClarityPresetKey)
+        // Persist the migrated value once so the legacy fallback settles without
+        // dirtying UserDefaults on every subsequent cold launch.
+        if userDefaults.string(forKey: Self.remoteImageClarityPresetKey) != clarityPreset.rawValue {
+            userDefaults.set(clarityPreset.rawValue, forKey: Self.remoteImageClarityPresetKey)
+        }
         self.videoCoverBadgeShadowOpacity = VideoCoverBadgeShadow.normalized(
             userDefaults.object(forKey: Self.videoCoverBadgeShadowOpacityKey) as? Double
                 ?? VideoCoverBadgeShadow.defaultOpacity
@@ -756,7 +918,9 @@ final class LibraryStore: ObservableObject {
         self.showsVideoCoverDurationBadges =
             userDefaults.object(forKey: Self.videoCoverDurationBadgesEnabledKey) as? Bool
             ?? VideoCoverDurationBadgeSettings.defaultIsEnabled
-        Self.retiredExperimentKeys.forEach(userDefaults.removeObject(forKey:))
+        for key in Self.retiredExperimentKeys where userDefaults.object(forKey: key) != nil {
+            userDefaults.removeObject(forKey: key)
+        }
         self.remoteImageDiagnosticsEnabled =
             userDefaults.object(
                 forKey: Self.remoteImageDiagnosticsEnabledKey
@@ -769,10 +933,12 @@ final class LibraryStore: ObservableObject {
         self.visibleDynamicFeedKinds = DynamicFeedKind.normalizedVisibleKinds(
             userDefaults.stringArray(forKey: Self.visibleDynamicFeedKindsKey)
         )
-        self.dynamicFeedLayoutMode =
+        let defaultDynamicLayoutMode =
             DynamicFeedLayoutMode(
-                rawValue: userDefaults.string(forKey: Self.dynamicFeedLayoutModeKey) ?? ""
-            ) ?? .list
+                rawValue: userDefaults.string(forKey: Self.dynamicFeedDefaultLayoutModeKey) ?? ""
+            ) ?? Self.defaultDynamicFeedLayoutMode
+        self.dynamicFeedDefaultLayoutMode = defaultDynamicLayoutMode
+        self.dynamicFeedLayoutMode = defaultDynamicLayoutMode
         self.homeFeedLayout =
             HomeFeedLayout(
                 rawValue: userDefaults.string(forKey: Self.homeFeedLayoutKey) ?? ""
@@ -833,6 +999,16 @@ final class LibraryStore: ObservableObject {
         userDefaults.set(normalizedSeconds, forKey: Self.playbackHistorySyncThresholdSecondsKey)
     }
 
+    private func ensurePlaybackProgressLoaded() {
+        guard !hasLoadedPlaybackProgress else { return }
+        hasLoadedPlaybackProgress = true
+        if let progressData = userDefaults.data(forKey: Self.playbackProgressByBVIDKey),
+            let progress = try? JSONDecoder().decode([String: StoredPlaybackProgress].self, from: progressData)
+        {
+            playbackProgressByBVID = progress
+        }
+    }
+
     func recordPlaybackProgress(
         video: VideoItem,
         cid: Int?,
@@ -844,6 +1020,7 @@ final class LibraryStore: ObservableObject {
             progress.isFinite,
             progress >= TimeInterval(playbackHistorySyncThresholdSeconds)
         else { return }
+        ensurePlaybackProgressLoaded()
         playbackProgressByBVID[bvid] = StoredPlaybackProgress(
             bvid: bvid,
             cid: cid ?? video.cid,
@@ -875,8 +1052,9 @@ final class LibraryStore: ObservableObject {
     ) -> StoredPlaybackProgress? {
         guard !incognitoModeEnabled else { return nil }
         let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !bvid.isEmpty,
-            let progress = playbackProgressByBVID[bvid],
+        guard !bvid.isEmpty else { return nil }
+        ensurePlaybackProgressLoaded()
+        guard let progress = playbackProgressByBVID[bvid],
             isUsablePlaybackProgress(progress, duration: duration)
         else { return nil }
         return progress
@@ -917,11 +1095,6 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func setPlaybackAutoOptimizationMode(_ mode: PlaybackAutoOptimizationMode) {
-        playbackAutoOptimizationMode = mode
-        userDefaults.set(mode.rawValue, forKey: Self.playbackAutoOptimizationModeKey)
-    }
-
     func setPlaybackStreamSourcePreference(_ preference: PlaybackStreamSourcePreference) {
         playbackStreamSourcePreference = preference
         userDefaults.set(preference.rawValue, forKey: Self.playbackStreamSourcePreferenceKey)
@@ -943,6 +1116,11 @@ final class LibraryStore: ObservableObject {
     func setPlayerThreeZoneVerticalGestureEnabled(_ isEnabled: Bool) {
         playerThreeZoneVerticalGestureEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.playerThreeZoneVerticalGestureKey)
+    }
+
+    func setPlayerPinchFullscreenGestureEnabled(_ isEnabled: Bool) {
+        playerPinchFullscreenGestureEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.playerPinchFullscreenGestureKey)
     }
 
     func setHomeRecommendFeedSourcePreference(_ preference: HomeRecommendFeedSourcePreference) {
@@ -1157,6 +1335,106 @@ final class LibraryStore: ObservableObject {
         userDefaults.set(isEnabled, forKey: Self.blocksGoodsCommentsKey)
     }
 
+    var commentFilterPolicy: BiliCommentFilterPolicy {
+        BiliCommentFilterPolicy(
+            blocksGoodsComments: blocksGoodsComments,
+            blocksAtOnlyComments: blocksAtOnlyComments,
+            blockedAtMentionLimit: blockedCommentAtLimit,
+            blockedKeywords: blockedCommentKeywords,
+            blockedAuthorMIDs: blockedCommentAuthorMIDs
+        )
+    }
+
+    func setBlocksAtOnlyComments(_ isEnabled: Bool) {
+        blocksAtOnlyComments = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.blocksAtOnlyCommentsKey)
+    }
+
+    func setBlockedCommentAtLimit(_ limit: Int) {
+        let normalized = Self.normalizedRecommendFilterValue(
+            limit,
+            supportedValues: Self.supportedBlockedCommentAtLimits
+        )
+        blockedCommentAtLimit = normalized
+        userDefaults.set(normalized, forKey: Self.blockedCommentAtLimitKey)
+    }
+
+    func setBlockedCommentKeywords(_ keywords: [String]) {
+        blockedCommentKeywords = Self.normalizedBlockedKeywords(keywords)
+        persistBlockedCommentKeywords()
+    }
+
+    func addBlockedCommentKeyword(_ keyword: String) {
+        let normalizedKeyword = Self.normalizedBlockedKeyword(keyword)
+        guard !normalizedKeyword.isEmpty else { return }
+        guard !blockedCommentKeywords.contains(where: {
+            Self.blockedKeywordKey($0) == Self.blockedKeywordKey(normalizedKeyword)
+        }) else {
+            return
+        }
+        blockedCommentKeywords.append(normalizedKeyword)
+        persistBlockedCommentKeywords()
+    }
+
+    func removeBlockedCommentKeyword(_ keyword: String) {
+        let keywordKey = Self.blockedKeywordKey(keyword)
+        let updated = blockedCommentKeywords.filter { Self.blockedKeywordKey($0) != keywordKey }
+        guard updated.count != blockedCommentKeywords.count else { return }
+        blockedCommentKeywords = updated
+        persistBlockedCommentKeywords()
+    }
+
+    func clearBlockedCommentKeywords() {
+        guard !blockedCommentKeywords.isEmpty else { return }
+        blockedCommentKeywords = []
+        persistBlockedCommentKeywords()
+    }
+
+    func addBlockedCommentAuthorMID(_ mid: Int64) {
+        guard mid > 0 else { return }
+        guard blockedCommentAuthorMIDs.insert(mid).inserted else { return }
+        persistBlockedCommentAuthorMIDs()
+    }
+
+    func removeBlockedCommentAuthorMID(_ mid: Int64) {
+        guard blockedCommentAuthorMIDs.remove(mid) != nil else { return }
+        persistBlockedCommentAuthorMIDs()
+    }
+
+    func syncBlockedCommentAuthorMIDs(_ mids: Set<Int64>) {
+        let valid = Set(mids.filter { $0 > 0 })
+        guard valid != blockedCommentAuthorMIDs else { return }
+        blockedCommentAuthorMIDs = valid
+        persistBlockedCommentAuthorMIDs()
+    }
+
+    func setDefaultCommentSort(_ sort: CommentSort) {
+        defaultCommentSort = sort
+        userDefaults.set(sort.rawValue, forKey: Self.defaultCommentSortKey)
+    }
+
+    func setDefaultCommentReplySort(_ sort: CommentSort) {
+        defaultCommentReplySort = sort
+        userDefaults.set(sort.rawValue, forKey: Self.defaultCommentReplySortKey)
+    }
+
+    func setCommentBodyCollapseLineLimit(_ lineLimit: Int) {
+        let normalized = Self.normalizedCommentCollapseLineLimit(lineLimit)
+        commentBodyCollapseLineLimit = normalized
+        userDefaults.set(normalized, forKey: Self.commentBodyCollapseLineLimitKey)
+    }
+
+    func setCommentInlineReplyExpandThreshold(_ threshold: Int) {
+        let normalized = CommentInlineReplyExpandPolicy.normalizedThreshold(threshold)
+        commentInlineReplyExpandThreshold = normalized
+        userDefaults.set(normalized, forKey: Self.commentInlineReplyExpandThresholdKey)
+    }
+
+    func setDefaultCommentReplySheetViewMode(_ mode: CommentReplySheetViewMode) {
+        defaultCommentReplySheetViewMode = mode
+        userDefaults.set(mode.rawValue, forKey: Self.defaultCommentReplySheetViewModeKey)
+    }
+
     func setBlocksChargingVideos(_ isEnabled: Bool) {
         blocksChargingVideos = isEnabled
         userDefaults.set(isEnabled, forKey: Self.blocksChargingVideosKey)
@@ -1281,6 +1559,14 @@ final class LibraryStore: ObservableObject {
         userDefaults.set(data, forKey: Self.danmakuSettingsKey)
     }
 
+    func setDanmakuSendStyle(_ style: DanmakuSendStylePreference) {
+        let normalizedStyle = style.normalized
+        guard danmakuSendStyle != normalizedStyle else { return }
+        danmakuSendStyle = normalizedStyle
+        guard let data = try? JSONEncoder().encode(normalizedStyle) else { return }
+        userDefaults.set(data, forKey: Self.danmakuSendStyleKey)
+    }
+
     func setSponsorBlockEnabled(_ isEnabled: Bool) {
         sponsorBlockEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.sponsorBlockEnabledKey)
@@ -1308,6 +1594,9 @@ final class LibraryStore: ObservableObject {
     func setPlayerPerformanceOverlayEnabled(_ isEnabled: Bool) {
         playerPerformanceOverlayEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.playerPerformanceOverlayEnabledKey)
+        if !isEnabled, userDefaults === UserDefaults.standard {
+            PlaybackHitchMonitor.shared.stopIfMonitoringDisabled(userDefaults: userDefaults)
+        }
     }
 
     func setResourceLoadingResumePacketWarmupEnabled(_ isEnabled: Bool) {
@@ -1366,6 +1655,26 @@ final class LibraryStore: ObservableObject {
     func setVideoDetailAutoplayEnabled(_ isEnabled: Bool) {
         videoDetailAutoplayEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.videoDetailAutoplayEnabledKey)
+    }
+
+    func setVideoDetailLandscapeRotationAutoFullscreenEnabled(_ isEnabled: Bool) {
+        videoDetailLandscapeRotationAutoFullscreenEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.videoDetailLandscapeRotationAutoFullscreenEnabledKey)
+    }
+
+    func setVideoDetailDefaultExpandDescriptionEnabled(_ isEnabled: Bool) {
+        videoDetailDefaultExpandDescriptionEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.videoDetailDefaultExpandDescriptionEnabledKey)
+    }
+
+    func setVideoDetailSwipeTabSwitchEnabled(_ isEnabled: Bool) {
+        videoDetailSwipeTabSwitchEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.videoDetailSwipeTabSwitchEnabledKey)
+    }
+
+    func setVideoPlaybackOrder(_ order: VideoPlaybackOrder) {
+        videoPlaybackOrder = order
+        userDefaults.set(order.rawValue, forKey: Self.videoPlaybackOrderKey)
     }
 
     func setVideoListenPlaybackOrder(_ order: VideoListenPlaybackOrder) {
@@ -1587,9 +1896,35 @@ final class LibraryStore: ObservableObject {
         userDefaults.set(normalized.map(\.rawValue), forKey: Self.visibleDynamicFeedKindsKey)
     }
 
+    /// Updates the persisted default layout used whenever opening or returning to the Dynamic page,
+    /// and applies it to the active session layout immediately.
+    func setDynamicFeedDefaultLayoutMode(_ mode: DynamicFeedLayoutMode) {
+        dynamicFeedDefaultLayoutMode = mode
+        dynamicFeedLayoutMode = mode
+        userDefaults.set(mode.rawValue, forKey: Self.dynamicFeedDefaultLayoutModeKey)
+    }
+
+    /// Temporarily switches the Dynamic page layout for the current view session without overwriting
+    /// `dynamicFeedDefaultLayoutMode`.
     func setDynamicFeedLayoutMode(_ mode: DynamicFeedLayoutMode) {
         dynamicFeedLayoutMode = mode
-        userDefaults.set(mode.rawValue, forKey: Self.dynamicFeedLayoutModeKey)
+    }
+
+    /// Restores the active Dynamic page layout back to `dynamicFeedDefaultLayoutMode`.
+    func resetDynamicFeedLayoutModeToDefault() {
+        guard dynamicFeedLayoutMode != dynamicFeedDefaultLayoutMode else { return }
+        dynamicFeedLayoutMode = dynamicFeedDefaultLayoutMode
+    }
+
+    /// Resets the Dynamic page layout to its default when switching back into the Dynamic tab root,
+    /// while preserving a temporary in-page switch across pushed detail views.
+    func syncDynamicFeedLayoutModeOnTabSelectionChange(
+        from previousTab: AppTab,
+        to nextTab: AppTab,
+        isDynamicDetailPresented: Bool
+    ) {
+        guard nextTab == .dynamic, previousTab != .dynamic, !isDynamicDetailPresented else { return }
+        resetDynamicFeedLayoutModeToDefault()
     }
 
     func setHomeFeedLayout(_ layout: HomeFeedLayout) {
@@ -1636,11 +1971,54 @@ final class LibraryStore: ObservableObject {
     }
 
     private func persistBlockedDynamicKeywords() {
-        guard !blockedDynamicKeywords.isEmpty else {
-            userDefaults.removeObject(forKey: Self.blockedDynamicKeywordsKey)
+        Self.persistStringArray(blockedDynamicKeywords, forKey: Self.blockedDynamicKeywordsKey, in: userDefaults)
+    }
+
+    private func persistBlockedCommentKeywords() {
+        Self.persistStringArray(blockedCommentKeywords, forKey: Self.blockedCommentKeywordsKey, in: userDefaults)
+    }
+
+    private func persistBlockedCommentAuthorMIDs() {
+        let values = blockedCommentAuthorMIDs.sorted().map(String.init)
+        Self.persistStringArray(values, forKey: Self.blockedCommentAuthorMIDsKey, in: userDefaults)
+    }
+
+    private static func persistStringArray(_ values: [String], forKey key: String, in userDefaults: UserDefaults) {
+        guard !values.isEmpty else {
+            userDefaults.removeObject(forKey: key)
             return
         }
-        userDefaults.set(blockedDynamicKeywords, forKey: Self.blockedDynamicKeywordsKey)
+        userDefaults.set(values, forKey: key)
+    }
+
+    private static func normalizedBlockedKeywords(_ keywords: [String]) -> [String] {
+        var seen = Set<String>()
+        return keywords.compactMap { keyword in
+            let normalized = normalizedBlockedKeyword(keyword)
+            guard !normalized.isEmpty else { return nil }
+            let key = blockedKeywordKey(normalized)
+            guard seen.insert(key).inserted else { return nil }
+            return normalized
+        }
+    }
+
+    private static func normalizedBlockedKeyword(_ keyword: String) -> String {
+        keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func blockedKeywordKey(_ keyword: String) -> String {
+        normalizedBlockedKeyword(keyword).folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+            locale: .current
+        )
+    }
+
+    private static func normalizedCommentCollapseLineLimit(_ value: Int?) -> Int {
+        guard let value else { return defaultCommentBodyCollapseLineLimit }
+        if supportedCommentCollapseLineLimits.contains(value) {
+            return value
+        }
+        return defaultCommentBodyCollapseLineLimit
     }
 
     private func persistBlockedRecommendKeywords() {

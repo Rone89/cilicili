@@ -23,7 +23,9 @@ extension VideoDetailViewModel {
             loadMoreState: commentLoadMoreState,
             selectedSort: selectedCommentSort,
             didCompleteInitialLoad: didCompleteInitialCommentLoad,
-            hasMoreComments: hasMoreComments
+            hasMoreComments: hasMoreComments,
+            foldCard: commentFoldCard,
+            isLoadingFoldedComments: isLoadingFoldedComments
         )
     }
 
@@ -41,8 +43,12 @@ extension VideoDetailViewModel {
             replyThreads: replyThreads,
             replyThreadStates: replyThreadStates,
             replyThreadHasMore: replyThreadHasMore,
+            replyThreadSorts: replyThreadSorts,
+            replyThreadFoldCards: replyThreadFoldCards,
+            replyThreadLoadingFoldIDs: replyThreadLoadingFoldIDs,
             dialogThreads: dialogThreads,
-            dialogThreadStates: dialogThreadStates
+            dialogThreadStates: dialogThreadStates,
+            dialogThreadHasMore: dialogThreadHasMore
         )
     }
 

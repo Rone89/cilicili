@@ -4,7 +4,6 @@ import UIKit
 struct LiveRoomContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject var libraryStore: LibraryStore
     @ObservedObject var viewModel: LiveRoomViewModel
     @State var fullscreenMode: PlayerFullscreenMode?
     @State var isCompletingFullscreenExit = false

@@ -120,6 +120,128 @@ final class VideoDetailCommentDeepLinkResolutionTests: XCTestCase {
         )
     }
 
+    func testCommentThreadPaginationPolicyStopsOnServerTotalStagnantOffsetOrZeroGrowth() throws {
+        let reply = try comment(id: 201)
+        let rootWith3 = try JSONDecoder.bili.decode(Comment.self, from: Data(#"{"rpid":101,"rcount":3}"#.utf8))
+        let rootWith10 = try JSONDecoder.bili.decode(Comment.self, from: Data(#"{"rpid":101,"rcount":10}"#.utf8))
+
+        // 1. Server total reached -> false even if cursor says non-empty & isEnd == false
+        let totalReachedPage = CommentPage(
+            replies: [reply],
+            topReplies: nil,
+            root: rootWith3,
+            cursor: CommentCursor(next: nil, nextOffset: "next-1", isEnd: false)
+        )
+        XCTAssertFalse(
+            CommentThreadPaginationPolicy.hasMoreReplies(
+                page: totalReachedPage,
+                requestedPage: 1,
+                requestOffset: nil,
+                reset: true,
+                existingCount: 0,
+                mergedCount: 3
+            )
+        )
+
+        // 2. Empty page -> false
+        let emptyPage = CommentPage(
+            replies: [],
+            topReplies: nil,
+            root: rootWith10,
+            cursor: CommentCursor(next: nil, nextOffset: "next-1", isEnd: false)
+        )
+        XCTAssertFalse(
+            CommentThreadPaginationPolicy.hasMoreReplies(
+                page: emptyPage,
+                requestedPage: 1,
+                requestOffset: nil,
+                reset: true,
+                existingCount: 0,
+                mergedCount: 2
+            )
+        )
+
+        // 3. Zero new replies when loading more (!reset) -> false
+        let advancingPage = CommentPage(
+            replies: [reply],
+            topReplies: nil,
+            root: rootWith10,
+            cursor: CommentCursor(next: nil, nextOffset: "next-2", isEnd: false)
+        )
+        XCTAssertFalse(
+            CommentThreadPaginationPolicy.hasMoreReplies(
+                page: advancingPage,
+                requestedPage: 2,
+                requestOffset: "next-1",
+                reset: false,
+                existingCount: 4,
+                mergedCount: 4
+            )
+        )
+
+        // 4. Stagnant cursor offset (nextOffset == requestOffset) -> false
+        XCTAssertFalse(
+            CommentThreadPaginationPolicy.hasMoreReplies(
+                page: advancingPage,
+                requestedPage: 2,
+                requestOffset: "next-2",
+                reset: false,
+                existingCount: 4,
+                mergedCount: 5
+            )
+        )
+
+        // 5. Normal advancing page below server total -> true
+        XCTAssertTrue(
+            CommentThreadPaginationPolicy.hasMoreReplies(
+                page: advancingPage,
+                requestedPage: 2,
+                requestOffset: "next-1",
+                reset: false,
+                existingCount: 4,
+                mergedCount: 5
+            )
+        )
+
+        // Dialog pagination policy
+        XCTAssertFalse(
+            CommentThreadPaginationPolicy.hasMoreDialogReplies(
+                page: emptyPage,
+                requestOffset: nil,
+                reset: true,
+                existingCount: 0,
+                mergedCount: 0
+            )
+        )
+        XCTAssertFalse(
+            CommentThreadPaginationPolicy.hasMoreDialogReplies(
+                page: advancingPage,
+                requestOffset: "next-2",
+                reset: false,
+                existingCount: 2,
+                mergedCount: 3
+            )
+        )
+        XCTAssertFalse(
+            CommentThreadPaginationPolicy.hasMoreDialogReplies(
+                page: advancingPage,
+                requestOffset: "next-1",
+                reset: false,
+                existingCount: 3,
+                mergedCount: 3
+            )
+        )
+        XCTAssertTrue(
+            CommentThreadPaginationPolicy.hasMoreDialogReplies(
+                page: advancingPage,
+                requestOffset: "next-1",
+                reset: false,
+                existingCount: 2,
+                mergedCount: 3
+            )
+        )
+    }
+
     private func comment(id: Int) throws -> Comment {
         try JSONDecoder().decode(
             Comment.self,

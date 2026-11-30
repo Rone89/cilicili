@@ -33,9 +33,21 @@ final class PlayerSystemControlsController: ObservableObject {
     }
 
     func setOutputVolume(_ value: Float) {
-        guard let slider = volumeView?.subviews.compactMap({ $0 as? UISlider }).first else { return }
+        guard let volumeView, let slider = Self.findVolumeSlider(in: volumeView) else { return }
         slider.setValue(min(max(value, 0), 1), animated: false)
         slider.sendActions(for: .valueChanged)
+    }
+
+    private static func findVolumeSlider(in view: UIView) -> UISlider? {
+        if let slider = view as? UISlider {
+            return slider
+        }
+        for subview in view.subviews {
+            if let slider = findVolumeSlider(in: subview) {
+                return slider
+            }
+        }
+        return nil
     }
 
     func setDisplayBrightness(_ value: Float) {
@@ -67,13 +79,30 @@ struct PlayerSystemControlsHost: UIViewRepresentable {
 }
 
 final class PlayerSystemControlsHostView: UIView {
-    let volumeView = MPVolumeView(frame: .zero)
+    static let hiddenVolumeViewFrame = CGRect(x: 0, y: 0, width: 120, height: 40)
+
+    static func configureHiddenVolumeView(_ volumeView: MPVolumeView) {
+        volumeView.showsVolumeSlider = true
+        volumeView.isUserInteractionEnabled = false
+        volumeView.isHidden = false
+        volumeView.alpha = 1.0
+        volumeView.backgroundColor = .clear
+        volumeView.tintColor = .clear
+        volumeView.setMinimumVolumeSliderImage(UIImage(), for: .normal)
+        volumeView.setMaximumVolumeSliderImage(UIImage(), for: .normal)
+        volumeView.setVolumeThumbImage(UIImage(), for: .normal)
+    }
+
+    let volumeView = MPVolumeView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame)
     var onScreenChange: ((MPVolumeView, UIScreen?) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        volumeView.showsVolumeSlider = true
-        volumeView.isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        alpha = 1.0
+        Self.configureHiddenVolumeView(volumeView)
         addSubview(volumeView)
     }
 
@@ -83,7 +112,7 @@ final class PlayerSystemControlsHostView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        volumeView.frame = bounds
+        volumeView.frame = Self.hiddenVolumeViewFrame
     }
 
     override func didMoveToWindow() {

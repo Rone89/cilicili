@@ -8,8 +8,11 @@ struct VideoDetailCommentListState {
     var selectedSort: CommentSort = .hot
     var cursor = ""
     var end = false
+    var foldCard: CommentFoldCard?
+    var isLoadingFoldedComments = false
     var pageLoadGeneration = 0
     var needsThreadReload = false
+    var subjectControl: CommentSubjectControl?
     /// 评论分页最小间隔节流戳（视图层多路径触发时由数据层兜底）。
     var lastPageLoadStartedAt: CFTimeInterval = 0
 }
@@ -65,6 +68,28 @@ extension VideoDetailViewModel {
         set {
             commentListState.end = newValue
             commentsRenderStore.updateHasMoreComments(!newValue)
+        }
+    }
+
+    var commentFoldCard: CommentFoldCard? {
+        get { commentListState.foldCard }
+        set {
+            commentListState.foldCard = newValue
+            commentsRenderStore.updateFoldState(
+                foldCard: newValue,
+                isLoadingFoldedComments: commentListState.isLoadingFoldedComments
+            )
+        }
+    }
+
+    var isLoadingFoldedComments: Bool {
+        get { commentListState.isLoadingFoldedComments }
+        set {
+            commentListState.isLoadingFoldedComments = newValue
+            commentsRenderStore.updateFoldState(
+                foldCard: commentListState.foldCard,
+                isLoadingFoldedComments: newValue
+            )
         }
     }
 

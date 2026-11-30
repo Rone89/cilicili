@@ -1,10 +1,11 @@
 import SwiftUI
 
 struct MineContentView: View {
-    @ObservedObject var viewModel: MineViewModel
-    @ObservedObject var accountMessageViewModel: AccountMessageCenterViewModel
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let viewModel: MineViewModel
+    let accountMessageViewModel: AccountMessageCenterViewModel
     @ObservedObject var sessionStore: SessionStore
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let onQRCodeLogin: () -> Void
     let onSMSLogin: () -> Void
     let onWebLogin: () -> Void
@@ -26,10 +27,10 @@ struct MineContentView: View {
                 )
             }
         }
-        .tint(libraryStore.appTintColor)
+        .tint(appTintColor)
         .formStyle(.grouped)
         .contentMargins(.top, 0, for: .scrollContent)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins(LibraryStore.standardPageHorizontalInset)
         .formScrollsToTopOnRootTabReselection()
         .onScrollGeometryChange(for: MineTitleScrollSample.self) { geometry in
             MineTitleScrollSample(
@@ -120,6 +121,18 @@ struct MineContentView: View {
             onOpenRoute: onOpenRoute
         )
         MineAboutSection()
+
+        if sessionStore.isLoggedIn {
+            Section {
+                Button(role: .destructive) {
+                    viewModel.logout()
+                } label: {
+                    Text(sessionStore.accounts.count > 1 ? "退出所有账号" : "退出登录")
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .accessibilityIdentifier("mine.account.logout")
+            }
+        }
     }
 }
 

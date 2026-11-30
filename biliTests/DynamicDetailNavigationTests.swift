@@ -465,6 +465,53 @@ final class DynamicDetailNavigationTests: XCTestCase {
         XCTAssertEqual(responses.requestedPages, [1, 2, 1, 1, 2])
     }
 
+    @MainActor
+    func testSecondaryRepliesSortSwitchReloadsAndReplacesOrder() async throws {
+        var requestedSorts: [String?] = []
+        let responses = DynamicCommentsResponseSequence([
+            .success(#"{"code":0,"data":{"page":{"num":1,"size":20,"count":2},"replies":[{"rpid":301},{"rpid":302}]}}"#),
+            .success(#"{"code":0,"data":{"page":{"num":1,"size":20,"count":2},"replies":[{"rpid":302},{"rpid":301}]}}"#),
+            .success(#"{"code":0,"data":{"page":{"num":1,"size":20,"count":2},"replies":[{"rpid":401},{"rpid":402}]}}"#),
+            .success(#"{"code":0,"data":{"page":{"num":1,"size":20,"count":2},"replies":[{"rpid":402},{"rpid":401}]}}"#),
+        ])
+        DynamicCommentsURLProtocol.install { request in
+            let components = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+            let sortValue = components?.queryItems?.first(where: { $0.name == "sort" })?.value
+            requestedSorts.append(sortValue)
+            return try responses.nextResponse(for: request)
+        }
+        defer { DynamicCommentsURLProtocol.reset() }
+
+        let root = try JSONDecoder.bili.decode(
+            Comment.self,
+            from: Data(#"{"rpid":101,"rcount":2,"replies":[{"rpid":301}]}"#.utf8)
+        )
+        let model = makeVideoCommentsModel(api: try makeCommentsAPI())
+        defer { model.stopPlaybackForNavigation() }
+        await model.loadReplies(for: root)
+        XCTAssertEqual(model.replySort(for: root), .hot)
+        XCTAssertEqual(model.replies(for: root).map(\.id), [301, 302])
+
+        await model.selectReplySort(.time, for: root)
+        XCTAssertEqual(model.replySort(for: root), .time)
+        XCTAssertEqual(model.replies(for: root).map(\.id), [302, 301])
+
+        let store = DynamicCommentReplyStore(
+            item: try makeCommentableItem(),
+            api: try makeCommentsAPI(),
+            blocksGoodsComments: false
+        )
+        await store.loadReplies(for: root)
+        XCTAssertEqual(store.replySort(for: root), .hot)
+        XCTAssertEqual(store.replies(for: root).map(\.id), [401, 402])
+
+        await store.selectReplySort(.time, for: root)
+        XCTAssertEqual(store.replySort(for: root), .time)
+        XCTAssertEqual(store.replies(for: root).map(\.id), [402, 401])
+
+        XCTAssertEqual(requestedSorts, ["2", "1", "2", "1"])
+    }
+
 
     func testSponsorBlockRetriesNetworkFailureThenReturnsSegments() async throws {
         let responses = DynamicCommentsResponseSequence([

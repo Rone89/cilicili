@@ -32,6 +32,7 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
     let imageRowSize: Double
     let imageURLs: [String]
     let index: [Int]
+    private let isIndexSortedAscending: Bool
 
     init(
         imageColumnCount: Int,
@@ -47,6 +48,7 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
         self.imageRowSize = imageRowSize
         self.imageURLs = imageURLs
         self.index = index
+        self.isIndexSortedAscending = Self.isSortedAscending(index)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -65,7 +67,31 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
         imageColumnSize = try container.decodeIfPresent(Double.self, forKey: .imageColumnSize) ?? 0
         imageRowSize = try container.decodeIfPresent(Double.self, forKey: .imageRowSize) ?? 0
         imageURLs = try container.decodeIfPresent([String].self, forKey: .imageURLs) ?? []
-        index = try container.decodeIfPresent([Int].self, forKey: .index) ?? []
+        let decodedIndex = try container.decodeIfPresent([Int].self, forKey: .index) ?? []
+        index = decodedIndex
+        isIndexSortedAscending = Self.isSortedAscending(decodedIndex)
+    }
+
+    private static func isSortedAscending(_ values: [Int]) -> Bool {
+        guard values.count > 1 else { return true }
+        for i in 1..<values.count where values[i] < values[i - 1] {
+            return false
+        }
+        return true
+    }
+
+    private static func upperBoundCount(in values: [Int], seconds: TimeInterval) -> Int {
+        var low = 0
+        var high = values.count
+        while low < high {
+            let mid = (low + high) / 2
+            if TimeInterval(values[mid]) <= seconds {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
     }
 
     var isUsable: Bool {
@@ -82,7 +108,9 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
 
     func tile(for seconds: TimeInterval) -> VideoShotTile? {
         guard isUsable else { return nil }
-        let matchedIndexCount = index.lazy.filter { TimeInterval($0) <= seconds }.count
+        let matchedIndexCount = isIndexSortedAscending
+            ? Self.upperBoundCount(in: index, seconds: seconds)
+            : index.lazy.filter { TimeInterval($0) <= seconds }.count
         let requestedFrame = max(0, matchedIndexCount - 2)
         let framesPerImage = imageColumnCount * imageRowCount
         guard framesPerImage > 0 else { return nil }
@@ -125,8 +153,23 @@ final class PlayerSeekPreviewModelBox: ObservableObject {
 }
 
 @MainActor
+final class PlayerScrubChromeState: ObservableObject {
+    @Published private(set) var activeSource: PlayerScrubInteractionSource?
+
+    var isScrubbing: Bool {
+        activeSource != nil
+    }
+
+    func update(source: PlayerScrubInteractionSource?) {
+        guard activeSource != source else { return }
+        activeSource = source
+    }
+}
+
+@MainActor
 final class PlayerSeekPreviewModel: ObservableObject {
     @Published private(set) var presentation: PlayerSeekPreviewPresentation?
+    let scrubState = PlayerScrubChromeState()
 
     private enum MetadataState {
         case idle
@@ -169,6 +212,7 @@ final class PlayerSeekPreviewModel: ObservableObject {
         }
         activeContext = context
         activeSource = source
+        scrubState.update(source: source)
         activeTile = nil
         activeImage = nil
         publish(progress: progress, duration: duration, isCancelPending: false)
@@ -218,6 +262,7 @@ final class PlayerSeekPreviewModel: ObservableObject {
         presentation = nil
         activeContext = nil
         activeSource = nil
+        scrubState.update(source: nil)
         activeTile = nil
         activeImage = nil
         imageLoadGeneration &+= 1

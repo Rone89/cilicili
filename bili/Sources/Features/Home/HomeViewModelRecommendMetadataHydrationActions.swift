@@ -27,8 +27,19 @@ extension HomeViewModel {
         let api = pageCoordinator.api
 
         recommendMetadataHydrationTasks[taskKey]?.cancel()
-        recommendMetadataHydrationTasks[taskKey] = Task(priority: .utility) { [weak self, api, missingVideos, revision, taskKey] in
-            let hydratedVideos = await api.hydrateRecommendMetadataIfNeeded(missingVideos)
+        recommendMetadataHydrationTasks[taskKey] = Task(priority: .medium) { [weak self, api, missingVideos, revision, taskKey] in
+            let foregroundDelay = await ResourceLoadingForegroundPriorityGate.shared
+                .backgroundDelayNanoseconds(for: .home)
+            if foregroundDelay > 0 {
+                try? await Task.sleep(nanoseconds: foregroundDelay)
+            }
+            guard !Task.isCancelled else { return }
+
+            let hydratedVideos = await api.hydrateRecommendMetadataIfNeeded(missingVideos) { batch in
+                await MainActor.run { [weak self] in
+                    self?.applyHydratedMetadataBatch(batch, revision: revision)
+                }
+            }
             guard !Task.isCancelled else { return }
 
             await MainActor.run { [weak self] in
@@ -42,7 +53,14 @@ extension HomeViewModel {
     }
 
     private static func needsRecommendMetadataHydration(_ video: VideoItem) -> Bool {
-        video.aid != nil && (video.pubdate == nil || video.owner?.face == nil)
+        video.aid != nil && video.pubdate == nil
+    }
+
+    private func applyHydratedMetadataBatch(
+        _ hydratedVideos: [VideoItem],
+        revision: Int
+    ) {
+        _ = mergeHydratedVideosIfNeeded(hydratedVideos, revision: revision)
     }
 
     private func finishRecommendMetadataHydration(
@@ -53,11 +71,26 @@ extension HomeViewModel {
         defer {
             recommendMetadataHydrationTasks[taskKey] = nil
         }
+        let changedVideos = mergeHydratedVideosIfNeeded(hydratedVideos, revision: revision)
+        guard !changedVideos.isEmpty else { return }
+        snapshotCoordinator.save(
+            videos: videos,
+            mode: mode,
+            lastSeenMarkerIndex: lastSeenMarkerIndex
+        )
+        mediaPreloadCoordinator.scheduleImagePrefetch(for: Array(changedVideos.prefix(8)))
+    }
+
+    @discardableResult
+    private func mergeHydratedVideosIfNeeded(
+        _ hydratedVideos: [VideoItem],
+        revision: Int
+    ) -> [VideoItem] {
         guard revision == requestRevision,
               mode == .recommend,
               pageCoordinator.usesNativeAppRecommendSource(for: mode),
               !hydratedVideos.isEmpty
-        else { return }
+        else { return [] }
 
         let hydratedByID = Dictionary(
             hydratedVideos.map { ($0.id, $0) },
@@ -83,13 +116,8 @@ extension HomeViewModel {
             return merged
         }
 
-        guard didChange else { return }
+        guard didChange else { return [] }
         updateFeed(mergedVideos)
-        snapshotCoordinator.save(
-            videos: videos,
-            mode: mode,
-            lastSeenMarkerIndex: lastSeenMarkerIndex
-        )
-        mediaPreloadCoordinator.scheduleImagePrefetch(for: Array(changedVideos.prefix(8)))
+        return changedVideos
     }
 }

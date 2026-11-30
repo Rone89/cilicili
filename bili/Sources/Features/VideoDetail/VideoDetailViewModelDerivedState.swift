@@ -16,9 +16,7 @@ extension VideoDetailViewModel {
     }
 
     var shouldUseCompactRelatedArtwork: Bool {
-        let environment = PlaybackEnvironment.current
-        return environment.shouldPreferConservativePlayback
-            || playbackAdaptationProfile.shouldThrottleBackgroundPreload
+        PlaybackEnvironment.current.shouldPreferConservativePlayback
     }
 
     var shouldShowEmptyCommentsState: Bool {

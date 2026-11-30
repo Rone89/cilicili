@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(\.homeTopBarActions) private var topBarActions
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(\.visibleRootTabs) private var visibleRootTabs
     let launchConfiguration: HomeFeedLaunchConfiguration
     let actionStore: HomeFeedScreenActionStore
     @ObservedObject private var viewModel: HomeViewModel
@@ -40,12 +40,17 @@ struct HomeView: View {
         }
         .environment(\.feedChromeTitleState, titleState)
         .contentMargins(.top, 12, for: .scrollContent)
+        .rootFloatingFeedTitle(
+            (showsLiveFeed ? HomePageSelection.live : .feed(viewModel.mode)).title,
+            state: titleState,
+            accessibilityID: "home.feed.title"
+        )
         .toolbar {
             HomeTopBar(
                 selection: showsLiveFeed ? .live : .feed(viewModel.mode),
                 titleState: titleState,
                 hiddenTabs: AppTab.allCases.filter {
-                    $0.canHideFromRootTabBar && !libraryStore.visibleRootTabs.contains($0)
+                    $0.canHideFromRootTabBar && !visibleRootTabs.contains($0)
                 },
                 actions: topBarActions,
                 liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,

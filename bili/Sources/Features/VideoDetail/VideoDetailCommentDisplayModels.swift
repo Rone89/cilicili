@@ -16,9 +16,13 @@ nonisolated struct VideoDetailCommentDisplayModel: Equatable {
     let authorName: String
     let authorOwner: VideoOwner?
     let avatarURLString: String?
+    let isVIPAuthor: Bool
     let timeText: String
     let likeText: String
     let isLiked: Bool
+    let isPinned: Bool
+    let isUpLiked: Bool
+    let isUpReplied: Bool
     let replyPreviews: [Comment]
     let visibleReplyCount: Int
     let pictures: [DynamicImageItem]
@@ -27,10 +31,14 @@ nonisolated struct VideoDetailCommentDisplayModel: Equatable {
         authorName = Self.displayName(comment.member?.uname)
         authorOwner = comment.member?.videoOwner
         avatarURLString = comment.member?.avatar
+        isVIPAuthor = comment.member?.hasVIPNicknameColor ?? false
         timeText = BiliFormatters.relativeTime(comment.ctime)
         likeText = BiliFormatters.compactCount(comment.like)
         isLiked = comment.likeState == 1
-        replyPreviews = Array((comment.replies ?? []).prefix(2))
+        isPinned = comment.isPinned
+        isUpLiked = comment.isUpLiked
+        isUpReplied = comment.isUpReplied
+        replyPreviews = Array((comment.replies ?? []).prefix(CommentInlineReplyExpandPolicy.maximumEmbeddedPreviewCount))
         visibleReplyCount = comment.replyCount ?? comment.replies?.count ?? 0
         pictures = comment.content?.pictures ?? []
     }

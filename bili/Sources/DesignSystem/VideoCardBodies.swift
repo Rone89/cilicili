@@ -61,12 +61,12 @@ struct VideoCardBorderedBody<Cover: View>: View {
     let showsAuthorIdentity: Bool
     let usesGenericAuthorIcon: Bool
 
-    private let cornerRadius: CGFloat = 18
+    private let cornerRadius: CGFloat = 16
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             cover
-                .videoCardBorderedCover()
+                .videoCardBorderedCover(cornerRadius: cornerRadius)
 
             VideoCardTextStack(
                 display: display,
@@ -77,7 +77,7 @@ struct VideoCardBorderedBody<Cover: View>: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 10)
         }
-        .videoCardBorderedSurface(cornerRadius: cornerRadius, showsShadow: false)
+        .videoCardBorderedSurface(cornerRadius: cornerRadius, showsShadow: false, usesGroupedSurface: true)
     }
 }
 
@@ -87,6 +87,7 @@ struct VideoCardBorderedCompactBody: View, Equatable {
         case duration
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let display: VideoCardDisplayModel
     let coverSize: CGSize
@@ -94,6 +95,8 @@ struct VideoCardBorderedCompactBody: View, Equatable {
     var leadingMetadata: LeadingMetadata = .viewCount
     var showsRecommendReason = true
     var showsCoverDurationBadge = true
+    var usesHomeTypography = false
+    var usesLightweightCoverDuration = false
     @State private var coverLoadedState = VideoCoverLoadedState()
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -103,6 +106,8 @@ struct VideoCardBorderedCompactBody: View, Equatable {
             && lhs.leadingMetadata == rhs.leadingMetadata
             && lhs.showsRecommendReason == rhs.showsRecommendReason
             && lhs.showsCoverDurationBadge == rhs.showsCoverDurationBadge
+            && lhs.usesHomeTypography == rhs.usesHomeTypography
+            && lhs.usesLightweightCoverDuration == rhs.usesLightweightCoverDuration
     }
 
     var body: some View {
@@ -110,8 +115,20 @@ struct VideoCardBorderedCompactBody: View, Equatable {
             cover
 
             VStack(alignment: .leading, spacing: 8) {
-                StableVideoTitleText(display.title, style: .compactCard, lineLimit: 2)
-                    .frame(minHeight: 38, alignment: .topLeading)
+                StableVideoTitleText(
+                    display.title,
+                    style: usesHomeTypography ? .homeCompact : .compactCard,
+                    lineLimit: 2
+                )
+                    .frame(
+                        minHeight: usesHomeTypography
+                            ? StableVideoTitleText.minimumTwoLineHeight(
+                                for: .homeCompact,
+                                dynamicTypeSize: dynamicTypeSize
+                            )
+                            : 38,
+                        alignment: .topLeading
+                    )
 
                 Spacer(minLength: 0)
 
@@ -121,15 +138,22 @@ struct VideoCardBorderedCompactBody: View, Equatable {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: max(coverSize.height + 20, 108), alignment: .topLeading)
-        .compactVideoResultSurface(cornerRadius: 18)
+        .frame(
+            minHeight: usesHomeTypography ? max(coverSize.height + 20, 108) : nil,
+            alignment: .topLeading
+        )
+        .frame(
+            height: usesHomeTypography ? nil : max(coverSize.height + 20, 108),
+            alignment: .topLeading
+        )
+        .compactVideoResultSurface(cornerRadius: usesHomeTypography ? 20 : 18)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(display.title)
     }
 
     private var cover: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: usesHomeTypography ? 10 : 12, style: .continuous)
 
         return AdaptiveVideoCoverImage(
             display: display,
@@ -148,9 +172,10 @@ struct VideoCardBorderedCompactBody: View, Equatable {
             if showsLoadedDurationBadge {
                 VideoCoverDurationBadge(
                     display.durationText,
-                    maxWidth: max(coverSize.width - 14, 1)
+                    maxWidth: max(coverSize.width - 14, 1),
+                    style: usesLightweightCoverDuration ? .lightweight : .capsule
                 )
-                .padding(7)
+                .padding(usesLightweightCoverDuration ? 6 : 7)
             }
         }
         .clipShape(shape)
@@ -171,7 +196,11 @@ struct VideoCardBorderedCompactBody: View, Equatable {
                             .lineLimit(1)
                     }
                 }
-                .appTypography(.compactAuthor, fallback: .system(size: 12))
+                .appTypography(
+                    usesHomeTypography ? .homeCardAuthor : .compactAuthor,
+                    fallback: .system(size: 12)
+                )
+                .foregroundStyle(usesHomeTypography ? CommentPalette.authorName : .secondary)
             }
 
             if !leadingMetadataText.isEmpty || !display.publishTimeText.isEmpty {
@@ -179,6 +208,7 @@ struct VideoCardBorderedCompactBody: View, Equatable {
                     if !leadingMetadataText.isEmpty {
                         Label(leadingMetadataText, systemImage: leadingMetadataSystemImage)
                             .labelStyle(.titleAndIcon)
+                            .monospacedDigit()
                             .lineLimit(1)
                     }
 
@@ -186,13 +216,17 @@ struct VideoCardBorderedCompactBody: View, Equatable {
 
                     if !display.publishTimeText.isEmpty {
                         Text(display.publishTimeText)
+                            .monospacedDigit()
                             .lineLimit(1)
                     }
                 }
-                .appTypography(.tertiaryMetadata, fallback: .system(size: 11))
+                .appTypography(
+                    usesHomeTypography ? .homeCardMeta : .tertiaryMetadata,
+                    fallback: .system(size: 11)
+                )
+                .foregroundStyle(usesHomeTypography ? CommentPalette.secondaryMeta : .secondary)
             }
         }
-        .foregroundStyle(.secondary)
     }
 
     private var leadingMetadataText: String {
@@ -221,7 +255,10 @@ struct VideoCardBorderedCompactBody: View, Equatable {
     }
 
     private var coverPhaseChangeHandler: ((RemoteImageLoadingPhase) -> Void)? {
-        guard showsCoverDurationBadge else { return nil }
+        guard showsCoverDurationBadge,
+              showsVideoCoverDurationBadges,
+              !display.durationText.isEmpty
+        else { return nil }
         return { phase in
             coverLoadedState.update(phase: phase, identity: display.coverLoadIdentity)
         }
@@ -230,7 +267,10 @@ struct VideoCardBorderedCompactBody: View, Equatable {
     @ViewBuilder
     private var authorIdentityIcon: some View {
         if usesGenericAuthorIcon {
-            BilibiliUPBadge(size: 12)
+            BilibiliUPBadge(
+                size: usesHomeTypography ? 13 : 12,
+                color: usesHomeTypography ? CommentPalette.secondaryMeta : .secondary
+            )
         }
     }
 }
@@ -240,8 +280,18 @@ extension View {
         modifier(CompactVideoResultSurfaceModifier(cornerRadius: cornerRadius))
     }
 
-    func videoCardBorderedSurface(cornerRadius: CGFloat = 18, showsShadow: Bool = true) -> some View {
-        modifier(VideoCardBorderedSurfaceModifier(cornerRadius: cornerRadius, showsShadow: showsShadow))
+    func videoCardBorderedSurface(
+        cornerRadius: CGFloat = 18,
+        showsShadow: Bool = true,
+        usesGroupedSurface: Bool = false
+    ) -> some View {
+        modifier(
+            VideoCardBorderedSurfaceModifier(
+                cornerRadius: cornerRadius,
+                showsShadow: showsShadow,
+                usesGroupedSurface: usesGroupedSurface
+            )
+        )
     }
 
     func videoCardBorderedCover(cornerRadius: CGFloat = 14) -> some View {
@@ -277,36 +327,38 @@ private struct CompactVideoResultSurfaceModifier: ViewModifier {
 
 private struct VideoCardBorderedSurfaceModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(MediaContentShadowSettings.storageKey) private var shadowEnabled = true
     let cornerRadius: CGFloat
     let showsShadow: Bool
+    let usesGroupedSurface: Bool
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         content
             .background {
-                shape
-                    .fill(.ultraThinMaterial)
+                if usesGroupedSurface {
+                    shape
+                        .fill(Color(.secondarySystemGroupedBackground))
+                } else {
+                    shape
+                        .fill(.ultraThinMaterial)
+                }
             }
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(borderColor, lineWidth: 1)
+                shape.strokeBorder(borderColor, lineWidth: usesGroupedSurface ? 0.5 : 1)
             }
-            .shadow(color: .black.opacity(showsShadow && shadowEnabled ? shadowOpacity : 0), radius: 18, x: 0, y: 10)
-            .shadow(color: .black.opacity(showsShadow && shadowEnabled ? 0.06 : 0), radius: 6, x: 0, y: 2)
     }
 
     private var borderColor: Color {
+        if usesGroupedSurface {
+            return Color(.separator).opacity(0.16)
+        }
         switch colorScheme {
         case .dark:
             return Color.white.opacity(0.10)
         default:
             return Color.black.opacity(0.06)
         }
-    }
-
-    private var shadowOpacity: Double {
-        colorScheme == .dark ? 0.18 : 0.10
     }
 }

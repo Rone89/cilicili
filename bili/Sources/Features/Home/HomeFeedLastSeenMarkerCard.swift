@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeFeedLastSeenMarkerCard: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     let metrics: HomeFeedLayoutMetrics
     let action: () async -> Void
@@ -11,78 +12,73 @@ struct HomeFeedLastSeenMarkerCard: View {
             Task { await action() }
         } label: {
             switch metrics.mode {
-            case .singleColumn:
-                singleColumnLabel
+            case .singleColumn, .borderedSingleColumn:
+                singleColumnPillLabel(usesSystemSecondaryFill: metrics.mode == .singleColumn)
             case .doubleColumn:
                 doubleColumnLabel
             case .borderedDoubleColumn:
                 borderedDoubleColumnLabel
-            case .borderedSingleColumn:
-                borderedSingleColumnLabel
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("上次看到这里，点击刷新")
     }
 
-    private var singleColumnLabel: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            cover(cornerRadius: 18)
+    private func singleColumnPillLabel(usesSystemSecondaryFill: Bool) -> some View {
+        HStack(spacing: 12) {
+            horizontalDivider
 
-            HStack(alignment: .center, spacing: 9) {
-                markerAvatar(size: 34, iconSize: 15)
+            HStack(spacing: 6) {
+                Text("上次看到这里")
+                    .foregroundStyle(CommentPalette.secondaryMeta)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    StableVideoTitleText(
-                        "上次看到这里",
-                        style: .feedHeadline,
-                        lineLimit: 1
-                    )
+                Text("·")
+                    .foregroundStyle(CommentPalette.tertiaryMeta)
 
-                    Text("点击刷新推荐")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                HStack(spacing: 3) {
+                    Text("点击刷新")
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
                 }
-                .frame(height: 34, alignment: .center)
+                .foregroundStyle(appTintColor)
             }
-            .frame(height: 34)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .appTypography(.homeCardMeta, fallback: .caption)
+            .fontWeight(.medium)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(
+                usesSystemSecondaryFill
+                    ? Color(.secondarySystemBackground)
+                    : Color(.secondarySystemGroupedBackground),
+                in: Capsule()
+            )
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color(.separator).opacity(0.22), lineWidth: 0.5)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            horizontalDivider
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+    }
+
+    private var horizontalDivider: some View {
+        VStack(spacing: 0) {
+            Divider()
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var doubleColumnLabel: some View {
         VStack(alignment: .leading, spacing: 8) {
-            cover(cornerRadius: 15)
+            coverArtwork(cornerRadius: 15, aspectRatio: 16.0 / 9.0)
+                .videoCoverSurface(cornerRadius: 15, shadowLevel: .control)
 
-            VStack(alignment: .leading, spacing: 4) {
-                StableVideoTitleText(
-                    "上次看到这里",
-                    style: .compactCard
-                )
-                    .frame(minHeight: 36, alignment: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 4) {
-                    markerAvatar(size: 14, iconSize: 8)
-
-                    Text("点击刷新")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 6)
-
-                    Text("推荐")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 2)
+            doubleColumnTextStack
+                .padding(.horizontal, 2)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
@@ -90,164 +86,103 @@ struct HomeFeedLastSeenMarkerCard: View {
 
     private var borderedDoubleColumnLabel: some View {
         VStack(alignment: .leading, spacing: 8) {
-            cover(in: borderedDoubleColumnCoverShape, aspectRatio: 16 / 10)
-                .videoCardBorderedCover(in: borderedDoubleColumnCoverShape)
+            coverArtwork(
+                in: UnevenRoundedRectangle(
+                    topLeadingRadius: 16,
+                    topTrailingRadius: 16,
+                    style: .continuous
+                ),
+                aspectRatio: 16.0 / 10.0
+            )
+            .videoCardBorderedCover(cornerRadius: 16)
 
-            VStack(alignment: .leading, spacing: 4) {
-                StableVideoTitleText(
-                    "上次看到这里",
-                    style: .compactCard
-                )
-                    .frame(minHeight: 36, alignment: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 4) {
-                    markerAvatar(size: 14, iconSize: 8)
-
-                    Text("点击刷新")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 6)
-
-                    Text("推荐")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            doubleColumnTextStack
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
         }
-        .videoCardBorderedSurface(cornerRadius: 18, showsShadow: false)
-        .contentShape(Rectangle())
-    }
-
-    private var borderedDoubleColumnCoverShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: 14,
-            topTrailingRadius: 14,
-            style: .continuous
-        )
-    }
-
-    private var borderedSingleColumnLabel: some View {
-        let coverSize = metrics.borderedSingleColumnCoverSize ?? CGSize(width: 140, height: 88)
-
-        return HStack(alignment: .top, spacing: 12) {
-            borderedSingleColumnCover(size: coverSize)
-
-            VStack(alignment: .leading, spacing: 8) {
-                StableVideoTitleText(
-                    "上次看到这里",
-                    style: .compactCard,
-                    lineLimit: 2
-                )
-                    .frame(minHeight: 38, alignment: .topLeading)
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-
-                    Text("点击刷新推荐")
-                        .font(.caption2)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, minHeight: max(coverSize.height - 20, 1), alignment: .topLeading)
-        }
-        .padding(10)
+        .videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: max(coverSize.height + 20, 108), alignment: .topLeading)
-        .compactVideoResultSurface(cornerRadius: 18)
         .contentShape(Rectangle())
     }
 
-    @ViewBuilder
-    private func borderedSingleColumnCover(size: CGSize) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let content = VStack(spacing: 6) {
-            Image(systemName: "arrow.clockwise")
-                .font(.system(size: 20, weight: .semibold))
+    private var doubleColumnTextStack: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            StableVideoTitleText("上次看到这里", style: .homeCompact)
+                .frame(
+                    minHeight: StableVideoTitleText.minimumTwoLineHeight(
+                        for: .homeCompact,
+                        dynamicTypeSize: dynamicTypeSize
+                    ),
+                    alignment: .topLeading
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text("刷新")
-                .font(.caption.weight(.semibold))
-        }
-        .foregroundStyle(appTintColor)
-        .frame(width: size.width, height: size.height)
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.clockwise.circle.fill")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(CommentPalette.secondaryMeta)
 
-        if actionButtonStyle.usesPlainStyle {
-            content
-                .background(Color(.tertiarySystemFill), in: shape)
-        } else {
-            content
-                .biliPlayerClearGlass(interactive: false, in: shape)
+                Text("点击刷新")
+                    .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                    .foregroundStyle(CommentPalette.authorName)
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                Text("推荐")
+                    .appTypography(.homeCardMeta, fallback: .caption)
+                    .foregroundStyle(CommentPalette.secondaryMeta)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func cover(cornerRadius: CGFloat, aspectRatio: CGFloat = 16.0 / 9.0) -> some View {
-        cover(
+    private func coverArtwork(cornerRadius: CGFloat, aspectRatio: CGFloat) -> some View {
+        coverArtwork(
             in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
             aspectRatio: aspectRatio
         )
     }
 
-    private func cover<CoverShape: Shape>(in shape: CoverShape, aspectRatio: CGFloat) -> some View {
-        return Color.clear
+    private func coverArtwork<CoverShape: Shape>(in shape: CoverShape, aspectRatio: CGFloat) -> some View {
+        Color.clear
             .aspectRatio(aspectRatio, contentMode: .fit)
             .overlay {
-                let content = ZStack {
+                ZStack {
                     shape
-                        .fill(Color(.secondarySystemGroupedBackground).opacity(0.92))
+                        .fill(Color(.secondarySystemGroupedBackground))
 
                     shape
-                        .fill(Color(.tertiarySystemFill).opacity(0.55))
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    appTintColor.opacity(0.08),
+                                    Color(.tertiarySystemFill).opacity(0.45)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
 
                     VStack(spacing: 8) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(appTintColor)
+                        Circle()
+                            .fill(appTintColor.opacity(0.12))
+                            .frame(width: 40, height: 40)
+                            .overlay {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(appTintColor)
+                            }
 
                         Text("点击刷新")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(appTintColor)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(CommentPalette.authorName)
                             .lineLimit(1)
                     }
                 }
-
-                if actionButtonStyle.usesPlainStyle {
-                    content
-                } else {
-                    content
-                        .biliPlayerClearGlass(interactive: true, in: shape)
-                }
             }
             .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder
-    private func markerAvatar(size: CGFloat, iconSize: CGFloat) -> some View {
-        let content = Circle()
-            .fill(Color(.tertiarySystemFill).opacity(0.70))
-            .overlay {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: iconSize, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: size, height: size)
-
-        if actionButtonStyle.usesPlainStyle {
-            content
-                .mediaShadow(.subtle)
-        } else {
-            content
-                .biliPlayerClearGlass(interactive: false, in: Circle())
-                .mediaShadow(.subtle)
-        }
     }
 }

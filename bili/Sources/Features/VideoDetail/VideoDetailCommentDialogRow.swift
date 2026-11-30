@@ -26,34 +26,34 @@ struct CommentDialogRow: View {
                 CommentAvatar(
                     urlString: display.avatarURLString,
                     owner: display.authorOwner,
-                    size: 36
+                    size: CommentRowMetrics.subReplyAvatarSize
                 )
 
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .top, spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            CommentAuthorIdentity(name: display.authorName, owner: display.authorOwner)
-                                .foregroundStyle(.primary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        CommentAuthorIdentity(
+                            name: display.authorName,
+                            owner: display.authorOwner,
+                            isVIP: display.isVIPAuthor
+                        )
 
-                            Spacer(minLength: 0)
-
-                            if !display.timeText.isEmpty {
-                                Text(display.timeText)
-                                    .appTypography(.metadata, fallback: .caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                        if !display.timeText.isEmpty {
+                            Text(display.timeText)
+                                .appTypography(.commentMeta, fallback: .caption)
+                                .foregroundStyle(CommentPalette.secondaryMeta)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .frame(minHeight: 36, alignment: .topLeading)
 
                         Spacer(minLength: 8)
                         CommentLikeButton(comment: reply)
                     }
 
-                    CommentBodyText(
-                        content: reply.content,
+                    CommentTranslatableBodyView(
+                        comment: reply,
                         font: .subheadline,
-                        textColor: .primary,
-                        emoteSize: 22,
+                        textColor: CommentPalette.bodyText,
+                        emoteSize: 20,
                         typographyRole: .commentBody,
                         onNonLinkTap: commentTapAction
                     )
@@ -72,12 +72,17 @@ struct CommentDialogRow: View {
         .padding(.vertical, 10)
         .padding(.horizontal, standardHorizontalInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isFocused ? appTintColor.opacity(0.06) : Color.clear)
+        .commentHighlightFlash(
+            isHighlighted: isFocused,
+            tintColor: appTintColor,
+            steadyOpacity: 0.06
+        )
         .commentActionsMenu(
             longPressEnabled: longPressCommentActionsEnabled,
             text: reply.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: reply
         )
     }
 

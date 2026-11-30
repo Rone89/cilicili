@@ -8,6 +8,7 @@ enum MineOverlayRoute: Hashable {
     case watchLater
     case interfaceSettings
     case homeAndSearchSettings
+    case detailAndCommentSettings
     case playbackSettings
     case cacheSettings
     case developerDiagnostics
@@ -21,8 +22,9 @@ enum MineOverlayRoute: Hashable {
         case .history: AccountLibraryKind.history.title
         case .favorites: AccountLibraryKind.favorites.title
         case .watchLater: AccountLibraryKind.watchLater.title
-        case .interfaceSettings: "界面设置"
-        case .homeAndSearchSettings: "首页与搜索"
+        case .interfaceSettings: "外观与显示"
+        case .homeAndSearchSettings: "首页、动态与搜索"
+        case .detailAndCommentSettings: "详情与评论"
         case .playbackSettings: "播放设置"
         case .cacheSettings: "缓存管理"
         case .developerDiagnostics: "开发者诊断"
@@ -33,7 +35,8 @@ enum MineOverlayRoute: Hashable {
 
     var isSettingsRoute: Bool {
         switch self {
-        case .interfaceSettings, .homeAndSearchSettings, .playbackSettings, .contentFilterSettings,
+        case .interfaceSettings, .homeAndSearchSettings, .detailAndCommentSettings,
+             .playbackSettings, .contentFilterSettings,
              .privacySettings, .cacheSettings, .developerDiagnostics, .accountManagement:
             true
         case .accountMessages, .history, .favorites, .watchLater:

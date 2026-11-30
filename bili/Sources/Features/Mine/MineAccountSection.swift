@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MineAccountSection: View {
-    @ObservedObject var viewModel: MineViewModel
+    let viewModel: MineViewModel
     @ObservedObject var sessionStore: SessionStore
     let onQRCodeLogin: () -> Void
     let onSMSLogin: () -> Void
@@ -17,17 +17,20 @@ struct MineAccountSection: View {
                     onLogoutAll: { viewModel.logout() }
                 )
 
-                Button(role: .destructive) {
-                    viewModel.logout()
+                MineOverlayNavigationButton {
+                    onOpenRoute(.accountManagement)
                 } label: {
-                    Label(
-                        sessionStore.accounts.count > 1 ? "退出所有账号" : "退出登录",
-                        systemImage: "rectangle.portrait.and.arrow.right"
+                    SettingsNavigationRow(
+                        title: "账号管理与分流",
+                        subtitle: accountManagementSummary,
+                        systemImage: "person.2.fill",
+                        iconBackgroundColor: .blue
                     )
                 }
+                .accessibilityIdentifier("mine.account.management")
             } else {
-                MineLoginPanelView(
-                    message: viewModel.loginMessage,
+                MineLoggedOutPanelContainer(
+                    viewModel: viewModel,
                     onQRCodeLogin: onQRCodeLogin,
                     onSMSLogin: onSMSLogin,
                     onWebLogin: onWebLogin
@@ -36,6 +39,27 @@ struct MineAccountSection: View {
         }
     }
 
+    private var accountManagementSummary: String {
+        let count = sessionStore.accounts.count
+        return count > 1 ? "已登录 \(count) 个账号 · 切换与身份分配" : "添加账号或分配取流与互动身份"
+    }
+
+}
+
+private struct MineLoggedOutPanelContainer: View {
+    @ObservedObject var viewModel: MineViewModel
+    let onQRCodeLogin: () -> Void
+    let onSMSLogin: () -> Void
+    let onWebLogin: () -> Void
+
+    var body: some View {
+        MineLoginPanelView(
+            message: viewModel.loginMessage,
+            onQRCodeLogin: onQRCodeLogin,
+            onSMSLogin: onSMSLogin,
+            onWebLogin: onWebLogin
+        )
+    }
 }
 
 private struct MineAccountSwitcherMenu: View {

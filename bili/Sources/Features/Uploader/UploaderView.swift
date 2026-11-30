@@ -2,7 +2,6 @@ import SwiftUI
 
 struct UploaderView: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var sessionStore: SessionStore
     let owner: VideoOwner
     let allowsPullToRefresh: Bool
@@ -31,7 +30,7 @@ struct UploaderView: View {
                 UploaderSpaceContentView(
                     owner: owner, viewModel: viewModel,
                     allowsPullToRefresh: allowsPullToRefresh,
-                    horizontalInset: horizontalInset ?? libraryStore.standardPageHorizontalInset
+                    horizontalInset: horizontalInset ?? LibraryStore.standardPageHorizontalInset
                 )
             } else {
                 UploaderInitialLoadingView()

@@ -1,6 +1,40 @@
 import Foundation
 import UIKit
 
+@MainActor
+final class RelatedVideoSuspendedPlaybackRegistry {
+    static let shared = RelatedVideoSuspendedPlaybackRegistry()
+
+    private struct WeakEntry {
+        let id: ObjectIdentifier
+        weak var viewModel: VideoDetailViewModel?
+    }
+
+    /// 最多仅保留紧邻的 1 层相关视频挂起播放器，避免连续深层跳转（A→B→C→...）
+    /// 在导航栈内堆叠多套存活 `AVPlayerItem` 与 `LocalHLSProxyServer`。
+    private let maxSuspendedCount = 1
+    private var entries: [WeakEntry] = []
+
+    func registerSuspended(_ viewModel: VideoDetailViewModel) {
+        let targetID = ObjectIdentifier(viewModel)
+        entries.removeAll { $0.viewModel == nil || $0.id == targetID }
+        entries.append(WeakEntry(id: targetID, viewModel: viewModel))
+        while entries.count > maxSuspendedCount {
+            let evicted = entries.removeFirst()
+            evicted.viewModel?.evictSuspendedPlayerForDeepNavigationStack()
+        }
+    }
+
+    func unregister(_ viewModel: VideoDetailViewModel) {
+        let targetID = ObjectIdentifier(viewModel)
+        entries.removeAll { $0.viewModel == nil || $0.id == targetID }
+    }
+
+    func reset() {
+        entries.removeAll()
+    }
+}
+
 extension VideoDetailViewModel {
     func markExitingVideoDetailRoute() {
         isExitingVideoDetailRoute = true
@@ -8,6 +42,7 @@ extension VideoDetailViewModel {
 
     func clearExitingVideoDetailRoute() {
         isExitingVideoDetailRoute = false
+        navigationState.hasCompletedNavigationExitTransition = false
     }
 
     @discardableResult
@@ -97,15 +132,21 @@ extension VideoDetailViewModel {
         isPlaybackInvalidatedForNavigation = true
 
         // A related-video push keeps this detail page alive underneath the new
-        // route. Suspend the existing engine, but retain its media and model so
-        // popping back does not trigger a full detail/playback reload.
+        // route. Suspend the existing engine, but retain at most one immediate
+        // parent player so popping back 1 level resumes instantaneously without
+        // stacking multiple live AVPlayerItem / LocalHLSProxyServer instances.
         if isAwaitingRelatedVideoReturnPlayback {
             stablePlayerViewModel?.pauseForNavigation()
+            RelatedVideoSuspendedPlaybackRegistry.shared.registerSuspended(self)
             return
         }
 
+        RelatedVideoSuspendedPlaybackRegistry.shared.unregister(self)
         stablePlayerViewModel?.pauseForNavigation()
         navigationState.isPlaybackStopPending = true
+        if navigationState.hasCompletedNavigationExitTransition {
+            finishPlaybackStopAfterNavigationTransition()
+        }
     }
 
     private func capturePlaybackStateForNavigation(resumeTime: TimeInterval) {
@@ -160,12 +201,50 @@ extension VideoDetailViewModel {
     }
 
     func finishPlaybackStopAfterNavigationTransition() {
-        guard navigationState.isPlaybackStopPending else { return }
+        RelatedVideoSuspendedPlaybackRegistry.shared.unregister(self)
+        guard navigationState.isPlaybackStopPending else {
+            guard !isAwaitingRelatedVideoReturnPlayback, !didTransferToSystemMiniPlayer else { return }
+            navigationState.hasCompletedNavigationExitTransition = true
+            if isExitingVideoDetailRoute {
+                if !isPlaybackInvalidatedForNavigation {
+                    stopPlaybackForNavigation()
+                } else if stablePlayerViewModel != nil {
+                    stopStablePlaybackForNavigation()
+                }
+            }
+            return
+        }
         navigationState.isPlaybackStopPending = false
+        navigationState.hasCompletedNavigationExitTransition = false
         cancelPlaybackWorkForNavigation()
         resetPlaybackLoadingStateForNavigation()
         stopStablePlaybackForNavigation()
         resetPlaybackRecoveryStateForNavigation()
+    }
+
+    /// 连续深层相关视频压栈（depth >= 2）时释放旧层的 `AVPlayerItem` 与 `LocalHLSProxyServer`，
+    /// 保留轻量进度快照与已解析变体，用户返回该层时仍可无缝热恢复。
+    func evictSuspendedPlayerForDeepNavigationStack() {
+        guard isAwaitingRelatedVideoReturnPlayback, !didTransferToSystemMiniPlayer else { return }
+        if pendingNavigationResumeTime == nil {
+            let resumeTime = currentPlaybackResumeTime()
+            if resumeTime > 0.25 {
+                pendingNavigationResumeTime = resumeTime
+            }
+        }
+        stopStablePlaybackForNavigation()
+    }
+
+    /// 视图销毁 / Holder 释放时的确定性收尾：只要未移交系统画中画，必须彻底停掉播放器与本地代理。
+    func stopPlaybackForDeallocation() {
+        RelatedVideoSuspendedPlaybackRegistry.shared.unregister(self)
+        guard !didTransferToSystemMiniPlayer else { return }
+        isAwaitingRelatedVideoReturnPlayback = false
+        if !isPlaybackInvalidatedForNavigation {
+            stopPlaybackForNavigation()
+        }
+        navigationState.isPlaybackStopPending = true
+        finishPlaybackStopAfterNavigationTransition()
     }
 
     private func cancelPlaybackWorkForNavigation() {

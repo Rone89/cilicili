@@ -30,6 +30,7 @@ struct MinePlaybackSettingsView: View {
         Form {
             MinePlaybackPreferenceSection(
                 libraryStore: libraryStore,
+                api: api,
                 showsBasicPreferences: mode == .user,
                 showsAdvancedPreferences: mode == .developer,
                 playbackPreferenceSummary: AnyView(playbackPreferenceSummary),

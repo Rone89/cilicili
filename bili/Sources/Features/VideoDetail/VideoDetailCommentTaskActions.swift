@@ -20,20 +20,31 @@ extension VideoDetailViewModel {
             let preservedReplies = replyThreads[preservingRootID]
             let preservedState = replyThreadStates[preservingRootID]
             let preservedPage = replyThreadPages[preservingRootID]
+            let preservedOffset = replyThreadOffsets[preservingRootID]
             let preservedHasMore = replyThreadHasMore[preservingRootID]
+            let preservedFoldCard = replyThreadFoldCards[preservingRootID]
+            let preservedLoadingFold = replyThreadLoadingFoldIDs.contains(preservingRootID)
             replyThreads = preservedReplies.map { [preservingRootID: $0] } ?? [:]
             replyThreadStates = preservedState.map { [preservingRootID: $0] } ?? [:]
             replyThreadPages = preservedPage.map { [preservingRootID: $0] } ?? [:]
+            replyThreadOffsets = preservedOffset.map { [preservingRootID: $0] } ?? [:]
             replyThreadHasMore = preservedHasMore.map { [preservingRootID: $0] } ?? [:]
+            replyThreadFoldCards = preservedFoldCard.map { [preservingRootID: $0] } ?? [:]
+            replyThreadLoadingFoldIDs = preservedLoadingFold ? [preservingRootID] : []
         } else {
             replyThreads = [:]
             replyThreadStates = [:]
             replyThreadPages = [:]
+            replyThreadOffsets = [:]
             replyThreadHasMore = [:]
+            replyThreadFoldCards = [:]
+            replyThreadLoadingFoldIDs = []
             commentThreadState.deepLinkAnchor = nil
         }
         dialogThreads = [:]
         dialogThreadStates = [:]
+        dialogThreadOffsets = [:]
+        dialogThreadHasMore = [:]
     }
 
     func resetCommentThreadStateForNewComments() {

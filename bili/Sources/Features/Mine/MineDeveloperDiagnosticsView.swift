@@ -27,13 +27,22 @@ struct MineDeveloperDiagnosticsView: View {
 
     private var diagnosticsSection: some View {
         Section("诊断") {
+            NavigationLink {
+                PerformanceAcceptanceSelfTestView(libraryStore: libraryStore)
+            } label: {
+                PlainSettingsNavigationRow(
+                    title: "一键性能验收自测",
+                    subtitle: "自动测冷启、缓存、动态、接口与滚动帧率，一键复制报告"
+                )
+            }
+            .accessibilityIdentifier("mine.diagnostics.performanceSelfTest")
+
             Toggle(isOn: $showsRecoveryTestEntry) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("显示自动恢复测试入口", systemImage: "testtube.2")
-                    Text("在视频的更多播放设置中显示自动恢复测试。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                }
+                MineSettingsLabel(
+                    "显示自动恢复测试入口",
+                    systemImage: "testtube.2",
+                    info: "在视频的更多播放设置中显示自动恢复测试。"
+                )
             }
             .accessibilityIdentifier("mine.diagnostics.recoveryTestEntry")
 
@@ -43,13 +52,11 @@ struct MineDeveloperDiagnosticsView: View {
                     set: { libraryStore.setRemoteImageDiagnosticsEnabled($0) }
                 )
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("记录图片加载诊断", systemImage: "chart.bar.xaxis")
-                    Text("只记录缓存、滚动和 CDN 的汇总数字，不记录图片、链接、账号或 Cookie。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "记录图片加载诊断",
+                    systemImage: "chart.bar.xaxis",
+                    info: "只记录缓存、滚动和 CDN 的汇总数字，不记录图片、链接、账号或 Cookie。"
+                )
             }
 
             NavigationLink {
@@ -98,13 +105,11 @@ struct MineDeveloperDiagnosticsView: View {
                     set: { libraryStore.setDynamicCommentHitAreaVisualizationExperimentEnabled($0) }
                 )
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("动态评论点击区域可视化", systemImage: "hand.tap")
-                    Text("用半透明色块标示动态详情和评论弹窗中的回复与独立操作区域。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "动态评论点击区域可视化",
+                    systemImage: "hand.tap",
+                    info: "用半透明色块标示动态详情和评论弹窗中的回复与独立操作区域。"
+                )
             }
 
             Toggle(
@@ -113,13 +118,11 @@ struct MineDeveloperDiagnosticsView: View {
                     set: { libraryStore.setResourceLoadingResumePacketWarmupEnabled($0) }
                 )
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("断点续播预热", systemImage: "goforward")
-                    Text("从上次进度继续播放时，提前准备目标片段。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "断点续播预热",
+                    systemImage: "goforward",
+                    info: "从上次进度继续播放时，提前准备目标片段。"
+                )
             }
 
             Toggle(
@@ -128,13 +131,11 @@ struct MineDeveloperDiagnosticsView: View {
                     set: { libraryStore.setPlaybackPlayableFallbackDeadlineExperimentEnabled($0) }
                 )
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    MineSettingsLabel("可播放降级限时实验", systemImage: "timer")
-                    Text("已有可播放低档位后，完整取流最多再等待 650ms。")
-                        .appTypography(.settingsSubtitle, fallback: .caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MineSettingsLabel(
+                    "可播放降级限时实验",
+                    systemImage: "timer",
+                    info: "已有可播放低档位后，完整取流最多再等待 650ms。"
+                )
             }
 
         }

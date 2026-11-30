@@ -21,13 +21,17 @@ struct CommentsSectionLoadedList: View {
                     showReplies: {
                         actions.showReplies(item.comment)
                     },
+                    showReplyInThread: { targetReply in
+                        actions.showReply(item.comment, targetReply: targetReply)
+                    },
                     replyToComment: actions.replyToComment
                 )
                 .equatable()
                 .padding(.horizontal, horizontalPadding)
 
                 Divider()
-                    .padding(.horizontal, 14)
+                    .padding(.leading, horizontalPadding + CommentRowMetrics.contentLeadingOffset)
+                    .padding(.trailing, horizontalPadding)
             }
 
             CommentsSectionLoadedListFooter(

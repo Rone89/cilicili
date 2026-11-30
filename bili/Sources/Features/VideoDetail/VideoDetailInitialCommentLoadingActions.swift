@@ -6,6 +6,12 @@ extension VideoDetailViewModel {
         await loadInitialComments()
     }
 
+    nonisolated static func postFirstFrameCommentDelayNanoseconds(
+        shouldPreferConservativePlayback: Bool
+    ) -> UInt64 {
+        shouldPreferConservativePlayback ? 240_000_000 : 0
+    }
+
     func beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: Bool = true) {
         guard commentTarget != nil else {
             if comments.isEmpty, !commentState.isLoading {
@@ -21,9 +27,13 @@ extension VideoDetailViewModel {
         let waitsForPlaybackStart = waitForPlaybackStart
             && !isAwaitingInitialManualPlayback
             && !isAwaitingRelatedVideoReturnPlayback
+        let shouldPreferConservativePlayback = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let taskPriority: TaskPriority = (!waitsForPlaybackStart || !shouldPreferConservativePlayback)
+            ? .userInitiated
+            : .utility
         let token = UUID()
         commentsLoadingToken = token
-        commentsLoadingTask = Task(priority: waitsForPlaybackStart ? .utility : .userInitiated) { [weak self] in
+        commentsLoadingTask = Task(priority: taskPriority) { [weak self] in
             guard let self else { return }
             defer {
                 self.clearCommentsLoadingTaskIfCurrent(token)
@@ -34,8 +44,13 @@ extension VideoDetailViewModel {
                       !self.isPlaybackInvalidatedForNavigation
                 else { return }
                 if case .firstFrame = release {
-                    try? await Task.sleep(nanoseconds: 320_000_000)
-                    guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation else { return }
+                    let delayNanoseconds = Self.postFirstFrameCommentDelayNanoseconds(
+                        shouldPreferConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback
+                    )
+                    if delayNanoseconds > 0 {
+                        try? await Task.sleep(nanoseconds: delayNanoseconds)
+                        guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation else { return }
+                    }
                 }
             }
             await self.loadInitialComments()
@@ -51,6 +66,8 @@ extension VideoDetailViewModel {
         }
         commentCursor = ""
         commentsEnd = false
+        commentFoldCard = nil
+        isLoadingFoldedComments = false
         resetCommentThreadStateForNewComments()
         comments = []
         if commentListState.needsThreadReload {

@@ -23,7 +23,7 @@ struct VideoDetailMoreMenu: View {
         Menu {
             Section {
                 Button(action: performWatchLaterAction) {
-                    Label(watchLaterTitle, systemImage: isAdded == true ? "clock.badge.checkmark" : "clock.badge.plus")
+                    Label(watchLaterTitle, systemImage: isAdded == true ? "clock.badge.checkmark" : "clock")
                 }
                 .disabled(isBusy || isLoading || aid == nil || !sessionStore.isLoggedIn)
                 .accessibilityIdentifier("video.detail.watchLater")

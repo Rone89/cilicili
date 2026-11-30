@@ -20,7 +20,13 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
     @Published private(set) var isPlaybackActiveSnapshot = false
     @Published private(set) var isBareSurfaceTransitionActive = false
     @Published private(set) var retainsChromeDuringBareSurfaceTransition = false
+    private(set) var pausedContentCoverState = VideoDetailPausedContentCoverState()
+    private(set) var isStatusBarCoveredBySheet = false
+    private(set) var isPausedCollapsedToolbarVisible = false
+    private(set) var collapsedNavigationBarHeight: CGFloat = VideoDetailShellLayout.pausedCollapsedBarHeight
+    private var pausedPlayerHeight: CGFloat?
     private(set) var playerFrame = CGRect.zero
+    private(set) var contentFrame = CGRect.zero
     private(set) var splitContentFrame = CGRect.zero
     private(set) var isTwoColumnSplitActive = false
     private(set) var inlineSheetHeightFraction: CGFloat = 0.94
@@ -33,8 +39,11 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
     private var lastHidesBottomToolbarForInlineOverlay = false
     var onSplitContentGeometryChange: ((CGRect, Bool, CGFloat, CGFloat?) -> Void)?
     var onInlineOverlayBottomToolbarHiddenChange: ((Bool) -> Void)?
+    var onStatusBarCoveredBySheetChange: ((Bool) -> Void)?
+    var onPausedCollapsedToolbarVisibilityChange: ((Bool) -> Void)?
     #if DEBUG
         let playerFrameUpdates = CurrentValueSubject<CGRect, Never>(.zero)
+        let contentCoverUpdates = CurrentValueSubject<(frame: CGRect, coverOffset: CGFloat, visibleTopY: CGFloat), Never>((.zero, 0, 0))
     #endif
     @Published private(set) var navigationHistory: NavigationHistoryContext?
     @Published var rootSafeAreaInsets = UIEdgeInsets.zero
@@ -56,6 +65,9 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
     /// 上一次嵌入（非全屏）布局的内容区尺寸。进入全屏布局时内容区沿用该尺寸，
     /// 其中的 UIKit 评论表在旋转前后宽度不变，行高缓存与滚动几何完整存活。
     private var lastEmbeddedContentSize: CGSize?
+    /// 上一次竖屏堆叠态的整屏舞台尺寸（含顶部安全区高度），与 `VideoDetailShellLayout.resolve`
+    /// 计算竖屏/非 16:9 播放器展开高度所用的 `stageBoundsSize` 严格同源，消除安全区高度差导致的遮挡。
+    private var lastCompactStageBoundsSize: CGSize?
 
     init(
         viewModel: VideoDetailViewModel,
@@ -83,6 +95,7 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         bind()
         bindVideoAspectRatio(to: initialPlayerViewModel)
         bindPlaybackState(to: initialPlayerViewModel)
+        bindSheetDriver()
     }
 
     func updateNavigationHistory(_ history: NavigationHistoryContext?) {
@@ -95,6 +108,74 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
             videoAspectRatio: videoAspectRatio,
             isPlaybackActive: isPlaybackActiveSnapshot
         )
+    }
+
+    var pausedContentCoverOffset: CGFloat {
+        pausedContentCoverState.coverOffset
+    }
+
+    var visiblePlayerFrame: CGRect {
+        guard pausedContentCoverOffset > 0.5 else { return playerFrame }
+        return CGRect(
+            x: playerFrame.minX,
+            y: playerFrame.minY,
+            width: playerFrame.width,
+            height: max(playerFrame.height - pausedContentCoverOffset, 0)
+        )
+    }
+
+    func contentVisibleTopY(for layout: VideoDetailShellLayout) -> CGFloat {
+        guard layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout else {
+            return 0
+        }
+        let minimumTopY = min(layout.playerFrame.height, collapsedNavigationBarHeight)
+        let maxCover = max(layout.playerFrame.height - minimumTopY, 0)
+        let coverOffset = min(pausedContentCoverState.coverOffset, maxCover)
+        return max(layout.playerFrame.height - coverOffset, minimumTopY)
+    }
+
+    func updateCollapsedNavigationBarHeight(_ height: CGFloat) {
+        let clamped = min(max(height, 40), 64)
+        guard abs(collapsedNavigationBarHeight - clamped) > 0.5 else { return }
+        collapsedNavigationBarHeight = clamped
+        guard lastAdaptiveMode == .compactStacked,
+              !lastUsesFullscreenLayout,
+              !isPlaybackActiveSnapshot,
+              !contentState.sheetDriver.isAnimating
+        else { return }
+        let resting = pausedPlayerHeight ?? playerFrame.height
+        guard resting > 0 else { return }
+        let standardHeight = contentFrame.width > 0
+            ? VideoDetailShellLayout.standardPlayerHeight(forWidth: contentFrame.width)
+            : resting
+        let previousConfig = contentState.sheetDriver.configuration
+        let wasFullyCollapsed = previousConfig.maxTravel > 0.5
+            && contentState.sheetDriver.outerOffset >= previousConfig.maxTravel - 1
+        let nextConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: resting,
+            minimumTopY: min(resting, collapsedNavigationBarHeight),
+            standardPlayerHeight: standardHeight,
+            topSafeArea: max(rootSafeAreaInsets.top, 0),
+            isPausedCoverMode: true,
+            isCompactStacked: true
+        )
+        contentState.sheetDriver.updateConfiguration(
+            nextConfig,
+            targetOuterOffset: wasFullyCollapsed ? nextConfig.maxTravel : nil
+        )
+    }
+
+    func resumePlaybackFromCollapsedHeader() {
+        let player = activePlayerViewModel ?? surfacePlayerViewModel
+        player?.playFromUserInteraction()
+        if !contentState.sheetDriver.isAnimating,
+           contentState.sheetDriver.outerOffset > 0.5 {
+            contentState.sheetDriver.animate(to: 0, duration: 0.24)
+        }
+    }
+
+    func expandPausedPlayerFromCollapsedHeader() {
+        contentState.sheetDriver.animate(to: 0, duration: 0.24)
     }
 
     func setSecondaryContentMounted(_ mounted: Bool) {
@@ -111,8 +192,11 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         isBareSurfaceTransitionActive = true
         retainsChromeDuringBareSurfaceTransition = true
         contentState.suppressesInteractiveContentActions = true
+        resetPausedContentCover(updatesLayout: false)
         if !toLandscape {
             currentPlayerHeight = nil
+            pausedPlayerHeight = nil
+            interactiveScrollOffset = 0
             if let lastEmbeddedSafeAreaInsets {
                 applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets)
             }
@@ -129,6 +213,16 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         isBareSurfaceTransitionActive = false
         retainsChromeDuringBareSurfaceTransition = false
         contentState.suppressesInteractiveContentActions = false
+    }
+
+    func prepareForInPlaceFullscreenPortraitExit() {
+        resetPausedContentCover(updatesLayout: false)
+        currentPlayerHeight = nil
+        pausedPlayerHeight = nil
+        interactiveScrollOffset = 0
+        if let lastEmbeddedSafeAreaInsets {
+            applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets)
+        }
     }
 
     /// 全屏/横屏布局不消费顶部安全区，也不展示竖屏底部内容区。仅在非全屏竖屏态
@@ -209,14 +303,26 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
             )
         )?.width ?? size.width
         let effectiveCompactBounds = CGSize(width: effectiveCompactWidth, height: size.height)
-        let effectiveInteractiveOffset =
-            (targetMode == .compactStacked && isInteractiveScrollCollapseActive)
-            ? interactiveScrollOffset
-            : nil
-        let effectivePlayerHeight =
-            effectiveInteractiveOffset.map {
-                interactivePlayerHeight(forOffset: $0, bounds: effectiveCompactBounds)
-            } ?? currentPlayerHeight
+        if targetMode == .compactStacked {
+            lastCompactStageBoundsSize = effectiveCompactBounds
+        }
+        let effectivePlayerHeight: CGFloat?
+        if targetMode == .compactStacked {
+            if isPlaybackActiveForLayout {
+                effectivePlayerHeight = isInteractiveScrollCollapseActive
+                    ? interactivePlayerHeight(
+                        forOffset: interactiveScrollOffset,
+                        bounds: effectiveCompactBounds
+                    )
+                    : currentPlayerHeight
+            } else {
+                effectivePlayerHeight = pausedPlayerHeight
+                    ?? currentPlayerHeight
+                    ?? expandedPlayerHeight(bounds: effectiveCompactBounds)
+            }
+        } else {
+            effectivePlayerHeight = currentPlayerHeight
+        }
         let layout = VideoDetailShellLayout.resolve(
             bounds: CGRect(origin: .zero, size: size),
             safeAreaTop: safeAreaTop,
@@ -233,6 +339,9 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         )
         if !layout.usesFullscreenLayout {
             lastEmbeddedContentSize = layout.contentFrame.size
+            contentState.sheetDriver.configureInitialLayoutIfNeeded(
+                sheetConfiguration(for: layout)
+            )
         }
         return layout
     }
@@ -242,31 +351,17 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
     }
 
     func shouldShowCollapsedChrome(
-        for layout: VideoDetailShellLayout,
-        bounds: CGSize
+        for _: VideoDetailShellLayout,
+        bounds _: CGSize
     ) -> Bool {
-        guard layout.adaptiveMode == .compactStacked else { return false }
-        guard !isPlaybackActiveSnapshot else { return false }
-        guard isInteractiveScrollCollapseActive else { return isCollapsedChromeActive }
-        let standard = VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
-        return !rotationCoordinator.layoutLandscape
-            && layout.playerFrame.height <= standard - 4
-            && layout.playerFrame.height > 0
+        false
     }
 
     func collapsedChromeOpacity(
-        for layout: VideoDetailShellLayout,
-        bounds: CGSize
+        for _: VideoDetailShellLayout,
+        bounds _: CGSize
     ) -> Double {
-        guard !isPlaybackActiveSnapshot,
-            !rotationCoordinator.layoutLandscape,
-            shouldShowCollapsedChrome(for: layout, bounds: bounds)
-        else { return 0 }
-
-        let standard = VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
-        let minimum = minimumPlayerHeight(forWidth: bounds.width)
-        let distance = max(standard - minimum, 1)
-        return max(0, min(1, Double((standard - layout.playerFrame.height) / distance)))
+        0
     }
 
     func synchronize(layout: VideoDetailShellLayout) {
@@ -284,6 +379,31 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
                 playerFrameUpdates.send(playerFrame)
             #endif
         }
+        if contentFrame != layout.contentFrame {
+            contentFrame = layout.contentFrame
+        }
+        let visibleTopY = contentVisibleTopY(for: layout)
+        if !contentState.sheetDriver.isAnimating {
+            let nextConfig = sheetConfiguration(for: layout)
+            contentState.sheetDriver.updateConfiguration(nextConfig)
+            let nextCollapsed = nextConfig.usesCollapsedToolbar(
+                forOuterOffset: contentState.sheetDriver.outerOffset,
+                currentlyVisible: isPausedCollapsedToolbarVisible
+            )
+            updateStatusBarCoveredBySheet(nextCollapsed)
+            updatePausedCollapsedToolbarVisible(nextCollapsed)
+        }
+        #if DEBUG
+            let maxCover = max(
+                layout.playerFrame.height - collapsedNavigationBarHeight,
+                0
+            )
+            publishContentCoverUpdate(
+                contentFrame: layout.contentFrame,
+                coverOffset: min(pausedContentCoverState.coverOffset, maxCover),
+                visibleTopY: visibleTopY
+            )
+        #endif
         let nextStackedBelowPlayerHeight: CGFloat? = if layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout {
             VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
                 containerHeight: layout.contentFrame.maxY,
@@ -403,6 +523,16 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         else { return }
 
         if isInteractiveScrollCollapseActive {
+            if contentState.sheetDriver.configuration.isCompactStacked {
+                // 嵌套面板模式下双侧外层 `outerOffset` 已由 `sheetDriver` 实时同步，
+                // 内层列表自身 `topInset = 0`，切页时保留各自独立阅读位置，绝不能叠加折叠行程。
+                pendingInteractiveTab = nil
+                pendingInteractiveTabOffset = 0
+                visitedContentTabs.insert(tab)
+                lastScrollOffset = max(scrollOffsets[tab] ?? 0, 0)
+                updateCollapsedChrome(bounds: bounds)
+                return
+            }
             let targetOffset: CGFloat
             if pendingInteractiveTab == tab {
                 targetOffset = pendingInteractiveTabOffset
@@ -410,6 +540,14 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
                 targetOffset = prepareInteractiveTabChange(to: tab, bounds: bounds)
             }
             contentState.requestScrollAdjustment(tab: tab, offset: targetOffset)
+            return
+        }
+
+        if !isPlaybackActiveSnapshot {
+            visitedContentTabs.insert(tab)
+            let preservedOffset = max(scrollOffsets[tab] ?? 0, 0)
+            lastScrollOffset = preservedOffset
+            updateCollapsedChrome(bounds: bounds)
             return
         }
 
@@ -440,11 +578,47 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         }
     }
 
+    /// Pure read-only scroll-offset lookup for aligning the incoming tab before an
+    /// interactive horizontal drag starts. Never mutates `@Published` state or triggers
+    /// `objectWillChange`, guaranteeing zero SwiftUI redraws on drag frame 0.
+    func prepareInteractiveSwipeTargetOffset(to tab: VideoDetailContentTab) -> CGFloat? {
+        contentState.sheetDriver.flushPendingInactiveChromes()
+        let bounds = compactStageBoundsSize
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        if !isPlaybackActiveSnapshot || contentState.sheetDriver.configuration.isCompactStacked {
+            // 独立面板内两个 tab 顶边天然同步、内部 topInset = 0，直接保留各自滚动位置即可。
+            return max(scrollOffsets[tab] ?? 0, 0)
+        }
+        if isInteractiveScrollCollapseActive {
+            let expanded = expandedPlayerHeight(bounds: bounds)
+            let minimum = minimumPlayerHeight(forWidth: bounds.width)
+            let currentMetrics = VideoDetailShellLayout.interactiveScrollMetrics(
+                scrollOffset: interactiveScrollOffset,
+                expandedPlayerHeight: expanded,
+                minimumPlayerHeight: minimum
+            )
+            let storedOffset = storedInteractiveScrollOffset(for: tab)
+            return storedOffset > currentMetrics.collapseDistance + 0.5
+                ? storedOffset
+                : currentMetrics.collapseOffset
+        }
+        if visitedContentTabs.contains(tab), let preservedOffset = scrollOffsets[tab] {
+            return preservedOffset
+        }
+        let expanded = expandedPlayerHeight(bounds: bounds)
+        let current = resolvedPlayerHeight(bounds: bounds)
+        return max(0, expanded - current)
+    }
+
     @discardableResult
     func prepareInteractiveTabChange(
         to tab: VideoDetailContentTab,
         bounds: CGSize
     ) -> CGFloat {
+        if !isPlaybackActiveSnapshot {
+            activeContentTab = tab
+            return max(scrollOffsets[tab] ?? 0, 0)
+        }
         guard isInteractiveScrollCollapseActive else { return 0 }
 
         let expanded = expandedPlayerHeight(bounds: bounds)
@@ -499,13 +673,50 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         updateCollapsedChrome(bounds: bounds)
     }
 
+    func recordContentScrollOffset(
+        tab: VideoDetailContentTab,
+        offset: CGFloat,
+        selectedTab: VideoDetailContentTab,
+        bounds: CGSize
+    ) {
+        let normalizedOffset = max(0, offset)
+        scrollOffsets[tab] = normalizedOffset
+        interactiveScrollOffsets[tab] = normalizedOffset
+        activeContentTab = selectedTab
+        guard tab == selectedTab,
+            !rotationCoordinator.isTransitioning,
+            !rotationCoordinator.layoutLandscape,
+            !rotationCoordinator.isPortraitFullscreen
+        else { return }
+
+        if !isPlaybackActiveSnapshot {
+            // 暂停覆盖完全由独立外层面板驱动，内部列表滚动仅记录各自阅读位置，绝不自动改覆盖量。
+            lastScrollOffset = normalizedOffset
+            return
+        }
+
+        if isInteractiveScrollCollapseActive {
+            let effectiveOffset = contentState.sheetDriver.configuration.isCompactStacked
+                ? contentState.sheetDriver.outerOffset + normalizedOffset
+                : normalizedOffset
+            applyInteractiveScrollOffset(
+                tab: tab,
+                offset: effectiveOffset,
+                selectedTab: selectedTab,
+                bounds: resolvedStageBounds(fallback: bounds)
+            )
+        } else {
+            lastScrollOffset = normalizedOffset
+        }
+    }
+
     func recordInteractiveScrollOffset(
         tab: VideoDetailContentTab,
         offset: CGFloat,
         selectedTab: VideoDetailContentTab,
         bounds: CGSize
     ) {
-        applyInteractiveScrollOffset(
+        recordContentScrollOffset(
             tab: tab,
             offset: offset,
             selectedTab: selectedTab,
@@ -547,6 +758,7 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         phase: ScrollPhase,
         selectedTab: VideoDetailContentTab
     ) {
+        activeContentTab = selectedTab
         guard tab == selectedTab else { return }
         if phase == .tracking || phase == .interacting {
             pendingInteractiveTab = nil
@@ -554,24 +766,9 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         }
     }
 
-    func updateCollapsedChrome(bounds: CGSize) {
-        let playerHeight: CGFloat
-        if isInteractiveScrollCollapseActive {
-            playerHeight = interactivePlayerHeight(
-                forOffset: interactiveScrollOffset,
-                bounds: bounds
-            )
-        } else {
-            playerHeight = resolvedPlayerHeight(bounds: bounds)
-        }
-        let standard = VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
-        let showsCollapsedChrome =
-            !rotationCoordinator.layoutLandscape
-            && !isPlaybackActiveSnapshot
-            && playerHeight <= standard - 4
-            && playerHeight > 0
-        if isCollapsedChromeActive != showsCollapsedChrome {
-            isCollapsedChromeActive = showsCollapsedChrome
+    func updateCollapsedChrome(bounds _: CGSize) {
+        if isCollapsedChromeActive {
+            isCollapsedChromeActive = false
         }
     }
 
@@ -603,6 +800,7 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
                 else { return }
                 self.videoAspectRatio = ratio
                 self.currentPlayerHeight = nil
+                self.pausedPlayerHeight = nil
             }
             .store(in: &cancellables)
 
@@ -657,6 +855,7 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         else { return }
         videoAspectRatio = ratio
         currentPlayerHeight = nil
+        pausedPlayerHeight = nil
     }
 
     private func bindPlaybackState(to player: PlayerStateViewModel?) {
@@ -677,6 +876,28 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
                 updatePlaybackState(isPlaying, isUserSeeking)
             }
             .store(in: &playbackStateCancellables)
+    }
+
+    private var compactStageBoundsSize: CGSize {
+        if let lastCompactStageBoundsSize,
+           lastCompactStageBoundsSize.width > 0,
+           lastCompactStageBoundsSize.height > 0 {
+            return lastCompactStageBoundsSize
+        }
+        return CGSize(
+            width: contentFrame.width,
+            height: contentFrame.height + max(rootSafeAreaInsets.top, 0)
+        )
+    }
+
+    private func resolvedStageBounds(fallback bounds: CGSize) -> CGSize {
+        if let lastCompactStageBoundsSize,
+           lastCompactStageBoundsSize.width > 0,
+           lastCompactStageBoundsSize.height > 0,
+           abs(lastCompactStageBoundsSize.width - bounds.width) <= 1 {
+            return lastCompactStageBoundsSize
+        }
+        return bounds
     }
 
     private func expandedPlayerHeight(bounds: CGSize) -> CGFloat {
@@ -703,15 +924,186 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         )
     }
 
-    func interactiveScrollContentMinimumPlayerHeight(forWidth width: CGFloat) -> CGFloat {
-        if VideoDetailShellLayout.usesFullWidthAspectRatioVideo(
-            videoAspectRatio: videoAspectRatio
-        ) {
-            return VideoDetailShellLayout.standardPlayerHeight(forWidth: width)
-        }
-        // Preserve the production scroll extent across play/pause changes.
-        return VideoDetailShellLayout.collapsedToolbarHeight
+    func interactiveScrollContentMinimumPlayerHeight(forWidth _: CGFloat) -> CGFloat {
+        // Reserve full player height of scroll extent across play/pause changes
+        // so paused manual cover can always reach the status bar even on short lists.
+        0
     }
+
+    private func activePausedMaxCoverDistance(bounds: CGSize) -> CGFloat {
+        if let pausedPlayerHeight, pausedPlayerHeight > 0 {
+            return pausedPlayerHeight
+        }
+        if playerFrame.height > 0 {
+            return playerFrame.height
+        }
+        return expandedPlayerHeight(bounds: bounds)
+    }
+
+    private func bindSheetDriver() {
+        contentState.sheetDriver.onOuterOffsetChange = { [weak self] outerOffset, config in
+            self?.handleSheetOuterOffsetChange(outerOffset, configuration: config)
+        }
+    }
+
+    private func updateStatusBarCoveredBySheet(_ isCovered: Bool) {
+        guard isStatusBarCoveredBySheet != isCovered else { return }
+        isStatusBarCoveredBySheet = isCovered
+        onStatusBarCoveredBySheetChange?(isCovered)
+    }
+
+    private func updatePausedCollapsedToolbarVisible(_ isVisible: Bool) {
+        guard isPausedCollapsedToolbarVisible != isVisible else { return }
+        isPausedCollapsedToolbarVisible = isVisible
+        onPausedCollapsedToolbarVisibilityChange?(isVisible)
+    }
+
+    private func handleSheetOuterOffsetChange(
+        _ outerOffset: CGFloat,
+        configuration: VideoDetailContentSheetConfiguration
+    ) {
+        guard configuration.isCompactStacked,
+              !rotationCoordinator.isTransitioning,
+              !rotationCoordinator.layoutLandscape,
+              !rotationCoordinator.isPortraitFullscreen
+        else {
+            updateStatusBarCoveredBySheet(false)
+            updatePausedCollapsedToolbarVisible(false)
+            return
+        }
+
+        if configuration.isPausedCoverMode {
+            let coverOffset = configuration.coverOffset(forOuterOffset: outerOffset)
+            pausedContentCoverState.updateCoverOffset(
+                coverOffset,
+                maxCoverDistance: configuration.maxTravel
+            )
+            let nextCollapsed = configuration.usesCollapsedToolbar(
+                forOuterOffset: outerOffset,
+                currentlyVisible: isPausedCollapsedToolbarVisible
+            )
+            updateStatusBarCoveredBySheet(nextCollapsed)
+            updatePausedCollapsedToolbarVisible(nextCollapsed)
+            #if DEBUG
+                let logicalVisibleTopY = configuration.sheetTopY(forOuterOffset: outerOffset)
+                publishContentCoverUpdate(
+                    contentFrame: contentFrame,
+                    coverOffset: coverOffset,
+                    visibleTopY: logicalVisibleTopY
+                )
+            #endif
+            return
+        }
+
+        updateStatusBarCoveredBySheet(false)
+        updatePausedCollapsedToolbarVisible(false)
+
+        if isInteractiveScrollCollapseActive {
+            let bounds = compactStageBoundsSize
+            let previousHeight = interactivePlayerHeight(forOffset: interactiveScrollOffset, bounds: bounds)
+            let nextHeight = interactivePlayerHeight(forOffset: outerOffset, bounds: bounds)
+            setInteractiveScrollOffset(
+                outerOffset,
+                for: activeContentTab,
+                updatesLayout: abs(previousHeight - nextHeight) > 0.5
+            )
+            updateCollapsedChrome(bounds: bounds)
+        }
+    }
+
+    private func sheetConfiguration(for layout: VideoDetailShellLayout) -> VideoDetailContentSheetConfiguration {
+        guard layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout else {
+            return VideoDetailContentSheetConfiguration(
+                restingTopY: 0,
+                minimumTopY: 0,
+                standardPlayerHeight: 0,
+                topSafeArea: 0,
+                isPausedCoverMode: false,
+                isCompactStacked: false
+            )
+        }
+        let standardHeight = VideoDetailShellLayout.standardPlayerHeight(forWidth: layout.contentFrame.width)
+        let topSafeArea = max(rootSafeAreaInsets.top, 0)
+        if !isPlaybackActiveSnapshot {
+            let resting = pausedPlayerHeight ?? layout.playerFrame.height
+            return VideoDetailContentSheetConfiguration(
+                restingTopY: resting,
+                minimumTopY: min(resting, collapsedNavigationBarHeight),
+                standardPlayerHeight: standardHeight,
+                topSafeArea: topSafeArea,
+                isPausedCoverMode: true,
+                isCompactStacked: true
+            )
+        }
+        // 与 `VideoDetailShellLayout.resolve` 严格共用同一份展开高度（`layout.contentTopInset`），
+        // 避免使用减去安全区的 `contentFrame.size` 造成竖屏视频未上滑时遮挡标题/评论顶栏。
+        let expanded = layout.contentTopInset
+            ?? expandedPlayerHeight(bounds: compactStageBoundsSize)
+        let minimum = isInteractiveScrollCollapseActive
+            ? minimumPlayerHeight(forWidth: layout.contentFrame.width)
+            : expanded
+        return VideoDetailContentSheetConfiguration(
+            restingTopY: expanded,
+            minimumTopY: minimum,
+            standardPlayerHeight: standardHeight,
+            topSafeArea: topSafeArea,
+            isPausedCoverMode: false,
+            isCompactStacked: true
+        )
+    }
+
+    private func resetPausedContentCover(updatesLayout _: Bool) {
+        contentState.sheetDriver.cancelActiveAnimation()
+        pausedContentCoverState.reset()
+        updateStatusBarCoveredBySheet(false)
+        updatePausedCollapsedToolbarVisible(false)
+        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout
+        let isPausedCompact = !isPlaybackActiveSnapshot && isCompact
+        let standardHeight = contentFrame.width > 0
+            ? VideoDetailShellLayout.standardPlayerHeight(forWidth: contentFrame.width)
+            : playerFrame.height
+        let topSafeArea = isCompact ? max(rootSafeAreaInsets.top, 0) : 0
+        let config = VideoDetailContentSheetConfiguration(
+            restingTopY: isCompact ? playerFrame.height : 0,
+            minimumTopY: isPausedCompact
+                ? min(playerFrame.height, collapsedNavigationBarHeight)
+                : (isCompact ? playerFrame.height : 0),
+            standardPlayerHeight: isCompact ? standardHeight : 0,
+            topSafeArea: topSafeArea,
+            isPausedCoverMode: isPausedCompact,
+            isCompactStacked: isCompact
+        )
+        contentState.sheetDriver.updateConfiguration(config, targetOuterOffset: 0)
+        let diagnosticVisibleTopY = isCompact ? playerFrame.height : 0
+        #if DEBUG
+            publishContentCoverUpdate(
+                contentFrame: contentFrame,
+                coverOffset: 0,
+                visibleTopY: diagnosticVisibleTopY
+            )
+        #endif
+    }
+
+    #if DEBUG
+        private func publishContentCoverUpdate(
+            contentFrame: CGRect,
+            coverOffset: CGFloat,
+            visibleTopY: CGFloat
+        ) {
+            let coverFrame = CGRect(
+                x: contentFrame.minX,
+                y: contentFrame.minY + visibleTopY,
+                width: contentFrame.width,
+                height: max(contentFrame.height - visibleTopY, 0)
+            )
+            let current = contentCoverUpdates.value
+            guard current.frame != coverFrame
+                || abs(current.coverOffset - coverOffset) > 0.25
+                || abs(current.visibleTopY - visibleTopY) > 0.25
+            else { return }
+            contentCoverUpdates.send((coverFrame, coverOffset, visibleTopY))
+        }
+    #endif
 
     private func applyPlayerHeight(forOffset offset: CGFloat, bounds: CGSize) {
         let target = interactivePlayerHeight(forOffset: offset, bounds: bounds)
@@ -738,17 +1130,123 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         interactiveScrollOffset = normalizedOffset
     }
 
+    func updatePlaybackActivityForTesting(_ isActive: Bool) {
+        updatePlaybackActivity(isActive)
+    }
+
     private func updatePlaybackActivity(_ isActive: Bool) {
         let wasInteractive = isInteractiveScrollCollapseActive
         guard isPlaybackActiveSnapshot != isActive else { return }
 
+        let activeOffset = max(
+            scrollOffsets[activeContentTab] ?? interactiveScrollOffsets[activeContentTab] ?? lastScrollOffset,
+            0
+        )
         if wasInteractive {
             lastScrollOffset = interactiveScrollOffset
         }
-        isPlaybackActiveSnapshot = isActive
 
-        guard !wasInteractive, isInteractiveScrollCollapseActive else { return }
-        setInteractiveScrollOffset(lastScrollOffset, for: activeContentTab)
+        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout
+
+        if !isActive {
+            contentState.sheetDriver.cancelActiveAnimation()
+            updateStatusBarCoveredBySheet(false)
+            updatePausedCollapsedToolbarVisible(false)
+            if playerFrame.height > 0 {
+                pausedPlayerHeight = playerFrame.height
+            } else if let currentPlayerHeight {
+                pausedPlayerHeight = currentPlayerHeight
+            }
+            pausedContentCoverState.handlePlaybackPaused()
+            isPlaybackActiveSnapshot = false
+            let pausedHeight = pausedPlayerHeight ?? playerFrame.height
+            let standardHeight = contentFrame.width > 0
+                ? VideoDetailShellLayout.standardPlayerHeight(forWidth: contentFrame.width)
+                : pausedHeight
+            let topSafeArea = isCompact ? max(rootSafeAreaInsets.top, 0) : 0
+            let pausedConfig = VideoDetailContentSheetConfiguration(
+                restingTopY: isCompact ? pausedHeight : 0,
+                minimumTopY: isCompact ? min(pausedHeight, collapsedNavigationBarHeight) : 0,
+                standardPlayerHeight: isCompact ? standardHeight : 0,
+                topSafeArea: topSafeArea,
+                isPausedCoverMode: isCompact,
+                isCompactStacked: isCompact
+            )
+            contentState.sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: 0)
+            #if DEBUG
+                publishContentCoverUpdate(
+                    contentFrame: contentFrame,
+                    coverOffset: 0,
+                    visibleTopY: isCompact ? pausedHeight : 0
+                )
+            #endif
+            return
+        }
+
+        let previousCoverOffset = pausedContentCoverState.handlePlaybackResumed()
+        pausedPlayerHeight = nil
+        isPlaybackActiveSnapshot = true
+        updateStatusBarCoveredBySheet(false)
+        updatePausedCollapsedToolbarVisible(false)
+
+        let bounds = compactStageBoundsSize
+        let expanded = bounds.width > 0 ? expandedPlayerHeight(bounds: bounds) : playerFrame.height
+        let minimum = isInteractiveScrollCollapseActive && bounds.width > 0
+            ? minimumPlayerHeight(forWidth: bounds.width)
+            : expanded
+        let standardHeight = bounds.width > 0
+            ? VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
+            : expanded
+        let topSafeArea = isCompact ? max(rootSafeAreaInsets.top, 0) : 0
+        let playingConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: isCompact ? expanded : 0,
+            minimumTopY: isCompact ? minimum : 0,
+            standardPlayerHeight: isCompact ? standardHeight : 0,
+            topSafeArea: topSafeArea,
+            isPausedCoverMode: false,
+            isCompactStacked: isCompact
+        )
+        let targetPlayingOuterOffset: CGFloat = if isCompact, isInteractiveScrollCollapseActive {
+            activeOffset > 0.5 ? playingConfig.maxTravel : 0
+        } else {
+            0
+        }
+
+        if isCompact,
+           contentState.sheetDriver.enqueuePostAnimationConfiguration(
+               playingConfig,
+               targetOuterOffset: targetPlayingOuterOffset
+           ) {
+            // 正在执行用户点击「继续播放」触发的平滑展开动画，结束后直接切入 playingConfig。
+        } else {
+            contentState.sheetDriver.cancelActiveAnimation()
+            if previousCoverOffset > 0.5, isCompact {
+                contentState.sheetDriver.animate(
+                    to: 0,
+                    nextConfiguration: playingConfig,
+                    nextConfigurationOffset: targetPlayingOuterOffset
+                )
+            } else {
+                contentState.sheetDriver.updateConfiguration(
+                    playingConfig,
+                    targetOuterOffset: targetPlayingOuterOffset
+                )
+            }
+        }
+        let visibleTopY = isCompact ? playingConfig.sheetTopY(forOuterOffset: targetPlayingOuterOffset) : 0
+        #if DEBUG
+            publishContentCoverUpdate(
+                contentFrame: contentFrame,
+                coverOffset: 0,
+                visibleTopY: visibleTopY
+            )
+        #endif
+
+        if isInteractiveScrollCollapseActive {
+            setInteractiveScrollOffset(targetPlayingOuterOffset, for: activeContentTab, updatesLayout: true)
+        } else {
+            lastScrollOffset = activeOffset
+        }
     }
 
 }
@@ -756,6 +1254,8 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
 @MainActor
 private struct VideoDetailInteractivePlayerLayer: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @ObservedObject var model: VideoDetailSwiftUIContainerModel
     @ObservedObject var rotationCoordinator: PlaybackRotationCoordinator
     let viewModel: VideoDetailViewModel
@@ -773,6 +1273,7 @@ private struct VideoDetailInteractivePlayerLayer: View {
     let onExitFullscreen: () -> Void
     let onToggleDanmaku: () -> Void
     let onShowDanmakuSettings: () -> Void
+    var onOpenDanmakuComposer: () -> Void = {}
     let onNavigateBack: () -> Void
 
     var body: some View {
@@ -785,32 +1286,31 @@ private struct VideoDetailInteractivePlayerLayer: View {
             horizontalSizeClass: horizontalSizeClass,
             rotationCoordinator: rotationCoordinator
         )
-        let collapsedBounds = layout.contentFrame.size
-        let showsCollapsedChrome = model.shouldShowCollapsedChrome(
-            for: layout,
-            bounds: collapsedBounds
-        )
-        let collapsedChromeOpacity = model.collapsedChromeOpacity(
-            for: layout,
-            bounds: collapsedBounds
-        )
-
         let suppressesRotationAnimation = rotationCoordinator.isTransitioning || layout.usesFullscreenLayout
 
         let isMiniPlayerTransferred =
             model.isTransferredToSystemMiniPlayer || viewModel.didTransferToSystemMiniPlayer
+        let isCompactInlineSurface = layout.adaptiveMode == .compactStacked
+            && !layout.usesFullscreenLayout
+            && model.surfacePlayerViewModel != nil
+            && !isMiniPlayerTransferred
 
         ZStack(alignment: .topLeading) {
             // Keep the player stage opaque while the stable player/surface is
-            // still being created or while centered in two-column split mode.
-            Color.black
-                .frame(width: layout.playerStageFrame.width, height: layout.playerStageFrame.height)
-                .position(x: layout.playerStageFrame.midX, y: layout.playerStageFrame.midY)
-                .allowsHitTesting(false)
-                .disablingRotationTransaction(suppressesRotationAnimation)
-                .zIndex(1)
+            // still being created, in fullscreen, or while centered in two-column split mode.
+            // In compact stacked inline mode, `VideoDetailShellSurfaceHost`'s own clipped
+            // container draws the black backing so upward slide-out never leaves a black box over content.
+            if !isCompactInlineSurface {
+                Color.black
+                    .frame(width: layout.playerStageFrame.width, height: layout.playerStageFrame.height)
+                    .position(x: layout.playerStageFrame.midX, y: layout.playerStageFrame.midY)
+                    .allowsHitTesting(false)
+                    .disablingRotationTransaction(suppressesRotationAnimation)
+                    .zIndex(1)
+            }
 
             if let playerViewModel = model.surfacePlayerViewModel, !isMiniPlayerTransferred {
+                let pageColorScheme = appContentColorScheme ?? inheritedColorScheme
                 VideoDetailShellSurfaceRepresentable(
                     playerViewModel: playerViewModel,
                     detailViewModel: viewModel,
@@ -821,32 +1321,24 @@ private struct VideoDetailInteractivePlayerLayer: View {
                     danmakuCanvasSize: layout.usesFullscreenLayout ? nil : layout.danmakuCanvasSize,
                     isBareSurfaceTransitionActive: model.isBareSurfaceTransitionActive,
                     retainsChromeDuringBareSurfaceTransition: model.retainsChromeDuringBareSurfaceTransition,
-                    isCollapsedChromeActive: showsCollapsedChrome,
+                    isCollapsedChromeActive: false,
+                    pageColorScheme: pageColorScheme,
+                    sheetDriver: layout.adaptiveMode == .compactStacked && !layout.usesFullscreenLayout
+                        ? model.contentState.sheetDriver
+                        : nil,
                     onShowMoreControls: onShowMoreControls,
                     onDismissMoreControls: onDismissMoreControls,
                     onRequestFullscreen: onRequestFullscreen,
                     onExitFullscreen: onExitFullscreen,
                     onToggleDanmaku: onToggleDanmaku,
-                    onShowDanmakuSettings: onShowDanmakuSettings
+                    onShowDanmakuSettings: onShowDanmakuSettings,
+                    onOpenDanmakuComposer: onOpenDanmakuComposer
                 )
                 .environment(\.colorScheme, .dark)
                 .frame(width: layout.playerFrame.width, height: layout.playerFrame.height)
                 .position(x: layout.playerFrame.midX, y: layout.playerFrame.midY)
                 .disablingRotationTransaction(suppressesRotationAnimation)
                 .zIndex(2)
-
-                if showsCollapsedChrome && !layout.usesFullscreenLayout {
-                    VideoDetailShellCollapsedBar(
-                        playerViewModel: playerViewModel,
-                        opacity: collapsedChromeOpacity,
-                        onNavigateBack: onNavigateBack,
-                        onRequestFullscreen: onRequestFullscreen
-                    )
-                    .frame(width: layout.playerFrame.width, height: layout.playerFrame.height)
-                    .position(x: layout.playerFrame.midX, y: layout.playerFrame.midY)
-                    .disablingRotationTransaction(suppressesRotationAnimation)
-                    .zIndex(3)
-                }
             } else if isMiniPlayerTransferred {
                 VideoDetailMiniPlayerTransitionSurfaceFallback(
                     snapshot: viewModel.playbackTransitionSnapshot
@@ -883,6 +1375,7 @@ private struct VideoDetailInteractivePlayerLayer: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: layout) { _, newLayout in
             guard newLayout.playerFrame != model.playerFrame
+                || newLayout.contentTopInset != model.contentState.topInset
                 || newLayout.contentFrame != model.splitContentFrame
                 || (newLayout.adaptiveMode == .twoColumnSplit) != model.isTwoColumnSplitActive
             else { return }
@@ -911,6 +1404,9 @@ private struct VideoDetailMiniPlayerTransitionSurfaceFallback: View {
 @MainActor
 struct VideoDetailSwiftUIContainer: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
+    @Environment(\.appThemeTintColor) private var appTintColor
     let viewModel: VideoDetailViewModel
     @ObservedObject var model: VideoDetailSwiftUIContainerModel
     @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
@@ -925,6 +1421,7 @@ struct VideoDetailSwiftUIContainer: View {
     let onShowCoinPicker: () -> Void
     let onOpenCommentComposer: (Comment?) -> Void
     let onReply: (Comment) -> Void
+    var onReplyInThread: ((Comment, Comment) -> Void)? = nil
     let openVideoOwnerRoute: ((VideoOwner) -> Void)?
     let onShowMoreControls: (@escaping () -> Void) -> Void
     let onDismissMoreControls: () -> Void
@@ -932,6 +1429,7 @@ struct VideoDetailSwiftUIContainer: View {
     let onExitFullscreen: () -> Void
     let onToggleDanmaku: () -> Void
     let onShowDanmakuSettings: () -> Void
+    var onOpenDanmakuComposer: () -> Void = {}
     let onNavigateBack: () -> Void
 
     var body: some View {
@@ -945,15 +1443,17 @@ struct VideoDetailSwiftUIContainer: View {
                 horizontalSizeClass: horizontalSizeClass,
                 rotationCoordinator: rotationCoordinator
             )
-            let isInteractiveScrollCollapseEnabled =
-                layout.adaptiveMode == .compactStacked && model.isInteractiveScrollCollapseActive
+            let isCompactStacked = layout.adaptiveMode == .compactStacked && !layout.usesFullscreenLayout
             let contentHorizontalInset = AdaptiveLayoutPolicy.horizontalInset(
                 for: layout.contentFrame.width,
                 horizontalSizeClass: horizontalSizeClass,
                 containerHeight: layout.contentFrame.height,
                 adaptiveEnabled: true
             )
-            let contentBounds = layout.contentFrame.size
+            let stageBounds = CGSize(width: layout.contentFrame.width, height: proxy.size.height)
+            let compactTopExtension = isCompactStacked ? max(model.rootSafeAreaInsets.top, 0) : 0
+            let contentHostHeight = layout.contentFrame.height + compactTopExtension
+            let contentHostMidY = (layout.contentFrame.minY - compactTopExtension) + contentHostHeight / 2
 
             ZStack(alignment: .topLeading) {
                 VideoDetailShellContentView(
@@ -964,8 +1464,7 @@ struct VideoDetailSwiftUIContainer: View {
                     layoutWidth: layout.contentFrame.width,
                     placesTopInsetInScrollContent: true,
                     standardHorizontalInset: contentHorizontalInset,
-                    // Keep scroll extent and the experimental collapse floor consistent,
-                    // without changing either when playback pauses.
+                    // Reserve full player height of scroll extent across play/pause changes.
                     interactiveMinimumPlayerHeight: layout.adaptiveMode == .twoColumnSplit
                         ? 0
                         : model.interactiveScrollContentMinimumPlayerHeight(forWidth: layout.contentFrame.width),
@@ -975,45 +1474,38 @@ struct VideoDetailSwiftUIContainer: View {
                     onShowCoinPicker: onShowCoinPicker,
                     onOpenCommentComposer: onOpenCommentComposer,
                     onReply: onReply,
+                    onReplyInThread: onReplyInThread,
                     openVideoOwnerRoute: openVideoOwnerRoute,
                     onSelectedTabChange: { tab in
-                        if isInteractiveScrollCollapseEnabled {
-                            model.prepareInteractiveTabChange(to: tab, bounds: contentBounds)
+                        if layout.adaptiveMode == .compactStacked,
+                           !model.contentState.sheetDriver.configuration.isCompactStacked {
+                            model.prepareInteractiveTabChange(to: tab, bounds: stageBounds)
                         }
                         DispatchQueue.main.async {
                             model.handleSelectedTabChange(
                                 tab,
-                                bounds: contentBounds,
+                                bounds: stageBounds,
                                 rotationCoordinator: rotationCoordinator
                             )
                         }
                     },
                     onSelectionWillChange: { tab in
-                        guard isInteractiveScrollCollapseEnabled else { return }
-                        model.prepareInteractiveTabChange(to: tab, bounds: contentBounds)
+                        guard layout.adaptiveMode == .compactStacked,
+                              !model.contentState.sheetDriver.configuration.isCompactStacked
+                        else { return }
+                        model.prepareInteractiveTabChange(to: tab, bounds: stageBounds)
                     },
                     onScrollOffsetChange: { tab, offset in
-                        if isInteractiveScrollCollapseEnabled {
-                            model.recordInteractiveScrollOffset(
-                                tab: tab,
-                                offset: offset,
-                                selectedTab: selectedContentTab,
-                                bounds: contentBounds
-                            )
-                        } else if layout.adaptiveMode == .compactStacked {
-                            DispatchQueue.main.async {
-                                model.handleScrollOffset(
-                                    tab: tab,
-                                    offset: offset,
-                                    selectedTab: selectedContentTab,
-                                    bounds: contentBounds,
-                                    rotationCoordinator: rotationCoordinator
-                                )
-                            }
-                        }
+                        guard layout.adaptiveMode == .compactStacked else { return }
+                        model.recordContentScrollOffset(
+                            tab: tab,
+                            offset: offset,
+                            selectedTab: selectedContentTab,
+                            bounds: stageBounds
+                        )
                     },
                     onScrollPhaseChange: { tab, phase in
-                        guard isInteractiveScrollCollapseEnabled else { return }
+                        guard layout.adaptiveMode == .compactStacked else { return }
                         model.handleInteractiveScrollPhase(
                             tab: tab,
                             phase: phase,
@@ -1023,9 +1515,9 @@ struct VideoDetailSwiftUIContainer: View {
                 )
                 .frame(
                     width: layout.contentFrame.width,
-                    height: layout.contentFrame.height
+                    height: contentHostHeight
                 )
-                .position(x: layout.contentFrame.midX, y: layout.contentFrame.midY)
+                .position(x: layout.contentFrame.midX, y: contentHostMidY)
                 .opacity(layout.usesFullscreenLayout ? 0 : 1)
                 .allowsHitTesting(
                     !layout.usesFullscreenLayout
@@ -1034,6 +1526,7 @@ struct VideoDetailSwiftUIContainer: View {
                 .disablingRotationTransaction(
                     rotationCoordinator.isTransitioning || layout.usesFullscreenLayout
                 )
+                .zIndex(1)
 
                 VideoDetailInteractivePlayerLayer(
                     model: model,
@@ -1053,15 +1546,34 @@ struct VideoDetailSwiftUIContainer: View {
                     onExitFullscreen: onExitFullscreen,
                     onToggleDanmaku: onToggleDanmaku,
                     onShowDanmakuSettings: onShowDanmakuSettings,
+                    onOpenDanmakuComposer: onOpenDanmakuComposer,
                     onNavigateBack: onNavigateBack
                 )
+                .zIndex(2)
+
+                if isCompactStacked {
+                    let topSafeArea = max(model.rootSafeAreaInsets.top, 0)
+                    if topSafeArea > 0.5 {
+                        VideoDetailPausedStatusBarScrimRepresentable(
+                            sheetDriver: model.contentState.sheetDriver,
+                            pageColorScheme: appContentColorScheme ?? inheritedColorScheme
+                        )
+                        .frame(width: layout.contentFrame.width, height: topSafeArea)
+                        .position(x: layout.contentFrame.midX, y: topSafeArea / 2)
+                        .allowsHitTesting(false)
+                        .disablingRotationTransaction(
+                            rotationCoordinator.isTransitioning || layout.usesFullscreenLayout
+                        )
+                        .zIndex(3)
+                    }
+                }
 
                 if layout.adaptiveMode == .twoColumnSplit, !layout.usesFullscreenLayout {
                     VideoDetailSplitColumnBottomToolbar(
                         navigationHistory: model.navigationHistory,
                         onNavigateBack: onNavigateBack,
                         selection: $selectedContentTab,
-                        onOpenCommentComposer: { onOpenCommentComposer(nil) }
+                        onOpenDanmakuComposer: onOpenDanmakuComposer
                     )
                     .frame(width: layout.contentFrame.width)
                     .frame(
@@ -1077,11 +1589,10 @@ struct VideoDetailSwiftUIContainer: View {
             .onAppear {
                 DispatchQueue.main.async {
                     model.synchronize(layout: layout)
-                    model.updateCollapsedChrome(bounds: contentBounds)
+                    model.updateCollapsedChrome(bounds: stageBounds)
                 }
             }
         }
-        .background(Color.black)
         .environment(\.videoDetailSplitColumnOverlay, splitColumnOverlay)
         .environment(\.navigationHistoryContext, model.navigationHistory)
         .environment(\.navigationHistoryBackAction, model.navigationHistory != nil ? onNavigateBack : nil)
@@ -1126,6 +1637,7 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     private let dependencies: AppDependencies
     private var selectedContentTab: Binding<VideoDetailContentTab>
     private var lastSelectedContentTab: VideoDetailContentTab
+    private var pendingSwipeCommittedTab: VideoDetailContentTab?
     private var sheetRoute: Binding<VideoDetailSheetRoute?>
     private var lastSheetRouteID: UUID?
     private let splitColumnOverlay: VideoDetailSplitColumnOverlayController
@@ -1135,8 +1647,10 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     private let onShowFavoriteFolders: () -> Void
     private let onShowCoinPicker: () -> Void
     private let onOpenCommentComposer: (Comment?) -> Void
+    private let onOpenDanmakuComposer: () -> Void
     private let onShowDanmakuSettings: () -> Void
     private let onReply: (Comment) -> Void
+    private let onReplyInThread: ((Comment, Comment) -> Void)?
     private let onPresentPlayerMoreControls: (PlayerStateViewModel, @escaping () -> Void) -> Void
     private let onDismissPlayerMoreControls: () -> Void
     private let onToggleDanmaku: () -> Void
@@ -1148,10 +1662,40 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     #if DEBUG
         private let rotationDiagnosticsAccessibilityView = UILabel()
         private let playerFrameDiagnosticsAccessibilityView = UIView()
+        private let contentCoverDiagnosticsAccessibilityView = UIView()
     #endif
 
     private lazy var hostingController: UIHostingController<VideoDetailSwiftUIContainer> = {
         UIHostingController(rootView: makeRootView())
+    }()
+
+    private lazy var horizontalTabSwipeController: VideoDetailHorizontalTabSwipeController = {
+        VideoDetailHorizontalTabSwipeController(
+            driver: contentModel.contentState.tabSwipeDriver,
+            isEnabled: { [weak self] in
+                guard let self else { return false }
+                return self.runtimeSettings.swipeTabSwitchEnabled
+                    && !self.rotationCoordinator.isAnyFullscreen
+                    && !self.hasActiveSplitColumnOverlay
+                    && !self.contentModel.contentState.suppressesInteractiveContentActions
+                    && !self.contentModel.contentState.contentTapGuard.isSystemBackGestureActive
+            },
+            currentTab: { [weak self] in
+                self?.currentSelectedContentTab ?? .detail
+            },
+            playerFrame: { [weak self] in
+                self?.contentModel.visiblePlayerFrame ?? .zero
+            },
+            contentFrame: { [weak self] in
+                self?.contentModel.contentFrame ?? .zero
+            },
+            onPrepareTargetScrollOffset: { [weak self] targetTab in
+                self?.contentModel.prepareInteractiveSwipeTargetOffset(to: targetTab)
+            },
+            onCommitTab: { [weak self] targetTab in
+                self?.commitHorizontalTabSwipe(to: targetTab)
+            }
+        )
     }()
 
     private lazy var splitSheetContainer: VideoDetailSplitColumnSheetContainerController = {
@@ -1184,12 +1728,16 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
         onShowFavoriteFolders: @escaping () -> Void,
         onShowCoinPicker: @escaping () -> Void,
         onOpenCommentComposer: @escaping (Comment?) -> Void,
+        onOpenDanmakuComposer: @escaping () -> Void = {},
         onShowDanmakuSettings: @escaping () -> Void,
         onPresentPlayerMoreControls: @escaping (PlayerStateViewModel, @escaping () -> Void) -> Void,
         onDismissPlayerMoreControls: @escaping () -> Void,
         onReply: @escaping (Comment) -> Void,
+        onReplyInThread: ((Comment, Comment) -> Void)? = nil,
         onToggleDanmaku: @escaping () -> Void,
         onInlineOverlayBottomToolbarHiddenChange: @escaping (Bool) -> Void = { _ in },
+        onStatusBarCoveredBySheetChange: @escaping (Bool) -> Void = { _ in },
+        onPausedCollapsedToolbarVisibilityChange: @escaping (Bool) -> Void = { _ in },
         usesTransparentNavigationBar: Bool,
         onNavigateBack: @escaping () -> Void
     ) {
@@ -1207,10 +1755,12 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
         self.onShowFavoriteFolders = onShowFavoriteFolders
         self.onShowCoinPicker = onShowCoinPicker
         self.onOpenCommentComposer = onOpenCommentComposer
+        self.onOpenDanmakuComposer = onOpenDanmakuComposer
         self.onShowDanmakuSettings = onShowDanmakuSettings
         self.onPresentPlayerMoreControls = onPresentPlayerMoreControls
         self.onDismissPlayerMoreControls = onDismissPlayerMoreControls
         self.onReply = onReply
+        self.onReplyInThread = onReplyInThread
         self.onToggleDanmaku = onToggleDanmaku
         self.onNavigateBack = onNavigateBack
         self.usesTransparentNavigationBar = usesTransparentNavigationBar
@@ -1223,6 +1773,8 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
             initialContentTab: selectedContentTab.wrappedValue
         )
         contentModel.onInlineOverlayBottomToolbarHiddenChange = onInlineOverlayBottomToolbarHiddenChange
+        contentModel.onStatusBarCoveredBySheetChange = onStatusBarCoveredBySheetChange
+        contentModel.onPausedCollapsedToolbarVisibilityChange = onPausedCollapsedToolbarVisibilityChange
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1233,7 +1785,7 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
         addChild(hostingController)
         hostingController.safeAreaRegions = []
         hostingController.view.backgroundColor = .clear
@@ -1267,6 +1819,16 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
             )
         }
         syncSplitSheetCommentThread()
+        horizontalTabSwipeController.attach(to: view)
+        runtimeSettings.$snapshot
+            .map(\.swipeTabSwitchEnabled)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] isEnabled in
+                guard !isEnabled else { return }
+                self?.horizontalTabSwipeController.cancelActiveTransition()
+            }
+            .store(in: &cancellables)
         #if DEBUG
             rotationDiagnosticsAccessibilityView.isAccessibilityElement = true
             rotationDiagnosticsAccessibilityView.accessibilityIdentifier = "ui.videoDetail.rotationDiagnostics"
@@ -1277,13 +1839,27 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
             playerFrameDiagnosticsAccessibilityView.accessibilityIdentifier = "ui.videoDetail.playerFrame"
             playerFrameDiagnosticsAccessibilityView.isUserInteractionEnabled = false
             playerFrameDiagnosticsAccessibilityView.alpha = 0.01
-            view.addSubview(playerFrameDiagnosticsAccessibilityView)
+            view.insertSubview(playerFrameDiagnosticsAccessibilityView, at: 0)
             contentModel.playerFrameUpdates
                 .receive(on: RunLoop.main)
                 .sink { [weak self] frame in
                     guard let self else { return }
                     self.playerFrameDiagnosticsAccessibilityView.frame = frame
                     self.playerFrameDiagnosticsAccessibilityView.accessibilityValue = "height=\(frame.height)"
+                }
+                .store(in: &cancellables)
+            contentCoverDiagnosticsAccessibilityView.isAccessibilityElement = true
+            contentCoverDiagnosticsAccessibilityView.accessibilityIdentifier = "ui.videoDetail.contentCoverFrame"
+            contentCoverDiagnosticsAccessibilityView.isUserInteractionEnabled = false
+            contentCoverDiagnosticsAccessibilityView.alpha = 0.01
+            view.insertSubview(contentCoverDiagnosticsAccessibilityView, at: 0)
+            contentModel.contentCoverUpdates
+                .receive(on: RunLoop.main)
+                .sink { [weak self] update in
+                    guard let self else { return }
+                    self.contentCoverDiagnosticsAccessibilityView.frame = update.frame
+                    self.contentCoverDiagnosticsAccessibilityView.accessibilityValue =
+                        "coverOffset=\(Int(update.coverOffset.rounded())) visibleTopY=\(Int(update.visibleTopY.rounded()))"
                 }
                 .store(in: &cancellables)
         #endif
@@ -1365,7 +1941,10 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     }
 
     private var playerSafeAreaInsets: UIEdgeInsets {
-        view.playbackSafeAreaInsets(underTransparentNavigationBar: usesTransparentNavigationBar)
+        view.playbackSafeAreaInsets(
+            underTransparentNavigationBar: usesTransparentNavigationBar
+                || contentModel.isPausedCollapsedToolbarVisible
+        )
     }
 
     var activePlayerViewModel: PlayerStateViewModel? {
@@ -1374,6 +1953,24 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
 
     var playerFrame: CGRect {
         contentModel.playerFrame
+    }
+
+    var currentSelectedContentTab: VideoDetailContentTab {
+        contentModel.contentState.tabSwipeDriver.effectiveSelectedTab(
+            fallback: selectedContentTab.wrappedValue
+        )
+    }
+
+    func finalizeActiveTabSwipeIfNeeded() {
+        contentModel.contentState.tabSwipeDriver.finalizeActiveAnimatorImmediatelyIfNeeded()
+    }
+
+    var isSwipeTabSwitchEnabled: Bool {
+        runtimeSettings.swipeTabSwitchEnabled
+    }
+
+    var horizontalTabSwipeGestureRecognizer: UIPanGestureRecognizer {
+        horizontalTabSwipeController.panGestureRecognizer
     }
 
     var isPortraitVideo: Bool {
@@ -1389,6 +1986,7 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     }
 
     func beginSystemRotation(toLandscape: Bool) {
+        horizontalTabSwipeController.cancelActiveTransition()
         contentModel.beginSystemRotation(toLandscape: toLandscape)
     }
 
@@ -1400,6 +1998,10 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     func recoverStableLayout() {
         contentModel.recoverStableLayout()
         syncRootSafeAreaInsetsImmediatelyIfNeeded()
+    }
+
+    func prepareForInPlaceFullscreenPortraitExit() {
+        contentModel.prepareForInPlaceFullscreenPortraitExit()
     }
 
     func dismissPlayerMoreControls() {
@@ -1426,11 +2028,16 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
         onNavigateBack()
     }
 
-    func suppressContentActionsDuringSystemBackGesture() {
-        contentModel.contentState.suppressesInteractiveContentActions = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            self?.contentModel.contentState.suppressesInteractiveContentActions = false
-        }
+    func markSystemBackGestureShouldBegin() {
+        contentModel.contentState.contentTapGuard.markSystemBackGestureShouldBegin()
+    }
+
+    func setSystemBackGestureActive(_ active: Bool) {
+        contentModel.contentState.contentTapGuard.setSystemBackGestureActive(active)
+    }
+
+    func resetSystemBackGestureSuppression() {
+        contentModel.contentState.contentTapGuard.reset()
     }
 
     func markRotationStarted(toLandscape: Bool) {
@@ -1460,17 +2067,30 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
     }
 
     func prepareForDismantle() {
+        horizontalTabSwipeController.cancelActiveTransition()
         onDismissPlayerMoreControls()
         contentModel.setBackgroundRenderFreezeActive(false)
         playbackDiagnostics.markPageDisappeared()
         publishLatestRotationDiagnostic()
     }
 
+    private func commitHorizontalTabSwipe(to targetTab: VideoDetailContentTab) {
+        guard selectedContentTab.wrappedValue != targetTab else { return }
+        pendingSwipeCommittedTab = targetTab
+        selectedContentTab.wrappedValue = targetTab
+    }
+
     func updateSelectedContentTab(_ binding: Binding<VideoDetailContentTab>) {
         let selection = binding.wrappedValue
         selectedContentTab = binding
         guard selection != lastSelectedContentTab else { return }
+        let isSwipeSync = pendingSwipeCommittedTab == selection
+        pendingSwipeCommittedTab = nil
         lastSelectedContentTab = selection
+        if !isSwipeSync, contentModel.contentState.tabSwipeDriver.isTransitionActive {
+            horizontalTabSwipeController.cancelActiveTransition()
+        }
+        contentModel.contentState.tabSwipeDriver.syncSteadyStateVisibility(selectedTab: selection)
         // The outer toolbar belongs to a different SwiftUI root. Refresh the
         // retained host with its current binding when that toolbar changes tabs.
         // This preserves the hosting controller, model and player identities.
@@ -1509,6 +2129,7 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
             onShowCoinPicker: onShowCoinPicker,
             onOpenCommentComposer: onOpenCommentComposer,
             onReply: onReply,
+            onReplyInThread: onReplyInThread,
             openVideoOwnerRoute: openVideoOwnerRoute,
             onShowMoreControls: { [weak self] onDismiss in
                 self?.presentPlayerMoreControls(onDismiss: onDismiss)
@@ -1523,6 +2144,7 @@ final class VideoDetailSwiftUIContainerViewController: UIViewController {
             },
             onToggleDanmaku: onToggleDanmaku,
             onShowDanmakuSettings: onShowDanmakuSettings,
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
             onNavigateBack: { [weak self] in
                 self?.rotationDelegate?.navigateBackFromVideoDetail()
             }

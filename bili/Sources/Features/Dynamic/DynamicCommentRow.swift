@@ -3,9 +3,11 @@ import SwiftUI
 struct DynamicCommentRow: View {
     @AppStorage(CommentInteractionSettings.longPressActionsEnabledKey)
     private var longPressCommentActionsEnabled = false
+    @Environment(\.commentInlineReplyExpandThreshold) private var inlineReplyExpandThreshold
     @State private var isTextExpanded = false
     let item: DynamicCommentRowItem
     let showReplies: () -> Void
+    let showReplyInThread: ((Comment) -> Void)?
     let replyToComment: ((Comment, Comment) -> Void)?
 
     private var comment: Comment {
@@ -19,10 +21,12 @@ struct DynamicCommentRow: View {
     init(
         item: DynamicCommentRowItem,
         showReplies: @escaping () -> Void,
+        showReplyInThread: ((Comment) -> Void)? = nil,
         replyToComment: ((Comment, Comment) -> Void)? = nil
     ) {
         self.item = item
         self.showReplies = showReplies
+        self.showReplyInThread = showReplyInThread
         self.replyToComment = replyToComment
     }
 
@@ -51,7 +55,7 @@ struct DynamicCommentRow: View {
             DynamicCommentAvatar(
                 urlString: display.avatarURLString,
                 owner: display.authorOwner,
-                size: 38
+                size: CommentRowMetrics.avatarSize
             )
         } header: {
             DynamicCommentRowHeader(
@@ -59,10 +63,10 @@ struct DynamicCommentRow: View {
                 display: display
             )
         } bodyContent: {
-            DynamicCommentText(
-                content: comment.content,
+            CommentTranslatableBodyView(
+                comment: comment,
                 font: .subheadline,
-                textColor: .primary,
+                textColor: CommentPalette.bodyText,
                 emoteSize: 21,
                 typographyRole: .commentBody,
                 onNonLinkTap: contentReplyAction,
@@ -73,18 +77,32 @@ struct DynamicCommentRow: View {
             DynamicCommentImageGrid(images: display.pictures)
         } reply: {
             if display.visibleReplyCount > 0 {
+                let resolution = CommentInlineReplyExpandPolicy.resolve(
+                    embeddedReplies: display.replyPreviews,
+                    visibleReplyCount: display.visibleReplyCount,
+                    threshold: inlineReplyExpandThreshold
+                )
                 CommentReplyPreviewContainer(
                     replyCount: display.visibleReplyCount,
-                    showsPreview: !display.replyPreviews.isEmpty,
+                    isUpReplied: display.isUpReplied,
+                    showsPreview: !resolution.visibleReplies.isEmpty,
+                    showsReplyCountAction: resolution.showsReplyCountAction,
                     showReplies: showReplies
                 ) {
-                    ForEach(display.replyPreviews) { reply in
+                    ForEach(resolution.visibleReplies) { reply in
                         DynamicReplyPreviewRow(
                             reply: reply,
+                            isFullyExpandedInline: resolution.isFullyExpandedInline,
                             replyAction: replyToComment.map { action in
                                 { action(comment, reply) }
                             },
-                            showReplies: showReplies
+                            showReplies: {
+                                if let showReplyInThread {
+                                    showReplyInThread(reply)
+                                } else {
+                                    showReplies()
+                                }
+                            }
                         )
                     }
                 }
@@ -95,7 +113,8 @@ struct DynamicCommentRow: View {
             longPressEnabled: longPressCommentActionsEnabled,
             text: comment.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: comment
         )
     }
 }

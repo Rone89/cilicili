@@ -101,7 +101,8 @@ extension BiliAPIClient {
                         query: query,
                         cookieHeader: context.cookieHeader,
                         diskSnapshotIdentity: diskSnapshotIdentity,
-                        bypassCache: true
+                        bypassCache: true,
+                        priority: URLSessionTask.lowPriority
                     )
                 }
                 return cachedPage
@@ -113,7 +114,8 @@ extension BiliAPIClient {
             query: query,
             cookieHeader: context.cookieHeader,
             diskSnapshotIdentity: diskSnapshotIdentity,
-            bypassCache: bypassCache
+            bypassCache: bypassCache,
+            priority: isInitialRequest ? URLSessionTask.highPriority : URLSessionTask.defaultPriority
         )
     }
 
@@ -121,7 +123,8 @@ extension BiliAPIClient {
         query: [String: String],
         cookieHeader: String,
         diskSnapshotIdentity: String?,
-        bypassCache: Bool
+        bypassCache: Bool,
+        priority: Float = URLSessionTask.highPriority
     ) async throws -> DynamicFeedData {
         let responseDataObserver: (@Sendable (Data) -> Void)?
         if let diskSnapshotIdentity {
@@ -141,6 +144,7 @@ extension BiliAPIClient {
             cookieHeader: cookieHeader,
             cachePolicy: bypassCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
             responseCachePolicy: bypassCache ? nil : .brief,
+            priority: priority,
             responseDataObserver: responseDataObserver
         )
         guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }

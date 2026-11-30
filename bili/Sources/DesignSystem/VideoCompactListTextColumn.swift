@@ -33,7 +33,7 @@ private struct VideoCompactAuthorLabel: View {
         case .plain:
             Text(display.authorName)
                 .appTypography(.compactAuthor, fallback: .caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CommentPalette.previewAuthorName)
                 .lineLimit(1)
         case .icon(let systemImage):
             Label(display.authorName, systemImage: systemImage)
@@ -60,8 +60,9 @@ private struct VideoCompactMetadataRow: View {
                     Text(display.viewText.isEmpty ? display.publishTimeText : "· \(display.publishTimeText)")
                 }
             }
-            .appTypography(.tertiaryMetadata, fallback: .caption2)
-            .foregroundStyle(.tertiary)
+            .appTypography(.commentMeta, fallback: .caption2)
+            .monospacedDigit()
+            .foregroundStyle(CommentPalette.secondaryMeta)
             .lineLimit(1)
         case .search:
             HStack(spacing: 7) {

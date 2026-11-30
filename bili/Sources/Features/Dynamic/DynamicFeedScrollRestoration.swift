@@ -3,6 +3,8 @@ import SwiftUI
 struct DynamicFeedScrollRestoration: ViewModifier {
     let viewModel: DynamicViewModel
     let canRefresh: Bool
+    var isRefreshing: Bool = false
+    var titleState: FeedChromeTitleState? = nil
     let refresh: () -> Void
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,10 +15,18 @@ struct DynamicFeedScrollRestoration: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-            } action: { _, offset in
-                samples.update(offset, for: viewModel)
+            .onScrollGeometryChange(for: DynamicTitleScrollSample.self) { geometry in
+                DynamicTitleScrollSample(
+                    sum: geometry.contentOffset.y + geometry.contentInsets.top,
+                    insetsTop: geometry.contentInsets.top
+                )
+            } action: { _, sample in
+                samples.update(max(0, sample.sum), for: viewModel)
+                titleState?.update(
+                    scrollSum: sample.sum,
+                    insetsTop: sample.insetsTop,
+                    isRefreshing: isRefreshing
+                )
             }
             .onChange(of: ObjectIdentifier(viewModel)) { _, _ in
                 restorePosition()
@@ -72,4 +82,9 @@ final class DynamicFeedScrollState {
     func save() {
         model?.savedScrollOffset = current
     }
+}
+
+private struct DynamicTitleScrollSample: Equatable {
+    let sum: CGFloat
+    let insetsTop: CGFloat
 }

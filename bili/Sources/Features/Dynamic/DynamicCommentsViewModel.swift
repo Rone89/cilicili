@@ -19,15 +19,18 @@ final class DynamicCommentsViewModel: ObservableObject {
     @Published var loadMoreState: LoadingState = .idle
     @Published var selectedSort: CommentSort = .hot
     @Published private(set) var displayedReplyCount: Int?
+    @Published private(set) var foldCard: CommentFoldCard?
+    @Published private(set) var isLoadingFoldedComments = false
     let replyStore: DynamicCommentReplyStore
 
     private let commentOID: String?
     private let commentType: Int?
     private let api: BiliAPIClient
-    private var blocksGoodsComments = true
+    private var filterPolicy: BiliCommentFilterPolicy
     private var cursor = ""
     private var commentsEnd = false
     private var commentItemsSignature = DynamicCommentListSignature([])
+    private let replyPreviewHydrator = CommentReplyPreviewHydrator()
     private var loadGeneration = 0
 
     var canLoadComments: Bool {
@@ -42,13 +45,15 @@ final class DynamicCommentsViewModel: ObservableObject {
         self.commentOID = commentOID
         self.commentType = commentType
         self.api = api
-        self.blocksGoodsComments = api.libraryStore.blocksGoodsComments
+        let policy = api.libraryStore.commentFilterPolicy
+        self.filterPolicy = policy
+        self.selectedSort = api.libraryStore.defaultCommentSort
         self.displayedReplyCount = replyCount
         self.replyStore = DynamicCommentReplyStore(
             commentOID: commentOID,
             commentType: commentType,
             api: api,
-            blocksGoodsComments: blocksGoodsComments
+            filterPolicy: policy
         )
     }
 
@@ -62,11 +67,81 @@ final class DynamicCommentsViewModel: ObservableObject {
     }
 
     func setBlocksGoodsComments(_ isEnabled: Bool) {
-        guard blocksGoodsComments != isEnabled else { return }
-        blocksGoodsComments = isEnabled
-        replyStore.setBlocksGoodsComments(isEnabled)
-        if isEnabled { comments = filteredComments(comments) }
+        let updated = BiliCommentFilterPolicy(
+            blocksGoodsComments: isEnabled,
+            blocksAtOnlyComments: filterPolicy.blocksAtOnlyComments,
+            blockedAtMentionLimit: filterPolicy.blockedAtMentionLimit,
+            blockedKeywords: filterPolicy.blockedKeywords,
+            blockedAuthorMIDs: filterPolicy.blockedAuthorMIDs
+        )
+        setFilterPolicy(updated)
+    }
+
+    func setFilterPolicy(_ policy: BiliCommentFilterPolicy) {
+        guard filterPolicy != policy else { return }
+        replyPreviewHydrator.reset()
+        filterPolicy = policy
+        replyStore.setFilterPolicy(policy)
+        comments = filteredComments(comments)
         scheduleFilteredCommentsReload()
+    }
+
+    func removeCommentLocally(rpid: Int) {
+        comments = comments.compactMap { comment in
+            guard comment.id != rpid else { return nil }
+            return comment.removingReplies(matching: rpid)
+        }
+        if let count = displayedReplyCount, count > 0 {
+            displayedReplyCount = max(comments.count, count - 1)
+        }
+        replyStore.removeReplyLocally(rpid: rpid)
+    }
+
+    func updatePinnedCommentLocally(rpid: Int, pinned: Bool) {
+        var updated = comments.map { comment -> Comment in
+            if comment.id == rpid {
+                return comment.withPinned(pinned)
+            }
+            return pinned && comment.isPinned ? comment.withPinned(false) : comment
+        }
+        if pinned, let index = updated.firstIndex(where: { $0.id == rpid }), index > 0 {
+            let item = updated.remove(at: index)
+            updated.insert(item, at: 0)
+        }
+        comments = updated
+    }
+
+    func removeCommentsByAuthorLocally(mid: Int64) {
+        let midText = String(mid)
+        comments = comments.filter {
+            $0.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines) != midText
+        }
+        replyStore.removeRepliesByAuthorLocally(mid: mid)
+    }
+
+    func makeCommentModerationContext(
+        contentOwnerMID: Int?,
+        referer: String,
+        onToast: @escaping @MainActor (String) -> Void
+    ) -> CommentModerationContext? {
+        guard let target = CommentLikeTarget(oid: commentOID, type: commentType, referer: referer) else {
+            return nil
+        }
+        return CommentModerationContext(
+            target: target,
+            api: api,
+            contentOwnerMID: contentOwnerMID,
+            onDeleteLocal: { [weak self] comment in
+                self?.removeCommentLocally(rpid: comment.rpid)
+            },
+            onPinLocal: { [weak self] comment, pinned in
+                self?.updatePinnedCommentLocally(rpid: comment.rpid, pinned: pinned)
+            },
+            onBlockAuthorLocal: { [weak self] mid in
+                self?.removeCommentsByAuthorLocally(mid: mid)
+            },
+            onToast: onToast
+        )
     }
 
     private func scheduleFilteredCommentsReload() {
@@ -88,12 +163,15 @@ final class DynamicCommentsViewModel: ObservableObject {
     }
 
     private func reload(cookieHeader: String?) async -> DynamicCommentRefreshOutcome {
+        replyPreviewHydrator.reset()
         loadGeneration &+= 1
         let generation = loadGeneration
         let previousCursor = cursor
         let previousCommentsEnd = commentsEnd
         cursor = ""
         commentsEnd = false
+        foldCard = nil
+        isLoadingFoldedComments = false
         loadMoreState = .idle
         let outcome = await loadPage(
             emptyPageSkipLimit: 2,
@@ -124,8 +202,57 @@ final class DynamicCommentsViewModel: ObservableObject {
         )
     }
 
+    func loadFoldedComments() async {
+        guard let oid = commentOID,
+              let type = commentType,
+              let foldCard,
+              !isLoadingFoldedComments
+        else { return }
+        let generation = loadGeneration
+        isLoadingFoldedComments = true
+        defer { isLoadingFoldedComments = false }
+        do {
+            let page = try await api.fetchFoldedComments(oid: oid, type: type, foldCard: foldCard)
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            appendUniqueComments(filteredComments(page.replies ?? []))
+            self.foldCard = nil
+        } catch {
+            if !Task.isCancelled {
+                loadMoreState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     func registerSubmittedComment() {
         displayedReplyCount = max(0, (displayedReplyCount ?? comments.count) + 1)
+    }
+
+    func insertSubmittedComment(
+        _ submitted: Comment,
+        target: DynamicCommentComposerTarget
+    ) {
+        registerSubmittedComment()
+        if let rootID = target.rootID, rootID > 0 {
+            if let rootIndex = comments.firstIndex(where: { $0.id == rootID }) {
+                var updated = comments
+                updated[rootIndex] = updated[rootIndex].withInsertedSubReply(submitted)
+                comments = updated
+            }
+            replyStore.insertSubmittedReply(
+                submitted,
+                rootID: rootID,
+                parentID: target.parentID
+            )
+        } else {
+            var updated = comments
+            if !updated.contains(where: { $0.id == submitted.id }) {
+                let insertIndex = updated.firstIndex(where: { !$0.isPinned })
+                    ?? updated.count
+                updated.insert(submitted, at: insertIndex)
+                comments = updated
+            }
+            state = .loaded
+        }
     }
 
     private func loadPage(
@@ -172,6 +299,11 @@ final class DynamicCommentsViewModel: ObservableObject {
                     }
                 } else {
                     appendUniqueComments(filteredPageComments)
+                }
+                if let pageFoldCard = page.foldCard {
+                    foldCard = pageFoldCard
+                } else if isInitialPage {
+                    foldCard = nil
                 }
                 cursor = page.cursor?.effectiveNext ?? ""
                 commentsEnd = page.cursor?.isEnd ?? ((page.replies ?? []).isEmpty && cursor.isEmpty)
@@ -272,7 +404,38 @@ final class DynamicCommentsViewModel: ObservableObject {
     }
 
     private func filteredComments(_ values: [Comment]) -> [Comment] {
-        guard blocksGoodsComments else { return values }
-        return values.filter { !$0.containsGoodsPromotion }
+        filterPolicy.filter(values)
+    }
+
+    func hydrateReplyPreviewsIfNeeded(for comment: Comment) {
+        let threshold = api.libraryStore.commentInlineReplyExpandThreshold
+        let latestComment = comments.first(where: { $0.id == comment.id }) ?? comment
+        let embeddedCount = latestComment.replies?.count ?? 0
+        let visibleCount = latestComment.replyCount ?? embeddedCount
+        guard CommentInlineReplyExpandPolicy.needsPreviewHydration(
+            embeddedReplyCount: embeddedCount,
+            visibleReplyCount: visibleCount,
+            threshold: threshold
+        ) else {
+            return
+        }
+
+        let currentGeneration = loadGeneration
+        replyPreviewHydrator.enqueue(rootID: latestComment.id) { [weak self] in
+            guard let self, self.loadGeneration == currentGeneration else { return }
+            guard let fetched = await self.replyStore.hydratePreviewRepliesIfNeeded(for: latestComment),
+                  self.loadGeneration == currentGeneration,
+                  !fetched.isEmpty
+            else { return }
+
+            let previewSlice = Array(fetched.prefix(CommentInlineReplyExpandPolicy.maximumEmbeddedPreviewCount))
+            guard !previewSlice.isEmpty,
+                  let index = self.comments.firstIndex(where: { $0.id == latestComment.id })
+            else { return }
+            let updated = self.comments[index].withReplies(previewSlice)
+            if updated != self.comments[index] {
+                self.comments[index] = updated
+            }
+        }
     }
 }

@@ -10,7 +10,7 @@ struct LiveRoomCard: View {
                 fallbackCoverURL: fallbackCoverURL,
                 avatarCoverFallbackURL: avatarCoverFallbackURL
             )
-            .videoCardBorderedCover()
+            .videoCardBorderedCover(cornerRadius: 16)
 
             LiveRoomCardMetadataRow(
                 room: room,
@@ -20,7 +20,7 @@ struct LiveRoomCard: View {
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .videoCardBorderedSurface(cornerRadius: 18)
+        .videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel)

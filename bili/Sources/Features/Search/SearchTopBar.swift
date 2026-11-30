@@ -8,17 +8,6 @@ struct SearchTopBar: ToolbarContent {
 
     @ToolbarContentBuilder
     var body: some ToolbarContent {
-        if isRootTabContent {
-            ToolbarItem(placement: .topBarLeading) {
-                FeedScrolledToolbarTitle(
-                    title: AppTab.search.title,
-                    accessibilityID: "search.feed.title",
-                    state: titleState
-                )
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
-
         if isRootTabContent, let viewModel {
             ToolbarItem(placement: .topBarTrailing) {
                 SearchFilterToolbarMenu(viewModel: viewModel, iconPointSize: 18)

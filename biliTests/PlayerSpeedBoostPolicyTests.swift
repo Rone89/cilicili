@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import bili
 
@@ -252,5 +253,42 @@ final class PlayerSpeedBoostPolicyTests: XCTestCase {
         actions.end(reason: .gestureEnded)
         XCTAssertEqual(player.playbackRate, .x10)
         XCTAssertFalse(visibilityModel.isVisible)
+    }
+
+    @MainActor
+    func testAudioTimePitchAlgorithmStaysTimeDomainAcrossSmoothRates() {
+        XCTAssertEqual(AVPlayerHLSBridgeEngine.preferredAudioTimePitchAlgorithm(forRate: 0.75), .timeDomain)
+        XCTAssertEqual(AVPlayerHLSBridgeEngine.preferredAudioTimePitchAlgorithm(forRate: 1.0), .timeDomain)
+        XCTAssertEqual(AVPlayerHLSBridgeEngine.preferredAudioTimePitchAlgorithm(forRate: 1.25), .timeDomain)
+        XCTAssertEqual(AVPlayerHLSBridgeEngine.preferredAudioTimePitchAlgorithm(forRate: 1.5), .timeDomain)
+        XCTAssertEqual(AVPlayerHLSBridgeEngine.preferredAudioTimePitchAlgorithm(forRate: 2.0), .timeDomain)
+        XCTAssertEqual(AVPlayerHLSBridgeEngine.preferredAudioTimePitchAlgorithm(forRate: 2.5), .varispeed)
+    }
+
+    @MainActor
+    func testTemporaryPlaybackRatePreservesPitchAlgorithmAndForwardBufferDuration() {
+        let engine = AVPlayerHLSBridgeEngine()
+        defer { engine.stop() }
+        let item = AVPlayerItem(url: URL(string: "https://example.com/speed-boost-probe.m3u8")!)
+        engine.debugInstallCurrentItemForRateTest(
+            item,
+            preferredForwardBufferDuration: 6.0,
+            audioTimePitchAlgorithm: .timeDomain
+        )
+
+        engine.setTemporaryPlaybackRate(1.5)
+        XCTAssertEqual(engine.debugDefaultRate, 1.5, accuracy: 0.001)
+        XCTAssertEqual(item.audioTimePitchAlgorithm, .timeDomain)
+        XCTAssertEqual(item.preferredForwardBufferDuration, 6.0, accuracy: 0.001)
+
+        engine.setTemporaryPlaybackRate(2.0)
+        XCTAssertEqual(engine.debugDefaultRate, 2.0, accuracy: 0.001)
+        XCTAssertEqual(item.audioTimePitchAlgorithm, .timeDomain)
+        XCTAssertEqual(item.preferredForwardBufferDuration, 6.0, accuracy: 0.001)
+
+        engine.setTemporaryPlaybackRate(1.0)
+        XCTAssertEqual(engine.debugDefaultRate, 1.0, accuracy: 0.001)
+        XCTAssertEqual(item.audioTimePitchAlgorithm, .timeDomain)
+        XCTAssertEqual(item.preferredForwardBufferDuration, 6.0, accuracy: 0.001)
     }
 }

@@ -19,9 +19,7 @@ extension VideoDetailViewModel {
 
     var effectiveDanmakuSettings: DanmakuSettings {
         var settings = danmakuSettings
-        settings.loadFactor = libraryStore.isPlaybackAutoOptimizationEnabled
-            ? playbackAdaptationProfile.danmakuLoadFactor
-            : 1.0
+        settings.loadFactor = 1.0
         return settings.normalized
     }
 }

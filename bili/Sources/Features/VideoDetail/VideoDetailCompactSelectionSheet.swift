@@ -101,7 +101,7 @@ struct VideoDetailCompactEntryButton: View {
     let accessibilityIdentifier: String
     @Binding var showsSheet: Bool
 
-    private let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
     private var currentItem: VideoDetailCompactSelectionItem? {
         items.first { $0.isSelected } ?? items.first
@@ -111,35 +111,37 @@ struct VideoDetailCompactEntryButton: View {
         Button {
             showsSheet = true
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text(sectionTitle)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
+                    .appTypography(.videoDetailMetaAuthor, fallback: .footnote.weight(.semibold))
+                    .foregroundStyle(CommentPalette.authorName)
+
+                Circle()
+                    .fill(CommentPalette.tertiaryMeta)
+                    .frame(width: 3, height: 3)
+                    .accessibilityHidden(true)
 
                 Text(currentText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .appTypography(.videoDetailEntryValue, fallback: .subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 Spacer(minLength: 8)
 
-                Text("\(items.count) \(countUnit)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("共 \(items.count) \(countUnit)")
+                    .appTypography(.commentMeta, fallback: .caption)
+                    .monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta)
 
-                Image(systemName: "triangle.fill")
-                    .font(.caption2.weight(.bold))
-                    .rotationEffect(.degrees(180))
-                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CommentPalette.tertiaryMeta)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: shape)
-            .overlay {
-                shape.strokeBorder(Color(.separator).opacity(0.16), lineWidth: 0.8)
-            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .background(VideoDetailTheme.surface, in: shape)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -189,14 +191,15 @@ struct VideoDetailCompactSelectionSheet: View {
     var body: some View {
         Group {
             if splitSheetDismiss != nil {
-                VStack(spacing: 0) {
-                    inlineSplitHeader
-                    selectionScrollView
-                        .scrollEdgeEffectStyle(.soft, for: .top)
-                        .scrollContentBackground(.hidden)
-                        .background(.clear)
-                }
-                .background(.clear)
+                selectionScrollView
+                    .scrollContentBackground(.hidden)
+                    .background(.clear)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        inlineSplitHeader
+                    }
+                    .softTopScrollEdgeContainer()
+                    .background(.clear)
             } else {
                 NavigationStack {
                     selectionScrollView
@@ -237,9 +240,9 @@ struct VideoDetailCompactSelectionSheet: View {
                 .frame(width: 36, height: 36)
                 .glassEffect(.regular.interactive(), in: .circle)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
+        .padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding)
+        .padding(.top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding)
+        .padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
     }
 
     private var selectionScrollView: some View {
@@ -295,6 +298,7 @@ struct VideoDetailCompactSelectionSheet: View {
 private struct VideoDetailCompactSelectionRow: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
     let item: VideoDetailCompactSelectionItem
     let select: () -> Void
 
@@ -318,22 +322,21 @@ private struct VideoDetailCompactSelectionRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(item.displayTitle)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        if item.isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                                .padding(.top, 2)
-                        }
-                    }
+                    Text(item.displayTitle)
+                        .appTypography(.videoDetailEntryValue, fallback: .subheadline.weight(.medium))
+                        .fontWeight(item.isSelected ? .semibold : .medium)
+                        .foregroundStyle(item.isSelected ? appTintColor : Color.primary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     HStack(spacing: 6) {
+                        if item.isSelected {
+                            HStack(spacing: 3) {
+                                Image(systemName: "waveform")
+                                    .font(.caption2.weight(.semibold))
+                                Text("正在播放")
+                            }
+                        }
                         if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
                             Text(numberLabel)
                         }
@@ -343,21 +346,26 @@ private struct VideoDetailCompactSelectionRow: View {
                         if let badgeText = item.badgeText, !badgeText.isEmpty {
                             SearchSoftPill(badgeText)
                         }
-                        if item.isSelected {
-                            Text("当前播放")
-                        }
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .appTypography(.commentMeta, fallback: .caption)
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        item.isSelected
+                            ? appTintColor.opacity(0.82)
+                            : CommentPalette.secondaryMeta
+                    )
                     .lineLimit(1)
                 }
-                .foregroundStyle(.primary)
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                item.isSelected ? appTintColor.opacity(0.10) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -368,9 +376,13 @@ private struct VideoDetailCompactSelectionRow: View {
 
     @ViewBuilder
     private var cover: some View {
-        if let coverURLString = item.coverURLString, let url = URL(string: coverURLString) {
+        if let normalized = item.coverURLString?.normalizedBiliURL(),
+           let fallbackURL = URL(string: normalized) {
+            let thumbnailURL = URL(string: normalized.biliCoverThumbnailURL(width: 320, height: 180)) ?? fallbackURL
             CachedRemoteImage(
-                url: url,
+                url: thumbnailURL,
+                fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL,
+                targetPixelSize: 320,
                 animatesAppearance: false
             ) { image in
                 image

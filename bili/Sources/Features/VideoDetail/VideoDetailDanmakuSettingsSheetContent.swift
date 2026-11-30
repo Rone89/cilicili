@@ -163,6 +163,8 @@ struct DanmakuKitSettingsContent: View {
                 .accessibilityIdentifier("ui.danmakuKit.settings.top")
             Toggle("底部弹幕", isOn: boolBinding(\.enablesBottom))
                 .accessibilityIdentifier("ui.danmakuKit.settings.bottom")
+            Toggle("屏蔽彩色弹幕", isOn: boolBinding(\.blocksColorful))
+                .accessibilityIdentifier("ui.danmakuKit.settings.blockColorful")
 
             DanmakuSettingsSlider(
                 title: "轨道高度",

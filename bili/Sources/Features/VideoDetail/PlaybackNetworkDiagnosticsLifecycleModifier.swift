@@ -3,11 +3,9 @@ import SwiftUI
 struct PlaybackNetworkDiagnosticsLifecycleConfiguration {
     let metricsID: String
     let variantID: String?
-    let isAutoOptimizationEnabled: Bool
     let refreshInitialDiagnostics: @MainActor () async -> Void
     let refreshHLSBridgeSources: @MainActor () async -> Void
-    let updatePerformanceContext: @MainActor (_ metricsID: String, _ isAutoOptimizationEnabled: Bool) -> Void
-    let updateAutoOptimizationContext: @MainActor (_ isEnabled: Bool) -> Void
+    let updatePerformanceContext: @MainActor (_ metricsID: String) -> Void
 }
 
 private struct PlaybackNetworkDiagnosticsLifecycleModifier: ViewModifier {
@@ -24,9 +22,6 @@ private struct PlaybackNetworkDiagnosticsLifecycleModifier: ViewModifier {
             }
             .onChange(of: configuration.metricsID) { _, metricsID in
                 actions.handleMetricsChanged(metricsID)
-            }
-            .onChange(of: configuration.isAutoOptimizationEnabled) { _, isEnabled in
-                actions.handleAutoOptimizationChanged(isEnabled)
             }
     }
 }

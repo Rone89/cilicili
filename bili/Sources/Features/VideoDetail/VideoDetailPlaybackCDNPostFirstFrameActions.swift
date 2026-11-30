@@ -3,7 +3,6 @@ import Foundation
 extension VideoDetailViewModel {
     func rankPlaybackCDNCandidatesAfterFirstFrameIfNeeded(_ variant: PlayVariant?, cid: Int?) {
         guard !isPlaybackInvalidatedForNavigation,
-              libraryStore.isPlaybackAutoOptimizationEnabled,
               libraryStore.playbackCDNPreference == .automatic,
               !PlaybackEnvironment.current.shouldPreferConservativePlayback,
               let cid,

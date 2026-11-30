@@ -12,14 +12,16 @@ struct PlaybackDetailChromeHiddenPreferenceKey: PreferenceKey {
 private struct PlaybackDetailViewChrome: ViewModifier {
     let navigationBarVisibility: Visibility?
     let hidesBackButton: Bool
+    let navigationBarColorScheme: ColorScheme?
+    let navigationBarBackgroundVisibility: Visibility
 
     func body(content: Content) -> some View {
         content
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(hidesBackButton)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(navigationBarBackgroundVisibility, for: .navigationBar)
+            .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
             .playbackDetailNavigationBarVisibility(navigationBarVisibility)
     }
 }
@@ -67,12 +69,16 @@ extension View {
 
     func playbackDetailViewChrome(
         navigationBarVisibility: Visibility? = nil,
-        hidesBackButton: Bool = false
+        hidesBackButton: Bool = false,
+        navigationBarColorScheme: ColorScheme? = .dark,
+        navigationBarBackgroundVisibility: Visibility = .hidden
     ) -> some View {
         modifier(
             PlaybackDetailViewChrome(
                 navigationBarVisibility: navigationBarVisibility,
-                hidesBackButton: hidesBackButton
+                hidesBackButton: hidesBackButton,
+                navigationBarColorScheme: navigationBarColorScheme,
+                navigationBarBackgroundVisibility: navigationBarBackgroundVisibility
             )
         )
     }
@@ -109,16 +115,32 @@ extension UIView {
 final class PlaybackNavigationBarTouchPassthrough {
     private weak var navigationBar: UINavigationBar?
     private var previousInteraction = true
+    private var previousAccessibilityElementsHidden = false
 
     func begin(in navigationController: UINavigationController?) {
-        guard navigationBar == nil, let bar = navigationController?.navigationBar else { return }
-        previousInteraction = bar.isUserInteractionEnabled
-        navigationBar = bar
-        bar.isUserInteractionEnabled = false
+        guard let bar = navigationController?.navigationBar else { return }
+        if navigationBar !== bar {
+            end()
+            previousInteraction = bar.isUserInteractionEnabled
+            previousAccessibilityElementsHidden = bar.accessibilityElementsHidden
+            navigationBar = bar
+        }
+        reapplyIfNeeded()
+    }
+
+    func reapplyIfNeeded() {
+        guard let bar = navigationBar else { return }
+        if bar.isUserInteractionEnabled {
+            bar.isUserInteractionEnabled = false
+        }
+        if !bar.accessibilityElementsHidden {
+            bar.accessibilityElementsHidden = true
+        }
     }
 
     func end() {
         navigationBar?.isUserInteractionEnabled = previousInteraction
+        navigationBar?.accessibilityElementsHidden = previousAccessibilityElementsHidden
         navigationBar = nil
     }
 }

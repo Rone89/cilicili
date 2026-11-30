@@ -6,13 +6,22 @@ struct CommentReplyDetailRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoCommentReplyComposerAction) private var replyToComment
     let item: VideoDetailCommentReplyDisplayItem
+    let isHighlighted: Bool
+    var avatarSize: CGFloat = CommentRowMetrics.subReplyAvatarSize
     let showDialog: (() -> Void)?
 
     private var reply: Comment { item.reply }
     private var display: VideoDetailCommentDisplayModel { item.display }
 
-    init(item: VideoDetailCommentReplyDisplayItem, showDialog: (() -> Void)?) {
+    init(
+        item: VideoDetailCommentReplyDisplayItem,
+        isHighlighted: Bool = false,
+        avatarSize: CGFloat = CommentRowMetrics.subReplyAvatarSize,
+        showDialog: (() -> Void)?
+    ) {
         self.item = item
+        self.isHighlighted = isHighlighted
+        self.avatarSize = avatarSize
         self.showDialog = showDialog
     }
 
@@ -25,35 +34,35 @@ struct CommentReplyDetailRow: View {
                 CommentAvatar(
                     urlString: display.avatarURLString,
                     owner: display.authorOwner,
-                    size: 36
+                    size: avatarSize
                 )
 
                 VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        CommentAuthorIdentity(name: display.authorName, owner: display.authorOwner)
-                            .foregroundStyle(.primary)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    CommentAuthorIdentity(
+                        name: display.authorName,
+                        owner: display.authorOwner,
+                        isVIP: display.isVIPAuthor
+                    )
 
-                        Spacer(minLength: 0)
-
-                        if !display.timeText.isEmpty {
-                            Text(display.timeText)
-                                .appTypography(.metadata, fallback: .caption)
-                                .foregroundStyle(.secondary)
-                        }
+                    if !display.timeText.isEmpty {
+                        Text(display.timeText)
+                            .appTypography(.commentMeta, fallback: .caption)
+                            .foregroundStyle(CommentPalette.secondaryMeta)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    .frame(minHeight: 36, alignment: .top)
 
                     Spacer(minLength: 8)
 
                     CommentLikeButton(comment: reply)
                 }
 
-                CommentBodyText(
-                    content: reply.content,
+                CommentTranslatableBodyView(
+                    comment: reply,
                     font: .subheadline,
-                    textColor: .primary,
-                    emoteSize: 22,
+                    textColor: CommentPalette.bodyText,
+                    emoteSize: 20,
                     typographyRole: .commentBody,
                     onNonLinkTap: commentTapAction
                 )
@@ -76,18 +85,20 @@ struct CommentReplyDetailRow: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(appTintColor)
+                    .foregroundStyle(CommentPalette.replyAction)
                     .padding(.top, 8)
                 }
                 }
             }
         }
         .padding(.vertical, 10)
+        .commentHighlightFlash(isHighlighted: isHighlighted, tintColor: appTintColor, steadyOpacity: 0.0)
         .commentActionsMenu(
             longPressEnabled: longPressCommentActionsEnabled,
             text: reply.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: reply
         )
     }
 

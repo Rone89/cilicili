@@ -40,7 +40,15 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     private var layerReadyForDisplayObserver: NSKeyValueObservation?
     private var controllerReadyForDisplayObserver: NSKeyValueObservation?
     nonisolated(unsafe) private var periodicTimeObserver: Any?
-    private let videoFrameContext = CIContext()
+    nonisolated private static let sharedVideoFrameContext = CIContext(options: [.cacheIntermediates: false])
+
+    private final class SendablePixelBufferBox: @unchecked Sendable {
+        let buffer: CVPixelBuffer
+        init(_ buffer: CVPixelBuffer) {
+            self.buffer = buffer
+        }
+    }
+
     private weak var surfaceView: UIView?
     private var playerLayer: AVPlayerLayer?
     private weak var playerViewController: AVPlayerViewController?
@@ -48,6 +56,7 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     private var playerItem: AVPlayerItem?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var lastVideoFrameImage: UIImage?
+    private var asyncFirstFrameSeedTask: Task<Void, Never>?
     private var recoveryFrameCacheTask: Task<Void, Never>?
     private var source: PlayerStreamSource?
     private var hlsBridge: LocalHLSBridge?
@@ -408,6 +417,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             return false
         }
 
+        asyncFirstFrameSeedTask?.cancel()
+        asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
         if let videoOutput {
@@ -458,6 +469,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         itemReadinessTimeoutTask = nil
         cancelFirstFrameWatchdog()
         cancelTerminalStallWatchdog()
+        asyncFirstFrameSeedTask?.cancel()
+        asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
         seekProtectionReleaseTask?.cancel()
@@ -632,6 +645,7 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         isVideoSurfaceSuspendedForBackgroundPlayback = false
         invalidateAudioSessionActivation()
         tearDownCurrentItemForReplacement()
+        audioSession.prewarmIfNeeded()
         self.source = source
         PlayerMetricsLog.record(
             .manifestStage,
@@ -778,12 +792,28 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             return
         }
         guard item.status == .readyToPlay else {
+            if let source {
+                item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
+                if isStartupFastStartActive {
+                    item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
+                } else {
+                    applyRateAwareBuffering()
+                }
+            }
             if item.status == .unknown {
                 beginPlayback()
             }
             onLoadingProgressChange?(0.72)
             publishPlaybackState(.buffering)
             return
+        }
+        if let source {
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
+            if isStartupFastStartActive {
+                item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
+            } else {
+                applyRateAwareBuffering()
+            }
         }
         beginPlayback()
         scheduleTerminalStallWatchdog(reason: "play")
@@ -854,7 +884,11 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         cancelTerminalStallWatchdog()
         player.rate = 0
         player.pause()
-        player.currentItem?.cancelPendingSeeks()
+        if let item = player.currentItem {
+            item.cancelPendingSeeks()
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+            item.preferredForwardBufferDuration = 0.001
+        }
         player.cancelPendingPrerolls()
         // Keep the session active across foreground player handoffs. Deactivation
         // can synchronously block the main thread before the navigation starts.
@@ -872,7 +906,11 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         hasObservedActivePlaybackForCurrentIntent = false
         cancelTerminalStallWatchdog()
         silencePlayerImmediately()
-        player.currentItem?.cancelPendingSeeks()
+        if let item = player.currentItem {
+            item.cancelPendingSeeks()
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+            item.preferredForwardBufferDuration = 0.001
+        }
         // The next detail player reuses the same playback session immediately.
         publishPlaybackState(.paused)
     }
@@ -921,8 +959,6 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         guard abs(currentRate - normalizedRate) > 0.001 else { return }
         currentRate = normalizedRate
         player.defaultRate = normalizedRate
-        applyRateAwareBuffering()
-        applyRateAwareAudioPitchAlgorithm()
         if player.rate > 0 {
             player.rate = normalizedRate
         }
@@ -1231,10 +1267,14 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         let durationSeconds = resolvedDuration(durationHint: durationHint)
         let item = player.currentItem
         let status = item?.status
+        let isActivelySeeking = isPerformingSeek || viewModel?.isUserSeeking == true
         return PlayerPlaybackSnapshot(
             currentTime: currentSeconds.isFinite && currentSeconds >= 0 ? currentSeconds : nil,
             renderedVideoTime: shouldReportRenderedVideoTimeForSeekRecovery
-                ? sampledRenderedVideoTime(cachesFrameImage: playerViewController == nil)
+                ? sampledRenderedVideoTime(
+                    cachesFrameImage: !isActivelySeeking && playerViewController == nil,
+                    prefersAsyncFrameCache: true
+                )
                 : nil,
             requiresRenderedVideoTimeForRecovery: shouldReportRenderedVideoTimeForSeekRecovery,
             duration: durationSeconds > 0 ? durationSeconds : durationHint,
@@ -1294,7 +1334,10 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         sampledRenderedVideoTime(cachesFrameImage: false)
     }
 
-    private func sampledRenderedVideoTime(cachesFrameImage: Bool) -> TimeInterval? {
+    private func sampledRenderedVideoTime(
+        cachesFrameImage: Bool,
+        prefersAsyncFrameCache: Bool = false
+    ) -> TimeInterval? {
         guard let videoOutput,
               player.currentItem === playerItem
         else { return nil }
@@ -1326,7 +1369,16 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         #endif
 
         if cachesFrameImage {
-            _ = cacheVideoFrameImage(from: pixelBuffer)
+            if prefersAsyncFrameCache {
+                let fastBlackCheck = Self.pixelBufferLooksLikeBlackFrame(pixelBuffer)
+                if fastBlackCheck == false {
+                    seedRecoveryFrameImageAsynchronously(from: pixelBuffer, requiresBlackFrameCheck: false)
+                } else if fastBlackCheck == nil {
+                    seedRecoveryFrameImageAsynchronously(from: pixelBuffer, requiresBlackFrameCheck: true)
+                }
+            } else {
+                _ = cacheVideoFrameImage(from: pixelBuffer)
+            }
         }
         let playerTime = itemDisplayTime.isValid && itemDisplayTime.seconds.isFinite
             ? itemDisplayTime.seconds
@@ -1428,6 +1480,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         itemReadinessTimeoutTask?.cancel()
         itemReadinessTimeoutTask = nil
         cancelFirstFrameWatchdog()
+        asyncFirstFrameSeedTask?.cancel()
+        asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
         videoOutput = nil
@@ -1471,12 +1525,118 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             videoOutput = nil
             return
         }
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-        ])
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         output.suppressesPlayerRendering = false
         item.add(output)
         videoOutput = output
+    }
+
+    nonisolated static func makeRecoveryImage(
+        from pixelBuffer: CVPixelBuffer,
+        maxDimension: CGFloat = 720
+    ) -> UIImage? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width > 0, height > 0 else { return nil }
+        var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        let longestSide = max(width, height)
+        if CGFloat(longestSide) > maxDimension, maxDimension > 0 {
+            let scale = maxDimension / CGFloat(longestSide)
+            ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        let rect = ciImage.extent.integral
+        guard !rect.isEmpty,
+              let cgImage = sharedVideoFrameContext.createCGImage(ciImage, from: rect)
+        else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    nonisolated static func pixelBufferLooksLikeBlackFrame(_ pixelBuffer: CVPixelBuffer) -> Bool? {
+        let lockResult = CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        guard lockResult == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        let gridSize = 8
+        let pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        var lumaSum = 0
+        var brightPixelCount = 0
+
+        switch pixelFormat {
+        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+             kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+            guard let baseAddress = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
+            let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+            let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+            let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+            guard width > 0, height > 0, bytesPerRow >= width else { return nil }
+            let ptr = baseAddress.assumingMemoryBound(to: UInt8.self)
+            let isVideoRange = pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            for row in 0..<gridSize {
+                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
+                let clampedY = min(y, height - 1)
+                let rowOffset = clampedY * bytesPerRow
+                for col in 0..<gridSize {
+                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
+                    let clampedX = min(x, width - 1)
+                    let rawY = Int(ptr[rowOffset + clampedX])
+                    let luma = isVideoRange ? max(0, (rawY - 16) * 255 / 219) : rawY
+                    lumaSum += luma
+                    if luma > 18 { brightPixelCount += 1 }
+                }
+            }
+
+        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+             kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+            guard let baseAddress = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
+            let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+            let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+            let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+            guard width > 0, height > 0, bytesPerRow >= width * 2 else { return nil }
+            let isVideoRange = pixelFormat == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            for row in 0..<gridSize {
+                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
+                let clampedY = min(y, height - 1)
+                let rowPtr = baseAddress.advanced(by: clampedY * bytesPerRow).assumingMemoryBound(to: UInt16.self)
+                for col in 0..<gridSize {
+                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
+                    let clampedX = min(x, width - 1)
+                    let rawY8 = Int(rowPtr[clampedX] >> 8)
+                    let luma = isVideoRange ? max(0, (rawY8 - 16) * 255 / 219) : rawY8
+                    lumaSum += luma
+                    if luma > 18 { brightPixelCount += 1 }
+                }
+            }
+
+        case kCVPixelFormatType_32BGRA:
+            guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+            let width = CVPixelBufferGetWidth(pixelBuffer)
+            let height = CVPixelBufferGetHeight(pixelBuffer)
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            guard width > 0, height > 0, bytesPerRow >= width * 4 else { return nil }
+            let ptr = baseAddress.assumingMemoryBound(to: UInt8.self)
+            for row in 0..<gridSize {
+                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
+                let clampedY = min(y, height - 1)
+                let rowOffset = clampedY * bytesPerRow
+                for col in 0..<gridSize {
+                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
+                    let clampedX = min(x, width - 1)
+                    let offset = rowOffset + clampedX * 4
+                    let b = Int(ptr[offset])
+                    let g = Int(ptr[offset + 1])
+                    let r = Int(ptr[offset + 2])
+                    let luma = (r * 299 + g * 587 + b * 114) / 1000
+                    lumaSum += luma
+                    if luma > 18 { brightPixelCount += 1 }
+                }
+            }
+
+        default:
+            return nil
+        }
+
+        let averageLuma = Double(lumaSum) / Double(gridSize * gridSize)
+        return averageLuma < 10 && brightPixelCount <= 1
     }
 
     private func makeImage(from pixelBuffer: CVPixelBuffer) -> UIImage? {
@@ -1484,23 +1644,18 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         let startedAt = debugRecoveryTraceID.map { _ in CACurrentMediaTime() }
         defer { debugRecordRecoveryWork("frameImageConvert", startedAt: startedAt) }
         #endif
-        let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
-        guard width > 0, height > 0 else { return nil }
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        guard let cgImage = videoFrameContext.createCGImage(ciImage, from: rect) else { return nil }
-        return UIImage(cgImage: cgImage)
+        return Self.makeRecoveryImage(from: pixelBuffer)
     }
 
     private func cacheVideoFrameImage(from pixelBuffer: CVPixelBuffer) -> UIImage? {
+        let fastBlackCheck = Self.pixelBufferLooksLikeBlackFrame(pixelBuffer)
         guard let image = makeImage(from: pixelBuffer) else { return lastVideoFrameImage }
         // Do not replace a usable recovery frame with a transient black decoder
         // output. The old image is only used while a locked screen is recovering.
         #if DEBUG
         let checkStartedAt = debugRecoveryTraceID.map { _ in CACurrentMediaTime() }
         #endif
-        let looksLikeBlackFrame = image.biliLooksLikeBlackFrame
+        let looksLikeBlackFrame = fastBlackCheck ?? image.biliLooksLikeBlackFrame
         #if DEBUG
         debugRecordRecoveryWork("blackFrameCheck", startedAt: checkStartedAt)
         #endif
@@ -1508,6 +1663,34 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             lastVideoFrameImage = image
         }
         return image
+    }
+
+    private func seedRecoveryFrameImageAsynchronously(
+        from pixelBuffer: CVPixelBuffer,
+        requiresBlackFrameCheck: Bool
+    ) {
+        asyncFirstFrameSeedTask?.cancel()
+        let generation = playbackGeneration
+        let item = playerItem
+        let box = SendablePixelBufferBox(pixelBuffer)
+        asyncFirstFrameSeedTask = Task { @MainActor [weak self, weak item] in
+            let image: UIImage? = await Task.detached(priority: .utility) {
+                guard !Task.isCancelled else { return nil }
+                return Self.makeRecoveryImage(from: box.buffer)
+            }.value
+            guard let self,
+                  !Task.isCancelled,
+                  self.isCurrentPlaybackGeneration(generation),
+                  self.playerItem === item,
+                  self.player.currentItem === item
+            else { return }
+            self.asyncFirstFrameSeedTask = nil
+            guard let image else { return }
+            if requiresBlackFrameCheck, image.biliLooksLikeBlackFrame {
+                return
+            }
+            self.lastVideoFrameImage = image
+        }
     }
 
     private func isCurrentPlaybackGeneration(_ generation: Int) -> Bool {
@@ -1839,8 +2022,8 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     private func configureAudioSession() {
         audioSessionActivationGeneration &+= 1
         let generation = audioSessionActivationGeneration
-        let wasDeferred = audioSession.isDeactivating
-        isAwaitingAudioSessionActivation = wasDeferred
+        var isReturningSynchronously = true
+        isAwaitingAudioSessionActivation = true
         #if DEBUG
         let phase = debugAudioPhase
         let traceID = debugRecoveryTraceID
@@ -1848,8 +2031,12 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         #endif
         audioSession.activate(when: { [weak self] in
             guard let self, !self.isStopped, self.audioSessionActivationGeneration == generation else { return false }
-            if wasDeferred, let viewModel = self.viewModel {
-                return ActivePlaybackCoordinator.shared.isActive(viewModel)
+            if !isReturningSynchronously, let viewModel = self.viewModel {
+                let isActive = ActivePlaybackCoordinator.shared.isActive(viewModel)
+                if !isActive {
+                    self.isAwaitingAudioSessionActivation = false
+                }
+                return isActive
             }
             return true
         }, completion: { [weak self] succeeded in
@@ -1859,8 +2046,9 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             RecoveryTraceStore.shared.event(traceID, "audioSessionActivationComplete", fields: ["phase": phase, "succeeded": String(succeeded)])
             #endif
             // As before, playback can proceed if the system declines activation.
-            if wasDeferred, self.wantsPlayback { self.beginPlayback() }
+            if !isReturningSynchronously, self.wantsPlayback { self.beginPlayback() }
         })
+        isReturningSynchronously = false
     }
 
     private func deactivateAudioSessionIfPossible() {
@@ -1943,20 +2131,42 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: source)
     }
 
+    static func preferredAudioTimePitchAlgorithm(forRate rate: Float) -> AVAudioTimePitchAlgorithm {
+        rate > 2.0 ? .varispeed : .timeDomain
+    }
+
     private func applyRateAwareAudioPitchAlgorithm() {
         guard let item = player.currentItem else { return }
         applyRateAwareAudioPitchAlgorithm(to: item)
     }
 
     private func applyRateAwareAudioPitchAlgorithm(to item: AVPlayerItem) {
-        if currentRate > 2.0 {
-            item.audioTimePitchAlgorithm = .varispeed
-        } else if currentRate >= 1.45 {
-            item.audioTimePitchAlgorithm = .timeDomain
-        } else {
-            item.audioTimePitchAlgorithm = .spectral
+        let desiredAlgorithm = Self.preferredAudioTimePitchAlgorithm(forRate: currentRate)
+        if item.audioTimePitchAlgorithm != desiredAlgorithm {
+            item.audioTimePitchAlgorithm = desiredAlgorithm
         }
     }
+
+#if DEBUG
+    func debugInstallCurrentItemForRateTest(
+        _ item: AVPlayerItem,
+        preferredForwardBufferDuration: TimeInterval,
+        audioTimePitchAlgorithm: AVAudioTimePitchAlgorithm? = nil
+    ) {
+        playerItem = item
+        item.preferredForwardBufferDuration = preferredForwardBufferDuration
+        if let audioTimePitchAlgorithm {
+            item.audioTimePitchAlgorithm = audioTimePitchAlgorithm
+        } else {
+            applyRateAwareAudioPitchAlgorithm(to: item)
+        }
+        player.replaceCurrentItem(with: item)
+    }
+
+    var debugDefaultRate: Float {
+        player.defaultRate
+    }
+#endif
 
     private func observePlayerState() {
         playerObservers = [
@@ -3031,7 +3241,10 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
         // item replacement even while it has no fresh drawable. Pair it with a
         // new video-output frame so first-frame and recovery state cannot expose
         // a black AVPlayerLayer prematurely.
-        let hasFreshBaseVideoFrame = sampledRenderedVideoTime(cachesFrameImage: true) != nil
+        let hasFreshBaseVideoFrame = sampledRenderedVideoTime(
+            cachesFrameImage: true,
+            prefersAsyncFrameCache: true
+        ) != nil
         guard isBaseLayerReady && hasFreshBaseVideoFrame
         else { return }
         didReportFirstFrame = true
@@ -3045,13 +3258,20 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
                 "[DASH-HLS] firstFrame elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: currentItemCreatedAt), format: .fixed(precision: 1), privacy: .public) localhostTotal=\(requests.total, privacy: .public) localhostManifests=\(requests.manifests, privacy: .public)"
             )
         }
-        scheduleRecoveryFrameCacheSeed()
+        if asyncFirstFrameSeedTask == nil, lastVideoFrameImage == nil {
+            scheduleRecoveryFrameCacheSeed()
+        }
         let resolvedTime = currentTime ?? displayTime(fromPlayerTime: player.currentTime().seconds)
         onFirstFrame?(resolvedTime.isFinite ? max(resolvedTime, 0) : 0)
         restoreSteadyStateBufferingAfterFirstFrame()
     }
 
     private func scheduleRecoveryFrameCacheSeed() {
+        guard lastVideoFrameImage == nil else {
+            recoveryFrameCacheTask?.cancel()
+            recoveryFrameCacheTask = nil
+            return
+        }
         recoveryFrameCacheTask?.cancel()
         let generation = playbackGeneration
         let item = playerItem
@@ -3067,8 +3287,12 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
                       self.playerItem === item,
                       self.player.currentItem === item
                 else { return }
-                if let image = self.currentVideoFrameImage(), !image.biliLooksLikeBlackFrame {
-                    self.lastVideoFrameImage = image
+                if self.lastVideoFrameImage != nil {
+                    self.recoveryFrameCacheTask = nil
+                    return
+                }
+                _ = self.currentVideoFrameImage()
+                if self.lastVideoFrameImage != nil {
                     self.recoveryFrameCacheTask = nil
                     return
                 }
@@ -4704,12 +4928,9 @@ struct LocalHLSBridge: Sendable {
     }
 
     private nonisolated static func bootstrapFetchStrategy(urlCount: Int) -> HLSBootstrapFetchPolicy {
-        let strategy: HLSByteRangeFetchStrategy = PlaybackEnvironment.current.shouldPreferConservativePlayback
-            ? .sequential
-            : .fastFallback
-        return HLSBootstrapFetchPolicy(
-            fetchStrategy: strategy,
-            remoteRequestPolicy: .startupIndex(urlCount: urlCount)
+        HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(
+            urlCount: urlCount,
+            environment: PlaybackEnvironment.current
         )
     }
 
@@ -5085,13 +5306,15 @@ struct LocalHLSBridge: Sendable {
         videoTrack: HLSBridgeTrack,
         audioTrack: HLSBridgeTrack?,
         headers: [String: String],
-        around playbackTime: TimeInterval? = nil
+        around playbackTime: TimeInterval? = nil,
+        taskPriority: TaskPriority = .utility
     ) async -> Bool {
         await warmup(
             videoTracks: [videoTrack],
             audioTrack: audioTrack,
             headers: headers,
-            around: playbackTime
+            around: playbackTime,
+            taskPriority: taskPriority
         )
     }
 
@@ -5114,13 +5337,14 @@ struct LocalHLSBridge: Sendable {
         videoTracks: [HLSBridgeTrack],
         audioTrack: HLSBridgeTrack?,
         headers: [String: String],
-        around playbackTime: TimeInterval? = nil
+        around playbackTime: TimeInterval? = nil,
+        taskPriority: TaskPriority = .utility
     ) async -> Bool {
         let tracks = videoTracks + [audioTrack].compactMap { $0 }
         guard !tracks.isEmpty else { return false }
         return await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
             for track in tracks {
-                group.addTask(priority: .utility) {
+                group.addTask(priority: taskPriority) {
                     await warmup(track: track, headers: headers, around: playbackTime)
                 }
             }
@@ -5986,8 +6210,12 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                 requestData.append(data)
             }
 
-            if requestData.range(of: Data("\r\n\r\n".utf8)) != nil {
-                self.respond(to: connection, requestData: requestData)
+            if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
+                let singleRequestData = Data(requestData[..<headerEndRange.upperBound])
+                let trailingData = Data(requestData[headerEndRange.upperBound...])
+                self.respond(to: connection, requestData: singleRequestData, trailingData: trailingData)
+            } else if isComplete && requestData.isEmpty {
+                connection.cancel()
             } else if isComplete || requestData.count > 64 * 1024 {
                 self.sendError(400, reason: "Bad Request", to: connection)
             } else {
@@ -5996,7 +6224,21 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         }
     }
 
-    private func respond(to connection: NWConnection, requestData: Data) {
+    private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
+        guard isConnectionActive(ObjectIdentifier(connection)) else {
+            connection.cancel()
+            return
+        }
+        if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
+            let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
+            let remainingData = Data(bufferedData[headerEndRange.upperBound...])
+            respond(to: connection, requestData: singleRequestData, trailingData: remainingData)
+            return
+        }
+        receiveRequest(from: connection, accumulatedData: bufferedData)
+    }
+
+    private func respond(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
         let connectionID = ObjectIdentifier(connection)
         guard let request = HLSProxyRequest(data: requestData) else {
             sendError(400, reason: "Bad Request", to: connection)
@@ -6024,7 +6266,9 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                             playlistData,
                             contentType: "application/vnd.apple.mpegurl",
                             request: request,
-                            to: connection
+                            to: connection,
+                            closesConnection: request.shouldCloseConnection,
+                            trailingData: trailingData
                         )
                     }
                     PlayerMetricsLog.logger.info(
@@ -6083,7 +6327,9 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                         request: request,
                         totalLength: Int64(data.count),
                         servedRange: servedRange,
-                        to: connection
+                        to: connection,
+                        closesConnection: request.shouldCloseConnection,
+                        trailingData: trailingData
                     )
                 }
                 PlayerMetricsLog.logger.info(
@@ -6207,7 +6453,8 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         totalLength: Int64? = nil,
         servedRange: HTTPByteRange? = nil,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         let body = request.method == "HEAD" ? Data() : data
         var headers = [
@@ -6224,7 +6471,14 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         } else {
             statusLine = "HTTP/1.1 200 OK"
         }
-        sendResponse(statusLine: statusLine, headers: headers, body: body, to: connection, closesConnection: closesConnection)
+        sendResponse(
+            statusLine: statusLine,
+            headers: headers,
+            body: body,
+            to: connection,
+            closesConnection: closesConnection,
+            trailingData: trailingData
+        )
     }
 
     private func sendError(_ statusCode: Int, reason: String, to connection: NWConnection) {
@@ -6246,18 +6500,19 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         headers: [String: String],
         body: Data,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         let headerText = ([statusLine] + headers.map { "\($0.key): \($0.value)" })
             .joined(separator: "\r\n") + "\r\n\r\n"
         var response = Data(headerText.utf8)
         response.append(body)
-        connection.send(content: response, completion: .contentProcessed { [weak self] _ in
-            guard !closesConnection, let self else {
+        connection.send(content: response, completion: .contentProcessed { [weak self] error in
+            guard error == nil, !closesConnection, let self else {
                 connection.cancel()
                 return
             }
-            self.receiveRequest(from: connection, accumulatedData: Data())
+            self.continueReceiving(from: connection, bufferedData: trailingData)
         })
     }
 
@@ -6294,7 +6549,7 @@ private actor HLSRenditionCache {
     private let fileManager = FileManager.default
     private let rootURL: URL
     private var cache: [String: Entry] = [:]
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 220_000_000
+    private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
     private var pendingBuilds: [String: PendingBuild] = [:]
     private var storeCountSinceDiskTrim = 0
     private var diskTrimTask: Task<Void, Never>?
@@ -6327,7 +6582,23 @@ private actor HLSRenditionCache {
                 )
                 return (rendition, .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
-                let rendition = try await pendingBuild.task.value
+                let rescueTask = Task.detached(priority: .userInitiated) {
+                    try await builder()
+                }
+                let (rendition, rescued) = try await HLSCachePendingWaiter.race(
+                    existing: pendingBuild.task,
+                    rescue: rescueTask
+                )
+                if rescued {
+                    if pendingBuilds[key]?.id == pendingBuild.id {
+                        pendingBuilds[key] = nil
+                    }
+                    let entry = Entry(rendition: rendition, date: Date())
+                    cache[key] = entry
+                    storePersistedEntry(entry, for: key)
+                    trimIfNeeded()
+                    return (rendition, .miss)
+                }
                 return (rendition, .pending)
             } catch {
                 if pendingBuilds[key]?.id == pendingBuild.id {
@@ -6657,28 +6928,141 @@ private actor HLSRenditionCache {
     }
 }
 
-nonisolated private enum HLSCachePendingWaiter {
+nonisolated private final class PendingWaiterState<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+    private var finishedResult: Result<T, Error>?
+    private var remainingFailures: Int
+    private var lastError: Error?
+
+    init(expectedFailureCount: Int = 1) {
+        self.remainingFailures = max(expectedFailureCount, 1)
+    }
+
+    func install(_ continuation: CheckedContinuation<T, Error>) {
+        lock.lock()
+        if let result = finishedResult {
+            lock.unlock()
+            continuation.resume(with: result)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    @discardableResult
+    func succeed(_ value: T) -> Bool {
+        lock.lock()
+        guard finishedResult == nil else {
+            lock.unlock()
+            return false
+        }
+        finishedResult = .success(value)
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: value)
+        return true
+    }
+
+    @discardableResult
+    func fail(_ error: Error, immediate: Bool = false) -> Bool {
+        lock.lock()
+        guard finishedResult == nil else {
+            lock.unlock()
+            return false
+        }
+        lastError = error
+        remainingFailures -= 1
+        guard immediate || remainingFailures <= 0 else {
+            lock.unlock()
+            return false
+        }
+        let finalError = lastError ?? error
+        finishedResult = .failure(finalError)
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(throwing: finalError)
+        return true
+    }
+}
+
+nonisolated enum HLSCachePendingWaiter {
     enum Timeout: Error {
         case timedOut
     }
 
+    /// 真正支持在 `timeout` 到期时立即脱离慢 `Task.value` 返回超时（不会像 `withThrowingTaskGroup`
+    /// 那样在退出作用域时隐式死等非结构化 `task.value` 完成）。
     static func value<T: Sendable>(
         of task: Task<T, Error>,
         timeout: UInt64
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await task.value
-            }
-            group.addTask {
+        try Task.checkCancellation()
+        let state = PendingWaiterState<T>(expectedFailureCount: 1)
+        let timerTask = Task.detached(priority: .userInitiated) {
+            do {
                 try await Task.sleep(nanoseconds: timeout)
-                throw Timeout.timedOut
+                state.fail(Timeout.timedOut, immediate: true)
+            } catch {}
+        }
+        let watcherTask = Task.detached(priority: .userInitiated) {
+            do {
+                let value = try await task.value
+                timerTask.cancel()
+                state.succeed(value)
+            } catch {
+                timerTask.cancel()
+                state.fail(error, immediate: true)
             }
-            guard let value = try await group.next() else {
-                throw Timeout.timedOut
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                state.install(continuation)
             }
-            group.cancelAll()
-            return value
+        } onCancel: {
+            timerTask.cancel()
+            watcherTask.cancel()
+            state.fail(CancellationError(), immediate: true)
+        }
+    }
+
+    /// 当既有 `pending` 任务超过等待阈值时，并发发起高优救援任务并立刻返回最先成功者，
+    /// 绝不等待慢的 `existing.value` 结束。
+    static func race<T: Sendable>(
+        existing: Task<T, Error>,
+        rescue: Task<T, Error>
+    ) async throws -> (value: T, rescued: Bool) {
+        try Task.checkCancellation()
+        let state = PendingWaiterState<(value: T, rescued: Bool)>(expectedFailureCount: 2)
+        let existingWatcher = Task.detached(priority: .userInitiated) {
+            do {
+                let value = try await existing.value
+                if state.succeed((value: value, rescued: false)) {
+                    rescue.cancel()
+                }
+            } catch {
+                state.fail(error, immediate: false)
+            }
+        }
+        let rescueWatcher = Task.detached(priority: .userInitiated) {
+            do {
+                let value = try await rescue.value
+                _ = state.succeed((value: value, rescued: true))
+            } catch {
+                state.fail(error, immediate: false)
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                state.install(continuation)
+            }
+        } onCancel: {
+            rescue.cancel()
+            existingWatcher.cancel()
+            rescueWatcher.cancel()
+            state.fail(CancellationError(), immediate: true)
         }
     }
 }
@@ -6695,7 +7079,7 @@ private actor HLSBridgeRoutePlanCache {
 
     private let ttl: TimeInterval = 3 * 60
     private let maxCount = 12
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 220_000_000
+    private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
     private var cache: [String: Entry] = [:]
     private var pendingBuilds: [String: PendingBuild] = [:]
 
@@ -6716,7 +7100,21 @@ private actor HLSBridgeRoutePlanCache {
                 )
                 return (plan, .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
-                let plan = try await pendingBuild.task.value
+                let rescueTask = Task.detached(priority: .userInitiated) {
+                    try await builder()
+                }
+                let (plan, rescued) = try await HLSCachePendingWaiter.race(
+                    existing: pendingBuild.task,
+                    rescue: rescueTask
+                )
+                if rescued {
+                    if pendingBuilds[key]?.id == pendingBuild.id {
+                        pendingBuilds[key] = nil
+                    }
+                    cache[key] = Entry(plan: plan, date: Date())
+                    trimIfNeeded()
+                    return (plan, .skippedPending)
+                }
                 return (plan, .pending)
             } catch {
                 if pendingBuilds[key]?.id == pendingBuild.id {
@@ -7716,8 +8114,12 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 requestData.append(data)
             }
 
-            if requestData.range(of: Data("\r\n\r\n".utf8)) != nil {
-                self.respond(to: connection, requestData: requestData)
+            if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
+                let singleRequestData = Data(requestData[..<headerEndRange.upperBound])
+                let trailingData = Data(requestData[headerEndRange.upperBound...])
+                self.respond(to: connection, requestData: singleRequestData, trailingData: trailingData)
+            } else if isComplete && requestData.isEmpty {
+                connection.cancel()
             } else if isComplete || requestData.count > 64 * 1024 {
                 self.sendError(400, reason: "Bad Request", to: connection)
             } else {
@@ -7726,7 +8128,21 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         }
     }
 
-    nonisolated private func respond(to connection: NWConnection, requestData: Data) {
+    nonisolated private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
+        guard isConnectionActive(ObjectIdentifier(connection)) else {
+            connection.cancel()
+            return
+        }
+        if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
+            let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
+            let remainingData = Data(bufferedData[headerEndRange.upperBound...])
+            respond(to: connection, requestData: singleRequestData, trailingData: remainingData)
+            return
+        }
+        receiveRequest(from: connection, accumulatedData: bufferedData)
+    }
+
+    nonisolated private func respond(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
         let connectionID = ObjectIdentifier(connection)
         let requestStart = CACurrentMediaTime()
         guard let request = HLSProxyRequest(data: requestData) else {
@@ -7766,7 +8182,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 contentType: contentType,
                 request: request,
                 to: connection,
-                closesConnection: request.shouldCloseConnection
+                closesConnection: request.shouldCloseConnection,
+                trailingData: trailingData
             )
             Task.detached(priority: .utility) { [metricsID] in
                 await HLSProxyStartupMetrics.shared.record(
@@ -7788,7 +8205,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     request: request,
                     headers: headers,
                     connectionID: connectionID,
-                    to: connection
+                    to: connection,
+                    trailingData: trailingData
                 )
             }
         }
@@ -7803,7 +8221,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         request: HLSProxyRequest,
         headers: [String: String],
         connectionID: ObjectIdentifier,
-        to connection: NWConnection
+        to connection: NWConnection,
+        trailingData: Data = Data()
     ) async {
         let start = CACurrentMediaTime()
         let resolvedRange = request.range?.clamped(toLength: sourceRange.length)
@@ -7896,7 +8315,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     totalLength: sourceRange.length,
                     servedRange: resolvedRange,
                     to: connection,
-                    closesConnection: true
+                    closesConnection: request.shouldCloseConnection,
+                    trailingData: trailingData
                 )
             }
             return
@@ -7921,6 +8341,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     servedRange: resolvedRange,
                     connectionID: connectionID,
                     to: connection,
+                    trailingData: trailingData,
                     recoveryRequestID: recoveryRequestID
                 )
                 }
@@ -7937,6 +8358,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     servedRange: resolvedRange,
                     connectionID: connectionID,
                     to: connection,
+                    trailingData: trailingData,
                     recoveryRequestID: recoveryRequestID
                 )
                 #endif
@@ -8051,7 +8473,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     totalLength: sourceRange.length,
                     servedRange: resolvedRange,
                     to: connection,
-                    closesConnection: true
+                    closesConnection: request.shouldCloseConnection,
+                    trailingData: trailingData
                 )
             }
         } catch {
@@ -8241,7 +8664,9 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         headers: [String: String],
         totalLength: Int64,
         servedRange: HTTPByteRange?,
+        connectionID: ObjectIdentifier,
         to connection: NWConnection,
+        trailingData: Data = Data(),
         recoveryRequestID: String? = nil
     ) async throws {
         #if DEBUG
@@ -8249,12 +8674,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         #endif
         let networkClass = environment.networkClass
         let streamStart = CACurrentMediaTime()
+        let closesConnection = request.shouldCloseConnection || transform != nil
         let responseHeader = streamingHeaderData(
             contentType: contentType,
             request: request,
             responseLength: range.length,
             totalLength: totalLength,
-            servedRange: servedRange
+            servedRange: servedRange,
+            closesConnection: closesConnection
         )
         let startupMetricsID = metricsID
         #if DEBUG
@@ -8288,6 +8715,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             cacheLimit: Self.maxStreamingCacheBytes,
             startupChunkSize: startupChunkSize(for: request.path, transform: transform),
             transform: transform,
+            closesConnection: closesConnection,
             hedgeDelayNanoseconds: Self.startupHedgeDelayNanoseconds,
             onFirstByteReceived: onFirstByteReceived
         ) { bytes in
@@ -8298,6 +8726,15 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: streamStart),
                 source: "startupHedge"
             )
+        }
+        if result.keptConnectionAlive {
+            queue.async { [weak self] in
+                guard let self, self.isConnectionActive(connectionID) else {
+                    connection.cancel()
+                    return
+                }
+                self.continueReceiving(from: connection, bufferedData: trailingData)
+            }
         }
         #if DEBUG
         recoveryScope.event(recoveryTicket, "rangeComplete", source: "network", bytes: result.bytesReceived)
@@ -8400,6 +8837,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         servedRange: HTTPByteRange?,
         connectionID: ObjectIdentifier,
         to connection: NWConnection,
+        trailingData: Data = Data(),
         recoveryRequestID: String? = nil
     ) async throws {
         #if DEBUG
@@ -8430,7 +8868,9 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 headers: headers,
                 totalLength: totalLength,
                 servedRange: servedRange,
+                connectionID: connectionID,
                 to: connection,
+                trailingData: trailingData,
                 recoveryRequestID: recoveryRequestID
             )
             return
@@ -8461,7 +8901,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                         totalLength: totalLength,
                         servedRange: servedRange,
                         to: connection,
-                        closesConnection: true
+                        closesConnection: request.shouldCloseConnection,
+                        trailingData: trailingData
                     )
                 }
                 PlayerMetricsLog.logger.info(
@@ -8512,7 +8953,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                             totalLength: totalLength,
                             servedRange: servedRange,
                             to: connection,
-                            closesConnection: true
+                            closesConnection: request.shouldCloseConnection,
+                            trailingData: trailingData
                         )
                     }
                     PlayerMetricsLog.logger.info(
@@ -8554,12 +8996,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
 
             do {
                 let streamStart = CACurrentMediaTime()
+                let closesConnection = request.shouldCloseConnection || transform != nil
                 let responseHeader = streamingHeaderData(
                     contentType: contentType,
                     request: request,
                     responseLength: range.length,
                     totalLength: totalLength,
-                    servedRange: servedRange
+                    servedRange: servedRange,
+                    closesConnection: closesConnection
                 )
                 let startupMetricsID = metricsID
                 #if DEBUG
@@ -8593,6 +9037,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     cacheLimit: Self.maxStreamingCacheBytes,
                     startupChunkSize: startupChunkSize(for: request.path, transform: transform),
                     transform: transform,
+                    closesConnection: closesConnection,
                     onFirstByteReceived: onFirstByteReceived
                 ) { bytes in
                     await HLSProxyStartupMetrics.shared.record(
@@ -8602,6 +9047,15 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                         elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: streamStart),
                         source: "stream"
                     )
+                }
+                if streamResult.keptConnectionAlive {
+                    queue.async { [weak self] in
+                        guard let self, self.isConnectionActive(connectionID) else {
+                            connection.cancel()
+                            return
+                        }
+                        self.continueReceiving(from: connection, bufferedData: trailingData)
+                    }
                 }
                 let streamElapsed = PlayerMetricsLog.elapsedMilliseconds(since: streamStart)
                 let cacheData = streamResult.cachePayload
@@ -8735,7 +9189,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         request: HLSProxyRequest,
         responseLength: Int64,
         totalLength: Int64,
-        servedRange: HTTPByteRange?
+        servedRange: HTTPByteRange?,
+        closesConnection: Bool = true
     ) -> Data {
         HLSProxyHTTPResponseBuilder.dataResponse(
             contentType: contentType,
@@ -8743,7 +9198,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             responseLength: responseLength,
             totalLength: totalLength,
             servedRange: servedRange,
-            closesConnection: true
+            closesConnection: closesConnection
         ).headerData
     }
 
@@ -8754,7 +9209,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         totalLength: Int64? = nil,
         servedRange: HTTPByteRange? = nil,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         let body = request.method == "HEAD" ? Data() : data
         let response = HLSProxyHTTPResponseBuilder.dataResponse(
@@ -8770,7 +9226,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             headers: response.headers,
             body: body,
             to: connection,
-            closesConnection: closesConnection
+            closesConnection: closesConnection,
+            trailingData: trailingData
         )
     }
 
@@ -8790,7 +9247,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         responseLength: Int64,
         totalLength: Int64,
         servedRange: HTTPByteRange?,
-        to connection: NWConnection
+        to connection: NWConnection,
+        closesConnection: Bool = true
     ) async throws {
         let response = HLSProxyHTTPResponseBuilder.dataResponse(
             contentType: contentType,
@@ -8798,7 +9256,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             responseLength: responseLength,
             totalLength: totalLength,
             servedRange: servedRange,
-            closesConnection: true
+            closesConnection: closesConnection
         )
         try await sendContent(response.headerData, to: connection)
     }
@@ -8808,20 +9266,17 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         headers: [String: String],
         body: Data,
         to connection: NWConnection,
-        closesConnection: Bool = true
+        closesConnection: Bool = true,
+        trailingData: Data = Data()
     ) {
         var response = HLSProxyHTTPResponse(statusLine: statusLine, headers: headers).headerData
         response.append(body)
-        connection.send(content: response, completion: .contentProcessed { [weak self] _ in
-            guard !closesConnection, let self else {
+        connection.send(content: response, completion: .contentProcessed { [weak self] error in
+            guard error == nil, !closesConnection, let self else {
                 connection.cancel()
                 return
             }
-            guard self.isConnectionActive(ObjectIdentifier(connection)) else {
-                connection.cancel()
-                return
-            }
-            self.receiveRequest(from: connection, accumulatedData: Data())
+            self.continueReceiving(from: connection, bufferedData: trailingData)
         })
     }
 

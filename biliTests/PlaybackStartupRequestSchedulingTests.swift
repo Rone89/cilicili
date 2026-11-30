@@ -146,9 +146,9 @@ final class PlaybackStartupRequestSchedulingTests: XCTestCase {
         )
         XCTAssertEqual(
             decision.diagnosticMessage(piliPlusStyleEnabled: true),
-            "startupScheduler=adaptive mode=hedged primary=wbi fallback=webpage delay=0ms start=immediate cancel=promptWaiter+underlying"
+            "startupScheduler=adaptive mode=hedged primary=wbi fallback=webpage delay=280ms start=delayed cancel=promptWaiter+underlying"
         )
-        XCTAssertEqual(PiliPlusStylePlayURLSelectionExperiment.webpageHedgeDelayNanoseconds, 0)
+        XCTAssertEqual(PiliPlusStylePlayURLSelectionExperiment.webpageHedgeDelayNanoseconds, 280_000_000)
     }
 
     @MainActor

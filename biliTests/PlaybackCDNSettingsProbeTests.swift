@@ -15,6 +15,20 @@ final class PlaybackCDNSettingsProbeTests: XCTestCase {
             PlaybackCDNProbeVideo(bvid: "BVlatest", cid: 2)
         )
         XCTAssertNil(PlaybackCDNSettingsProbe.latestVideo(in: []))
+        XCTAssertEqual(
+            PlaybackCDNSettingsProbe.resolveProbeVideo(in: progress),
+            PlaybackCDNSettingsProbe.ResolvedProbeVideo(
+                video: PlaybackCDNProbeVideo(bvid: "BVlatest", cid: 2),
+                isFallbackSample: false
+            )
+        )
+        XCTAssertEqual(
+            PlaybackCDNSettingsProbe.resolveProbeVideo(in: []),
+            PlaybackCDNSettingsProbe.ResolvedProbeVideo(
+                video: PlaybackCDNSettingsProbe.fallbackSampleVideo,
+                isFallbackSample: true
+            )
+        )
     }
 
     func testKeepsSignedURLsAndActualBackupsWithoutInventingHosts() throws {

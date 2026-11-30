@@ -4,29 +4,21 @@ import Foundation
 @MainActor
 final class PlayerPerformanceSessionObserver: ObservableObject {
     @Published private(set) var session: PlayerPerformanceSession?
-    @Published private(set) var playbackAdaptationProfile: PlayerPlaybackAdaptationProfile
 
     private let store: PlayerPerformanceStore
     private let refreshDelayNanoseconds: UInt64
     private var metricsID: String?
-    private var isAutoOptimizationEnabled: Bool
     private var pendingRefreshTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
 
     init(
         metricsID: String?,
-        isAutoOptimizationEnabled: Bool = true,
         refreshDelayNanoseconds: UInt64 = 120_000_000
     ) {
         let store = PlayerPerformanceStore.shared
         self.metricsID = metricsID?.isEmpty == false ? metricsID : nil
-        self.isAutoOptimizationEnabled = isAutoOptimizationEnabled
         self.refreshDelayNanoseconds = refreshDelayNanoseconds
         self.store = store
-        self.playbackAdaptationProfile = store.playbackAdaptationProfile(
-            for: self.metricsID,
-            isEnabled: isAutoOptimizationEnabled
-        )
         refreshNow()
 
         store.updates
@@ -40,18 +32,13 @@ final class PlayerPerformanceSessionObserver: ObservableObject {
             .store(in: &cancellables)
     }
 
-    func updateContext(
-        metricsID: String?,
-        isAutoOptimizationEnabled: Bool? = nil
-    ) {
+    func updateContext(metricsID: String?) {
         let normalizedMetricsID = metricsID?.isEmpty == false ? metricsID : nil
-        let nextAutoOptimization = isAutoOptimizationEnabled ?? self.isAutoOptimizationEnabled
-        guard normalizedMetricsID != self.metricsID || nextAutoOptimization != self.isAutoOptimizationEnabled else {
+        guard normalizedMetricsID != self.metricsID else {
             return
         }
 
         self.metricsID = normalizedMetricsID
-        self.isAutoOptimizationEnabled = nextAutoOptimization
         refreshNow()
     }
 
@@ -75,14 +62,6 @@ final class PlayerPerformanceSessionObserver: ObservableObject {
         }
         if session != nextSession {
             session = nextSession
-        }
-
-        let nextProfile = store.playbackAdaptationProfile(
-            for: metricsID,
-            isEnabled: isAutoOptimizationEnabled
-        )
-        if playbackAdaptationProfile != nextProfile {
-            playbackAdaptationProfile = nextProfile
         }
     }
 

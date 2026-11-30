@@ -12,6 +12,9 @@ struct VideoDetailDanmakuLoadingState {
     var didFallbackToFullLoad = false
     var lastScheduleKey: DanmakuScheduleKey?
     var isUnderPlaybackLoad = false
+    var isClosedByOwner = false
+    var draftsByCID: [Int: String] = [:]
+    var lastSentAt: Date?
 }
 
 extension VideoDetailViewModel {
@@ -68,5 +71,20 @@ extension VideoDetailViewModel {
     var isDanmakuUnderPlaybackLoad: Bool {
         get { danmakuLoadingState.isUnderPlaybackLoad }
         set { danmakuLoadingState.isUnderPlaybackLoad = newValue }
+    }
+
+    var isDanmakuClosedByOwner: Bool {
+        get { danmakuLoadingState.isClosedByOwner }
+        set { danmakuLoadingState.isClosedByOwner = newValue }
+    }
+
+    var danmakuDraftsByCID: [Int: String] {
+        get { danmakuLoadingState.draftsByCID }
+        set { danmakuLoadingState.draftsByCID = newValue }
+    }
+
+    var lastDanmakuSentAt: Date? {
+        get { danmakuLoadingState.lastSentAt }
+        set { danmakuLoadingState.lastSentAt = newValue }
     }
 }

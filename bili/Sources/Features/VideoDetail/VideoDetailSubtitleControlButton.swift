@@ -26,10 +26,15 @@ struct VideoDetailSubtitleControlButton: UIViewRepresentable {
 
     func updateUIView(_ button: UIButton, context: Context) {
         context.coordinator.onSelect = onSelect
-        button.configuration = Self.configuration(
-            symbolName: store.selectedLan == nil ? "captions.bubble" : "captions.bubble.fill",
-            metrics: metrics
-        )
+        let symbolName = store.selectedLan == nil ? "captions.bubble" : "captions.bubble.fill"
+        if context.coordinator.lastSymbolName != symbolName || context.coordinator.lastIconSize != metrics.iconSize {
+            context.coordinator.lastSymbolName = symbolName
+            context.coordinator.lastIconSize = metrics.iconSize
+            button.configuration = Self.configuration(
+                symbolName: symbolName,
+                metrics: metrics
+            )
+        }
     }
 
     static func configuration(
@@ -51,6 +56,8 @@ struct VideoDetailSubtitleControlButton: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var onSelect: () -> Void
+        var lastSymbolName: String?
+        var lastIconSize: CGFloat?
         lazy var primaryAction = UIAction { [weak self] _ in
             self?.onSelect()
         }
@@ -87,17 +94,30 @@ struct VideoDetailSubtitleMenuButton: UIViewRepresentable {
     func updateUIView(_ button: UIButton, context: Context) {
         context.coordinator.onMenuWillOpen = onMenuWillOpen
         context.coordinator.onSelect = onSelect
-        button.configuration = VideoDetailSubtitleControlButton.configuration(
-            symbolName: store.selectedLan == nil ? "captions.bubble" : "captions.bubble.fill",
-            metrics: metrics
-        )
-        button.menu = context.coordinator.makeMenu(store: store)
+        let symbolName = store.selectedLan == nil ? "captions.bubble" : "captions.bubble.fill"
+        if context.coordinator.lastSymbolName != symbolName || context.coordinator.lastIconSize != metrics.iconSize {
+            context.coordinator.lastSymbolName = symbolName
+            context.coordinator.lastIconSize = metrics.iconSize
+            button.configuration = VideoDetailSubtitleControlButton.configuration(
+                symbolName: symbolName,
+                metrics: metrics
+            )
+        }
+        if context.coordinator.lastTracks != store.tracks || context.coordinator.lastSelectedLan != store.selectedLan || button.menu == nil {
+            context.coordinator.lastTracks = store.tracks
+            context.coordinator.lastSelectedLan = store.selectedLan
+            button.menu = context.coordinator.makeMenu(store: store)
+        }
     }
 
     @MainActor
     final class Coordinator {
         var onMenuWillOpen: () -> Void
         var onSelect: (String?) -> Void
+        var lastSymbolName: String?
+        var lastIconSize: CGFloat?
+        var lastTracks: [VideoSubtitleTrack]?
+        var lastSelectedLan: String?
         lazy var menuWillOpenAction = UIAction { [weak self] _ in
             self?.onMenuWillOpen()
         }

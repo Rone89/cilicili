@@ -21,13 +21,6 @@ extension VideoDetailViewModel {
         return detail.pages?.first(where: { $0.cid == selectedCID }) ?? detail.pages?.first
     }
 
-    var playbackAdaptationProfile: PlayerPlaybackAdaptationProfile {
-        PlayerPerformanceStore.shared.playbackAdaptationProfile(
-            for: detail.bvid,
-            isEnabled: libraryStore.isPlaybackAutoOptimizationEnabled
-        )
-    }
-
     var targetPlaybackPreferredQuality: Int? {
         libraryStore.effectivePreferredVideoQuality ?? LibraryStore.defaultPreferredVideoQuality
     }

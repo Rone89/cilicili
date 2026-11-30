@@ -13,14 +13,20 @@ extension VideoDetailDanmakuOverlayState {
                 guard let self,
                       playerViewModel?.isTerminated != true
                 else { return }
+                let wasVisible = self.isEffectivelyVisible
                 self.updateSnapshot {
                     $0.isEnabled = renderSnapshot.isDanmakuEnabled
                     $0.settings = renderSnapshot.effectiveSettings
                 }
-                guard self.sourceItemsRevision != renderSnapshot.itemsRevision else { return }
-                self.allItems = renderSnapshot.items
-                self.sourceItemsRevision = renderSnapshot.itemsRevision
-                self.lastWindowCenterBucket = nil
+                let becameVisible = !wasVisible && self.isEffectivelyVisible
+                let revisionChanged = self.sourceItemsRevision != renderSnapshot.itemsRevision
+                guard revisionChanged || becameVisible else { return }
+                if revisionChanged {
+                    self.allItems = renderSnapshot.items
+                    self.sourceItemsRevision = renderSnapshot.itemsRevision
+                    self.lastWindowCenterBucket = nil
+                }
+                guard self.isEffectivelyVisible else { return }
                 self.updateWindow(
                     around: playerViewModel?.playbackClock.currentTime ?? 0,
                     force: true
@@ -38,6 +44,7 @@ extension VideoDetailDanmakuOverlayState {
             .removeDuplicates()
             .sink { [weak self, weak playerViewModel] _ in
                 guard let self,
+                      self.isEffectivelyVisible,
                       let playerViewModel,
                       !playerViewModel.isTerminated
                 else { return }

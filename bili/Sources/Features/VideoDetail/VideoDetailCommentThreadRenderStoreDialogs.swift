@@ -21,7 +21,8 @@ extension VideoDetailCommentThreadRenderStore {
         let replies = dialogReplies(for: root, reply: reply, key: key)
         return VideoDetailCommentThreadDialogSnapshot(
             state: snapshot.dialogThreadStates[key] ?? .idle,
-            items: dialogDisplays(for: root, key: key, replies: replies)
+            items: dialogDisplays(for: root, key: key, replies: replies),
+            hasMore: snapshot.dialogThreadHasMore[key] ?? false
         )
     }
 }

@@ -4,7 +4,7 @@ Read [the development status](docs/DEVELOPMENT_STATUS.md) before continuing work
 
 # Local device workflow
 
-Follow [the local device workflow](docs/local-device-development.md): daily code changes, tests and log analysis run on the Mac; build locally and directly install the signed app on the iPhone. Use GitHub for commits/backups and full cloud regression at important milestones. Do not wait for a cloud IPA on every iteration. Keep signing overrides local.
+Follow [the local device workflow](docs/local-device-development.md): daily code changes, tests and log analysis run on the Mac; build locally and directly install the signed app on the iPhone. Always install to the test iPhone via `make device-install` (or `./scripts/install_device.sh`, with `SKIP_BUILD=1 ./scripts/install_device.sh` when re-signing an existing `.app` without rebuilding). Use GitHub for commits/backups and full cloud regression at important milestones. Do not wait for a cloud IPA on every iteration. Keep signing overrides local.
 
 # Xcode build cache rules
 

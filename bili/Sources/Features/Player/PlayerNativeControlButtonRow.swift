@@ -9,8 +9,10 @@ struct PlayerNativeControlButtonRow: View {
     let showsDanmakuButton: Bool
     let canToggleFullscreen: Bool
     let isFullscreenActive: Bool
+    var controlsLeadingAccessory: AnyView? = nil
     let controlsAccessory: AnyView?
     let controlsCenterAccessory: AnyView?
+    var hidesTimeLabel: Bool = false
     let actions: PlayerNativePlaybackControlsActions
 
     var body: some View {
@@ -26,7 +28,12 @@ struct PlayerNativeControlButtonRow: View {
                     )
                 }
 
-                if layout.showsTimeLabel {
+                if let controlsLeadingAccessory {
+                    controlsLeadingAccessory
+                        .frame(height: metrics.controlHeight)
+                }
+
+                if layout.showsTimeLabel && !hidesTimeLabel {
                     PlayerNativeTimeLabel(clock: clock, metrics: metrics)
                         .frame(
                             width: metrics.timeLabelWidth,

@@ -33,7 +33,7 @@ enum AppOrientationLock {
     static func restorePortrait(in scene: UIWindowScene? = nil) {
         let targetScenes = scenes(matching: scene)
         let compactPortraitScenes = targetScenes.filter { candidateScene in
-            let primaryWindow = candidateScene.windows.first { $0.participatesInAppOrientationChrome }
+            let primaryWindow = primaryOrientationWindow(in: candidateScene)
             return !AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: primaryWindow)
         }
         let needsGeometryUpdate = compactPortraitScenes.contains {
@@ -44,6 +44,42 @@ enum AppOrientationLock {
         requestInterfaceUpdates(in: targetScenes)
         guard needsGeometryUpdate else { return }
         requestGeometryUpdate(to: .portrait, in: compactPortraitScenes)
+    }
+
+    nonisolated static func shouldSnapSceneToPortraitOnDisplayTransition(
+        supportedOrientations: UIInterfaceOrientationMask,
+        allowsUnrestrictedRootOrientation: Bool,
+        isScenePortrait: Bool
+    ) -> Bool {
+        supportedOrientations == .portrait
+            && !allowsUnrestrictedRootOrientation
+            && !isScenePortrait
+    }
+
+    /// Refreshes UIKit's cached supported interface orientations after a fold/unfold
+    /// or foreground display transition (e.g. iPhone Duo inner <-> folded cover).
+    /// When no playback screen holds a landscape lease (`supportedOrientations == .portrait`),
+    /// automatically rotates a compact / Duo-cover scene back to portrait if it is landscape.
+    static func reconcileDisplayOrientation(in scene: UIWindowScene? = nil) {
+        let targetScenes = scenes(matching: scene)
+        guard !targetScenes.isEmpty else { return }
+        requestInterfaceUpdates(in: targetScenes)
+
+        let scenesToSnapPortrait = targetScenes.filter { candidateScene in
+            let primaryWindow = primaryOrientationWindow(in: candidateScene)
+            return shouldSnapSceneToPortraitOnDisplayTransition(
+                supportedOrientations: supportedOrientations,
+                allowsUnrestrictedRootOrientation: AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: primaryWindow),
+                isScenePortrait: candidateScene.effectiveGeometry.interfaceOrientation.isPortrait
+            )
+        }
+        guard !scenesToSnapPortrait.isEmpty else { return }
+        requestGeometryUpdate(to: .portrait, in: scenesToSnapPortrait)
+    }
+
+    private static func primaryOrientationWindow(in scene: UIWindowScene) -> UIWindow? {
+        scene.windows.first { $0.isKeyWindow && $0.participatesInAppOrientationChrome }
+            ?? scene.windows.first { $0.participatesInAppOrientationChrome }
     }
 
     static func requestGeometryUpdate(
@@ -181,6 +217,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func handleSceneWillEnterForeground(_ notification: Notification) {
+        if AppOrientationLock.supportedOrientations == .portrait {
+            AppOrientationLock.reconcileDisplayOrientation(in: notification.object as? UIWindowScene)
+        }
         let application = UIApplication.shared
         let context = Self.makeSceneLifecycleEvaluationContext(
             for: notification,

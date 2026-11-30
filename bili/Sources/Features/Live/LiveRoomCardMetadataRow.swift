@@ -1,21 +1,28 @@
 import SwiftUI
 
 struct LiveRoomCardMetadataRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let room: LiveRoom
     let title: String
     let anchorName: String
     let metadataText: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             StableVideoTitleText(
                 title,
-                style: .compactCard
+                style: .homeCompact
             )
-                .frame(minHeight: 36, alignment: .topLeading)
+                .frame(
+                    minHeight: StableVideoTitleText.minimumTwoLineHeight(
+                        for: .homeCompact,
+                        dynamicTypeSize: dynamicTypeSize
+                    ),
+                    alignment: .topLeading
+                )
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 AvatarRemoteImage(urlString: room.face, pixelSize: 48) {
                     Image(systemName: "person.crop.circle.fill")
                         .font(.system(size: 13, weight: .medium))
@@ -23,11 +30,10 @@ struct LiveRoomCardMetadataRow: View {
                 }
                 .frame(width: 14, height: 14)
                 .clipShape(Circle())
-                .mediaShadow(.subtle)
 
                 Text(anchorName)
-                    .appTypography(.compactAuthor, fallback: .caption2)
-                    .foregroundStyle(.secondary)
+                    .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                    .foregroundStyle(CommentPalette.authorName)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
@@ -35,8 +41,9 @@ struct LiveRoomCardMetadataRow: View {
                     Spacer(minLength: 6)
 
                     Text(metadataText)
-                        .appTypography(.tertiaryMetadata, fallback: .caption2)
-                        .foregroundStyle(.secondary)
+                        .appTypography(.homeCardMeta, fallback: .caption)
+                        .monospacedDigit()
+                        .foregroundStyle(CommentPalette.secondaryMeta)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }

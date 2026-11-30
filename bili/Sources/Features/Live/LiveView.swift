@@ -14,12 +14,12 @@ struct LiveView: View {
         LiveFeedScreenContent(holder: holder)
         .environment(\.feedChromeTitleState, titleState)
         .contentMargins(.top, 12, for: .scrollContent)
+        .rootFloatingFeedTitle(
+            AppTab.live.title,
+            state: titleState,
+            accessibilityID: "live.feed.title"
+        )
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                FeedToolbarTitle(title: AppTab.live.title, state: titleState, accessibilityID: "live.feed.title")
-            }
-            .sharedBackgroundVisibility(.hidden)
-
             ToolbarItem(placement: .topBarTrailing) {
                 LiveRefreshToolbarButton(isLoading: isLoading, onRefresh: refresh)
             }
@@ -40,7 +40,6 @@ struct LiveView: View {
 
 struct LiveFeedScreenContent: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     @ObservedObject var holder: LiveViewModelHolder
 
     var body: some View {
@@ -49,7 +48,7 @@ struct LiveFeedScreenContent: View {
         } else {
             ScrollView {
                 LiveFeedSkeletonList()
-                    .padding(.horizontal, libraryStore.standardPageHorizontalInset)
+                    .padding(.horizontal, LibraryStore.standardPageHorizontalInset)
             }
             .rootFloatingTabBarContentPadding()
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)

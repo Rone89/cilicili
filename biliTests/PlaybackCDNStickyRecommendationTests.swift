@@ -103,6 +103,39 @@ final class PlaybackCDNStickyRecommendationTests: XCTestCase {
     }
 
     @MainActor
+    func testThrottledCurrentNodeSwitchesEvenWithSmallLatencyGap() {
+        let previous = snapshot(recommended: .ali, results: [result(.ali, elapsed: 40)])
+        let refreshed = snapshot(
+            recommended: .hw,
+            results: [
+                PlaybackCDNProbeResult(
+                    preference: .hw,
+                    elapsedMilliseconds: 55,
+                    didSucceed: true,
+                    errorDescription: nil,
+                    probeMode: .realPlaybackURL,
+                    measuredBytes: 262_144,
+                    downloadKilobytesPerSecond: 9_600
+                ),
+                PlaybackCDNProbeResult(
+                    preference: .ali,
+                    elapsedMilliseconds: 40,
+                    didSucceed: true,
+                    errorDescription: nil,
+                    probeMode: .realPlaybackURL,
+                    measuredBytes: 262_144,
+                    downloadKilobytesPerSecond: 280
+                )
+            ]
+        )
+
+        XCTAssertEqual(
+            refreshed.stabilizedRecommendation(previous: previous).recommendedPreference,
+            .hw
+        )
+    }
+
+    @MainActor
     private func snapshot(
         recommended: PlaybackCDNPreference?,
         results: [PlaybackCDNProbeResult]

@@ -15,14 +15,6 @@ struct PlaybackNetworkDiagnosticsLifecycleActions {
 
     @MainActor
     func handleMetricsChanged(_ metricsID: String) {
-        configuration.updatePerformanceContext(
-            metricsID,
-            configuration.isAutoOptimizationEnabled
-        )
-    }
-
-    @MainActor
-    func handleAutoOptimizationChanged(_ isEnabled: Bool) {
-        configuration.updateAutoOptimizationContext(isEnabled)
+        configuration.updatePerformanceContext(metricsID)
     }
 }

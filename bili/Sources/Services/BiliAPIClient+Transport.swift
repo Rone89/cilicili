@@ -2,6 +2,14 @@ import CryptoKit
 import Foundation
 import Security
 
+nonisolated protocol BiliCacheableAPIResponse {
+    var shouldCacheResponseData: Bool { get }
+}
+
+extension BiliResponse: BiliCacheableAPIResponse {
+    var shouldCacheResponseData: Bool { code == 0 }
+}
+
 extension BiliAPIClient {
     func transportSession() -> URLSession {
         session
@@ -53,6 +61,7 @@ extension BiliAPIClient {
         {
             refreshResponseCacheInBackground(
                 request,
+                responseType: T.self,
                 cacheKey: responseCacheKey,
                 policy: responseCachePolicy,
                 priority: priority,
@@ -65,7 +74,8 @@ extension BiliAPIClient {
             let data = try await readData(for: request, priority: priority)
             guard !data.isEmpty else { throw BiliAPIError.emptyData }
             let decoded: T = try await Self.decode(data, priority: priority)
-            if let responseCachePolicy, let responseCacheKey {
+            let shouldCache = (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
+            if shouldCache, let responseCachePolicy, let responseCacheKey {
                 await BiliAPIResponseMemoryCache.shared.store(
                     data,
                     for: responseCacheKey,
@@ -305,8 +315,9 @@ extension BiliAPIClient {
         try await decode(T.self, from: data, priority: priority)
     }
 
-    private func refreshResponseCacheInBackground(
+    private func refreshResponseCacheInBackground<T: Decodable & Sendable>(
         _ request: URLRequest,
+        responseType _: T.Type,
         cacheKey: String,
         policy: BiliAPIResponseCachePolicy,
         priority: Float,
@@ -316,6 +327,10 @@ extension BiliAPIClient {
             do {
                 let data = try await readData(for: request, priority: priority)
                 guard !data.isEmpty else { return }
+                let decoded: T = try await Self.decode(data, priority: priority)
+                guard (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true else {
+                    return
+                }
                 await BiliAPIResponseMemoryCache.shared.store(data, for: cacheKey, policy: policy)
                 responseDataObserver?(data)
             } catch {
@@ -328,16 +343,17 @@ extension BiliAPIClient {
         for request: URLRequest,
         priority: Float
     ) async throws -> Data {
-        guard let key = Self.readRequestCoalescingKey(for: request, priority: priority) else {
+        guard let key = Self.readRequestCoalescingKey(for: request) else {
             return try await data(for: request, priority: priority).0
         }
 
         let session = transportSession()
-        return try await BiliReadRequestCoalescer.shared.data(for: key) {
+        return try await BiliReadRequestCoalescer.shared.data(for: key, priority: priority) { priorityHandle in
             try await Self.performReadRequest(
                 session: session,
                 request: request,
-                priority: priority
+                priority: priority,
+                priorityHandle: priorityHandle
             )
         }
     }
@@ -345,7 +361,8 @@ extension BiliAPIClient {
     private nonisolated static func performReadRequest(
         session: URLSession,
         request: URLRequest,
-        priority: Float
+        priority: Float,
+        priorityHandle: BiliNetworkTaskPriorityHandle?
     ) async throws -> Data {
         var request = request
         request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
@@ -353,15 +370,36 @@ extension BiliAPIClient {
             session: session,
             request: request,
             priority: priority,
+            priorityHandle: priorityHandle,
             policy: .api
         )
         ResourceCacheAutoTrim.schedule()
         return data
     }
 
-    private nonisolated static func readRequestCoalescingKey(
-        for request: URLRequest,
-        priority: Float
+    nonisolated static func canonicalCacheURLString(for url: URL) -> String {
+        guard let query = url.query,
+            query.contains("wts=") || query.contains("w_rid=")
+        else {
+            return url.absoluteString
+        }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            let items = components.queryItems
+        else {
+            return url.absoluteString
+        }
+        let filtered = items
+            .filter { $0.name != "wts" && $0.name != "w_rid" }
+            .sorted { lhs, rhs in
+                if lhs.name != rhs.name { return lhs.name < rhs.name }
+                return (lhs.value ?? "") < (rhs.value ?? "")
+            }
+        components.queryItems = filtered.isEmpty ? nil : filtered
+        return components.url?.absoluteString ?? url.absoluteString
+    }
+
+    nonisolated static func readRequestCoalescingKey(
+        for request: URLRequest
     ) -> String? {
         guard let url = request.url,
             (request.httpMethod ?? "GET").uppercased() == "GET"
@@ -373,23 +411,21 @@ extension BiliAPIClient {
             .map { "\($0.0)=\($0.1)" }
             .joined(separator: "\n")
         let material = [
-            url.absoluteString,
+            canonicalCacheURLString(for: url),
             "cache=\(request.cachePolicy.rawValue)",
-            "timeout=\(request.timeoutInterval)",
-            "priority=\(priority)",
             headers,
         ].joined(separator: "\n")
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private nonisolated static func responseCacheKey(for request: URLRequest) -> String? {
+    nonisolated static func responseCacheKey(for request: URLRequest) -> String? {
         guard let url = request.url else { return nil }
         let userAgent = request.value(forHTTPHeaderField: "User-Agent") ?? ""
         let referer = request.value(forHTTPHeaderField: "Referer") ?? ""
         let cookieScope = responseCacheCookieScope(request.value(forHTTPHeaderField: "Cookie") ?? "")
         return [
-            url.absoluteString,
+            canonicalCacheURLString(for: url),
             "ua:\(userAgent)",
             "ref:\(referer)",
             "cookie:\(cookieScope)",

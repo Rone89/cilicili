@@ -31,6 +31,7 @@ final class MetalDanmakuTimeline {
     }
 
     private(set) var active: [Entry] = []
+    private var activeIDs = Set<String>()
     private(set) var revision = 0
     private var items: [DanmakuItem] = []
     private var lastTime: TimeInterval?
@@ -64,6 +65,7 @@ final class MetalDanmakuTimeline {
         guard canPreserveActiveEntries(withNormalizedItems: normalized, at: time) else { return false }
         items = normalized
         active.removeAll { $0.endTime <= time }
+        syncActiveIDs()
         cursor = index(after: time)
         lastTime = time
         nextExpiry = active.map(\.endTime).min() ?? .infinity
@@ -77,6 +79,7 @@ final class MetalDanmakuTimeline {
         guard time.isFinite else { return }
         items = normalizedItems(updatedItems)
         active.removeAll { $0.endTime <= time }
+        syncActiveIDs()
         cursor = index(after: time)
         lastTime = time
         nextExpiry = active.map(\.endTime).min() ?? .infinity
@@ -104,6 +107,7 @@ final class MetalDanmakuTimeline {
             )
         }
         nextExpiry = active.map(\.endTime).min() ?? .infinity
+        syncActiveIDs()
         lastTime = time
         revision &+= 1
     }
@@ -150,6 +154,7 @@ final class MetalDanmakuTimeline {
             )
         }
         nextExpiry = active.map(\.endTime).min() ?? .infinity
+        syncActiveIDs()
         lastTime = time
         revision &+= 1
     }
@@ -266,6 +271,7 @@ final class MetalDanmakuTimeline {
         }
         if time >= nextExpiry {
             active.removeAll { $0.endTime <= time }
+            syncActiveIDs()
             nextExpiry = active.map(\.endTime).min() ?? .infinity
             revision &+= 1
         }
@@ -279,10 +285,18 @@ final class MetalDanmakuTimeline {
 
     func clear() {
         active.removeAll(keepingCapacity: true)
+        activeIDs.removeAll(keepingCapacity: true)
         lastTime = nil
         cursor = 0
         nextExpiry = .infinity
         revision &+= 1
+    }
+
+    private func syncActiveIDs() {
+        activeIDs.removeAll(keepingCapacity: true)
+        for entry in active {
+            activeIDs.insert(entry.item.id)
+        }
     }
 
     private func admit(_ item: DanmakuItem, at time: TimeInterval,
@@ -291,7 +305,7 @@ final class MetalDanmakuTimeline {
               active.count < maximumActiveCount,
               DanmakuRenderPolicy.supports(item, settings: settings),
               time >= item.time,
-              !active.contains(where: { $0.item.id == item.id }),
+              !activeIDs.contains(item.id),
               let size = measure(item), size.width.isFinite, size.height.isFinite,
               size.width > 0, size.height > 0 else { return }
         let duration = DanmakuRenderPolicy.duration(for: item, viewportWidth: viewport.width)
@@ -306,25 +320,43 @@ final class MetalDanmakuTimeline {
         guard lanes > 0 else { return }
         let velocity: CGFloat = item.isScrolling ? (viewport.width + size.width) / duration : 0
         let startX = item.isScrolling ? viewport.width : (viewport.width - size.width) / 2
-        let candidates = item.isBottomAnchored ? Array((0..<lanes).reversed()) : Array(0..<lanes)
         var chosen: Entry?
         var bestCount = Int.max
-        for lane in candidates {
+        let allowsOverlap = settings.danmakuKit.allowsDanmakuOverlap
+        for step in 0..<lanes {
+            let lane = item.isBottomAnchored ? (lanes - 1 - step) : step
             let y = item.isBottomAnchored
                 ? top + usable - area + CGFloat(lane) * height
                 : top + CGFloat(lane) * height
             let entry = Entry(item: item, size: size, lane: lane, startX: startX, y: y,
                               velocity: velocity, endTime: item.time + duration)
-            let overlappingRows = active.filter { $0.y < y + size.height && $0.y + $0.size.height > y }
-            if settings.danmakuKit.allowsDanmakuOverlap {
-                if overlappingRows.count < bestCount { chosen = entry; bestCount = overlappingRows.count }
-            } else if overlappingRows.allSatisfy({ !willCollide($0, entry, at: time) }) {
-                chosen = entry
-                break
+            if allowsOverlap {
+                var overlapCount = 0
+                for existing in active where existing.y < y + size.height && existing.y + existing.size.height > y {
+                    overlapCount += 1
+                }
+                if overlapCount < bestCount {
+                    chosen = entry
+                    bestCount = overlapCount
+                    if overlapCount == 0 { break }
+                }
+            } else {
+                var collides = false
+                for existing in active where existing.y < y + size.height && existing.y + existing.size.height > y {
+                    if willCollide(existing, entry, at: time) {
+                        collides = true
+                        break
+                    }
+                }
+                if !collides {
+                    chosen = entry
+                    break
+                }
             }
         }
         guard let chosen else { return }
         active.append(chosen)
+        activeIDs.insert(chosen.item.id)
         nextExpiry = min(nextExpiry, chosen.endTime)
         revision &+= 1
     }

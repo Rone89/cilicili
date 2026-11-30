@@ -69,6 +69,7 @@ final class UploaderViewModel: ObservableObject {
     private let viewerSnapshot: BiliAPIClient.RequestSnapshot
     private let uploaderVideosTimeoutNanoseconds: UInt64 = 8_000_000_000
     private var isLoadingSpaceOverview = false
+    private var videoCoverPrefetchTask: Task<Void, Never>?
     private var page = 1
     private var videoCursor: UploaderVideoPageCursor?
     private var dynamicOffset: String?
@@ -134,11 +135,12 @@ final class UploaderViewModel: ObservableObject {
             }
         }
         guard isCurrentViewerContext, !Task.isCancelled else { return }
-        if spaceOverviewState == .loaded, spaceOverview?.profile.following == nil {
+        if spaceOverviewState == .loaded && spaceOverview?.profile.following == nil {
             await loadViewerRelation(force: force)
         }
-        // Sequential, bounded preview requests only when the APP aggregation omitted usable data.
+        guard isCurrentViewerContext, !Task.isCancelled else { return }
         await loadOwnSpaceFavorites(force: force)
+        guard isCurrentViewerContext, !Task.isCancelled else { return }
         await loadOwnSpaceBangumi(force: force)
     }
 
@@ -302,6 +304,7 @@ final class UploaderViewModel: ObservableObject {
             let result = try await fetchUploaderVideosWithTimeout(page: page)
             guard canApplyResponse else { return }
             applyVideoPage(result, appending: false)
+            scheduleVideoCoverPrefetch(for: result.videos)
             state = .loaded
         } catch {
             guard canApplyResponse else { return }
@@ -309,11 +312,14 @@ final class UploaderViewModel: ObservableObject {
         }
     }
 
+    private static let paginationPrefetchWindow = 6
+
     func loadMoreIfNeeded(current video: VideoItem?) async {
         guard isCurrentViewerContext, let video,
-              videos.last?.id == video.id,
               hasMoreVideos,
-              !state.isLoading
+              !state.isLoading,
+              let index = videos.lastIndex(where: { $0.id == video.id }),
+              index >= max(0, videos.count - Self.paginationPrefetchWindow)
         else { return }
         state = .loading
         var didApplyResponse = false
@@ -328,6 +334,7 @@ final class UploaderViewModel: ObservableObject {
             let result = try await fetchUploaderVideosWithTimeout(page: page)
             guard canApplyResponse else { return }
             applyVideoPage(result, appending: true)
+            scheduleVideoCoverPrefetch(for: result.videos)
             didApplyResponse = true
             state = .loaded
         } catch {
@@ -339,9 +346,31 @@ final class UploaderViewModel: ObservableObject {
 
     func changeVideoOrder(_ order: UploaderVideoOrder) async {
         guard isCurrentViewerContext, order != videoOrder, !state.isLoading else { return }
+        videoCoverPrefetchTask?.cancel()
+        videoCoverPrefetchTask = nil
         videoOrder = order
         videos = []
         await refresh()
+    }
+
+    private func scheduleVideoCoverPrefetch(for incomingVideos: [VideoItem]) {
+        let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let limit = isConservative ? 4 : 8
+        let sources = incomingVideos.prefix(limit).compactMap { video -> RemoteImageSource? in
+            guard let pic = video.pic?.normalizedBiliURL(),
+                  let url = URL(string: pic.biliCoverThumbnailURL(width: 480, height: 270))
+            else { return nil }
+            return RemoteImageSource(url: url, fallbackURL: URL(string: pic))
+        }
+        guard !sources.isEmpty else { return }
+        videoCoverPrefetchTask?.cancel()
+        videoCoverPrefetchTask = Task(priority: .utility) {
+            await RemoteImageCache.shared.prefetch(
+                sources,
+                targetPixelSize: 480,
+                maximumConcurrentLoads: isConservative ? 1 : 2
+            )
+        }
     }
 
     var hasMoreDynamicItems: Bool {

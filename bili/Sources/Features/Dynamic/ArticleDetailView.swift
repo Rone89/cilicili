@@ -92,9 +92,10 @@ private struct ArticleDetailView: View {
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
-    @State private var replySheetComment: Comment?
+    @State private var replySheetPresentation: DynamicCommentRepliesSheetPresentation?
     @State private var richCommentComposerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
+    @StateObject private var commentActionCoordinator = CommentActionCoordinator()
 
     init(route: ArticleRoute, detail: ArticleDetail, api: BiliAPIClient) {
         self.route = route
@@ -214,7 +215,23 @@ private struct ArticleDetailView: View {
                             Task { await commentsViewModel.selectSort(sort) }
                         },
                         showReplies: { comment in
-                            replySheetComment = comment
+                            replySheetPresentation = DynamicCommentRepliesSheetPresentation(
+                                rootComment: comment,
+                                initialReplyID: nil
+                            )
+                        },
+                        showReplyInThread: { root, reply in
+                            replySheetPresentation = DynamicCommentRepliesSheetPresentation(
+                                rootComment: root,
+                                initialReplyID: reply.id,
+                                initialDialogReply: VideoDetailCommentReplyDialogEligibility.initialDialogReply(
+                                    for: reply,
+                                    rootComment: root
+                                )
+                            )
+                        },
+                        openCommentComposer: {
+                            richCommentComposerTarget = .dynamic
                         },
                         replyToComment: { root, parent in
                             richCommentComposerTarget = .reply(root: root, parent: parent)
@@ -230,8 +247,7 @@ private struct ArticleDetailView: View {
         }
         .defersRemoteImageLoadsDuringFastScroll()
         .scrollIndicators(.hidden)
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .nativeBottomScrollEdgeBlur()
+        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil)
         .background(Color(.systemBackground))
         .toolbar {
@@ -268,38 +284,77 @@ private struct ArticleDetailView: View {
                     type: detail.commentType ?? route.commentType,
                     referer: detail.webURL?.absoluteString ?? route.webURL?.absoluteString ?? ""
                 ),
+                extras: composerExtras,
                 submit: { submissionTarget, message, pictures in
                     try await submitComment(submissionTarget, message, pictures: pictures)
+                },
+                submitWithMetadata: { submissionTarget, message, pictures, metadata in
+                    try await submitComment(
+                        submissionTarget,
+                        message,
+                        pictures: pictures,
+                        metadata: metadata
+                    )
                 }
             )
             .allowsHitTesting(false)
         }
         .environment(\.commentContentOwnerMID, detail.authorMID)
+        .environment(
+            \.commentModerationContext,
+            commentsViewModel.makeCommentModerationContext(
+                contentOwnerMID: detail.authorMID,
+                referer: detail.webURL?.absoluteString ?? route.webURL?.absoluteString ?? "",
+                onToast: { message in
+                    commentActionCoordinator.showToast(message)
+                }
+            )
+        )
+        .commentActionModals(
+            coordinator: commentActionCoordinator,
+            libraryStore: libraryStore
+        )
         .commentLikeTarget(
             oid: detail.commentOID ?? route.commentOID,
             type: detail.commentType ?? route.commentType,
             referer: detail.webURL?.absoluteString ?? route.webURL?.absoluteString ?? ""
         )
         .task(id: detail.commentOID ?? route.commentOID) {
-            commentsViewModel.setBlocksGoodsComments(libraryStore.blocksGoodsComments)
+            commentsViewModel.setFilterPolicy(libraryStore.commentFilterPolicy)
             await commentsViewModel.loadInitial()
         }
-        .onChange(of: libraryStore.blocksGoodsComments) { _, isEnabled in
-            commentsViewModel.setBlocksGoodsComments(isEnabled)
+        .onChange(of: libraryStore.commentFilterPolicy) { _, policy in
+            commentsViewModel.setFilterPolicy(policy)
         }
         .refreshable {
             await commentsViewModel.reload()
         }
-        .sheet(item: $replySheetComment) { comment in
+        .sheet(item: $replySheetPresentation) { presentation in
             DynamicCommentRepliesSheet(
-                rootComment: comment,
+                rootComment: presentation.rootComment,
                 replyStore: commentsViewModel.replyStore,
                 api: api,
+                initialReplyID: presentation.initialReplyID,
+                initialDialogReply: presentation.initialDialogReply,
+                composerExtras: composerExtras,
                 submitReply: { target, message, pictures in
                     try await submitComment(target, message, pictures: pictures)
+                },
+                submitReplyWithMetadata: { target, message, pictures, metadata in
+                    try await submitComment(target, message, pictures: pictures, metadata: metadata)
                 }
             )
             .environment(\.commentContentOwnerMID, detail.authorMID)
+            .environment(
+                \.commentModerationContext,
+                commentsViewModel.makeCommentModerationContext(
+                    contentOwnerMID: detail.authorMID,
+                    referer: detail.webURL?.absoluteString ?? route.webURL?.absoluteString ?? "",
+                    onToast: { message in
+                        commentActionCoordinator.showToast(message)
+                    }
+                )
+            )
             .commentLikeTarget(
                 oid: detail.commentOID ?? route.commentOID,
                 type: detail.commentType ?? route.commentType,
@@ -310,25 +365,40 @@ private struct ArticleDetailView: View {
         }
     }
 
+    private var composerExtras: RichCommentComposerExtras {
+        RichCommentComposerExtras.suggestedAuthor(
+            mid: detail.authorMID,
+            name: detail.authorName,
+            face: detail.authorAvatarURL?.absoluteString
+        )
+    }
+
     private func submitComment(
         _ target: DynamicCommentComposerTarget,
         _ message: String,
-        pictures: [DynamicCommentImage]? = nil
+        pictures: [DynamicCommentImage]? = nil,
+        metadata: RichCommentSubmissionMetadata = .empty
     ) async throws {
         guard let oid = detail.commentOID ?? route.commentOID,
               let type = detail.commentType ?? route.commentType else {
             throw BiliAPIError.missingPayload
         }
-        try await api.addDynamicComment(
+        let inserted = try await api.addDynamicComment(
             oid: oid,
             type: type,
             message: message,
             root: target.rootID,
             parent: target.parentID,
-            pictures: pictures
+            pictures: target.rootID == nil ? pictures : nil,
+            atNameToMid: metadata.atNameToMid.isEmpty ? nil : metadata.atNameToMid,
+            syncToDynamic: metadata.syncToDynamic
         )
-        commentsViewModel.registerSubmittedComment()
-        await commentsViewModel.reload()
+        if let inserted {
+            commentsViewModel.insertSubmittedComment(inserted, target: target)
+        } else {
+            commentsViewModel.registerSubmittedComment()
+            await commentsViewModel.reload()
+        }
     }
 
     private var hasMetadata: Bool {

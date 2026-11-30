@@ -14,6 +14,7 @@ final class AppDependencies: ObservableObject {
     private var sessionCancellables = Set<AnyCancellable>()
     private var hasScheduledStartupWork = false
     private var hasCompletedStartupMaintenance = false
+    private var earlyHomeRecommendPrefetchTask: Task<Void, Never>?
     private var startupWarmupTask: Task<Void, Never>?
     private var startupMaintenanceTask: Task<Void, Never>?
     private let playbackNetworkRefreshCoordinator = PlaybackNetworkRefreshCoordinator()
@@ -95,7 +96,12 @@ final class AppDependencies: ObservableObject {
             }
             .store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
-            .sink { _ in HomeFeedSnapshotStorage.shared.flushPendingSaves() }
+            .sink { [weak self] _ in
+                HomeFeedSnapshotStorage.shared.flushPendingSaves()
+                StageOneBaselineMetricsStore.shared.flushPendingSaves()
+                HomeRecommendFeedbackCenter.shared.flushPendingSaves()
+                self?.homeRecommendDiagnosticsStore.flushPendingSaves()
+            }
             .store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
@@ -104,11 +110,63 @@ final class AppDependencies: ObservableObject {
                 }
             }
             .store(in: &sessionCancellables)
+        beginEarlyHomeRecommendPrefetchIfEligible()
     }
 
     deinit {
+        earlyHomeRecommendPrefetchTask?.cancel()
         startupWarmupTask?.cancel()
         startupMaintenanceTask?.cancel()
+    }
+
+    nonisolated static func needsImmediateWBIWarmup(
+        for feedSource: HomeRecommendFeedSourcePreference
+    ) -> Bool {
+        feedSource == .web
+    }
+
+    nonisolated static func shouldRunEarlyHomeRecommendPrefetch(
+        feedSource: HomeRecommendFeedSourcePreference,
+        guestModeEnabled: Bool,
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if environment["XCTestConfigurationFilePath"] != nil {
+            return false
+        }
+        if arguments.contains("--start-detail")
+            || arguments.contains("--start-live-room")
+            || arguments.contains("--start-uploader-mid")
+            || arguments.contains("--ui-test-fixture")
+        {
+            return false
+        }
+        if let tabIndex = arguments.firstIndex(of: "--start-tab"),
+           arguments.indices.contains(arguments.index(after: tabIndex)) {
+            let value = arguments[arguments.index(after: tabIndex)]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if !value.isEmpty && value != "home" {
+                return false
+            }
+        }
+        if feedSource == .web && guestModeEnabled {
+            return false
+        }
+        return true
+    }
+
+    private func beginEarlyHomeRecommendPrefetchIfEligible() {
+        guard UITestFixtureScenario.current == nil,
+              Self.shouldRunEarlyHomeRecommendPrefetch(
+                  feedSource: libraryStore.homeRecommendFeedSourcePreference,
+                  guestModeEnabled: libraryStore.guestModeEnabled
+              )
+        else { return }
+        let api = api
+        earlyHomeRecommendPrefetchTask = Task(priority: .userInitiated) {
+            await api.prewarmInitialRecommendFeed()
+        }
     }
 
     func refreshPlaybackCDNProbeIfNeeded() {
@@ -120,6 +178,7 @@ final class AppDependencies: ObservableObject {
     }
 
     func scheduleStartupWorkIfNeeded() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard !hasScheduledStartupWork else { return }
         hasScheduledStartupWork = true
         StageOneBaselineMetricsStore.shared.markStartupWarmupStarted()
@@ -130,29 +189,60 @@ final class AppDependencies: ObservableObject {
             multiAccountEnabled: libraryStore.multiAccountEnabled
         )
         let shouldPrewarmDynamicFeed = sessionStore.isLoggedIn
+        let needsImmediateWBIWarmup = Self.needsImmediateWBIWarmup(
+            for: libraryStore.homeRecommendFeedSourcePreference
+        )
         startupWarmupTask = Task(priority: .utility) {
-            async let startupResources: Void = api.prewarmStartupResources()
+            if needsImmediateWBIWarmup {
+                await api.prewarmStartupResources()
+                guard !Task.isCancelled else { return }
+            }
+            await Self.waitForColdStartForegroundWindowIfNeeded(initialGraceNanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            if !needsImmediateWBIWarmup {
+                await api.prewarmStartupResources()
+                guard !Task.isCancelled else { return }
+            }
             if shouldPrewarmDynamicFeed {
                 await DynamicFeedWarmCache.shared.prewarm(
                     api: api,
                     identityKey: dynamicFeedIdentityKey
                 )
             }
-            _ = await startupResources
             StageOneBaselineMetricsStore.shared.markStartupWarmupFinished()
         }
 
         startupMaintenanceTask = Task(priority: .utility) { @MainActor [weak self] in
-            guard let self else { return }
+            await Self.waitForColdStartForegroundWindowIfNeeded(initialGraceNanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
             await RemoteImageCache.shared.applyAdaptiveBudget()
             await ResourceCacheCenter.enforceConfiguredLimit()
+            _ = await Task.detached(priority: .utility) {
+                ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles()
+            }.value
+            await PlayerDiagnosticsFileWriter.shared.performStartupMaintenance()
             guard !Task.isCancelled else { return }
             self.refreshPlaybackCDNProbeOnAppActivationIfNeeded()
             self.hasCompletedStartupMaintenance = true
         }
     }
 
+    private nonisolated static func waitForColdStartForegroundWindowIfNeeded(
+        initialGraceNanoseconds: UInt64
+    ) async {
+        if initialGraceNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: initialGraceNanoseconds)
+        }
+        guard !Task.isCancelled else { return }
+        let foregroundDelay = await ResourceLoadingForegroundPriorityGate.shared
+            .backgroundDelayNanoseconds(for: .home)
+        if foregroundDelay > 0 {
+            try? await Task.sleep(nanoseconds: foregroundDelay)
+        }
+    }
+
     private func handleAppDidBecomeActive() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard hasCompletedStartupMaintenance else {
             scheduleStartupWorkIfNeeded()
             return

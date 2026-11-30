@@ -4,6 +4,7 @@ struct VideoDetailPlaybackNavigationState {
     var isPlaybackInvalidatedForNavigation = false
     var isPlaybackTerminatedForNavigation = false
     var isPlaybackStopPending = false
+    var hasCompletedNavigationExitTransition = false
     var shouldResumePlaybackAfterCancelledNavigation = false
     var pendingNavigationResumeTime: TimeInterval?
     var hasPendingNavigationInterruption = false

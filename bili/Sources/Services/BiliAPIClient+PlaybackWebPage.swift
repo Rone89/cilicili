@@ -42,7 +42,8 @@ extension BiliAPIClient {
         referer: String,
         cookieHeader: String?
     ) async throws -> PlayURLData {
-        guard var components = URLComponents(string: "https://www.bilibili.com/video/\(bvid)/") else {
+        let canonicalID = BiliVideoID.canonicalPlayableID(bvid)
+        guard var components = URLComponents(string: "https://www.bilibili.com/video/\(canonicalID)/") else {
             throw BiliAPIError.invalidURL
         }
         if let page, page > 1 {

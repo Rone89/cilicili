@@ -3,6 +3,8 @@ struct DynamicCommentRepliesSnapshot: Equatable {
     let replies: [Comment]
     let replyItems: [DynamicCommentReplyItem]
     let hasMoreReplies: Bool
+    let foldCard: CommentFoldCard?
+    let isLoadingFoldedReplies: Bool
 
     var hasLoadedReplies: Bool {
         !replies.isEmpty
@@ -12,15 +14,22 @@ struct DynamicCommentRepliesSnapshot: Equatable {
 struct DynamicCommentDialogSnapshot: Equatable {
     let state: LoadingState
     let items: [DynamicCommentDialogItem]
+    let hasMore: Bool
 }
 
 struct DynamicCommentReplyStoreSnapshot {
     var replyThreads: [Int: [Comment]] = [:]
     var replyStates: [Int: LoadingState] = [:]
     var replyPages: [Int: Int] = [:]
+    var replyOffsets: [Int: String] = [:]
     var replyHasMore: [Int: Bool] = [:]
+    var replySorts: [Int: CommentSort] = [:]
+    var replyFoldCards: [Int: CommentFoldCard] = [:]
+    var replyLoadingFoldIDs: Set<Int> = []
     var dialogThreads: [String: [Comment]] = [:]
     var dialogStates: [String: LoadingState] = [:]
+    var dialogOffsets: [String: String] = [:]
+    var dialogHasMore: [String: Bool] = [:]
 
     var changeSignature: DynamicCommentReplyStoreChangeSignature {
         DynamicCommentReplyStoreChangeSignature(
@@ -28,8 +37,12 @@ struct DynamicCommentReplyStoreSnapshot {
             replyStates: replyStates,
             replyPages: replyPages,
             replyHasMore: replyHasMore,
+            replySorts: replySorts,
+            replyFoldCards: replyFoldCards,
+            replyLoadingFoldIDs: replyLoadingFoldIDs,
             dialogThreadSignatures: dialogThreads.mapValues(DynamicCommentListSignature.init),
-            dialogStates: dialogStates
+            dialogStates: dialogStates,
+            dialogHasMore: dialogHasMore
         )
     }
 }
@@ -39,8 +52,12 @@ nonisolated struct DynamicCommentReplyStoreChangeSignature: Equatable {
     let replyStates: [Int: LoadingState]
     let replyPages: [Int: Int]
     let replyHasMore: [Int: Bool]
+    let replySorts: [Int: CommentSort]
+    let replyFoldCards: [Int: CommentFoldCard]
+    let replyLoadingFoldIDs: Set<Int>
     let dialogThreadSignatures: [String: DynamicCommentListSignature]
     let dialogStates: [String: LoadingState]
+    let dialogHasMore: [String: Bool]
 }
 
 struct DynamicCommentReplyItem: Identifiable, Equatable {

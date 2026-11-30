@@ -36,7 +36,7 @@ struct VideoDetailActionStrip: View, Equatable {
                     usesPlainStyle: true
                 )
             } else {
-                GlassEffectContainer(spacing: layout.actionSpacing) {
+                GlassEffectContainer(spacing: min(layout.actionSpacing, 24)) {
                     VideoDetailActionStripButtonRow(
                         model: model,
                         layout: layout,

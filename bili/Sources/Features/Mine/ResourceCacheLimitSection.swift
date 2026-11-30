@@ -25,9 +25,10 @@ struct ResourceCacheLimitSection: View {
             }
             .disabled(!isCacheLimitEnabled)
         } header: {
-            Text("缓存上限")
-        } footer: {
-            Text("超过上限时会自动优先清理视频分片和图片磁盘缓存，再清理 API、字幕/弹幕等可重新获取的缓存。")
+            MineSettingsSectionHeader(
+                "缓存上限",
+                info: "超过上限时会自动优先清理视频分片和图片磁盘缓存，再清理 API、字幕/弹幕等可重新获取的缓存。"
+            )
         }
     }
 }

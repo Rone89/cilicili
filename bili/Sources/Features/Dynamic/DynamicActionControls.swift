@@ -11,8 +11,9 @@ struct DynamicActionButton: View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .font(.caption.weight(.semibold))
+                .monospacedDigit()
                 .labelStyle(.titleAndIcon)
-                .foregroundStyle(isSelected ? appTintColor : .secondary)
+                .foregroundStyle(isSelected ? appTintColor : CommentPalette.secondaryMeta)
                 .frame(maxWidth: .infinity)
                 .frame(height: 34)
                 .dynamicActionHitTarget()

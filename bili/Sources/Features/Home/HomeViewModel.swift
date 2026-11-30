@@ -10,10 +10,16 @@ final class HomeViewModel: ObservableObject {
     @Published var mode: HomeFeedMode = .recommend
     @Published var isRefreshing = false
     @Published var isUserRefreshing = false
+    @Published private(set) var isBackgroundColdStartRefreshing = false
+    @Published private(set) var pendingColdStartFreshVideos: [VideoItem] = []
     @Published var recommendationFeedbackNotice: HomeRecommendationFeedbackNotice?
+    @Published private(set) var canUndoRecommendationFeedback = false
     @Published private(set) var isSubmittingRecommendationFeedback = false
+    var isDisplayingColdStartSnapshot = false
+    var hasUserScrolledDuringColdStartRefresh = false
     var hiddenRecommendationIDs = Set<String>()
     private var recommendationFilterCancellable: AnyCancellable?
+    private var activeRecommendationUndo: RecommendationUndoRecord?
 
     static let userRefreshRecommendationCount = 10
     let libraryStore: LibraryStore
@@ -81,6 +87,11 @@ final class HomeViewModel: ObservableObject {
             self.retainedRecommendVideos = HomeRecommendationFeedbackPolicy.filtered(
                 self.retainedRecommendVideos, blockedMIDs: blocked
             )
+            if !self.pendingColdStartFreshVideos.isEmpty {
+                self.pendingColdStartFreshVideos = HomeRecommendationFeedbackPolicy.filtered(
+                    self.pendingColdStartFreshVideos, blockedMIDs: blocked
+                )
+            }
             guard self.mode == .recommend else { return }
             self.pruneRecommendationFeed {
                 HomeRecommendationFeedbackPolicy.filtered([$0], blockedMIDs: blocked).isEmpty
@@ -115,20 +126,41 @@ final class HomeViewModel: ObservableObject {
         guard mode == .recommend,
               !isSubmittingRecommendationFeedback, let metadata = video.recommendationFeedback
         else { return }
+        clearRecommendationUndo()
         isSubmittingRecommendationFeedback = true
         defer { isSubmittingRecommendationFeedback = false }
         let accountIdentity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        let feedIndex = videos.firstIndex { $0.id == video.id }
+        let retainedIndex = retainedRecommendVideos.firstIndex { $0.id == video.id }
+        let markerBeforeFeedRemoval = lastSeenMarkerIndex
+        let markerBeforeRetainedRemoval = retainedRecommendLastSeenMarkerIndex
         do {
             try await pageCoordinator.api.submitRecommendationFeedback(metadata: metadata, kind: kind, reason: reason)
             guard accountIdentity == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled) else { return }
             hiddenRecommendationIDs.insert(video.id)
+            if !pendingColdStartFreshVideos.isEmpty {
+                pendingColdStartFreshVideos.removeAll { $0.id == video.id }
+            }
             retainedRecommendLastSeenMarkerIndex = retainedRecommendLastSeenMarkerIndex.map { index in
                 retainedRecommendVideos.prefix(index).filter { $0.id != video.id }.count
             }
             retainedRecommendVideos.removeAll { $0.id == video.id }
             if mode == .recommend { pruneRecommendationFeed { $0.id == video.id } }
+            activeRecommendationUndo = .feedback(
+                video: video,
+                metadata: metadata,
+                kind: kind,
+                reason: reason,
+                feedIndex: feedIndex,
+                retainedIndex: retainedIndex,
+                markerBeforeFeedRemoval: markerBeforeFeedRemoval,
+                markerBeforeRetainedRemoval: markerBeforeRetainedRemoval,
+                accountIdentity: accountIdentity
+            )
+            canUndoRecommendationFeedback = true
             recommendationFeedbackNotice = .success(reason.toast?.isEmpty == false ? reason.toast! : "已提交推荐反馈")
         } catch {
+            clearRecommendationUndo()
             recommendationFeedbackNotice = .failure("推荐反馈失败：\(error.localizedDescription)")
         }
     }
@@ -136,15 +168,176 @@ final class HomeViewModel: ObservableObject {
     func blockRecommendationUP(_ owner: VideoOwner, synchronize: Bool) async {
         guard mode == .recommend, owner.mid > 0,
               !isSubmittingRecommendationFeedback else { return }
+        clearRecommendationUndo()
         isSubmittingRecommendationFeedback = true
         defer { isSubmittingRecommendationFeedback = false }
+        let removedFeedEntries = videos.enumerated().compactMap {
+            $0.element.owner?.mid == owner.mid ? ($0.offset, $0.element) : nil
+        }
+        let removedRetainedEntries = retainedRecommendVideos.enumerated().compactMap {
+            $0.element.owner?.mid == owner.mid ? ($0.offset, $0.element) : nil
+        }
+        let markerBeforeFeedRemoval = lastSeenMarkerIndex
+        let markerBeforeRetainedRemoval = retainedRecommendLastSeenMarkerIndex
+        let expectedAccountMID = synchronize
+            ? sessionStore.credentialSnapshot(
+                for: .main,
+                multiAccountEnabled: libraryStore.multiAccountEnabled
+            ).accountMID
+            : nil
         do {
             if synchronize { try await pageCoordinator.api.blockUploader(mid: owner.mid) }
             libraryStore.blockHomeRecommendationUP(mid: Int64(owner.mid), name: owner.name)
             // The publisher prunes current/retained recommendation rows immediately.
+            if !synchronize || expectedAccountMID != nil {
+                activeRecommendationUndo = .blockUP(
+                    owner: owner,
+                    synchronizedRemoteBlock: synchronize,
+                    expectedAccountMID: expectedAccountMID,
+                    removedFeedEntries: removedFeedEntries,
+                    removedRetainedEntries: removedRetainedEntries,
+                    markerBeforeFeedRemoval: markerBeforeFeedRemoval,
+                    markerBeforeRetainedRemoval: markerBeforeRetainedRemoval
+                )
+                canUndoRecommendationFeedback = true
+            }
             recommendationFeedbackNotice = .success(synchronize ? "已拉黑并屏蔽该 UP 的推荐" : "已在本机屏蔽该 UP 的推荐")
         } catch {
+            clearRecommendationUndo()
             recommendationFeedbackNotice = .failure("拉黑失败：\(error.localizedDescription)")
+        }
+    }
+
+    func undoLastRecommendationFeedback() async {
+        guard !isSubmittingRecommendationFeedback, let undo = activeRecommendationUndo else { return }
+        isSubmittingRecommendationFeedback = true
+        defer { isSubmittingRecommendationFeedback = false }
+
+        switch undo {
+        case .feedback(
+            let video,
+            let metadata,
+            let kind,
+            let reason,
+            let feedIndex,
+            let retainedIndex,
+            let markerBeforeFeedRemoval,
+            let markerBeforeRetainedRemoval,
+            let accountIdentity
+        ):
+            do {
+                try await pageCoordinator.api.submitRecommendationFeedback(
+                    metadata: metadata,
+                    kind: kind,
+                    reason: reason,
+                    cancel: true
+                )
+                guard accountIdentity == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled) else {
+                    clearRecommendationFeedbackNotice()
+                    return
+                }
+                hiddenRecommendationIDs.remove(video.id)
+                restoreVideo(
+                    video,
+                    at: retainedIndex,
+                    shiftsMarker: retainedIndex.map { index in
+                        markerBeforeRetainedRemoval.map { index < $0 } ?? false
+                    } ?? false,
+                    in: &retainedRecommendVideos,
+                    markerIndex: &retainedRecommendLastSeenMarkerIndex
+                )
+                if mode == .recommend {
+                    var restoredVideos = videos
+                    var marker = lastSeenMarkerIndex
+                    restoreVideo(
+                        video,
+                        at: feedIndex,
+                        shiftsMarker: feedIndex.map { index in
+                            markerBeforeFeedRemoval.map { index < $0 } ?? false
+                        } ?? false,
+                        in: &restoredVideos,
+                        markerIndex: &marker
+                    )
+                    updateFeed(restoredVideos)
+                    updateLastSeenMarkerIndex(marker)
+                }
+                clearRecommendationFeedbackNotice()
+            } catch {
+                clearRecommendationUndo()
+                recommendationFeedbackNotice = .failure("撤销失败：\(error.localizedDescription)")
+            }
+        case .blockUP(
+            let owner,
+            let synchronizedRemoteBlock,
+            let expectedAccountMID,
+            let removedFeedEntries,
+            let removedRetainedEntries,
+            let markerBeforeFeedRemoval,
+            let markerBeforeRetainedRemoval
+        ):
+            do {
+                if synchronizedRemoteBlock {
+                    guard let expectedAccountMID else { return }
+                    try await pageCoordinator.api.unblockUploader(
+                        mid: owner.mid,
+                        expectedAccountMID: expectedAccountMID
+                    )
+                }
+                libraryStore.unblockHomeRecommendationUP(mid: Int64(owner.mid))
+                for entry in removedRetainedEntries.sorted(by: { $0.index < $1.index }) {
+                    restoreVideo(
+                        entry.video,
+                        at: entry.index,
+                        shiftsMarker: markerBeforeRetainedRemoval.map { entry.index < $0 } ?? false,
+                        in: &retainedRecommendVideos,
+                        markerIndex: &retainedRecommendLastSeenMarkerIndex
+                    )
+                }
+                if mode == .recommend {
+                    var restoredVideos = videos
+                    var marker = lastSeenMarkerIndex
+                    for entry in removedFeedEntries.sorted(by: { $0.index < $1.index }) {
+                        restoreVideo(
+                            entry.video,
+                            at: entry.index,
+                            shiftsMarker: markerBeforeFeedRemoval.map { entry.index < $0 } ?? false,
+                            in: &restoredVideos,
+                            markerIndex: &marker
+                        )
+                    }
+                    updateFeed(restoredVideos)
+                    updateLastSeenMarkerIndex(marker)
+                }
+                clearRecommendationFeedbackNotice()
+            } catch {
+                clearRecommendationUndo()
+                recommendationFeedbackNotice = .failure("撤销失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func clearRecommendationFeedbackNotice() {
+        recommendationFeedbackNotice = nil
+        clearRecommendationUndo()
+    }
+
+    private func clearRecommendationUndo() {
+        activeRecommendationUndo = nil
+        canUndoRecommendationFeedback = false
+    }
+
+    private func restoreVideo(
+        _ video: VideoItem,
+        at preferredIndex: Int?,
+        shiftsMarker: Bool,
+        in list: inout [VideoItem],
+        markerIndex: inout Int?
+    ) {
+        guard !list.contains(where: { $0.id == video.id }) else { return }
+        let insertionIndex = min(max(preferredIndex ?? list.count, 0), list.count)
+        list.insert(video, at: insertionIndex)
+        if shiftsMarker, let marker = markerIndex {
+            markerIndex = marker + 1
         }
     }
 
@@ -157,6 +350,60 @@ final class HomeViewModel: ObservableObject {
 
     var canSubmitRecommendationFeedback: Bool {
         !libraryStore.guestModeEnabled && sessionStore.accessKey?.isEmpty == false
+    }
+
+    var pendingColdStartFreshCount: Int {
+        pendingColdStartFreshVideos.count
+    }
+
+    func filteredIncomingVideos(_ incomingVideos: [VideoItem], for targetMode: HomeFeedMode) -> [VideoItem] {
+        guard targetMode == .recommend else { return incomingVideos }
+        return HomeRecommendationFeedbackPolicy.filtered(
+            incomingVideos,
+            blockedMIDs: libraryStore.blockedHomeRecommendationUPMIDs
+        ).filter { !hiddenRecommendationIDs.contains($0.id) }
+    }
+
+    func markColdStartScrollInteractionIfNeeded() {
+        guard isBackgroundColdStartRefreshing,
+              isDisplayingColdStartSnapshot,
+              !hasUserScrolledDuringColdStartRefresh
+        else { return }
+        hasUserScrolledDuringColdStartRefresh = true
+    }
+
+    func setBackgroundColdStartRefreshing(_ isRefreshing: Bool) {
+        isBackgroundColdStartRefreshing = isRefreshing
+    }
+
+    func stagePendingColdStartFreshVideos(_ videos: [VideoItem]) {
+        pendingColdStartFreshVideos = videos
+    }
+
+    func clearColdStartPendingState() {
+        if !pendingColdStartFreshVideos.isEmpty {
+            pendingColdStartFreshVideos = []
+        }
+        isDisplayingColdStartSnapshot = false
+        hasUserScrolledDuringColdStartRefresh = false
+    }
+
+    func applyPendingColdStartFreshVideos() {
+        let fresh = filteredIncomingVideos(pendingColdStartFreshVideos, for: mode)
+        clearColdStartPendingState()
+        guard !fresh.isEmpty else { return }
+        let previousVideos = videos
+        replaceVideos(
+            fresh,
+            previousVideos: previousVideos,
+            preservingExistingRecommendations: mode == .recommend
+        )
+        snapshotCoordinator.save(
+            videos: videos,
+            mode: mode,
+            lastSeenMarkerIndex: lastSeenMarkerIndex
+        )
+        state = .loaded
     }
 
     var canSynchronizeRecommendationBlock: Bool {
@@ -198,4 +445,27 @@ final class HomeViewModel: ObservableObject {
         )
     }
 
+}
+
+private enum RecommendationUndoRecord {
+    case feedback(
+        video: VideoItem,
+        metadata: HomeRecommendationFeedbackMetadata,
+        kind: RecommendationFeedbackKind,
+        reason: RecommendationFeedbackReason,
+        feedIndex: Int?,
+        retainedIndex: Int?,
+        markerBeforeFeedRemoval: Int?,
+        markerBeforeRetainedRemoval: Int?,
+        accountIdentity: String
+    )
+    case blockUP(
+        owner: VideoOwner,
+        synchronizedRemoteBlock: Bool,
+        expectedAccountMID: Int?,
+        removedFeedEntries: [(index: Int, video: VideoItem)],
+        removedRetainedEntries: [(index: Int, video: VideoItem)],
+        markerBeforeFeedRemoval: Int?,
+        markerBeforeRetainedRemoval: Int?
+    )
 }

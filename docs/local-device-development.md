@@ -10,7 +10,11 @@
 
 继续遵守 [构建缓存规则](build-cache.md)，跨工作树使用原仓库 Xcode 主版本共享缓存、串行写入；只使用规定的现有本地模拟器。
 
-本地真机优先直接构建签名 `.app`，然后用 XcodeBuildMCP `install_app_device` / `launch_app_device` 更新和启动。MCP 会话先核实项目、设备和 derivedDataPath。签名参数通过本机命令行／会话覆盖，不把证书、密码、描述文件或设备签名配置提交到 Git，也不为安装永久修改项目 bundle ID、签名身份和发布设置。
+本地真机安装统一使用 `make device-install`（调用 `Scripts/install_device.sh`，macOS 下等价 `./scripts/install_device.sh`）：
+- 默认自动复用 `build/DerivedData/Xcode-<major>` 共享缓存、从本机 `~/Desktop/18pm证书` 描述文件提取签名参数并在不修改仓库项目配置的前提下构建、校验签名、原位覆盖安装并拉起真机应用。
+- 需要覆写目标设备或 Bundle ID 时，使用 `DEVICE_UDID=<UDID> BUNDLE_ID=<id> ./scripts/install_device.sh`。
+- 已有 `.app` 产物仅重签安装时，使用 `SKIP_BUILD=1 ./scripts/install_device.sh`（或搭配 `APP_PATH=<path>`）。
+- 签名参数均来自本机材料或环境变量，不把证书、密码、描述文件或设备签名配置提交到 Git，也不为安装永久修改项目 bundle ID、签名身份和发布设置。
 
 命令行构建使用现有 `Scripts/build-cache.py run -- xcodebuild ... build`。指定真机 destination，签名团队、身份、profile 和匹配的 bundle ID 来自已授权本机材料。产品路径为共享缓存下 `Build/Products/<Debug或Release>-iphoneos/bili.app`；性能复验沿用 Release 配置，日常调试按需要选择 Debug。直接安装，无需 archive、导出或下载 IPA。重要分发仍复用既有发布脚本和产物目录。
 

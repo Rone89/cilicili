@@ -53,18 +53,13 @@ extension VideoDetailViewModel {
     }
 
     private var startupURLProbeBudget: TimeInterval {
-        let baseBudget: TimeInterval
         switch PlaybackEnvironment.current.networkClass {
         case .wifi:
-            baseBudget = 0.32
+            return 0.32
         case .unknown:
-            baseBudget = 0.24
+            return 0.24
         case .cellular, .constrained:
-            baseBudget = 0.18
+            return 0.18
         }
-        guard playbackAdaptationProfile.shouldRefreshPlaybackCDNProbe else {
-            return baseBudget
-        }
-        return min(cdnRecommendationStartupBudget, baseBudget + 0.08)
     }
 }

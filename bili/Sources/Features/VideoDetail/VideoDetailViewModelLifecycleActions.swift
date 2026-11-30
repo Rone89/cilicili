@@ -3,13 +3,30 @@ import Foundation
 
 extension VideoDetailViewModel {
     func configureLifecycleBindings() {
-        lastDanmakuAdaptationProfile = playbackAdaptationProfile
-        filterCancellable = libraryStore.$blocksGoodsComments
+        let goodsAndMentionFilter = Publishers.CombineLatest3(
+            libraryStore.$blocksGoodsComments,
+            libraryStore.$blocksAtOnlyComments,
+            libraryStore.$blockedCommentAtLimit
+        )
+        let keywordAndBlacklistFilter = Publishers.CombineLatest(
+            libraryStore.$blockedCommentKeywords,
+            libraryStore.$blockedCommentAuthorMIDs
+        )
+        filterCancellable = Publishers.CombineLatest(goodsAndMentionFilter, keywordAndBlacklistFilter)
+            .map { left, right in
+                BiliCommentFilterPolicy(
+                    blocksGoodsComments: left.0,
+                    blocksAtOnlyComments: left.1,
+                    blockedAtMentionLimit: left.2,
+                    blockedKeywords: right.0,
+                    blockedAuthorMIDs: right.1
+                )
+            }
             .removeDuplicates()
             .dropFirst()
-            .sink { [weak self] enabled in
+            .sink { [weak self] policy in
                 guard self?.isPlaybackInvalidatedForNavigation != true else { return }
-                self?.refilterLoadedComments(blocksGoodsComments: enabled)
+                self?.refilterLoadedComments(policy: policy)
             }
         sponsorBlockCancellable = libraryStore.$sponsorBlockEnabled
             .removeDuplicates()
@@ -22,27 +39,5 @@ extension VideoDetailViewModel {
                     self?.resetSponsorBlockSegments()
                 }
             }
-        playbackAutoOptimizationCancellable = libraryStore.$playbackAutoOptimizationMode
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                guard self?.isPlaybackInvalidatedForNavigation != true else { return }
-                self?.refreshDanmakuRenderStoreForPlaybackPerformance(force: true)
-            }
-        playbackPerformanceCancellable = PlayerPerformanceStore.shared.updates
-            .sink { [weak self] _ in
-                guard let self,
-                    !self.isPlaybackInvalidatedForNavigation
-                else { return }
-                self.refreshDanmakuRenderStoreForPlaybackPerformance(force: false)
-            }
     }
-
-    private func refreshDanmakuRenderStoreForPlaybackPerformance(force: Bool) {
-        let nextProfile = playbackAdaptationProfile
-        defer { lastDanmakuAdaptationProfile = nextProfile }
-        guard force || lastDanmakuAdaptationProfile != nextProfile else { return }
-        scheduleRenderStoreSync(.danmaku)
-    }
-
 }

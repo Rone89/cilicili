@@ -49,6 +49,9 @@ extension VideoDetailViewModel {
     }
 
     func currentPlaybackIntent() -> Bool {
+        if let pendingAutomaticPlaybackIntent {
+            return pendingAutomaticPlaybackIntent
+        }
         if let pendingVideoListenPlaybackIntent {
             return pendingVideoListenPlaybackIntent
         }

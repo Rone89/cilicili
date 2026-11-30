@@ -23,11 +23,4 @@ extension PlaybackNetworkDiagnosticsTextBuilder {
         lines.append("续播状态：\(resumeDiagnostics.statusTitle)")
         lines.append("续播原因：\(resumeDiagnostics.reason)")
     }
-
-    func appendBaselineLines(to lines: inout [String]) {
-        lines.append("自适应等级：\(playbackAdaptationProfile.diagnosticTitle)")
-        lines.append("启动清晰度上限：\(playbackAdaptationProfile.startupQualityCeilingTitle)")
-        lines.append("后台预加载额度：\(playbackAdaptationProfile.backgroundPreloadLimit)")
-        lines.append("弹幕负载：\(String(format: "%.0f%%", playbackAdaptationProfile.danmakuLoadFactor * 100))")
-    }
 }

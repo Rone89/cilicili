@@ -195,4 +195,56 @@ final class PlayerSurfaceVerticalAdjustmentPolicyTests: XCTestCase {
             )
         )
     }
+
+    func testPinchFullscreenPolicyTriggersEnterAndExitAtExpectedThresholds() {
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: 1.0, isFullscreenActive: false))
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: 1.15, isFullscreenActive: false))
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: 0.70, isFullscreenActive: false))
+        XCTAssertEqual(
+            PlayerSurfacePinchFullscreenPolicy.action(scale: 1.22, isFullscreenActive: false),
+            .enterFullscreen
+        )
+        XCTAssertEqual(
+            PlayerSurfacePinchFullscreenPolicy.action(scale: 1.50, isFullscreenActive: false),
+            .enterFullscreen
+        )
+
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: 1.0, isFullscreenActive: true))
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: 0.88, isFullscreenActive: true))
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: 1.40, isFullscreenActive: true))
+        XCTAssertEqual(
+            PlayerSurfacePinchFullscreenPolicy.action(scale: 0.80, isFullscreenActive: true),
+            .exitFullscreen
+        )
+        XCTAssertEqual(
+            PlayerSurfacePinchFullscreenPolicy.action(scale: 0.60, isFullscreenActive: true),
+            .exitFullscreen
+        )
+
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: 0, isFullscreenActive: false))
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: .nan, isFullscreenActive: false))
+        XCTAssertNil(PlayerSurfacePinchFullscreenPolicy.action(scale: .infinity, isFullscreenActive: true))
+    }
+
+    @MainActor
+    func testPinchFullscreenSettingDefaultsToDisabledAndPersistsToggle() {
+        let suiteName = "PlayerSurfacePinchFullscreenPolicyTests.\(#function)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(store.playerPinchFullscreenGestureEnabled)
+
+        store.setPlayerPinchFullscreenGestureEnabled(true)
+        XCTAssertTrue(store.playerPinchFullscreenGestureEnabled)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).playerPinchFullscreenGestureEnabled)
+
+        store.setPlayerPinchFullscreenGestureEnabled(false)
+        XCTAssertFalse(store.playerPinchFullscreenGestureEnabled)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).playerPinchFullscreenGestureEnabled)
+
+        let searchIDs = MineSearchCatalog.search("双指缩放").map(\.id)
+        XCTAssertTrue(searchIDs.contains("playback-settings"))
+    }
 }

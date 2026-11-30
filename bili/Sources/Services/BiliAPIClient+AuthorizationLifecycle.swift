@@ -2,9 +2,13 @@ import Foundation
 
 extension BiliAPIClient {
     func prewarmStartupResources() async {
-        async let keys: Void = prewarmPlaybackSigningKeys()
-        async let nav: NavUserInfo? = try? fetchNavUser()
-        _ = await (keys, nav)
+        // `fetchNavUser()` shares `/x/web-interface/nav` and automatically persists
+        // any returned `wbi_img` keys (even on anonymous `-101` payloads). Only fall
+        // back to `prewarmPlaybackSigningKeys()` if WBI keys are still missing.
+        _ = try? await fetchNavUser()
+        if await state.freshCachedWBIKeys() == nil {
+            await prewarmPlaybackSigningKeys()
+        }
     }
 
     func resetPlaybackAuthorizationState() async {

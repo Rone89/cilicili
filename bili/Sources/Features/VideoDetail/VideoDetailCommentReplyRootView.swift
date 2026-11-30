@@ -21,18 +21,23 @@ struct CommentReplyRootView: View {
                 CommentAvatar(
                     urlString: display.avatarURLString,
                     owner: display.authorOwner,
-                    size: 40
+                    size: CommentRowMetrics.replyRootAvatarSize
                 )
 
                 VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    CommentAuthorIdentity(name: display.authorName, owner: display.authorOwner)
-                        .foregroundStyle(.primary)
+                    CommentAuthorIdentity(
+                        name: display.authorName,
+                        owner: display.authorOwner,
+                        isVIP: display.isVIPAuthor
+                    )
 
                     if !display.timeText.isEmpty {
                         Text(display.timeText)
-                            .appTypography(.metadata, fallback: .caption)
-                            .foregroundStyle(.secondary)
+                            .appTypography(.commentMeta, fallback: .caption)
+                            .foregroundStyle(CommentPalette.secondaryMeta)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
                     }
 
                     Spacer(minLength: 8)
@@ -40,11 +45,11 @@ struct CommentReplyRootView: View {
                     CommentLikeButton(comment: comment)
                 }
 
-                CommentBodyText(
-                    content: comment.content,
+                CommentTranslatableBodyView(
+                    comment: comment,
                     font: .subheadline,
-                    textColor: .primary,
-                    emoteSize: 22,
+                    textColor: CommentPalette.bodyText,
+                    emoteSize: 20,
                     typographyRole: .commentBody,
                     onNonLinkTap: commentTapAction
                 )
@@ -61,12 +66,13 @@ struct CommentReplyRootView: View {
                 }
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
         .commentActionsMenu(
             longPressEnabled: longPressCommentActionsEnabled,
             text: comment.content?.message,
             copyTitle: "复制评论",
-            replyAction: replyAction
+            replyAction: replyAction,
+            comment: comment
         )
     }
 

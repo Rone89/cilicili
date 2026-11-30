@@ -4,7 +4,6 @@ struct SearchListView: View {
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var libraryStore: LibraryStore
     @ObservedObject var viewModel: SearchViewModel
     let showsHotSearches: Bool
     var titleState: FeedChromeTitleState? = nil
@@ -27,7 +26,7 @@ struct SearchListView: View {
                 containerHeight: containerSize.height,
                 adaptiveEnabled: true
             )
-            : libraryStore.standardPageHorizontalInset
+            : LibraryStore.standardPageHorizontalInset
     }
 
     private var discoveryColumnCount: Int {

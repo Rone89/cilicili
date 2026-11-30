@@ -22,12 +22,11 @@ extension MinePlaybackSettingsView {
         if let snapshot = activePlaybackCDNProbeSnapshot {
             VStack(alignment: .leading, spacing: 8) {
                 if let recommendation = snapshot.recommendedPreference,
-                   let result = snapshot.result(for: recommendation),
-                   let elapsed = result.elapsedMilliseconds {
+                   let result = snapshot.result(for: recommendation) {
                     HStack {
                         Label(recommendation.title, systemImage: "checkmark.seal")
                         Spacer()
-                        Text("\(elapsed) ms")
+                        Text(result.formattedMetricsSummary)
                             .monospacedDigit()
                     }
                     .font(.caption)
@@ -91,15 +90,8 @@ extension MinePlaybackSettingsView {
                 Text(result.preference.title)
                     .lineLimit(1)
                 Spacer()
-                if result.didSucceed, let elapsed = result.elapsedMilliseconds {
-                    Text("\(elapsed) ms")
-                        .monospacedDigit()
-                } else if let elapsed = result.elapsedMilliseconds {
-                    Text("失败 · \(elapsed) ms")
-                        .monospacedDigit()
-                } else {
-                    Text("失败")
-                }
+                Text(result.formattedMetricsSummary)
+                    .monospacedDigit()
             }
             .font(.caption)
 

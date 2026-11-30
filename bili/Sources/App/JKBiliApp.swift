@@ -7,9 +7,11 @@ struct JKBiliApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
+        // API and remote image caches each own dedicated managed URLCache instances
+        // in BiliURLSessionFactory; keep URLCache.shared modest for auxiliary links.
         URLCache.shared = URLCache(
-            memoryCapacity: 96 * 1024 * 1024,
-            diskCapacity: 768 * 1024 * 1024
+            memoryCapacity: 8 * 1024 * 1024,
+            diskCapacity: 32 * 1024 * 1024
         )
         if UITestFixtureScenario.current != nil {
             UIView.setAnimationsEnabled(UITestFixtureScenario.animationsEnabled)

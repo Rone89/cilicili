@@ -36,11 +36,6 @@ struct HomeTopBar: ToolbarContent {
     let onSelect: (HomePageSelection) -> Void
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            FeedToolbarTitle(title: selection.title, state: titleState, accessibilityID: "home.feed.title")
-        }
-        .sharedBackgroundVisibility(.hidden)
-
         if let liveViewModel {
             ToolbarItem(placement: .topBarTrailing) {
                 LiveRefreshToolbarButton(
@@ -75,7 +70,7 @@ struct FeedToolbarTitle: View {
     var body: some View {
         let progress = state.progress
         Text(title)
-            .font(.system(size: 32, weight: .bold))
+            .appTypography(.pageTitle, fallback: .largeTitle.bold())
             .foregroundStyle(.primary)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
@@ -105,6 +100,169 @@ struct FeedScrolledToolbarTitle: View {
                 .frame(width: 1, height: 1)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+nonisolated struct RootFloatingFeedTitlePlacement: Equatable, Sendable {
+    let usesInlineTopChrome: Bool
+    let titleOffsetY: CGFloat
+    let extraTopSafeAreaPadding: CGFloat
+}
+
+nonisolated enum RootFloatingFeedTitleLayout {
+    static let navigationBarTitleOffsetY: CGFloat = -50
+    static let inlineTitleOffsetY: CGFloat = 0
+    static let inlineTopSafeAreaPadding: CGFloat = 48
+    static let minimumNavigationBarTopSafeArea: CGFloat = 54
+    static let minimumTopEdgeMargin: CGFloat = 4
+
+    static func resolve(
+        containerSize: CGSize,
+        safeAreaInsets: EdgeInsets,
+        windowBoundsSize: CGSize? = nil,
+        windowSafeAreaInsets: EdgeInsets? = nil
+    ) -> RootFloatingFeedTitlePlacement {
+        let isVerticalTrailingRail = AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+            containerSize: containerSize,
+            safeAreaInsets: safeAreaInsets
+        ) || (
+            windowBoundsSize.flatMap { windowSize in
+                windowSafeAreaInsets.map { windowInsets in
+                    AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+                        containerSize: windowSize,
+                        safeAreaInsets: windowInsets
+                    )
+                }
+            } ?? false
+        )
+
+        if isVerticalTrailingRail {
+            return RootFloatingFeedTitlePlacement(
+                usesInlineTopChrome: true,
+                titleOffsetY: inlineTitleOffsetY,
+                extraTopSafeAreaPadding: inlineTopSafeAreaPadding
+            )
+        }
+
+        let effectiveTopSafeArea = max(safeAreaInsets.top, windowSafeAreaInsets?.top ?? 0)
+        let titleOffsetY: CGFloat
+        if effectiveTopSafeArea > 0 && effectiveTopSafeArea < minimumNavigationBarTopSafeArea {
+            titleOffsetY = -max(effectiveTopSafeArea - minimumTopEdgeMargin, 0)
+        } else {
+            titleOffsetY = navigationBarTitleOffsetY
+        }
+
+        return RootFloatingFeedTitlePlacement(
+            usesInlineTopChrome: false,
+            titleOffsetY: titleOffsetY,
+            extraTopSafeAreaPadding: 0
+        )
+    }
+}
+
+private struct RootFloatingFeedTitleModifier: ViewModifier {
+    let title: String
+    let state: FeedChromeTitleState
+    let accessibilityID: String
+    let isEnabled: Bool
+    @State private var placement: RootFloatingFeedTitlePlacement
+
+    init(
+        title: String,
+        state: FeedChromeTitleState,
+        accessibilityID: String,
+        isEnabled: Bool
+    ) {
+        self.title = title
+        self.state = state
+        self.accessibilityID = accessibilityID
+        self.isEnabled = isEnabled
+        if let window = UIApplication.shared.playbackDetailForegroundKeyWindow {
+            let insets = window.safeAreaInsets
+            let windowInsets = EdgeInsets(
+                top: insets.top,
+                leading: insets.left,
+                bottom: insets.bottom,
+                trailing: insets.right
+            )
+            _placement = State(
+                initialValue: RootFloatingFeedTitleLayout.resolve(
+                    containerSize: window.bounds.size,
+                    safeAreaInsets: windowInsets,
+                    windowBoundsSize: window.bounds.size,
+                    windowSafeAreaInsets: windowInsets
+                )
+            )
+        } else {
+            _placement = State(
+                initialValue: RootFloatingFeedTitlePlacement(
+                    usesInlineTopChrome: false,
+                    titleOffsetY: RootFloatingFeedTitleLayout.navigationBarTitleOffsetY,
+                    extraTopSafeAreaPadding: 0
+                )
+            )
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.top, isEnabled ? placement.extraTopSafeAreaPadding : 0)
+            .onGeometryChange(for: RootFloatingFeedTitlePlacement.self) { proxy in
+                let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+                let windowInsets = window.map {
+                    let insets = $0.safeAreaInsets
+                    return EdgeInsets(
+                        top: insets.top,
+                        leading: insets.left,
+                        bottom: insets.bottom,
+                        trailing: insets.right
+                    )
+                }
+                return RootFloatingFeedTitleLayout.resolve(
+                    containerSize: proxy.size,
+                    safeAreaInsets: proxy.safeAreaInsets,
+                    windowBoundsSize: window?.bounds.size,
+                    windowSafeAreaInsets: windowInsets
+                )
+            } action: { next in
+                if next != placement {
+                    placement = next
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if isEnabled {
+                    FeedScrolledToolbarTitle(
+                        title: title,
+                        accessibilityID: accessibilityID,
+                        state: state
+                    )
+                    .padding(.leading, 20)
+                    .offset(y: placement.titleOffsetY)
+                }
+            }
+    }
+}
+
+extension View {
+    /// Floats a root feed large title in the inline navigation-bar leading slot
+    /// outside `UINavigationBar` (matching Ibili's `FeedChromeFloatingTitle`), or
+    /// falls back to top safe-area inline placement when iPhone Duo's folded cover
+    /// display moves system chrome to a vertical trailing rail.
+    @ViewBuilder
+    func rootFloatingFeedTitle(
+        _ title: String,
+        state: FeedChromeTitleState,
+        accessibilityID: String,
+        isEnabled: Bool = true
+    ) -> some View {
+        modifier(
+            RootFloatingFeedTitleModifier(
+                title: title,
+                state: state,
+                accessibilityID: accessibilityID,
+                isEnabled: isEnabled
+            )
+        )
     }
 }
 
@@ -153,8 +311,8 @@ private struct HomeModeMenuButton: View {
                 }
             }
         } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 18, weight: .semibold))
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.primary)
         }
         .tint(.primary)

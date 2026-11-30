@@ -37,15 +37,71 @@ private nonisolated struct DynamicCommentImageUploadPayload: Decodable, Sendable
     }
 }
 
+nonisolated struct CommentEmotePackageModel: Identifiable, Hashable, Sendable {
+    let id: Int
+    let title: String
+    let iconURL: String?
+    let type: Int
+    let emoteSizeTier: Int
+    let emotes: [BiliInlineEmote]
+
+    var isTextEmotePackage: Bool { type == 4 }
+    var isLargeEmotePackage: Bool { !isTextEmotePackage && emoteSizeTier >= 2 }
+}
+
+private nonisolated struct CommentSubmissionPayload: Decodable, Sendable {
+    let reply: Comment?
+    let rpid: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case reply, rpid
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        reply = try? container.decodeIfPresent(Comment.self, forKey: .reply)
+        rpid = container.decodeLossyIntIfPresent(forKey: .rpid)
+    }
+}
+
+private nonisolated struct CommentEmoteMetaPayload: Decodable, Sendable {
+    let size: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case size
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        size = container.decodeLossyIntIfPresent(forKey: .size)
+    }
+}
+
 private nonisolated struct CommentEmotePanelPayload: Decodable, Sendable {
     let packages: [CommentEmotePackage]?
 }
 
 private nonisolated struct CommentEmotePackage: Decodable, Sendable {
+    let id: Int?
+    let text: String?
+    let url: String?
+    let type: Int?
+    let meta: CommentEmoteMetaPayload?
     let emotes: [DynamicCommentPanelEmote]?
 
     enum CodingKeys: String, CodingKey {
+        case id, text, url, type, meta
         case emotes = "emote"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = container.decodeLossyIntIfPresent(forKey: .id)
+        text = container.decodeLossyStringIfPresent(forKey: .text)
+        url = container.decodeLossyStringIfPresent(forKey: .url)
+        type = container.decodeLossyIntIfPresent(forKey: .type)
+        meta = try? container.decodeIfPresent(CommentEmoteMetaPayload.self, forKey: .meta)
+        emotes = try? container.decodeIfPresent([DynamicCommentPanelEmote].self, forKey: .emotes)
     }
 }
 
@@ -54,17 +110,34 @@ private nonisolated struct DynamicCommentPanelEmote: Decodable, Sendable {
     let url: String?
     let width: Double?
     let height: Double?
+    let meta: CommentEmoteMetaPayload?
+
+    enum CodingKeys: String, CodingKey {
+        case text, url, width, height, meta
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = container.decodeLossyStringIfPresent(forKey: .text)
+        url = container.decodeLossyStringIfPresent(forKey: .url)
+        width = container.decodeLossyDoubleIfPresent(forKey: .width)
+        height = container.decodeLossyDoubleIfPresent(forKey: .height)
+        meta = try? container.decodeIfPresent(CommentEmoteMetaPayload.self, forKey: .meta)
+    }
 }
 
 extension BiliAPIClient {
+    @discardableResult
     func addDynamicComment(
         oid: String,
         type: Int,
         message: String,
         root: Int? = nil,
         parent: Int? = nil,
-        pictures: [DynamicCommentImage]? = nil
-    ) async throws {
+        pictures: [DynamicCommentImage]? = nil,
+        atNameToMid: [String: Int]? = nil,
+        syncToDynamic: Bool = false
+    ) async throws -> Comment? {
         let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedOID.isEmpty,
@@ -92,13 +165,25 @@ extension BiliAPIClient {
             body["root"] = String(root)
             body["parent"] = String(parent)
         }
+        if let atNameToMid, !atNameToMid.isEmpty {
+            let validEntries = atNameToMid.filter { !$0.key.isEmpty && $0.value > 0 }
+            if !validEntries.isEmpty {
+                body["at_name_to_mid"] = String(
+                    decoding: try JSONEncoder().encode(validEntries),
+                    as: UTF8.self
+                )
+            }
+        }
         if let pictures, !pictures.isEmpty {
             body["pictures"] = String(
                 decoding: try JSONEncoder().encode(pictures),
                 as: UTF8.self
             )
         }
-        let response: BiliResponse<EmptyBiliPayload> = try await postForm(
+        if syncToDynamic {
+            body["sync_to_dynamic"] = "1"
+        }
+        let response: BiliResponse<CommentSubmissionPayload> = try await postForm(
             base: baseURL,
             path: "/x/v2/reply/add",
             body: body,
@@ -109,6 +194,7 @@ extension BiliAPIClient {
         guard response.code == 0 else {
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)
         }
+        return response.payload?.reply
     }
 
     func uploadDynamicCommentImage(_ imageData: Data) async throws -> DynamicCommentImage {
@@ -144,7 +230,7 @@ extension BiliAPIClient {
         )
     }
 
-    func fetchCommentEmotes() async throws -> [BiliInlineEmote] {
+    func fetchCommentEmotePackages() async throws -> [CommentEmotePackageModel] {
         let response: BiliResponse<CommentEmotePanelPayload> = try await get(
             base: baseURL,
             path: "/x/emote/user/panel/web",
@@ -152,19 +238,24 @@ extension BiliAPIClient {
                 "business": "reply",
                 "web_location": "333.1245"
             ],
-            referer: "https://www.bilibili.com/"
+            referer: "https://www.bilibili.com/",
+            responseCachePolicy: .long
         )
         guard response.code == 0 else {
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)
         }
-        return (response.payload?.packages ?? [])
-            .flatMap { $0.emotes ?? [] }
-            .compactMap { emote in
+        var seenPackageIDs = Set<Int>()
+        return (response.payload?.packages ?? []).enumerated().compactMap { index, package in
+            let packageType = package.type ?? 1
+            let isTextPackage = packageType == 4
+            var seenTokens = Set<String>()
+            let emotes = (package.emotes ?? []).compactMap { emote -> BiliInlineEmote? in
                 guard let text = emote.text?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !text.isEmpty,
-                      let url = emote.url?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !url.isEmpty
+                      seenTokens.insert(text).inserted
                 else { return nil }
+                let url = emote.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard isTextPackage || !url.isEmpty else { return nil }
                 return BiliInlineEmote(
                     token: text,
                     url: url,
@@ -172,6 +263,29 @@ extension BiliAPIClient {
                     height: emote.height
                 )
             }
+            guard !emotes.isEmpty else { return nil }
+            let rawID = package.id ?? (index + 1)
+            let resolvedID = seenPackageIDs.insert(rawID).inserted ? rawID : (10_000 + index)
+            let title = package.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "表情"
+            let iconURL = package.url?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sizeTier = package.meta?.size
+                ?? package.emotes?.first?.meta?.size
+                ?? 1
+            return CommentEmotePackageModel(
+                id: resolvedID,
+                title: title.isEmpty ? "表情" : title,
+                iconURL: iconURL?.isEmpty == false ? iconURL?.normalizedBiliURL() : nil,
+                type: packageType,
+                emoteSizeTier: max(1, sizeTier),
+                emotes: emotes
+            )
+        }
+    }
+
+    func fetchCommentEmotes() async throws -> [BiliInlineEmote] {
+        try await fetchCommentEmotePackages()
+            .filter { !$0.isTextEmotePackage }
+            .flatMap(\.emotes)
     }
 
     func setCommentLike(
@@ -201,6 +315,150 @@ extension BiliAPIClient {
             referer: referer,
             cookieHeader: context.cookieHeader,
             retryPolicy: .idempotentMutation
+        )
+        guard response.code == 0 else {
+            throw BiliAPIError.api(code: response.code, message: response.displayMessage)
+        }
+    }
+
+    func setCommentDislike(
+        oid: String,
+        type: Int,
+        rpid: Int,
+        disliked: Bool,
+        referer: String = "https://www.bilibili.com"
+    ) async throws {
+        try await postCommentMutation(
+            path: "/x/v2/reply/hate",
+            oid: oid,
+            type: type,
+            rpid: rpid,
+            extraBody: ["action": disliked ? "1" : "0"],
+            referer: referer,
+            retryPolicy: .idempotentMutation
+        )
+    }
+
+    func deleteComment(
+        oid: String,
+        type: Int,
+        rpid: Int,
+        referer: String = "https://www.bilibili.com"
+    ) async throws {
+        try await postCommentMutation(
+            path: "/x/v2/reply/del",
+            oid: oid,
+            type: type,
+            rpid: rpid,
+            extraBody: [:],
+            referer: referer,
+            retryPolicy: .api
+        )
+    }
+
+    func setCommentPinned(
+        oid: String,
+        type: Int,
+        rpid: Int,
+        pinned: Bool,
+        referer: String = "https://www.bilibili.com"
+    ) async throws {
+        try await postCommentMutation(
+            path: "/x/v2/reply/top",
+            oid: oid,
+            type: type,
+            rpid: rpid,
+            extraBody: ["action": pinned ? "1" : "0"],
+            referer: referer,
+            retryPolicy: .idempotentMutation
+        )
+    }
+
+    func reportComment(
+        oid: String,
+        type: Int,
+        rpid: Int,
+        reasonType: Int,
+        reasonDesc: String? = nil,
+        addToBlacklist: Bool = true,
+        referer: String = "https://www.bilibili.com"
+    ) async throws {
+        var extraBody: [String: String] = [
+            "reason": String(reasonType),
+            "add_blacklist": addToBlacklist ? "true" : "false",
+            "gaia_source": "main_h5",
+            "platform": "android",
+            "scene": "main",
+        ]
+        if let reasonDesc {
+            let trimmed = reasonDesc.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                extraBody["content"] = trimmed
+            }
+        }
+        try await postCommentMutation(
+            path: "/x/v2/reply/report",
+            oid: oid,
+            type: type,
+            rpid: rpid,
+            extraBody: extraBody,
+            referer: referer,
+            retryPolicy: .api
+        )
+    }
+
+    func translateComment(
+        oid: String,
+        type: Int,
+        rpid: Int
+    ) async throws -> CommentContent {
+        let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let numericOID = Int(normalizedOID), numericOID > 0, type > 0, rpid > 0 else {
+            throw BiliAPIError.missingPayload
+        }
+        let translated = try await translateCommentsViaGrpc(
+            oid: numericOID,
+            type: type,
+            rpids: [rpid]
+        )
+        guard let content = translated[rpid] else {
+            throw BiliAPIError.missingPayload
+        }
+        return content
+    }
+
+    private func postCommentMutation(
+        path: String,
+        oid: String,
+        type: Int,
+        rpid: Int,
+        extraBody: [String: String],
+        referer: String,
+        retryPolicy: BiliNetworkRetryPolicy
+    ) async throws {
+        let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedOID.isEmpty, type > 0, rpid > 0 else {
+            throw BiliAPIError.missingPayload
+        }
+        let context = await interactionRequestContext()
+        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
+        guard let csrf = context.csrfToken, !csrf.isEmpty else { throw BiliAPIError.missingCSRF }
+        var body = [
+            "oid": normalizedOID,
+            "type": String(type),
+            "rpid": String(rpid),
+            "csrf": csrf,
+        ]
+        for (key, value) in extraBody {
+            body[key] = value
+        }
+        let response: BiliResponse<EmptyBiliPayload> = try await postForm(
+            base: baseURL,
+            path: path,
+            body: body,
+            referer: referer,
+            cookieHeader: context.cookieHeader,
+            retryPolicy: retryPolicy
         )
         guard response.code == 0 else {
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)
@@ -242,7 +500,11 @@ extension BiliAPIClient {
         let skipsGrpcChannel = false
         #endif
         let isPagination = !cursor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if !skipsGrpcChannel, let oidNumber = Int(oid), oidNumber > 0 {
+        if !skipsGrpcChannel,
+           cookieHeader == nil,
+           let oidNumber = Int(oid),
+           oidNumber > 0,
+           await canUseCommentsGrpcChannel() {
             var lastGrpcError: Error?
             for attempt in 0..<2 {
                 do {
@@ -297,7 +559,7 @@ extension BiliAPIClient {
             ],
             cookieHeader: resolvedCookieHeader,
             cachePolicy: .reloadIgnoringLocalCacheData,
-            priority: URLSessionTask.defaultPriority
+            priority: isPagination ? URLSessionTask.defaultPriority : URLSessionTask.highPriority
         )
         if response.code != 0 {
             Self.logCommentChannel(
@@ -338,7 +600,9 @@ extension BiliAPIClient {
         root: Int,
         page: Int = 1,
         sort: CommentSort? = nil,
-        cookieHeader: String? = nil
+        cookieHeader: String? = nil,
+        offset: String? = nil,
+        rpid: Int? = nil
     ) async throws -> CommentPage {
         try await fetchCommentReplies(
             oid: String(aid),
@@ -346,7 +610,9 @@ extension BiliAPIClient {
             root: root,
             page: page,
             sort: sort,
-            cookieHeader: cookieHeader
+            cookieHeader: cookieHeader,
+            offset: offset,
+            rpid: rpid
         )
     }
 
@@ -356,8 +622,42 @@ extension BiliAPIClient {
         root: Int,
         page: Int = 1,
         sort: CommentSort? = nil,
-        cookieHeader: String? = nil
+        cookieHeader: String? = nil,
+        offset: String? = nil,
+        rpid: Int? = nil
     ) async throws -> CommentPage {
+        #if DEBUG
+        let skipsGrpcChannel = UITestVideoDetailNetworkFixture.isEnabled
+        #else
+        let skipsGrpcChannel = false
+        #endif
+        let normalizedOffset = offset?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usesOffsetPagination = normalizedOffset.map { !$0.isEmpty } ?? false
+        let shouldAttemptGrpc = !skipsGrpcChannel
+            && cookieHeader == nil
+            && (usesOffsetPagination || rpid != nil || page == 1)
+
+        if shouldAttemptGrpc,
+           let oidNumber = Int(oid),
+           oidNumber > 0,
+           await canUseCommentsGrpcChannel() {
+            do {
+                return try await fetchCommentRepliesViaGrpc(
+                    oid: oidNumber,
+                    type: type,
+                    root: root,
+                    rpid: rpid,
+                    sort: sort,
+                    offset: normalizedOffset
+                )
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                if usesOffsetPagination {
+                    throw error
+                }
+            }
+        }
+
         var query = [
             "oid": oid,
             "type": String(type),
@@ -365,8 +665,13 @@ extension BiliAPIClient {
             "pn": String(page),
             "ps": "20",
         ]
-        if sort == .time {
+        switch sort {
+        case .time:
             query["sort"] = "1"
+        case .hot:
+            query["sort"] = "2"
+        case nil:
+            break
         }
         let resolvedCookieHeader = await resolvedCommentCookieHeader(cookieHeader)
         // Reply sheets are visible work; keep their response decoding at utility QoS.
@@ -387,7 +692,8 @@ extension BiliAPIClient {
         root: Int,
         dialog: Int,
         size: Int = 20,
-        cookieHeader: String? = nil
+        cookieHeader: String? = nil,
+        offset: String? = nil
     ) async throws -> CommentPage {
         try await fetchCommentDialog(
             oid: String(aid),
@@ -395,7 +701,8 @@ extension BiliAPIClient {
             root: root,
             dialog: dialog,
             size: size,
-            cookieHeader: cookieHeader
+            cookieHeader: cookieHeader,
+            offset: offset
         )
     }
 
@@ -405,9 +712,38 @@ extension BiliAPIClient {
         root: Int,
         dialog: Int,
         size: Int = 20,
-        cookieHeader: String? = nil
-    ) async throws -> CommentPage
-    {
+        cookieHeader: String? = nil,
+        offset: String? = nil
+    ) async throws -> CommentPage {
+        #if DEBUG
+        let skipsGrpcChannel = UITestVideoDetailNetworkFixture.isEnabled
+        #else
+        let skipsGrpcChannel = false
+        #endif
+        let normalizedOffset = offset?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usesOffsetPagination = normalizedOffset.map { !$0.isEmpty } ?? false
+        if !skipsGrpcChannel,
+           cookieHeader == nil,
+           let oidNumber = Int(oid),
+           oidNumber > 0,
+           await canUseCommentsGrpcChannel() {
+            do {
+                return try await fetchCommentDialogViaGrpc(
+                    oid: oidNumber,
+                    type: type,
+                    root: root,
+                    dialog: dialog,
+                    size: size,
+                    offset: normalizedOffset
+                )
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                if usesOffsetPagination {
+                    throw error
+                }
+            }
+        }
+
         let resolvedCookieHeader = await resolvedCommentCookieHeader(cookieHeader)
         // Match the foreground reply list instead of scheduling background decoding.
         let response: BiliResponse<CommentPage> = try await get(
@@ -428,6 +764,21 @@ extension BiliAPIClient {
         return response.payload ?? CommentPage(replies: [], topReplies: [], cursor: nil)
     }
 
+    func fetchFoldedComments(
+        oid: String,
+        type: Int,
+        foldCard: CommentFoldCard
+    ) async throws -> CommentPage {
+        guard let oidNumber = Int(oid), oidNumber > 0 else {
+            throw BiliAPIError.missingPayload
+        }
+        return try await fetchFoldedCommentsViaGrpc(
+            oid: oidNumber,
+            type: type,
+            foldCard: foldCard
+        )
+    }
+
     private func resolvedCommentCookieHeader(_ cookieHeader: String?) async -> String {
         if let cookieHeader {
             return cookieHeader
@@ -436,7 +787,7 @@ extension BiliAPIClient {
     }
 }
 
-nonisolated enum CommentSort: String, CaseIterable, Identifiable, Hashable {
+nonisolated enum CommentSort: String, CaseIterable, Identifiable, Hashable, Sendable {
     case hot
     case time
 
@@ -448,6 +799,42 @@ nonisolated enum CommentSort: String, CaseIterable, Identifiable, Hashable {
             return "最热"
         case .time:
             return "最新"
+        }
+    }
+
+    var shortSortLabel: String {
+        switch self {
+        case .hot:
+            return "热度"
+        case .time:
+            return "时间"
+        }
+    }
+
+    var menuItemTitle: String {
+        switch self {
+        case .hot:
+            return "按热度排序"
+        case .time:
+            return "按时间排序"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .hot:
+            return "flame"
+        case .time:
+            return "clock"
+        }
+    }
+
+    var toggled: CommentSort {
+        switch self {
+        case .hot:
+            return .time
+        case .time:
+            return .hot
         }
     }
 }

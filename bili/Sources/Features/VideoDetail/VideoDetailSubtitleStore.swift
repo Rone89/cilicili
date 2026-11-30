@@ -3,12 +3,19 @@ import SwiftUI
 
 @MainActor
 final class VideoDetailSubtitleStore: ObservableObject {
+    @MainActor
+    final class CueState: ObservableObject {
+        @Published fileprivate(set) var currentCue: VideoSubtitleCue?
+    }
+
     @Published private(set) var tracks: [VideoSubtitleTrack] = []
     @Published private(set) var selectableTracksCID: Int?
     @Published private(set) var selectedLan: String?
-    @Published private(set) var currentCue: VideoSubtitleCue?
     @Published private(set) var isLoadingTracks = false
     @Published private(set) var loadErrorMessage: String?
+
+    let cueState = CueState()
+    var currentCue: VideoSubtitleCue? { cueState.currentCue }
 
     private var cuesByLan: [String: [VideoSubtitleCue]] = [:]
 
@@ -19,19 +26,29 @@ final class VideoDetailSubtitleStore: ObservableObject {
     }
 
     func setTracks(_ tracks: [VideoSubtitleTrack], forCID cid: Int? = nil) {
-        self.tracks = VideoSubtitlePreference.sortedTracks(tracks)
-        selectableTracksCID = self.tracks.isEmpty ? nil : cid
-        if self.tracks.isEmpty {
+        let sortedTracks = VideoSubtitlePreference.sortedTracks(tracks)
+        if self.tracks != sortedTracks {
+            self.tracks = sortedTracks
+        }
+        let nextSelectableCID = sortedTracks.isEmpty ? nil : cid
+        if selectableTracksCID != nextSelectableCID {
+            selectableTracksCID = nextSelectableCID
+        }
+        if sortedTracks.isEmpty {
             setSelectedLan(nil)
         }
     }
 
     func setIsLoadingTracks(_ loading: Bool) {
-        isLoadingTracks = loading
+        if isLoadingTracks != loading {
+            isLoadingTracks = loading
+        }
     }
 
     func setLoadErrorMessage(_ message: String?) {
-        loadErrorMessage = message
+        if loadErrorMessage != message {
+            loadErrorMessage = message
+        }
     }
 
     func cues(for lan: String) -> [VideoSubtitleCue]? {
@@ -39,25 +56,37 @@ final class VideoDetailSubtitleStore: ObservableObject {
     }
 
     func storeCues(_ cues: [VideoSubtitleCue], for lan: String) {
-        cuesByLan[lan] = cues
-        if selectedLan == lan {
-            currentCue = nil
+        let normalizedCues = cues.map { cue in
+            guard cue.content.contains("\n") else { return cue }
+            return VideoSubtitleCue(
+                from: cue.from,
+                to: cue.to,
+                content: cue.content.replacingOccurrences(of: "\n", with: " ")
+            )
+        }
+        cuesByLan[lan] = normalizedCues
+        if selectedLan == lan, cueState.currentCue != nil {
+            cueState.currentCue = nil
         }
     }
 
     func setSelectedLan(_ lan: String?) {
-        selectedLan = lan
-        currentCue = nil
+        if selectedLan != lan {
+            selectedLan = lan
+        }
+        if cueState.currentCue != nil {
+            cueState.currentCue = nil
+        }
     }
 
     func updateCurrentCue(at time: TimeInterval) {
         guard let lan = selectedLan, let cues = cues(for: lan), !cues.isEmpty else {
-            if currentCue != nil { currentCue = nil }
+            if cueState.currentCue != nil { cueState.currentCue = nil }
             return
         }
         let match = Self.cue(at: time, in: cues)
-        if match != currentCue {
-            currentCue = match
+        if match != cueState.currentCue {
+            cueState.currentCue = match
         }
     }
 

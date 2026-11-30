@@ -24,6 +24,7 @@ extension VideoDetailViewModel {
             isAwaitingRelatedVideoReturnPlayback && !shouldAutoplay
         )
         stablePlayerViewModel = playerViewModel
+        pendingAutomaticPlaybackIntent = nil
         pendingVideoListenPlaybackIntent = nil
         persistVideoListenPlaybackSession(wantsPlayback: shouldAutoplay)
         syncPlayerIdentityRenderStore()

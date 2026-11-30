@@ -613,7 +613,8 @@ final class AccountMessageService {
                 oid: target.oid,
                 type: target.type,
                 root: target.rootID,
-                page: 1
+                page: 1,
+                rpid: target.secondaryID
             )
             guard let root = firstPage.root
                 ?? firstPage.replies?.first(where: { $0.id == target.rootID })
@@ -1172,6 +1173,36 @@ final class AccountMessageService {
     }
 }
 
+nonisolated private enum AccountMessageDateParsingCache {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static let isoFormatter = ISO8601DateFormatter()
+    private static let formatters: [DateFormatter] = [
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm",
+        "yyyy/MM/dd HH:mm:ss",
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    static func parse(_ timeText: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let date = isoFormatter.date(from: timeText) {
+            return date
+        }
+        for formatter in formatters {
+            if let date = formatter.date(from: timeText) {
+                return date
+            }
+        }
+        return nil
+    }
+}
+
 nonisolated enum AccountMessagePayloadDecoder {
     static func unreadSummary(from data: Data) throws -> AccountMessageUnreadSummary {
         let payload: UnreadPayload = try payload(from: data)
@@ -1648,27 +1679,12 @@ nonisolated enum AccountMessagePayloadDecoder {
         return Date(timeIntervalSince1970: TimeInterval(unixTime))
     }
 
-    private static func date(timeText: String?) -> Date? {
+    static func date(timeText: String?) -> Date? {
         guard let timeText = timeText.nonEmptyAccountMessageText else { return nil }
         if let seconds = TimeInterval(timeText), seconds > 0 {
             return Date(timeIntervalSince1970: seconds)
         }
-
-        let isoFormatter = ISO8601DateFormatter()
-        if let date = isoFormatter.date(from: timeText) {
-            return date
-        }
-
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = .current
-        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss"] {
-            formatter.dateFormat = format
-            if let date = formatter.date(from: timeText) {
-                return date
-            }
-        }
-        return nil
+        return AccountMessageDateParsingCache.parse(timeText)
     }
 
     private struct FlexibleInt: Decodable {

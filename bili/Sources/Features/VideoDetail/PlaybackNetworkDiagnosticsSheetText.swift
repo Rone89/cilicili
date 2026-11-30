@@ -9,7 +9,6 @@ extension PlaybackNetworkDiagnosticsSheet {
             variant: runtimeContext.variant,
             playerViewModel: runtimeContext.playerViewModel,
             playbackEnvironment: runtimeContext.playbackEnvironment,
-            playbackAdaptationProfile: runtimeContext.playbackAdaptationProfile,
             performanceSession: runtimeContext.performanceSession,
             currentHostSnapshot: runtimeContext.currentHostSnapshot,
             playbackURLPreferenceSnapshots: sheetState.playbackURLPreferenceSnapshots,

@@ -13,8 +13,13 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         for ratio: CGFloat in [1, 4.0 / 3, 3.0 / 2, 1.77] {
             let expanded = bounds.width / ratio
             for playing in [false, true] {
-                XCTAssertTrue(VideoDetailShellLayout.supportsInteractiveCollapse(
-                    videoAspectRatio: ratio, isPlaybackActive: playing))
+                XCTAssertEqual(
+                    VideoDetailShellLayout.supportsInteractiveCollapse(
+                        videoAspectRatio: ratio,
+                        isPlaybackActive: playing
+                    ),
+                    playing
+                )
                 for requested in [nil, expanded - 100, minimum, CGFloat(0)] as [CGFloat?] {
                     let layout = VideoDetailShellLayout.resolve(bounds: bounds, safeAreaTop: 59,
                         videoAspectRatio: ratio, currentPlayerHeight: requested, isPlaybackActive: playing,
@@ -42,9 +47,9 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
                 let layout = VideoDetailShellLayout.resolve(bounds: portraitBounds, safeAreaTop: 59,
                     videoAspectRatio: ratio, currentPlayerHeight: 54, isPlaybackActive: playing,
                     isLandscape: false, isPortraitFullscreen: false)
-                XCTAssertEqual(layout.playerFrame.height, playing ? standard : 54)
+                XCTAssertEqual(layout.playerFrame.height, standard)
                 XCTAssertEqual(layout.danmakuCanvasSize.height, expanded)
-                XCTAssertEqual(layout.contentTopInset, !playing || ratio < 0.9 ? expanded : standard)
+                XCTAssertEqual(layout.contentTopInset, expanded)
             }
         }
         for ratio: CGFloat in [1, 4.0 / 3, 3.0 / 2, 9.0 / 16, 16.0 / 9, 2] {
@@ -67,6 +72,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
     func testFullWidthAspectRatioModelScrollsCollapsesAndPreservesContentTabPositions() throws {
         let dependencies = AppDependencies()
         let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1200, height: 900)
+        model.updatePlaybackActivityForTesting(true)
         let size = CGSize(width: 390, height: 844)
         let coordinator = model.rotationCoordinator
         let expanded = size.width * 3 / 4
@@ -79,7 +85,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         model.recordInteractiveScrollOffset(tab: .detail, offset: distance + 120, selectedTab: .detail, bounds: size)
         XCTAssertEqual(model.layout(in: size, safeAreaTop: 59, rotationCoordinator: coordinator).playerFrame.height, minimum)
         XCTAssertFalse(model.isCollapsedChromeActive)
-        XCTAssertEqual(model.interactiveScrollContentMinimumPlayerHeight(forWidth: size.width), minimum)
+        XCTAssertEqual(model.interactiveScrollContentMinimumPlayerHeight(forWidth: size.width), 0)
         XCTAssertEqual(model.prepareInteractiveTabChange(to: .comments, bounds: size), distance, accuracy: 0.001)
         model.recordInteractiveScrollOffset(tab: .comments, offset: distance, selectedTab: .comments, bounds: size)
         XCTAssertEqual(model.prepareInteractiveTabChange(to: .detail, bounds: size), distance + 120, accuracy: 0.001)
@@ -101,6 +107,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         }
         defaults.set(false, forKey: key)
         let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1200, height: 800)
+        model.updatePlaybackActivityForTesting(true)
         let size = CGSize(width: 390, height: 844)
         XCTAssertEqual(model.layout(in: size, safeAreaTop: 59, rotationCoordinator: model.rotationCoordinator).playerFrame.height,
                        size.width * 2 / 3, accuracy: 0.001)
@@ -156,6 +163,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             try await waitUntil("initial layout for \(sourceWidth)x\(sourceHeight)") {
                 model.playerFrame.width > 0 && model.contentState.topInset > 0
             }
+            model.updatePlaybackActivityForTesting(true)
             let width = model.playerFrame.width
             let expanded = width * CGFloat(sourceHeight) / CGFloat(sourceWidth)
             let minimum = VideoDetailShellLayout.standardPlayerHeight(forWidth: width)
@@ -375,7 +383,10 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             isPortraitFullscreen: false
         )
 
-        XCTAssertEqual(layout.playerFrame.height, 54)
+        XCTAssertEqual(
+            layout.playerFrame.height,
+            VideoDetailShellLayout.standardPlayerHeight(forWidth: 393)
+        )
         XCTAssertEqual(
             layout.contentTopInset,
             VideoDetailShellLayout.expandedPlayerHeight(
@@ -518,7 +529,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testVideoDetailInteractiveCollapseAllowsVerticalVideosToReachToolbarHeight() {
+    func testVideoDetailInteractiveCollapseKeepsVerticalVideoAtLeastStandardHeightWhenPaused() {
         let layout = VideoDetailShellLayout.resolve(
             bounds: CGRect(x: 0, y: 0, width: 420, height: 912),
             safeAreaTop: 62,
@@ -529,7 +540,10 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             isPortraitFullscreen: false
         )
 
-        XCTAssertEqual(layout.playerFrame.height, VideoDetailShellLayout.collapsedToolbarHeight)
+        XCTAssertEqual(
+            layout.playerFrame.height,
+            VideoDetailShellLayout.standardPlayerHeight(forWidth: 420)
+        )
     }
 
     @MainActor
@@ -622,7 +636,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testVideoDetailInteractiveCollapseAllowsPausedLandscapeVideoToReachToolbarHeight() {
+    func testVideoDetailPausedLandscapeVideoDoesNotShrinkAndCoversOnlyOnManualUpwardDrag() throws {
         let layout = VideoDetailShellLayout.resolve(
             bounds: CGRect(x: 0, y: 0, width: 420, height: 912),
             safeAreaTop: 62,
@@ -633,8 +647,9 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             isPortraitFullscreen: false
         )
 
-        XCTAssertEqual(layout.playerFrame.height, VideoDetailShellLayout.collapsedToolbarHeight)
-        XCTAssertTrue(
+        let standard = VideoDetailShellLayout.standardPlayerHeight(forWidth: 420)
+        XCTAssertEqual(layout.playerFrame.height, standard)
+        XCTAssertFalse(
             VideoDetailShellLayout.supportsInteractiveCollapse(
                 videoAspectRatio: 16.0 / 9.0,
                 isPlaybackActive: false
@@ -644,6 +659,534 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             VideoDetailShellLayout.supportsInteractiveCollapse(
                 videoAspectRatio: 16.0 / 9.0,
                 isPlaybackActive: true
+            )
+        )
+
+        let dependencies = AppDependencies()
+        let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1920, height: 1080)
+        let size = CGSize(width: 420, height: 912)
+        let coordinator = model.rotationCoordinator
+        model.updatePlaybackActivityForTesting(true)
+        let playingLayout = model.layout(in: size, safeAreaTop: 62, rotationCoordinator: coordinator)
+        model.synchronize(layout: playingLayout)
+        XCTAssertEqual(playingLayout.playerFrame.height, standard)
+
+        // Playing scroll down to 500pt, then pause -> must NOT auto-cover!
+        model.handleInteractiveScrollPhase(tab: .detail, phase: .tracking, selectedTab: .detail)
+        model.recordContentScrollOffset(tab: .detail, offset: 500, selectedTab: .detail, bounds: size)
+        model.handleInteractiveScrollPhase(tab: .detail, phase: .idle, selectedTab: .detail)
+        model.updatePlaybackActivityForTesting(false)
+        XCTAssertEqual(model.pausedContentCoverOffset, 0, "pausing while already scrolled must not auto-cover")
+        XCTAssertEqual(model.contentState.sheetDriver.outerOffset, 0, accuracy: 0.01)
+        XCTAssertEqual(
+            model.layout(in: size, safeAreaTop: 62, rotationCoordinator: coordinator).playerFrame.height,
+            standard
+        )
+
+        // Inner content scroll while paused without outer sheet drag -> still must NOT cover!
+        model.recordContentScrollOffset(tab: .detail, offset: 540, selectedTab: .detail, bounds: size)
+        XCTAssertEqual(model.pausedContentCoverOffset, 0)
+
+        // Outer sheet manually dragged up while paused -> slides player out 1:1 to 44pt bar without shrinking player!
+        let pausedConfig = model.contentState.sheetDriver.configuration
+        let expectedMinTopY = VideoDetailShellLayout.pausedCollapsedBarHeight
+        let expectedMaxTravel = standard - expectedMinTopY
+        XCTAssertTrue(pausedConfig.isPausedCoverMode)
+        XCTAssertEqual(pausedConfig.restingTopY, standard, accuracy: 0.5)
+        XCTAssertEqual(pausedConfig.minimumTopY, expectedMinTopY, accuracy: 0.5)
+        XCTAssertEqual(pausedConfig.maxTravel, expectedMaxTravel, accuracy: 0.5)
+        model.contentState.sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: 100)
+        XCTAssertEqual(model.pausedContentCoverOffset, 100, accuracy: 0.5)
+        XCTAssertEqual(
+            model.layout(in: size, safeAreaTop: 62, rotationCoordinator: coordinator).playerFrame.height,
+            standard
+        )
+
+        // Continue outer sheet past maxTravel -> clamps at 44pt collapsed resume bar.
+        model.contentState.sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: standard + 100)
+        XCTAssertEqual(model.pausedContentCoverOffset, expectedMaxTravel, accuracy: 0.5)
+        XCTAssertEqual(
+            model.contentVisibleTopY(for: model.layout(in: size, safeAreaTop: 62, rotationCoordinator: coordinator)),
+            expectedMinTopY,
+            accuracy: 0.5
+        )
+        XCTAssertTrue(model.isStatusBarCoveredBySheet, "full collapse must switch status bar to adaptive contrast")
+
+        // Switching to unvisited comments tab while collapsed keeps comments independent at offset 0 (no blank gap or offset pollution).
+        XCTAssertEqual(model.prepareInteractiveSwipeTargetOffset(to: .comments) ?? -1, 0, accuracy: 0.5)
+
+        // Outer sheet moves down -> reveals video 1:1 while preserving inner reading position.
+        model.contentState.sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: expectedMaxTravel - 100)
+        XCTAssertEqual(model.pausedContentCoverOffset, expectedMaxTravel - 100, accuracy: 0.5)
+        model.contentState.sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: 0)
+        XCTAssertEqual(model.pausedContentCoverOffset, 0, accuracy: 0.5)
+        XCTAssertFalse(model.isStatusBarCoveredBySheet, "returning to resting state must restore light-on-black status bar")
+
+        // Re-collapse then resume playback -> clears cover cleanly WITHOUT jumping inner scroll offset.
+        model.contentState.sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: expectedMaxTravel)
+        XCTAssertEqual(model.pausedContentCoverOffset, expectedMaxTravel, accuracy: 0.5)
+
+        model.updatePlaybackActivityForTesting(true)
+        XCTAssertEqual(model.pausedContentCoverOffset, 0, accuracy: 0.5)
+        XCTAssertNil(model.contentState.scrollAdjustment, "independent sheet must not mutate inner scroll offset on resume")
+    }
+
+    @MainActor
+    func testVideoDetailNestedSheetConfigurationGrabberPolicyAndZeroRelativeSlideGeometry() {
+        let config = VideoDetailContentSheetConfiguration(
+            restingTopY: 240,
+            minimumTopY: 54,
+            standardPlayerHeight: 240,
+            topSafeArea: 62,
+            isPausedCoverMode: true,
+            isCompactStacked: true
+        )
+        XCTAssertEqual(config.maxTravel, 186)
+        XCTAssertEqual(config.pausedTopBarContentInset, 116)
+        XCTAssertEqual(config.sheetTopY(forOuterOffset: 0), 240)
+        XCTAssertEqual(config.sheetTopY(forOuterOffset: 100), 140)
+        XCTAssertEqual(config.sheetTopY(forOuterOffset: 186), 54)
+        XCTAssertEqual(config.coverOffset(forOuterOffset: 0), 0)
+        XCTAssertEqual(config.coverOffset(forOuterOffset: 120), 120)
+        XCTAssertEqual(config.coverOffset(forOuterOffset: 186), 186)
+        XCTAssertEqual(config.collapsedHeaderRatio(forOuterOffset: 0), 0, accuracy: 0.001)
+        XCTAssertEqual(config.collapsedHeaderRatio(forOuterOffset: 93), 0.5, accuracy: 0.001)
+        XCTAssertEqual(config.collapsedHeaderRatio(forOuterOffset: 186), 1.0, accuracy: 0.001)
+        XCTAssertFalse(config.usesAdaptiveStatusBarStyle(forOuterOffset: 0))
+        XCTAssertFalse(config.usesAdaptiveStatusBarStyle(forOuterOffset: 155))
+        XCTAssertTrue(config.usesAdaptiveStatusBarStyle(forOuterOffset: 183))
+        XCTAssertTrue(config.usesAdaptiveStatusBarStyle(forOuterOffset: 186))
+        XCTAssertFalse(config.usesCollapsedToolbar(forOuterOffset: 155))
+        XCTAssertTrue(config.usesCollapsedToolbar(forOuterOffset: 183))
+        XCTAssertTrue(config.usesCollapsedToolbar(forOuterOffset: 186))
+        XCTAssertTrue(config.usesCollapsedToolbar(forOuterOffset: 160, currentlyVisible: true))
+        XCTAssertFalse(config.usesCollapsedToolbar(forOuterOffset: 150, currentlyVisible: true))
+
+        // Vertical video: collapsed toolbar stays hidden until visible player passes standard 16:9 height.
+        let verticalConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: 500,
+            minimumTopY: 54,
+            standardPlayerHeight: 240,
+            topSafeArea: 62,
+            isPausedCoverMode: true,
+            isCompactStacked: true
+        )
+        XCTAssertEqual(verticalConfig.maxTravel, 446)
+        XCTAssertEqual(verticalConfig.collapsedHeaderRatio(forOuterOffset: 0), 0, accuracy: 0.001)
+        XCTAssertEqual(verticalConfig.collapsedHeaderRatio(forOuterOffset: 260), 0, accuracy: 0.001)
+        XCTAssertEqual(verticalConfig.collapsedHeaderRatio(forOuterOffset: 353), 0.5, accuracy: 0.001)
+        XCTAssertEqual(verticalConfig.collapsedHeaderRatio(forOuterOffset: 446), 1.0, accuracy: 0.001)
+
+        let splitConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: 0,
+            minimumTopY: 0,
+            standardPlayerHeight: 0,
+            topSafeArea: 0,
+            isPausedCoverMode: false,
+            isCompactStacked: false
+        )
+        XCTAssertEqual(splitConfig.collapsedHeaderRatio(forOuterOffset: 0), 0)
+        XCTAssertEqual(splitConfig.pausedTopBarContentInset, 0)
+
+        // Snap policy verification: flick down/up vs deliberate mid-stop vs edge magnet.
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: 140, velocityY: -0.5, maxTravel: 186, isPausedCoverMode: true
+            ),
+            0
+        )
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: 60, velocityY: 0.5, maxTravel: 186, isPausedCoverMode: true
+            ),
+            186
+        )
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: 110, velocityY: 0, maxTravel: 186, isPausedCoverMode: true
+            ),
+            110,
+            "deliberate mid-content stop preserves partial peek position"
+        )
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: 8, velocityY: 0, maxTravel: 186, isPausedCoverMode: true
+            ),
+            0,
+            "within 12pt of resting edge snaps flush"
+        )
+
+        // Live UIKit nested sheet + system `.hard` top edge effect + status bar scrim geometry:
+        // moving outerScrollView from 0 -> 186 -> 120 -> 40 -> 0 extends sheetView to y=0 under
+        // the navigation bar while preserving 0.00pt relative sliding for every row on screen.
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        let slideView = UIView()
+        let innerScroll = UIScrollView()
+        innerScroll.contentSize = CGSize(width: 400, height: 2400)
+        innerScroll.contentOffset = CGPoint(x: 0, y: 500)
+        slideView.addSubview(innerScroll)
+        innerScroll.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            innerScroll.leadingAnchor.constraint(equalTo: slideView.leadingAnchor),
+            innerScroll.trailingAnchor.constraint(equalTo: slideView.trailingAnchor),
+            innerScroll.topAnchor.constraint(equalTo: slideView.topAnchor),
+            innerScroll.bottomAnchor.constraint(equalTo: slideView.bottomAnchor),
+        ])
+
+        let chrome = VideoDetailNestedSheetChrome()
+        let driver = VideoDetailContentSheetDriver()
+        let scrimView = VideoDetailPausedStatusBarScrimView(
+            frame: CGRect(x: 0, y: 0, width: 400, height: 62)
+        )
+        scrimView.layoutIfNeeded()
+        scrimView.attach(to: driver)
+
+        chrome.install(in: container, wrapping: slideView, innerScrollView: innerScroll)
+        chrome.attach(to: driver)
+        chrome.layoutDidChange(bounds: container.bounds)
+        driver.updateConfiguration(config, targetOuterOffset: 0)
+        container.layoutIfNeeded()
+
+        // Touch above resting content origin (62 + 240 = 302) passes through to player.
+        XCTAssertNil(chrome.outerScrollView.hitTest(CGPoint(x: 200, y: 240), with: nil))
+        XCTAssertNotNil(chrome.outerScrollView.hitTest(CGPoint(x: 200, y: 320), with: nil))
+        XCTAssertEqual(chrome.sheetView.layer.cornerRadius, 0)
+        XCTAssertEqual(chrome.outerScrollView.subviews.count, 1)
+        XCTAssertEqual(chrome.sheetView.subviews.count, 1, "sheetView keeps only slideView with no custom bar or grabber")
+        XCTAssertTrue(innerScroll.topEdgeEffect.isHidden, "inner topEdgeEffect stays hidden so outerScrollView owns top .hard effect")
+        XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden, "outer topEdgeEffect stays hidden at resting offset 0")
+        XCTAssertEqual(innerScroll.contentInset.top, 116, accuracy: 0.01)
+        XCTAssertEqual(innerScroll.contentOffset.y + innerScroll.contentInset.top, 500, accuracy: 0.5)
+        XCTAssertFalse(scrimView.statusBarBackgroundView.isHidden)
+        XCTAssertEqual(scrimView.statusBarBackgroundView.alpha, 1, accuracy: 0.01)
+        XCTAssertFalse(scrimView.isUserInteractionEnabled)
+
+        // Track a fixed content point (layout y = 500) relative to visible content origin across collapse & pull-down.
+        let topBarInset = config.pausedTopBarContentInset
+        let baselineVisibleOrigin = chrome.sheetView.convert(CGPoint(x: 0, y: topBarInset), to: container).y
+        let baselineRowScreenY = innerScroll.convert(CGPoint(x: 0, y: 500), to: container).y
+        let baselineRelative = baselineRowScreenY - baselineVisibleOrigin
+        XCTAssertEqual(baselineVisibleOrigin, 302, accuracy: 0.5)
+
+        for testOffset: CGFloat in [186, 120, 40, 0] {
+            driver.updateConfiguration(config, targetOuterOffset: testOffset)
+            container.layoutIfNeeded()
+            let expectedVisibleOrigin = 302 - testOffset
+            let expectedSheetFrameTop = expectedVisibleOrigin - topBarInset
+            XCTAssertEqual(chrome.sheetView.convert(CGPoint.zero, to: container).y, expectedSheetFrameTop, accuracy: 0.5)
+            XCTAssertEqual(
+                chrome.sheetView.convert(CGPoint(x: 0, y: topBarInset), to: container).y,
+                expectedVisibleOrigin,
+                accuracy: 0.5
+            )
+            if testOffset == 186 {
+                XCTAssertEqual(chrome.sheetView.convert(CGPoint.zero, to: container).y, 0, accuracy: 0.5)
+                XCTAssertFalse(chrome.outerScrollView.topEdgeEffect.isHidden, "collapsed paused sheet activates system topEdgeEffect on outerScrollView")
+                XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .hard)
+                XCTAssertEqual(chrome.outerScrollView.backgroundColor, .clear, "outerScrollView must stay transparent at full collapse so horizontal tab swipes never occlude the incoming page")
+                XCTAssertTrue(innerScroll.topEdgeEffect.isHidden)
+                XCTAssertTrue(scrimView.statusBarBackgroundView.isHidden, "scrim hides at full collapse so .hard owns status bar")
+            } else if testOffset == 0 {
+                XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden)
+                XCTAssertFalse(scrimView.statusBarBackgroundView.isHidden)
+                XCTAssertEqual(chrome.sheetView.frame.height, container.bounds.height, accuracy: 0.5, "paused sheet keeps constant full viewport height at rest to avoid Frame-0 UITableView cell bursts")
+            }
+            let rowScreenY = innerScroll.convert(CGPoint(x: 0, y: 500), to: container).y
+            XCTAssertEqual(
+                rowScreenY - expectedVisibleOrigin,
+                baselineRelative,
+                accuracy: 0.5,
+                "zero relative sliding between visible content origin and inner content across paused slide-out"
+            )
+        }
+
+        // Pulling downward directly from the navigation bar moves outerOffset 1:1 from 186 -> 106
+        // while keeping active sheet height frozen (zero 120Hz subview resizing) and deferring inactive tab sync.
+        let inactiveContainer = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        let inactiveSlide = UIView()
+        let inactiveInnerScroll = UIScrollView()
+        inactiveSlide.addSubview(inactiveInnerScroll)
+        let inactiveChrome = VideoDetailNestedSheetChrome()
+        inactiveChrome.install(in: inactiveContainer, wrapping: inactiveSlide, innerScrollView: inactiveInnerScroll)
+        inactiveChrome.setActiveTab(false)
+        inactiveChrome.attach(to: driver)
+        inactiveChrome.layoutDidChange(bounds: inactiveContainer.bounds)
+
+        driver.updateConfiguration(config, targetOuterOffset: 186)
+        let collapsedSheetHeight = chrome.sheetView.frame.height
+        let inactiveOffsetBeforeDrag = inactiveChrome.outerScrollView.contentOffset.y
+        driver.beginHeaderDrag()
+        driver.updateHeaderDrag(translationY: 80)
+        XCTAssertEqual(driver.outerOffset, 106, accuracy: 0.5)
+        XCTAssertEqual(
+            chrome.sheetView.frame.height,
+            collapsedSheetHeight,
+            accuracy: 0.5,
+            "sheetView height must stay frozen during active 120Hz drag so UITableView/ScrollView never re-layout per frame"
+        )
+        XCTAssertEqual(
+            inactiveChrome.outerScrollView.contentOffset.y,
+            inactiveOffsetBeforeDrag,
+            accuracy: 0.5,
+            "inactive hidden tab must defer layout sync during active 120Hz vertical drag"
+        )
+        XCTAssertEqual(
+            chrome.sheetView.convert(CGPoint(x: 0, y: topBarInset), to: container).y,
+            196,
+            accuracy: 0.5
+        )
+        driver.flushPendingInactiveChromes()
+        XCTAssertEqual(
+            inactiveChrome.outerScrollView.contentOffset.y,
+            106,
+            accuracy: 0.5,
+            "flushing deferred inactive tabs reconciles outerOffset before tab switch or swipe"
+        )
+        inactiveChrome.detach()
+
+        // Switching back to playing mode clears pausedTopBarContentInset without jumping virtual scroll offset.
+        let playingConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: 240,
+            minimumTopY: 240,
+            standardPlayerHeight: 240,
+            topSafeArea: 62,
+            isPausedCoverMode: false,
+            isCompactStacked: true
+        )
+        driver.updateConfiguration(playingConfig, targetOuterOffset: 0)
+        XCTAssertEqual(innerScroll.contentInset.top, 0, accuracy: 0.01)
+        XCTAssertEqual(innerScroll.contentOffset.y, 500, accuracy: 0.5)
+        XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden)
+
+        // Inactive tabs must hide their outer scroll view from accessibility so XCUITest / VoiceOver
+        // always resolves the active tab's scroll container first.
+        chrome.setActiveTab(false)
+        XCTAssertTrue(chrome.outerScrollView.accessibilityElementsHidden)
+        chrome.setActiveTab(true)
+        XCTAssertFalse(chrome.outerScrollView.accessibilityElementsHidden)
+    }
+
+    @MainActor
+    func testPausedStatusBarScrimResolvesPageColorSchemeAndAvoidsPrematureFadeOutBeforeFullCollapse() {
+        let config = VideoDetailContentSheetConfiguration(
+            restingTopY: 248,
+            minimumTopY: 54,
+            standardPlayerHeight: 248,
+            topSafeArea: 62,
+            isPausedCoverMode: true,
+            isCompactStacked: true
+        )
+        let scrim = VideoDetailPausedStatusBarScrimView(
+            frame: CGRect(x: 0, y: 0, width: 440, height: 62)
+        )
+        // Simulate RootTabView `.preferredColorScheme(.dark)` forcing dark UIKit traits while page is Light Mode.
+        scrim.overrideUserInterfaceStyle = .dark
+        scrim.setPageColorScheme(.light)
+        scrim.layoutIfNeeded()
+
+        let expectedLightBg = UIColor(VideoDetailTheme.background)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        XCTAssertEqual(scrim.statusBarBackgroundView.backgroundColor, expectedLightBg)
+
+        // At ratio 0.95 (before 0.98 root background switch), scrim stays alpha == 1 so `.black` never peeks through.
+        scrim.applyPausedHeaderState(outerOffset: config.maxTravel * 0.95, configuration: config)
+        XCTAssertFalse(scrim.statusBarBackgroundView.isHidden)
+        XCTAssertEqual(scrim.statusBarBackgroundView.alpha, 1, accuracy: 0.001)
+        XCTAssertGreaterThan(scrim.blackOverlayViewForTesting.alpha, 0)
+        XCTAssertLessThan(scrim.blackOverlayViewForTesting.alpha, 0.15)
+
+        // At ratio 0.98 (exact handoff point), black overlay finishes at 0 while scrim remains solid page background.
+        scrim.applyPausedHeaderState(outerOffset: config.maxTravel * 0.98, configuration: config)
+        XCTAssertFalse(scrim.statusBarBackgroundView.isHidden)
+        XCTAssertEqual(scrim.statusBarBackgroundView.alpha, 1, accuracy: 0.001)
+        XCTAssertEqual(scrim.blackOverlayViewForTesting.alpha, 0, accuracy: 0.001)
+
+        // At ratio 1.00, scrim hides cleanly with zero color delta.
+        scrim.applyPausedHeaderState(outerOffset: config.maxTravel, configuration: config)
+        XCTAssertTrue(scrim.statusBarBackgroundView.isHidden)
+        XCTAssertEqual(scrim.blackOverlayViewForTesting.alpha, 0, accuracy: 0.001)
+
+        // Animated collapse step keeps scrim visible during property animation instead of snapping hidden at t = 0.
+        scrim.applyPausedHeaderState(outerOffset: config.maxTravel * 0.5, configuration: config)
+        scrim.animatePausedHeaderStep(outerOffset: config.maxTravel, configuration: config)
+        XCTAssertFalse(scrim.statusBarBackgroundView.isHidden)
+        XCTAssertEqual(scrim.blackOverlayViewForTesting.alpha, 0, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testPausedCollapsedMidHorizontalSwipeRevealsIncomingCommentsPageWithoutOcclusion() {
+        let hostBounds = CGRect(x: 0, y: 0, width: 400, height: 862)
+        let rootHost = UIView(frame: hostBounds)
+        rootHost.backgroundColor = .black
+
+        let commentsContainer = UIView(frame: hostBounds)
+        commentsContainer.backgroundColor = .clear
+        let commentsSlide = UIView()
+        commentsSlide.backgroundColor = .systemBlue
+        let commentsTable = UIScrollView()
+        commentsTable.backgroundColor = .clear
+        commentsSlide.addSubview(commentsTable)
+
+        let detailContainer = UIView(frame: hostBounds)
+        detailContainer.backgroundColor = .clear
+        let detailSlide = UIView()
+        detailSlide.backgroundColor = .systemRed
+        let detailScroll = UIScrollView()
+        detailScroll.backgroundColor = .clear
+        detailSlide.addSubview(detailScroll)
+
+        // Stack matching ZStack: comments at zIndex 0, active detail on top at zIndex 1.
+        rootHost.addSubview(commentsContainer)
+        rootHost.addSubview(detailContainer)
+
+        let sheetDriver = VideoDetailContentSheetDriver()
+        let commentsChrome = VideoDetailNestedSheetChrome()
+        commentsChrome.install(in: commentsContainer, wrapping: commentsSlide, innerScrollView: commentsTable)
+        commentsChrome.setActiveTab(false)
+        commentsChrome.attach(to: sheetDriver)
+        commentsChrome.layoutDidChange(bounds: hostBounds)
+
+        let detailChrome = VideoDetailNestedSheetChrome()
+        detailChrome.install(in: detailContainer, wrapping: detailSlide, innerScrollView: detailScroll)
+        detailChrome.setActiveTab(true)
+        detailChrome.attach(to: sheetDriver)
+        detailChrome.layoutDidChange(bounds: hostBounds)
+        defer {
+            commentsChrome.detach()
+            detailChrome.detach()
+        }
+
+        let swipeDriver = VideoDetailTabSwipeDriver()
+        swipeDriver.registerCommentsViews(slideView: commentsSlide, tableView: commentsTable, isActive: false)
+        swipeDriver.registerDetailViews(slideView: detailSlide, scrollView: detailScroll, hostingView: nil, isActive: true)
+
+        let pausedConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: 240,
+            minimumTopY: 54,
+            standardPlayerHeight: 240,
+            topSafeArea: 62,
+            isPausedCoverMode: true,
+            isCompactStacked: true
+        )
+        sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: 0)
+        // Simulate active detail outer scroll reaching full paused collapse (186pt), deferring inactive comments sync.
+        detailChrome.outerScrollView.contentOffset.y = pausedConfig.maxTravel
+        sheetDriver.outerDidScroll(from: detailChrome, offset: pausedConfig.maxTravel)
+        detailChrome.refreshTopEdgeEffectBinding(force: true)
+
+        XCTAssertEqual(detailChrome.outerScrollView.backgroundColor, .clear)
+        XCTAssertEqual(commentsChrome.outerScrollView.backgroundColor, .clear)
+
+        // Flush inactive tab before interactive horizontal swipe, then drag halfway left (-200pt).
+        sheetDriver.flushPendingInactiveChromes()
+        XCTAssertEqual(commentsChrome.outerScrollView.contentOffset.y, pausedConfig.maxTravel, accuracy: 0.5)
+        XCTAssertEqual(commentsTable.contentInset.top, pausedConfig.pausedTopBarContentInset, accuracy: 0.5)
+
+        swipeDriver.beginInteractiveDrag(
+            from: .detail,
+            to: .comments,
+            containerWidth: hostBounds.width,
+            targetScrollOffset: 0
+        )
+        swipeDriver.updateInteractiveDrag(
+            offset: -hostBounds.width / 2,
+            from: .detail,
+            containerWidth: hostBounds.width
+        )
+        rootHost.layoutIfNeeded()
+
+        XCTAssertFalse(detailSlide.isHidden)
+        XCTAssertFalse(commentsSlide.isHidden)
+        XCTAssertFalse(commentsTable.isHidden)
+
+        // Render the stacked hierarchy and verify both halves are genuinely visible (left=red detail, right=blue comments).
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: hostBounds.size, format: format).image { ctx in
+            rootHost.layer.render(in: ctx.cgContext)
+        }
+        guard let cgImage = image.cgImage,
+              let dataProvider = cgImage.dataProvider,
+              let pixelData = dataProvider.data,
+              let ptr = CFDataGetBytePtr(pixelData)
+        else {
+            XCTFail("Unable to inspect rendered pixels for mid-swipe check")
+            return
+        }
+        let bytesPerRow = cgImage.bytesPerRow
+        let bytesPerPixel = max(cgImage.bitsPerPixel / 8, 4)
+        func sampleRGB(x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+            let offset = y * bytesPerRow + x * bytesPerPixel
+            // UIGraphicsImageRenderer CGImage on iOS uses BGRA or RGBA depending on byteOrder;
+            // compare channel dominance cleanly using bitmapInfo.
+            let isLittle32 = cgImage.bitmapInfo.contains(.byteOrder32Little)
+            if isLittle32 {
+                return (r: ptr[offset + 2], g: ptr[offset + 1], b: ptr[offset])
+            }
+            return (r: ptr[offset], g: ptr[offset + 1], b: ptr[offset + 2])
+        }
+        let leftPixel = sampleRGB(x: 100, y: 400)
+        let rightPixel = sampleRGB(x: 300, y: 400)
+        XCTAssertGreaterThan(
+            Int(leftPixel.r),
+            Int(leftPixel.b) + 80,
+            "left half during mid-swipe must show detail (red), got rgb=\(leftPixel)"
+        )
+        XCTAssertGreaterThan(
+            Int(rightPixel.b),
+            Int(rightPixel.r) + 80,
+            "right half during mid-swipe must show incoming comments (blue), not occluded black/opaque wall; got rgb=\(rightPixel)"
+        )
+    }
+
+    @MainActor
+    func testPlaybackNavigationBarTouchPassthroughHidesAndRestoresAccessibility() {
+        let navController = UINavigationController(rootViewController: UIViewController())
+        let bar = navController.navigationBar
+        bar.isUserInteractionEnabled = true
+        bar.accessibilityElementsHidden = false
+
+        let passthrough = PlaybackNavigationBarTouchPassthrough()
+        passthrough.begin(in: navController)
+        XCTAssertFalse(bar.isUserInteractionEnabled)
+        XCTAssertTrue(bar.accessibilityElementsHidden)
+
+        // Simulate SwiftUI toolbarColorScheme resetting UINavigationBar attributes mid-scroll.
+        bar.isUserInteractionEnabled = true
+        bar.accessibilityElementsHidden = false
+        passthrough.reapplyIfNeeded()
+        XCTAssertFalse(bar.isUserInteractionEnabled)
+        XCTAssertTrue(bar.accessibilityElementsHidden)
+
+        passthrough.end()
+        XCTAssertTrue(bar.isUserInteractionEnabled)
+        XCTAssertFalse(bar.accessibilityElementsHidden)
+    }
+
+    @MainActor
+    func testVerticalSheetScrollViewsYieldHorizontalPansImmediately() {
+        XCTAssertFalse(
+            VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
+                velocity: CGPoint(x: 240, y: 40),
+                translation: .zero
+            )
+        )
+        XCTAssertFalse(
+            VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
+                velocity: .zero,
+                translation: CGPoint(x: -24, y: 6)
+            )
+        )
+        XCTAssertTrue(
+            VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
+                velocity: CGPoint(x: 20, y: -250),
+                translation: CGPoint(x: 2, y: -24)
+            )
+        )
+        XCTAssertTrue(
+            VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
+                velocity: .zero,
+                translation: .zero
             )
         )
     }
@@ -736,6 +1279,85 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertEqual(visibilityChanges, [true, false, true])
         bridge.prepareForDismantle()
         XCTAssertEqual(visibilityChanges, [true, false, true, false], "Exiting mid-rotation must release hidden chrome")
+    }
+
+    @MainActor
+    func testDuoAndIPadPortraitToLandscapeRotationAutoEntersAndExitsInPlaceFullscreen() throws {
+        let dependencies = AppDependencies()
+        let libraryStore = dependencies.libraryStore
+        let originalAutoFullscreen = libraryStore.videoDetailLandscapeRotationAutoFullscreenEnabled
+        defer { libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled(originalAutoFullscreen) }
+        libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled(true)
+
+        let runtime = VideoDetailRuntimeSettingsStore()
+        runtime.bind(libraryStore)
+        let video = try JSONDecoder.bili.decode(VideoItem.self, from: Data(
+            #"{"bvid":"BVDuoAutoFullscreen","title":"Duo自动全屏测试","dimension":{"width":1920,"height":1080}}"#.utf8
+        ))
+        let model = VideoDetailViewModel(
+            seedVideo: video,
+            api: dependencies.api,
+            libraryStore: libraryStore,
+            sessionStore: dependencies.sessionStore,
+            sponsorBlockService: dependencies.sponsorBlockService
+        )
+        var navigateBackCount = 0
+        let bridge = VideoDetailRotationBridgeViewController(
+            initialVideo: video,
+            viewModel: model,
+            runtimeSettings: runtime,
+            dependencies: dependencies,
+            openVideoOwnerRoute: nil,
+            selectedContentTab: .constant(.detail),
+            onShowNetworkDiagnostics: {},
+            onShowFavoriteFolders: {},
+            onShowCoinPicker: {},
+            onOpenCommentComposer: { _ in },
+            onShowDanmakuSettings: {},
+            onPresentPlayerMoreControls: { _, _ in },
+            onDismissPlayerMoreControls: {},
+            onReply: { _ in },
+            onSystemChromeVisibilityChange: { _ in },
+            onNavigateBack: { navigateBackCount += 1 }
+        )
+        defer { bridge.prepareForDismantle(); model.stopPlaybackForNavigation() }
+
+        bridge.traitOverrides.userInterfaceIdiom = .pad
+        bridge.traitOverrides.horizontalSizeClass = .regular
+        bridge.traitOverrides.verticalSizeClass = .regular
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        bridge.loadViewIfNeeded()
+
+        let transition = ToolbarRotationTestCoordinator()
+        // Default enabled: portrait -> landscape enters in-place fullscreen.
+        bridge.viewWillTransition(to: CGSize(width: 1366, height: 1024), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        XCTAssertTrue(bridge.prefersStatusBarHidden)
+
+        // First back tap exits in-place fullscreen to landscape split instead of popping the route.
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 0)
+        // Second back tap pops the route from landscape split.
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 1)
+
+        // Rotate back to portrait -> landscape again, then rotate back to portrait: must auto-exit fullscreen.
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        bridge.viewWillTransition(to: CGSize(width: 1366, height: 1024), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        bridge.viewWillTransition(to: CGSize(width: 1024, height: 1366), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        XCTAssertFalse(bridge.prefersStatusBarHidden)
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 2)
+
+        // With toggle disabled, portrait -> landscape stays in landscape split (first back tap pops).
+        libraryStore.setVideoDetailLandscapeRotationAutoFullscreenEnabled(false)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        bridge.viewWillTransition(to: CGSize(width: 1366, height: 1024), with: transition)
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        bridge.navigateBackFromVideoDetail()
+        XCTAssertEqual(navigateBackCount, 3)
     }
 
     @MainActor
@@ -1250,6 +1872,168 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.frame = frame
         return window
+    }
+
+    @MainActor
+    func testVerticalVideoPlayingAndPausedNestedSheetZeroOverlapAndInnerScrollPinning() throws {
+        let dependencies = AppDependencies()
+        let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1080, height: 1920)
+        let size = CGSize(width: 440, height: 956)
+        let safeAreaTop: CGFloat = 62
+        let coordinator = model.rotationCoordinator
+        model.rootSafeAreaInsets = UIEdgeInsets(top: safeAreaTop, left: 0, bottom: 34, right: 0)
+        model.updatePlaybackActivityForTesting(true)
+
+        let expectedExpanded = VideoDetailShellLayout.expandedPlayerHeight(
+            bounds: size,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        let expectedStandard = VideoDetailShellLayout.standardPlayerHeight(forWidth: size.width)
+        let expectedMaxTravel = expectedExpanded - expectedStandard
+
+        // 1. Initial resting layout: playerFrame.height == sheetDriver.restingTopY == 621.4 (0pt overlap, never 581.1).
+        let initialLayout = model.layout(in: size, safeAreaTop: safeAreaTop, rotationCoordinator: coordinator)
+        model.synchronize(layout: initialLayout)
+        let playingConfig = model.contentState.sheetDriver.configuration
+        XCTAssertTrue(playingConfig.isCompactStacked)
+        XCTAssertFalse(playingConfig.isPausedCoverMode)
+        XCTAssertEqual(initialLayout.playerFrame.height, expectedExpanded, accuracy: 0.01)
+        XCTAssertEqual(playingConfig.restingTopY, expectedExpanded, accuracy: 0.01)
+        XCTAssertEqual(model.contentState.sheetDriver.sheetTopY, initialLayout.playerFrame.height, accuracy: 0.01)
+        XCTAssertEqual(playingConfig.minimumTopY, expectedStandard, accuracy: 0.01)
+        XCTAssertEqual(playingConfig.maxTravel, expectedMaxTravel, accuracy: 0.01)
+
+        // 2. Dragging outer sheet up collapses playing vertical player 1:1 with zero overlap.
+        for outerOffset in [CGFloat(120), CGFloat(240), expectedMaxTravel] {
+            model.contentState.sheetDriver.updateConfiguration(playingConfig, targetOuterOffset: outerOffset)
+            let layout = model.layout(in: size, safeAreaTop: safeAreaTop, rotationCoordinator: coordinator)
+            model.synchronize(layout: layout)
+            XCTAssertEqual(
+                layout.playerFrame.height,
+                model.contentState.sheetDriver.sheetTopY,
+                accuracy: 0.5,
+                "outerOffset=\(outerOffset) must keep player bottom flush with sheet top"
+            )
+        }
+        XCTAssertEqual(
+            model.layout(in: size, safeAreaTop: safeAreaTop, rotationCoordinator: coordinator).playerFrame.height,
+            expectedStandard,
+            accuracy: 0.5
+        )
+
+        // 3. After collapsing to 16:9, inner scroll (0 -> 200) must keep player pinned at 16:9 instead of re-expanding.
+        model.recordContentScrollOffset(tab: .detail, offset: 200, selectedTab: .detail, bounds: size)
+        let afterInnerScrollLayout = model.layout(in: size, safeAreaTop: safeAreaTop, rotationCoordinator: coordinator)
+        XCTAssertEqual(afterInnerScrollLayout.playerFrame.height, expectedStandard, accuracy: 0.5)
+        XCTAssertEqual(model.contentState.sheetDriver.sheetTopY, expectedStandard, accuracy: 0.5)
+
+        // 4. Switching to Comments while collapsed preserves Comments' independent offset 0 (no 373pt jump).
+        XCTAssertEqual(model.prepareInteractiveSwipeTargetOffset(to: .comments) ?? -1, 0, accuracy: 0.5)
+        model.handleSelectedTabChange(.comments, bounds: size, rotationCoordinator: coordinator)
+        XCTAssertNil(model.contentState.scrollAdjustment, "nested-sheet tab switch must not emit collapse-distance jump")
+
+        // 5. Pausing while collapsed keeps restingTopY at 16:9 (248pt) and collapses cleanly to 44pt bar.
+        model.updatePlaybackActivityForTesting(false)
+        let pausedFromCollapsedConfig = model.contentState.sheetDriver.configuration
+        XCTAssertTrue(pausedFromCollapsedConfig.isPausedCoverMode)
+        XCTAssertEqual(pausedFromCollapsedConfig.restingTopY, expectedStandard, accuracy: 0.5)
+        XCTAssertEqual(
+            pausedFromCollapsedConfig.minimumTopY,
+            VideoDetailShellLayout.pausedCollapsedBarHeight,
+            accuracy: 0.5
+        )
+
+        // 6. Resuming after exiting fullscreen restores resting vertical height with zero gap.
+        model.updatePlaybackActivityForTesting(true)
+        model.prepareForInPlaceFullscreenPortraitExit()
+        let restoredLayout = model.layout(in: size, safeAreaTop: safeAreaTop, rotationCoordinator: coordinator)
+        model.synchronize(layout: restoredLayout)
+        XCTAssertEqual(restoredLayout.playerFrame.height, expectedExpanded, accuracy: 0.5)
+        XCTAssertEqual(model.contentState.sheetDriver.sheetTopY, expectedExpanded, accuracy: 0.5)
+
+        // 7. Pausing at full vertical height keeps restingTopY == 621.4 and fades 44pt bar only below 16:9.
+        model.updatePlaybackActivityForTesting(false)
+        let pausedFullConfig = model.contentState.sheetDriver.configuration
+        XCTAssertEqual(pausedFullConfig.restingTopY, expectedExpanded, accuracy: 0.5)
+        XCTAssertEqual(pausedFullConfig.collapsedHeaderRatio(forOuterOffset: 0), 0, accuracy: 0.001)
+        XCTAssertEqual(pausedFullConfig.collapsedHeaderRatio(forOuterOffset: expectedMaxTravel), 0, accuracy: 0.001)
+        XCTAssertEqual(pausedFullConfig.collapsedHeaderRatio(forOuterOffset: pausedFullConfig.maxTravel), 1, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testVerticalVideoContainerMaintainsZeroOverlapThroughActualScrollHost() async throws {
+        let dependencies = AppDependencies()
+        let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1080, height: 1920)
+        model.rootSafeAreaInsets = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
+        let root = VideoDetailSwiftUIContainer(
+            viewModel: model.viewModel, model: model, runtimeSettings: model.runtimeSettings,
+            rotationCoordinator: model.rotationCoordinator, selectedContentTab: .constant(.detail),
+            sheetRoute: .constant(nil), splitColumnOverlay: VideoDetailSplitColumnOverlayController(),
+            submitReply: { _, _, _ in },
+            dependencies: dependencies, onShowNetworkDiagnostics: {}, onShowFavoriteFolders: {},
+            onShowCoinPicker: {}, onOpenCommentComposer: { _ in }, onReply: { _ in },
+            openVideoOwnerRoute: nil, onShowMoreControls: { _ in }, onDismissMoreControls: {},
+            onRequestFullscreen: {}, onExitFullscreen: {}, onToggleDanmaku: {},
+            onShowDanmakuSettings: {}, onNavigateBack: {})
+        let controller = UIHostingController(rootView: root
+            .environmentObject(dependencies)
+            .environmentObject(dependencies.libraryStore)
+            .environmentObject(dependencies.sessionStore))
+        controller.safeAreaRegions = []
+        let window = try makeWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        let previousWindow = window.windowScene?.windows.first { $0.isKeyWindow }
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKey() }
+
+        let expectedExpanded = VideoDetailShellLayout.expandedPlayerHeight(
+            bounds: CGSize(width: 440, height: 956),
+            videoAspectRatio: 9.0 / 16.0
+        )
+        let expectedStandard = VideoDetailShellLayout.standardPlayerHeight(forWidth: 440)
+
+        try await waitUntil("vertical initial layout") {
+            model.playerFrame.width > 0
+                && abs(model.playerFrame.height - expectedExpanded) < 0.5
+                && abs(model.contentState.sheetDriver.sheetTopY - expectedExpanded) < 0.5
+        }
+        model.updatePlaybackActivityForTesting(true)
+        controller.view.layoutIfNeeded()
+
+        XCTAssertEqual(model.playerFrame.height, expectedExpanded, accuracy: 0.5)
+        XCTAssertEqual(model.contentState.sheetDriver.sheetTopY, model.playerFrame.height, accuracy: 0.5)
+
+        let outerScrollView = try XCTUnwrap(
+            detailScrollViews(in: controller.view).first { $0 is VideoDetailSheetOuterScrollView }
+                as? VideoDetailSheetOuterScrollView
+        )
+        let sheetView = try XCTUnwrap(outerScrollView.sheetView)
+        let sheetTopInWindow = sheetView.convert(CGPoint.zero, to: window).y
+        XCTAssertEqual(
+            sheetTopInWindow,
+            model.playerFrame.maxY,
+            accuracy: 0.5,
+            "resting vertical video sheet top in window must align flush with playerFrame.maxY (0pt overlap)"
+        )
+
+        let travel = expectedExpanded - expectedStandard
+        outerScrollView.delegate?.scrollViewWillBeginDragging?(outerScrollView)
+        outerScrollView.setContentOffset(CGPoint(x: 0, y: travel), animated: false)
+        outerScrollView.delegate?.scrollViewDidEndDragging?(outerScrollView, willDecelerate: false)
+        try await waitUntil("vertical collapse to 16:9") {
+            abs(model.playerFrame.height - expectedStandard) < 0.5
+        }
+        XCTAssertEqual(model.contentState.sheetDriver.sheetTopY, expectedStandard, accuracy: 0.5)
+        let collapsedSheetTopInWindow = sheetView.convert(CGPoint.zero, to: window).y
+        XCTAssertEqual(collapsedSheetTopInWindow, model.playerFrame.maxY, accuracy: 0.5)
+
+        // Scrolling inner detail list while collapsed must keep player pinned at 16:9.
+        model.recordContentScrollOffset(tab: .detail, offset: 180, selectedTab: .detail, bounds: CGSize(width: 440, height: 956))
+        controller.view.layoutIfNeeded()
+        XCTAssertEqual(model.playerFrame.height, expectedStandard, accuracy: 0.5)
+        XCTAssertEqual(model.contentState.sheetDriver.sheetTopY, expectedStandard, accuracy: 0.5)
     }
 
     private func makeVideo(bvid: String, seasonID: Int, episodeID: Int) -> VideoItem {

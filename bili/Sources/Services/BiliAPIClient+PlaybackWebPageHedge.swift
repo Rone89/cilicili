@@ -9,10 +9,11 @@ extension BiliAPIClient {
     ) -> PiliPlusWebpageHedge {
         let scheduledAt = CACurrentMediaTime()
         let delayMilliseconds = Double(delayNanoseconds) / 1_000_000
+        let delayGate = PiliPlusWebpageHedgeDelayGate()
         let task = Task<PlayURLData, Error>(priority: .userInitiated) { [self] in
             if delayNanoseconds > 0 {
                 do {
-                    try await Task.sleep(nanoseconds: delayNanoseconds)
+                    try await delayGate.wait(nanoseconds: delayNanoseconds)
                 } catch {
                     await recordStartupSchedulerMessage(
                         Self.piliPlusWebpageHedgeDiagnosticMessage(
@@ -72,6 +73,7 @@ extension BiliAPIClient {
         return PiliPlusWebpageHedge(
             scheduledAt: scheduledAt,
             delayNanoseconds: delayNanoseconds,
+            delayGate: delayGate,
             task: task
         )
     }
@@ -81,9 +83,10 @@ extension BiliAPIClient {
         page: Int?
     ) async throws -> PlayURLData {
         let snapshot = requestSnapshot(purpose: .playback)
-        let referer = "https://www.bilibili.com/video/\(bvid)"
+        let canonicalID = BiliVideoID.canonicalPlayableID(bvid)
+        let referer = "https://www.bilibili.com/video/\(canonicalID)"
         let data = try await fetchWebPagePlayInfo(
-            bvid: bvid,
+            bvid: canonicalID,
             page: page,
             referer: referer,
             cookieHeader: snapshot.cookieHeader
@@ -109,6 +112,8 @@ extension BiliAPIClient {
                 page: page,
                 delayNanoseconds: 0
             )
+        // 若 WBI 在对冲延迟窗口内提前失败，立刻唤醒仍在休眠的网页对冲，不浪费剩余延迟时间。
+        await webpageHedge.triggerImmediately()
         let webpageStart = webpageHedge.scheduledAt
         let webpageTask = webpageHedge.task
         defer { webpageTask.cancel() }
@@ -213,8 +218,67 @@ extension BiliAPIClient {
     }
 }
 
+actor PiliPlusWebpageHedgeDelayGate {
+    private var triggered = false
+    private var cancelled = false
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var timerTask: Task<Void, Never>?
+
+    func wait(nanoseconds: UInt64) async throws {
+        guard nanoseconds > 0 else { return }
+        try Task.checkCancellation()
+        if triggered { return }
+        if cancelled { throw CancellationError() }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if triggered {
+                    cont.resume()
+                    return
+                }
+                if cancelled || Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                continuation = cont
+                timerTask = Task.detached(priority: .userInitiated) { [weak self] in
+                    try? await Task.sleep(nanoseconds: nanoseconds)
+                    await self?.trigger()
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel() }
+        }
+    }
+
+    func trigger() {
+        guard !triggered else { return }
+        triggered = true
+        timerTask?.cancel()
+        timerTask = nil
+        let pending = continuation
+        continuation = nil
+        pending?.resume()
+    }
+
+    private func cancel() {
+        guard !cancelled else { return }
+        cancelled = true
+        timerTask?.cancel()
+        timerTask = nil
+        let pending = continuation
+        continuation = nil
+        pending?.resume(throwing: CancellationError())
+    }
+}
+
 nonisolated struct PiliPlusWebpageHedge: Sendable {
     let scheduledAt: CFTimeInterval
     let delayNanoseconds: UInt64
+    let delayGate: PiliPlusWebpageHedgeDelayGate
     let task: Task<PlayURLData, Error>
+
+    func triggerImmediately() async {
+        await delayGate.trigger()
+    }
 }

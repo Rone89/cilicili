@@ -83,4 +83,48 @@ final class RemoteImageScrollLoadSuppressionTests: XCTestCase {
         let statistics = await gate.statistics()
         XCTAssertEqual(statistics.deferredPrefetchCount, 1)
     }
+
+    func testConcurrentSuppressionToggleAndCancellationStayActorIsolated() async {
+        let gate = RemoteImageLoadSuppressionGate()
+        let scopeIDs = [UUID(), UUID(), UUID()]
+
+        for round in 0..<5 {
+            await withTaskGroup(of: Void.self) { group in
+                for index in 0..<40 {
+                    let scopeID = scopeIDs[index % scopeIDs.count]
+                    if index % 8 == 0 {
+                        group.addTask {
+                            await gate.setSuppressed((round + index).isMultiple(of: 2), for: scopeID)
+                            try? await Task.sleep(for: .milliseconds(2))
+                            await gate.setSuppressed(false, for: scopeID)
+                        }
+                    } else if index % 4 == 1 {
+                        group.addTask {
+                            let child = Task {
+                                await gate.waitUntilAllowed(priority: .prefetch)
+                            }
+                            try? await Task.sleep(for: .milliseconds(index % 3))
+                            child.cancel()
+                            await child.value
+                        }
+                    } else {
+                        group.addTask {
+                            await gate.waitUntilAllowed(priority: .prefetch)
+                        }
+                    }
+                }
+                for scopeID in scopeIDs {
+                    try? await Task.sleep(for: .milliseconds(4))
+                    await gate.setSuppressed(false, for: scopeID)
+                }
+                await group.waitForAll()
+            }
+        }
+
+        for scopeID in scopeIDs {
+            await gate.setSuppressed(false, for: scopeID)
+        }
+        let waiterCount = await gate.waiterCountForTesting()
+        XCTAssertEqual(waiterCount, 0)
+    }
 }

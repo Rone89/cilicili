@@ -10,8 +10,10 @@ struct VideoDetailContentPageBody: View {
     let onShowFavoriteFolders: () -> Void
     let onShowCoinPicker: () -> Void
     let onReply: (Comment) -> Void
+    var onReplyInThread: ((Comment, Comment) -> Void)? = nil
     var showsSummary = true
     var onComposeReply: ((Comment) -> Void)? = nil
+    var onOpenCommentComposer: (() -> Void)? = nil
 
     var body: some View {
         switch tab {
@@ -33,7 +35,9 @@ struct VideoDetailContentPageBody: View {
                 VideoDetailLoadedCommentsContentPage(
                     viewModel: viewModel,
                     onReply: onReply,
-                    onComposeReply: onComposeReply
+                    onReplyInThread: onReplyInThread,
+                    onComposeReply: onComposeReply,
+                    onOpenCommentComposer: onOpenCommentComposer
                 )
             } else {
                 Color.clear

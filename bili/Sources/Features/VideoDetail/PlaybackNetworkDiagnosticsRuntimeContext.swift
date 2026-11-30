@@ -5,7 +5,6 @@ struct PlaybackNetworkDiagnosticsRuntimeContext {
     let playerViewModel: PlayerStateViewModel?
     let playbackEnvironment: PlaybackEnvironment
     let performanceSession: PlayerPerformanceSession?
-    let playbackAdaptationProfile: PlayerPlaybackAdaptationProfile
     let currentHostSnapshot: PlaybackURLPreferenceSnapshot?
 
     @MainActor
@@ -19,7 +18,6 @@ struct PlaybackNetworkDiagnosticsRuntimeContext {
         playerViewModel = diagnosticsStore.playerViewModel
         playbackEnvironment = PlaybackEnvironment.current
         performanceSession = performanceObserver.session
-        playbackAdaptationProfile = performanceObserver.playbackAdaptationProfile
         currentHostSnapshot = PlaybackNetworkDiagnosticsURLContext.currentHostSnapshot(
             variant: variant,
             snapshots: playbackURLPreferenceSnapshots

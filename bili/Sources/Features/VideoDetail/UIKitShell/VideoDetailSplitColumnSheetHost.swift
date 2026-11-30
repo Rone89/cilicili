@@ -16,7 +16,12 @@ struct VideoDetailSplitCommentDialogPayload: Identifiable {
     let store: VideoDetailCommentThreadRenderStore
     let loadDialog: (Comment, Comment) async -> Void
     let reloadDialog: (Comment, Comment) async -> Void
+    let loadMoreDialog: (Comment, Comment) async -> Void
+    var composerExtras: RichCommentComposerExtras? = nil
     let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
+    var submitReplyWithMetadata: (
+        (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws -> Void
+    )? = nil
 }
 
 struct VideoDetailSplitInlineComposerPayload {
@@ -274,6 +279,8 @@ final class VideoDetailSplitColumnSheetContainerController: UIViewController {
                 .environmentObject(dependencies.libraryStore)
                 .environmentObject(dependencies.sessionStore)
                 .environment(\.appThemeTintColor, dependencies.libraryStore.appTintColor)
+                .environment(\.commentBodyCollapseLineLimit, dependencies.libraryStore.commentBodyCollapseLineLimit)
+                .environment(\.commentInlineReplyExpandThreshold, dependencies.libraryStore.commentInlineReplyExpandThreshold)
                 .environment(\.videoDetailSplitColumnOverlay, overlay)
                 .environment(\.videoDetailSplitSheetDismiss, onDismiss)
                 .environment(
@@ -286,7 +293,15 @@ final class VideoDetailSplitColumnSheetContainerController: UIViewController {
                     type: viewModel.commentTarget?.type,
                     referer: videoReferer
                 )
-                .scrollEdgeEffectStyle(.soft, for: .top)
+                .environment(
+                    \.commentTimestampJumpContext,
+                    viewModel.commentTimestampJumpContext
+                )
+                .environment(
+                    \.commentModerationContext,
+                    viewModel.makeCommentModerationContext()
+                )
+                .softTopScrollEdgeContainer()
         )
     }
 
@@ -317,6 +332,7 @@ final class VideoDetailSplitColumnSheetContainerController: UIViewController {
             parent: self,
             rootView: root,
             heightFraction: currentSheetHeightFraction,
+            extendsContentUnderGrabber: true,
             onDismissRequest: onDismiss
         )
         selectionSheetPresenter = presenter
@@ -345,37 +361,48 @@ final class VideoDetailSplitColumnSheetContainerController: UIViewController {
         }
         let actions = VideoDetailSheetActions(viewModel: viewModel)
         let comment = presentation.rootComment
-        let inner: AnyView
-        if let replyID = presentation.secondaryID,
-           let reply = viewModel.replies(for: comment).first(where: { $0.id == replyID }) {
-            inner = wrappedEnvironment(
-                CommentDialogSheet(
-                    rootComment: comment,
-                    focusReply: reply,
-                    store: viewModel.commentThreadRenderStore,
-                    loadDialog: actions.replies.loadDialog,
-                    reloadDialog: actions.replies.reloadDialog,
-                    submitReply: submitReply
-                ),
-                onDismiss: onDismiss
-            )
-        } else {
-            inner = wrappedEnvironment(
-                VideoDetailReplySheetHost(
-                    rootComment: comment,
-                    viewModel: viewModel,
-                    initialReplyID: nil,
-                    actions: actions.replies,
-                    submitReply: submitReply
-                ),
-                onDismiss: onDismiss
+        let submitWithMetadata: (
+            DynamicCommentComposerTarget,
+            String,
+            [DynamicCommentImage]?,
+            RichCommentSubmissionMetadata
+        ) async throws -> Void = { [weak viewModel] target, message, pictures, metadata in
+            guard let viewModel else { throw CancellationError() }
+            try await viewModel.submitCommentDraft(
+                target: target,
+                message: message,
+                pictures: pictures,
+                metadata: metadata
             )
         }
+        let resolvedTargetReply = presentation.targetReply
+            ?? presentation.secondaryID.flatMap { replyID in
+                viewModel.replies(for: comment).first(where: { $0.id == replyID })
+            }
+        let initialDialogReply = presentation.opensDialogDirectly
+            ? VideoDetailCommentReplyDialogEligibility.initialDialogReply(
+                for: resolvedTargetReply,
+                rootComment: comment
+            )
+            : nil
+        let inner = wrappedEnvironment(
+            VideoDetailReplySheetHost(
+                rootComment: comment,
+                viewModel: viewModel,
+                initialReplyID: presentation.secondaryID,
+                initialDialogReply: initialDialogReply,
+                actions: actions.replies,
+                submitReply: submitReply,
+                submitReplyWithMetadata: submitWithMetadata
+            ),
+            onDismiss: onDismiss
+        )
 
         let presenter = SplitLiquidGlassSheetPresenter(
             parent: self,
             rootView: inner,
             heightFraction: currentSheetHeightFraction,
+            extendsContentUnderGrabber: true,
             onDismissRequest: onDismiss
         )
         commentThreadPresenter = presenter
@@ -405,7 +432,10 @@ final class VideoDetailSplitColumnSheetContainerController: UIViewController {
                 store: payload.store,
                 loadDialog: payload.loadDialog,
                 reloadDialog: payload.reloadDialog,
-                submitReply: payload.submitReply
+                loadMoreDialog: payload.loadMoreDialog,
+                composerExtras: payload.composerExtras ?? viewModel.makeRichCommentComposerExtras(),
+                submitReply: payload.submitReply,
+                submitReplyWithMetadata: payload.submitReplyWithMetadata
             ),
             onDismiss: onDismiss
         )
@@ -413,6 +443,7 @@ final class VideoDetailSplitColumnSheetContainerController: UIViewController {
             parent: self,
             rootView: root,
             heightFraction: currentSheetHeightFraction,
+            extendsContentUnderGrabber: true,
             onDismissRequest: onDismiss
         )
         commentDialogPresenter = presenter
@@ -513,6 +544,14 @@ private final class PassthroughSplitOverlayView: UIView {
     }
 }
 
+nonisolated enum VideoDetailSplitSheetHeaderMetrics {
+    static let grabberAreaHeight: CGFloat = 22
+    static let standardHostingTopOffset: CGFloat = 18
+    static let floatingHeaderTopPadding: CGFloat = 22
+    static let floatingHeaderBottomPadding: CGFloat = 8
+    static let floatingHeaderHorizontalPadding: CGFloat = 14
+}
+
 /// Presents a single native iOS 26/27 Liquid Glass sheet (`UIGlassEffect`) strictly
 /// inside the right-hand split column, driven by UIKit `UIPanGestureRecognizer`
 /// and `UIViewPropertyAnimator` spring physics (120Hz, zero SwiftUI drag relayout).
@@ -520,6 +559,7 @@ private final class PassthroughSplitOverlayView: UIView {
 private final class SplitLiquidGlassSheetPresenter: NSObject, UIGestureRecognizerDelegate {
     private weak var parent: UIViewController?
     private var heightFraction: CGFloat
+    private let extendsContentUnderGrabber: Bool
     private let onDismissRequest: () -> Void
 
     let containerView = UIView()
@@ -538,10 +578,12 @@ private final class SplitLiquidGlassSheetPresenter: NSObject, UIGestureRecognize
         parent: UIViewController,
         rootView: AnyView,
         heightFraction: CGFloat,
+        extendsContentUnderGrabber: Bool = false,
         onDismissRequest: @escaping () -> Void
     ) {
         self.parent = parent
         self.heightFraction = heightFraction
+        self.extendsContentUnderGrabber = extendsContentUnderGrabber
         self.onDismissRequest = onDismissRequest
         self.hostingController = UIHostingController(rootView: rootView)
 
@@ -633,13 +675,21 @@ private final class SplitLiquidGlassSheetPresenter: NSObject, UIGestureRecognize
         shadowWrapperView.transform = .identity
         shadowWrapperView.frame = CGRect(x: 0, y: topY, width: bounds.width, height: cardHeight)
         glassView.frame = shadowWrapperView.bounds
-        grabberHandleView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 22)
+        grabberHandleView.frame = CGRect(
+            x: 0,
+            y: 0,
+            width: bounds.width,
+            height: VideoDetailSplitSheetHeaderMetrics.grabberAreaHeight
+        )
         grabberPillView.frame = CGRect(x: (bounds.width - 36) * 0.5, y: 8, width: 36, height: 5)
+        let hostingTopY: CGFloat = extendsContentUnderGrabber
+            ? 0
+            : VideoDetailSplitSheetHeaderMetrics.standardHostingTopOffset
         hostingController.view.frame = CGRect(
             x: 0,
-            y: 18,
+            y: hostingTopY,
             width: bounds.width,
-            height: max(0, cardHeight - 18)
+            height: max(0, cardHeight - hostingTopY)
         )
         shadowWrapperView.transform = previousTransform
     }

@@ -253,6 +253,9 @@ extension BiliAPIClient {
                 path: "/x/web-interface/nav",
                 query: [:]
             )
+            if let payload = response.payload {
+                await storeWBIKeysIfPresent(from: payload)
+            }
             guard response.code == 0 else {
                 throw BiliAPIError.api(code: response.code, message: response.displayMessage)
             }

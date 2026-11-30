@@ -795,6 +795,57 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         XCTAssertEqual(allocator.reserveBottomLane(at: 1.0, duration: 4.0, allowsOverlap: false), 1)
     }
 
+    func testTogglingBlockColorfulImmediatelyRemovesActiveColoredDanmaku() throws {
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let whiteItem = DanmakuItem(
+            id: "sync-white",
+            time: 0.2,
+            mode: 1,
+            fontSize: 25,
+            color: 0xFF_FF_FF,
+            text: "白色弹幕"
+        )
+        let redItem = DanmakuItem(
+            id: "sync-red",
+            time: 0.3,
+            mode: 1,
+            fontSize: 25,
+            color: 0xFE_03_02,
+            text: "红色弹幕"
+        )
+        let vipItem = DanmakuItem(
+            id: "sync-vip",
+            time: 0.4,
+            mode: 1,
+            fontSize: 25,
+            color: 0xFF_FF_FF,
+            colorful: DanmakuItem.vipGradualColorType,
+            text: "渐变弹幕"
+        )
+        let items = [whiteItem, redItem, vipItem]
+
+        var settings = DanmakuSettings.default
+        view.apply(configuration: Self.configuration(items: items, settings: settings))
+        XCTAssertEqual(view.activeDanmakuCount, 3)
+
+        settings.danmakuKit.blocksColorful = true
+        view.apply(configuration: Self.configuration(items: items, settings: settings))
+        XCTAssertEqual(view.activeDanmakuCount, 1)
+        XCTAssertNotNil(view.debugActiveBulletContents(for: whiteItem.id))
+        XCTAssertNil(view.debugActiveBulletContents(for: redItem.id))
+        XCTAssertNil(view.debugActiveBulletContents(for: vipItem.id))
+
+        settings.danmakuKit.blocksColorful = false
+        view.apply(configuration: Self.configuration(items: items, settings: settings))
+        XCTAssertEqual(view.activeDanmakuCount, 3)
+    }
+
     // MARK: Helpers
 
     private func makeAttachedView(width: CGFloat, height: CGFloat) throws -> (DanmakuSynchronizedLayerView, UIWindow) {
@@ -827,5 +878,92 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             topInset: 0,
             bottomInset: 0
         )
+    }
+
+    func testMergedByIdLinearMergeDeduplicatesAndPreservesOrder() {
+        let current = [
+            DanmakuItem(id: "1", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "A"),
+            DanmakuItem(id: "3", time: 3.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "C"),
+        ]
+        let incoming = [
+            DanmakuItem(id: "2", time: 2.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "B"),
+            DanmakuItem(id: "3", time: 3.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "C-dup"),
+            DanmakuItem(id: "4", time: 4.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "D"),
+        ]
+        let merged = DanmakuSynchronizedLayerView.mergedById(current: current, incoming: incoming)
+        XCTAssertEqual(merged.map(\.id), ["1", "2", "3", "4"])
+        XCTAssertEqual(merged[2].text, "C")
+    }
+
+    func testDanmakuOverlayStateEffectiveVisibilityGatesPortraitHiddenAndPiP() {
+        let state = VideoDetailDanmakuOverlayState()
+        state.updateSnapshot {
+            $0.isEnabled = true
+            $0.settings.hidesInPortrait = true
+            $0.isPictureInPictureActive = false
+        }
+        state.setUsesLandscapePlaybackChrome(false)
+        XCTAssertFalse(state.isEffectivelyVisible)
+
+        state.setUsesLandscapePlaybackChrome(true)
+        XCTAssertTrue(state.isEffectivelyVisible)
+
+        state.updateSnapshot { $0.isPictureInPictureActive = true }
+        XCTAssertFalse(state.isEffectivelyVisible)
+    }
+
+    func testDanmakuSegmentParserZeroCopyRangeDecodesMultiElementSegment() throws {
+        func encodeVarint(_ value: UInt64) -> [UInt8] {
+            var v = value
+            var out: [UInt8] = []
+            while true {
+                let byte = UInt8(v & 0x7F)
+                v >>= 7
+                if v == 0 {
+                    out.append(byte)
+                    break
+                } else {
+                    out.append(byte | 0x80)
+                }
+            }
+            return out
+        }
+        func encodeStringField(_ field: UInt64, _ string: String) -> [UInt8] {
+            let utf8 = Array(string.utf8)
+            return encodeVarint((field << 3) | 2) + encodeVarint(UInt64(utf8.count)) + utf8
+        }
+        func encodeVarintField(_ field: UInt64, _ value: UInt64) -> [UInt8] {
+            encodeVarint(field << 3) + encodeVarint(value)
+        }
+
+        let elem1 = encodeVarintField(1, 101)
+            + encodeVarintField(2, 2_500)
+            + encodeVarintField(3, 1)
+            + encodeVarintField(4, 25)
+            + encodeVarintField(5, 0xFF0000)
+            + encodeStringField(7, "第一条弹幕")
+        let elem2 = encodeVarintField(2, 5_000)
+            + encodeVarintField(3, 5)
+            + encodeStringField(12, "custom-id")
+            + encodeStringField(7, "第二条弹幕")
+
+        var packet: [UInt8] = []
+        for elem in [elem1, elem2] {
+            packet.append(contentsOf: encodeVarint((1 << 3) | 2))
+            packet.append(contentsOf: encodeVarint(UInt64(elem.count)))
+            packet.append(contentsOf: elem)
+        }
+        packet.append(contentsOf: encodeVarintField(2, 1))
+
+        let parser = DanmakuSegmentProtobufParser(cid: 42, segmentIndex: 1)
+        let parsed = try parser.parseResult(data: Data(packet))
+        XCTAssertEqual(parsed.state, 1)
+        XCTAssertEqual(parsed.items.count, 2)
+        XCTAssertEqual(parsed.items[0].id, "42-seg1-101")
+        XCTAssertEqual(parsed.items[0].time, 2.5, accuracy: 0.001)
+        XCTAssertEqual(parsed.items[0].text, "第一条弹幕")
+        XCTAssertEqual(parsed.items[1].id, "42-seg1-custom-id")
+        XCTAssertEqual(parsed.items[1].mode, 5)
+        XCTAssertEqual(parsed.items[1].text, "第二条弹幕")
     }
 }

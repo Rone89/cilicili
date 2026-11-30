@@ -1133,7 +1133,7 @@ enum PlayerMetricsLog {
     }
 
     nonisolated static func diagnostic(_ message: String) {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let timestamp = PlayerDiagnosticsTimestampFormatter.iso8601UTCString()
         let line = "\(timestamp) \(message)"
         Task.detached(priority: .utility) {
             await PlayerDiagnosticsFileWriter.shared.enqueue(line)
@@ -1153,14 +1153,103 @@ enum PlayerMetricsLog {
     }
 }
 
-private actor PlayerDiagnosticsFileWriter {
+nonisolated enum PlayerDiagnosticsTimestampFormatter {
+    static func iso8601UTCString(for date: Date = Date()) -> String {
+        var seconds = time_t(floor(date.timeIntervalSince1970))
+        var utcTime = tm()
+        gmtime_r(&seconds, &utcTime)
+        let year = max(0, min(9999, Int(utcTime.tm_year) + 1900))
+        let month = max(1, min(12, Int(utcTime.tm_mon) + 1))
+        let day = max(1, min(31, Int(utcTime.tm_mday)))
+        let hour = max(0, min(23, Int(utcTime.tm_hour)))
+        let minute = max(0, min(59, Int(utcTime.tm_min)))
+        let second = max(0, min(60, Int(utcTime.tm_sec)))
+        let bytes: [UInt8] = [
+            UInt8(48 + (year / 1000) % 10),
+            UInt8(48 + (year / 100) % 10),
+            UInt8(48 + (year / 10) % 10),
+            UInt8(48 + year % 10),
+            45,
+            UInt8(48 + (month / 10) % 10),
+            UInt8(48 + month % 10),
+            45,
+            UInt8(48 + (day / 10) % 10),
+            UInt8(48 + day % 10),
+            84,
+            UInt8(48 + (hour / 10) % 10),
+            UInt8(48 + hour % 10),
+            58,
+            UInt8(48 + (minute / 10) % 10),
+            UInt8(48 + minute % 10),
+            58,
+            UInt8(48 + (second / 10) % 10),
+            UInt8(48 + second % 10),
+            90,
+        ]
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+nonisolated enum PlayerDiagnosticsLogMaintenance {
+    static let defaultMaximumFileBytes = 1_536 * 1024
+    static let defaultRetainedFileBytes = 768 * 1024
+
+    static func excludeFromBackupIfNeeded(at url: URL) {
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        var mutableURL = url
+        try? mutableURL.setResourceValues(resourceValues)
+    }
+
+    @discardableResult
+    static func trimIfNeeded(
+        at url: URL,
+        maximumBytes: Int = defaultMaximumFileBytes,
+        retainedBytes: Int = defaultRetainedFileBytes
+    ) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        let safeMaximumBytes = max(1, maximumBytes)
+        let safeRetainedBytes = max(1, min(retainedBytes, safeMaximumBytes))
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileSize = (attributes[.size] as? NSNumber)?.intValue,
+              fileSize > safeMaximumBytes
+        else { return false }
+
+        let readOffset = UInt64(max(0, fileSize - safeRetainedBytes))
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        let rawTail: Data
+        do {
+            try handle.seek(toOffset: readOffset)
+            rawTail = try handle.readToEnd() ?? Data()
+            try handle.close()
+        } catch {
+            try? handle.close()
+            return false
+        }
+
+        var trimmedData = rawTail
+        if readOffset > 0, let newlineIndex = rawTail.firstIndex(of: 0x0A) {
+            let nextIndex = rawTail.index(after: newlineIndex)
+            if nextIndex < rawTail.endIndex {
+                trimmedData = Data(rawTail[nextIndex...])
+            }
+        }
+        guard (try? trimmedData.write(to: url, options: .atomic)) != nil else { return false }
+        excludeFromBackupIfNeeded(at: url)
+        return true
+    }
+}
+
+actor PlayerDiagnosticsFileWriter {
     static let shared = PlayerDiagnosticsFileWriter()
 
     private let fileName = "player-diagnostics.log"
     private let flushDelayNanoseconds: UInt64 = 400_000_000
     private let maximumPendingLineCount = 32
+    private let trimCheckByteInterval = 64 * 1024
     private var pendingLines: [String] = []
     private var flushTask: Task<Void, Never>?
+    private var bytesWrittenSinceLastTrimCheck = 0
 
     func enqueue(_ line: String) {
         pendingLines.append(line)
@@ -1180,6 +1269,17 @@ private actor PlayerDiagnosticsFileWriter {
         }
     }
 
+    func performStartupMaintenance() {
+        guard let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return
+        }
+        let url = directory.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        PlayerDiagnosticsLogMaintenance.excludeFromBackupIfNeeded(at: url)
+        _ = PlayerDiagnosticsLogMaintenance.trimIfNeeded(at: url)
+        bytesWrittenSinceLastTrimCheck = 0
+    }
+
     private func flush() {
         flushTask = nil
         guard !pendingLines.isEmpty,
@@ -1191,20 +1291,30 @@ private actor PlayerDiagnosticsFileWriter {
         let payload = lines.joined(separator: "\n") + "\n"
         guard let data = payload.data(using: .utf8) else { return }
 
+        #if DEBUG
         let consolePayload =
             lines
             .map { "[PlayerDiagnostics] \($0)" }
             .joined(separator: "\n") + "\n"
         print(consolePayload, terminator: "")
+        #endif
         let url = directory.appendingPathComponent(fileName)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            try? data.write(to: url, options: .atomic)
+            if (try? data.write(to: url, options: .atomic)) != nil {
+                PlayerDiagnosticsLogMaintenance.excludeFromBackupIfNeeded(at: url)
+                bytesWrittenSinceLastTrimCheck = data.count
+            }
             return
         }
         guard let handle = try? FileHandle(forWritingTo: url) else { return }
-        defer { handle.closeFile() }
+        defer { try? handle.close() }
         handle.seekToEndOfFile()
         handle.write(data)
+        bytesWrittenSinceLastTrimCheck += data.count
+        if bytesWrittenSinceLastTrimCheck >= trimCheckByteInterval {
+            bytesWrittenSinceLastTrimCheck = 0
+            _ = PlayerDiagnosticsLogMaintenance.trimIfNeeded(at: url)
+        }
     }
 }
 
@@ -2185,8 +2295,10 @@ enum PlayerPerformanceCopyTextFormatter {
         }
     }
 
+    private static let diagnosticRedactionURLRegex = try? NSRegularExpression(pattern: #"https?://[^\s]+"#)
+
     static func redactedDiagnosticText(_ text: String) -> String {
-        guard let expression = try? NSRegularExpression(pattern: #"https?://[^\s]+"#) else {
+        guard text.contains("://"), let expression = diagnosticRedactionURLRegex else {
             return text
         }
         let matches = expression.matches(
@@ -2323,126 +2435,6 @@ enum PlayerPerformanceCopyTextFormatter {
             averageMilliseconds: average,
             maximumMilliseconds: values.max() ?? average
         )
-    }
-}
-
-struct PlayerPlaybackAdaptationProfile: Equatable, Sendable {
-    enum Level: Int, Sendable {
-        case normal = 0
-        case fallback = 1
-        case cautious = 2
-        case slow = 3
-
-        nonisolated var startupQualityCeiling: Int? {
-            nil
-        }
-
-        nonisolated var shouldAllowStartupCacheFallback: Bool {
-            self != .normal
-        }
-
-        nonisolated var shouldWarmSupplementalVariants: Bool {
-            self == .normal
-        }
-
-        nonisolated var shouldRefreshPlaybackCDNProbe: Bool {
-            self.rawValue >= Level.cautious.rawValue
-        }
-
-        nonisolated var danmakuLoadFactor: Double {
-            switch self {
-            case .normal:
-                return 1.0
-            case .fallback:
-                return 0.86
-            case .cautious:
-                return 0.68
-            case .slow:
-                return 0.5
-            }
-        }
-    }
-
-    let level: Level
-    let isEnabled: Bool
-
-    nonisolated static let normal = PlayerPlaybackAdaptationProfile(level: .normal)
-
-    nonisolated init(level: Level, isEnabled: Bool = true) {
-        self.level = isEnabled ? level : .normal
-        self.isEnabled = isEnabled
-    }
-
-    nonisolated var startupQualityCeiling: Int? {
-        isEnabled ? level.startupQualityCeiling : nil
-    }
-
-    nonisolated var shouldAllowStartupCacheFallback: Bool {
-        isEnabled && level.shouldAllowStartupCacheFallback
-    }
-
-    nonisolated var shouldWarmSupplementalVariants: Bool {
-        !isEnabled || level.shouldWarmSupplementalVariants
-    }
-
-    nonisolated var diagnosticTitle: String {
-        guard isEnabled else { return "关闭" }
-        switch level {
-        case .normal:
-            return "正常"
-        case .fallback:
-            return "轻度保守"
-        case .cautious:
-            return "保守"
-        case .slow:
-            return "慢速保护"
-        }
-    }
-
-    nonisolated var startupQualityCeilingTitle: String {
-        startupQualityCeiling.map(String.init) ?? "不限"
-    }
-
-    nonisolated var shouldRefreshPlaybackCDNProbe: Bool {
-        isEnabled && level.shouldRefreshPlaybackCDNProbe
-    }
-
-    nonisolated var danmakuLoadFactor: Double {
-        isEnabled ? level.danmakuLoadFactor : 1.0
-    }
-
-    nonisolated var shouldThrottleBackgroundPreload: Bool {
-        isEnabled && level.rawValue >= Level.cautious.rawValue
-    }
-
-    nonisolated var prefersEnergyEfficientVideo: Bool {
-        isEnabled && level.rawValue >= Level.cautious.rawValue
-    }
-
-    nonisolated var backgroundPreloadLimit: Int {
-        guard isEnabled else { return 3 }
-        switch level {
-        case .normal:
-            return 3
-        case .fallback:
-            return 2
-        case .cautious:
-            return 1
-        case .slow:
-            return 0
-        }
-    }
-
-    nonisolated var backgroundRoutePlanPreloadLimit: Int {
-        guard isEnabled else { return 3 }
-        switch level {
-        case .normal:
-            return 3
-        case .fallback:
-            return 2
-        case .cautious, .slow:
-            return 1
-        }
     }
 }
 
@@ -2625,49 +2617,6 @@ final class PlayerPerformanceStore: ObservableObject {
         return (codec.isEmpty ? "unknown" : codec, codec.isEmpty ? "未知编码" : codec.uppercased())
     }
 
-    func adaptivePreferredQuality(for preferredQuality: Int?, metricsID: String? = nil) -> Int? {
-        let ceiling = playbackAdaptationProfile(for: metricsID).startupQualityCeiling
-        guard let ceiling else { return preferredQuality }
-        guard let preferredQuality else { return ceiling }
-        return min(preferredQuality, ceiling)
-    }
-
-    func adaptivePreferredQuality(
-        for preferredQuality: Int?,
-        metricsID: String? = nil,
-        isEnabled: Bool
-    ) -> Int? {
-        guard isEnabled else { return preferredQuality }
-        return adaptivePreferredQuality(for: preferredQuality, metricsID: metricsID)
-    }
-
-    func playbackAdaptationProfile(for metricsID: String? = nil) -> PlayerPlaybackAdaptationProfile {
-        playbackAdaptationProfile(for: metricsID, isEnabled: true)
-    }
-
-    func playbackAdaptationProfile(
-        for metricsID: String? = nil,
-        isEnabled: Bool
-    ) -> PlayerPlaybackAdaptationProfile {
-        guard isEnabled else {
-            return PlayerPlaybackAdaptationProfile(level: .normal, isEnabled: false)
-        }
-        let relevantSessions = relevantPlaybackSessions(for: metricsID)
-        let worstLevel =
-            relevantSessions
-            .map(Self.adaptationLevel(for:))
-            .max { $0.rawValue < $1.rawValue } ?? .normal
-        return PlayerPlaybackAdaptationProfile(level: worstLevel, isEnabled: true)
-    }
-
-    func shouldRefreshPlaybackCDNProbe(for metricsID: String? = nil) -> Bool {
-        playbackAdaptationProfile(for: metricsID).shouldRefreshPlaybackCDNProbe
-    }
-
-    func shouldRefreshPlaybackCDNProbe(metricsID: String? = nil, isEnabled: Bool) -> Bool {
-        playbackAdaptationProfile(for: metricsID, isEnabled: isEnabled).shouldRefreshPlaybackCDNProbe
-    }
-
     func clear() {
         objectWillChange.send()
         persistTask?.cancel()
@@ -2685,17 +2634,6 @@ final class PlayerPerformanceStore: ObservableObject {
         updates.send(PlayerPerformanceStoreUpdate(metricsID: nil))
     }
 
-    private func relevantPlaybackSessions(for metricsID: String?) -> [PlayerPerformanceSession] {
-        var candidates = Array(sessions.prefix(3))
-        if let metricsID,
-            let session = sessionsByID[metricsID],
-            !candidates.contains(session)
-        {
-            candidates.insert(session, at: 0)
-        }
-        return candidates
-    }
-
     private nonisolated static func hasStartupSample(_ session: PlayerPerformanceSession) -> Bool {
         session.startupBreakdownMessage != nil
             || session.firstFrameTotalMilliseconds != nil
@@ -2704,55 +2642,6 @@ final class PlayerPerformanceStore: ObservableObject {
             || session.prepareMilliseconds != nil
             || session.accessLogMessage != nil
             || session.failureMessage != nil
-    }
-
-    private nonisolated static func adaptationLevel(for session: PlayerPerformanceSession)
-        -> PlayerPlaybackAdaptationProfile.Level
-    {
-        let startupMilliseconds =
-            session.firstFrameTotalMilliseconds
-            ?? session.prepareMilliseconds
-            ?? session.playURLMilliseconds
-            ?? session.detailLoadMilliseconds
-            ?? 0
-        let playerMilliseconds = session.firstFramePlayerMilliseconds ?? 0
-
-        if startupMilliseconds >= 2_600
-            || playerMilliseconds >= 2_000
-            || session.bufferCount >= 2
-            || session.resumeRecoverySlowCount >= 2
-            || session.lastResumeRecoveryMilliseconds.map({ $0 >= 2_200 }) == true
-            || session.seekCount >= 14
-            || session.seekRecoverySlowCount >= 2
-            || session.lastSeekRecoveryMilliseconds.map({ $0 >= 2_200 }) == true
-            || session.accessLogStallCount.map({ $0 >= 2 }) == true
-            || session.speedBoostInterruptionCount >= 3
-        {
-            return .slow
-        }
-        if startupMilliseconds >= 1_600
-            || playerMilliseconds >= 1_400
-            || session.bufferCount >= 1
-            || session.resumeRecoverySlowCount >= 1
-            || session.lastResumeRecoveryMilliseconds.map({ $0 >= 1_250 }) == true
-            || session.seekCount >= 8
-            || session.seekRecoverySlowCount >= 1
-            || session.lastSeekRecoveryMilliseconds.map({ $0 >= 1_250 }) == true
-            || session.accessLogStallCount.map({ $0 >= 1 }) == true
-            || session.speedBoostInterruptionCount >= 1
-            || session.playURLMilliseconds.map({ $0 >= 1_000 }) == true
-            || session.prepareMilliseconds.map({ $0 >= 1_400 }) == true
-        {
-            return .cautious
-        }
-        if startupMilliseconds >= 1_100
-            || session.playURLMilliseconds.map({ $0 >= 700 }) == true
-            || session.prepareMilliseconds.map({ $0 >= 1_000 }) == true
-            || session.detailLoadMilliseconds.map({ $0 >= 1_200 }) == true
-        {
-            return .fallback
-        }
-        return .normal
     }
 
     private func updateSession(with event: PlayerPerformanceEvent) {
@@ -3639,9 +3528,13 @@ final class PlayerPerformanceStore: ObservableObject {
         return nil
     }
 
+    private static let qualityTransitionRegex = try? NSRegularExpression(pattern: #"q?(\d+)->q?(\d+)"#)
+    private static let legacyFirstIntegerRegex = try? NSRegularExpression(pattern: #"(\d+)"#)
+    private static let firstMillisecondsRegex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)ms"#)
+    private static let hostTokenRegex = try? NSRegularExpression(pattern: #"host=([^\s]+)"#)
+
     private static func qualityTransition(in message: String) -> (from: Int, to: Int)? {
-        let pattern = #"q?(\d+)->q?(\d+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = qualityTransitionRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)
@@ -3655,8 +3548,7 @@ final class PlayerPerformanceStore: ObservableObject {
     }
 
     private static func legacyFirstInteger(in message: String) -> Int? {
-        let pattern = #"(\d+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = legacyFirstIntegerRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)
@@ -3668,8 +3560,7 @@ final class PlayerPerformanceStore: ObservableObject {
 
     private static func firstMilliseconds(in message: String?) -> Int? {
         guard let message else { return nil }
-        let pattern = #"(\d+(?:\.\d+)?)ms"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = firstMillisecondsRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)
@@ -3681,8 +3572,7 @@ final class PlayerPerformanceStore: ObservableObject {
     }
 
     private static func host(in message: String) -> String? {
-        let pattern = #"host=([^\s]+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard message.contains("host="), let regex = hostTokenRegex,
             let match = regex.firstMatch(
                 in: message,
                 range: NSRange(message.startIndex..., in: message)

@@ -67,6 +67,7 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                 seekPreviewModel.setCancellationPending(isPending)
             },
             threeZoneVerticalGestureEnabled: libraryStore.playerThreeZoneVerticalGestureEnabled,
+            pinchFullscreenGestureEnabled: libraryStore.playerPinchFullscreenGestureEnabled,
             isFullscreenActive: isFullscreenActive,
             onRequestFullscreen: onRequestFullscreen,
             onExitFullscreen: onExitFullscreen

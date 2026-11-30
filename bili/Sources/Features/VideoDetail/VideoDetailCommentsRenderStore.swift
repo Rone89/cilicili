@@ -14,6 +14,8 @@ final class VideoDetailCommentsRenderStore: ObservableObject {
     var selectedSort: CommentSort { snapshot.selectedSort }
     var didCompleteInitialLoad: Bool { snapshot.didCompleteInitialLoad }
     var hasMoreComments: Bool { snapshot.hasMoreComments }
+    var foldCard: CommentFoldCard? { snapshot.foldCard }
+    var isLoadingFoldedComments: Bool { snapshot.isLoadingFoldedComments }
     var shouldShowEmptyCommentsState: Bool { snapshot.shouldShowEmptyCommentsState }
     var shouldShowCommentReloadPrompt: Bool { snapshot.shouldShowCommentReloadPrompt }
     var replyCountText: String? { snapshot.replyCountText }

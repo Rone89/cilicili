@@ -214,6 +214,13 @@ final class VideoListenModeTests: XCTestCase {
         )
         XCTAssertEqual(
             VideoListenPlaybackEndResolver.action(
+                playbackOrder: .repeatList,
+                sleepTimerOption: .off
+            ),
+            .advanceLoopingList
+        )
+        XCTAssertEqual(
+            VideoListenPlaybackEndResolver.action(
                 playbackOrder: .stopAfterCurrent,
                 sleepTimerOption: .off
             ),

@@ -148,6 +148,36 @@ final class MetalDanmakuTimelineTests: XCTestCase {
         XCTAssertTrue(timeline.active.isEmpty)
     }
 
+    func testBlockColorfulFiltersColoredItemsOnRebuild() {
+        var settings = overlapSettings(displayArea: .full, trackHeight: 30)
+        let timeline = makeTimeline(
+            viewport: CGSize(width: 320, height: 600),
+            settings: settings,
+            maximumActiveCount: 10
+        )
+        let items = [
+            DanmakuItem(id: "white", time: 2, mode: 1, fontSize: 25, color: 0xFF_FF_FF, text: "白"),
+            DanmakuItem(id: "red", time: 2, mode: 1, fontSize: 25, color: 0xFE_03_02, text: "红"),
+            DanmakuItem(
+                id: "vip",
+                time: 2,
+                mode: 1,
+                fontSize: 25,
+                color: 0xFF_FF_FF,
+                colorful: DanmakuItem.vipGradualColorType,
+                text: "渐变"
+            )
+        ]
+
+        timeline.replaceItems(items, at: 2) { _ in CGSize(width: 80, height: 20) }
+        XCTAssertEqual(Set(timeline.active.map(\.item.id)), ["white", "red", "vip"])
+
+        settings.danmakuKit.blocksColorful = true
+        timeline.settings = settings
+        timeline.rebuild(at: 2) { _ in CGSize(width: 80, height: 20) }
+        XCTAssertEqual(Set(timeline.active.map(\.item.id)), ["white"])
+    }
+
     func testDuplicateIDsAreAdmittedOnlyOnce() {
         let timeline = makeTimeline(
             viewport: CGSize(width: 320, height: 300),

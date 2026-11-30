@@ -2,13 +2,12 @@ import SwiftUI
 
 struct DynamicView: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
 
     var body: some View {
         GeometryReader { proxy in
             DynamicContentRoot(
                 api: dependencies.api,
-                libraryStore: libraryStore,
+                libraryStore: dependencies.libraryStore,
                 sessionStore: dependencies.sessionStore,
                 pageWidth: proxy.size.width
             )
@@ -17,12 +16,14 @@ struct DynamicView: View {
 }
 
 struct DynamicContentRoot: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isRootTabContent) private var isRootTabContent
     @Environment(\.showsHiddenRootPageSwitcher) private var showsHiddenRootPageSwitcher
     let api: BiliAPIClient
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     let pageWidth: CGFloat
+    @StateObject private var runtimeSettings: DynamicRuntimeSettingsStore
     @StateObject private var holder: DynamicViewModelHolder
     @StateObject private var titleState = FeedChromeTitleState()
     @State private var selectedFeed: DynamicFeedKind
@@ -34,6 +35,7 @@ struct DynamicContentRoot: View {
         self.libraryStore = libraryStore
         self.sessionStore = sessionStore
         self.pageWidth = pageWidth
+        _runtimeSettings = StateObject(wrappedValue: DynamicRuntimeSettingsStore(libraryStore: libraryStore))
         _holder = StateObject(
             wrappedValue: DynamicViewModelHolder(
                 api: api,
@@ -45,7 +47,7 @@ struct DynamicContentRoot: View {
     }
 
     private var visibleFeedKinds: [DynamicFeedKind] {
-        libraryStore.visibleDynamicFeedKinds
+        runtimeSettings.visibleDynamicFeedKinds
     }
 
     private var usesRootNavigationToolbar: Bool {
@@ -58,7 +60,7 @@ struct DynamicContentRoot: View {
                 ScrollView {
                     if let strip = holder.topUploaderStripViewModel {
                         FollowedLiveStrip(items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading)
-                            .padding(.horizontal, libraryStore.standardPageHorizontalInset)
+                            .padding(.horizontal, LibraryStore.standardPageHorizontalInset)
                     }
                     ContentUnavailableView {
                         Label("选择 UP 主", systemImage: "person.crop.circle")
@@ -69,7 +71,7 @@ struct DynamicContentRoot: View {
                             .disabled(!sessionStore.isLoggedIn)
                     }
                 }
-                .rootFloatingTabBarContentPadding()
+                .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
                 .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
                 .task { holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded() }
             } else if let viewModel = holder.viewModel {
@@ -78,12 +80,16 @@ struct DynamicContentRoot: View {
                     viewModel: viewModel,
                     topUploaderStripViewModel: holder.topUploaderStripViewModel ?? viewModel,
                     isLoggedIn: sessionStore.isLoggedIn,
+                    layoutMode: runtimeSettings.dynamicFeedLayoutMode,
                     selectedUP: selectedFeed == .up ? selectedUP : nil,
                     onChooseUP: { showsUPSelector = true },
                     titleState: titleState
                 )
             } else {
-                DynamicInitialFeedContent(isLoggedIn: sessionStore.isLoggedIn)
+                DynamicInitialFeedContent(
+                    isLoggedIn: sessionStore.isLoggedIn,
+                    layoutMode: runtimeSettings.dynamicFeedLayoutMode
+                )
             }
         }
         .contentMargins(.top, usesRootNavigationToolbar ? 12 : 0, for: .scrollContent)
@@ -93,7 +99,7 @@ struct DynamicContentRoot: View {
                     titleState: titleState,
                     kinds: visibleFeedKinds,
                     currentKind: selectedFeed,
-                    layoutMode: libraryStore.dynamicFeedLayoutMode,
+                    layoutMode: runtimeSettings.dynamicFeedLayoutMode,
                     onSelect: { selectedFeed = $0 },
                     onSelectLayoutMode: { libraryStore.setDynamicFeedLayoutMode($0) }
                 )
@@ -104,20 +110,20 @@ struct DynamicContentRoot: View {
             for: .navigationBar
         )
         .toolbarTitleDisplayMode(.inline)
+        .rootFloatingFeedTitle(
+            AppTab.dynamic.title,
+            state: titleState,
+            accessibilityID: "dynamic.feed.title",
+            isEnabled: usesRootNavigationToolbar
+        )
         .toolbar {
-            if usesRootNavigationToolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    DynamicTopBarTitle(state: titleState)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
             if usesRootNavigationToolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker(
                             "信息流布局",
                             selection: Binding(
-                                get: { libraryStore.dynamicFeedLayoutMode },
+                                get: { runtimeSettings.dynamicFeedLayoutMode },
                                 set: { libraryStore.setDynamicFeedLayoutMode($0) }
                             )
                         ) {
@@ -127,11 +133,11 @@ struct DynamicContentRoot: View {
                             }
                         }
                     } label: {
-                        Image(systemName: libraryStore.dynamicFeedLayoutMode.systemImage)
+                        Image(systemName: runtimeSettings.dynamicFeedLayoutMode.systemImage)
                     }
                     .tint(.primary)
                     .accessibilityLabel("切换信息流布局")
-                    .accessibilityValue(libraryStore.dynamicFeedLayoutMode.title)
+                    .accessibilityValue(runtimeSettings.dynamicFeedLayoutMode.title)
                     .accessibilityIdentifier("dynamic.layoutMode.toggle")
                 }
             }
@@ -151,7 +157,7 @@ struct DynamicContentRoot: View {
                 if sessionStore.isLoggedIn { showsUPSelector = true }
             }
         }
-        .onChange(of: libraryStore.visibleDynamicFeedKinds) { _, kinds in
+        .onChange(of: runtimeSettings.visibleDynamicFeedKinds) { _, kinds in
             guard !kinds.contains(selectedFeed) else { return }
             showsUPSelector = false
             selectedUP = nil
@@ -182,7 +188,7 @@ struct DynamicContentRoot: View {
             DynamicUPSelector(api: api, recentOwners: holder.topUploaderStripViewModel?.topUploaderStripItems.map(\.owner) ?? []) { owner in
                 selectedUP = owner
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .softTopScrollEdgeContainer()
         }
     }
 

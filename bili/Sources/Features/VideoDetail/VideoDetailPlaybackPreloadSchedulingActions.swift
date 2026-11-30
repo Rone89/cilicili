@@ -23,7 +23,6 @@ extension VideoDetailViewModel {
         let preferredQuality = adaptiveStartupPreferredQuality
         let targetPreferredQuality = targetPlaybackPreferredQuality
         let cdnPreference = libraryStore.effectivePlaybackCDNPreference
-        let adaptationProfile = playbackAdaptationProfile
         trackBackgroundTask(
             Task(priority: priority) { [api] in
                 guard !Task.isCancelled else { return }
@@ -37,8 +36,7 @@ extension VideoDetailViewModel {
                     cdnPreference: cdnPreference,
                     warmsMedia: true,
                     mediaWarmupDelay: 0.15,
-                    priority: priority,
-                    playbackAdaptationProfile: adaptationProfile
+                    priority: priority
                 )
             }
         )

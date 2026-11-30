@@ -11,7 +11,10 @@ extension VideoDetailViewModel {
             }
 
             do {
-                let items = try await self.api.fetchDanmakuSegment(cid: cid, segmentIndex: segmentIndex)
+                let result = try await self.api.fetchDanmakuSegmentWithState(
+                    cid: cid,
+                    segmentIndex: segmentIndex
+                )
                 guard !Task.isCancelled,
                       !self.isPlaybackInvalidatedForNavigation,
                       self.selectedCID == cid,
@@ -20,9 +23,32 @@ extension VideoDetailViewModel {
                       self.danmakuLoadGeneration == generation
                 else { return }
 
+                if result.isClosedByOwner {
+                    self.isDanmakuClosedByOwner = true
+                }
                 self.loadedDanmakuSegments.insert(segmentIndex)
-                self.danmakuSegmentItems[segmentIndex] = self.sortedDanmakuItems(items)
-                self.refreshDanmakuItemsFromSegments()
+                let existingSelfSent = (self.danmakuSegmentItems[segmentIndex] ?? [])
+                    .filter(\.isSelfSent)
+                var snapshotSegments = self.danmakuSegmentItems
+                let rawItems = result.items
+                let (sortedSegment, mergedItems) = await Task.detached(priority: .utility) {
+                    let combined = existingSelfSent.isEmpty ? rawItems : (rawItems + existingSelfSent)
+                    let sortedSegment = VideoDetailViewModel.sortedDanmakuItems(combined)
+                    snapshotSegments[segmentIndex] = sortedSegment
+                    let merged = VideoDetailViewModel.mergedDanmakuItems(from: snapshotSegments)
+                    return (sortedSegment, merged)
+                }.value
+
+                guard !Task.isCancelled,
+                      !self.isPlaybackInvalidatedForNavigation,
+                      self.selectedCID == cid,
+                      self.isDanmakuEnabled,
+                      !self.didFallbackToFullDanmakuLoad,
+                      self.danmakuLoadGeneration == generation
+                else { return }
+
+                self.danmakuSegmentItems[segmentIndex] = sortedSegment
+                self.updateDanmakuItems(mergedItems)
                 self.danmakuState = .loaded
             } catch {
                 guard !Task.isCancelled,

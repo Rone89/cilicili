@@ -7,7 +7,9 @@ extension VideoDetailViewModel {
 
     func resumePlaybackAfterCoveredNavigationIfNeeded() async {
         guard isPlaybackInvalidatedForNavigation || isPlaybackTerminatedForNavigation else { return }
+        RelatedVideoSuspendedPlaybackRegistry.shared.unregister(self)
         navigationState.isPlaybackStopPending = false
+        navigationState.hasCompletedNavigationExitTransition = false
         isPlaybackInvalidatedForNavigation = false
         isPlaybackTerminatedForNavigation = false
 
@@ -19,6 +21,7 @@ extension VideoDetailViewModel {
             return
         }
 
+        isAwaitingRelatedVideoReturnPlayback = false
         await load()
     }
 

@@ -1,20 +1,17 @@
 import SwiftUI
 
-/// Button style affects appearance only; both styles share the same compact action geometry.
+/// Button style affects appearance only; both styles distribute all 5 action columns evenly across `contentWidth`.
 struct VideoDetailActionStripLayout {
-    private static let preferredAvatarGap: CGFloat = 20
-    private static let preferredActionGap: CGFloat = 12
-
     let contentWidth: CGFloat
 
-    var avatarActionSpacing: CGFloat { compactSpacingScale * Self.preferredAvatarGap }
-    var actionSpacing: CGFloat { compactSpacingScale * Self.preferredActionGap }
+    private var evenSpacing: CGFloat {
+        max(contentWidth - columnWidth * 5, 0) / 4
+    }
+
+    var avatarActionSpacing: CGFloat { evenSpacing }
+    var actionSpacing: CGFloat { evenSpacing }
     var contentGroupWidth: CGFloat {
         columnWidth * 5 + avatarActionSpacing + actionSpacing * 3
-    }
-    private var compactSpacingScale: CGFloat {
-        let preferredSpacing = Self.preferredAvatarGap + Self.preferredActionGap * 3
-        return min(max(contentWidth - columnWidth * 5, 0) / preferredSpacing, 1)
     }
     var rowHeight: CGFloat { VideoDetailActionStrip.Metrics.rowHeight }
     var actionLabelSide: CGFloat { VideoDetailActionStrip.Metrics.actionLabelSide }

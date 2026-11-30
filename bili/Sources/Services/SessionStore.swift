@@ -330,12 +330,30 @@ final class SessionStore: ObservableObject {
         if let user {
             accounts[index].name = user.uname
             accounts[index].face = user.face
+            if let vipStatus = user.vipStatus {
+                accounts[index].isVIP = vipStatus == 1
+            }
         }
         if mainAccountMID == mid {
             self.user = user ?? Self.navUserInfo(from: accounts[index])
         }
         accountConfigurationVersion &+= 1
         try? persistRegistry()
+    }
+
+    /// 当前发弹幕/互动账号是否处于大会员有效状态（决定是否展示 60001 专属渐变色）。
+    var isInteractionAccountVIP: Bool {
+        let targetMID = interactionAccountMID ?? mainAccountMID
+        if let targetMID,
+           let account = accounts.first(where: { $0.mid == targetMID }) {
+            if let isVIP = account.isVIP {
+                return isVIP
+            }
+            if targetMID == mainAccountMID, let user {
+                return user.isVIP
+            }
+        }
+        return user?.isVIP ?? false
     }
 
     func selectMainAccount(mid: Int) throws {
@@ -781,7 +799,8 @@ final class SessionStore: ObservableObject {
             face: summary.face,
             uname: summary.name,
             mid: summary.mid,
-            wbiImg: nil
+            wbiImg: nil,
+            vipStatus: summary.isVIP.map { $0 ? 1 : 0 }
         )
     }
 

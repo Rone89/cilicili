@@ -65,16 +65,6 @@ final class DynamicFeedResourcePrefetchCoordinator {
                 try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000))
             }
             guard !Task.isCancelled else { return }
-            async let avatars: Void = RemoteImageCache.shared.prefetch(
-                avatarPrefetchSources,
-                targetPixelSize: 96,
-                maximumConcurrentLoads: 1
-            )
-            async let expandedImages: Void = RemoteImageCache.shared.prefetch(
-                expandedImagePrefetchSources,
-                targetPixelSize: expandedImageTargetPixelSize,
-                maximumConcurrentLoads: 1
-            )
             async let compactImages: Void = RemoteImageCache.shared.prefetch(
                 compactImagePrefetchSources,
                 targetPixelSize: compactImageTargetPixelSize,
@@ -83,9 +73,21 @@ final class DynamicFeedResourcePrefetchCoordinator {
             async let covers: Void = RemoteImageCache.shared.prefetch(
                 coverPrefetchSources,
                 targetPixelSize: coverTargetPixelSize,
+                maximumConcurrentLoads: environment.shouldPreferConservativePlayback ? 1 : 2
+            )
+            _ = await (compactImages, covers)
+            guard !Task.isCancelled else { return }
+            async let expandedImages: Void = RemoteImageCache.shared.prefetch(
+                expandedImagePrefetchSources,
+                targetPixelSize: expandedImageTargetPixelSize,
                 maximumConcurrentLoads: 1
             )
-            _ = await (avatars, expandedImages, compactImages, covers)
+            async let avatars: Void = RemoteImageCache.shared.prefetch(
+                avatarPrefetchSources,
+                targetPixelSize: 96,
+                maximumConcurrentLoads: 1
+            )
+            _ = await (expandedImages, avatars)
         }
     }
 
@@ -164,15 +166,7 @@ final class DynamicFeedResourcePrefetchCoordinator {
         let videos = items
             .compactMap { $0.archive?.asVideoItem(author: $0.author) }
             .filter { !$0.bvid.isEmpty }
-        let playbackAdaptationProfile = PlayerPerformanceStore.shared.playbackAdaptationProfile(
-            isEnabled: libraryStore.isPlaybackAutoOptimizationEnabled
-        )
-        let candidateLimit = max(0, min(2, playbackAdaptationProfile.backgroundPreloadLimit))
-        guard candidateLimit > 0 else {
-            playbackPreloadTask = nil
-            return
-        }
-        let candidates = Array(videos.prefix(candidateLimit))
+        let candidates = Array(videos.prefix(2))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
             return
@@ -192,8 +186,7 @@ final class DynamicFeedResourcePrefetchCoordinator {
             guard !Task.isCancelled else { return }
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: preferredQuality,
-                cdnPreference: cdnPreference,
-                playbackAdaptationProfile: playbackAdaptationProfile
+                cdnPreference: cdnPreference
             )
             for (index, video) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
@@ -207,7 +200,6 @@ final class DynamicFeedResourcePrefetchCoordinator {
                     warmsMedia: true,
                     mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
                     mediaWarmupDelay: isPrimary ? 0.45 : 0.65,
-                    playbackAdaptationProfile: playbackAdaptationProfile,
                     preloadSource: "dynamic"
                 )
                 if index < candidates.count - 1 {

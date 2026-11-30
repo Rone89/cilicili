@@ -67,4 +67,21 @@ final class PlayerSeekPreviewTests: XCTestCase {
         XCTAssertNil(PlayerSeekPreviewContext(bvid: "BV1test", cid: 0))
         XCTAssertEqual(PlayerSeekPreviewContext(bvid: " BV1test ", cid: 42)?.bvid, "BV1test")
     }
+
+    func testVideoShotBinarySearchMatchesLinearCountAcrossBoundaries() throws {
+        let metadata = VideoShotMetadata(
+            imageColumnCount: 10,
+            imageRowCount: 10,
+            imageColumnSize: 160,
+            imageRowSize: 90,
+            imageURLs: ["https://i0.hdslb.com/bfs/archive/preview.jpg"],
+            index: [0, 5, 10, 15, 20, 30, 40]
+        )
+        for t in [-1.0, 0.0, 4.9, 5.0, 14.9, 15.0, 25.0, 40.0, 100.0] {
+            let expectedMatched = metadata.index.lazy.filter { TimeInterval($0) <= t }.count
+            let expectedFrame = max(0, expectedMatched - 2)
+            let tile = try XCTUnwrap(metadata.tile(for: t))
+            XCTAssertEqual(tile.frameIndex, expectedFrame, "Mismatch at t=\(t)")
+        }
+    }
 }

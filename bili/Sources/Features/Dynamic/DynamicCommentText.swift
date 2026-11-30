@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DynamicCommentText: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintColor) private var appTintColor
 
     let content: CommentContent?
     let font: Font
@@ -9,7 +10,9 @@ struct DynamicCommentText: View {
     let emoteSize: CGFloat
     let leadingName: String?
     let leadingNameColor: Color
+    let showsLeadingUPBadge: Bool
     let typographyRole: AppTypography.Role?
+    let leadingNameTypographyRole: AppTypography.Role?
     let onNonLinkTap: (() -> Void)?
     let onExpand: (() -> Void)?
 
@@ -19,8 +22,10 @@ struct DynamicCommentText: View {
         textColor: Color,
         emoteSize: CGFloat,
         leadingName: String? = nil,
-        leadingNameColor: Color = .pink,
+        leadingNameColor: Color = CommentPalette.previewAuthorName,
+        showsLeadingUPBadge: Bool = false,
         typographyRole: AppTypography.Role? = nil,
+        leadingNameTypographyRole: AppTypography.Role? = nil,
         onNonLinkTap: (() -> Void)? = nil,
         onExpand: (() -> Void)? = nil
     ) {
@@ -30,7 +35,9 @@ struct DynamicCommentText: View {
         self.emoteSize = emoteSize
         self.leadingName = leadingName
         self.leadingNameColor = leadingNameColor
+        self.showsLeadingUPBadge = showsLeadingUPBadge
         self.typographyRole = typographyRole
+        self.leadingNameTypographyRole = leadingNameTypographyRole
         self.onNonLinkTap = onNonLinkTap
         self.onExpand = onExpand
     }
@@ -43,8 +50,11 @@ struct DynamicCommentText: View {
             emoteSize: emoteSize,
             leadingName: leadingName,
             leadingNameColor: leadingNameColor,
+            linkColor: appTintColor,
+            showsLeadingUPBadge: showsLeadingUPBadge,
             lineSpacing: CommentTypography.bodyLineSpacing,
             typographyRole: typographyRole,
+            leadingNameTypographyRole: leadingNameTypographyRole,
             onNonLinkTap: onNonLinkTap,
             onExpand: onExpand
         )

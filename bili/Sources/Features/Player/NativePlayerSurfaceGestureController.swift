@@ -20,7 +20,8 @@ final class NativePlayerSurfaceGestureController: NSObject {
     private let hudModel = NativePlayerSurfaceGestureHUDModel()
     private let speedBoostModel = PlayerSpeedBoostModel()
     private let systemControlsController = PlayerSystemControlsController()
-    private let volumeView = MPVolumeView(frame: .zero)
+    private let volumeHostView = UIView(frame: .zero)
+    private let volumeView = MPVolumeView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame)
     private lazy var hostingController: UIHostingController<NativePlayerSurfaceGestureHUD> = {
         let controller = UIHostingController(
             rootView: NativePlayerSurfaceGestureHUD(
@@ -208,16 +209,20 @@ final class NativePlayerSurfaceGestureController: NSObject {
             hostedView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
         ])
 
-        volumeView.translatesAutoresizingMaskIntoConstraints = false
-        volumeView.showsVolumeSlider = true
-        volumeView.isUserInteractionEnabled = false
-        volumeView.alpha = 0.01
-        containerView.addSubview(volumeView)
+        volumeHostView.translatesAutoresizingMaskIntoConstraints = false
+        volumeHostView.backgroundColor = .clear
+        volumeHostView.isUserInteractionEnabled = false
+        volumeHostView.clipsToBounds = true
+        volumeHostView.alpha = 1.0
+        PlayerSystemControlsHostView.configureHiddenVolumeView(volumeView)
+        volumeView.frame = PlayerSystemControlsHostView.hiddenVolumeViewFrame
+        volumeHostView.addSubview(volumeView)
+        containerView.addSubview(volumeHostView)
         NSLayoutConstraint.activate([
-            volumeView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            volumeView.topAnchor.constraint(equalTo: containerView.topAnchor),
-            volumeView.widthAnchor.constraint(equalToConstant: 1),
-            volumeView.heightAnchor.constraint(equalToConstant: 1),
+            volumeHostView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            volumeHostView.topAnchor.constraint(equalTo: containerView.topAnchor),
+            volumeHostView.widthAnchor.constraint(equalToConstant: 1),
+            volumeHostView.heightAnchor.constraint(equalToConstant: 1),
         ])
         refreshSystemControlsAttachment()
     }
@@ -535,6 +540,7 @@ final class NativePlayerSurfaceGestureController: NSObject {
     }
 
     private func beginCustomGestureControlsSuppressionIfNeeded() {
+        guard !isCustomGestureSuppressingControls else { return }
         let wereNativeControlsVisible = Self.areNativeControlsCurrentlyVisible(in: playerViewController)
         if wereNativeControlsVisible {
             didGestureHideVisibleNativeControls = true
@@ -657,6 +663,7 @@ final class NativePlayerSurfaceGestureController: NSObject {
 
     private func removeHostedViews() {
         volumeView.removeFromSuperview()
+        volumeHostView.removeFromSuperview()
         guard hostingController.parent != nil || hostingController.view.superview != nil else { return }
         if hostingController.parent != nil {
             hostingController.willMove(toParent: nil)

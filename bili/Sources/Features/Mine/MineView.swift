@@ -4,7 +4,6 @@ import SwiftUI
 struct MineView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var sessionStore: SessionStore
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
     @ObservedObject var holder: MineViewModelHolder
     @Binding var searchText: String
@@ -35,6 +34,12 @@ struct MineView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemBackground))
+        .rootFloatingFeedTitle(
+            AppTab.mine.title,
+            state: titleState,
+            accessibilityID: "mine.feed.title",
+            isEnabled: isRootTabContent
+        )
         .toolbar {
             MineTopBar(
                 titleState: titleState,
@@ -71,7 +76,7 @@ struct MineView: View {
             viewModel: viewModel,
             accountMessageViewModel: accountMessageViewModel,
             sessionStore: sessionStore,
-            libraryStore: libraryStore,
+            libraryStore: dependencies.libraryStore,
             onQRCodeLogin: { loginSheet = .qrCode },
             onSMSLogin: { loginSheet = .sms },
             onWebLogin: { loginSheet = .web },
@@ -108,17 +113,18 @@ struct MineView: View {
                 return
             }
 
-            let historyNeedsRefresh = historyAccountChanged
-            let favoritesNeedRefresh = interactionAccountChanged
-            switch (historyNeedsRefresh, favoritesNeedRefresh) {
+            let historyNeedsRefresh = historyAccountChanged && viewModel.historyState == .loaded
+            let watchLaterNeedsRefresh = historyAccountChanged && viewModel.watchLaterState == .loaded
+            let favoritesNeedRefresh = interactionAccountChanged && viewModel.favoriteState == .loaded
+            switch (historyNeedsRefresh || watchLaterNeedsRefresh, favoritesNeedRefresh) {
             case (true, true):
-                async let historyRefresh: Void = viewModel.refreshHistory()
-                async let watchLaterRefresh: Void = viewModel.refreshWatchLater()
+                async let historyRefresh: Void = historyNeedsRefresh ? viewModel.refreshHistory() : ()
+                async let watchLaterRefresh: Void = watchLaterNeedsRefresh ? viewModel.refreshWatchLater() : ()
                 async let favoritesRefresh: Void = viewModel.refreshFavorites()
                 _ = await (historyRefresh, watchLaterRefresh, favoritesRefresh)
             case (true, false):
-                async let historyRefresh: Void = viewModel.refreshHistory()
-                async let watchLaterRefresh: Void = viewModel.refreshWatchLater()
+                async let historyRefresh: Void = historyNeedsRefresh ? viewModel.refreshHistory() : ()
+                async let watchLaterRefresh: Void = watchLaterNeedsRefresh ? viewModel.refreshWatchLater() : ()
                 _ = await (historyRefresh, watchLaterRefresh)
             case (false, true):
                 await viewModel.refreshFavorites()

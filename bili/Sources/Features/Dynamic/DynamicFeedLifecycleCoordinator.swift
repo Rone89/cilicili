@@ -171,7 +171,7 @@ final class DynamicFeedLifecycleCoordinator {
         seenCursors = visited
         let visible = filteredCurrentItems()
         let newVisible = visible.filter { !baseIDs.contains($0.id) }
-        resourcePrefetchCoordinator.scheduleResourcePrefetch(for: newVisible, initialDelay: appending ? 0.75 : 0.08)
+        resourcePrefetchCoordinator.scheduleResourcePrefetch(for: newVisible, initialDelay: appending ? 0.15 : 0.05)
         if !visible.isEmpty { StageOneBaselineMetricsStore.shared.markDynamicFirstData() }
         return visible
     }

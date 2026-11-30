@@ -80,7 +80,7 @@ struct VideoDetailSplitColumnBottomToolbar: View {
     let navigationHistory: NavigationHistoryContext?
     let onNavigateBack: () -> Void
     @Binding var selection: VideoDetailContentTab
-    let onOpenCommentComposer: (() -> Void)?
+    let onOpenDanmakuComposer: (() -> Void)?
 
     var body: some View {
         GlassEffectContainer(spacing: 12) {
@@ -113,9 +113,9 @@ struct VideoDetailSplitColumnBottomToolbar: View {
 
                 Spacer(minLength: 8)
 
-                if let onOpenCommentComposer {
-                    Button(action: onOpenCommentComposer) {
-                        Image(systemName: "square.and.pencil")
+                if let onOpenDanmakuComposer {
+                    Button(action: onOpenDanmakuComposer) {
+                        Image("DanmakuCompose")
                             .font(.system(size: 17, weight: .medium))
                             .frame(width: 44, height: 44)
                             .contentShape(Circle())
@@ -123,8 +123,8 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.primary)
                     .tint(.primary)
-                    .accessibilityLabel("发表评论")
-                    .accessibilityIdentifier("video.detail.toolbar-comment")
+                    .accessibilityLabel("发弹幕")
+                    .accessibilityIdentifier("video.detail.toolbar-danmaku")
                     .glassEffect(.regular.interactive(), in: .circle)
                 } else {
                     Color.clear

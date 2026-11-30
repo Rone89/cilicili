@@ -66,32 +66,60 @@ struct VideoCoverGlassBadge<Content: View>: View {
 }
 
 struct VideoCoverDurationBadge: View {
+    enum Style {
+        case capsule
+        case lightweight
+    }
+
     @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let duration: String
     private let maxWidth: CGFloat
+    private let style: Style
 
-    init(_ duration: String, maxWidth: CGFloat = 96) {
+    init(
+        _ duration: String,
+        maxWidth: CGFloat = 96,
+        style: Style = .capsule
+    ) {
         self.duration = duration
         self.maxWidth = maxWidth
+        self.style = style
     }
 
     var body: some View {
         if showsVideoCoverDurationBadges {
-            Text(duration)
-                .font(.system(size: 11, weight: .semibold))
-                .monospacedDigit()
-                .videoCoverBadgeForeground(opacity: 0)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .minimumScaleFactor(0.86)
-                .allowsTightening(true)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .videoCoverBadgeBackground(style: .clear, in: Capsule())
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(maxWidth: maxWidth, alignment: .trailing)
-                .clipped()
-                .accessibilityLabel("视频时长 \(duration)")
+            switch style {
+            case .capsule:
+                Text(duration)
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .videoCoverBadgeForeground(opacity: 0)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.86)
+                    .allowsTightening(true)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .videoCoverBadgeBackground(style: .clear, in: Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: maxWidth, alignment: .trailing)
+                    .clipped()
+                    .accessibilityLabel("视频时长 \(duration)")
+            case .lightweight:
+                Text(duration)
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.94))
+                    .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.86)
+                    .allowsTightening(true)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: maxWidth, alignment: .trailing)
+                    .clipped()
+                    .accessibilityLabel("视频时长 \(duration)")
+            }
         }
     }
 }
@@ -141,13 +169,27 @@ struct VideoCoverPlayBadge: View {
 }
 
 struct VideoCoverBottomScrim: View {
-    var opacity: Double = 0.30
-    var heightFraction: CGFloat = 1.0 / 3.0
+    var opacity: Double = 0.42
+    var heightFraction: CGFloat = 0.40
+
+    private var fadeStartLocation: Double {
+        let clampedFraction = min(max(Double(heightFraction), 0.12), 0.9)
+        return max(0, 1.0 - clampedFraction)
+    }
 
     var body: some View {
-        EmptyView()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        let midLocation = fadeStartLocation + (1.0 - fadeStartLocation) * 0.55
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: fadeStartLocation),
+                .init(color: Color.black.opacity(opacity * 0.40), location: midLocation),
+                .init(color: Color.black.opacity(opacity), location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

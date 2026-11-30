@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct VideoDetailDanmakuOverlay: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
     let store: VideoDetailDanmakuRenderStore
     let playerViewModel: PlayerStateViewModel
     let clock: PlayerPlaybackClock
@@ -17,6 +16,9 @@ struct VideoDetailDanmakuOverlay: View {
     var body: some View {
         let snapshot = state.snapshot
         let isVisibleInCurrentOrientation = usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait
+        let isEffectivelyVisible = snapshot.isEnabled
+            && isVisibleInCurrentOrientation
+            && !snapshot.isPictureInPictureActive
         let rendererPreference = danmakuRendererPreference
 
         DanmakuOverlayView(
@@ -25,7 +27,7 @@ struct VideoDetailDanmakuOverlay: View {
             currentTime: clock.currentTime,
             isPlaying: snapshot.isPlaying,
             playbackRate: snapshot.playbackRate,
-            isEnabled: snapshot.isEnabled && isVisibleInCurrentOrientation,
+            isEnabled: isEffectivelyVisible,
             hasPresentedPlayback: snapshot.hasPresentedPlayback,
             isLoadShedding: snapshot.isLoadShedding
                 || PlaybackDiagnosticsExperiment.forceDanmakuLoadShedding,
@@ -45,18 +47,22 @@ struct VideoDetailDanmakuOverlay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .onAppear {
+            state.setUsesLandscapePlaybackChrome(usesLandscapePlaybackChrome)
             PlaybackHitchMonitor.shared.updateDanmakuContext(
                 itemCount: snapshot.items.count,
-                isEnabled: snapshot.isEnabled
+                isEnabled: isEffectivelyVisible
             )
+        }
+        .onChange(of: usesLandscapePlaybackChrome) { _, isLandscape in
+            state.setUsesLandscapePlaybackChrome(isLandscape)
         }
         .onChange(of: snapshot.itemsRevision) { _, _ in
             PlaybackHitchMonitor.shared.updateDanmakuContext(
                 itemCount: snapshot.items.count,
-                isEnabled: snapshot.isEnabled
+                isEnabled: isEffectivelyVisible
             )
         }
-        .onChange(of: snapshot.isEnabled) { _, enabled in
+        .onChange(of: isEffectivelyVisible) { _, enabled in
             PlaybackHitchMonitor.shared.updateDanmakuContext(
                 itemCount: snapshot.items.count,
                 isEnabled: enabled
@@ -66,7 +72,7 @@ struct VideoDetailDanmakuOverlay: View {
             store: store,
             playerViewModel: playerViewModel,
             clock: clock,
-            isEnabled: snapshot.isEnabled,
+            isEnabled: isEffectivelyVisible,
             state: state,
             onPlaybackTime: onPlaybackTime
         )

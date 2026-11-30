@@ -17,27 +17,24 @@ struct VideoCodecSelectionSettingsView: View {
                 }
                 .onMove(perform: moveCodecs)
             } header: {
-                Text("自动选择顺序")
-            } footer: {
-                Text("从上到下尝试；视频没有前一种编码时，自动使用下一种。长按右侧拖动排序。")
+                MineSettingsSectionHeader(
+                    "自动选择顺序",
+                    info: "从上到下尝试；视频没有前一种编码时，自动使用下一种。长按右侧拖动排序。"
+                )
             }
 
             Section {
                 ForEach(VideoCodecFamily.configurableCases) { codec in
                     Toggle(isOn: binding(for: codec)) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            MineSettingsLabel(codec.title, systemImage: codec.systemImage)
-                            Text(codec.detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        MineSettingsLabel(codec.title, systemImage: codec.systemImage, info: codec.detail)
                     }
                     .disabled(!codec.isAvailableOnCurrentDevice || (codecOrder.count == 1 && codecOrder.contains(codec)))
                 }
             } header: {
-                Text("启用编码")
-            } footer: {
-                Text("关闭后不会请求或选择该编码。为保证视频可以播放，至少需要保留一种。")
+                MineSettingsSectionHeader(
+                    "启用编码",
+                    info: "关闭后不会请求或选择该编码。为保证视频可以播放，至少需要保留一种。"
+                )
             }
         }
         .environment(\.editMode, .constant(.active))

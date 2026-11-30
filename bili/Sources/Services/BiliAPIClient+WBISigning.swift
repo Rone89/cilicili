@@ -22,6 +22,16 @@ extension BiliAPIClient {
         return WBISigner.sign(query, keys: keys)
     }
 
+    func storeWBIKeysIfPresent(from info: NavUserInfo) async {
+        guard let image = info.wbiImg else { return }
+        let keys = WBIKeys(
+            imgKey: Self.fileStem(from: image.imgURL),
+            subKey: Self.fileStem(from: image.subURL)
+        )
+        guard !keys.imgKey.isEmpty, !keys.subKey.isEmpty else { return }
+        await state.storeWBIKeys(keys)
+    }
+
     func fetchWBIKeys(
         priority: Float = URLSessionTask.defaultPriority,
         forcesNetworkRefresh: Bool = false
@@ -32,6 +42,22 @@ extension BiliAPIClient {
 
         if !forcesNetworkRefresh, let task = await state.wbiKeysFetchTask() {
             return try await task.value
+        }
+
+        if !forcesNetworkRefresh, let navTask = await activeNavUserTask() {
+            if let info = try? await navTask.value, let image = info.wbiImg {
+                let keys = WBIKeys(
+                    imgKey: Self.fileStem(from: image.imgURL),
+                    subKey: Self.fileStem(from: image.subURL)
+                )
+                if !keys.imgKey.isEmpty, !keys.subKey.isEmpty {
+                    await state.storeWBIKeys(keys)
+                    return keys
+                }
+            }
+            if let keys = await freshCachedWBIKeys() {
+                return keys
+            }
         }
 
         let task = Task<WBIKeys, Error>(priority: priority >= URLSessionTask.highPriority ? .userInitiated : .utility) {

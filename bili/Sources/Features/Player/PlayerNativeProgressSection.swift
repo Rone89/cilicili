@@ -6,10 +6,17 @@ struct PlayerNativeProgressSection: View {
     let canSeek: Bool
     let sliderVisualScale: CGFloat
     let style: PlayerNativeProgressStyle
+    var reportsBoundsPreference: Bool = true
     let onScrubStart: (Double) -> Void
     let onScrubChanged: (Double) -> Void
     let onScrubEnded: (Double) -> Void
     let onScrubCancelled: () -> Void
+
+    private var sectionHeight: CGFloat {
+        style.usesEdgeToEdgeBottomAlignment
+            ? PlayerNativeProgressSlider.bottomEdgeHitHeight
+            : metrics.progressControlHeight
+    }
 
     var body: some View {
         PlayerNativeProgressSlider(
@@ -23,8 +30,21 @@ struct PlayerNativeProgressSection: View {
             onScrubCancelled: onScrubCancelled
         )
         .frame(maxWidth: .infinity)
-        .frame(height: metrics.progressControlHeight)
-        .anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
+        .frame(height: sectionHeight)
+        .modifier(PlayerProgressBoundsReporterModifier(isEnabled: reportsBoundsPreference))
         .accessibilityIdentifier("ui.player.progress")
+    }
+}
+
+private struct PlayerProgressBoundsReporterModifier: ViewModifier {
+    let isEnabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
+        } else {
+            content
+        }
     }
 }

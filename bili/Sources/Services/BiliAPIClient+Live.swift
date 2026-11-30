@@ -348,7 +348,11 @@ extension BiliAPIClient {
         if !cookieHeader.isEmpty {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
-        let (data, urlResponse) = try await URLSession.shared.data(for: request)
+        let (data, urlResponse) = try await self.data(
+            for: request,
+            priority: URLSessionTask.defaultPriority,
+            retryPolicy: .api
+        )
         guard let response = urlResponse as? HTTPURLResponse else {
             throw BiliAPIError.emptyData
         }

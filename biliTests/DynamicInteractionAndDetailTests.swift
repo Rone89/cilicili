@@ -75,21 +75,34 @@ final class DynamicInteractionAndDetailTests: XCTestCase {
     }
 
 
-    func testStandardPageInsetIsAlwaysTwentyPoints() {
-        let suiteName = "cc.bili.tests.unified-page-inset-metrics.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func testStandardPageInsetAdaptsToScreenWidth() {
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 375), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 390), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 393), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 402), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 413.5), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 414), 20)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 428), 20)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 430), 20)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 440), 20)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 768), 20)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 0), 20)
 
-        let store = LibraryStore(userDefaults: defaults)
-        XCTAssertEqual(store.standardPageHorizontalInset, 20)
-
-        let metrics = HomeFeedLayoutMetrics(
+        let compactMetrics = HomeFeedLayoutMetrics(
             mode: .doubleColumn,
-            containerWidth: 390,
-            standardHorizontalInset: store.standardPageHorizontalInset
+            containerWidth: 393,
+            standardHorizontalInset: LibraryStore.standardPageHorizontalInset(forWidth: 393)
         )
-        XCTAssertEqual(metrics.feedHorizontalPadding, 20)
-        XCTAssertEqual(metrics.singleColumnHorizontalPadding, 20)
+        XCTAssertEqual(compactMetrics.feedHorizontalPadding, 16)
+        XCTAssertEqual(compactMetrics.singleColumnHorizontalPadding, 16)
+
+        let regularMetrics = HomeFeedLayoutMetrics(
+            mode: .doubleColumn,
+            containerWidth: 440,
+            standardHorizontalInset: LibraryStore.standardPageHorizontalInset(forWidth: 440)
+        )
+        XCTAssertEqual(regularMetrics.feedHorizontalPadding, 20)
+        XCTAssertEqual(regularMetrics.singleColumnHorizontalPadding, 20)
     }
 
     func testVideoDetailActionButtonStyleDefaultsPlainAndPersists() {
@@ -116,9 +129,9 @@ final class DynamicInteractionAndDetailTests: XCTestCase {
         XCTAssertEqual(layout.actionLabelSide, 32)
         XCTAssertEqual(layout.avatarImageSide, 44)
         XCTAssertEqual(layout.columnWidth, 44)
-        XCTAssertEqual(layout.avatarActionSpacing, 20)
-        XCTAssertEqual(layout.actionSpacing, 12)
-        XCTAssertEqual(layout.contentGroupWidth, 276)
+        XCTAssertEqual(layout.avatarActionSpacing, 42.5, accuracy: 0.001)
+        XCTAssertEqual(layout.actionSpacing, 42.5, accuracy: 0.001)
+        XCTAssertEqual(layout.contentGroupWidth, 390, accuracy: 0.001)
         XCTAssertEqual(layout.rowHeight, VideoDetailActionStrip.Metrics.rowHeight)
     }
 

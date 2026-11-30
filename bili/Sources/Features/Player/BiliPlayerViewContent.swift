@@ -21,7 +21,7 @@ struct BiliPlayerViewContent: View {
                 configuration: context.configuration,
                 showsRateChoices: $showsRateChoices
             )
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .softTopScrollEdgeContainer()
         }
     }
 
@@ -231,7 +231,7 @@ private struct BiliPlayerMoreControlsSheet: View {
             )
             .navigationBarTitleDisplayMode(.inline)
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .nativeTopNavigationChrome()
         .background {
             BiliPlayerGlassSheetBackground()
         }

@@ -1,14 +1,20 @@
 import Foundation
 import SwiftUI
 
+nonisolated private struct RootDisplayLayoutTraits: Equatable, Sendable {
+    let isDuoUnfoldedInnerDisplay: Bool
+    let restrictsHomeFeedLayoutToAdaptiveGrid: Bool
+    let isLandscape: Bool
+}
+
 struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var usesVideoStatusBarContrast = false
     @State private var videoContentColorScheme: ColorScheme?
     @State private var isDuoInnerFullscreenActive = false
+    @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
     @EnvironmentObject var dependencies: AppDependencies
-    @EnvironmentObject var libraryStore: LibraryStore
     @StateObject var runtimeSettings = RootRuntimeSettingsStore()
     @StateObject var homeViewModelHolder = RootHomeViewModelHolder()
     @StateObject var mineViewModelHolder = MineViewModelHolder()
@@ -41,28 +47,61 @@ struct RootTabView: View {
     let startUploaderMID = Self.argumentInt(after: "--start-uploader-mid")
 
     var body: some View {
-        rootTabBar
-        .onGeometryChange(for: Bool.self) { proxy in
+        let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        return rootTabBar
+        .onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
             let idiom = UIDevice.current.userInterfaceIdiom
-            if AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+            let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+            let isDuoUnfolded: Bool = {
+                if AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                    containerSize: proxy.size,
+                    userInterfaceIdiom: idiom
+                ) {
+                    return true
+                }
+                if let window {
+                    return AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                        containerSize: window.bounds.size,
+                        userInterfaceIdiom: window.traitCollection.userInterfaceIdiom
+                    )
+                }
+                return false
+            }()
+            let restrictsHomeLayout = AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
                 containerSize: proxy.size,
+                safeAreaInsets: proxy.safeAreaInsets,
                 userInterfaceIdiom: idiom
-            ) {
-                return true
-            }
-            if let window = UIApplication.shared.playbackDetailForegroundKeyWindow {
-                return AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                    containerSize: window.bounds.size,
-                    userInterfaceIdiom: window.traitCollection.userInterfaceIdiom
-                )
-            }
-            return false
+            ) || AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(for: window)
+            let activeSize: CGSize = {
+                if let windowSize = window?.bounds.size, windowSize.width > 0, windowSize.height > 0 {
+                    return windowSize
+                }
+                return proxy.size
+            }()
+            return RootDisplayLayoutTraits(
+                isDuoUnfoldedInnerDisplay: isDuoUnfolded,
+                restrictsHomeFeedLayoutToAdaptiveGrid: restrictsHomeLayout,
+                isLandscape: activeSize.width > activeSize.height
+            )
         } action: { nextValue in
-            if isDuoInnerFullscreenActive != nextValue {
-                isDuoInnerFullscreenActive = nextValue
+            let didChangeDuoDisplayMode = isDuoInnerFullscreenActive != nextValue.isDuoUnfoldedInnerDisplay
+            if didChangeDuoDisplayMode {
+                isDuoInnerFullscreenActive = nextValue.isDuoUnfoldedInnerDisplay
+            }
+            if restrictsHomeFeedLayoutToAdaptiveGrid != nextValue.restrictsHomeFeedLayoutToAdaptiveGrid {
+                restrictsHomeFeedLayoutToAdaptiveGrid = nextValue.restrictsHomeFeedLayoutToAdaptiveGrid
+            }
+            if didChangeDuoDisplayMode
+                || (!nextValue.isDuoUnfoldedInnerDisplay
+                    && nextValue.isLandscape
+                    && AppOrientationLock.supportedOrientations == .portrait) {
+                AppOrientationLock.reconcileDisplayOrientation(
+                    in: UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene
+                )
             }
         }
         .environment(\.isDuoUnfoldedInnerDisplay, isDuoInnerFullscreenActive)
+        .environment(\.restrictsHomeFeedLayoutToAdaptiveGrid, restrictsHomeFeedLayoutToAdaptiveGrid)
         .adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive)
         .background {
             if isDuoInnerFullscreenActive {
@@ -77,9 +116,12 @@ struct RootTabView: View {
         .environment(\.openPgcSeasonRouteAction, openPgcSeasonRoute)
         .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
         .environment(\.openAppURLAction, openAppURL)
-        .environment(\.appThemeTintColor, libraryStore.appTintColor)
-        .environment(\.videoDetailActionButtonStyle, libraryStore.videoDetailActionButtonStyle)
-        .environment(\.showsVideoCoverDurationBadges, libraryStore.showsVideoCoverDurationBadges)
+        .environment(\.appThemeTintColor, rootSettings.appTintColor)
+        .environment(\.commentBodyCollapseLineLimit, rootSettings.commentBodyCollapseLineLimit)
+        .environment(\.commentInlineReplyExpandThreshold, rootSettings.commentInlineReplyExpandThreshold)
+        .environment(\.videoDetailActionButtonStyle, rootSettings.videoDetailActionButtonStyle)
+        .environment(\.showsVideoCoverDurationBadges, rootSettings.showsVideoCoverDurationBadges)
+        .environment(\.visibleRootTabs, rootSettings.visibleRootTabs)
         .environment(\.openURL, OpenURLAction { url in
             guard AppLinkRouter.canHandle(url) else { return .systemAction }
             openAppURL(url)
@@ -87,14 +129,23 @@ struct RootTabView: View {
         })
         .environment(
             \.colorScheme,
-            runtimeSettings.appearanceMode.preferredColorScheme
+            rootSettings.appearanceMode.preferredColorScheme
                 ?? videoContentColorScheme ?? systemColorScheme
         )
-        .preferredColorScheme(usesVideoStatusBarContrast ? .dark : runtimeSettings.appearanceMode.preferredColorScheme)
+        .preferredColorScheme(usesVideoStatusBarContrast ? .dark : rootSettings.appearanceMode.preferredColorScheme)
         .onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { active in
-            guard usesVideoStatusBarContrast != active else { return }
-            videoContentColorScheme = active ? systemColorScheme : nil
-            usesVideoStatusBarContrast = active
+            let resolvedAppearance = runtimeSettings.appearanceMode.preferredColorScheme ?? systemColorScheme
+            let effectiveActive = active && resolvedAppearance != .dark
+            guard usesVideoStatusBarContrast != effectiveActive else { return }
+            videoContentColorScheme = effectiveActive ? systemColorScheme : nil
+            usesVideoStatusBarContrast = effectiveActive
+        }
+        .onChange(of: systemColorScheme) { _, newScheme in
+            let resolvedAppearance = runtimeSettings.appearanceMode.preferredColorScheme ?? newScheme
+            if resolvedAppearance == .dark, usesVideoStatusBarContrast {
+                videoContentColorScheme = nil
+                usesVideoStatusBarContrast = false
+            }
         }
         .sheet(item: $inAppBrowserItem) { item in
             InAppBrowserView(url: item.url)
@@ -105,6 +156,14 @@ struct RootTabView: View {
             runtimeSettings.appearanceMode.preferredColorScheme
                 ?? videoContentColorScheme ?? systemColorScheme
         )
+        .onAppear {
+            runtimeSettings.bind(dependencies.libraryStore)
+            if AppOrientationLock.supportedOrientations == .portrait {
+                AppOrientationLock.reconcileDisplayOrientation(
+                    in: UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene
+                )
+            }
+        }
         .task {
             // Let the initial tab hierarchy commit a frame before configuring
             // nonessential feature holders and startup maintenance. Otherwise a
@@ -113,11 +172,11 @@ struct RootTabView: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
 
-            AppIconController.apply(libraryStore.appIconPreference)
+            runtimeSettings.bind(dependencies.libraryStore)
+            AppIconController.apply(runtimeSettings.appIconPreference)
             PictureInPictureRestoreCoordinator.shared.restoreHandler = { video in
                 await restoreVideoPlaybackUIForPictureInPicture(video)
             }
-            runtimeSettings.bind(dependencies.libraryStore)
             hostedRootTabs = runtimeSettings.visibleRootTabs
             mineViewModelHolder.configure(
                 api: dependencies.api,
@@ -147,13 +206,18 @@ struct RootTabView: View {
                 hostedRootTabs = visibleRootTabs
             }
         }
-        .onChange(of: selectedTab) { _, tab in
+        .onChange(of: selectedTab) { oldTab, tab in
             if tab != .search {
                 isRootSearchFocused = false
             }
             if tab != .mine {
                 isMineSearchFocused = false
             }
+            dependencies.libraryStore.syncDynamicFeedLayoutModeOnTabSelectionChange(
+                from: oldTab,
+                to: tab,
+                isDynamicDetailPresented: !dynamicNavigationPath.isEmpty
+            )
         }
         .onChange(of: rootSearchActivationRequestID) { _, _ in
             if selectedTab == .search, searchNavigationPath.isEmpty {
@@ -176,7 +240,7 @@ struct RootTabView: View {
         .onChange(of: searchViewModelHolder.viewModel?.query) { _, query in
             rootSearchQueryBuffer = query ?? ""
         }
-        .onChange(of: libraryStore.appIconPreference) { _, preference in
+        .onChange(of: runtimeSettings.appIconPreference) { _, preference in
             AppIconController.apply(preference)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -244,11 +308,11 @@ struct RootTabView: View {
                     }
                 }
                 .tabViewSearchActivation(.searchTabSelection)
-                .tabViewStyle(.sidebarAdaptable)
+                .tabViewStyle(.tabBarOnly)
             }
         }
         .toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar)
-        .tint(libraryStore.appTintColor)
+        .tint(runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor)
         .tabBarMinimizeBehavior(rootTabBarMinimizeBehavior)
     }
 
@@ -268,9 +332,10 @@ struct RootTabView: View {
         detailPath: Binding<NavigationPath>,
         showsPageSwitcher: Bool
     ) -> some View {
+        let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let usesTransparentPlaybackNavigationBar = [.home, .mine, .search, .live].contains(tab)
-            || (tab == .dynamic && (libraryStore.visibleDynamicFeedKinds.count > 1 || showsPageSwitcher))
-        let navigationBarColorScheme = runtimeSettings.appearanceMode.preferredColorScheme
+            || (tab == .dynamic && (rootSettings.visibleDynamicFeedKinds.count > 1 || showsPageSwitcher))
+        let navigationBarColorScheme = rootSettings.appearanceMode.preferredColorScheme
             ?? videoContentColorScheme ?? systemColorScheme
         NavigationStack(path: detailPath) {
             rootTabContentWithChrome(for: tab, detailPath: detailPath)
@@ -287,7 +352,7 @@ struct RootTabView: View {
                         )
                         : nil
                 )
-                .toolbarBackground(.automatic, for: .navigationBar)
+                .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
                 .navigationTitle("")
                 .navigationHistoryTitle(tab.title)
@@ -315,7 +380,7 @@ struct RootTabView: View {
                     RootMineNavigationDestination(
                         route: route,
                         holder: mineViewModelHolder,
-                        libraryStore: libraryStore,
+                        libraryStore: dependencies.libraryStore,
                         sessionStore: dependencies.sessionStore,
                         api: dependencies.api
                     )
@@ -368,7 +433,7 @@ struct RootTabView: View {
             .environment(\.rootTabScrollRequest, rootTabScrollRequests[.search])
             .environment(\.showsHiddenRootPageSwitcher, false)
             .environment(\.rootHiddenPageSwitcher, nil)
-            .toolbarBackground(.automatic, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
             .navigationTitle("")
             .navigationHistoryTitle(AppTab.search.title)
@@ -387,7 +452,7 @@ struct RootTabView: View {
                 RootMineNavigationDestination(
                     route: route,
                     holder: mineViewModelHolder,
-                    libraryStore: libraryStore,
+                    libraryStore: dependencies.libraryStore,
                     sessionStore: dependencies.sessionStore,
                     api: dependencies.api
                 )

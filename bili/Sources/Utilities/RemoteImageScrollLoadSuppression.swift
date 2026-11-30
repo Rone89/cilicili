@@ -73,18 +73,26 @@ actor RemoteImageLoadSuppressionGate {
         }
         let waiterID = UUID()
         await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                guard !activeScopes.isEmpty, !Task.isCancelled else {
-                    continuation.resume()
-                    return
-                }
-                waiters[waiterID] = continuation
-            }
+            await self.awaitUnsuppressedWaiter(id: waiterID)
         } onCancel: {
             Task {
                 await self.cancelWaiter(waiterID)
             }
         }
+        assertIsolated()
+    }
+
+    @inline(never)
+    private func awaitUnsuppressedWaiter(id waiterID: UUID) async {
+        await withCheckedContinuation { continuation in
+            assertIsolated()
+            guard !activeScopes.isEmpty, !Task.isCancelled else {
+                continuation.resume()
+                return
+            }
+            waiters[waiterID] = continuation
+        }
+        assertIsolated()
     }
 
 #if DEBUG

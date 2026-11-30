@@ -1,0 +1,368 @@
+import Foundation
+import XCTest
+@testable import bili
+
+final class VideoPlaybackOrderPolicyTests: XCTestCase {
+    @MainActor
+    func testVideoPlaybackOrderDefaultsToPauseAndPersistsIndependentlyFromListenOrder() {
+        let suiteName = "VideoPlaybackOrderPolicyTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.videoPlaybackOrder, .pause)
+        XCTAssertEqual(store.videoListenPlaybackOrder, .sequential)
+
+        store.setVideoPlaybackOrder(.autoPlayRelated)
+        store.setVideoListenPlaybackOrder(.repeatList)
+
+        let restored = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(restored.videoPlaybackOrder, .autoPlayRelated)
+        XCTAssertEqual(restored.videoListenPlaybackOrder, .repeatList)
+    }
+
+    @MainActor
+    func testSingleVideoResolutionAcrossAllFiveOrdersAndRelatedDedup() {
+        let current = makeVideo(bvid: "BV1MAIN", aid: 100, cid: 1001)
+        let relatedA = makeVideo(bvid: "BV1RELA", aid: 201, cid: 2001)
+        let relatedB = makeVideo(bvid: "BV1RELB", aid: 202, cid: 2002)
+
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .pause,
+                detail: current,
+                selectedCID: 1001,
+                pgcSeasonInfo: nil,
+                relatedVideos: [relatedA, relatedB]
+            ),
+            .pause
+        )
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .listOrder,
+                detail: current,
+                selectedCID: 1001,
+                pgcSeasonInfo: nil,
+                relatedVideos: [relatedA, relatedB]
+            ),
+            .pause
+        )
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .singleCycle,
+                detail: current,
+                selectedCID: 1001,
+                pgcSeasonInfo: nil,
+                relatedVideos: [relatedA, relatedB]
+            ),
+            .replayCurrent
+        )
+        // 单视频无列表时，列表循环退化为循环当前视频（对齐 PiliPlus）
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .listCycle,
+                detail: current,
+                selectedCID: 1001,
+                pgcSeasonInfo: nil,
+                relatedVideos: [relatedA, relatedB]
+            ),
+            .replayCurrent
+        )
+        // 自动连播：跳过与当前相同或已播过的推荐，防 A↔B 死循环
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .autoPlayRelated,
+                detail: current,
+                selectedCID: 1001,
+                pgcSeasonInfo: nil,
+                relatedVideos: [current, relatedA, relatedB]
+            ),
+            .selectRelatedVideo(relatedA)
+        )
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .autoPlayRelated,
+                detail: current,
+                selectedCID: 1001,
+                pgcSeasonInfo: nil,
+                relatedVideos: [relatedA, relatedB],
+                visitedRelatedKeys: [VideoListenQueueBuilder.contentKey(for: relatedA)]
+            ),
+            .selectRelatedVideo(relatedB)
+        )
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .autoPlayRelated,
+                detail: current,
+                selectedCID: 1001,
+                pgcSeasonInfo: nil,
+                relatedVideos: [relatedA],
+                visitedRelatedKeys: [VideoListenQueueBuilder.contentKey(for: relatedA)]
+            ),
+            .pause
+        )
+    }
+
+    @MainActor
+    func testMultiPartVideoResolutionAcrossOrders() {
+        let p1 = VideoPage(cid: 11, page: 1, part: "P1", duration: 60, dimension: nil)
+        let p2 = VideoPage(cid: 22, page: 2, part: "P2", duration: 60, dimension: nil)
+        let p3 = VideoPage(cid: 33, page: 3, part: "P3", duration: 60, dimension: nil)
+        let video = makeVideo(bvid: "BV1PARTS", aid: 300, cid: 11, pages: [p1, p2, p3])
+        let related = makeVideo(bvid: "BV1NEXTREL", aid: 301, cid: 4001)
+
+        // 中间分 P：顺序/列表循环/自动连播均前进到下一 P；单个循环留在本 P
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .listOrder,
+                detail: video,
+                selectedCID: 11,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .selectPage(p2)
+        )
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .singleCycle,
+                detail: video,
+                selectedCID: 22,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .replayCurrent
+        )
+
+        // 最后一 P：listOrder 停止、listCycle 回到 P1、autoPlayRelated 切相关推荐
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .listOrder,
+                detail: video,
+                selectedCID: 33,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .pause
+        )
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .listCycle,
+                detail: video,
+                selectedCID: 33,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .selectPage(p1)
+        )
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .autoPlayRelated,
+                detail: video,
+                selectedCID: 33,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .selectRelatedVideo(related)
+        )
+    }
+
+    @MainActor
+    func testMultiPartVideoInsideUgcSeasonCrossesFromLastPartToNextSeasonEpisode() throws {
+        let seasonJSON = """
+        {
+          "id": 9001,
+          "title": "系列合集",
+          "sections": [
+            {
+              "id": 1,
+              "title": "上篇",
+              "episodes": [
+                { "id": 1, "aid": 501, "bvid": "BV1EP1", "cid": 5011, "title": "第1集", "duration": 120 },
+                { "id": 2, "aid": 502, "bvid": "BV1EP2", "cid": 5021, "title": "第2集", "duration": 120 }
+              ]
+            },
+            {
+              "id": 2,
+              "title": "下篇",
+              "episodes": [
+                { "id": 3, "aid": 503, "bvid": "BV1EP3", "cid": 5031, "title": "第3集", "duration": 120 }
+              ]
+            }
+          ]
+        }
+        """
+        let season = try JSONDecoder().decode(UgcSeason.self, from: Data(seasonJSON.utf8))
+        let ep1P1 = VideoPage(cid: 5011, page: 1, part: "EP1-P1", duration: 60, dimension: nil)
+        let ep1P2 = VideoPage(cid: 5012, page: 2, part: "EP1-P2", duration: 60, dimension: nil)
+        let ep1 = makeVideo(bvid: "BV1EP1", aid: 501, cid: 5011, pages: [ep1P1, ep1P2], ugcSeason: season)
+        let ep3 = makeVideo(bvid: "BV1EP3", aid: 503, cid: 5031, ugcSeason: season)
+        let related = makeVideo(bvid: "BV1REL", aid: 600, cid: 6001)
+
+        // EP1 的 P1 -> EP1 的 P2
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .listOrder,
+                detail: ep1,
+                selectedCID: 5011,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .selectPage(ep1P2)
+        )
+
+        // EP1 的最后 P2 -> 跨层进入合集 EP2
+        let crossAction = VideoPlaybackCompletionResolver.resolve(
+            order: .listOrder,
+            detail: ep1,
+            selectedCID: 5012,
+            pgcSeasonInfo: nil,
+            relatedVideos: [related]
+        )
+        if case let .selectUgcSeasonEpisode(target) = crossAction {
+            XCTAssertEqual(target.bvid, "BV1EP2")
+        } else {
+            XCTFail("Expected next UGC season episode BV1EP2, got \(crossAction)")
+        }
+
+        // 跨章节：EP2 -> EP3
+        let ep2 = makeVideo(bvid: "BV1EP2", aid: 502, cid: 5021, ugcSeason: season)
+        let nextSectionAction = VideoPlaybackCompletionResolver.resolve(
+            order: .listOrder,
+            detail: ep2,
+            selectedCID: 5021,
+            pgcSeasonInfo: nil,
+            relatedVideos: [related]
+        )
+        if case let .selectUgcSeasonEpisode(target) = nextSectionAction {
+            XCTAssertEqual(target.bvid, "BV1EP3")
+        } else {
+            XCTFail("Expected next section episode BV1EP3, got \(nextSectionAction)")
+        }
+
+        // 合集最后一集 EP3：listOrder 停止、listCycle 回到 EP1、autoPlayRelated 进推荐
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .listOrder,
+                detail: ep3,
+                selectedCID: 5031,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .pause
+        )
+        let cycleAction = VideoPlaybackCompletionResolver.resolve(
+            order: .listCycle,
+            detail: ep3,
+            selectedCID: 5031,
+            pgcSeasonInfo: nil,
+            relatedVideos: [related]
+        )
+        if case let .selectUgcSeasonEpisode(target) = cycleAction {
+            XCTAssertEqual(target.bvid, "BV1EP1")
+        } else {
+            XCTFail("Expected cycle back to BV1EP1, got \(cycleAction)")
+        }
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .autoPlayRelated,
+                detail: ep3,
+                selectedCID: 5031,
+                pgcSeasonInfo: nil,
+                relatedVideos: [related]
+            ),
+            .selectRelatedVideo(related)
+        )
+    }
+
+    @MainActor
+    func testPgcSeasonResolutionAdvancesAndLoopsWithoutAutoPlayingRelated() throws {
+        let seasonJSON = """
+        {
+          "season_id": 888,
+          "title": "测试番剧",
+          "episodes": [
+            { "id": 101, "ep_id": 101, "aid": 701, "bvid": "BV1PGC1", "cid": 7011, "title": "1", "long_title": "第一话" },
+            { "id": 102, "ep_id": 102, "title": "预告" },
+            { "id": 103, "ep_id": 103, "aid": 703, "bvid": "BV1PGC3", "cid": 7031, "title": "2", "long_title": "第二话" }
+          ]
+        }
+        """
+        let season = try JSONDecoder().decode(PgcSeasonInfo.self, from: Data(seasonJSON.utf8))
+        let ep1 = try XCTUnwrap(season.allPlayableEpisodes.first?.videoItem(in: season))
+        let ep3 = try XCTUnwrap(season.allPlayableEpisodes.last?.videoItem(in: season))
+        let related = makeVideo(bvid: "BV1RELPGC", aid: 999, cid: 9991)
+
+        // 自动跳过不可播条目 102，直接从 101 到 103
+        let nextAction = VideoPlaybackCompletionResolver.resolve(
+            order: .listOrder,
+            detail: ep1,
+            selectedCID: ep1.cid,
+            pgcSeasonInfo: season,
+            relatedVideos: [related]
+        )
+        if case let .selectPgcEpisode(target) = nextAction {
+            XCTAssertEqual(target.pgcEpisodeID, 103)
+        } else {
+            XCTFail("Expected next playable PGC episode 103, got \(nextAction)")
+        }
+
+        // PGC 末尾：autoPlayRelated 不切相关推荐，停止；listCycle 回到首集 101
+        XCTAssertEqual(
+            VideoPlaybackCompletionResolver.resolve(
+                order: .autoPlayRelated,
+                detail: ep3,
+                selectedCID: ep3.cid,
+                pgcSeasonInfo: season,
+                relatedVideos: [related]
+            ),
+            .pause
+        )
+        let loopAction = VideoPlaybackCompletionResolver.resolve(
+            order: .listCycle,
+            detail: ep3,
+            selectedCID: ep3.cid,
+            pgcSeasonInfo: season,
+            relatedVideos: [related]
+        )
+        if case let .selectPgcEpisode(target) = loopAction {
+            XCTAssertEqual(target.pgcEpisodeID, 101)
+        } else {
+            XCTFail("Expected PGC loop back to 101, got \(loopAction)")
+        }
+    }
+
+    @MainActor
+    func testMineSearchCatalogFindsPlaybackOrderKeywords() {
+        for query in ["播放顺序", "播完暂停", "顺序播放", "单个循环", "列表循环", "自动连播"] {
+            let results = MineSearchCatalog.search(query)
+            XCTAssertTrue(
+                results.contains(where: { $0.id == "playback-settings" }),
+                "Query '\(query)' should match playback-settings"
+            )
+        }
+    }
+
+    private func makeVideo(
+        bvid: String,
+        aid: Int,
+        cid: Int,
+        pages: [VideoPage]? = nil,
+        ugcSeason: UgcSeason? = nil
+    ) -> VideoItem {
+        VideoItem(
+            bvid: bvid,
+            aid: aid,
+            title: bvid,
+            pic: nil,
+            desc: nil,
+            duration: 120,
+            pubdate: nil,
+            owner: nil,
+            stat: nil,
+            cid: cid,
+            pages: pages,
+            dimension: nil,
+            ugcSeason: ugcSeason
+        )
+    }
+}

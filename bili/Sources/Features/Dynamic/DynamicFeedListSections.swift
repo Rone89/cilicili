@@ -2,34 +2,49 @@ import SwiftUI
 
 struct DynamicFeedItemsList: View {
     let api: BiliAPIClient
-    @ObservedObject var viewModel: DynamicViewModel
-    let items: [DynamicFeedItem]
+    let viewModel: DynamicViewModel
+    let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
 
     private var lastItemID: String? {
-        items.last?.id
+        cells.last?.id
+    }
+
+    private var prefetchTriggerID: String? {
+        DynamicFeedPaginationSentinel.triggerID(in: cells)
     }
 
     var body: some View {
-        ForEach(items) { item in
+        let lastID = lastItemID
+        let triggerID = prefetchTriggerID
+        ForEach(cells) { cell in
             VStack(spacing: 0) {
                 DynamicFeedCard(
-                    item: item,
+                    item: cell.item,
+                    display: cell.display,
                     api: api,
                     contentWidth: contentWidth
                 )
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .dynamicLoadMoreTask(if: item.id == lastItemID, id: item.id) {
-                    await viewModel.loadMoreIfNeeded(current: item)
+                .dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id) {
+                    await viewModel.loadMoreIfNeeded(current: cell.item)
                 }
 
-                if item.id != lastItemID {
+                if cell.id != lastID {
                     Divider()
                         .padding(.leading, 66)
                 }
             }
         }
+    }
+}
+
+enum DynamicFeedPaginationSentinel {
+    static func triggerID(in cells: [DynamicFeedCellModel], window: Int = 4) -> String? {
+        guard !cells.isEmpty else { return nil }
+        let index = max(0, cells.count - max(1, window))
+        return cells[index].id
     }
 }
 

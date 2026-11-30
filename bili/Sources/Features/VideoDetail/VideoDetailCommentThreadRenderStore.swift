@@ -18,16 +18,24 @@ final class VideoDetailCommentThreadRenderStore: ObservableObject {
         replyThreads: [Int: [Comment]],
         replyThreadStates: [Int: LoadingState],
         replyThreadHasMore: [Int: Bool],
+        replyThreadSorts: [Int: CommentSort] = [:],
+        replyThreadFoldCards: [Int: CommentFoldCard] = [:],
+        replyThreadLoadingFoldIDs: Set<Int> = [],
         dialogThreads: [String: [Comment]],
-        dialogThreadStates: [String: LoadingState]
+        dialogThreadStates: [String: LoadingState],
+        dialogThreadHasMore: [String: Bool] = [:]
     ) {
         setSnapshot(
             VideoDetailCommentThreadRenderSnapshot(
                 replyThreads: replyThreads,
                 replyThreadStates: replyThreadStates,
                 replyThreadHasMore: replyThreadHasMore,
+                replyThreadSorts: replyThreadSorts,
+                replyThreadFoldCards: replyThreadFoldCards,
+                replyThreadLoadingFoldIDs: replyThreadLoadingFoldIDs,
                 dialogThreads: dialogThreads,
-                dialogThreadStates: dialogThreadStates
+                dialogThreadStates: dialogThreadStates,
+                dialogThreadHasMore: dialogThreadHasMore
             )
         )
     }

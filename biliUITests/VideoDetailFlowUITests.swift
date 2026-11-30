@@ -208,7 +208,7 @@ final class VideoDetailFlowUITests: XCTestCase {
     }
 
     @MainActor
-    func testVideoDetailCommentSortUsesNativeSegmentedControl() {
+    func testVideoDetailCommentSortUsesNativeMenuToggleButton() {
         let app = XCUIApplication()
         app.launchArguments = [
             "--ui-test-reset-state", "--start-tab", "home",
@@ -219,16 +219,46 @@ final class VideoDetailFlowUITests: XCTestCase {
         let toolbar = element("video.detail.toolbar-picker", in: app).firstMatch
         XCTAssertTrue(toolbar.waitForExistence(timeout: 15))
         toolbar.buttons["评论"].tap()
-        let sort = app.segmentedControls["评论排序"].firstMatch
+        let sort = app.buttons["comments.sort"].firstMatch
         XCTAssertTrue(sort.waitForExistence(timeout: 15), app.debugDescription)
-        let latest = sort.buttons["最新"]
-        let hot = sort.buttons["最热"]
-        XCTAssertTrue(latest.waitForExistence(timeout: 5))
-        XCTAssertTrue(hot.isSelected)
-        latest.tap()
-        XCTAssertTrue(latest.isSelected)
-        hot.tap()
-        XCTAssertTrue(hot.isSelected)
+        XCTAssertEqual(sort.value as? String, "最热")
+
+        func waitForSortValue(_ expected: String) -> Bool {
+            let predicate = NSPredicate(format: "value == %@", expected)
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: sort)
+            return XCTWaiter().wait(for: [expectation], timeout: 5) == .completed
+        }
+
+        // 轻点直接一键切换最热 ↔ 最新
+        sort.tap()
+        XCTAssertTrue(waitForSortValue("最新"), app.debugDescription)
+        sort.tap()
+        XCTAssertTrue(waitForSortValue("最热"), app.debugDescription)
+
+        // 长按呼出原生菜单并选择「按时间排序」
+        sort.press(forDuration: 0.9)
+        let latestMenuItem = app.buttons["按时间排序"].firstMatch
+        XCTAssertTrue(latestMenuItem.waitForExistence(timeout: 5), app.debugDescription)
+        latestMenuItem.tap()
+        XCTAssertTrue(waitForSortValue("最新"), app.debugDescription)
+
+        // 顶部评论输入框显示「加入评论大军……」，高度达到标准输入栏尺寸并与排序按钮协调对齐，点击唤起评论输入弹窗
+        let composerTrigger = app.buttons["comments.header"].firstMatch
+        XCTAssertTrue(composerTrigger.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(composerTrigger.label, "加入评论大军……")
+        XCTAssertGreaterThanOrEqual(
+            composerTrigger.frame.height,
+            39,
+            "composer height=\(composerTrigger.frame.height), sort height=\(sort.frame.height)"
+        )
+        XCTAssertLessThanOrEqual(
+            abs(composerTrigger.frame.height - sort.frame.height),
+            1,
+            "composer height=\(composerTrigger.frame.height), sort height=\(sort.frame.height)"
+        )
+        composerTrigger.tap()
+        let composerEditor = app.descendants(matching: .any)["dynamic.comment.composer.editor"].firstMatch
+        XCTAssertTrue(composerEditor.waitForExistence(timeout: 5), app.debugDescription)
     }
 
 
@@ -426,20 +456,168 @@ final class VideoDetailFlowUITests: XCTestCase {
     @MainActor
     func testVideoDetailToolbarCommentComposerIsAvailableByDefault() throws {
         let app = launchVideoDetail()
-        let composeButton = app.buttons["video.detail.toolbar-comment"]
-        XCTAssertTrue(composeButton.waitForExistence(timeout: 10))
+        let danmakuButton = app.buttons["video.detail.toolbar-danmaku"].firstMatch
+        XCTAssertTrue(danmakuButton.waitForExistence(timeout: 10), app.debugDescription)
 
         guard app.staticTexts["正在加载"].firstMatch.waitForNonExistence(timeout: 15) else {
-            throw XCTSkip("在线详情尚未加载，无法取得评论目标；隔离数据的评论输入弹窗另有回归测试。")
+            throw XCTSkip("在线详情尚未加载；隔离数据的弹幕输入浮层另有回归测试。")
         }
 
-        let hittable = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: composeButton)
+        let hittable = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: danmakuButton)
         wait(for: [hittable], timeout: 5)
-        composeButton.tap()
+        danmakuButton.tap()
 
         XCTAssertTrue(
-            app.textViews["dynamic.comment.composer.editor"].waitForExistence(timeout: 5)
+            app.textViews["video.detail.danmakuComposer.editor"].waitForExistence(timeout: 5),
+            app.debugDescription
         )
+    }
+
+    @MainActor
+    func testVideoDetailDanmakuComposerToolbarAndPlayerIconEntries() {
+        let app = launchVideoDetail(waitForDetailMarker: true)
+
+        // 1. 竖屏右下角按钮已替换为纯图标「发弹幕」（不再是发表评论）
+        XCTAssertFalse(app.buttons["video.detail.toolbar-comment"].exists)
+        let toolbarDanmaku = app.buttons["video.detail.toolbar-danmaku"].firstMatch
+        XCTAssertTrue(toolbarDanmaku.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(toolbarDanmaku.label, "发弹幕")
+
+        // 2. 点击右下角按钮弹出贴键盘弹幕输入浮层：验证多行自动折行增高、清空回缩与样式面板切换
+        toolbarDanmaku.tap()
+        let editor = app.textViews["video.detail.danmakuComposer.editor"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+
+        let singleLineHeight = editor.frame.height
+        XCTAssertGreaterThanOrEqual(singleLineHeight, 36)
+        XCTAssertLessThanOrEqual(singleLineHeight, 44)
+        editor.tap()
+        editor.typeText("这是一条用来验证自动软折行多行增高体验的较长视频点播测试弹幕内容，确保完整展示")
+        let multiLineExpectation = expectation(
+            for: NSPredicate { object, _ in
+                guard let el = object as? XCUIElement else { return false }
+                return el.frame.height > singleLineHeight + 12
+            },
+            evaluatedWith: editor
+        )
+        wait(for: [multiLineExpectation], timeout: 5)
+
+        let portraitMultilineScreenshot = XCTAttachment(screenshot: app.screenshot())
+        portraitMultilineScreenshot.name = "Portrait danmaku composer multiline wrap"
+        portraitMultilineScreenshot.lifetime = .keepAlways
+        add(portraitMultilineScreenshot)
+
+        let clearButton = app.buttons["清空弹幕内容"].firstMatch
+        XCTAssertTrue(clearButton.waitForExistence(timeout: 5), app.debugDescription)
+        clearButton.tap()
+        let collapsedExpectation = expectation(
+            for: NSPredicate { object, _ in
+                guard let el = object as? XCUIElement else { return false }
+                return el.frame.height <= singleLineHeight + 2
+            },
+            evaluatedWith: editor
+        )
+        wait(for: [collapsedExpectation], timeout: 5)
+
+        let styleToggle = app.buttons["video.detail.danmakuComposer.styleToggle"].firstMatch
+        XCTAssertTrue(styleToggle.waitForExistence(timeout: 5), app.debugDescription)
+        styleToggle.tap()
+
+        XCTAssertTrue(app.buttons["顶部"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["小"].firstMatch.exists, app.debugDescription)
+        app.buttons["顶部"].firstMatch.tap()
+
+        // 3. 点击浮层外空白关闭
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        // 4. 竖屏播放器内必须直接挂载纯图标发弹幕按钮，位于清晰度与设置之间，且可拉起弹幕输入浮层
+        let surface = app.buttons["ui.player.surface"].firstMatch
+        let qualityButton = app.buttons["ui.player.quality.quick"].firstMatch
+        let playerDanmakuButton = app.buttons["ui.player.danmaku.send"].firstMatch
+        let moreButton = app.buttons["ui.player.more"].firstMatch
+        if !playerDanmakuButton.waitForExistence(timeout: 2) {
+            XCTAssertTrue(surface.waitForExistence(timeout: 5), app.debugDescription)
+            surface.tap()
+        }
+        XCTAssertTrue(qualityButton.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(playerDanmakuButton.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(moreButton.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(playerDanmakuButton.label, "发弹幕")
+        // 按钮带 biliPlayerExpandedHitTarget 负内边距扩展热区，用中心 X 验证视觉顺序：[清晰度] < [发弹幕] < [设置]
+        XCTAssertGreaterThan(playerDanmakuButton.frame.midX, qualityButton.frame.midX)
+        XCTAssertLessThan(playerDanmakuButton.frame.midX, moreButton.frame.midX)
+
+        let portraitControlsScreenshot = XCTAttachment(screenshot: app.screenshot())
+        portraitControlsScreenshot.name = "Portrait controls and toolbar with DanmakuCompose icon"
+        portraitControlsScreenshot.lifetime = .keepAlways
+        add(portraitControlsScreenshot)
+
+        playerDanmakuButton.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        // 5. 进入横屏全屏：发弹幕图标按钮同样显示在清晰度与设置之间，点击后在横屏下弹出输入浮层不退全屏
+        let fullscreenToggle = app.buttons["ui.player.fullscreen.toggle"].firstMatch
+        if !fullscreenToggle.waitForExistence(timeout: 3) {
+            surface.tap()
+        }
+        XCTAssertTrue(fullscreenToggle.waitForExistence(timeout: 5), app.debugDescription)
+        fullscreenToggle.tap()
+        Thread.sleep(forTimeInterval: 2.0)
+
+        if !playerDanmakuButton.waitForExistence(timeout: 3) {
+            surface.tap()
+        }
+        XCTAssertGreaterThan(
+            app.windows.firstMatch.frame.width,
+            app.windows.firstMatch.frame.height,
+            "entering fullscreen must transition into landscape"
+        )
+        XCTAssertTrue(qualityButton.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(playerDanmakuButton.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(moreButton.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(playerDanmakuButton.label, "发弹幕")
+        XCTAssertGreaterThan(playerDanmakuButton.frame.midX, qualityButton.frame.midX)
+        XCTAssertLessThan(playerDanmakuButton.frame.midX, moreButton.frame.midX)
+
+        let landscapeControlsScreenshot = XCTAttachment(screenshot: app.screenshot())
+        landscapeControlsScreenshot.name = "Landscape player controls with send-danmaku button"
+        landscapeControlsScreenshot.lifetime = .keepAlways
+        add(landscapeControlsScreenshot)
+
+        playerDanmakuButton.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertGreaterThan(
+            app.windows.firstMatch.frame.width,
+            app.windows.firstMatch.frame.height,
+            "opening danmaku composer in landscape must keep landscape orientation"
+        )
+
+        let landscapeStyleToggle = app.buttons["video.detail.danmakuComposer.styleToggle"].firstMatch
+        XCTAssertTrue(landscapeStyleToggle.waitForExistence(timeout: 5), app.debugDescription)
+        landscapeStyleToggle.tap()
+        XCTAssertTrue(app.buttons["顶部"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+
+        let landscapeComposerScreenshot = XCTAttachment(screenshot: app.screenshot())
+        landscapeComposerScreenshot.name = "Landscape danmaku composer"
+        landscapeComposerScreenshot.lifetime = .keepAlways
+        add(landscapeComposerScreenshot)
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        // 退出全屏并恢复竖屏，避免污染后续用例
+        for _ in 0..<3 {
+            if fullscreenToggle.waitForExistence(timeout: 3) {
+                fullscreenToggle.tap()
+                break
+            }
+            surface.tap()
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        XCUIDevice.shared.orientation = .portrait
     }
 
     @MainActor
@@ -486,6 +664,7 @@ final class VideoDetailFlowUITests: XCTestCase {
         app.launchArguments = [
             "--ui-test-reset-state",
             "-cc.bili.videoDetail.autoplayEnabled.v1", "NO",
+            "-cc.bili.videoDetail.swipeTabSwitchEnabled.v1", "YES",
             "--start-tab", "home",
             "--ui-test-video-detail-network", "--ui-test-player-controls-persistent",
             "--start-bvid", "BV1xx411c7mD",
@@ -493,8 +672,10 @@ final class VideoDetailFlowUITests: XCTestCase {
         app.launch()
 
         let playerFrame = app.descendants(matching: .any)["ui.videoDetail.playerFrame"].firstMatch
+        let contentCoverFrame = app.descendants(matching: .any)["ui.videoDetail.contentCoverFrame"].firstMatch
         let detailMarker = app.staticTexts["相关推荐"].firstMatch
         XCTAssertTrue(playerFrame.waitForExistence(timeout: 10))
+        XCTAssertTrue(contentCoverFrame.waitForExistence(timeout: 10))
         XCTAssertTrue(detailMarker.waitForExistence(timeout: 10))
 
         let playerSurface = app.descendants(matching: .any)["ui.player.surface"].firstMatch
@@ -506,55 +687,192 @@ final class VideoDetailFlowUITests: XCTestCase {
         }
 
         let initialPlayerFrame = playerFrame.frame
+        let initialCoverFrame = contentCoverFrame.frame
         let initialDetailMarkerFrame = detailMarker.frame
-        print("interactive collapse initial player=\(initialPlayerFrame) detail=\(initialDetailMarkerFrame)")
+        XCTAssertEqual(
+            initialCoverFrame.minY,
+            initialPlayerFrame.maxY,
+            accuracy: 2,
+            "pausing must not auto-cover the video window"
+        )
         let scrollView = app.scrollViews.firstMatch
         XCTAssertTrue(scrollView.waitForExistence(timeout: 5))
         let dragStart = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
-        let dragEnd = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.64))
+        let dragEnd = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.58))
         dragStart.press(
-            forDuration: 0.8,
+            forDuration: 0.05,
             thenDragTo: dragEnd,
             withVelocity: .slow,
             thenHoldForDuration: 0.2
         )
 
-        let playerCollapsed = XCTNSPredicateExpectation(
+        let partialCover = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
-                playerFrame.frame.height < initialPlayerFrame.height - 4
+                contentCoverFrame.frame.minY < initialCoverFrame.minY - 8
             },
             object: nil
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [playerCollapsed], timeout: 3), .completed)
-
-        let playerCollapseDistance = initialPlayerFrame.height - playerFrame.frame.height
-        let contentMoveDistance = initialDetailMarkerFrame.minY - detailMarker.frame.minY
-        print(
-            "interactive collapse after player=\(playerFrame.frame) detail=\(detailMarker.frame) "
-                + "playerDelta=\(playerCollapseDistance) contentDelta=\(contentMoveDistance)"
+        XCTAssertEqual(XCTWaiter.wait(for: [partialCover], timeout: 3), .completed)
+        XCTAssertEqual(
+            playerFrame.frame.height,
+            initialPlayerFrame.height,
+            accuracy: 1,
+            "paused video frame must stay fixed instead of shrinking"
         )
+        let coverMoveDistance = initialCoverFrame.minY - contentCoverFrame.frame.minY
+        let contentMoveDistance = initialDetailMarkerFrame.minY - detailMarker.frame.minY
         XCTAssertEqual(
             contentMoveDistance,
-            playerCollapseDistance,
-            accuracy: 2,
-            "content should move with the player before its minimum height is reached"
+            coverMoveDistance,
+            accuracy: 4,
+            "detail sheet edge should move 1:1 with the dragged content while covering"
         )
 
-        let settledDetailMarkerFrame = detailMarker.frame
         scrollView.swipeUp()
-        let minimumPlayer = XCTNSPredicateExpectation(
+        let collapsedMinTopY = initialPlayerFrame.minY + 42
+        let collapsedMaxTopY = initialPlayerFrame.minY + 60
+        let fullCover = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
-                playerFrame.frame.height <= 55
+                contentCoverFrame.frame.minY >= collapsedMinTopY
+                    && contentCoverFrame.frame.minY <= collapsedMaxTopY
             },
             object: nil
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [minimumPlayer], timeout: 3), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [fullCover], timeout: 3), .completed)
+        XCTAssertEqual(playerFrame.frame.height, initialPlayerFrame.height, accuracy: 1)
+
+        let collapsedResumeButton = app.buttons["video.detail.collapsedBar.resume"].firstMatch
+        let collapsedTitle = app.staticTexts["video.detail.collapsedBar.title"].firstMatch
+        let collapsedExpandButton = app.buttons["video.detail.collapsedBar.expand"].firstMatch
+        XCTAssertTrue(collapsedResumeButton.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(collapsedTitle.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(collapsedExpandButton.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertFalse(app.buttons["video.detail.collapsedBar.back"].exists)
+        XCTAssertFalse(collapsedTitle.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         XCTAssertLessThan(
-            detailMarker.frame.minY,
-            settledDetailMarkerFrame.minY - 4,
-            "content should start relative scrolling only after the player reaches minimum height"
+            collapsedResumeButton.frame.midX,
+            collapsedTitle.frame.midX,
+            "resume play button must sit on the leading edge left of the centered video title"
         )
-        XCTAssertEqual(playerFrame.frame.height, 54, accuracy: 1)
+        XCTAssertLessThan(
+            collapsedTitle.frame.midX,
+            collapsedExpandButton.frame.midX,
+            "video title must sit centered between leading resume button and trailing expand button"
+        )
+        XCTAssertTrue(
+            collapsedResumeButton.isHittable,
+            "collapsedResumeButton must be hittable (frame=\(collapsedResumeButton.frame))\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(
+            collapsedExpandButton.isHittable,
+            "collapsedExpandButton must be hittable (frame=\(collapsedExpandButton.frame))\n\(app.debugDescription)"
+        )
+
+        let fullAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        fullAttachment.name = "Paused detail slides player out to system hard toolbar"
+        fullAttachment.lifetime = .keepAlways
+        add(fullAttachment)
+
+        // Swiping horizontally while paused & collapsed must reveal the incoming comments tab
+        // (never occluded by an opaque front outerScrollView) and allow swiping cleanly back to detail.
+        let swipeY = min(app.windows.firstMatch.frame.height * 0.55, app.windows.firstMatch.frame.height - 180)
+        let swipeLeftStart = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.windows.firstMatch.frame.width * 0.86, dy: swipeY))
+        let swipeLeftEnd = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.windows.firstMatch.frame.width * 0.14, dy: swipeY))
+        swipeLeftStart.press(forDuration: 0.02, thenDragTo: swipeLeftEnd, withVelocity: .fast, thenHoldForDuration: 0)
+        let commentsListAfterSwipe = app.tables["comments.list"].firstMatch
+        let commentsHeaderAfterSwipe = element("comments.header", in: app).firstMatch
+        let landedOnComments = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                commentsListAfterSwipe.exists && commentsListAfterSwipe.isHittable
+                    && commentsHeaderAfterSwipe.exists
+            },
+            object: nil
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [landedOnComments], timeout: 5),
+            .completed,
+            "swiping left while paused & collapsed must switch cleanly to comments\n\(app.debugDescription)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            commentsHeaderAfterSwipe.frame.minY,
+            collapsedMinTopY - 2,
+            "swiped-in comments header must stay below the collapsed navigation bar (topInset preserved)"
+        )
+        let swipedToCommentsAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        swipedToCommentsAttachment.name = "Paused collapsed horizontal swipe landed on comments"
+        swipedToCommentsAttachment.lifetime = .keepAlways
+        add(swipedToCommentsAttachment)
+
+        // Swipe right back to detail before testing the rigid downward drag from the top navigation bar.
+        let swipeRightStart = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.windows.firstMatch.frame.width * 0.16, dy: swipeY))
+        let swipeRightEnd = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.windows.firstMatch.frame.width * 0.86, dy: swipeY))
+        swipeRightStart.press(forDuration: 0.02, thenDragTo: swipeRightEnd, withVelocity: .fast, thenHoldForDuration: 0)
+        let returnedToDetail = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                detailMarker.exists && detailMarker.isHittable
+            },
+            object: nil
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [returnedToDetail], timeout: 5),
+            .completed,
+            "swiping right from collapsed comments must return cleanly to detail without popping\n\(app.debugDescription)"
+        )
+        let returnedDetailAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        returnedDetailAttachment.name = "Paused collapsed horizontal swipe returned to detail"
+        returnedDetailAttachment.lifetime = .keepAlways
+        add(returnedDetailAttachment)
+
+        // Pulling down from the top navigation bar moves the entire detail content and player rigidly 1:1 without scrolling inner content.
+        let beforeRigidDownCoverY = contentCoverFrame.frame.minY
+        let beforeRigidDownMarkerY = detailMarker.frame.minY
+        let barFrame = collapsedTitle.frame
+        let rigidDownStart = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: barFrame.midX, dy: barFrame.midY))
+        let rigidDownEnd = rigidDownStart.withOffset(CGVector(dx: 0, dy: 75))
+        rigidDownStart.press(
+            forDuration: 0.05,
+            thenDragTo: rigidDownEnd,
+            withVelocity: .slow,
+            thenHoldForDuration: 0.25
+        )
+        let revealedFromBar = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                contentCoverFrame.frame.minY > beforeRigidDownCoverY + 15
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [revealedFromBar], timeout: 3), .completed)
+        let rigidDownAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        rigidDownAttachment.name = "Paused detail rigid 44pt bar downward drag"
+        rigidDownAttachment.lifetime = .keepAlways
+        add(rigidDownAttachment)
+        let rigidCoverDownDelta = contentCoverFrame.frame.minY - beforeRigidDownCoverY
+        let rigidMarkerDownDelta = detailMarker.frame.minY - beforeRigidDownMarkerY
+        XCTAssertGreaterThan(rigidCoverDownDelta, 15)
+        XCTAssertEqual(
+            rigidMarkerDownDelta,
+            rigidCoverDownDelta,
+            accuracy: 2.5,
+            "44pt bar downward drag must move detail content rigidly 1:1 with sheet top edge (zero relative sliding); coverDelta=\(rigidCoverDownDelta) markerDelta=\(rigidMarkerDownDelta)"
+        )
+
+        // Return to collapsed state so the native toolbar buttons reappear, then tap expand to restore full video smoothly.
+        scrollView.swipeUp()
+        XCTAssertTrue(collapsedExpandButton.waitForExistence(timeout: 3), app.debugDescription)
+        collapsedExpandButton.tap()
+        let revealed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                contentCoverFrame.frame.minY >= initialPlayerFrame.maxY - 2
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 3), .completed)
+        XCTAssertEqual(playerFrame.frame.height, initialPlayerFrame.height, accuracy: 1)
     }
 
     @MainActor
@@ -564,6 +882,7 @@ final class VideoDetailFlowUITests: XCTestCase {
         app.launchArguments = [
             "--ui-test-reset-state",
             "-cc.bili.videoDetail.autoplayEnabled.v1", "NO",
+            "-cc.bili.videoDetail.swipeTabSwitchEnabled.v1", "YES",
             "--start-tab", "home",
             "--ui-test-video-detail-network", "--ui-test-player-controls-persistent",
             "--start-bvid", "BV1xx411c7mD",
@@ -577,16 +896,25 @@ final class VideoDetailFlowUITests: XCTestCase {
         commentsButton.tap()
 
         let playerFrame = app.descendants(matching: .any)["ui.videoDetail.playerFrame"].firstMatch
+        let contentCoverFrame = app.descendants(matching: .any)["ui.videoDetail.contentCoverFrame"].firstMatch
         let commentHeader = element("comments.header", in: app).firstMatch
         XCTAssertTrue(playerFrame.waitForExistence(timeout: 5))
+        XCTAssertTrue(contentCoverFrame.waitForExistence(timeout: 5))
         XCTAssertTrue(commentHeader.waitForExistence(timeout: 10))
 
         let initialPlayerFrame = playerFrame.frame
+        let initialCoverFrame = contentCoverFrame.frame
         let initialCommentHeaderFrame = commentHeader.frame
         XCTAssertGreaterThanOrEqual(
             initialCommentHeaderFrame.minY,
             initialPlayerFrame.maxY - 1,
             "pausing at the scroll origin must not place the comment header under the player"
+        )
+        XCTAssertEqual(
+            initialCoverFrame.minY,
+            initialPlayerFrame.maxY,
+            accuracy: 2,
+            "paused comment tab must remain uncovered until user drags up"
         )
         let initialAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         initialAttachment.name = "Paused comment section begins below player"
@@ -595,8 +923,6 @@ final class VideoDetailFlowUITests: XCTestCase {
         let scrollView = app.tables["comments.list"].firstMatch
         XCTAssertTrue(scrollView.waitForExistence(timeout: 5), app.debugDescription)
 
-        // Use absolute screen coordinates: the header itself moves while the
-        // player collapses. A short press also avoids long-press reply actions.
         func dragHeader(up distance: CGFloat) {
             let frame = commentHeader.frame
             let start = app.coordinate(withNormalizedOffset: .zero)
@@ -605,80 +931,128 @@ final class VideoDetailFlowUITests: XCTestCase {
                 forDuration: 0.05,
                 thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
                 withVelocity: .slow,
-                thenHoldForDuration: 1.0
+                thenHoldForDuration: 0.3
             )
         }
-        dragHeader(up: 32)
+        dragHeader(up: 80)
 
-        let playerCollapsed = XCTNSPredicateExpectation(
+        let partialCover = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
-                playerFrame.frame.height < initialPlayerFrame.height - 4
+                contentCoverFrame.frame.minY < initialCoverFrame.minY - 8
             },
             object: nil
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [playerCollapsed], timeout: 3), .completed)
-
-        let playerCollapseDistance = initialPlayerFrame.height - playerFrame.frame.height
-        let commentMoveDistance = initialCommentHeaderFrame.minY - commentHeader.frame.minY
-        print(
-            "interactive comment collapse initialPlayer=\(initialPlayerFrame) "
-                + "currentPlayer=\(playerFrame.frame) initialHeader=\(initialCommentHeaderFrame) "
-                + "currentHeader=\(commentHeader.frame)"
+        XCTAssertEqual(XCTWaiter.wait(for: [partialCover], timeout: 3), .completed)
+        XCTAssertEqual(
+            playerFrame.frame.height,
+            initialPlayerFrame.height,
+            accuracy: 1,
+            "paused video frame must stay fixed while comments cover it"
         )
+
+        let coverMoveDistance = initialCoverFrame.minY - contentCoverFrame.frame.minY
+        let commentMoveDistance = initialCommentHeaderFrame.minY - commentHeader.frame.minY
         let partialAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        partialAttachment.name = "Comment section follows player during collapse"
+        partialAttachment.name = "Comment section covers paused video"
         partialAttachment.lifetime = .keepAlways
         add(partialAttachment)
         XCTAssertEqual(
             commentMoveDistance,
-            playerCollapseDistance,
-            accuracy: 2,
-            "comment section should move with the player before the player reaches minimum height"
+            coverMoveDistance,
+            accuracy: 4,
+            "comment sheet edge should move 1:1 with comment header while covering"
         )
 
-        XCTAssertGreaterThan(
-            playerFrame.frame.height, 54,
-            "the initial small drag must verify coupling before the player reaches minimum height"
-        )
-        // Collapse using the inert header, not a comment row. Fixed 24/8-point
-        // steps assumed a one-to-one pan distance and could tap a reply or fail
-        // to cross UIScrollView's drag threshold near the minimum.
-        for _ in 0..<3 {
-            let remainingCollapse = playerFrame.frame.height - 54
-            if remainingCollapse <= 1 { break }
-            dragHeader(up: remainingCollapse + 16)
-        }
-        let minimumPlayer = XCTNSPredicateExpectation(
+        scrollView.swipeUp()
+        let collapsedMinTopY = initialPlayerFrame.minY + 42
+        let collapsedMaxTopY = initialPlayerFrame.minY + 60
+        let fullCover = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
-                playerFrame.frame.height <= 55
+                contentCoverFrame.frame.minY >= collapsedMinTopY
+                    && contentCoverFrame.frame.minY <= collapsedMaxTopY
             },
             object: nil
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [minimumPlayer], timeout: 3), .completed)
-        let headerAtMinimum = commentHeader.frame
-        // The header may already be above the visible area after the boundary
-        // crossing. Start the continuation inside the visible scroll viewport,
-        // never at the off-screen header (which can hit the status bar).
-        let viewport = scrollView.frame
-        let continuationStart = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: viewport.midX, dy: viewport.minY + viewport.height * 0.65))
-        continuationStart.press(
+        XCTAssertEqual(XCTWaiter.wait(for: [fullCover], timeout: 3), .completed)
+        XCTAssertEqual(playerFrame.frame.height, initialPlayerFrame.height, accuracy: 1)
+
+        let collapsedResumeButton = app.buttons["video.detail.collapsedBar.resume"].firstMatch
+        let collapsedTitle = app.staticTexts["video.detail.collapsedBar.title"].firstMatch
+        let collapsedExpandButton = app.buttons["video.detail.collapsedBar.expand"].firstMatch
+        XCTAssertTrue(collapsedResumeButton.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(collapsedTitle.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(collapsedExpandButton.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertFalse(app.buttons["video.detail.collapsedBar.back"].exists)
+        XCTAssertLessThan(collapsedResumeButton.frame.midX, collapsedTitle.frame.midX)
+        XCTAssertLessThan(collapsedTitle.frame.midX, collapsedExpandButton.frame.midX)
+        XCTAssertTrue(collapsedResumeButton.isHittable)
+
+        let fullCoverAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        fullCoverAttachment.name = "Comment section slides paused player to system hard toolbar"
+        fullCoverAttachment.lifetime = .keepAlways
+        add(fullCoverAttachment)
+
+        // Scroll comments behind the collapsed system navigation bar to verify the `.hard` top edge effect.
+        let innerScrollStart = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        let innerScrollEnd = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        innerScrollStart.press(forDuration: 0.05, thenDragTo: innerScrollEnd, withVelocity: .slow, thenHoldForDuration: 0.2)
+        let scrolledBehindBarAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        scrolledBehindBarAttachment.name = "Comment section scrolled under system hard toolbar"
+        scrolledBehindBarAttachment.lifetime = .keepAlways
+        add(scrolledBehindBarAttachment)
+
+        // Pulling down from the top navigation bar moves the entire comment list rigidly 1:1 while preserving mid-list scroll position.
+        let actualCollapsedTopY = contentCoverFrame.frame.minY
+        let anchorCell = scrollView.cells.allElementsBoundByIndex.first { cell in
+            cell.exists && cell.frame.height > 20 && cell.frame.minY >= actualCollapsedTopY + 24 && cell.frame.maxY <= app.windows.firstMatch.frame.height - 160
+        }
+        let beforeCommentDownCoverY = contentCoverFrame.frame.minY
+        let beforeAnchorCellY = anchorCell?.frame.minY
+        let barFrame = collapsedTitle.frame
+        let commentDownStart = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: barFrame.midX, dy: barFrame.midY))
+        let commentDownEnd = commentDownStart.withOffset(CGVector(dx: 0, dy: 75))
+        commentDownStart.press(
             forDuration: 0.05,
-            thenDragTo: continuationStart.withOffset(CGVector(dx: 0, dy: -32)),
+            thenDragTo: commentDownEnd,
             withVelocity: .slow,
-            thenHoldForDuration: 1.0
+            thenHoldForDuration: 0.25
         )
-        XCTAssertLessThan(
-            commentHeader.frame.minY,
-            headerAtMinimum.minY - 4,
-            "comment content should start relative scrolling only after the player reaches minimum height"
+        let partialCommentReveal = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                contentCoverFrame.frame.minY > beforeCommentDownCoverY + 15
+            },
+            object: nil
         )
-        let minimumAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        minimumAttachment.name = "Comment section scrolls after player minimum"
-        minimumAttachment.lifetime = .keepAlways
-        add(minimumAttachment)
-        XCTAssertEqual(playerFrame.frame.height, 54, accuracy: 1)
-        XCTAssertTrue(commentHeader.exists)
+        XCTAssertEqual(XCTWaiter.wait(for: [partialCommentReveal], timeout: 3), .completed)
+        let commentRigidDownAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        commentRigidDownAttachment.name = "Comment section rigid 44pt bar downward drag"
+        commentRigidDownAttachment.lifetime = .keepAlways
+        add(commentRigidDownAttachment)
+        let commentCoverDownDelta = contentCoverFrame.frame.minY - beforeCommentDownCoverY
+        XCTAssertGreaterThan(commentCoverDownDelta, 15)
+        if let anchorCell, let beforeAnchorCellY, anchorCell.exists {
+            let commentCellDownDelta = anchorCell.frame.minY - beforeAnchorCellY
+            XCTAssertEqual(
+                commentCellDownDelta,
+                commentCoverDownDelta,
+                accuracy: 2.5,
+                "44pt bar downward drag on collapsed comments must move comment rows rigidly 1:1 with sheet top edge (zero relative sliding); coverDelta=\(commentCoverDownDelta) cellDelta=\(commentCellDownDelta)"
+            )
+        }
+
+        // Return to collapsed state so the native toolbar resume button reappears, then tap it to restore full video smoothly.
+        scrollView.swipeUp()
+        XCTAssertTrue(collapsedResumeButton.waitForExistence(timeout: 3), app.debugDescription)
+        collapsedResumeButton.tap()
+        let revealed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                contentCoverFrame.frame.minY >= initialPlayerFrame.maxY - 2
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 3), .completed)
+        XCTAssertEqual(playerFrame.frame.height, initialPlayerFrame.height, accuracy: 1)
     }
 
     @MainActor
@@ -1403,7 +1777,7 @@ final class VideoDetailFlowUITests: XCTestCase {
             extraArguments: ["--ui-test-comment-pagination"]
         )
         let list = openCommentsTab(in: app)
-        let sortControl = app.segmentedControls["评论排序"].firstMatch
+        let sortControl = app.buttons["comments.sort"].firstMatch
         XCTAssertTrue(sortControl.waitForExistence(timeout: 10), app.debugDescription)
         let comment1 = list.buttons["详情评论 1"].firstMatch
         let comment3 = list.buttons["详情评论 3"].firstMatch
@@ -1489,7 +1863,7 @@ final class VideoDetailFlowUITests: XCTestCase {
             ]
         )
         let list = openCommentsTab(in: app)
-        let sortControl = app.segmentedControls["评论排序"].firstMatch
+        let sortControl = app.buttons["comments.sort"].firstMatch
         XCTAssertTrue(sortControl.waitForExistence(timeout: 10), app.debugDescription)
         let hotFirstComment = list.buttons["回复 排序标记甲 的评论"].firstMatch
         let latestFirstComment = list.buttons["回复 排序标记乙 的评论"].firstMatch
@@ -1514,13 +1888,11 @@ final class VideoDetailFlowUITests: XCTestCase {
             return
         }
         // The full-row reply button begins at the comment row top; with the current
-        // header padding its gap from the picker origin is about 40–55pt.
+        // header padding its gap from the sort button origin is about 35–65pt.
         XCTAssertGreaterThanOrEqual(initialHeaderDistance, 35)
         XCTAssertLessThan(initialHeaderDistance, 65)
-        let latest = sortControl.buttons["最新"].firstMatch
-        let hot = sortControl.buttons["最热"].firstMatch
 
-        latest.tap()
+        sortControl.tap()
         XCTAssertTrue(
             sortControl.waitForExistence(timeout: 5) && sortControl.isHittable,
             "sort control must remain hittable immediately after switching to latest"
@@ -1552,7 +1924,7 @@ final class VideoDetailFlowUITests: XCTestCase {
         XCTAssertLessThan(latestHeaderDistance, 70)
         XCTAssertEqual(latestMarkerDistance, initialMarkerDistance, accuracy: 2)
 
-        hot.tap()
+        sortControl.tap()
         XCTAssertTrue(
             sortControl.waitForExistence(timeout: 5) && sortControl.isHittable,
             "sort control must remain hittable immediately after switching back to hot"

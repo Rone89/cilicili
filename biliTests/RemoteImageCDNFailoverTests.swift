@@ -35,19 +35,25 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
         XCTAssertEqual(candidates, [url])
     }
 
-    func testTransientFailureDemotesHostUntilTTLExpires() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+    func testTransientFailureDemotesHostAfterThresholdUntilTTLExpires() throws {
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 2)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let url = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
-        memory.recordTransientFailure(for: url, now: now)
 
+        // Single transient hiccup must not immediately demote the whole CDN host.
+        memory.recordTransientFailure(for: url, now: now)
+        let afterSingleFailure = memory.orderedCandidates(for: [url], now: now.addingTimeInterval(1))
+        XCTAssertEqual(afterSingleFailure.first?.host, "i0.hdslb.com")
+
+        // Second transient failure within the window demotes the host for failureTTL.
+        memory.recordTransientFailure(for: url, now: now.addingTimeInterval(2))
         let duringTTL = memory.orderedCandidates(
             for: [url],
-            now: now.addingTimeInterval(30)
+            now: now.addingTimeInterval(15)
         )
         let afterTTL = memory.orderedCandidates(
             for: [url],
-            now: now.addingTimeInterval(91)
+            now: now.addingTimeInterval(33)
         )
 
         XCTAssertEqual(duringTTL.compactMap(\.host), ["i1.hdslb.com", "i2.hdslb.com", "i0.hdslb.com"])
@@ -55,8 +61,9 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
     }
 
     func testSuccessRestoresOriginalHostImmediately() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 2)
         let url = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
+        memory.recordTransientFailure(for: url)
         memory.recordTransientFailure(for: url)
         memory.recordSuccess(for: url)
 
@@ -69,13 +76,14 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
         XCTAssertTrue(RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: 503))
         XCTAssertFalse(RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: 404))
         XCTAssertTrue(RemoteImageCDNFailoverPolicy.shouldDemote(error: URLError(.timedOut)))
+        XCTAssertFalse(RemoteImageCDNFailoverPolicy.shouldDemote(error: URLError(.notConnectedToInternet)))
         XCTAssertFalse(RemoteImageCDNFailoverPolicy.shouldDemote(error: URLError(.cancelled)))
         XCTAssertEqual(BiliNetworkRetryPolicy.imageFailover.attempts, 1)
         XCTAssertEqual(BiliNetworkRetryPolicy.image.attempts, 2)
     }
 
     func testDiagnosticsCountsRequestsFailuresAndAutomaticSwitches() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 1)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let originalURL = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
         let switchedURL = try XCTUnwrap(URL(string: "https://i1.hdslb.com/bfs/archive/example.jpg"))
@@ -117,7 +125,7 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
     }
 
     func testResetDiagnosticsKeepsActiveNodeDemotion() throws {
-        let memory = RemoteImageCDNHealthMemory(failureTTL: 90)
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 1)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let url = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/example.jpg"))
         memory.recordRequest(for: url, originalURL: url)
@@ -233,5 +241,172 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
 
         cache.clear()
         cache.resetDiagnostics()
+    }
+
+    func testConcurrentLoadsPrefetchCancellationsAndPathChangeRefreshStayActorIsolated() async throws {
+        let pngData = try XCTUnwrap(
+            UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { context in
+                UIColor.systemPink.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+            }
+        )
+        StubDelayedImageURLProtocol.setPayload(pngData)
+        defer { StubDelayedImageURLProtocol.setPayload(Data()) }
+
+        let cache = RemoteImageCache(sessionFactory: {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.urlCache = nil
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            configuration.protocolClasses = [StubDelayedImageURLProtocol.self]
+            return URLSession(configuration: configuration)
+        })
+
+        let totalWaves = 6
+        for wave in 0..<totalWaves {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for index in 0..<36 {
+                    let sharedBucket = index % 4
+                    let url = try XCTUnwrap(
+                        URL(string: "https://i0.hdslb.com/bfs/archive/stress-\(wave)-\(sharedBucket)-\(index % 9).jpg")
+                    )
+                    if index % 9 == 0 {
+                        group.addTask {
+                            await cache.refreshNetworkSessionForPathChange()
+                        }
+                    } else if index % 9 == 1 {
+                        group.addTask {
+                            await cache.clearMemoryCache(cancelInFlight: true)
+                        }
+                    } else if index % 6 == 2 {
+                        let source = RemoteImageSource(
+                            url: url,
+                            fallbackURL: try XCTUnwrap(
+                                URL(string: "https://i1.hdslb.com/bfs/archive/stress-\(wave)-\(sharedBucket)-\(index % 9).jpg")
+                            )
+                        )
+                        group.addTask {
+                            await cache.prefetch([source], scale: 2, targetPixelSize: 120, maximumConcurrentLoads: 4)
+                        }
+                    } else if index % 5 == 3 {
+                        group.addTask {
+                            let child = Task {
+                                _ = await cache.load(
+                                    url: url,
+                                    scale: 2,
+                                    targetPixelSize: 120,
+                                    cachePolicy: .standard,
+                                    priority: index.isMultiple(of: 2) ? .visible : .prefetch
+                                )
+                            }
+                            try? await Task.sleep(for: .milliseconds(index % 3))
+                            child.cancel()
+                            await child.value
+                        }
+                    } else {
+                        group.addTask {
+                            _ = await cache.load(
+                                url: url,
+                                scale: 2,
+                                targetPixelSize: 120,
+                                cachePolicy: .standard,
+                                priority: index.isMultiple(of: 2) ? .visible : .prefetch
+                            )
+                        }
+                    }
+                }
+                try await group.waitForAll()
+            }
+        }
+
+        let statistics = await cache.statistics()
+        XCTAssertEqual(statistics.inFlightCount, 0)
+
+        let verifyURL = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/stress-verify-final.jpg"))
+        let loaded = await cache.load(
+            url: verifyURL,
+            scale: 2,
+            targetPixelSize: 120,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            priority: .visible
+        )
+        XCTAssertNotNil(loaded)
+        await cache.clearMemoryCache(cancelInFlight: true)
+    }
+}
+
+private final class StubDelayedImageURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let payloadLock = NSLock()
+    private static var storedPayload = Data()
+
+    private let stateLock = NSLock()
+    private var workItem: DispatchWorkItem?
+    private var isStopped = false
+
+    static func setPayload(_ data: Data) {
+        payloadLock.lock()
+        storedPayload = data
+        payloadLock.unlock()
+    }
+
+    private static func currentPayload() -> Data {
+        payloadLock.lock()
+        defer { payloadLock.unlock() }
+        return storedPayload
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            let stopped = self.isStopped
+            self.stateLock.unlock()
+            guard !stopped, let url = self.request.url else { return }
+
+            let payload = Self.currentPayload()
+            guard let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": "image/png",
+                    "Content-Length": "\(payload.count)"
+                ]
+            ) else {
+                self.client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !payload.isEmpty {
+                self.client?.urlProtocol(self, didLoad: payload)
+            }
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        stateLock.lock()
+        workItem = item
+        let stopped = isStopped
+        stateLock.unlock()
+        guard !stopped else { return }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(
+            deadline: .now() + .milliseconds(2),
+            execute: item
+        )
+    }
+
+    override func stopLoading() {
+        stateLock.lock()
+        isStopped = true
+        let pending = workItem
+        workItem = nil
+        stateLock.unlock()
+        pending?.cancel()
     }
 }

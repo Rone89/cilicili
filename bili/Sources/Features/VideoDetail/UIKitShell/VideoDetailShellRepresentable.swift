@@ -10,19 +10,23 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
     @Environment(\.navigationHistoryContext) private var navigationHistory
     @Environment(\.videoDetailUsesTransparentNavigationBar) private var usesTransparentNavigationBar
     let seedVideo: VideoItem
-    @ObservedObject var viewModel: VideoDetailViewModel
-    @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
+    let viewModel: VideoDetailViewModel
+    let runtimeSettings: VideoDetailRuntimeSettingsStore
     @Binding var selectedContentTab: VideoDetailContentTab
     @Binding var sheetRoute: VideoDetailSheetRoute?
     @Binding var hidesSystemChrome: Bool
     @Binding var hidesBottomToolbarForInlineOverlay: Bool
+    @Binding var usesAdaptiveStatusBarStyle: Bool
+    @Binding var isPausedCollapsedToolbarVisible: Bool
     @Binding var isShowingDanmakuSettings: Bool
     @Binding var isShowingFavoriteFolders: Bool
     @Binding var isShowingCoinPicker: Bool
     @Binding var isShowingNetworkDiagnostics: Bool
+    let collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge
     let splitColumnOverlay: VideoDetailSplitColumnOverlayController
     let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
     let onOpenCommentComposer: (Comment?) -> Void
+    let onOpenDanmakuComposer: () -> Void
     let onNavigateBack: () -> Void
 
     func makeUIViewController(context: Context) -> VideoDetailRotationBridgeViewController {
@@ -31,6 +35,8 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
         runtimeSettings.bind(dependencies.libraryStore)
         let systemChromeVisibility = $hidesSystemChrome
         let inlineOverlayBottomToolbarHidden = $hidesBottomToolbarForInlineOverlay
+        let adaptiveStatusBarStyle = $usesAdaptiveStatusBarStyle
+        let pausedCollapsedToolbarVisible = $isPausedCollapsedToolbarVisible
         let controller = VideoDetailRotationBridgeViewController(
             initialVideo: seedVideo,
             viewModel: viewModel,
@@ -45,6 +51,7 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
             onShowFavoriteFolders: { isShowingFavoriteFolders = true },
             onShowCoinPicker: { isShowingCoinPicker = true },
             onOpenCommentComposer: onOpenCommentComposer,
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
             onShowDanmakuSettings: { isShowingDanmakuSettings = true },
             onPresentPlayerMoreControls: { playerViewModel, onDismiss in
                 guard sheetRoute == nil else {
@@ -72,6 +79,20 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
                     )
                 )
             },
+            onReplyInThread: { rootComment, targetReply in
+                guard sheetRoute == nil else { return }
+                sheetRoute = .commentThread(
+                    VideoDetailCommentThreadSheetPresentation(
+                        rootComment: rootComment,
+                        secondaryID: targetReply.id,
+                        targetReply: targetReply,
+                        opensDialogDirectly: VideoDetailCommentReplyDialogEligibility.canShowDialog(
+                            for: targetReply,
+                            rootComment: rootComment
+                        )
+                    )
+                )
+            },
             onSystemChromeVisibilityChange: { isHidden in
                 systemChromeVisibility.wrappedValue = isHidden
             },
@@ -81,6 +102,19 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
                     inlineOverlayBottomToolbarHidden.wrappedValue = isHidden
                 }
             },
+            onStatusBarCoveredBySheetChange: { isCovered in
+                DispatchQueue.main.async {
+                    guard adaptiveStatusBarStyle.wrappedValue != isCovered else { return }
+                    adaptiveStatusBarStyle.wrappedValue = isCovered
+                }
+            },
+            onPausedCollapsedToolbarVisibilityChange: { isVisible in
+                DispatchQueue.main.async {
+                    guard pausedCollapsedToolbarVisible.wrappedValue != isVisible else { return }
+                    pausedCollapsedToolbarVisible.wrappedValue = isVisible
+                }
+            },
+            collapsedHeaderBridge: collapsedHeaderBridge,
             usesTransparentNavigationBar: usesTransparentNavigationBar,
             onNavigateBack: onNavigateBack
         )

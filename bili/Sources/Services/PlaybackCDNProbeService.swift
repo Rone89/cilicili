@@ -1,7 +1,38 @@
 import Foundation
 import Darwin
 
-enum PlaybackCDNProbeMode: String, Codable, Equatable, Sendable {
+nonisolated enum PlaybackCDNProbeDepth: String, Codable, Equatable, Sendable {
+    case latencyOnly
+    case adaptiveThroughput
+    case fullThroughput
+}
+
+nonisolated enum PlaybackCDNProbeScope: String, CaseIterable, Identifiable, Sendable {
+    case domestic
+    case all
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .domestic:
+            return "仅测国内主流"
+        case .all:
+            return "全部线路"
+        }
+    }
+
+    var candidates: [PlaybackCDNPreference] {
+        switch self {
+        case .domestic:
+            return PlaybackCDNPreference.domesticProbeCandidates
+        case .all:
+            return PlaybackCDNPreference.manualProbeCandidates
+        }
+    }
+}
+
+nonisolated enum PlaybackCDNProbeMode: String, Codable, Equatable, Sendable {
     case realPlaybackURL
     case bareHostFallback
 
@@ -15,7 +46,9 @@ enum PlaybackCDNProbeMode: String, Codable, Equatable, Sendable {
     }
 }
 
-struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
+nonisolated struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
+    static let throttledThroughputThresholdKBps: Double = 512
+
     let preference: PlaybackCDNPreference
     let elapsedMilliseconds: Int?
     let didSucceed: Bool
@@ -28,6 +61,8 @@ struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
     let isCandidateCompatible: Bool
     let probedHost: String?
     let probePathDescription: String?
+    let measuredBytes: Int?
+    let downloadKilobytesPerSecond: Double?
 
     private enum CodingKeys: String, CodingKey {
         case preference
@@ -42,6 +77,8 @@ struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
         case isCandidateCompatible
         case probedHost
         case probePathDescription
+        case measuredBytes
+        case downloadKilobytesPerSecond
     }
 
     init(
@@ -56,7 +93,9 @@ struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
         isWeakReference: Bool = false,
         isCandidateCompatible: Bool = true,
         probedHost: String? = nil,
-        probePathDescription: String? = nil
+        probePathDescription: String? = nil,
+        measuredBytes: Int? = nil,
+        downloadKilobytesPerSecond: Double? = nil
     ) {
         self.preference = preference
         self.elapsedMilliseconds = elapsedMilliseconds
@@ -70,6 +109,8 @@ struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
         self.isCandidateCompatible = isCandidateCompatible
         self.probedHost = probedHost
         self.probePathDescription = probePathDescription
+        self.measuredBytes = measuredBytes
+        self.downloadKilobytesPerSecond = downloadKilobytesPerSecond
     }
 
     init(from decoder: Decoder) throws {
@@ -86,12 +127,49 @@ struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
         self.isCandidateCompatible = try container.decodeIfPresent(Bool.self, forKey: .isCandidateCompatible) ?? true
         self.probedHost = try container.decodeIfPresent(String.self, forKey: .probedHost)
         self.probePathDescription = try container.decodeIfPresent(String.self, forKey: .probePathDescription)
+        self.measuredBytes = try container.decodeIfPresent(Int.self, forKey: .measuredBytes)
+        self.downloadKilobytesPerSecond = try container.decodeIfPresent(Double.self, forKey: .downloadKilobytesPerSecond)
     }
 
     var id: PlaybackCDNPreference { preference }
 
     var isActionableForPlaybackRecommendation: Bool {
         didSucceed && !isWeakReference && elapsedMilliseconds != nil
+    }
+
+    var isThrottledThroughput: Bool {
+        guard let downloadKilobytesPerSecond else { return false }
+        return downloadKilobytesPerSecond < Self.throttledThroughputThresholdKBps
+    }
+
+    var formattedThroughput: String? {
+        guard let kbps = downloadKilobytesPerSecond, kbps > 0 else { return nil }
+        if kbps >= 1024 {
+            return String(format: "%.1f MB/s", kbps / 1024.0)
+        }
+        return "\(Int(kbps.rounded())) KB/s"
+    }
+
+    var formattedMetricsSummary: String {
+        if didSucceed {
+            switch (elapsedMilliseconds, formattedThroughput) {
+            case let (elapsed?, throughput?):
+                return "\(elapsed) ms · \(throughput)"
+            case let (elapsed?, nil):
+                return "\(elapsed) ms"
+            case let (nil, throughput?):
+                return throughput
+            case (nil, nil):
+                return "可用"
+            }
+        }
+        if !isCandidateCompatible {
+            return preference.requiresIntactSignedHost ? "未下发签名" : "不可改写"
+        }
+        if let elapsedMilliseconds {
+            return "失败 · \(elapsedMilliseconds) ms"
+        }
+        return "失败"
     }
 
     var failureReason: String? {
@@ -103,10 +181,13 @@ struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
         if didSucceed {
             switch probeMode {
             case .realPlaybackURL:
-                return "真实播放 URL 探测成功"
+                return downloadKilobytesPerSecond != nil ? "真实流吞吐测速成功" : "真实播放 URL 探测成功"
             case .bareHostFallback:
                 return "Host 可达（弱参考）"
             }
+        }
+        if !isCandidateCompatible {
+            return errorDescription ?? (preference.requiresIntactSignedHost ? "当前视频未下发 Akamai 签名地址" : "当前播放 URL 不能安全改写到该 CDN")
         }
         if probeMode == .bareHostFallback,
            let httpStatusCode,
@@ -125,7 +206,7 @@ struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-struct PlaybackCDNProbeSnapshot: Codable, Equatable, Sendable {
+nonisolated struct PlaybackCDNProbeSnapshot: Codable, Equatable, Sendable {
     static let defaultFreshnessInterval: TimeInterval = 24 * 60 * 60
     private static let minimumSwitchAdvantageMilliseconds = 80
     private static let minimumSwitchAdvantageRatio = 0.25
@@ -193,6 +274,12 @@ struct PlaybackCDNProbeSnapshot: Codable, Equatable, Sendable {
                 : self
         }
 
+        if currentResult.isThrottledThroughput,
+           !challengerResult.isThrottledThroughput,
+           (challengerResult.downloadKilobytesPerSecond ?? 0) >= 1_536 {
+            return self
+        }
+
         let requiredAdvantage = max(
             Self.minimumSwitchAdvantageMilliseconds,
             Int((Double(currentElapsed) * Self.minimumSwitchAdvantageRatio).rounded(.up))
@@ -237,7 +324,6 @@ final class PlaybackCDNProbeCoordinator {
     private var refreshTask: Task<PlaybackCDNProbeSnapshot?, Never>?
     private var refreshToken: UUID?
     private var refreshUsesPlaybackURLs = false
-    private var lastAdaptiveRefreshAt: Date?
     private var lastPressureRefreshAt: Date?
     private let pressureRefreshInterval: TimeInterval = 10 * 60
     private let failedProbeRetryInterval: TimeInterval = 15 * 60
@@ -408,18 +494,7 @@ final class PlaybackCDNProbeCoordinator {
            snapshot.isExpired(freshnessInterval: failedProbeRetryInterval) {
             return true
         }
-        guard PlayerPerformanceStore.shared.shouldRefreshPlaybackCDNProbe(
-            isEnabled: libraryStore.isPlaybackAutoOptimizationEnabled
-        ) else {
-            return false
-        }
-        if snapshot.isExpired(freshnessInterval: libraryStore.playbackCDNProbeRefreshInterval) {
-            return true
-        }
-        guard let lastAdaptiveRefreshAt else {
-            return true
-        }
-        return Date().timeIntervalSince(lastAdaptiveRefreshAt) >= libraryStore.playbackCDNProbeRefreshInterval
+        return false
     }
 
     private func startRefresh(libraryStore: LibraryStore, playbackURLs: [URL] = []) {
@@ -450,9 +525,6 @@ final class PlaybackCDNProbeCoordinator {
             await MainActor.run {
                 guard let self, self.refreshToken == token, !Task.isCancelled else { return }
                 libraryStore.setPlaybackCDNProbeSnapshot(snapshot)
-                if !libraryStore.needsPlaybackCDNProbeRefresh {
-                    self.lastAdaptiveRefreshAt = Date()
-                }
                 self.refreshTask = nil
                 self.refreshToken = nil
                 self.refreshUsesPlaybackURLs = false
@@ -463,31 +535,146 @@ final class PlaybackCDNProbeCoordinator {
     }
 }
 
-enum PlaybackCDNProbeService {
+nonisolated enum PlaybackCDNProbeService {
     private static let probePath = "/upgcxcode/00/00/1/1.m4s"
     private static let timeout: TimeInterval = 2.2
+    private static let throughputTimeout: TimeInterval = 3.8
     private static let acceptedSmallBodyLimit = 16 * 1024
+    private static let latencyProbeMaxConcurrency = 5
+    private static let throughputProbeMaxConcurrency = 4
+    private static let quickProbeMaxConcurrency = 4
+    private static let adaptiveThroughputCandidateLimit = 3
+    private static let adaptiveThroughputByteLength = 256 * 1024
+    private static let manualThroughputWiFiByteLength = 512 * 1024
+    private static let manualThroughputCellularByteLength = 256 * 1024
+    private static let minimumBytesForThroughputEstimate = 8 * 1024
 
     static func probeAll(
         addressFamilyPreference: PlaybackNetworkAddressFamilyPreference = .automatic,
-        playbackURLs: [URL] = []
+        playbackURLs: [URL] = [],
+        scope: PlaybackCDNProbeScope = .all,
+        depth: PlaybackCDNProbeDepth = .adaptiveThroughput,
+        onProgress: (@Sendable (PlaybackCDNProbeResult) async -> Void)? = nil
     ) async -> [PlaybackCDNProbeResult] {
-        let candidates = PlaybackCDNPreference.manualProbeCandidates
-        return await withTaskGroup(of: PlaybackCDNProbeResult.self) { group in
-            for candidate in candidates {
-                group.addTask(priority: .utility) {
+        let candidates = scope.candidates
+        let hasRealPlaybackURLs = !playbackURLs.isEmpty
+
+        switch depth {
+        case .latencyOnly:
+            let results = await runBoundedProbes(
+                candidates: candidates,
+                maxConcurrency: latencyProbeMaxConcurrency,
+                operation: { candidate in
                     await probe(
                         candidate,
                         addressFamilyPreference: addressFamilyPreference,
-                        playbackURLs: playbackURLs
+                        playbackURLs: playbackURLs,
+                        rangeByteLength: 1,
+                        timeout: timeout
                     )
-                }
+                },
+                onProgress: onProgress
+            )
+            return sortedResults(results)
+
+        case .adaptiveThroughput:
+            let stage1Results = await runBoundedProbes(
+                candidates: candidates,
+                maxConcurrency: latencyProbeMaxConcurrency,
+                operation: { candidate in
+                    await probe(
+                        candidate,
+                        addressFamilyPreference: addressFamilyPreference,
+                        playbackURLs: playbackURLs,
+                        rangeByteLength: 1,
+                        timeout: timeout
+                    )
+                },
+                onProgress: onProgress
+            )
+            let rankedStage1 = sortedResults(stage1Results)
+            guard hasRealPlaybackURLs, !Task.isCancelled else {
+                return rankedStage1
             }
 
-            var results = [PlaybackCDNProbeResult]()
-            for await result in group {
-                results.append(result)
+            let topCandidates = Array(
+                rankedStage1
+                    .filter(\.isActionableForPlaybackRecommendation)
+                    .prefix(adaptiveThroughputCandidateLimit)
+            )
+            guard !topCandidates.isEmpty else {
+                return rankedStage1
             }
+
+            let stage1ByPreference = Dictionary(
+                uniqueKeysWithValues: topCandidates.map { ($0.preference, $0) }
+            )
+            let throughputResults = await runBoundedProbes(
+                candidates: topCandidates.map(\.preference),
+                maxConcurrency: min(adaptiveThroughputCandidateLimit, throughputProbeMaxConcurrency),
+                operation: { candidate in
+                    let measured = await probe(
+                        candidate,
+                        addressFamilyPreference: addressFamilyPreference,
+                        playbackURLs: playbackURLs,
+                        rangeByteLength: adaptiveThroughputByteLength,
+                        timeout: throughputTimeout
+                    )
+                    guard measured.didSucceed, let stage1 = stage1ByPreference[candidate] else {
+                        return measured
+                    }
+                    return PlaybackCDNProbeResult(
+                        preference: measured.preference,
+                        elapsedMilliseconds: stage1.elapsedMilliseconds ?? measured.elapsedMilliseconds,
+                        didSucceed: true,
+                        errorDescription: nil,
+                        addressFamily: measured.addressFamily,
+                        probeMode: measured.probeMode,
+                        httpStatusCode: measured.httpStatusCode,
+                        hostWasRewritten: measured.hostWasRewritten,
+                        isWeakReference: measured.isWeakReference,
+                        isCandidateCompatible: measured.isCandidateCompatible,
+                        probedHost: measured.probedHost,
+                        probePathDescription: measured.probePathDescription,
+                        measuredBytes: measured.measuredBytes,
+                        downloadKilobytesPerSecond: measured.downloadKilobytesPerSecond
+                    )
+                },
+                onProgress: onProgress
+            )
+
+            var mergedByPreference = Dictionary(
+                uniqueKeysWithValues: rankedStage1.map { ($0.preference, $0) }
+            )
+            for updated in throughputResults {
+                mergedByPreference[updated.preference] = updated
+            }
+            return sortedResults(Array(mergedByPreference.values))
+
+        case .fullThroughput:
+            let chunkBytes: Int
+            if hasRealPlaybackURLs {
+                chunkBytes = PlaybackEnvironment.current.shouldPreferConservativePlayback
+                    ? manualThroughputCellularByteLength
+                    : manualThroughputWiFiByteLength
+            } else {
+                chunkBytes = 1
+            }
+            let effectiveTimeout = hasRealPlaybackURLs ? throughputTimeout : timeout
+            let results = await runBoundedProbes(
+                candidates: candidates,
+                maxConcurrency: hasRealPlaybackURLs ? throughputProbeMaxConcurrency : latencyProbeMaxConcurrency,
+                operation: { candidate in
+                    await probe(
+                        candidate,
+                        addressFamilyPreference: addressFamilyPreference,
+                        playbackURLs: playbackURLs,
+                        rangeByteLength: chunkBytes,
+                        timeout: effectiveTimeout
+                    )
+                },
+                onProgress: onProgress
+            )
             return sortedResults(results)
         }
     }
@@ -514,11 +701,17 @@ enum PlaybackCDNProbeService {
 
     static func recommendedPreference(
         addressFamilyPreference: PlaybackNetworkAddressFamilyPreference = .automatic,
-        playbackURLs: [URL] = []
+        playbackURLs: [URL] = [],
+        scope: PlaybackCDNProbeScope = .all,
+        depth: PlaybackCDNProbeDepth = .adaptiveThroughput,
+        onProgress: (@Sendable (PlaybackCDNProbeResult) async -> Void)? = nil
     ) async -> (preference: PlaybackCDNPreference?, results: [PlaybackCDNProbeResult]) {
         let results = await probeAll(
             addressFamilyPreference: addressFamilyPreference,
-            playbackURLs: playbackURLs
+            playbackURLs: playbackURLs,
+            scope: scope,
+            depth: depth,
+            onProgress: onProgress
         )
         let recommendation = results.first {
             $0.isActionableForPlaybackRecommendation
@@ -528,11 +721,17 @@ enum PlaybackCDNProbeService {
 
     static func recommendedSnapshot(
         addressFamilyPreference: PlaybackNetworkAddressFamilyPreference = .automatic,
-        playbackURLs: [URL] = []
+        playbackURLs: [URL] = [],
+        scope: PlaybackCDNProbeScope = .all,
+        depth: PlaybackCDNProbeDepth = .adaptiveThroughput,
+        onProgress: (@Sendable (PlaybackCDNProbeResult) async -> Void)? = nil
     ) async -> PlaybackCDNProbeSnapshot {
         let recommendation = await recommendedPreference(
             addressFamilyPreference: addressFamilyPreference,
-            playbackURLs: playbackURLs
+            playbackURLs: playbackURLs,
+            scope: scope,
+            depth: depth,
+            onProgress: onProgress
         )
         return PlaybackCDNProbeSnapshot(
             probedAt: Date(),
@@ -541,10 +740,88 @@ enum PlaybackCDNProbeService {
         )
     }
 
+    static func sortedResults(_ results: [PlaybackCDNProbeResult]) -> [PlaybackCDNProbeResult] {
+        results.sorted { lhs, rhs in
+            if lhs.isActionableForPlaybackRecommendation != rhs.isActionableForPlaybackRecommendation {
+                return lhs.isActionableForPlaybackRecommendation
+            }
+            if lhs.didSucceed != rhs.didSucceed {
+                return lhs.didSucceed
+            }
+            if lhs.isActionableForPlaybackRecommendation && rhs.isActionableForPlaybackRecommendation {
+                if lhs.isThrottledThroughput != rhs.isThrottledThroughput {
+                    return !lhs.isThrottledThroughput
+                }
+                if let leftScore = throughputAwareRankScore(for: lhs),
+                   let rightScore = throughputAwareRankScore(for: rhs),
+                   abs(leftScore - rightScore) > 0.5 {
+                    return leftScore < rightScore
+                }
+            }
+            switch (lhs.elapsedMilliseconds, rhs.elapsedMilliseconds) {
+            case let (left?, right?):
+                return left < right
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            case (.none, .none):
+                return lhs.preference.title < rhs.preference.title
+            }
+        }
+    }
+
+    private static func throughputAwareRankScore(for result: PlaybackCDNProbeResult) -> Double? {
+        guard let elapsed = result.elapsedMilliseconds,
+              let kbps = result.downloadKilobytesPerSecond
+        else { return nil }
+        let throughputBonus = min(kbps / 64.0, 200.0)
+        return Double(elapsed) - throughputBonus
+    }
+
+    private static func runBoundedProbes(
+        candidates: [PlaybackCDNPreference],
+        maxConcurrency: Int,
+        operation: @escaping @Sendable (PlaybackCDNPreference) async -> PlaybackCDNProbeResult,
+        onProgress: (@Sendable (PlaybackCDNProbeResult) async -> Void)? = nil
+    ) async -> [PlaybackCDNProbeResult] {
+        guard !candidates.isEmpty else { return [] }
+        let limit = max(1, min(maxConcurrency, candidates.count))
+
+        return await withTaskGroup(of: PlaybackCDNProbeResult.self) { group in
+            var nextIndex = 0
+            while nextIndex < limit {
+                let candidate = candidates[nextIndex]
+                nextIndex += 1
+                group.addTask(priority: .utility) {
+                    await operation(candidate)
+                }
+            }
+
+            var results = [PlaybackCDNProbeResult]()
+            results.reserveCapacity(candidates.count)
+            for await result in group {
+                results.append(result)
+                if let onProgress {
+                    await onProgress(result)
+                }
+                if !Task.isCancelled, nextIndex < candidates.count {
+                    let candidate = candidates[nextIndex]
+                    nextIndex += 1
+                    group.addTask(priority: .utility) {
+                        await operation(candidate)
+                    }
+                }
+            }
+            return results
+        }
+    }
+
     private static func probe(
         _ preference: PlaybackCDNPreference,
         addressFamilyPreference: PlaybackNetworkAddressFamilyPreference,
         playbackURLs: [URL],
+        rangeByteLength: Int = 1,
         timeout: TimeInterval = 2.2
     ) async -> PlaybackCDNProbeResult {
         guard let host = preference.host else {
@@ -590,11 +867,19 @@ enum PlaybackCDNProbeService {
             playbackURLs: playbackURLs
         )
         guard let target else {
+            let incompatibleReason: String
+            if playbackURLs.isEmpty {
+                incompatibleReason = "没有可测速 Host"
+            } else if preference.requiresIntactSignedHost {
+                incompatibleReason = "当前视频未下发 Akamai 签名地址"
+            } else {
+                incompatibleReason = "当前播放 URL 不能安全改写到该 CDN"
+            }
             return PlaybackCDNProbeResult(
                 preference: preference,
                 elapsedMilliseconds: nil,
                 didSucceed: false,
-                errorDescription: playbackURLs.isEmpty ? "没有可测速 Host" : "当前播放 URL 不能安全改写到该 CDN",
+                errorDescription: incompatibleReason,
                 addressFamily: addressFamilyPreference.requiredFamily,
                 probeMode: playbackURLs.isEmpty ? .bareHostFallback : .realPlaybackURL,
                 isCandidateCompatible: playbackURLs.isEmpty,
@@ -602,15 +887,16 @@ enum PlaybackCDNProbeService {
             )
         }
 
+        let effectiveRangeBytes = target.mode == .realPlaybackURL ? max(1, rangeByteLength) : 1
         let url = target.url
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.timeoutInterval = timeout
         request.networkServiceType = .responsiveData
-        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        request.setValue("bytes=0-\(effectiveRangeBytes - 1)", forHTTPHeaderField: "Range")
         request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Referer")
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        request.setValue(BiliURLSessionFactory.mobileUserAgent, forHTTPHeaderField: "User-Agent")
 
         let start = Date()
         do {
@@ -619,13 +905,25 @@ enum PlaybackCDNProbeService {
                 request: request,
                 policy: .playbackProbe
             )
-            let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+            let elapsedSeconds = Date().timeIntervalSince(start)
+            let elapsed = Int(elapsedSeconds * 1000)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             let didSucceed = didProbeSucceed(
                 statusCode: statusCode,
                 responseByteCount: data.count,
-                mode: target.mode
+                mode: target.mode,
+                expectedRangeByteCount: effectiveRangeBytes
             )
+            let measuredBytes = didSucceed ? data.count : nil
+            let throughputKBps: Double?
+            if didSucceed,
+               target.mode == .realPlaybackURL,
+               effectiveRangeBytes >= minimumBytesForThroughputEstimate,
+               data.count >= minimumBytesForThroughputEstimate {
+                throughputKBps = (Double(data.count) / 1024.0) / max(elapsedSeconds, 0.005)
+            } else {
+                throughputKBps = nil
+            }
             return PlaybackCDNProbeResult(
                 preference: preference,
                 elapsedMilliseconds: elapsed,
@@ -637,7 +935,9 @@ enum PlaybackCDNProbeService {
                 hostWasRewritten: target.hostWasRewritten,
                 isWeakReference: target.isWeakReference,
                 probedHost: url.host,
-                probePathDescription: pathDescription(for: url)
+                probePathDescription: pathDescription(for: url),
+                measuredBytes: measuredBytes,
+                downloadKilobytesPerSecond: throughputKBps
             )
         } catch {
             let elapsed = Int(Date().timeIntervalSince(start) * 1000)
@@ -680,6 +980,9 @@ enum PlaybackCDNProbeService {
                     isWeakReference: false
                 )
             }
+            if preference.requiresIntactSignedHost {
+                return nil
+            }
             let rewritten = preference.preferredURLs(
                 primary: playbackURLs.first,
                 backups: Array(playbackURLs.dropFirst())
@@ -712,11 +1015,13 @@ enum PlaybackCDNProbeService {
     private static func didProbeSucceed(
         statusCode: Int,
         responseByteCount: Int,
-        mode: PlaybackCDNProbeMode
+        mode: PlaybackCDNProbeMode,
+        expectedRangeByteCount: Int = 1
     ) -> Bool {
         if statusCode == 206 { return true }
         if statusCode == 200 {
-            return responseByteCount <= acceptedSmallBodyLimit
+            let maxAcceptableBody = max(acceptedSmallBodyLimit, expectedRangeByteCount * 2)
+            return responseByteCount <= maxAcceptableBody
         }
         if mode == .realPlaybackURL,
            (300..<400).contains(statusCode) {
@@ -810,13 +1115,20 @@ enum PlaybackCDNProbeService {
         timeout: TimeInterval
     ) async -> [PlaybackCDNProbeResult] {
         let clampedTimeout = min(max(timeout, 0.12), Self.timeout)
+        let candidates = PlaybackCDNPreference.quickProbeCandidates
+        let maxConcurrency = max(1, min(quickProbeMaxConcurrency, candidates.count))
+
         return await withTaskGroup(of: PlaybackCDNProbeResult?.self) { group in
-            for candidate in PlaybackCDNPreference.manualProbeCandidates {
+            var nextIndex = 0
+            while nextIndex < maxConcurrency {
+                let candidate = candidates[nextIndex]
+                nextIndex += 1
                 group.addTask(priority: .userInitiated) {
                     await probe(
                         candidate,
                         addressFamilyPreference: addressFamilyPreference,
                         playbackURLs: playbackURLs,
+                        rangeByteLength: 1,
                         timeout: clampedTimeout
                     )
                 }
@@ -838,29 +1150,21 @@ enum PlaybackCDNProbeService {
                     group.cancelAll()
                     break
                 }
+                if !Task.isCancelled, nextIndex < candidates.count {
+                    let candidate = candidates[nextIndex]
+                    nextIndex += 1
+                    group.addTask(priority: .userInitiated) {
+                        await probe(
+                            candidate,
+                            addressFamilyPreference: addressFamilyPreference,
+                            playbackURLs: playbackURLs,
+                            rangeByteLength: 1,
+                            timeout: clampedTimeout
+                        )
+                    }
+                }
             }
             return sortedResults(results)
-        }
-    }
-
-    private static func sortedResults(_ results: [PlaybackCDNProbeResult]) -> [PlaybackCDNProbeResult] {
-        results.sorted { lhs, rhs in
-            if lhs.isActionableForPlaybackRecommendation != rhs.isActionableForPlaybackRecommendation {
-                return lhs.isActionableForPlaybackRecommendation
-            }
-            if lhs.didSucceed != rhs.didSucceed {
-                return lhs.didSucceed
-            }
-            switch (lhs.elapsedMilliseconds, rhs.elapsedMilliseconds) {
-            case let (left?, right?):
-                return left < right
-            case (.some, .none):
-                return true
-            case (.none, .some):
-                return false
-            case (.none, .none):
-                return lhs.preference.title < rhs.preference.title
-            }
         }
     }
 
@@ -918,7 +1222,7 @@ enum PlaybackCDNProbeService {
     }
 }
 
-private extension Array where Element == URL {
+private nonisolated extension Array where Element == URL {
     func removingDuplicateURLs() -> [URL] {
         var seen = Set<String>()
         return filter { url in
@@ -927,7 +1231,7 @@ private extension Array where Element == URL {
     }
 }
 
-private struct DNSResolutionError: LocalizedError {
+private nonisolated struct DNSResolutionError: LocalizedError {
     let code: Int32
 
     var errorDescription: String? {

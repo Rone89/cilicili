@@ -2,11 +2,11 @@ import os
 import QuartzCore
 import UIKit
 
-/// HDR 播放期间的 UI 帧率 / 卡顿探针。
+/// 视频播放期间的 UI 帧率 / 卡顿诊断探针。
 ///
-/// 仅当播放源为 HDR 时运行，每 5 秒把一窗口的帧间隔统计写入
-/// `Documents/player-diagnostics.log`（事件类型 `卡顿`），用于区分
-/// “视频解码/缓冲卡”与“详情页 UI 合成卡”，并记录 EDR headroom 与热状态。
+/// 仅在开启播放器性能诊断浮层或 `--hitch-self-test` 诊断自测时运行，每 5 秒把一窗口的
+/// 帧间隔统计写入 `Documents/player-diagnostics.log`（事件类型 `卡顿`），避免日常播放
+/// 常驻主线程 `CADisplayLink` 造成额外唤醒与功耗。
 @MainActor
 final class PlaybackHitchMonitor: NSObject {
     static let shared = PlaybackHitchMonitor()
@@ -32,11 +32,39 @@ final class PlaybackHitchMonitor: NSObject {
     private var lastNetworkBytes = 0
     private var context: Context?
 
+    var isMonitoringActive: Bool {
+        displayLink != nil
+    }
+
+    static func shouldMonitor(
+        isPerformanceOverlayEnabled: Bool,
+        isSelfTestRequested: Bool
+    ) -> Bool {
+        isPerformanceOverlayEnabled || isSelfTestRequested
+    }
+
     private override init() {
         super.init()
     }
 
-    func start(owner: AnyObject, metricsID: String, quality: Int?, dynamicRange: BiliVideoDynamicRange) {
+    func start(
+        owner: AnyObject,
+        metricsID: String,
+        quality: Int?,
+        dynamicRange: BiliVideoDynamicRange,
+        userDefaults: UserDefaults = .standard,
+        isSelfTestRequested: Bool = PlaybackHitchSelfTest.isRequested
+    ) {
+        let isOverlayEnabled = userDefaults.bool(forKey: LibraryStore.playerPerformanceOverlayEnabledKey)
+        guard Self.shouldMonitor(
+            isPerformanceOverlayEnabled: isOverlayEnabled,
+            isSelfTestRequested: isSelfTestRequested
+        ) else {
+            if ownerID == ObjectIdentifier(owner) {
+                stop(owner: owner)
+            }
+            return
+        }
         let nextContext = Context(
             metricsID: metricsID,
             quality: quality,
@@ -66,6 +94,20 @@ final class PlaybackHitchMonitor: NSObject {
         displayLink = link
     }
 
+    func stopIfMonitoringDisabled(
+        userDefaults: UserDefaults = .standard,
+        isSelfTestRequested: Bool = PlaybackHitchSelfTest.isRequested
+    ) {
+        let isOverlayEnabled = userDefaults.bool(forKey: LibraryStore.playerPerformanceOverlayEnabledKey)
+        guard !Self.shouldMonitor(
+            isPerformanceOverlayEnabled: isOverlayEnabled,
+            isSelfTestRequested: isSelfTestRequested
+        ) else {
+            return
+        }
+        stopAll()
+    }
+
     /// 弹幕叠加层在窗口/开关变化时更新，用于把掉帧与弹幕密度关联起来。
     func updateDanmakuContext(itemCount: Int, isEnabled: Bool) {
         danmakuItemCount = itemCount
@@ -83,6 +125,10 @@ final class PlaybackHitchMonitor: NSObject {
 
     func stop(owner: AnyObject) {
         guard ownerID == ObjectIdentifier(owner) else { return }
+        stopAll()
+    }
+
+    private func stopAll() {
         displayLink?.invalidate()
         displayLink = nil
         lastTimestamp = nil

@@ -4,6 +4,7 @@ struct DynamicCommentsListContent: View {
     @ObservedObject var viewModel: DynamicCommentsViewModel
     let highlightedCommentID: Int?
     let showReplies: (Comment) -> Void
+    let showReplyInThread: ((Comment, Comment) -> Void)?
     let dividerHorizontalPadding: CGFloat
     var replyToComment: ((Comment, Comment) -> Void)? = nil
 
@@ -11,12 +12,14 @@ struct DynamicCommentsListContent: View {
         viewModel: DynamicCommentsViewModel,
         highlightedCommentID: Int?,
         showReplies: @escaping (Comment) -> Void,
+        showReplyInThread: ((Comment, Comment) -> Void)? = nil,
         dividerHorizontalPadding: CGFloat = 14,
         replyToComment: ((Comment, Comment) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.highlightedCommentID = highlightedCommentID
         self.showReplies = showReplies
+        self.showReplyInThread = showReplyInThread
         self.dividerHorizontalPadding = dividerHorizontalPadding
         self.replyToComment = replyToComment
     }
@@ -49,6 +52,7 @@ struct DynamicCommentsListContent: View {
                 viewModel: viewModel,
                 highlightedCommentID: highlightedCommentID,
                 showReplies: showReplies,
+                showReplyInThread: showReplyInThread,
                 dividerHorizontalPadding: dividerHorizontalPadding,
                 replyToComment: replyToComment
             )
@@ -61,6 +65,7 @@ private struct DynamicCommentsLoadedList: View {
     @ObservedObject var viewModel: DynamicCommentsViewModel
     let highlightedCommentID: Int?
     let showReplies: (Comment) -> Void
+    let showReplyInThread: ((Comment, Comment) -> Void)?
     let dividerHorizontalPadding: CGFloat
     let replyToComment: ((Comment, Comment) -> Void)?
 
@@ -70,6 +75,9 @@ private struct DynamicCommentsLoadedList: View {
                 DynamicCommentRow(
                     item: item,
                     showReplies: { showReplies(item.comment) },
+                    showReplyInThread: showReplyInThread.map { handler in
+                        { target in handler(item.comment, target) }
+                    },
                     replyToComment: replyToComment
                 )
                 .padding(.horizontal, 14)
@@ -78,9 +86,13 @@ private struct DynamicCommentsLoadedList: View {
                     item.id == highlightedCommentID ? appTintColor.opacity(0.10) : Color.clear
                 )
                 .id(item.id)
+                .onAppear {
+                    viewModel.hydrateReplyPreviewsIfNeeded(for: item.comment)
+                }
 
                 Divider()
-                    .padding(.horizontal, dividerHorizontalPadding)
+                    .padding(.leading, 14 + CommentRowMetrics.contentLeadingOffset)
+                    .padding(.trailing, dividerHorizontalPadding)
             }
 
             DynamicCommentsFooter(viewModel: viewModel)

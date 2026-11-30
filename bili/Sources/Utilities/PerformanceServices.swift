@@ -78,13 +78,9 @@ actor VideoPreloadCenter {
     func updatePlaybackPreferences(
         preferredQuality: Int?,
         targetPreferredQuality: Int? = nil,
-        cdnPreference: PlaybackCDNPreference = .automatic,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal
+        cdnPreference: PlaybackCDNPreference = .automatic
     ) {
-        defaultPreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        defaultPreferredQuality = Self.effectiveStartupQuality(preferredQuality)
         defaultTargetPreferredQuality = targetPreferredQuality ?? preferredQuality
         defaultCDNPreference = cdnPreference
     }
@@ -104,8 +100,7 @@ actor VideoPreloadCenter {
         warmsMedia: Bool = true,
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full,
         mediaWarmupDelay: TimeInterval = 1.25,
-        priority: TaskPriority = .utility,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal
+        priority: TaskPriority = .utility
     ) {
         guard shouldAllowPreload(bvid: video.bvid, priority: priority) else { return }
         guard let cid = video.cid else {
@@ -115,8 +110,7 @@ actor VideoPreloadCenter {
                 warmsMedia: warmsMedia,
                 mediaWarmupMode: mediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
-                priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile
+                priority: priority
             )
             return
         }
@@ -128,8 +122,7 @@ actor VideoPreloadCenter {
             warmsMedia: warmsMedia,
             mediaWarmupMode: mediaWarmupMode,
             mediaWarmupDelay: mediaWarmupDelay,
-            priority: priority,
-            playbackAdaptationProfile: playbackAdaptationProfile
+            priority: priority
         )
     }
 
@@ -143,43 +136,10 @@ actor VideoPreloadCenter {
         warmsMedia: Bool = false,
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full,
         mediaWarmupDelay: TimeInterval = 0,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         relatedPrefetchID: String? = nil,
         preloadSource: String = "other"
     ) {
         let isStartupPackageWarmup = warmsMedia
-        guard
-            isStartupPackageWarmup
-                || playbackAdaptationProfile.level.rawValue < PlayerPlaybackAdaptationProfile.Level.slow.rawValue
-                || priority == .userInitiated
-        else {
-            #if DEBUG
-            if let relatedPrefetchID {
-                recordRelatedRowPrefetchEvent(
-                    id: relatedPrefetchID,
-                    bvid: video.bvid,
-                    cid: video.cid,
-                    preferredQuality: preferredQuality,
-                    state: "skipped",
-                    reason: "adaptiveSlow"
-                )
-                let timestamp = CACurrentMediaTime()
-                Task { @MainActor in
-                    PlayerMetricsLog.updateRelatedCandidateTrace(
-                        traceID: relatedPrefetchID,
-                        event: "prefetchNotScheduled",
-                        state: "notScheduled",
-                        fields: ["preloadSource": preloadSource, "reason": "adaptiveSlow"],
-                        at: timestamp
-                    )
-                }
-            }
-            #endif
-            PlayerMetricsLog.logger.info(
-                "playInfoPreloadSkipped reason=adaptiveSlow bvid=\(video.bvid, privacy: .public) preferred=\(preferredQuality ?? 0, privacy: .public)"
-            )
-            return
-        }
         guard
             isStartupPackageWarmup
                 || !PlaybackEnvironment.current.shouldPreferConservativePlayback
@@ -212,10 +172,7 @@ actor VideoPreloadCenter {
             )
             return
         }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? preferredQuality
@@ -258,7 +215,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -275,7 +231,6 @@ actor VideoPreloadCenter {
             mediaWarmupMode: effectiveMediaWarmupMode,
             mediaWarmupDelay: mediaWarmupDelay,
             priority: priority,
-            playbackAdaptationProfile: playbackAdaptationProfile,
             relatedPrefetchID: relatedPrefetchID,
             preloadSource: preloadSource
         )
@@ -290,7 +245,6 @@ actor VideoPreloadCenter {
         targetPreferredQuality: Int? = nil,
         cdnPreference: PlaybackCDNPreference = .automatic,
         priority: TaskPriority = .utility,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         preloadSource: String = "other"
     ) {
         preloadPlayURL(
@@ -305,7 +259,6 @@ actor VideoPreloadCenter {
             mediaWarmupMode: .routePlanOnly,
             mediaWarmupDelay: 0,
             priority: priority,
-            playbackAdaptationProfile: playbackAdaptationProfile,
             preloadSource: preloadSource
         )
     }
@@ -316,14 +269,10 @@ actor VideoPreloadCenter {
         preferredQuality: Int?,
         targetPreferredQuality: Int? = nil,
         cdnPreference: PlaybackCDNPreference = .automatic,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         relatedPrefetchID: String? = nil
     ) -> RelatedPlaybackEarlyPlayURLPrefetchDisposition? {
         guard !video.bvid.isEmpty, let cid = video.cid else { return nil }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -372,7 +321,6 @@ actor VideoPreloadCenter {
             mediaWarmupMode: .routePlanOnly,
             mediaWarmupDelay: 0,
             priority: .userInitiated,
-            playbackAdaptationProfile: playbackAdaptationProfile,
             relatedPrefetchID: relatedPrefetchID,
             preloadSource: "relatedStartup"
         )
@@ -390,14 +338,10 @@ actor VideoPreloadCenter {
         _ video: VideoItem,
         preferredQuality: Int?,
         targetPreferredQuality: Int? = nil,
-        cdnPreference: PlaybackCDNPreference = .automatic,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal
+        cdnPreference: PlaybackCDNPreference = .automatic
     ) async -> RelatedPlaybackStartupPackageWarmupDisposition {
         guard !video.bvid.isEmpty, let cid = video.cid else { return .missingPlayURL }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -609,14 +553,10 @@ actor VideoPreloadCenter {
         mediaWarmupMode: VideoPreloadMediaWarmupMode,
         mediaWarmupDelay: TimeInterval,
         priority: TaskPriority,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile,
         relatedPrefetchID: String? = nil,
         preloadSource: String = "other"
     ) {
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -828,14 +768,10 @@ actor VideoPreloadCenter {
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full,
         mediaWarmupDelay: TimeInterval = 1.25,
         priority: TaskPriority = .utility,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile = .normal,
         preloadSource: String = "other"
     ) {
         guard shouldAllowPreload(bvid: video.bvid, priority: priority) else { return }
-        let effectivePreferredQuality = Self.effectiveStartupQuality(
-            preferredQuality ?? defaultPreferredQuality,
-            playbackAdaptationProfile: playbackAdaptationProfile
-        )
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality
             ?? defaultTargetPreferredQuality
@@ -856,7 +792,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -876,7 +811,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -905,7 +839,6 @@ actor VideoPreloadCenter {
                 mediaWarmupMode: effectiveMediaWarmupMode,
                 mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority,
-                playbackAdaptationProfile: playbackAdaptationProfile,
                 preloadSource: preloadSource
             )
             return
@@ -947,7 +880,6 @@ actor VideoPreloadCenter {
                         mediaWarmupMode: effectiveMediaWarmupMode,
                         mediaWarmupDelay: mediaWarmupDelay,
                         priority: priority,
-                        playbackAdaptationProfile: playbackAdaptationProfile,
                         preloadSource: preloadSource
                     )
                 }
@@ -970,7 +902,6 @@ actor VideoPreloadCenter {
         mediaWarmupMode: VideoPreloadMediaWarmupMode,
         mediaWarmupDelay: TimeInterval,
         priority: TaskPriority,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile,
         preloadSource: String = "other"
     ) {
         Task(priority: priority) {
@@ -1004,7 +935,6 @@ actor VideoPreloadCenter {
                     mediaWarmupMode: mediaWarmupMode,
                     mediaWarmupDelay: mediaWarmupDelay,
                     priority: priority,
-                    playbackAdaptationProfile: playbackAdaptationProfile,
                     preloadSource: preloadSource
                 )
             } catch {
@@ -1140,10 +1070,7 @@ actor VideoPreloadCenter {
         return false
     }
 
-    private nonisolated static func effectiveStartupQuality(
-        _ preferredQuality: Int?,
-        playbackAdaptationProfile: PlayerPlaybackAdaptationProfile
-    ) -> Int? {
+    private nonisolated static func effectiveStartupQuality(_ preferredQuality: Int?) -> Int? {
         preferredQuality ?? LibraryStore.defaultPreferredVideoQuality
     }
 
@@ -4488,22 +4415,23 @@ private struct PlayableMediaWarmupSource: Sendable {
 
 @MainActor
 enum Haptics {
+    private static let lightImpactGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumImpactGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
     static func light() {
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.prepare()
-        generator.impactOccurred(intensity: 0.65)
+        lightImpactGenerator.impactOccurred(intensity: 0.65)
+        lightImpactGenerator.prepare()
     }
 
     static func medium() {
-        let generator = UIImpactFeedbackGenerator(style: .medium)
-        generator.prepare()
-        generator.impactOccurred(intensity: 0.75)
+        mediumImpactGenerator.impactOccurred(intensity: 0.75)
+        mediumImpactGenerator.prepare()
     }
 
     static func success() {
-        let generator = UINotificationFeedbackGenerator()
-        generator.prepare()
-        generator.notificationOccurred(.success)
+        notificationGenerator.notificationOccurred(.success)
+        notificationGenerator.prepare()
     }
 }
 
@@ -4763,19 +4691,41 @@ final class RemoteImageDisplayMemoryCache {
     private var appliedBudget: (countLimit: Int, costLimit: Int)?
     private var loadHits = 0
     private var loadMisses = 0
+    private var environmentObservers: [NSObjectProtocol] = []
+
+    var currentBudgetLimits: (countLimit: Int, costLimit: Int) {
+        (cache.countLimit, cache.totalCostLimit)
+    }
 
     private init() {
-        cache.countLimit = 360
-        cache.totalCostLimit = 64 * 1024 * 1024
+        refreshAdaptiveBudget()
+        let center = NotificationCenter.default
+        let thermalObserver = center.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshAdaptiveBudget()
+            }
+        }
+        let powerObserver = center.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshAdaptiveBudget()
+            }
+        }
+        environmentObservers = [thermalObserver, powerObserver]
     }
 
     func image(for identity: String) -> UIImage? {
-        applyAdaptiveBudgetIfNeeded()
-        return cache.object(forKey: identity as NSString)
+        cache.object(forKey: identity as NSString)
     }
 
     func imageForLoad(for identity: String) -> UIImage? {
-        applyAdaptiveBudgetIfNeeded()
         if let image = cache.object(forKey: identity as NSString) {
             if RemoteImageDiagnosticsSettings.isRecordingEnabled {
                 loadHits += 1
@@ -4788,8 +4738,13 @@ final class RemoteImageDisplayMemoryCache {
         return nil
     }
 
+    func recordSyncDisplayHitIfRecording() {
+        if RemoteImageDiagnosticsSettings.isRecordingEnabled {
+            loadHits += 1
+        }
+    }
+
     func store(_ image: UIImage, for identity: String) {
-        applyAdaptiveBudgetIfNeeded()
         cache.setObject(image, forKey: identity as NSString, cost: image.memoryCost)
     }
 
@@ -4806,10 +4761,13 @@ final class RemoteImageDisplayMemoryCache {
         loadMisses = 0
     }
 
-    private func applyAdaptiveBudgetIfNeeded() {
-        let environment = PlaybackEnvironment.current
+    func refreshAdaptiveBudget(
+        isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+        thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    ) {
+        let isThermallyConstrained = thermalState == .serious || thermalState == .critical
         let budget: (countLimit: Int, costLimit: Int)
-        if environment.isLowPowerModeEnabled || environment.isThermallyConstrained {
+        if isLowPowerModeEnabled || isThermallyConstrained {
             budget = (80, 12 * 1024 * 1024)
         } else {
             budget = (360, 64 * 1024 * 1024)
@@ -4820,13 +4778,19 @@ final class RemoteImageDisplayMemoryCache {
         appliedBudget = budget
         cache.countLimit = budget.countLimit
         cache.totalCostLimit = budget.costLimit
-        if environment.isLowPowerModeEnabled || environment.isThermallyConstrained {
+        if isLowPowerModeEnabled || isThermallyConstrained {
             cache.removeAllObjects()
         }
     }
 }
 
 struct CachedRemoteImage<Content: View, Placeholder: View>: View {
+    private struct LoadTaskKey: Equatable {
+        let identity: String
+        let reloadToken: Int
+        let needsLoad: Bool
+    }
+
     let url: URL?
     let fallbackURL: URL?
     let scale: CGFloat
@@ -4834,6 +4798,8 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
     let cachePolicy: RemoteImageCachePolicy
     let displayCachePolicy: RemoteImageDisplayCachePolicy
     let animatesAppearance: Bool
+    private let resolvedURLs: [URL]
+    private let cacheIdentity: String
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: (RemoteImageLoadingPhase, @escaping () -> Void) -> Placeholder
 
@@ -4859,6 +4825,14 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
         self.cachePolicy = cachePolicy
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
+        let urls = uniqueRemoteImageURLs([url, fallbackURL])
+        self.resolvedURLs = urls
+        self.cacheIdentity = Self.makeCacheIdentity(
+            urls: urls,
+            targetPixelSize: targetPixelSize,
+            scale: scale,
+            cachePolicy: cachePolicy
+        )
         self.content = content
         self.placeholder = { _, _ in placeholder() }
     }
@@ -4881,27 +4855,48 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
         self.cachePolicy = cachePolicy
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
+        let urls = uniqueRemoteImageURLs([url, fallbackURL])
+        self.resolvedURLs = urls
+        self.cacheIdentity = Self.makeCacheIdentity(
+            urls: urls,
+            targetPixelSize: targetPixelSize,
+            scale: scale,
+            cachePolicy: cachePolicy
+        )
         self.content = content
         self.placeholder = phasePlaceholder
     }
 
     var body: some View {
+        let image = displayedImage
+        let needsLoad = image == nil
+        let taskKey = LoadTaskKey(
+            identity: cacheIdentity,
+            reloadToken: reloadToken,
+            needsLoad: needsLoad
+        )
         Group {
-            if let image = displayedImage {
+            if let image {
                 content(Image(uiImage: image))
                     .transition(animatesAppearance ? .opacity : .identity)
             } else {
                 placeholder(displayedPhase, retry)
             }
         }
-        .animation(animatesAppearance ? .easeInOut(duration: 0.16) : nil, value: displayedImage != nil)
+        .animation(animatesAppearance ? .easeInOut(duration: 0.16) : nil, value: image != nil)
         .onChange(of: loader.phase) { _, phase in
             scheduleAutomaticRetryIfNeeded(for: phase)
         }
-        .task(id: loadTaskIdentity) {
-            await loader.load(
-                url: url,
-                fallbackURL: fallbackURL,
+        .task(id: taskKey) {
+            guard needsLoad else {
+                if loader.cachedImage(for: cacheIdentity) == nil {
+                    RemoteImageDisplayMemoryCache.shared.recordSyncDisplayHitIfRecording()
+                }
+                return
+            }
+            await loader.loadResolved(
+                urls: resolvedURLs,
+                identity: cacheIdentity,
                 scale: scale,
                 targetPixelSize: targetPixelSize,
                 cachePolicy: cachePolicy,
@@ -4913,27 +4908,39 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
             automaticRetryTask?.cancel()
             automaticRetryTask = nil
             loader.cancel()
-            if loader.image == nil {
+            if loader.image == nil && loader.phase != .idle {
                 loader.reset()
             }
         }
     }
 
-    private var cacheIdentity: String {
-        uniqueRemoteImageURLs([url, fallbackURL])
-            .map(\.absoluteString)
-            .joined(separator: "|") + "|\(targetPixelSize ?? 0)|\(scale)|\(cachePolicy)"
-    }
-
-    private var loadTaskIdentity: String {
-        "\(cacheIdentity)|reload:\(reloadToken)"
+    nonisolated static func makeCacheIdentity(
+        urls: [URL],
+        targetPixelSize: Int?,
+        scale: CGFloat,
+        cachePolicy: RemoteImageCachePolicy
+    ) -> String {
+        let joinedURLs: String
+        switch urls.count {
+        case 0:
+            joinedURLs = ""
+        case 1:
+            joinedURLs = urls[0].absoluteString
+        case 2:
+            joinedURLs = "\(urls[0].absoluteString)|\(urls[1].absoluteString)"
+        default:
+            joinedURLs = urls.map(\.absoluteString).joined(separator: "|")
+        }
+        return "\(joinedURLs)|\(targetPixelSize ?? 0)|\(scale)|\(cachePolicy)"
     }
 
     private var displayedImage: UIImage? {
-        if let image = loader.image {
+        if let image = loader.cachedImage(for: cacheIdentity) {
             return image
         }
-        guard displayCachePolicy.retainsImage else { return nil }
+        guard cachePolicy == .standard, displayCachePolicy.retainsImage, reloadToken == 0 else {
+            return nil
+        }
         return RemoteImageDisplayMemoryCache.shared.image(for: cacheIdentity)
     }
 
@@ -4977,6 +4984,8 @@ struct AvatarRemoteImage<Placeholder: View>: View {
     let pixelSize: Int
     let displayCachePolicy: RemoteImageDisplayCachePolicy
     let animatesAppearance: Bool
+    private let thumbnailURL: URL?
+    private let sourceURL: URL?
     @ViewBuilder let placeholder: () -> Placeholder
 
     init(
@@ -4990,6 +4999,11 @@ struct AvatarRemoteImage<Placeholder: View>: View {
         self.pixelSize = pixelSize
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
+        let normalizedURLString = urlString?.normalizedBiliURL()
+        self.sourceURL = normalizedURLString.flatMap(URL.init(string:))
+        self.thumbnailURL = normalizedURLString
+            .map { $0.biliAvatarThumbnailURL(size: pixelSize) }
+            .flatMap(URL.init(string:))
         self.placeholder = placeholder
     }
 
@@ -5006,20 +5020,6 @@ struct AvatarRemoteImage<Placeholder: View>: View {
             placeholder()
         }
     }
-
-    private var normalizedURLString: String? {
-        urlString?.normalizedBiliURL()
-    }
-
-    private var sourceURL: URL? {
-        normalizedURLString.flatMap(URL.init(string:))
-    }
-
-    private var thumbnailURL: URL? {
-        normalizedURLString
-            .map { $0.biliAvatarThumbnailURL(size: pixelSize) }
-            .flatMap(URL.init(string:))
-    }
 }
 
 @MainActor
@@ -5029,6 +5029,11 @@ final class CachedRemoteImageLoader: ObservableObject {
     private var task: Task<Void, Never>?
     private var loadIdentity: String?
     private var imageIdentity: String?
+
+    func cachedImage(for identity: String) -> UIImage? {
+        guard imageIdentity == identity else { return nil }
+        return image
+    }
 
     func load(
         url: URL?,
@@ -5041,20 +5046,52 @@ final class CachedRemoteImageLoader: ObservableObject {
         clearsFailedMarkers: Bool = false
     ) async {
         let urls = uniqueRemoteImageURLs([url, fallbackURL])
+        let identity = CachedRemoteImage<EmptyView, EmptyView>.makeCacheIdentity(
+            urls: urls,
+            targetPixelSize: targetPixelSize,
+            scale: scale,
+            cachePolicy: cachePolicy
+        )
+        await loadResolved(
+            urls: urls,
+            identity: identity,
+            scale: scale,
+            targetPixelSize: targetPixelSize,
+            cachePolicy: cachePolicy,
+            displayCachePolicy: displayCachePolicy,
+            priority: priority,
+            clearsFailedMarkers: clearsFailedMarkers
+        )
+    }
+
+    func loadResolved(
+        urls: [URL],
+        identity: String,
+        scale: CGFloat,
+        targetPixelSize: Int?,
+        cachePolicy: RemoteImageCachePolicy = .standard,
+        displayCachePolicy: RemoteImageDisplayCachePolicy = .retained,
+        priority: RemoteImageLoadPriority = .visible,
+        clearsFailedMarkers: Bool = false
+    ) async {
         guard !urls.isEmpty else {
             task?.cancel()
             task = nil
             loadIdentity = nil
             imageIdentity = nil
-            image = nil
-            phase = .idle
+            if image != nil {
+                image = nil
+            }
+            if phase != .idle {
+                phase = .idle
+            }
             return
         }
-        let identity =
-            urls.map(\.absoluteString).joined(separator: "|") + "|\(targetPixelSize ?? 0)|\(scale)|\(cachePolicy)"
 
         if loadIdentity == identity, imageIdentity == identity, image != nil {
-            phase = .loaded
+            if phase != .loaded {
+                phase = .loaded
+            }
             return
         }
         if loadIdentity == identity, let task {
@@ -5065,10 +5102,13 @@ final class CachedRemoteImageLoader: ObservableObject {
         task?.cancel()
         loadIdentity = identity
         if imageIdentity != identity {
-            image = nil
+            if image != nil {
+                image = nil
+            }
             imageIdentity = nil
         }
-        if displayCachePolicy.retainsImage,
+        if cachePolicy == .standard,
+            displayCachePolicy.retainsImage,
             let cachedImage = RemoteImageDisplayMemoryCache.shared.imageForLoad(for: identity)
         {
             image = cachedImage
@@ -5077,7 +5117,9 @@ final class CachedRemoteImageLoader: ObservableObject {
             task = nil
             return
         }
-        phase = .loading
+        if phase != .loading {
+            phase = .loading
+        }
 
         if clearsFailedMarkers {
             for candidateURL in urls {
@@ -5151,12 +5193,28 @@ final class CachedRemoteImageLoader: ObservableObject {
         task = nil
         loadIdentity = nil
         imageIdentity = nil
-        image = nil
-        phase = .idle
+        if image != nil {
+            image = nil
+        }
+        if phase != .idle {
+            phase = .idle
+        }
     }
 }
 
 nonisolated private func uniqueRemoteImageURLs(_ urls: [URL?]) -> [URL] {
+    if urls.count == 2 {
+        switch (urls[0], urls[1]) {
+        case let (first?, second?):
+            return first.absoluteString == second.absoluteString ? [first] : [first, second]
+        case let (first?, nil):
+            return [first]
+        case let (nil, second?):
+            return [second]
+        case (nil, nil):
+            return []
+        }
+    }
     var seen = Set<String>()
     return urls.compactMap { url in
         guard let url else { return nil }
@@ -5175,11 +5233,17 @@ actor RemoteImageCache {
         case cancelled
     }
 
+    private struct ImageLoadWaiter {
+        let priority: RemoteImageLoadPriority
+        let continuation: CheckedContinuation<ImageTaskResult, Never>
+    }
+
     private struct InFlightImageLoad {
         let id: UUID
-        let task: Task<ImageTaskResult, Never>
+        let task: Task<Void, Never>
         let priorityHandle: BiliNetworkTaskPriorityHandle?
         var priority: RemoteImageLoadPriority
+        var waiters: [UUID: ImageLoadWaiter]
     }
 
     private var inFlight: [ImageCacheKey: InFlightImageLoad] = [:]
@@ -5195,11 +5259,16 @@ actor RemoteImageCache {
     private var appliedBudget: RemoteImageAdaptiveBudget?
     private var diskTrimTask: Task<Void, Never>?
     private var session: URLSession
+    private let makeSession: @Sendable () -> URLSession
     private let failedLoadTTL: TimeInterval = 2
     private let diskTrimDelayNanoseconds: UInt64 = 1_500_000_000
 
     private init() {
-        session = BiliURLSessionFactory.makeImageSession()
+        let sessionFactory: @Sendable () -> URLSession = {
+            BiliURLSessionFactory.makeImageSession()
+        }
+        makeSession = sessionFactory
+        session = sessionFactory()
         let initialBudget = RemoteImageAdaptiveBudget.current
         appliedBudget = initialBudget
         sourcePixelSizes.countLimit = 2_048
@@ -5208,6 +5277,18 @@ actor RemoteImageCache {
         BiliURLSessionFactory.imageURLCache.memoryCapacity = initialBudget.urlCacheMemoryCapacity
         BiliURLSessionFactory.imageURLCache.diskCapacity = initialBudget.diskCapacity
     }
+
+#if DEBUG
+    init(sessionFactory: @escaping @Sendable () -> URLSession) {
+        makeSession = sessionFactory
+        session = sessionFactory()
+        let initialBudget = RemoteImageAdaptiveBudget.current
+        appliedBudget = initialBudget
+        sourcePixelSizes.countLimit = 2_048
+        cache.countLimit = initialBudget.memoryEntryLimit
+        cache.totalCostLimit = initialBudget.memoryCostLimit
+    }
+#endif
 
     func applyAdaptiveBudget() {
         applyAdaptiveBudgetIfNeeded()
@@ -5220,24 +5301,32 @@ actor RemoteImageCache {
         }
         storedKeys.removeAll()
         guard cancelInFlight else { return }
-        for load in inFlight.values {
-            load.task.cancel()
-        }
+        let activeLoads = Array(inFlight.values)
         inFlight.removeAll()
         failedLoads.removeAll()
+        for load in activeLoads {
+            load.task.cancel()
+            for waiter in load.waiters.values {
+                waiter.continuation.resume(returning: .cancelled)
+            }
+        }
     }
 
     func refreshNetworkSessionForPathChange() {
         applyAdaptiveBudgetIfNeeded()
         RemoteImageCDNHealthMemory.shared.reset()
-        for load in inFlight.values {
-            load.task.cancel()
-        }
+        let activeLoads = Array(inFlight.values)
         inFlight.removeAll()
         failedLoads.removeAll()
         let oldSession = session
-        session = BiliURLSessionFactory.makeImageSession()
+        session = makeSession()
         oldSession.finishTasksAndInvalidate()
+        for load in activeLoads {
+            load.task.cancel()
+            for waiter in load.waiters.values {
+                waiter.continuation.resume(returning: .cancelled)
+            }
+        }
     }
 
     func image(
@@ -5446,6 +5535,7 @@ actor RemoteImageCache {
                 priority: priority,
                 decodePolicy: decodePolicy
             )
+            assertIsolated()
             if case .cancelled = result {
                 guard !Task.isCancelled else { return nil }
                 result = await loadSingle(
@@ -5457,6 +5547,7 @@ actor RemoteImageCache {
                     priority: priority,
                     decodePolicy: decodePolicy
                 )
+                assertIsolated()
             }
             if Task.isCancelled { return nil }
             switch result {
@@ -5506,37 +5597,107 @@ actor RemoteImageCache {
             return .failed
         }
 
-        if cachePolicy == .standard, var load = inFlight[key] {
-            if RemoteImageDiagnosticsSettings.isRecordingEnabled {
-                inFlightReuseCount += 1
-            }
-            if priority == .visible,
-                load.priority == .prefetch
-            {
-                load.priority = .visible
-                load.priorityHandle?.promote(to: priority.networkTaskPriority)
-                inFlight[key] = load
-                ResourceLoadingDiagnostics.shared.record(.visibleImagePromoted)
-            }
-            touchDiskRequest(key)
-            let result = await load.task.value
-            finish(key: key, loadID: load.id, result: result)
-            return result
-        }
+        guard !Task.isCancelled else { return .cancelled }
 
-        let load = makeLoadTask(
-            url: url,
-            originalURL: originalURL,
-            scale: scale,
-            targetPixelSize: targetPixelSize,
-            cachePolicy: cachePolicy,
-            priority: priority,
-            decodePolicy: decodePolicy
-        )
-        inFlight[key] = load
-        let result = await load.task.value
-        finish(key: key, loadID: load.id, result: result)
+        let waiterID = UUID()
+        let result = await withTaskCancellationHandler {
+            await self.awaitSingleLoadWaiter(
+                waiterID: waiterID,
+                key: key,
+                url: url,
+                originalURL: originalURL,
+                scale: scale,
+                targetPixelSize: targetPixelSize,
+                cachePolicy: cachePolicy,
+                priority: priority,
+                decodePolicy: decodePolicy
+            )
+        } onCancel: {
+            Task {
+                await self.cancelWaiter(waiterID, for: key)
+            }
+        }
+        assertIsolated()
         return result
+    }
+
+    @inline(never)
+    private func awaitSingleLoadWaiter(
+        waiterID: UUID,
+        key: ImageCacheKey,
+        url: URL,
+        originalURL: URL,
+        scale: CGFloat,
+        targetPixelSize: Int?,
+        cachePolicy: RemoteImageCachePolicy,
+        priority: RemoteImageLoadPriority,
+        decodePolicy: RemoteImageDecodePolicy
+    ) async -> ImageTaskResult {
+        let result: ImageTaskResult = await withCheckedContinuation { continuation in
+            assertIsolated()
+            if Task.isCancelled {
+                continuation.resume(returning: .cancelled)
+                return
+            }
+            if cachePolicy == .standard, var load = inFlight[key] {
+                if RemoteImageDiagnosticsSettings.isRecordingEnabled {
+                    inFlightReuseCount += 1
+                }
+                load.waiters[waiterID] = ImageLoadWaiter(
+                    priority: priority,
+                    continuation: continuation
+                )
+                if priority == .visible,
+                    load.priority == .prefetch
+                {
+                    load.priority = .visible
+                    load.priorityHandle?.promote(to: priority.networkTaskPriority)
+                    ResourceLoadingDiagnostics.shared.record(.visibleImagePromoted)
+                }
+                inFlight[key] = load
+                touchDiskRequest(key)
+                return
+            }
+
+            let load = makeLoadTask(
+                key: key,
+                url: url,
+                originalURL: originalURL,
+                scale: scale,
+                targetPixelSize: targetPixelSize,
+                cachePolicy: cachePolicy,
+                priority: priority,
+                decodePolicy: decodePolicy,
+                initialWaiterID: waiterID,
+                initialContinuation: continuation
+            )
+            inFlight[key] = load
+        }
+        assertIsolated()
+        return result
+    }
+
+    private func cancelWaiter(
+        _ waiterID: UUID,
+        for key: ImageCacheKey
+    ) {
+        guard var load = inFlight[key],
+            let waiter = load.waiters.removeValue(forKey: waiterID)
+        else { return }
+        if load.waiters.isEmpty {
+            inFlight[key] = nil
+            diskRequests[key] = nil
+            load.task.cancel()
+        } else {
+            let remainingPriority: RemoteImageLoadPriority =
+                load.waiters.values.contains(where: { $0.priority == .visible }) ? .visible : .prefetch
+            if load.priority != remainingPriority {
+                load.priority = remainingPriority
+                load.priorityHandle?.setPriority(remainingPriority.networkTaskPriority)
+            }
+            inFlight[key] = load
+        }
+        waiter.continuation.resume(returning: .cancelled)
     }
 
     private func finish(
@@ -5544,7 +5705,7 @@ actor RemoteImageCache {
         loadID: UUID,
         result: ImageTaskResult
     ) {
-        guard inFlight[key]?.id == loadID else { return }
+        guard let load = inFlight[key], load.id == loadID else { return }
         inFlight[key] = nil
         if case .image(let image, let sourcePixelSize) = result {
             if let sourcePixelSize {
@@ -5553,6 +5714,9 @@ actor RemoteImageCache {
             failedLoads[key] = nil
             cache.setObject(image, forKey: key.nsKey, cost: image.memoryCost)
             storedKeys.insert(key)
+            if storedKeys.count > 4_096 {
+                storedKeys = storedKeys.filter { cache.object(forKey: $0.nsKey) != nil }
+            }
             if RemoteImageDiagnosticsSettings.isRecordingEnabled {
                 stores += 1
             }
@@ -5564,6 +5728,9 @@ actor RemoteImageCache {
         } else {
             diskRequests[key] = nil
             failedLoads[key] = Date()
+        }
+        for waiter in load.waiters.values {
+            waiter.continuation.resume(returning: result)
         }
     }
 
@@ -5588,13 +5755,16 @@ actor RemoteImageCache {
     }
 
     private func makeLoadTask(
+        key: ImageCacheKey,
         url: URL,
         originalURL: URL,
         scale: CGFloat,
         targetPixelSize: Int?,
         cachePolicy: RemoteImageCachePolicy,
         priority: RemoteImageLoadPriority,
-        decodePolicy: RemoteImageDecodePolicy
+        decodePolicy: RemoteImageDecodePolicy,
+        initialWaiterID: UUID,
+        initialContinuation: CheckedContinuation<ImageTaskResult, Never>
     ) -> InFlightImageLoad {
         let session = session
         let effectiveTargetPixelSize = effectiveTargetPixelSize(
@@ -5607,12 +5777,7 @@ actor RemoteImageCache {
         let retryPolicy: BiliNetworkRetryPolicy = usesCDNFailover ? .imageFailover : .image
         if cachePolicy == .standard {
             recordDiskRequest(
-                key: cacheKey(
-                    for: url,
-                    scale: scale,
-                    targetPixelSize: targetPixelSize,
-                    decodePolicy: decodePolicy
-                ),
+                key: key,
                 request: request
             )
         }
@@ -5623,73 +5788,82 @@ actor RemoteImageCache {
             for: url,
             originalURL: originalURL
         )
+        let loadID = UUID()
         let networkPriority = priority.networkTaskPriority
         let priorityHandle = BiliNetworkTaskPriorityHandle(priority: networkPriority)
-        let task = Task(priority: priority.taskPriority) { () -> ImageTaskResult in
-            guard !Task.isCancelled else {
-                RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
-                return .cancelled
-            }
-            do {
-                let (data, response) = try await BiliNetworkRetry.data(
-                    session: session,
-                    request: request,
-                    priority: networkPriority,
-                    priorityHandle: priorityHandle,
-                    policy: retryPolicy
-                )
+        let task = Task(priority: priority.taskPriority) { [weak self] in
+            let result: ImageTaskResult = await {
                 guard !Task.isCancelled else {
                     RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
                     return .cancelled
                 }
-                guard let response = response as? HTTPURLResponse else {
-                    RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
-                    return .failed
-                }
-                guard (200..<300).contains(response.statusCode) else {
-                    if RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: response.statusCode) {
+                do {
+                    let (data, response) = try await BiliNetworkRetry.data(
+                        session: session,
+                        request: request,
+                        priority: networkPriority,
+                        priorityHandle: priorityHandle,
+                        policy: retryPolicy
+                    )
+                    guard !Task.isCancelled else {
+                        RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
+                        return .cancelled
+                    }
+                    guard let response = response as? HTTPURLResponse else {
+                        RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
+                        return .failed
+                    }
+                    guard (200..<300).contains(response.statusCode) else {
+                        if RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: response.statusCode) {
+                            RemoteImageCDNHealthMemory.shared.recordTransientFailure(
+                                for: url
+                            )
+                        } else {
+                            RemoteImageCDNHealthMemory.shared.recordHTTPFailure(for: url)
+                        }
+                        return .failed
+                    }
+                    RemoteImageCDNHealthMemory.shared.recordSuccess(
+                        for: url
+                    )
+                    guard
+                        let decodedResult = UIImage.downsampledImageWithSourcePixelSize(
+                            data: data,
+                            scale: scale,
+                            targetPixelSize: effectiveTargetPixelSize
+                        )
+                    else {
+                        RemoteImageCDNHealthMemory.shared.recordDecodeFailure(for: url)
+                        return .failed
+                    }
+                    let decoded = decodedResult.image
+                    let sourcePixelSize = decodedResult.sourcePixelSize
+                    if decodedResult.didDecodeImmediately || decoded.hasAlphaChannel {
+                        return .image(decoded, sourcePixelSize: sourcePixelSize)
+                    }
+                    return .image(decoded.preparingForDisplay() ?? decoded, sourcePixelSize: sourcePixelSize)
+                } catch {
+                    if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                        RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
+                        return .cancelled
+                    } else if RemoteImageCDNFailoverPolicy.shouldDemote(error: error) {
                         RemoteImageCDNHealthMemory.shared.recordTransientFailure(
                             for: url
                         )
                     } else {
-                        RemoteImageCDNHealthMemory.shared.recordHTTPFailure(for: url)
+                        RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
                     }
                     return .failed
                 }
-                RemoteImageCDNHealthMemory.shared.recordSuccess(
-                    for: url
-                )
-                guard
-                    let decoded = UIImage.downsampledImage(
-                        data: data, scale: scale, targetPixelSize: effectiveTargetPixelSize)
-                else {
-                    RemoteImageCDNHealthMemory.shared.recordDecodeFailure(for: url)
-                    return .failed
-                }
-                let sourcePixelSize = UIImage.sourcePixelSize(data: data)
-                guard !decoded.hasAlphaChannel else {
-                    return .image(decoded, sourcePixelSize: sourcePixelSize)
-                }
-                return .image(decoded.preparingForDisplay() ?? decoded, sourcePixelSize: sourcePixelSize)
-            } catch {
-                if Task.isCancelled || (error as? URLError)?.code == .cancelled {
-                    RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
-                    return .cancelled
-                } else if RemoteImageCDNFailoverPolicy.shouldDemote(error: error) {
-                    RemoteImageCDNHealthMemory.shared.recordTransientFailure(
-                        for: url
-                    )
-                } else {
-                    RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
-                }
-                return .failed
-            }
+            }()
+            await self?.finish(key: key, loadID: loadID, result: result)
         }
         return InFlightImageLoad(
-            id: UUID(),
+            id: loadID,
             task: task,
             priorityHandle: priorityHandle,
-            priority: priority
+            priority: priority,
+            waiters: [initialWaiterID: ImageLoadWaiter(priority: priority, continuation: initialContinuation)]
         )
     }
 
@@ -5814,6 +5988,15 @@ actor RemoteImageCache {
 
     private func recordDiskRequest(key: ImageCacheKey, request: URLRequest) {
         diskRequests[key] = DiskRequestEntry(request: request, lastAccessedAt: Date())
+        if diskRequests.count > 2_400 {
+            let oldestKeys = diskRequests
+                .sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt })
+                .prefix(diskRequests.count - 1_800)
+                .map(\.key)
+            for oldKey in oldestKeys {
+                diskRequests.removeValue(forKey: oldKey)
+            }
+        }
     }
 
     private func touchDiskRequest(_ key: ImageCacheKey) {
@@ -5928,14 +6111,28 @@ extension UIImage {
         return CGSize(width: width.doubleValue, height: height.doubleValue)
     }
 
-    nonisolated static func downsampledImage(data: Data, scale: CGFloat, targetPixelSize: Int?) -> UIImage? {
+    nonisolated static func downsampledImageWithSourcePixelSize(
+        data: Data,
+        scale: CGFloat,
+        targetPixelSize: Int?
+    ) -> (image: UIImage, sourcePixelSize: CGSize?, didDecodeImmediately: Bool)? {
         let options: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
             kCGImageSourceShouldCacheImmediately: false,
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
-            return UIImage(data: data, scale: scale)
+            guard let fallback = UIImage(data: data, scale: scale) else { return nil }
+            return (fallback, nil, false)
         }
+
+        let sourcePixelSize: CGSize? = {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+                  let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+                  width.doubleValue > 0, height.doubleValue > 0
+            else { return nil }
+            return CGSize(width: width.doubleValue, height: height.doubleValue)
+        }()
 
         let maxPixelSize = max(96, targetPixelSize ?? Int(1200 * max(scale, 1)))
         let thumbnailOptions: [CFString: Any] = [
@@ -5944,10 +6141,19 @@ extension UIImage {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
-            return UIImage(data: data, scale: scale)
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) {
+            return (UIImage(cgImage: cgImage, scale: scale, orientation: .up), sourcePixelSize, true)
         }
-        return UIImage(cgImage: cgImage, scale: scale, orientation: .up)
+        guard let fallback = UIImage(data: data, scale: scale) else { return nil }
+        return (fallback, sourcePixelSize, false)
+    }
+
+    nonisolated static func downsampledImage(data: Data, scale: CGFloat, targetPixelSize: Int?) -> UIImage? {
+        downsampledImageWithSourcePixelSize(
+            data: data,
+            scale: scale,
+            targetPixelSize: targetPixelSize
+        )?.image
     }
 
     nonisolated var memoryCost: Int {

@@ -102,6 +102,89 @@ final class FormalStartupFeatureTests: XCTestCase {
     }
 
     @MainActor
+    func testNestedSheetChromeOwnsBottomSoftEdgeEffectOnOuterScrollViewAcrossStates() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 440, height: 956)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let vc = UIViewController()
+        vc.toolbarItems = [
+            UIBarButtonItem(title: "简介", style: .plain, target: nil, action: nil),
+        ]
+        let nav = UINavigationController(rootViewController: vc)
+        nav.isToolbarHidden = false
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+
+        let detailContainer = UIView(frame: window.bounds)
+        let detailSlide = UIView()
+        let detailInner = UIScrollView()
+        detailSlide.addSubview(detailInner)
+        vc.view.addSubview(detailContainer)
+
+        let commentsContainer = UIView(frame: window.bounds)
+        let commentsSlide = UIView()
+        let commentsInner = UIScrollView()
+        commentsSlide.addSubview(commentsInner)
+        vc.view.addSubview(commentsContainer)
+
+        let detailChrome = VideoDetailNestedSheetChrome()
+        let commentsChrome = VideoDetailNestedSheetChrome()
+        let driver = VideoDetailContentSheetDriver()
+        detailChrome.install(in: detailContainer, wrapping: detailSlide, innerScrollView: detailInner)
+        commentsChrome.install(in: commentsContainer, wrapping: commentsSlide, innerScrollView: commentsInner)
+        detailChrome.attach(to: driver)
+        commentsChrome.attach(to: driver)
+        detailChrome.layoutDidChange(bounds: detailContainer.bounds)
+        commentsChrome.layoutDidChange(bounds: commentsContainer.bounds)
+
+        detailChrome.configureBottomEdgeEffect(enabled: true, isActiveContent: true)
+        commentsChrome.configureBottomEdgeEffect(enabled: true, isActiveContent: false)
+        window.layoutIfNeeded()
+
+        let toolbar = try XCTUnwrap(nav.toolbar)
+        let detailInteractions = toolbar.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+            .filter { $0.edge == .bottom }
+        XCTAssertEqual(detailInteractions.count, 1)
+        XCTAssertTrue(detailInteractions.first?.scrollView === detailChrome.outerScrollView)
+        XCTAssertEqual(detailChrome.outerScrollView.bottomEdgeEffect.style, .soft)
+        XCTAssertFalse(detailChrome.outerScrollView.bottomEdgeEffect.isHidden)
+        XCTAssertEqual(commentsChrome.outerScrollView.bottomEdgeEffect.style, .soft)
+        XCTAssertFalse(commentsChrome.outerScrollView.bottomEdgeEffect.isHidden)
+        XCTAssertTrue(detailInner.bottomEdgeEffect.isHidden)
+        XCTAssertTrue(commentsInner.bottomEdgeEffect.isHidden)
+
+        // Switching active tab transfers toolbar bottom edge interaction to comments outerScrollView.
+        detailChrome.configureBottomEdgeEffect(enabled: true, isActiveContent: false)
+        commentsChrome.configureBottomEdgeEffect(enabled: true, isActiveContent: true)
+        let commentsInteractions = toolbar.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+            .filter { $0.edge == .bottom }
+        XCTAssertEqual(commentsInteractions.count, 1)
+        XCTAssertTrue(commentsInteractions.first?.scrollView === commentsChrome.outerScrollView)
+
+        // Disabling (fullscreen / inline overlay) detaches and hides cleanly.
+        detailChrome.configureBottomEdgeEffect(enabled: false, isActiveContent: false)
+        commentsChrome.configureBottomEdgeEffect(enabled: false, isActiveContent: true)
+        XCTAssertTrue(
+            toolbar.interactions
+                .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+                .filter { $0.edge == .bottom }
+                .isEmpty
+        )
+        XCTAssertTrue(commentsChrome.outerScrollView.bottomEdgeEffect.isHidden)
+
+        detailChrome.detach()
+        commentsChrome.detach()
+    }
+
+    @MainActor
     func testRetiredBottomBlurPreferenceIsRemovedWithoutChangingOtherSettings() {
         for oldValue in [false, true] {
             let defaults = makeUserDefaults()

@@ -1,16 +1,134 @@
 import SwiftUI
 
 struct DynamicFeedSkeletonScrollContent: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
 
     var body: some View {
-        let horizontalInset = libraryStore.standardPageHorizontalInset
+        GeometryReader { proxy in
+            let metrics = DynamicFeedLayoutGeometry.resolve(
+                containerSize: proxy.size,
+                horizontalSizeClass: horizontalSizeClass,
+                layoutMode: layoutMode
+            )
 
-        ScrollView {
-            DynamicFeedSkeletonList()
-                .padding(.horizontal, horizontalInset)
+            ScrollView {
+                DynamicFeedSkeletonContent(
+                    layoutMode: layoutMode,
+                    contentWidth: metrics.contentWidth,
+                    columnCount: metrics.columnCount
+                )
+                .frame(width: metrics.contentWidth, alignment: .leading)
+                .padding(.horizontal, metrics.horizontalInset)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .nativeTopScrollEdgeEffect()
         }
-        .nativeTopScrollEdgeEffect()
+    }
+}
+
+struct DynamicFeedSkeletonContent: View {
+    let layoutMode: DynamicFeedLayoutMode
+    let contentWidth: CGFloat
+    let columnCount: Int
+
+    var body: some View {
+        switch layoutMode {
+        case .list:
+            DynamicFeedSkeletonList()
+        case .uniformGrid:
+            DynamicUniformGridSkeletonView(
+                contentWidth: contentWidth,
+                columnCount: columnCount
+            )
+        case .waterfall:
+            DynamicWaterfallSkeletonView(
+                contentWidth: contentWidth,
+                columnCount: columnCount
+            )
+        }
+    }
+}
+
+private struct DynamicUniformGridSkeletonView: View {
+    let contentWidth: CGFloat
+    let columnCount: Int
+
+    private let columnSpacing: CGFloat = 10
+
+    private var safeColumnCount: Int {
+        max(1, columnCount)
+    }
+
+    private var cardWidth: CGFloat {
+        let totalSpacing = columnSpacing * CGFloat(max(safeColumnCount - 1, 0))
+        return max(floor((contentWidth - totalSpacing) / CGFloat(safeColumnCount)), 120)
+    }
+
+    private var gridColumns: [GridItem] {
+        Array(
+            repeating: GridItem(.fixed(cardWidth), spacing: columnSpacing, alignment: .top),
+            count: safeColumnCount
+        )
+    }
+
+    var body: some View {
+        SkeletonLoadingContainer {
+            LazyVGrid(columns: gridColumns, alignment: .center, spacing: 10) {
+                ForEach(0..<(safeColumnCount * 3), id: \.self) { _ in
+                    DynamicUniformGridSkeletonCard(cardWidth: cardWidth)
+                }
+            }
+            .padding(.top, 8)
+        }
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("dynamic.skeleton.uniformGrid")
+    }
+}
+
+private struct DynamicWaterfallSkeletonView: View {
+    let contentWidth: CGFloat
+    let columnCount: Int
+
+    private let columnSpacing: CGFloat = 12
+    private let rowSpacing: CGFloat = 12
+    private static let aspectPatterns: [[CGFloat]] = [
+        [0.85, 1.35, 1.05],
+        [1.30, 0.90, 1.20],
+        [1.05, 1.40, 0.88],
+        [1.20, 0.95, 1.30],
+    ]
+
+    private var safeColumnCount: Int {
+        max(1, columnCount)
+    }
+
+    private var cardWidth: CGFloat {
+        let totalSpacing = columnSpacing * CGFloat(max(safeColumnCount - 1, 0))
+        return max(floor((contentWidth - totalSpacing) / CGFloat(safeColumnCount)), 120)
+    }
+
+    var body: some View {
+        SkeletonLoadingContainer {
+            HStack(alignment: .top, spacing: columnSpacing) {
+                ForEach(0..<safeColumnCount, id: \.self) { columnIndex in
+                    let ratios = Self.aspectPatterns[columnIndex % Self.aspectPatterns.count]
+                    LazyVStack(spacing: rowSpacing) {
+                        ForEach(0..<ratios.count, id: \.self) { rowIndex in
+                            DynamicWaterfallSkeletonCard(
+                                cardWidth: cardWidth,
+                                mediaAspectRatio: ratios[rowIndex]
+                            )
+                        }
+                    }
+                    .frame(width: cardWidth)
+                }
+            }
+            .frame(width: contentWidth, alignment: .top)
+            .padding(.top, 8)
+        }
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("dynamic.skeleton.waterfall")
     }
 }
 

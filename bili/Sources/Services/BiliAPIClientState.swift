@@ -26,9 +26,21 @@ struct CachedDanmaku {
     let storedAt: CFTimeInterval
 }
 
+nonisolated enum HomeRecommendClaimResult: Sendable {
+    case prewarmedVideos([VideoItem])
+    case inFlightTask(Task<[VideoItem], Error>)
+    case none
+}
+
 actor BiliAPIClientState {
     private struct PersistedWBIKeys: Codable {
         let keys: WBIKeys
+        let storedAt: Date
+    }
+
+    private struct PrewarmedHomeRecommendResult {
+        let key: String
+        let videos: [VideoItem]
         let storedAt: Date
     }
 
@@ -41,6 +53,8 @@ actor BiliAPIClientState {
     private var wbiKeysTask: Task<WBIKeys, Error>?
     private var navTask: Task<NavUserInfo, Error>?
     private var videoListTasks: [String: Task<[VideoItem], Error>] = [:]
+    private var prewarmedHomeRecommend: PrewarmedHomeRecommendResult?
+    private var foregroundClaimedPrewarmKeys: Set<String> = []
     private var videoDetailTasks: [String: Task<VideoItem, Error>] = [:]
     private var uploaderProfileTasks: [Int: Task<UploaderProfile, Error>] = [:]
     private var appRecommendFeedIndex: Int?
@@ -132,9 +146,46 @@ actor BiliAPIClientState {
 
     func clearHomeRecommendState() {
         appRecommendFeedIndex = nil
+        prewarmedHomeRecommend = nil
+        foregroundClaimedPrewarmKeys.removeAll()
         videoListTasks = videoListTasks.filter { key, _ in
             !key.hasPrefix("recommend|")
         }
+    }
+
+    func claimPrewarmOrActiveRecommendTask(
+        for key: String,
+        allowPrewarmHandoff: Bool,
+        maxAge: TimeInterval = 8
+    ) -> HomeRecommendClaimResult {
+        if allowPrewarmHandoff, let entry = prewarmedHomeRecommend {
+            prewarmedHomeRecommend = nil
+            if entry.key == key, Date().timeIntervalSince(entry.storedAt) <= maxAge {
+                return .prewarmedVideos(entry.videos)
+            }
+        }
+        if let task = videoListTasks[key] {
+            foregroundClaimedPrewarmKeys.insert(key)
+            return .inFlightTask(task)
+        }
+        return .none
+    }
+
+    func finishPrewarmRecommendTask(for key: String, videos: [VideoItem]) {
+        videoListTasks[key] = nil
+        let wasClaimedByForeground = foregroundClaimedPrewarmKeys.remove(key) != nil
+        if !wasClaimedByForeground, !videos.isEmpty {
+            prewarmedHomeRecommend = PrewarmedHomeRecommendResult(
+                key: key,
+                videos: videos,
+                storedAt: Date()
+            )
+        }
+    }
+
+    func failPrewarmRecommendTask(for key: String) {
+        videoListTasks[key] = nil
+        foregroundClaimedPrewarmKeys.remove(key)
     }
 
     func appRecommendFeedIndex(defaulting defaultIndex: Int) -> Int {

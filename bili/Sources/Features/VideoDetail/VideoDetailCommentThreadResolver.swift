@@ -41,6 +41,7 @@ nonisolated struct VideoDetailCommentSignature: Equatable {
     let like: Int?
     let likeState: Int?
     let replyCount: Int?
+    let isPinned: Bool
     let message: String?
     let replyIDs: [Int]
     let pictureURLs: [String]
@@ -50,6 +51,7 @@ nonisolated struct VideoDetailCommentSignature: Equatable {
         like = comment.like
         likeState = comment.likeState
         replyCount = comment.replyCount
+        isPinned = comment.isPinned
         message = comment.content?.message
         replyIDs = (comment.replies ?? []).map(\.id)
         pictureURLs = (comment.content?.pictures ?? []).compactMap(\.url)

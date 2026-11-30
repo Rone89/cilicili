@@ -77,7 +77,6 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         }()
         private var hidesRootTabBar: Bool
         private var isDetailPresented: Bool
-        private var didHideSidebarForDetail = false
         private var isRevealingForPopTransition = false
         private var reconcileTask: Task<Void, Never>?
 
@@ -149,7 +148,7 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
-            enforceHiddenSidebarAndTabBarIfNeeded()
+            enforceHiddenTabBarIfNeeded()
         }
 
         override func viewWillTransition(
@@ -158,9 +157,9 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         ) {
             super.viewWillTransition(to: size, with: coordinator)
             coordinator.animate(alongsideTransition: { [weak self] _ in
-                self?.enforceHiddenSidebarAndTabBarIfNeeded()
+                self?.enforceHiddenTabBarIfNeeded()
             }, completion: { [weak self] _ in
-                self?.enforceHiddenSidebarAndTabBarIfNeeded()
+                self?.enforceHiddenTabBarIfNeeded()
             })
         }
 
@@ -265,28 +264,15 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             if tabBarController.isTabBarHidden != hidden {
                 tabBarController.setTabBarHidden(hidden, animated: animated)
             }
-            if hidden {
-                if !tabBarController.sidebar.isHidden {
-                    didHideSidebarForDetail = true
-                    tabBarController.sidebar.isHidden = true
-                }
-            } else if didHideSidebarForDetail {
-                didHideSidebarForDetail = false
-                tabBarController.sidebar.isHidden = false
-            }
         }
 
-        private func enforceHiddenSidebarAndTabBarIfNeeded() {
+        private func enforceHiddenTabBarIfNeeded() {
             guard !isRevealingForPopTransition,
                   isDetailPresented || hidesRootTabBar,
                   viewIfLoaded?.window != nil,
                   let tabBarController = enclosingTabBarController() else { return }
             if !tabBarController.isTabBarHidden {
                 tabBarController.setTabBarHidden(true, animated: false)
-            }
-            if !tabBarController.sidebar.isHidden {
-                didHideSidebarForDetail = true
-                tabBarController.sidebar.isHidden = true
             }
         }
 
