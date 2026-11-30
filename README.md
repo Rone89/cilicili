@@ -8,9 +8,17 @@ cilicili 是一个使用原生 SwiftUI 开发的第三方 B 站 iOS / iPadOS 客
 
 ## 界面预览
 
+### iPhone 核心界面
+
 | 首页推荐 | 动态信息流 | 搜索 | 我的与设置 |
 | :---: | :---: | :---: | :---: |
 | <img src="assets/screenshots/home.png" width="210" alt="首页推荐" /> | <img src="assets/screenshots/dynamic.png" width="210" alt="动态信息流" /> | <img src="assets/screenshots/search.png" width="210" alt="搜索" /> | <img src="assets/screenshots/mine.png" width="210" alt="我的与设置" /> |
+
+### 多形态与大屏适配
+
+| iPhone Duo 外屏首页 | iPad 横屏多列首页 |
+| :---: | :---: |
+| <img src="assets/screenshots/home-duo-cover.png" width="240" alt="iPhone Duo 外屏首页" /> | <img src="assets/screenshots/home-ipad-landscape.png" width="460" alt="iPad 横屏首页" /> |
 
 ## 核心特性
 

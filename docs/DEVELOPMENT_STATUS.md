@@ -5940,7 +5940,7 @@
 - **改动说明**：
   - [MineAboutSection.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Mine/MineAboutSection.swift)：`versionText` 移除括号内的 `CFBundleVersion` 构建号，仅显示 `CFBundleShortVersionString`（如 `2.0`）。
 - **IPA 打包**：执行 `zsh Scripts/build-release-unsigned-ipa.sh` 生成未签名 Release IPA（[bili-release-unsigned.ipa](file:///Users/rayc/Desktop/ccswift/build/release-unsigned-ipa/bili-release-unsigned.ipa)，`SHA-256: 4b79143ab0b0028c5cc51b1c610b7b1d717258cf710d0dfe15b50cb7df266761`，日志：[release-unsigned-ipa.log](file:///Users/rayc/Desktop/ccswift/build/logs/release-unsigned-ipa.log)）。
-- **分支与发布**：提交并推送 `codex/v2-adaptive-layout-build234` 至 GitHub，创建 `v2.0.0` Release 并上传未签名 IPA 与版本更新说明；已重写 [README.md](file:///Users/rayc/Desktop/ccswift/README.md)，补充首页、动态、搜索与我的页截图并移除 MiniBili 致谢。
+- **分支与发布**：提交并推送 `codex/v2-adaptive-layout-build234` 至 GitHub，创建 `v2.0.0` Release 并上传未签名 IPA 与版本更新说明；已重写 [README.md](file:///Users/rayc/Desktop/ccswift/README.md)，补充 iPhone 首页/动态（真机实拍）/搜索/我的页、iPhone Duo 外屏首页及 iPad 横屏首页截图并移除 MiniBili 致谢。
 
 
 ### 2026-12-01（修复评论输入框时间点按钮及详情菜单失效 SF Symbol `"clock.badge.plus"`）
