@@ -6075,3 +6075,8 @@
   - 单元测试：`VideoListenModeTests`（含新增普通视频定时关闭预约/取消与「播完本集」覆盖单集循环 2 项测试）与 `VideoPlaybackOrderPolicyTests` 全部通过（`** TEST SUCCEEDED **`）。
   - UI 测试：`VideoDetailFlowUITests` 5 项设置菜单回归全部通过（`testPortraitMoreControlsOpensDanmakuSettings`、`testVideoDetailQualitySwitchKeepsPlayerSurfaceMounted`、`testVideoDetailMoreControlsToggleBackgroundPlayback`、`testVideoDetailMoreControlsToggleAutoPictureInPictureOnExit`、`testRecoveryEntrySettingPersistsAndControlsPlayerMenu`）。
   - **真机待测**：竖屏 `.insetGrouped` 动效触感、横屏深色悬浮 Liquid Glass 视觉观感、普通视频定时关闭倒计时与真机横竖屏旋转体验待真机安装验收。
+
+## 2026-12-01 真机安装 2.0.1（Build 239）
+
+- **安装结果**：执行 `make device-install`（Release）成功，构建、签名校验（`app.bamboo2779.brussels691`，SHA-256 `a2ecdf740836f4ad7abcc512fe62ea80ad478d6a52bd98e910f8870bf7afbb21`）并安装拉起至测试真机 `00008160-001C311028434036`（日志：[device-install-Release-20261201-192932.log](file:///Users/rayc/Desktop/ccswift/build/logs/device-install-Release-20261201-192932.log)）。
+- **包含范围**：包含 Build 236（Duo 内屏分辨率/字幕弹窗修复）、Build 237（视频详情页相关推荐已看过滤与路由复用加固）以及 Build 238（视频页播放设置菜单重构与普通视频定时关闭支持）。
