@@ -1688,4 +1688,110 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             )
         )
     }
+
+    @MainActor
+    func testInlineQualityAndSubtitleSheetsAvoidNestedNavigationStackAndPreservePushedRoute() async throws {
+        let qualityStore = VideoDetailQualityControlRenderStore()
+        let subtitleStore = VideoDetailSubtitleStore()
+
+        let rootVC = UIViewController()
+        let destinationVC = UIViewController()
+        let navController = UINavigationController(rootViewController: rootVC)
+        navController.pushViewController(destinationVC, animated: false)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
+        window.rootViewController = navController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKey?.makeKey()
+        }
+
+        func containsNavigationController(in controller: UIViewController) -> Bool {
+            if controller is UINavigationController {
+                return true
+            }
+            return controller.children.contains { containsNavigationController(in: $0) }
+        }
+
+        let inlineQualityHost = UIHostingController(
+            rootView: AnyView(
+                VideoDetailQuickQualitySelectionSheet(
+                    store: qualityStore,
+                    selectPlayVariant: { _ in },
+                    close: {}
+                )
+                .environment(\.videoDetailSplitSheetDismiss, {})
+            )
+        )
+        destinationVC.addChild(inlineQualityHost)
+        inlineQualityHost.view.frame = CGRect(x: 0, y: 400, width: 669, height: 551)
+        destinationVC.view.addSubview(inlineQualityHost.view)
+        inlineQualityHost.didMove(toParent: destinationVC)
+        destinationVC.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertFalse(containsNavigationController(in: inlineQualityHost))
+        XCTAssertEqual(navController.viewControllers.count, 2)
+
+        inlineQualityHost.willMove(toParent: nil)
+        inlineQualityHost.view.removeFromSuperview()
+        inlineQualityHost.removeFromParent()
+
+        let inlineSubtitleHost = UIHostingController(
+            rootView: AnyView(
+                VideoDetailSubtitleSelectionSheet(
+                    store: subtitleStore,
+                    onSelect: { _ in },
+                    close: {}
+                )
+                .environment(\.videoDetailSplitSheetDismiss, {})
+            )
+        )
+        destinationVC.addChild(inlineSubtitleHost)
+        inlineSubtitleHost.view.frame = CGRect(x: 0, y: 400, width: 669, height: 551)
+        destinationVC.view.addSubview(inlineSubtitleHost.view)
+        inlineSubtitleHost.didMove(toParent: destinationVC)
+        destinationVC.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertFalse(containsNavigationController(in: inlineSubtitleHost))
+        XCTAssertEqual(navController.viewControllers.count, 2)
+
+        inlineSubtitleHost.willMove(toParent: nil)
+        inlineSubtitleHost.view.removeFromSuperview()
+        inlineSubtitleHost.removeFromParent()
+
+        let modalQualityHost = UIHostingController(
+            rootView: AnyView(
+                VideoDetailQuickQualitySelectionSheet(
+                    store: qualityStore,
+                    selectPlayVariant: { _ in },
+                    close: {}
+                )
+            )
+        )
+        let modalSubtitleHost = UIHostingController(
+            rootView: AnyView(
+                VideoDetailSubtitleSelectionSheet(
+                    store: subtitleStore,
+                    onSelect: { _ in },
+                    close: {}
+                )
+            )
+        )
+        window.rootViewController = modalQualityHost
+        modalQualityHost.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertTrue(containsNavigationController(in: modalQualityHost))
+
+        window.rootViewController = modalSubtitleHost
+        modalSubtitleHost.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertTrue(containsNavigationController(in: modalSubtitleHost))
+    }
 }

@@ -188,52 +188,105 @@ struct VideoDetailSubtitleSelectionRow: View {
 
 /// 字幕轨选择弹层（竖屏）：与评论弹窗同款系统 sheet，由外层 SwiftUI 呈现。
 struct VideoDetailSubtitleSelectionSheet: View {
+    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @ObservedObject var store: VideoDetailSubtitleStore
     let onSelect: (String?) -> Void
     let close: () -> Void
 
+    private func closeSheet() {
+        if let splitSheetDismiss {
+            splitSheetDismiss()
+        } else {
+            close()
+        }
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(store.tracks) { track in
-                        VideoDetailSubtitleSelectionRow(
-                            title: track.lanDoc,
-                            isAI: track.isAI,
-                            isSelected: store.selectedLan == track.lan,
-                            accessibilityIdentifier: "ui.player.subtitle.track.\(track.lan)"
-                        ) {
-                            onSelect(track.lan)
-                            close()
+        Group {
+            if splitSheetDismiss != nil {
+                subtitleList
+                    .scrollContentBackground(.hidden)
+                    .background(.clear)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        inlineSplitHeader
+                    }
+                    .softTopScrollEdgeContainer()
+                    .background(.clear)
+            } else {
+                NavigationStack {
+                    subtitleList
+                        .navigationTitle("字幕")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成", action: closeSheet)
+                            }
                         }
-                    }
                 }
+            }
+        }
+    }
 
-                Section {
+    private var inlineSplitHeader: some View {
+        ZStack {
+            Text("字幕")
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("ui.player.subtitle.title")
+
+            HStack {
+                Spacer(minLength: 0)
+                Button("完成", action: closeSheet)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .contentShape(Capsule())
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+            }
+        }
+        .padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding)
+        .padding(.top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding)
+        .padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
+    }
+
+    private var subtitleList: some View {
+        List {
+            Section {
+                ForEach(store.tracks) { track in
                     VideoDetailSubtitleSelectionRow(
-                        title: "关闭字幕",
-                        isAI: false,
-                        isSelected: store.selectedLan == nil,
-                        accessibilityIdentifier: "ui.player.subtitle.track.off"
+                        title: track.lanDoc,
+                        isAI: track.isAI,
+                        isSelected: store.selectedLan == track.lan,
+                        accessibilityIdentifier: "ui.player.subtitle.track.\(track.lan)"
                     ) {
-                        onSelect(nil)
-                        close()
-                    }
-                }
-
-                if let message = store.loadErrorMessage {
-                    Section {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        onSelect(track.lan)
+                        closeSheet()
                     }
                 }
             }
-            .navigationTitle("字幕")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", action: close)
+
+            Section {
+                VideoDetailSubtitleSelectionRow(
+                    title: "关闭字幕",
+                    isAI: false,
+                    isSelected: store.selectedLan == nil,
+                    accessibilityIdentifier: "ui.player.subtitle.track.off"
+                ) {
+                    onSelect(nil)
+                    closeSheet()
+                }
+            }
+
+            if let message = store.loadErrorMessage {
+                Section {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

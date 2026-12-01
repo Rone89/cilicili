@@ -508,6 +508,7 @@ final class VideoDetailSplitColumnSheetContainerController: UIViewController {
             parent: self,
             rootView: root,
             heightFraction: currentSheetHeightFraction,
+            extendsContentUnderGrabber: true,
             onDismissRequest: onDismiss
         )
         utilitySheetPresenter = presenter

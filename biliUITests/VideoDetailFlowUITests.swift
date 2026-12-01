@@ -1347,8 +1347,20 @@ final class VideoDetailFlowUITests: XCTestCase {
         XCTAssertEqual(quality.value as? String, "1080P+")
         tapPlayerControl(quality, in: app)
 
-        let sheetTitle = app.navigationBars["清晰度"]
-        XCTAssertTrue(sheetTitle.waitForExistence(timeout: 5), app.debugDescription)
+        let modalTitle = app.navigationBars["清晰度"]
+        let inlineTitle = app.staticTexts["ui.player.quality.quick.title"]
+        let sheetTitleVisible = XCTWaiter.wait(
+            for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate { _, _ in
+                        modalTitle.exists || inlineTitle.exists
+                    },
+                    object: nil
+                )
+            ],
+            timeout: 5
+        )
+        XCTAssertEqual(sheetTitleVisible, .completed, app.debugDescription)
 
         let selectedChoice = app.buttons["ui.player.quality.quick.option.112"]
         let unavailableChoice = app.buttons["ui.player.quality.quick.option.64"]
@@ -1366,15 +1378,28 @@ final class VideoDetailFlowUITests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
         done.tap()
         let sheetDismissal = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"),
-            object: sheetTitle
+            predicate: NSPredicate { _, _ in
+                !modalTitle.exists && !inlineTitle.exists
+            },
+            object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [sheetDismissal], timeout: 5), .completed)
 
         revealPlayerControls(in: app)
         XCTAssertTrue(waitForVisiblePlayerControl(in: app, { quality }, timeout: 5))
         tapPlayerControl(quality, in: app)
-        XCTAssertTrue(sheetTitle.waitForExistence(timeout: 5), app.debugDescription)
+        let reopened = XCTWaiter.wait(
+            for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate { _, _ in
+                        modalTitle.exists || inlineTitle.exists
+                    },
+                    object: nil
+                )
+            ],
+            timeout: 5
+        )
+        XCTAssertEqual(reopened, .completed, app.debugDescription)
     }
 
     @MainActor

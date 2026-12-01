@@ -6037,3 +6037,15 @@
 - **规则与版本**：在 `AGENTS.md` 新增 `# Version & build number rules`（每次编译前递增 `CURRENT_PROJECT_VERSION`）；将 `bili`、`biliTests`、`biliUITests` 的 Debug/Release 配置统一升级至 `2.0.1 (235)`。
 - **真机安装**：执行 `make device-install`（Release），编译、签名校验（`app.bamboo2779.brussels691`，SHA-256 `ecca3ae2f7fa39ddf56e6043125e99b941d1ec59edcde37d095fdb15bfe9bd01`）并安装拉起至真机 `00008160-001C311028434036`（日志：[device-install-Release-20261201-163027.log](file:///Users/rayc/Desktop/ccswift/build/logs/device-install-Release-20261201-163027.log)）。
 - **未提交状态**：工作区原有的 44 个功能改动已一并编译进本次 `2.0.1 (235)` 真机包，按分步提交规则继续保留在工作区未提交。
+
+## 2026-12-01 修复 Duo 内屏点击分辨率/字幕弹窗退出播放页（Build 236）
+
+- **根因**：Duo 内屏（含竖屏与横屏分栏）、Duo 外屏及 iPad 非全屏均会开启 `splitColumnOverlay.isSplitColumnMode`，将 `VideoDetailQuickQualitySelectionSheet` 与 `VideoDetailSubtitleSelectionSheet` 挂载为 `SplitLiquidGlassSheetPresenter` 的内嵌子控制器；两者原先无条件包裹 `NavigationStack`，与外层详情页 `NavigationStack` 冲突导致播放页被直接 pop 退出。
+- **修复**：
+  - [VideoDetailInlineQualityMenuButton.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailInlineQualityMenuButton.swift) & [VideoDetailSubtitleControlButton.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailSubtitleControlButton.swift)：通过 `@Environment(\.videoDetailSplitSheetDismiss)` 区分内嵌浮层与普通 iPhone 模态 `.sheet`，内嵌模式下移除 `NavigationStack` 并改用 Liquid Glass 顶部栏；模态模式保持原样。
+  - [VideoDetailSplitColumnSheetHost.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailSplitColumnSheetHost.swift)：`syncUtilitySheet` 补齐 `extendsContentUnderGrabber: true`。
+- **构建与验证**：
+  - 版本号/构建号：`2.0.1 (236)`。
+  - 单元测试：`AdaptiveLayoutAndPlayerIdentityTests/testInlineQualityAndSubtitleSheetsAvoidNestedNavigationStackAndPreservePushedRoute` 通过（同 suite 中既有 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败，非本次引入）。
+  - UI 测试：`iPhone 18 Pro Max`（iOS 27.0）`VideoDetailFlowUITests/testVideoDetailQuickQualitySheetShowsSelectionAndLocksUnavailableChoice` 通过（`** TEST SUCCEEDED **`）；`iPhone Duo`（iOS 27.1）模拟器因 `launchVideoDetail()` 在 Duo 外屏垂直栏模式下使用 `video.detail.toolbar-picker.detail` 而在进入详情前失败，且 Duo 模拟器收尾写 xcresult 卡住已取消。
+  - **真机待测**：待执行 `make device-install` 到真机验证 Duo 内屏分辨率与字幕弹窗体验。

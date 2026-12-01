@@ -203,47 +203,98 @@ private final class VideoDetailQualityMenuUIButton: UIButton {
 }
 
 struct VideoDetailQuickQualitySelectionSheet: View {
+    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @ObservedObject var store: VideoDetailQualityControlRenderStore
     let selectPlayVariant: (PlayVariant) -> Void
     let close: () -> Void
 
-    var body: some View {
-        NavigationStack {
-            List {
-                if store.isSwitchingPlayQuality {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("切换中")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 6)
-                    .listRowBackground(Color.clear)
-                }
+    private func closeSheet() {
+        if let splitSheetDismiss {
+            splitSheetDismiss()
+        } else {
+            close()
+        }
+    }
 
-                ForEach(store.qualityMenuItems) { item in
-                    VideoDetailQuickQualitySelectionRow(item: item) {
-                        guard let currentItem = store.qualityMenuItems.first(where: { $0.id == item.id }),
-                              !currentItem.isDisabled
-                        else { return }
-                        selectPlayVariant(currentItem.variant)
-                        close()
+    var body: some View {
+        Group {
+            if splitSheetDismiss != nil {
+                qualityList
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        inlineSplitHeader
                     }
-                    .listRowBackground(Color.clear)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .listStyle(.plain)
-            .navigationTitle("清晰度")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", action: close)
+                    .softTopScrollEdgeContainer()
+                    .background(.clear)
+            } else {
+                NavigationStack {
+                    qualityList
+                        .navigationTitle("清晰度")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成", action: closeSheet)
+                            }
+                        }
                 }
             }
         }
         .commentSheetPresentation()
+    }
+
+    private var inlineSplitHeader: some View {
+        ZStack {
+            Text("清晰度")
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("ui.player.quality.quick.title")
+
+            HStack {
+                Spacer(minLength: 0)
+                Button("完成", action: closeSheet)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .contentShape(Capsule())
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+            }
+        }
+        .padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding)
+        .padding(.top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding)
+        .padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
+    }
+
+    private var qualityList: some View {
+        List {
+            if store.isSwitchingPlayQuality {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("切换中")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 6)
+                .listRowBackground(Color.clear)
+            }
+
+            ForEach(store.qualityMenuItems) { item in
+                VideoDetailQuickQualitySelectionRow(item: item) {
+                    guard let currentItem = store.qualityMenuItems.first(where: { $0.id == item.id }),
+                          !currentItem.isDisabled
+                    else { return }
+                    selectPlayVariant(currentItem.variant)
+                    closeSheet()
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .listStyle(.plain)
     }
 }
 
