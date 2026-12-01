@@ -6136,3 +6136,11 @@
   - `xcodebuild build-for-testing -project bili.xcodeproj -scheme bili -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO` 编译通过。
 - 待真机确认：
   - 后续构建安装到真机 `RCe2027` 后实测 9:16 竖屏回复弹窗、动态二层回复与 2-3P/20P+ 弹窗手感。
+
+## 2026-12-01（Build 245 · 真机与 iPhone Duo 安装）
+
+- 分支：`main`
+- 版本：`2.0.1 (245)`
+- 已验证：
+  - `make device-install` 构建 Release `2.0.1 (245)`（`app.bamboo2779.brussels691`）并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+  - `xcodebuild build -configuration Debug -destination 'id=04780036-FD65-4893-BEC1-1401DD821C06'` + `xcrun simctl install/launch` 安装并启动 `cc.bili` 至 `iPhone Duo` 模拟器。
