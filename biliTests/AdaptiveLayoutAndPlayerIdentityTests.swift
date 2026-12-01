@@ -1201,24 +1201,24 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         )
         XCTAssertEqual(phoneVertical, 239)
 
-        // Dynamic page (videoDetailMaxHeight == nil) keeps its 70% limit
+        // Dynamic page (videoDetailMaxHeight == nil) defaults to 72% with .large expansion
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
                 limitsMaxHeight: true,
                 verticalSizeClass: .regular,
                 videoDetailMaxHeight: nil
-            ),
-            [.fraction(CommentInteractionSettings.limitedSheetDetentFraction)]
+            ).detents,
+            [.fraction(CommentInteractionSettings.limitedSheetDetentFraction), .large]
         )
 
-        // Video detail page uses the computed below-video height instead of 70%
+        // Video detail page uses the computed below-video height plus .large
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
                 limitsMaxHeight: true,
                 verticalSizeClass: .regular,
                 videoDetailMaxHeight: phone4x3
-            ),
-            [.height(530)]
+            ).detents,
+            [.height(530), .large]
         )
 
         // Disabling height limit restores [.medium, .large]
@@ -1227,7 +1227,7 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
                 limitsMaxHeight: false,
                 verticalSizeClass: .regular,
                 videoDetailMaxHeight: phone4x3
-            ),
+            ).detents,
             [.medium, .large]
         )
     }

@@ -6122,3 +6122,17 @@
   - `make device-install` 构建 Release `2.0.1 (244)`（`app.bamboo2779.brussels691`）并成功安装拉起至真机 `RCe2027`（`00008160-001C311028434036`），按用户要求未安装到模拟器。
 - 待真机确认：
   - 真机验证相关推荐列表不再显示播放量与时长，以及在显示设置切换默认打开“评论”后进入视频页直达评论区。
+
+## 2026-12-01（弹窗高度策略优化方案 A）
+
+- 分支：`main`
+- 已实现：
+  - `CommentSheetPresentation` / `CommentSheetPresentationPolicy` / `CommentCopySupport`：
+    - 评论类（动态页主评论等无视频场景）：`[.fraction(0.72), .large]` + `.presentationContentInteraction(.scrolls)`，保留原帖语境并允许拖顶栏展开至全屏；
+    - 评论回复类：动态页二层回复使用 `[.fraction(0.80), .large]` 与底层拉开阶梯；视频页竖屏默认 `[.height(belowVideo), .large]` + `.scrolls`，当 `belowVideo < 300pt`（如 9:16 竖屏）时初始档自动保底 `.fraction(0.56)`，当剩余高度距 `.large` 不足 `85pt`（如 21:9 超宽）时自动合并为单档；
+    - 分P / 合集 / 番剧分集弹窗（`VideoDetailCompactSelectionSheet`）：接入 `VideoDetailSheetHeightPolicy.compactSelectionDetents`，按条目数量自适应紧致高度（下限 `230pt`，上限不超过视频下沿），超出首屏时附加 `.large` + `.scrolls`，并恢复显示 `.presentationDragIndicator(.visible)`。
+  - 更新 `biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift` 并在 `biliTests/VideoDetailTabSwipeNavigationTests.swift` 新增分层策略与分P自适应单元测试。
+- 已验证：
+  - `xcodebuild build-for-testing -project bili.xcodeproj -scheme bili -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO` 编译通过。
+- 待真机确认：
+  - 后续构建安装到真机 `RCe2027` 后实测 9:16 竖屏回复弹窗、动态二层回复与 2-3P/20P+ 弹窗手感。

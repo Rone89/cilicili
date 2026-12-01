@@ -32,7 +32,17 @@ extension EnvironmentValues {
     @Entry var videoDetailBelowPlayerSheetMaxHeight: CGFloat? = nil
 }
 
+enum CommentSheetLevel {
+    case primary
+    case secondary
+}
+
 enum VideoDetailSheetHeightPolicy {
+    static let narrowBelowPlayerThreshold: CGFloat = 300
+    static let narrowFallbackFraction: CGFloat = 0.56
+    static let largeDetentMergeThreshold: CGFloat = 85
+    static let compactSelectionMinHeight: CGFloat = 230
+
     /// Computes a SwiftUI `.presentationDetents([.height(...)])` value whose top edge stays
     /// strictly below `playerBottomY` in stacked video detail layout (never covering the video).
     static func belowVideoDetentHeight(
@@ -56,6 +66,26 @@ enum VideoDetailSheetHeightPolicy {
         }
         return max(min(belowVideo.rounded(.down), 160), 120)
     }
+
+    static func compactSelectionDetents(
+        itemCount: Int,
+        belowVideoMaxHeight: CGFloat?,
+        containerHeight: CGFloat
+    ) -> (detents: Set<PresentationDetent>, initial: PresentationDetent) {
+        let contentHeight = CGFloat(56 + 26 + max(itemCount, 1) * 79)
+        let narrowCap = (belowVideoMaxHeight ?? 0) > 0 && (belowVideoMaxHeight ?? 0) < narrowBelowPlayerThreshold
+            ? (containerHeight * narrowFallbackFraction).rounded(.down)
+            : belowVideoMaxHeight
+        let cap = narrowCap ?? (containerHeight * CommentInteractionSettings.limitedSheetDetentFraction).rounded(.down)
+        let fitted = max(compactSelectionMinHeight, min(contentHeight, cap))
+        let initialDetent = PresentationDetent.height(fitted)
+        let needsScrollMore = contentHeight > fitted + 20
+        let hasRoomForLarge = (containerHeight - fitted) >= largeDetentMergeThreshold
+        if needsScrollMore && hasRoomForLarge {
+            return ([initialDetent, .large], initialDetent)
+        }
+        return ([initialDetent], initialDetent)
+    }
 }
 
 enum CommentSheetPresentationPolicy {
@@ -69,15 +99,32 @@ enum CommentSheetPresentationPolicy {
     static func detents(
         limitsMaxHeight: Bool,
         verticalSizeClass: UserInterfaceSizeClass?,
-        videoDetailMaxHeight: CGFloat? = nil
-    ) -> Set<PresentationDetent> {
+        videoDetailMaxHeight: CGFloat? = nil,
+        sheetLevel: CommentSheetLevel = .primary,
+        containerHeight: CGFloat = 900
+    ) -> (detents: Set<PresentationDetent>, initial: PresentationDetent) {
         if shouldLimitHeight(limitsMaxHeight: limitsMaxHeight, verticalSizeClass: verticalSizeClass) {
             if let videoDetailMaxHeight, videoDetailMaxHeight > 0 {
-                return [.height(videoDetailMaxHeight)]
+                let isNarrow = videoDetailMaxHeight < VideoDetailSheetHeightPolicy.narrowBelowPlayerThreshold
+                let initialHeight = isNarrow
+                    ? (containerHeight * VideoDetailSheetHeightPolicy.narrowFallbackFraction).rounded(.down)
+                    : videoDetailMaxHeight
+                let initialDetent: PresentationDetent = isNarrow
+                    ? .fraction(VideoDetailSheetHeightPolicy.narrowFallbackFraction)
+                    : .height(videoDetailMaxHeight)
+                let hasRoomForLarge = (containerHeight - initialHeight) >= VideoDetailSheetHeightPolicy.largeDetentMergeThreshold
+                if hasRoomForLarge {
+                    return ([initialDetent, .large], initialDetent)
+                }
+                return ([initialDetent], initialDetent)
             }
-            return [.fraction(CommentInteractionSettings.limitedSheetDetentFraction)]
+            let fraction = sheetLevel == .secondary
+                ? CommentInteractionSettings.secondarySheetDetentFraction
+                : CommentInteractionSettings.limitedSheetDetentFraction
+            let initialDetent = PresentationDetent.fraction(fraction)
+            return ([initialDetent, .large], initialDetent)
         }
-        return [.medium, .large]
+        return ([.medium, .large], .medium)
     }
 }
 
@@ -92,6 +139,7 @@ private struct CommentSheetPresentation: ViewModifier {
     @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey)
     private var limitsSheetMaxHeight = CommentInteractionSettings.defaultLimitsSheetMaxHeight
     @State private var selectedDetent: PresentationDetent = .medium
+    let sheetLevel: CommentSheetLevel
     let onDismiss: () -> Void
     let onRefresh: () -> Void
 
@@ -123,6 +171,7 @@ private struct CommentSheetPresentation: ViewModifier {
                 .commentSheetHeightDetents(
                     limitsHeight: shouldLimitHeight,
                     videoDetailMaxHeight: resolvedVideoDetailMaxHeight,
+                    sheetLevel: sheetLevel,
                     selectedDetent: $selectedDetent
                 )
                 .presentationDragIndicator(.visible)
@@ -139,21 +188,22 @@ private extension View {
     func commentSheetHeightDetents(
         limitsHeight: Bool,
         videoDetailMaxHeight: CGFloat?,
+        sheetLevel: CommentSheetLevel,
         selectedDetent: Binding<PresentationDetent>
     ) -> some View {
+        let policy = CommentSheetPresentationPolicy.detents(
+            limitsMaxHeight: limitsHeight,
+            verticalSizeClass: limitsHeight ? .regular : .compact,
+            videoDetailMaxHeight: videoDetailMaxHeight,
+            sheetLevel: sheetLevel
+        )
         if limitsHeight {
-            if let videoDetailMaxHeight, videoDetailMaxHeight > 0 {
-                self
-                    .presentationDetents([.height(videoDetailMaxHeight)])
-                    .presentationContentInteraction(.scrolls)
-            } else {
-                self
-                    .presentationDetents([.fraction(CommentInteractionSettings.limitedSheetDetentFraction)])
-                    .presentationContentInteraction(.scrolls)
-            }
+            self
+                .presentationDetents(policy.detents)
+                .presentationContentInteraction(.scrolls)
         } else {
             self
-                .presentationDetents([.medium, .large], selection: selectedDetent)
+                .presentationDetents(policy.detents, selection: selectedDetent)
                 .presentationContentInteraction(.resizes)
         }
     }
@@ -181,10 +231,11 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
 
 extension View {
     func commentSheetPresentation(
+        level: CommentSheetLevel = .primary,
         onDismiss: @escaping () -> Void = {},
         onRefresh: @escaping () -> Void = {}
     ) -> some View {
-        modifier(CommentSheetPresentation(onDismiss: onDismiss, onRefresh: onRefresh))
+        modifier(CommentSheetPresentation(sheetLevel: level, onDismiss: onDismiss, onRefresh: onRefresh))
     }
 
     func videoDetailBelowPlayerSheetDetents(

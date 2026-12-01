@@ -170,6 +170,8 @@ struct VideoDetailCompactEntryButton: View {
 struct VideoDetailCompactSelectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
+    @Environment(\.videoDetailBelowPlayerSheetMaxHeight) private var belowPlayerMaxHeight
+    @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
     let sectionTitle: String
     let items: [VideoDetailCompactSelectionItem]
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
@@ -216,8 +218,13 @@ struct VideoDetailCompactSelectionSheet: View {
                             }
                         }
                 }
-                .videoDetailBelowPlayerSheetDetents(fallback: [.fraction(0.7)])
-                .presentationDragIndicator(.hidden)
+                .modifier(
+                    CompactSelectionSheetDetentsModifier(
+                        itemCount: items.count,
+                        belowPlayerMaxHeight: belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight
+                    )
+                )
+                .presentationDragIndicator(.visible)
                 .presentationBackground(.clear)
             }
         }
@@ -401,5 +408,22 @@ private struct VideoDetailCompactSelectionRow: View {
             return item.displayTitle
         }
         return "\(numberLabel) \(item.displayTitle)"
+    }
+}
+
+private struct CompactSelectionSheetDetentsModifier: ViewModifier {
+    let itemCount: Int
+    let belowPlayerMaxHeight: CGFloat?
+
+    func body(content: Content) -> some View {
+        let policy = VideoDetailSheetHeightPolicy.compactSelectionDetents(
+            itemCount: itemCount,
+            belowVideoMaxHeight: belowPlayerMaxHeight,
+            containerHeight: UIScreen.main.bounds.height
+        )
+        content
+            .softTopScrollEdgeContainer()
+            .presentationDetents(policy.detents)
+            .presentationContentInteraction(.scrolls)
     }
 }

@@ -6,7 +6,8 @@ enum CommentInteractionSettings {
     static let longPressActionsEnabledKey = "cc.bili.commentTapActionsEnabled.v1"
     nonisolated static let limitsSheetMaxHeightKey = "cc.bili.commentSheetLimitsMaxHeight.v1"
     nonisolated static let defaultLimitsSheetMaxHeight = true
-    nonisolated static let limitedSheetDetentFraction: CGFloat = 0.7
+    nonisolated static let limitedSheetDetentFraction: CGFloat = 0.72
+    nonisolated static let secondarySheetDetentFraction: CGFloat = 0.80
 }
 
 @MainActor

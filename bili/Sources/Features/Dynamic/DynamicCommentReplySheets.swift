@@ -203,6 +203,7 @@ struct DynamicCommentRepliesSheet: View {
             libraryStore: api.libraryStore
         )
         .commentSheetPresentation(
+            level: .secondary,
             onDismiss: { dismiss() },
             onRefresh: {
                 if let activeReply = dialogPath.last {

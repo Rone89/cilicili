@@ -82,6 +82,67 @@ final class VideoDetailTabSwipeNavigationTests: XCTestCase {
         )
     }
 
+    func testCommentSheetPresentationPolicyLayeredDetents() {
+        let primary = CommentSheetPresentationPolicy.detents(
+            limitsMaxHeight: true,
+            verticalSizeClass: .regular,
+            videoDetailMaxHeight: nil,
+            sheetLevel: .primary
+        )
+        XCTAssertEqual(primary.detents, [.fraction(0.72), .large])
+        XCTAssertEqual(primary.initial, .fraction(0.72))
+
+        let secondary = CommentSheetPresentationPolicy.detents(
+            limitsMaxHeight: true,
+            verticalSizeClass: .regular,
+            videoDetailMaxHeight: nil,
+            sheetLevel: .secondary
+        )
+        XCTAssertEqual(secondary.detents, [.fraction(0.80), .large])
+        XCTAssertEqual(secondary.initial, .fraction(0.80))
+
+        let videoStandard = CommentSheetPresentationPolicy.detents(
+            limitsMaxHeight: true,
+            verticalSizeClass: .regular,
+            videoDetailMaxHeight: 540,
+            containerHeight: 956
+        )
+        XCTAssertEqual(videoStandard.detents, [.height(540), .large])
+
+        let videoNarrow = CommentSheetPresentationPolicy.detents(
+            limitsMaxHeight: true,
+            verticalSizeClass: .regular,
+            videoDetailMaxHeight: 240,
+            containerHeight: 956
+        )
+        XCTAssertEqual(videoNarrow.detents, [.fraction(0.56), .large])
+        XCTAssertEqual(videoNarrow.initial, .fraction(0.56))
+
+        let videoUltraWide = CommentSheetPresentationPolicy.detents(
+            limitsMaxHeight: true,
+            verticalSizeClass: .regular,
+            videoDetailMaxHeight: 900,
+            containerHeight: 956
+        )
+        XCTAssertEqual(videoUltraWide.detents, [.height(900)])
+    }
+
+    func testCompactSelectionDetentsAdaptToItemCount() {
+        let shortParts = VideoDetailSheetHeightPolicy.compactSelectionDetents(
+            itemCount: 2,
+            belowVideoMaxHeight: 580,
+            containerHeight: 956
+        )
+        XCTAssertEqual(shortParts.detents, [.height(240)])
+
+        let longParts = VideoDetailSheetHeightPolicy.compactSelectionDetents(
+            itemCount: 20,
+            belowVideoMaxHeight: 580,
+            containerHeight: 956
+        )
+        XCTAssertEqual(longParts.detents, [.height(580), .large])
+    }
+
     func testSystemBackGesturePolicyGatesGlobalSwipeBackToDetailTabOnlyWhenEnabled() {
         // Feature OFF: existing behavior preserved on both tabs for rightward drags,
         // while vertical/leftward content pans are rejected so scroll priority stays safe.
