@@ -3134,7 +3134,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
             onToggleDanmaku: onToggleDanmaku,
             close: closeSheet
         )
-        .videoDetailBelowPlayerSheetDetents(fallback: [.medium])
+        .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -3389,6 +3389,19 @@ private struct VideoListenArtworkLayer: View {
     }
 }
 
+private enum SurfaceOnlyPortraitMoreDestination: Hashable, Identifiable {
+    case quality
+    case audio
+    case queue
+    case sleepTimer
+    case danmaku
+    case pipAndBackground
+    case diagnosticsAndInfo
+    case recoveryTest
+
+    var id: Self { self }
+}
+
 private struct SurfaceOnlyMoreControlsNavigationContent: View {
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
@@ -3398,235 +3411,216 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
     let selectPlayVariant: (PlayVariant) -> Void
     let onToggleDanmaku: () -> Void
     let close: () -> Void
+    @State private var destination: SurfaceOnlyPortraitMoreDestination?
 
     var body: some View {
         NavigationStack {
             List {
-                if detailViewModel.isVideoListenModeEnabled,
-                   !detailViewModel.videoListenAudioVariants.isEmpty {
-                    NavigationLink {
-                        SurfaceOnlyAudioChoicesPage(
-                            detailViewModel: detailViewModel,
-                            closeSheet: close
-                        )
-                    } label: {
-                        HStack {
-                            Label("音质", systemImage: "waveform")
-                            Spacer()
-                            Text(detailViewModel.videoListenAudioAccessoryTitle)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } else if qualityStore.hasQualityMenu {
-                    NavigationLink {
-                        SurfaceOnlyQualityChoicesPage(
-                            qualityStore: qualityStore,
-                            closeSheet: close,
-                            selectPlayVariant: selectPlayVariant
-                        )
-                    } label: {
-                        HStack {
-                            Label("清晰度", systemImage: qualityStore.qualityButtonSystemImage)
-                            Spacer()
-                            Text(qualityStore.qualityAccessoryButtonTitle)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("ui.player.quality")
-                }
-
-                if detailViewModel.isVideoListenModeEnabled {
-                    NavigationLink {
-                        SurfaceOnlyVideoListenQueuePage(
-                            detailViewModel: detailViewModel,
-                            closeSheet: close
-                        )
-                    } label: {
-                        HStack {
-                            Label("播放列表", systemImage: "list.bullet")
-                            Spacer()
-                            Text(detailViewModel.videoListenQueueAccessoryTitle)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    NavigationLink {
-                        SurfaceOnlyVideoListenPlaybackOrderPage(
-                            libraryStore: libraryStore,
-                            closeSheet: close
-                        )
-                    } label: {
-                        HStack {
-                            Label("播放顺序", systemImage: libraryStore.videoListenPlaybackOrder.systemImage)
-                            Spacer()
-                            Text(libraryStore.videoListenPlaybackOrder.title)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    NavigationLink {
-                        SurfaceOnlyVideoListenSleepTimerPage(
-                            detailViewModel: detailViewModel,
-                            closeSheet: close
-                        )
-                    } label: {
-                        HStack {
-                            Label("定时关闭", systemImage: "timer")
-                            Spacer()
-                            Text(detailViewModel.videoListenSleepTimerAccessoryTitle)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                if !detailViewModel.isVideoListenModeEnabled {
-                    NavigationLink {
-                        SurfaceOnlyVideoPlaybackOrderPage(
-                            libraryStore: libraryStore,
-                            closeSheet: close
-                        )
-                    } label: {
-                        HStack {
-                            Label("播放顺序", systemImage: libraryStore.videoPlaybackOrder.systemImage)
-                            Spacer()
-                            Text(libraryStore.videoPlaybackOrder.title)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("ui.player.playbackOrder")
-
-                    NavigationLink {
-                        SurfaceOnlyDanmakuSettingsPage(
-                            detailViewModel: detailViewModel,
-                            toggleDanmaku: onToggleDanmaku,
-                            usesLandscapePanel: false
-                        )
-                    } label: {
-                        Label("弹幕设置", systemImage: "text.bubble")
-                    }
-                }
-
-                NavigationLink {
-                    SurfaceOnlyRateChoicesPage(
-                        viewModel: viewModel,
-                        closeSheet: close
+                Section {
+                    PlaybackSettingsQuickActionsGrid(
+                        detailViewModel: detailViewModel,
+                        libraryStore: libraryStore,
+                        style: .sheet,
+                        danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
+                        onToggleDanmaku: onToggleDanmaku,
+                        onOpenPiP: { destination = .pipAndBackground },
+                        onOpenSleepTimer: { destination = .sleepTimer },
+                        onOpenQueue: { destination = .queue },
+                        onOpenAudio: { destination = .audio }
                     )
-                } label: {
-                    HStack {
-                        Label("倍速", systemImage: "speedometer")
-                        Spacer()
-                        Text(viewModel.playbackRate.title)
-                            .foregroundStyle(.secondary)
-                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowBackground(Color.clear)
                 }
 
-                if showsVideoListenModeToggle {
-                    Toggle(isOn: videoListenModeBinding) {
-                        Label {
-                            HStack(spacing: 8) {
-                                Text("听视频")
-                                if detailViewModel.isSwitchingVideoListenMode {
-                                    ProgressView()
-                                        .controlSize(.small)
+                Section {
+                    PlaybackSettingsInlineSelectorsCard(
+                        detailViewModel: detailViewModel,
+                        viewModel: viewModel,
+                        libraryStore: libraryStore,
+                        style: .sheet
+                    )
+                    .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                }
+
+                Section {
+                    if detailViewModel.isVideoListenModeEnabled {
+                        if !detailViewModel.videoListenAudioVariants.isEmpty {
+                            NavigationLink(value: SurfaceOnlyPortraitMoreDestination.audio) {
+                                HStack {
+                                    Label("音质", systemImage: "waveform")
+                                    Spacer()
+                                    Text(detailViewModel.videoListenAudioAccessoryTitle)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
-                        } icon: {
-                            Image(systemName: "headphones")
+                        }
+
+                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.queue) {
+                            HStack {
+                                Label("播放列表", systemImage: "list.bullet")
+                                Spacer()
+                                Text(detailViewModel.videoListenQueueAccessoryTitle)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.sleepTimer) {
+                            HStack {
+                                Label("定时关闭", systemImage: "timer")
+                                Spacer()
+                                Text(detailViewModel.videoListenSleepTimerAccessoryTitle)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        if qualityStore.hasQualityMenu {
+                            NavigationLink(value: SurfaceOnlyPortraitMoreDestination.quality) {
+                                HStack {
+                                    Label("清晰度", systemImage: qualityStore.qualityButtonSystemImage)
+                                    Spacer()
+                                    Text(qualityStore.qualityAccessoryButtonTitle)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityIdentifier("ui.player.quality")
+                        }
+
+                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.danmaku) {
+                            HStack {
+                                Label("弹幕设置", systemImage: "text.bubble")
+                                Spacer()
+                                Text(danmakuSummary)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityLabel("弹幕设置")
+                        .accessibilityValue(danmakuSummary)
+
+                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.pipAndBackground) {
+                            HStack {
+                                Label("画中画&后台播放", systemImage: "pip")
+                                Spacer()
+                                Text(pipSummary)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("ui.player.pipAndBackgroundMenu")
+                        .accessibilityLabel("画中画&后台播放")
+                        .accessibilityValue(pipSummary)
+                    }
+                }
+
+                Section {
+                    if showsRecoveryTestEntry && !detailViewModel.isVideoListenModeEnabled {
+                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.recoveryTest) {
+                            Label("自动恢复测试", systemImage: "testtube.2")
+                        }
+                        .accessibilityIdentifier("recovery.test.open")
+                    }
+
+                    NavigationLink(value: SurfaceOnlyPortraitMoreDestination.diagnosticsAndInfo) {
+                        HStack {
+                            Label("解码与播放信息", systemImage: "cpu")
+                            Spacer()
+                            Text(diagnosticsSummary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
-                    .disabled(detailViewModel.isSwitchingVideoListenMode)
-                }
-
-                if !detailViewModel.isVideoListenModeEnabled {
-                    NavigationLink {
-                        SurfaceOnlyPictureInPictureAndBackgroundPage(
-                            libraryStore: libraryStore,
-                            viewModel: viewModel,
-                            usesLandscapePanel: false
-                        )
-                    } label: {
-                        Label("画中画&后台播放", systemImage: "pip")
-                    }
-                    .accessibilityIdentifier("ui.player.pipAndBackgroundMenu")
-                }
-
-                if showsRecoveryTestEntry && !detailViewModel.isVideoListenModeEnabled {
-                    NavigationLink {
-                        PlaybackRecoveryTestView(player: viewModel)
-                    } label: {
-                        Label("自动恢复测试", systemImage: "testtube.2")
-                    }
-                    .accessibilityIdentifier("recovery.test.open")
-                }
-
-                Toggle(isOn: Binding(
-                    get: { libraryStore.playerPerformanceOverlayEnabled },
-                    set: { libraryStore.setPlayerPerformanceOverlayEnabled($0) }
-                )) {
-                    Label("播放性能诊断", systemImage: "waveform.path.ecg.rectangle")
-                }
-
-                Toggle(isOn: Binding(
-                    get: { libraryStore.playerControlEdgeScrimEnabled },
-                    set: { libraryStore.setPlayerControlEdgeScrimEnabled($0) }
-                )) {
-                    Label("播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled")
-                }
-
-                Label("\(mediaFormatLabel)：\(videoFormatTitle)", systemImage: mediaFormatSystemImage)
-                    .foregroundStyle(.secondary)
-
-                Label("解码：\(decodeTitle)", systemImage: "cpu")
-                    .foregroundStyle(.secondary)
-
-                Toggle(isOn: Binding(
-                    get: { libraryStore.forceHardwareDecodeEnabled },
-                    set: { libraryStore.setForceHardwareDecodeEnabled($0) }
-                )) {
-                    Label("硬解优先", systemImage: "cpu")
                 }
             }
-            .scrollContentBackground(.hidden)
-            .listRowBackground(Color.clear)
-            .listStyle(.plain)
-            .background(Color.clear)
-            .foregroundStyle(.primary)
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(12)
             .navigationTitle("播放设置")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .accessibilityLabel("关闭")
+                }
+            }
+            .navigationDestination(for: SurfaceOnlyPortraitMoreDestination.self) { target in
+                destinationView(for: target)
+            }
+            .navigationDestination(item: $destination) { target in
+                destinationView(for: target)
+            }
         }
         .nativeTopNavigationChrome()
     }
 
-    private var decodeTitle: String {
-        SurfaceOnlyPlaybackFormatText.decodeTitle(for: viewModel.engineDiagnostics)
+    @ViewBuilder
+    private func destinationView(for target: SurfaceOnlyPortraitMoreDestination) -> some View {
+        switch target {
+        case .quality:
+            SurfaceOnlyQualityChoicesPage(
+                qualityStore: qualityStore,
+                closeSheet: close,
+                selectPlayVariant: selectPlayVariant
+            )
+        case .audio:
+            SurfaceOnlyAudioChoicesPage(
+                detailViewModel: detailViewModel,
+                closeSheet: close
+            )
+        case .queue:
+            SurfaceOnlyVideoListenQueuePage(
+                detailViewModel: detailViewModel,
+                closeSheet: close
+            )
+        case .sleepTimer:
+            SurfaceOnlyVideoListenSleepTimerPage(
+                detailViewModel: detailViewModel,
+                closeSheet: close
+            )
+        case .danmaku:
+            SurfaceOnlyDanmakuSettingsPage(
+                detailViewModel: detailViewModel,
+                toggleDanmaku: onToggleDanmaku,
+                usesLandscapePanel: false
+            )
+        case .pipAndBackground:
+            SurfaceOnlyPictureInPictureAndBackgroundPage(
+                libraryStore: libraryStore,
+                viewModel: viewModel,
+                usesLandscapePanel: false
+            )
+        case .diagnosticsAndInfo:
+            SurfaceOnlyPlaybackDiagnosticsAndInfoPage(
+                detailViewModel: detailViewModel,
+                viewModel: viewModel,
+                libraryStore: libraryStore,
+                usesLandscapePanel: false
+            )
+        case .recoveryTest:
+            PlaybackRecoveryTestView(player: viewModel)
+        }
     }
 
-    private var videoFormatTitle: String {
-        SurfaceOnlyPlaybackFormatText.videoFormatTitle(for: viewModel.engineDiagnostics)
+    private var danmakuSummary: String {
+        PlaybackSettingsSummaryFormatter.danmakuSummary(store: detailViewModel.danmakuSettingsRenderStore)
     }
 
-    private var showsVideoListenModeToggle: Bool {
-        detailViewModel.isVideoListenModeEnabled || detailViewModel.canUseVideoListenMode
+    private var pipSummary: String {
+        PlaybackSettingsSummaryFormatter.pipAndBackgroundSummary(libraryStore: libraryStore)
     }
 
-    private var videoListenModeBinding: Binding<Bool> {
-        Binding(
-            get: { detailViewModel.isVideoListenModeEnabled },
-            set: { detailViewModel.setVideoListenModeEnabled($0) }
+    private var diagnosticsSummary: String {
+        PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
+            diagnostics: viewModel.engineDiagnostics,
+            isListenMode: detailViewModel.isVideoListenModeEnabled,
+            forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled
         )
     }
-
-    private var mediaFormatLabel: String {
-        detailViewModel.isVideoListenModeEnabled ? "音频格式" : "视频格式"
-    }
-
-    private var mediaFormatSystemImage: String {
-        detailViewModel.isVideoListenModeEnabled ? "waveform" : "film"
-    }
-
 }
 
-private enum SurfaceOnlyPlaybackFormatText {
+enum SurfaceOnlyPlaybackFormatText {
     static func decodeTitle(for diagnostics: PlayerEngineDiagnostics) -> String {
         var parts = [diagnostics.decodePath.title]
         if diagnostics.hardwareDecodeRequested {
@@ -3659,6 +3653,10 @@ private enum SurfaceOnlyPlaybackFormatText {
         return description.isEmpty ? "未知" : description
     }
 
+    static func dynamicRangeDisplayTitle(for dynamicRange: BiliVideoDynamicRange) -> String {
+        dynamicRangeTitle(for: dynamicRange) ?? "SDR"
+    }
+
     private static func dynamicRangeTitle(for dynamicRange: BiliVideoDynamicRange) -> String? {
         switch dynamicRange {
         case .sdr:
@@ -3685,6 +3683,7 @@ private enum SurfaceOnlyPlaybackFormatText {
 }
 
 private struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
@@ -3697,44 +3696,28 @@ private struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // 宽度取横屏宽度的 40%，并夹在 320...420 之间，避免超宽屏过于空旷。
-            let panelWidth = min(max(proxy.size.width * 0.4, 320), 420)
+            let panelWidth = min(max(proxy.size.width * 0.40, 332), 392)
             let safeArea = Self.safeAreaInsets()
+            let topInset = max(safeArea.top, 10)
+            let bottomInset = max(safeArea.bottom, 10)
+            let trailingInset = max(safeArea.trailing, 10)
             ZStack(alignment: .trailing) {
-                Color.black.opacity(0.18)
+                Color.black.opacity(0.28)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(perform: close)
 
-                panel(width: panelWidth, safeArea: safeArea)
+                panel(width: panelWidth)
+                    .padding(.top, topInset)
+                    .padding(.bottom, bottomInset)
+                    .padding(.trailing, trailingInset)
                     .transition(.move(edge: .trailing))
             }
         }
     }
 
-    /// 面板跟随 App 的深浅色设置；播放器 overlay 可能被强制为深色，这里单独决议。
-    private var resolvedColorScheme: ColorScheme {
-        switch libraryStore.appearanceMode {
-        case .system:
-            // 视频页会为状态栏对比度把窗口强制为深色，窗口 trait 不可用；
-            // 使用系统全局当前 traitCollection 避免硬编码 UIScreen.main。
-            return UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
-        case .light:
-            return .light
-        case .dark:
-            return .dark
-        }
-    }
-
-    private func panel(width: CGFloat, safeArea: EdgeInsets) -> some View {
-        let scheme = resolvedColorScheme
-        let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        let background = Color(UIColor.systemBackground.resolvedColor(with: traits))
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: 0,
-            bottomLeadingRadius: 0,
-            style: .continuous
-        )
+    private func panel(width: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         return VStack(spacing: 0) {
             SurfaceOnlyLandscapeMoreHeader(
                 title: page.title,
@@ -3743,7 +3726,9 @@ private struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                 close: close
             )
 
-            Divider()
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 0.6)
 
             SurfaceOnlyLandscapeMoreContent(
                 page: $page,
@@ -3755,19 +3740,26 @@ private struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                 onToggleDanmaku: onToggleDanmaku,
                 close: close
             )
+            .animation(.easeOut(duration: 0.18), value: page)
         }
-        .padding(.top, safeArea.top)
-        .padding(.trailing, safeArea.trailing)
         .frame(width: width)
         .frame(maxHeight: .infinity)
-        .background(background)
-        .clipShape(shape)
-        .overlay(alignment: .leading) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 0.6)
+        .background {
+            if reduceTransparency {
+                Color(white: 0.11)
+            } else {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    Color.black.opacity(0.56)
+                }
+            }
         }
-        .environment(\.colorScheme, scheme)
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+        }
+        .shadow(color: .black.opacity(0.42), radius: 22, x: 0, y: 10)
+        .environment(\.colorScheme, .dark)
     }
 
     private static func safeAreaInsets() -> EdgeInsets {
@@ -3787,11 +3779,10 @@ private enum SurfaceOnlyLandscapeMoreControlsPage {
     case quality
     case audio
     case queue
-    case playbackOrder
     case sleepTimer
     case danmaku
     case pictureInPictureAndBackground
-    case rate
+    case diagnosticsAndInfo
 
     var title: String {
         switch self {
@@ -3803,16 +3794,14 @@ private enum SurfaceOnlyLandscapeMoreControlsPage {
             return "音质"
         case .queue:
             return "播放列表"
-        case .playbackOrder:
-            return "播放顺序"
         case .sleepTimer:
             return "定时关闭"
         case .danmaku:
             return "弹幕设置"
         case .pictureInPictureAndBackground:
             return "画中画&后台播放"
-        case .rate:
-            return "倍速"
+        case .diagnosticsAndInfo:
+            return "解码与播放信息"
         }
     }
 }
@@ -3834,28 +3823,32 @@ private struct SurfaceOnlyLandscapeMoreHeader: View {
                 if canGoBack {
                     Button(action: goBack) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 32, height: 32)
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.10), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.primary)
                     .contentShape(Circle())
+                    .accessibilityLabel("返回")
                 }
 
                 Spacer()
 
                 Button(action: close) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 32, height: 32)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.10), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .contentShape(Circle())
+                .accessibilityLabel("关闭")
             }
         }
         .frame(height: 48)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
     }
 }
 
@@ -3880,8 +3873,6 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
                 audioPage
             case .queue:
                 queuePage
-            case .playbackOrder:
-                playbackOrderPage
             case .sleepTimer:
                 sleepTimerPage
             case .danmaku:
@@ -3897,42 +3888,56 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
                     viewModel: viewModel,
                     usesLandscapePanel: true
                 )
-            case .rate:
-                ratePage
+            case .diagnosticsAndInfo:
+                SurfaceOnlyPlaybackDiagnosticsAndInfoPage(
+                    detailViewModel: detailViewModel,
+                    viewModel: viewModel,
+                    libraryStore: libraryStore,
+                    usesLandscapePanel: true
+                )
             }
         }
     }
 
     private var rootPage: some View {
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
+                PlaybackSettingsQuickActionsGrid(
+                    detailViewModel: detailViewModel,
+                    libraryStore: libraryStore,
+                    style: .landscapeGlass,
+                    danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
+                    onToggleDanmaku: onToggleDanmaku,
+                    onOpenPiP: { page = .pictureInPictureAndBackground },
+                    onOpenSleepTimer: { page = .sleepTimer },
+                    onOpenQueue: { page = .queue },
+                    onOpenAudio: { page = .audio }
+                )
+
+                PlaybackSettingsInlineSelectorsCard(
+                    detailViewModel: detailViewModel,
+                    viewModel: viewModel,
+                    libraryStore: libraryStore,
+                    style: .landscapeGlass
+                )
+                .padding(12)
+                .surfaceOnlyLandscapeGlassGroup()
+
                 VStack(spacing: 0) {
-                    if detailViewModel.isVideoListenModeEnabled,
-                       !detailViewModel.videoListenAudioVariants.isEmpty {
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "音质",
-                            systemImage: "waveform",
-                            accessory: detailViewModel.videoListenAudioAccessoryTitle,
-                            showsChevron: true
-                        ) {
-                            page = .audio
-                        }
-
-                        Divider().padding(.leading, 44)
-                    } else if qualityStore.hasQualityMenu {
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "清晰度",
-                            systemImage: qualityStore.qualityButtonSystemImage,
-                            accessory: qualityStore.qualityAccessoryButtonTitle,
-                            showsChevron: true
-                        ) {
-                            page = .quality
-                        }
-
-                        Divider().padding(.leading, 44)
-                    }
-
                     if detailViewModel.isVideoListenModeEnabled {
+                        if !detailViewModel.videoListenAudioVariants.isEmpty {
+                            SurfaceOnlyLandscapeMenuRow(
+                                title: "音质",
+                                systemImage: "waveform",
+                                accessory: detailViewModel.videoListenAudioAccessoryTitle,
+                                showsChevron: true
+                            ) {
+                                page = .audio
+                            }
+
+                            Divider().padding(.leading, 44)
+                        }
+
                         SurfaceOnlyLandscapeMenuRow(
                             title: "播放列表",
                             systemImage: "list.bullet",
@@ -3945,17 +3950,6 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
                         Divider().padding(.leading, 44)
 
                         SurfaceOnlyLandscapeMenuRow(
-                            title: "播放顺序",
-                            systemImage: libraryStore.videoListenPlaybackOrder.systemImage,
-                            accessory: libraryStore.videoListenPlaybackOrder.title,
-                            showsChevron: true
-                        ) {
-                            page = .playbackOrder
-                        }
-
-                        Divider().padding(.leading, 44)
-
-                        SurfaceOnlyLandscapeMenuRow(
                             title: "定时关闭",
                             systemImage: "timer",
                             accessory: detailViewModel.videoListenSleepTimerAccessoryTitle,
@@ -3963,109 +3957,61 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
                         ) {
                             page = .sleepTimer
                         }
+                    } else {
+                        if qualityStore.hasQualityMenu {
+                            SurfaceOnlyLandscapeMenuRow(
+                                title: "清晰度",
+                                systemImage: qualityStore.qualityButtonSystemImage,
+                                accessory: qualityStore.qualityAccessoryButtonTitle,
+                                showsChevron: true
+                            ) {
+                                page = .quality
+                            }
 
-                        Divider().padding(.leading, 44)
-                    }
-
-                    if !detailViewModel.isVideoListenModeEnabled {
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "播放顺序",
-                            systemImage: libraryStore.videoPlaybackOrder.systemImage,
-                            accessory: libraryStore.videoPlaybackOrder.title,
-                            showsChevron: true
-                        ) {
-                            page = .playbackOrder
+                            Divider().padding(.leading, 44)
                         }
-
-                        Divider().padding(.leading, 44)
 
                         SurfaceOnlyLandscapeMenuRow(
                             title: "弹幕设置",
                             systemImage: "text.bubble",
-                            accessory: nil,
+                            accessory: PlaybackSettingsSummaryFormatter.danmakuSummary(
+                                store: detailViewModel.danmakuSettingsRenderStore
+                            ),
                             showsChevron: true
                         ) {
                             page = .danmaku
                         }
 
                         Divider().padding(.leading, 44)
-                    }
 
-                    SurfaceOnlyLandscapeMenuRow(
-                        title: "倍速",
-                        systemImage: "speedometer",
-                        accessory: viewModel.playbackRate.title,
-                        showsChevron: true
-                    ) {
-                        page = .rate
-                    }
-
-                    Divider().padding(.leading, 44)
-
-                    if showsVideoListenModeToggle {
-                        SurfaceOnlyLandscapeToggleRow(
-                            title: "听视频",
-                            systemImage: "headphones",
-                            accessory: nil,
-                            isOn: videoListenModeBinding
-                        )
-                        .disabled(detailViewModel.isSwitchingVideoListenMode)
-
-                        Divider().padding(.leading, 44)
-                    }
-
-                    if !detailViewModel.isVideoListenModeEnabled {
                         SurfaceOnlyLandscapeMenuRow(
                             title: "画中画&后台播放",
                             systemImage: "pip",
-                            accessory: nil,
+                            accessory: PlaybackSettingsSummaryFormatter.pipAndBackgroundSummary(
+                                libraryStore: libraryStore
+                            ),
                             showsChevron: true
                         ) {
                             page = .pictureInPictureAndBackground
                         }
                         .accessibilityIdentifier("ui.player.pipAndBackgroundMenu")
-
-                        Divider().padding(.leading, 44)
                     }
-
-                    SurfaceOnlyLandscapeToggleRow(
-                        title: "播放性能诊断",
-                        systemImage: "waveform.path.ecg.rectangle",
-                        accessory: nil,
-                        isOn: Binding(
-                            get: { libraryStore.playerPerformanceOverlayEnabled },
-                            set: { libraryStore.setPlayerPerformanceOverlayEnabled($0) }
-                        )
-                    )
-
-                    Divider().padding(.leading, 44)
-
-                    SurfaceOnlyLandscapeToggleRow(
-                        title: "播放控件边缘遮罩",
-                        systemImage: "rectangle.topthird.inset.filled",
-                        accessory: nil,
-                        isOn: Binding(
-                            get: { libraryStore.playerControlEdgeScrimEnabled },
-                            set: { libraryStore.setPlayerControlEdgeScrimEnabled($0) }
-                        )
-                    )
                 }
                 .surfaceOnlyLandscapeGlassGroup()
 
                 VStack(spacing: 0) {
-                    SurfaceOnlyLandscapeInfoRow(
-                        title: mediaFormatLabel,
-                        systemImage: mediaFormatSystemImage,
-                        value: videoFormatTitle
-                    )
-
-                    Divider().padding(.leading, 44)
-
-                    SurfaceOnlyLandscapeInfoRow(
-                        title: "解码",
+                    SurfaceOnlyLandscapeMenuRow(
+                        title: "解码与播放信息",
                         systemImage: "cpu",
-                        value: decodeTitle
-                    )
+                        accessory: PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
+                            diagnostics: viewModel.engineDiagnostics,
+                            isListenMode: detailViewModel.isVideoListenModeEnabled,
+                            forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled
+                        ),
+                        showsChevron: true
+                    ) {
+                        page = .diagnosticsAndInfo
+                    }
                 }
                 .surfaceOnlyLandscapeGlassGroup()
             }
@@ -4386,7 +4332,7 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
 
 }
 
-private struct SurfaceOnlyLandscapeToggleRow: View {
+struct SurfaceOnlyLandscapeToggleRow: View {
     let title: String
     let systemImage: String
     let accessory: String?
@@ -4492,7 +4438,7 @@ struct SurfaceOnlyLandscapeMenuRow: View {
     }
 }
 
-private struct SurfaceOnlyLandscapeInfoRow: View {
+struct SurfaceOnlyLandscapeInfoRow: View {
     let title: String
     let systemImage: String
     let value: String?
@@ -4561,11 +4507,7 @@ private struct SurfaceOnlyQualityChoicesPage: View {
                 .opacity(item.isDisabled ? 0.45 : 1)
             }
         }
-        .scrollContentBackground(.hidden)
-        .listRowBackground(Color.clear)
-        .listStyle(.plain)
-        .background(Color.clear)
-        .foregroundStyle(.primary)
+        .listStyle(.insetGrouped)
         .navigationTitle("清晰度")
         .navigationBarTitleDisplayMode(.inline)
         .softTopScrollEdgeContainer()
@@ -4614,11 +4556,7 @@ private struct SurfaceOnlyAudioChoicesPage: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .listRowBackground(Color.clear)
-        .listStyle(.plain)
-        .background(Color.clear)
-        .foregroundStyle(.primary)
+        .listStyle(.insetGrouped)
         .navigationTitle("音质")
         .navigationBarTitleDisplayMode(.inline)
         .softTopScrollEdgeContainer()
@@ -4739,11 +4677,7 @@ private struct SurfaceOnlyVideoListenQueuePage: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .listRowBackground(Color.clear)
-        .listStyle(.plain)
-        .background(Color.clear)
-        .foregroundStyle(.primary)
+        .listStyle(.insetGrouped)
         .navigationTitle("播放列表")
         .navigationBarTitleDisplayMode(.inline)
         .softTopScrollEdgeContainer()
@@ -4847,11 +4781,7 @@ private struct SurfaceOnlyVideoListenSleepTimerPage: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .listRowBackground(Color.clear)
-        .listStyle(.plain)
-        .background(Color.clear)
-        .foregroundStyle(.primary)
+        .listStyle(.insetGrouped)
         .navigationTitle("定时关闭")
         .navigationBarTitleDisplayMode(.inline)
         .softTopScrollEdgeContainer()
@@ -5173,13 +5103,16 @@ private struct SurfaceOnlyUIKitMoreControlsButton: UIViewRepresentable {
     }
 }
 
-private extension View {
-    /// 设置抽屉内的分组容器：面板已是纯色，分组不再叠液态玻璃。
+extension View {
+    /// 设置抽屉内的分组容器：面板已是深色悬浮玻璃，分组用轻微半透明卡片层次区分。
     @ViewBuilder
     func surfaceOnlyLandscapeGlassGroup() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         self
-            .background(Color(.secondarySystemGroupedBackground), in: shape)
+            .background(Color.white.opacity(0.08), in: shape)
+            .overlay {
+                shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 0.5)
+            }
     }
 }
 

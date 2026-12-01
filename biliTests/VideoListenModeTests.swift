@@ -816,6 +816,44 @@ final class VideoListenModeTests: XCTestCase {
         XCTAssertNil(viewModel.videoListenSleepTimerTask)
     }
 
+    @MainActor
+    func testStandardVideoModeCanScheduleAndCancelSleepTimer() throws {
+        let defaults = makeUserDefaults()
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let viewModel = makeViewModel(pages: [], libraryStore: libraryStore)
+        XCTAssertEqual(viewModel.playbackContentMode, .video)
+
+        viewModel.setVideoListenSleepTimer(.minutes15)
+        let task = try XCTUnwrap(viewModel.videoListenSleepTimerTask)
+        XCTAssertEqual(viewModel.videoListenSleepTimerOption, .minutes15)
+        XCTAssertNotNil(viewModel.videoListenSleepTimerDeadline)
+
+        viewModel.cancelVideoListenSleepTimer()
+
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertEqual(viewModel.videoListenSleepTimerOption, .off)
+        XCTAssertNil(viewModel.videoListenSleepTimerDeadline)
+        XCTAssertNil(viewModel.videoListenSleepTimerTask)
+    }
+
+    @MainActor
+    func testStandardVideoModeEndOfCurrentSleepTimerOverridesPlaybackOrder() {
+        let defaults = makeUserDefaults()
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        libraryStore.setVideoPlaybackOrder(.singleCycle)
+        let viewModel = makeViewModel(pages: [], libraryStore: libraryStore)
+        XCTAssertEqual(viewModel.playbackContentMode, .video)
+
+        viewModel.setVideoListenSleepTimer(.endOfCurrent)
+        XCTAssertEqual(viewModel.videoListenSleepTimerOption, .endOfCurrent)
+
+        viewModel.handleStandardVideoPlaybackEnded()
+
+        XCTAssertEqual(viewModel.videoListenSleepTimerOption, .off)
+        XCTAssertNil(viewModel.videoListenSleepTimerDeadline)
+        XCTAssertNil(viewModel.videoListenSleepTimerTask)
+    }
+
     private func audioPlayURLData() throws -> PlayURLData {
         let json = """
         {

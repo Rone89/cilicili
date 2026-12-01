@@ -21,6 +21,18 @@ extension VideoDetailViewModel {
 
         recordAutoPlayVisitedKey(for: detail)
 
+        if videoListenSleepTimerOption == .endOfCurrent {
+            cancelVideoListenSleepTimer()
+            stablePlayerViewModel?.pause()
+            PlayerMetricsLog.record(
+                .playbackRecovery,
+                metricsID: detail.bvid,
+                title: detail.title,
+                message: "sleepTimer action=pauseAtEndOfCurrent mode=video"
+            )
+            return
+        }
+
         let order = libraryStore.videoPlaybackOrder
         switch order {
         case .pause:

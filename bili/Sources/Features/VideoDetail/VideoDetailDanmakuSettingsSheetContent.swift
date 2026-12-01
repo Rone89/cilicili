@@ -302,12 +302,13 @@ struct DanmakuSettingsLandscapePanelContent: View {
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return content()
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                Color(.secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
+            .background(Color.white.opacity(0.08), in: shape)
+            .overlay {
+                shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 0.5)
+            }
     }
 }

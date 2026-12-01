@@ -6063,3 +6063,15 @@
 - **构建与验证**：
   - 版本号/构建号：`2.0.1 (237)`（按用户要求暂不安装真机）。
   - 单元测试（`iPhone 18 Pro Max` / iOS 27.0）：`VideoPlaybackOrderPolicyTests` 与 `SystemMiniPlayerCoordinatorTests` 全部通过（`** TEST SUCCEEDED **`）。
+
+## 2026-12-01 参考 LiLite 与 iOS 规范重构视频页播放设置菜单（Build 238）
+
+- **改造内容**：
+  - **普通视频与听视频统一支持定时关闭**：[VideoDetailVideoListenModeActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailVideoListenModeActions.swift) 移除 `setVideoListenSleepTimer` 与到期回调的 `.audioOnly` 限制并在模式切换时保留定时器；[VideoDetailPlaybackCompletionActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailPlaybackCompletionActions.swift) 在普通视频播完回调中优先处理 `.endOfCurrent` 定时暂停。
+  - **双端共享 4 层菜单组件**：新增 [VideoDetailPlaybackSettingsMenu.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift)，提供 4 列快捷操作宫格（普通模式：听视频/弹幕开关/画中画/定时关闭；听视频模式：听视频中/播放列表/定时关闭/音质）、首屏直选倍速与播放顺序胶囊卡片（`PlaybackSettingsInlineSelectorsCard` + `PlaybackSettingsWrappingFlowLayout`）、状态摘要格式化器以及统一收纳低频项的 `SurfaceOnlyPlaybackDiagnosticsAndInfoPage`（「解码与播放信息」子页，含流媒体格式/解码路径/动态范围与硬解优先/性能诊断/边缘遮罩开关）。
+  - **竖屏与横屏容器升级**：[VideoDetailShellSurfaceHost.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 竖屏 `SurfaceOnlyMoreControlsNavigationContent` 及二级子页全面升级为 `.listStyle(.insetGrouped)` + `.medium`/`.large` detents + 顶部原生关闭按钮；横屏 `SurfaceOnlyLandscapeMoreControlsOverlay` 改为全天候强制深色悬浮圆角 Liquid Glass 抽屉（24pt 连续圆角、10pt 四周安全区留白、`.ultraThinMaterial` 暗色磨砂 + 细高光描边、不重排视频画面），并同步更新 [VideoDetailDanmakuSettingsSheetContent.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailDanmakuSettingsSheetContent.swift) 的横屏弹幕卡片样式。
+- **构建与验证（`iPhone 18 Pro Max` / iOS 27.0 模拟器）**：
+  - 版本号/构建号：`2.0.1 (238)`（暂未安装真机）。
+  - 单元测试：`VideoListenModeTests`（含新增普通视频定时关闭预约/取消与「播完本集」覆盖单集循环 2 项测试）与 `VideoPlaybackOrderPolicyTests` 全部通过（`** TEST SUCCEEDED **`）。
+  - UI 测试：`VideoDetailFlowUITests` 5 项设置菜单回归全部通过（`testPortraitMoreControlsOpensDanmakuSettings`、`testVideoDetailQualitySwitchKeepsPlayerSurfaceMounted`、`testVideoDetailMoreControlsToggleBackgroundPlayback`、`testVideoDetailMoreControlsToggleAutoPictureInPictureOnExit`、`testRecoveryEntrySettingPersistsAndControlsPlayerMenu`）。
+  - **真机待测**：竖屏 `.insetGrouped` 动效触感、横屏深色悬浮 Liquid Glass 视觉观感、普通视频定时关闭倒计时与真机横竖屏旋转体验待真机安装验收。

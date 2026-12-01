@@ -190,7 +190,6 @@ extension VideoDetailViewModel {
             cancelVideoListenQueueTasks(resetSession: false)
             videoListenPlaybackSessionStore.removeState(for: detail)
             pendingVideoListenPlaybackSessionState = nil
-            cancelVideoListenSleepTimer()
         }
         updateStablePlayerViewModelIfNeeded(
             resumeTimeOverride: resumeTime,
@@ -212,7 +211,6 @@ extension VideoDetailViewModel {
         isSwitchingVideoListenMode = false
         videoListenPlaybackSessionStore.removeState(for: detail)
         pendingVideoListenPlaybackSessionState = nil
-        cancelVideoListenSleepTimer()
         playbackFallbackMessage = "当前分 P 没有独立音频，已切回视频"
     }
 
@@ -267,7 +265,6 @@ extension VideoDetailViewModel {
         isSwitchingVideoListenMode = false
         videoListenPlaybackSessionStore.removeState(for: detail)
         pendingVideoListenPlaybackSessionState = nil
-        cancelVideoListenSleepTimer()
         let failureDetail = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         playbackFallbackMessage = failureDetail.isEmpty
             ? "听视频播放失败，已切回视频"
@@ -1002,8 +999,6 @@ extension VideoDetailViewModel {
     }
 
     func setVideoListenSleepTimer(_ option: VideoListenSleepTimerOption) {
-        guard option == .off || playbackContentMode == .audioOnly else { return }
-
         videoListenSleepTimerTask?.cancel()
         videoListenSleepTimerTask = nil
         videoListenSleepTimerOption = option
@@ -1021,12 +1016,13 @@ extension VideoDetailViewModel {
                 return
             }
             guard let self,
-                  self.playbackContentMode == .audioOnly,
                   self.videoListenSleepTimerOption == option,
                   self.videoListenSleepTimerDeadline == deadline
             else { return }
             self.stablePlayerViewModel?.pause()
-            self.persistVideoListenPlaybackSession(wantsPlayback: false)
+            if self.playbackContentMode == .audioOnly {
+                self.persistVideoListenPlaybackSession(wantsPlayback: false)
+            }
             self.videoListenSleepTimerTask = nil
             self.videoListenSleepTimerOption = .off
             self.videoListenSleepTimerDeadline = nil
@@ -1034,7 +1030,7 @@ extension VideoDetailViewModel {
                 .playbackRecovery,
                 metricsID: self.detail.bvid,
                 title: self.detail.title,
-                message: "listenSleepTimer expired option=\(option.rawValue)"
+                message: "sleepTimer expired mode=\(self.playbackContentMode) option=\(option.rawValue)"
             )
         }
     }
