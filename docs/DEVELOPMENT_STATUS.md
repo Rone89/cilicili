@@ -6108,3 +6108,17 @@
   - 将两处失败判定收紧为 `cursor.isEmpty || !didAppendComments`（只要本页新增了评论且游标非空即视为正常推进，同时保留空页自动跳过里的 `cursor != previousCursor` 保护）。
   - 在 [DynamicDetailNavigationTests.swift](file:///Users/rayc/Desktop/ccswift/biliTests/DynamicDetailNavigationTests.swift) 新增 `testSessionCursorWithNewCommentsAdvancesWithoutFailure` 及视频分页同游标增量断言。
 - **构建与验证**：递增至 `2.0.1 (243)`，已编译并安装拉起至 `iPhone Duo` 模拟器（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `43991`）；`DynamicDetailNavigationTests` 全套用例已执行，因写 xcresult 收尾超时未输出汇总但日志中无失败。
+
+## 2026-12-01（Build 244 · 视频页相关推荐与默认页签）
+
+- 分支：`main`
+- 版本：`2.0.1 (244)`
+- 已实现：
+  - 视频播放页相关推荐卡片（`VideoCompactListRow` / `VideoCompactCover` / `VideoCompactListTextColumn`）在 `.related` 样式下隐藏封面时长角标、封面播放量角标及下方播放量文案，同时修复 `VideoCoverMetaOverlay` 空 `viewText` 仍触发播放量判定的问题。
+  - 在 `LibraryStore` 新增 `videoDetailDefaultContentTab`（默认 `.detail` 简介页，键名 `cc.bili.videoDetail.defaultContentTab.v1`），并在 `MineDisplaySettingsSection` 的视频详情分组中新增“进入视频页默认打开”（`简介` / `评论`）选择器；`VideoDetailView` 按该设置初始化 `selectedContentTab`（评论定位锚点或显式入参优先），并同步增强 `VideoDetailCommentsRenderStore` / `VideoDetailCommentsUIKitPage` 以确保默认直达评论页时稳定触发首次评论加载。
+  - 在 `biliTests/VideoDetailTabSwipeNavigationTests.swift` 新增默认页签持久化与初始页签解析单元测试。
+- 已验证：
+  - `xcodebuild build-for-testing -project bili.xcodeproj -scheme bili -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO` 编译通过（主目标与测试目标均无错误）。
+  - `make device-install` 构建 Release `2.0.1 (244)`（`app.bamboo2779.brussels691`）并成功安装拉起至真机 `RCe2027`（`00008160-001C311028434036`），按用户要求未安装到模拟器。
+- 待真机确认：
+  - 真机验证相关推荐列表不再显示播放量与时长，以及在显示设置切换默认打开“评论”后进入视频页直达评论区。

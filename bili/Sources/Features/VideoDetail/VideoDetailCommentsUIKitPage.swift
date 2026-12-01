@@ -80,13 +80,31 @@ struct VideoDetailCommentsUIKitPage: View {
             ),
             context: context
         )
-        .commentsSectionLifecycle(
-            taskID: renderPack.store.commentsLoadTaskID(autoLoads: true),
-            actions: CommentsSectionLifecycleActionsBuilder(
-                autoLoads: true,
+        .background {
+            VideoDetailCommentsLifecycleObserver(
+                store: renderPack.store,
                 beginInitialCommentsLoad: renderPack.actions.beginInitialCommentsLoad
             )
-            .actions
-        )
+        }
+    }
+}
+
+@MainActor
+private struct VideoDetailCommentsLifecycleObserver: View {
+    @ObservedObject var store: VideoDetailCommentsRenderStore
+    let beginInitialCommentsLoad: () -> Void
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .commentsSectionLifecycle(
+                taskID: store.commentsLoadTaskID(autoLoads: true),
+                actions: CommentsSectionLifecycleActionsBuilder(
+                    autoLoads: true,
+                    beginInitialCommentsLoad: beginInitialCommentsLoad
+                )
+                .actions
+            )
     }
 }

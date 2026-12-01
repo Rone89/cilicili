@@ -38,7 +38,9 @@ struct VideoCompactListRow: View, Equatable {
                 size: coverSize,
                 maximumPixelLength: coverMaximumPixelLength,
                 cornerRadius: coverCornerRadius,
-                showsBorder: showsCoverBorder
+                showsBorder: showsCoverBorder,
+                showsViewCount: metadataStyle != .related,
+                showsDurationBadge: metadataStyle != .related
             )
 
             VideoCompactListTextColumn(
@@ -107,7 +109,7 @@ struct VideoCompactListPlaceholderRow: View {
     private var metadataPlaceholder: some View {
         switch metadataStyle {
         case .related:
-            placeholderBlock(width: 92, height: 11)
+            placeholderBlock(width: 64, height: 11)
         case .search:
             HStack(spacing: 7) {
                 placeholderBlock(width: 62, height: 11)

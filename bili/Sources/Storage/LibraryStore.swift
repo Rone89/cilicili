@@ -211,6 +211,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var videoDetailLandscapeRotationAutoFullscreenEnabled: Bool
     @Published private(set) var videoDetailDefaultExpandDescriptionEnabled: Bool
     @Published private(set) var videoDetailSwipeTabSwitchEnabled: Bool
+    @Published private(set) var videoDetailDefaultContentTab: VideoDetailContentTab
     @Published private(set) var videoPlaybackOrder: VideoPlaybackOrder
     @Published private(set) var videoListenPlaybackOrder: VideoListenPlaybackOrder
     @Published private(set) var videoListenPlaylistSortOrder: VideoListenPlaylistSortOrder
@@ -331,6 +332,8 @@ final class LibraryStore: ObservableObject {
         "cc.bili.videoDetail.defaultExpandDescriptionEnabled.v1"
     private static let videoDetailSwipeTabSwitchEnabledKey =
         "cc.bili.videoDetail.swipeTabSwitchEnabled.v1"
+    private static let videoDetailDefaultContentTabKey =
+        "cc.bili.videoDetail.defaultContentTab.v1"
     private static let videoPlaybackOrderKey = "cc.bili.playback.videoPlaybackOrder.v1"
     private static let videoListenPlaybackOrderKey = "cc.bili.playback.videoListenPlaybackOrder.v1"
     private static let videoListenPlaylistSortOrderKey = "cc.bili.playback.videoListenPlaylistSortOrder.v1"
@@ -510,6 +513,15 @@ final class LibraryStore: ObservableObject {
     nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
     nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
     nonisolated static let defaultVideoDetailSwipeTabSwitchEnabled = true
+    nonisolated static let defaultVideoDetailDefaultContentTab: VideoDetailContentTab = .detail
+
+    nonisolated static func storedVideoDetailDefaultContentTab(
+        in userDefaults: UserDefaults = .standard
+    ) -> VideoDetailContentTab {
+        userDefaults.string(forKey: videoDetailDefaultContentTabKey)
+            .flatMap(VideoDetailContentTab.init(rawValue:))
+            ?? defaultVideoDetailDefaultContentTab
+    }
     nonisolated static let defaultPlaybackHistorySyncThresholdSeconds = 5
     nonisolated static let supportedPlaybackHistorySyncThresholdSeconds = [5, 10, 30]
     nonisolated static let supportedVideoQualities = BiliVideoQuality.supportedQualities
@@ -865,6 +877,8 @@ final class LibraryStore: ObservableObject {
         self.videoDetailSwipeTabSwitchEnabled =
             Self.boolValue(forKey: Self.videoDetailSwipeTabSwitchEnabledKey, in: userDefaults)
                 ?? Self.defaultVideoDetailSwipeTabSwitchEnabled
+        self.videoDetailDefaultContentTab =
+            Self.storedVideoDetailDefaultContentTab(in: userDefaults)
         self.videoPlaybackOrder =
             userDefaults.string(
                 forKey: Self.videoPlaybackOrderKey
@@ -1688,6 +1702,11 @@ final class LibraryStore: ObservableObject {
     func setVideoDetailSwipeTabSwitchEnabled(_ isEnabled: Bool) {
         videoDetailSwipeTabSwitchEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.videoDetailSwipeTabSwitchEnabledKey)
+    }
+
+    func setVideoDetailDefaultContentTab(_ tab: VideoDetailContentTab) {
+        videoDetailDefaultContentTab = tab
+        userDefaults.set(tab.rawValue, forKey: Self.videoDetailDefaultContentTabKey)
     }
 
     func setVideoPlaybackOrder(_ order: VideoPlaybackOrder) {

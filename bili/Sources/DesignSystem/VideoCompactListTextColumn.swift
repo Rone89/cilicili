@@ -18,7 +18,9 @@ struct VideoCompactListTextColumn: View {
 
             VideoCompactAuthorLabel(display: display, authorStyle: authorStyle)
 
-            VideoCompactMetadataRow(display: display, metadataStyle: metadataStyle)
+            if metadataStyle != .related || !display.publishTimeText.isEmpty {
+                VideoCompactMetadataRow(display: display, metadataStyle: metadataStyle)
+            }
         }
         .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
     }
@@ -51,19 +53,13 @@ private struct VideoCompactMetadataRow: View {
     var body: some View {
         switch metadataStyle {
         case .related:
-            HStack(spacing: 4) {
-                if !display.viewText.isEmpty, display.viewText != "-" {
-                    Text("\(display.viewText)次观看")
-                }
-
-                if !display.publishTimeText.isEmpty {
-                    Text(display.viewText.isEmpty ? display.publishTimeText : "· \(display.publishTimeText)")
-                }
+            if !display.publishTimeText.isEmpty {
+                Text(display.publishTimeText)
+                    .appTypography(.commentMeta, fallback: .caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta)
+                    .lineLimit(1)
             }
-            .appTypography(.commentMeta, fallback: .caption2)
-            .monospacedDigit()
-            .foregroundStyle(CommentPalette.secondaryMeta)
-            .lineLimit(1)
         case .search:
             HStack(spacing: 7) {
                 VideoCompactMetadataLabel(text: display.viewText, systemImage: "play.rectangle")

@@ -11,12 +11,14 @@ struct VideoDetailView: View {
     @Environment(\.videoDetailUsesTransparentNavigationBar) private var usesTransparentNavigationBar
     let seedVideo: VideoItem
     private let playbackOptions: VideoDetailPlaybackOptions
+    private let explicitInitialContentTab: VideoDetailContentTab?
     private let onRequestClose: (() -> Void)?
     private let onPopOne: (() -> Void)?
 
     @StateObject private var holder = VideoDetailViewModelHolder()
     @StateObject private var runtimeSettings = VideoDetailRuntimeSettingsStore()
-    @State private var presentationState = VideoDetailViewPresentationState()
+    @State private var presentationState: VideoDetailViewPresentationState
+    @State private var hasAppliedInitialDefaultTab = false
     @State private var pendingCommentAnchor: VideoCommentAnchor?
     @State private var hidesSystemChrome = false
     @State private var usesAdaptiveStatusBarStyle = false
@@ -27,13 +29,23 @@ struct VideoDetailView: View {
         seedVideo: VideoItem,
         playbackOptions: VideoDetailPlaybackOptions = VideoDetailPlaybackOptions(),
         initialCommentAnchor: VideoCommentAnchor? = nil,
+        initialContentTab: VideoDetailContentTab? = nil,
         onRequestClose: (() -> Void)? = nil,
         onPopOne: (() -> Void)? = nil
     ) {
         self.seedVideo = seedVideo
         self.playbackOptions = playbackOptions
+        self.explicitInitialContentTab = initialContentTab
         self.onRequestClose = onRequestClose
         self.onPopOne = onPopOne
+        let resolvedInitialTab = VideoDetailViewPresentationState.resolveInitialContentTab(
+            explicitTab: initialContentTab,
+            initialCommentAnchor: initialCommentAnchor,
+            defaultTab: LibraryStore.storedVideoDetailDefaultContentTab()
+        )
+        _presentationState = State(
+            initialValue: VideoDetailViewPresentationState(selectedContentTab: resolvedInitialTab)
+        )
         _pendingCommentAnchor = State(initialValue: initialCommentAnchor)
     }
 
@@ -99,7 +111,20 @@ struct VideoDetailView: View {
 
     private var contentLifecycleActions: VideoDetailViewContentLifecycleActions {
         VideoDetailViewContentLifecycleActions(
-            configureViewModel: viewActions.configureViewModel
+            configureViewModel: {
+                if !hasAppliedInitialDefaultTab {
+                    hasAppliedInitialDefaultTab = true
+                    let resolvedTab = VideoDetailViewPresentationState.resolveInitialContentTab(
+                        explicitTab: explicitInitialContentTab,
+                        initialCommentAnchor: pendingCommentAnchor,
+                        defaultTab: dependencies.libraryStore.videoDetailDefaultContentTab
+                    )
+                    if presentationState.selectedContentTab != resolvedTab {
+                        presentationState.selectedContentTab = resolvedTab
+                    }
+                }
+                viewActions.configureViewModel()
+            }
         )
     }
 

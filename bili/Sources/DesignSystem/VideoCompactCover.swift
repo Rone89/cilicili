@@ -8,6 +8,8 @@ struct VideoCompactCover: View, Equatable {
     let showsBorder: Bool
     var borderOpacityScale: Double = 1
     var showsShadow = true
+    var showsViewCount = true
+    var showsDurationBadge = true
 
     static func == (lhs: VideoCompactCover, rhs: VideoCompactCover) -> Bool {
         lhs.display == rhs.display
@@ -17,6 +19,8 @@ struct VideoCompactCover: View, Equatable {
             && lhs.showsBorder == rhs.showsBorder
             && lhs.borderOpacityScale == rhs.borderOpacityScale
             && lhs.showsShadow == rhs.showsShadow
+            && lhs.showsViewCount == rhs.showsViewCount
+            && lhs.showsDurationBadge == rhs.showsDurationBadge
     }
 
     var body: some View {
@@ -25,6 +29,8 @@ struct VideoCompactCover: View, Equatable {
             style: .exactCrop,
             fixedSize: size,
             maximumPixelLength: maximumPixelLength,
+            showsViewCount: showsViewCount,
+            showsDurationBadge: showsDurationBadge,
             metadataInset: 7
         )
         .frame(width: size.width, height: size.height)

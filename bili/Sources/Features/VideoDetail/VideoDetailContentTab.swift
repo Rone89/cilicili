@@ -15,6 +15,15 @@ enum VideoDetailContentTab: String, CaseIterable, Identifiable {
         }
     }
 
+    var pickerTitle: String {
+        switch self {
+        case .detail:
+            return "简介"
+        case .comments:
+            return "评论"
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .detail:

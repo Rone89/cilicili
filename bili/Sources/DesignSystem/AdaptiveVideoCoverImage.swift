@@ -10,6 +10,7 @@ struct AdaptiveVideoCoverImage: View {
     let style: Style
     var fixedSize: CGSize?
     var maximumPixelLength: Int = 1280
+    var showsViewCount = true
     var showsDurationBadge = true
     var usesLightweightDuration = false
     var metadataInset: CGFloat = 8
@@ -54,7 +55,7 @@ struct AdaptiveVideoCoverImage: View {
                 .clipped()
                 .overlay {
                     VideoCoverMetaOverlay(
-                        viewText: display.viewText,
+                        viewText: showsViewCount ? display.viewText : "",
                         durationText: showsDurationBadge && display.durationText != "--:--" ? display.durationText : "",
                         usesLightweightDuration: usesLightweightDuration,
                         horizontalPadding: metadataInset,

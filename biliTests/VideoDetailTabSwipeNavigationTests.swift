@@ -38,6 +38,50 @@ final class VideoDetailTabSwipeNavigationTests: XCTestCase {
         XCTAssertTrue(LibraryStore(userDefaults: defaults).videoDetailSwipeTabSwitchEnabled)
     }
 
+    @MainActor
+    func testDefaultContentTabSettingDefaultsToDetailAndPersists() {
+        let defaults = makeUserDefaults()
+        let store = LibraryStore(userDefaults: defaults)
+
+        XCTAssertEqual(LibraryStore.defaultVideoDetailDefaultContentTab, .detail)
+        XCTAssertEqual(store.videoDetailDefaultContentTab, .detail)
+        XCTAssertEqual(LibraryStore.storedVideoDetailDefaultContentTab(in: defaults), .detail)
+
+        store.setVideoDetailDefaultContentTab(.comments)
+        XCTAssertEqual(store.videoDetailDefaultContentTab, .comments)
+        XCTAssertEqual(LibraryStore.storedVideoDetailDefaultContentTab(in: defaults), .comments)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).videoDetailDefaultContentTab, .comments)
+
+        store.setVideoDetailDefaultContentTab(.detail)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).videoDetailDefaultContentTab, .detail)
+    }
+
+    func testResolveInitialContentTabRespectsDefaultExplicitAndCommentAnchor() {
+        XCTAssertEqual(
+            VideoDetailViewPresentationState.resolveInitialContentTab(defaultTab: .detail),
+            .detail
+        )
+        XCTAssertEqual(
+            VideoDetailViewPresentationState.resolveInitialContentTab(defaultTab: .comments),
+            .comments
+        )
+        XCTAssertEqual(
+            VideoDetailViewPresentationState.resolveInitialContentTab(
+                explicitTab: .detail,
+                defaultTab: .comments
+            ),
+            .detail
+        )
+        XCTAssertEqual(
+            VideoDetailViewPresentationState.resolveInitialContentTab(
+                explicitTab: .detail,
+                initialCommentAnchor: VideoCommentAnchor(rootID: 123, secondaryID: nil),
+                defaultTab: .detail
+            ),
+            .comments
+        )
+    }
+
     func testSystemBackGesturePolicyGatesGlobalSwipeBackToDetailTabOnlyWhenEnabled() {
         // Feature OFF: existing behavior preserved on both tabs for rightward drags,
         // while vertical/leftward content pans are rejected so scroll priority stays safe.

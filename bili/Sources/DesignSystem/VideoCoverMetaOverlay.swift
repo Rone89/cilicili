@@ -18,7 +18,7 @@ struct VideoCoverMetaOverlay: View {
     var bottomPadding: CGFloat = 6
     var playBadge: VideoCoverPlayBadge?
 
-    private var showsViewCount: Bool { showsVideoCoverStats && !viewText.hasPrefix("-") }
+    private var showsViewCount: Bool { showsVideoCoverStats && !viewText.isEmpty && !viewText.hasPrefix("-") }
     private var showsDuration: Bool { showsVideoCoverDurationBadges && !durationText.isEmpty }
 
     var body: some View {

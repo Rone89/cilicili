@@ -211,6 +211,25 @@ struct MineDetailAndCommentSettingsSection: View {
                 )
             }
             .accessibilityIdentifier("settings.display.videoDetailSwipeTabSwitch")
+
+            Picker(
+                selection: Binding(
+                    get: { libraryStore.videoDetailDefaultContentTab },
+                    set: { libraryStore.setVideoDetailDefaultContentTab($0) }
+                )
+            ) {
+                ForEach(VideoDetailContentTab.allCases) { tab in
+                    Text(tab.pickerTitle).tag(tab)
+                }
+            } label: {
+                MineSettingsLabel(
+                    "进入视频页默认打开",
+                    systemImage: "rectangle.split.2x1",
+                    info: "选择进入视频播放页时默认展示简介页还是评论页，默认打开简介页。"
+                )
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.display.videoDetailDefaultContentTab")
         }
 
         Section("评论区") {

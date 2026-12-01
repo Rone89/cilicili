@@ -23,6 +23,7 @@ final class VideoDetailCommentsRenderStore: ObservableObject {
     /// 评论区初次加载的 task 标识：切换视频/分集时重新触发加载。
     func commentsLoadTaskID(autoLoads: Bool) -> String {
         [
+            detail?.aid.map(String.init) ?? "aid-",
             detail?.bvid ?? "",
             detail?.cid.map(String.init) ?? "cid-",
             detail?.pgcEpisodeID.map { "ep\($0)" } ?? "ep-",
