@@ -237,7 +237,11 @@ struct CommentLikeButton: View {
             systemImage: state.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
             isHighlighted: state.isLiked
         )
+        .padding(.vertical, 10)
+        .padding(.horizontal, 6)
         .contentShape(Rectangle())
+        .padding(.vertical, -10)
+        .padding(.trailing, -6)
     }
 
     private var interactionAccountScope: String {

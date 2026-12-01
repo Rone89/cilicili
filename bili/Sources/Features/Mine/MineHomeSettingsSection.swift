@@ -57,6 +57,16 @@ struct MineHomeSettingsSection: View {
             ) {
                 MineSettingsLabel("显示视频封面时长", systemImage: "timer")
             }
+
+            Toggle(
+                isOn: Binding(
+                    get: { libraryStore.showsVideoCoverStats },
+                    set: { libraryStore.setShowsVideoCoverStats($0) }
+                )
+            ) {
+                MineSettingsLabel("封面显示播放量", systemImage: "play.rectangle")
+            }
+            .accessibilityIdentifier("settings.display.videoCoverStats")
         }
 
         Section("动态") {

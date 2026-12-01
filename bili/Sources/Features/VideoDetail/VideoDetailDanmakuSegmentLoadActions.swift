@@ -15,47 +15,27 @@ extension VideoDetailViewModel {
                     cid: cid,
                     segmentIndex: segmentIndex
                 )
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.selectedCID == cid,
-                      self.isDanmakuEnabled,
-                      !self.didFallbackToFullDanmakuLoad,
-                      self.danmakuLoadGeneration == generation
+                guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation)
+                else { return }
+                let sortedSegment = await Task.detached(priority: .utility) {
+                    VideoDetailViewModel.sortedDanmakuItems(result.items)
+                }.value
+                guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation)
                 else { return }
 
                 if result.isClosedByOwner {
                     self.isDanmakuClosedByOwner = true
                 }
+                // Read the current segments and local sends only after the last suspension.
+                let selfSent = (self.danmakuSegmentItems[segmentIndex] ?? []).filter(\.isSelfSent)
+                self.danmakuSegmentItems[segmentIndex] = selfSent.isEmpty
+                    ? sortedSegment
+                    : Self.sortedDanmakuItems(sortedSegment + selfSent)
                 self.loadedDanmakuSegments.insert(segmentIndex)
-                let existingSelfSent = (self.danmakuSegmentItems[segmentIndex] ?? [])
-                    .filter(\.isSelfSent)
-                var snapshotSegments = self.danmakuSegmentItems
-                let rawItems = result.items
-                let (sortedSegment, mergedItems) = await Task.detached(priority: .utility) {
-                    let combined = existingSelfSent.isEmpty ? rawItems : (rawItems + existingSelfSent)
-                    let sortedSegment = VideoDetailViewModel.sortedDanmakuItems(combined)
-                    snapshotSegments[segmentIndex] = sortedSegment
-                    let merged = VideoDetailViewModel.mergedDanmakuItems(from: snapshotSegments)
-                    return (sortedSegment, merged)
-                }.value
-
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.selectedCID == cid,
-                      self.isDanmakuEnabled,
-                      !self.didFallbackToFullDanmakuLoad,
-                      self.danmakuLoadGeneration == generation
-                else { return }
-
-                self.danmakuSegmentItems[segmentIndex] = sortedSegment
-                self.updateDanmakuItems(mergedItems)
+                self.refreshDanmakuItemsFromSegments()
                 self.danmakuState = .loaded
             } catch {
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.selectedCID == cid,
-                      self.isDanmakuEnabled,
-                      self.danmakuLoadGeneration == generation
+                guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation)
                 else { return }
 
                 if segmentIndex == 1, self.danmakuItems.isEmpty, !self.didFallbackToFullDanmakuLoad {
@@ -70,4 +50,16 @@ extension VideoDetailViewModel {
         danmakuSegmentTasks[segmentIndex] = task
     }
 
+    private func canApplyDanmakuSegment(cid: Int, segmentIndex: Int, generation: Int) -> Bool {
+        guard !Task.isCancelled,
+              !isPlaybackInvalidatedForNavigation,
+              selectedCID == cid,
+              isDanmakuEnabled,
+              !didFallbackToFullDanmakuLoad,
+              danmakuLoadGeneration == generation
+        else { return false }
+
+        guard let currentSegment = lastDanmakuScheduleKey?.segmentIndex else { return true }
+        return retainedDanmakuSegmentRange(around: currentSegment).contains(segmentIndex)
+    }
 }

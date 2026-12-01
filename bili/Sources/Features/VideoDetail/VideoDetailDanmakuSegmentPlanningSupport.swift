@@ -33,13 +33,18 @@ extension VideoDetailViewModel {
 
     func trimRetainedDanmakuSegments(around segmentIndex: Int) {
         guard !danmakuSegmentItems.isEmpty else { return }
-        let retainedRange = isDanmakuUnderPlaybackLoad
-            ? max(1, segmentIndex - 1)...(segmentIndex + 1)
-            : max(1, segmentIndex - 2)...(segmentIndex + 3)
+        let retainedRange = retainedDanmakuSegmentRange(around: segmentIndex)
         let removableSegments = danmakuSegmentItems.keys.filter { !retainedRange.contains($0) }
         guard !removableSegments.isEmpty else { return }
         removableSegments.forEach { danmakuSegmentItems[$0] = nil }
+        loadedDanmakuSegments.subtract(removableSegments)
         refreshDanmakuItemsFromSegments()
+    }
+
+    func retainedDanmakuSegmentRange(around segmentIndex: Int) -> ClosedRange<Int> {
+        isDanmakuUnderPlaybackLoad
+            ? max(1, segmentIndex - 1)...(segmentIndex + 1)
+            : max(1, segmentIndex - 2)...(segmentIndex + 3)
     }
 
     func danmakuSegmentIndex(for playbackTime: TimeInterval) -> Int {

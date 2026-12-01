@@ -233,6 +233,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var videoCoverBadgeShadowOpacity: Double
     @Published private(set) var videoCoverBottomScrimEnabled: Bool
     @Published private(set) var showsVideoCoverDurationBadges: Bool
+    @Published private(set) var showsVideoCoverStats: Bool
     @Published private(set) var remoteImageDiagnosticsEnabled: Bool
     @Published private(set) var force120HzScrollingEnabled: Bool
     @Published private(set) var visibleRootTabs: [AppTab]
@@ -918,6 +919,7 @@ final class LibraryStore: ObservableObject {
         self.showsVideoCoverDurationBadges =
             userDefaults.object(forKey: Self.videoCoverDurationBadgesEnabledKey) as? Bool
             ?? VideoCoverDurationBadgeSettings.defaultIsEnabled
+        self.showsVideoCoverStats = userDefaults.bool(forKey: VideoCoverStatsSettings.storageKey)
         for key in Self.retiredExperimentKeys where userDefaults.object(forKey: key) != nil {
             userDefaults.removeObject(forKey: key)
         }
@@ -1808,6 +1810,11 @@ final class LibraryStore: ObservableObject {
     func setShowsVideoCoverDurationBadges(_ isEnabled: Bool) {
         showsVideoCoverDurationBadges = isEnabled
         userDefaults.set(isEnabled, forKey: Self.videoCoverDurationBadgesEnabledKey)
+    }
+
+    func setShowsVideoCoverStats(_ isEnabled: Bool) {
+        showsVideoCoverStats = isEnabled
+        userDefaults.set(isEnabled, forKey: VideoCoverStatsSettings.storageKey)
     }
 
     func setRemoteImageDiagnosticsEnabled(_ isEnabled: Bool) {

@@ -88,7 +88,6 @@ struct VideoCardBorderedCompactBody: View, Equatable {
     }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let display: VideoCardDisplayModel
     let coverSize: CGSize
     var usesGenericAuthorIcon = false
@@ -97,7 +96,6 @@ struct VideoCardBorderedCompactBody: View, Equatable {
     var showsCoverDurationBadge = true
     var usesHomeTypography = false
     var usesLightweightCoverDuration = false
-    @State private var coverLoadedState = VideoCoverLoadedState()
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.display == rhs.display
@@ -160,24 +158,14 @@ struct VideoCardBorderedCompactBody: View, Equatable {
             style: .exactCrop,
             fixedSize: coverSize,
             maximumPixelLength: 480,
-            onPhaseChange: coverPhaseChangeHandler
+            showsDurationBadge: showsCoverDurationBadge,
+            usesLightweightDuration: usesLightweightCoverDuration,
+            metadataInset: usesLightweightCoverDuration ? 6 : 7
         )
+        .transformEnvironment(\.showsVideoCoverStats) { isEnabled in
+            isEnabled = isEnabled && leadingMetadata != .viewCount
+        }
         .frame(width: coverSize.width, height: coverSize.height)
-        .overlay {
-            if showsLoadedDurationBadge {
-                VideoCoverBottomScrim()
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if showsLoadedDurationBadge {
-                VideoCoverDurationBadge(
-                    display.durationText,
-                    maxWidth: max(coverSize.width - 14, 1),
-                    style: usesLightweightCoverDuration ? .lightweight : .capsule
-                )
-                .padding(usesLightweightCoverDuration ? 6 : 7)
-            }
-        }
         .clipShape(shape)
         .unifiedVideoCoverBorder(in: shape)
     }
@@ -241,26 +229,9 @@ struct VideoCardBorderedCompactBody: View, Equatable {
     private var leadingMetadataSystemImage: String {
         switch leadingMetadata {
         case .viewCount:
-            return "play.fill"
+            return "play.rectangle"
         case .duration:
             return "clock"
-        }
-    }
-
-    private var showsLoadedDurationBadge: Bool {
-        showsCoverDurationBadge
-            && showsVideoCoverDurationBadges
-            && !display.durationText.isEmpty
-            && coverLoadedState.isLoaded(identity: display.coverLoadIdentity)
-    }
-
-    private var coverPhaseChangeHandler: ((RemoteImageLoadingPhase) -> Void)? {
-        guard showsCoverDurationBadge,
-              showsVideoCoverDurationBadges,
-              !display.durationText.isEmpty
-        else { return nil }
-        return { phase in
-            coverLoadedState.update(phase: phase, identity: display.coverLoadIdentity)
         }
     }
 

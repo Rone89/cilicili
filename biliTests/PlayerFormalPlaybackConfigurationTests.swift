@@ -687,6 +687,22 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     }
 
     @MainActor
+    func testVideoCoverStatsDefaultOffAndPersistIndependentlyOfDuration() {
+        let defaults = makeUserDefaults()
+        let store = LibraryStore(userDefaults: defaults)
+
+        XCTAssertFalse(RootRuntimeSettingsSnapshot(libraryStore: store).showsVideoCoverStats)
+        store.setShowsVideoCoverStats(true)
+
+        let restored = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(RootRuntimeSettingsSnapshot(libraryStore: restored).showsVideoCoverStats)
+        XCTAssertFalse(restored.showsVideoCoverDurationBadges)
+
+        restored.setShowsVideoCoverStats(false)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).showsVideoCoverStats)
+    }
+
+    @MainActor
     func testLibraryStoreDefaultsVideoDetailAutoplayOnAndPersistsSelection() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)

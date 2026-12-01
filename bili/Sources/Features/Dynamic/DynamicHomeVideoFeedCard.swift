@@ -25,7 +25,7 @@ struct DynamicHomeVideoFeedCard: View {
                     .padding(.horizontal, horizontalContentInset)
 
                     if let videoDisplay = display.videoDisplay {
-                        DynamicFeedVideoCover(video: video, display: videoDisplay)
+                        DynamicFeedVideoCover(display: videoDisplay)
                     }
                 }
                 .contentShape(Rectangle())

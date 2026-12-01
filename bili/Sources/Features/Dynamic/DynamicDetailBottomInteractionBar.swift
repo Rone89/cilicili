@@ -3,6 +3,7 @@ import SwiftUI
 struct DynamicDetailBottomInteractionBar: ToolbarContent {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let display: DynamicFeedCardDisplayModel
     let initialIsLiked: Bool
@@ -10,6 +11,7 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
     let commentCount: Int
     let canComment: Bool
     let openComment: () -> Void
+    let onLikeStateChange: ((DynamicLikeDisplayState) -> Void)?
 
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
@@ -21,7 +23,8 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
         initialLikeCount: Int,
         commentCount: Int,
         canComment: Bool,
-        openComment: @escaping () -> Void
+        openComment: @escaping () -> Void,
+        onLikeStateChange: ((DynamicLikeDisplayState) -> Void)? = nil
     ) {
         self.display = display
         self.initialIsLiked = initialIsLiked
@@ -29,6 +32,7 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
         self.commentCount = commentCount
         self.canComment = canComment
         self.openComment = openComment
+        self.onLikeStateChange = onLikeStateChange
         _likeState = State(initialValue: DynamicLikeDisplayState(
             isLiked: initialIsLiked,
             likeCount: initialLikeCount
@@ -38,22 +42,29 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
     @ToolbarContentBuilder
     var body: some ToolbarContent {
         ToolbarItem(placement: .bottomBar) {
-            likeButton
-        }
-        ToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItem(placement: .bottomBar) {
             commentButton
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItem(placement: .bottomBar) {
+        ToolbarItemGroup(placement: .bottomBar) {
+            likeButton
             shareButton
         }
     }
 
     private var likeButton: some View {
         Button(action: toggleLike) {
-            Image(systemName: "hand.thumbsup")
-                .font(.body)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .font(.body)
+                    .symbolEffect(.bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
+                if likeState.likeCount > 0 {
+                    Text(BiliFormatters.compactCount(likeState.likeCount))
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(likeState.likeCount)))
+                }
+            }
+            .padding(.horizontal, 4)
         }
         .controlSize(.small)
         .imageScale(.medium)
@@ -68,6 +79,9 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
             guard !isMutatingLike else { return }
             likeState = state
         }
+        .onChange(of: likeState) { _, newState in
+            onLikeStateChange?(newState)
+        }
         .alert("操作失败", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -80,13 +94,15 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
 
     private var commentButton: some View {
         Button(action: openComment) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: "square.and.pencil")
                     .font(.body)
-                Text("点击发送电波")
-                    .font(.body)
+                Text("发一条友善的电波…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
         }
         .controlSize(.small)
         .imageScale(.medium)

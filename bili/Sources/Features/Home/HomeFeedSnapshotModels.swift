@@ -34,6 +34,7 @@ nonisolated struct HomeFeedCachedOwner: Codable, Sendable {
 
 nonisolated struct HomeFeedCachedStat: Codable, Sendable {
     let view: Int?
+    let danmaku: Int?
     let reply: Int?
     let like: Int?
     let coin: Int?

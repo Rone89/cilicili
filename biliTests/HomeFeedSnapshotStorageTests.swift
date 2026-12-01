@@ -4,6 +4,39 @@ import XCTest
 
 @MainActor
 final class HomeFeedSnapshotStorageTests: XCTestCase {
+    func testAppRecommendationSecondCoverCountIsNeverUsedAsPlayCount() throws {
+        let data = Data(#"{"bvid":"BV1demo","title":"视频","cover_left_text_2":"46"}"#.utf8)
+        let video = try XCTUnwrap(JSONDecoder.bili.decode(RecommendFeedItem.self, from: data).asVideoItem())
+
+        XCTAssertNil(video.stat?.view)
+        XCTAssertEqual(video.stat?.danmaku, 46)
+    }
+
+    func testCoverCountsArePreservedThroughHomeSnapshotAndLegacyStatsStillDecode() throws {
+        let data = Data(#"{"bvid":"BV1demo","title":"视频","stat":{"view":18000,"reply":21},"cover_left_text_2":"1.2万弹幕"}"#.utf8)
+        let video = try XCTUnwrap(JSONDecoder.bili.decode(RecommendFeedItem.self, from: data).asVideoItem())
+        let cached = HomeFeedCachedStat(stat: try XCTUnwrap(video.stat))
+        let restored = try JSONDecoder().decode(HomeFeedCachedStat.self, from: JSONEncoder().encode(cached))
+
+        XCTAssertEqual(restored.videoStat.view, 18_000)
+        XCTAssertEqual(restored.videoStat.danmaku, 12_000)
+        XCTAssertEqual(restored.videoStat.reply, 21)
+
+        let legacy = try JSONDecoder().decode(HomeFeedCachedStat.self, from: Data(#"{"view":42}"#.utf8))
+        XCTAssertEqual(legacy.videoStat.view, 42)
+        XCTAssertNil(legacy.videoStat.danmaku)
+    }
+
+    func testDynamicArchiveShowsCompactCoverCountsWithoutUsingCommentCount() throws {
+        let data = Data(#"{"bvid":"BV1xx411c7mD","title":"视频","stat":{"play":"2.2万","danmaku":"1.1万","reply":3}}"#.utf8)
+        let archive = try JSONDecoder.bili.decode(DynamicArchive.self, from: data)
+        let video = try XCTUnwrap(archive.asVideoItem(author: nil))
+
+        XCTAssertEqual(video.stat?.view, 22_000)
+        XCTAssertEqual(video.stat?.danmaku, 11_000)
+        XCTAssertEqual(video.stat?.reply, 3)
+    }
+
     func testRapidSavesCoalesceToLatestAndAllIOStaysOffMainThread() async throws {
         let recorder = SnapshotIORecorder()
         let storage = recorder.storage()

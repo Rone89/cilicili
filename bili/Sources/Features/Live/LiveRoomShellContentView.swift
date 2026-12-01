@@ -248,6 +248,30 @@ struct LiveRoomVisualBackdrop: View {
     }
 }
 
+struct LiveRoomChatFollowState {
+    private(set) var followsLatest = true
+    private var isUserScrolling = false
+
+    var shouldScrollToLatest: Bool { followsLatest && !isUserScrolling }
+
+    mutating func update(phase: ScrollPhase, distanceToBottom: CGFloat) {
+        switch phase {
+        case .interacting, .decelerating:
+            isUserScrolling = true
+        case .idle where isUserScrolling:
+            isUserScrolling = false
+            followsLatest = distanceToBottom <= 32
+        default:
+            break
+        }
+    }
+
+    mutating func jumpToLatest() {
+        followsLatest = true
+        isUserScrolling = false
+    }
+}
+
 private struct LiveRoomPlainDanmakuTimeline: View {
     @ObservedObject var renderState: LiveRoomChatTimelineState
     let isDanmakuEnabled: Bool
@@ -255,15 +279,11 @@ private struct LiveRoomPlainDanmakuTimeline: View {
     var additionalBottomInset: CGFloat = 0
     var usesDarkForeground = true
     let onEnableDanmaku: () -> Void
-    @State private var followsLatest = true
+    @State private var followState = LiveRoomChatFollowState()
     private let bottomAnchorID = "live-room-plain-danmaku-bottom"
 
     private var visibleItems: ArraySlice<DanmakuItem> {
         renderState.snapshot.items.suffix(120)
-    }
-
-    private var latestAnchorID: String {
-        "\(bottomAnchorID)-\(renderState.snapshot.itemsRevision)"
     }
 
     private var bottomContentInset: CGFloat {
@@ -275,18 +295,22 @@ private struct LiveRoomPlainDanmakuTimeline: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if !isDanmakuEnabled || !renderState.snapshot.isEnabled {
-                Button(action: onEnableDanmaku) {
-                    Label("开启弹幕", systemImage: "text.bubble")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                ContentUnavailableView {
+                    Label("弹幕已关闭", systemImage: "text.bubble")
+                } actions: {
+                    Button("开启弹幕", action: onEnableDanmaku)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(usesDarkForeground ? Color.white : Color.primary)
-                .biliRegularGlassEffect(interactive: true, in: Capsule())
-                .padding(.trailing, 12)
-                .padding(.bottom, bottomContentInset + LiveRoomChatLayoutMetrics.chatOverlaySpacing)
-                .accessibilityLabel("开启直播弹幕")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if visibleItems.isEmpty {
+                LiveRoomDanmakuEmptyState(
+                    phase: renderState.snapshot.connectionPhase,
+                    error: renderState.snapshot.connectionError,
+                    isLoadingHistory: renderState.snapshot.isLoadingHistory,
+                    historyError: renderState.snapshot.historyError
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     if let connectionNotice {
@@ -330,7 +354,8 @@ private struct LiveRoomPlainDanmakuTimeline: View {
 
                     Color.clear
                         .frame(height: 1)
-                        .id(latestAnchorID)
+                        .accessibilityHidden(true)
+                        .id(bottomAnchorID)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
@@ -338,30 +363,36 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                 .padding(.bottom, bottomContentInset)
             }
             .scrollIndicators(.hidden)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 4)
-                    .onChanged { _ in followsLatest = false }
-            )
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onScrollPhaseChange { _, phase, context in
+                let wasFollowing = followState.shouldScrollToLatest
+                let distanceToBottom = context.geometry.contentSize.height - context.geometry.visibleRect.maxY
+                followState.update(phase: phase, distanceToBottom: distanceToBottom)
+                if !wasFollowing, followState.shouldScrollToLatest {
+                    scrollToLatest(using: proxy)
+                }
+            }
             .onAppear {
-                scrollToLatest(using: proxy, anchorID: latestAnchorID)
+                scrollToLatest(using: proxy)
             }
             .onChange(of: renderState.snapshot.itemsRevision) { _, _ in
-                guard followsLatest else { return }
-                scrollToLatest(using: proxy, anchorID: latestAnchorID)
+                scrollToLatest(using: proxy)
             }
             .overlay(alignment: .bottomTrailing) {
-                if !followsLatest {
+                if !followState.followsLatest {
                     Button {
-                        followsLatest = true
-                        scrollToLatest(using: proxy, anchorID: latestAnchorID)
+                        followState.jumpToLatest()
+                        scrollToLatest(using: proxy)
                     } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 38, height: 38)
+                        Label("最新弹幕", systemImage: "arrow.down.to.line")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(usesDarkForeground ? Color.white : Color.primary)
-                    .biliRegularGlassEffect(interactive: true, in: Circle())
+                    .biliRegularGlassEffect(interactive: true, in: Capsule())
                     .padding(.trailing, 12)
                     .padding(.bottom, bottomContentInset + LiveRoomChatLayoutMetrics.chatOverlaySpacing)
                     .accessibilityLabel("回到最新弹幕")
@@ -370,9 +401,11 @@ private struct LiveRoomPlainDanmakuTimeline: View {
         }
     }
 
-    private func scrollToLatest(using proxy: ScrollViewProxy, anchorID: String) {
+    private func scrollToLatest(using proxy: ScrollViewProxy) {
+        guard followState.shouldScrollToLatest else { return }
         DispatchQueue.main.async {
-            proxy.scrollTo(anchorID, anchor: .bottom)
+            guard followState.shouldScrollToLatest else { return }
+            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
         }
     }
 }
@@ -398,6 +431,8 @@ private struct LiveRoomPlainDanmakuRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .commentCopyContextMenu(text: item.text, title: "复制弹幕")
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -471,7 +506,7 @@ private enum LiveRoomContentTab: String, CaseIterable, Identifiable {
         case .chat:
             return "聊天"
         case .info:
-            return "直播间"
+            return "简介"
         case .settings:
             return "设置"
         }
@@ -486,7 +521,7 @@ private struct LiveRoomPortraitLayoutView: View {
 
     @State private var selectedTab: LiveRoomContentTab = .chat
 
-    private let bottomActionBarHeight: CGFloat = 40
+    private let bottomActionBarHeight: CGFloat = 44
 
     private var bottomActionBarInset: CGFloat {
         max(state.bottomSafeAreaInset, 10)
@@ -506,7 +541,6 @@ private struct LiveRoomPortraitLayoutView: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     roomSummary
-                    Divider()
                     sectionPicker
                     selectedContent
                 }
@@ -520,7 +554,7 @@ private struct LiveRoomPortraitLayoutView: View {
             )
 
             bottomActionBar
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
                 .padding(.bottom, bottomActionBarInset)
         }
         .background(LiveRoomTheme.background)
@@ -528,42 +562,54 @@ private struct LiveRoomPortraitLayoutView: View {
     }
 
     private var roomSummary: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(viewModel.title)
+                .appTypography(.liveRoomTitle, fallback: .headline)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+                .commentCopyContextMenu(text: viewModel.title, title: "复制标题")
+
+            HStack(spacing: 10) {
                 PlaybackDetailOwnerAvatar(
                     owner: viewModel.anchorOwner,
                     fallbackURLString: viewModel.anchorFace,
                     side: 36,
                     pixelSize: 96
                 )
-                Text(viewModel.anchorName)
-                    .appTypography(
-                        .commentAuthor,
-                        fallback: .subheadline.weight(.semibold)
-                    )
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(liveStatusText)
-                    .appTypography(.metadata, fallback: .caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(viewModel.anchorName)
+                        .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    liveStatus
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 followButton
             }
-
-            Text(viewModel.title)
-                .appTypography(.liveRoomTitle, fallback: .system(size: 16, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
-    private var liveStatusText: String {
-        viewModel.isLive ? viewModel.onlineText : "未开播"
+    private var liveStatus: some View {
+        HStack(spacing: 8) {
+            Label(
+                viewModel.isLive ? "直播中" : "未开播",
+                systemImage: viewModel.isLive ? "dot.radiowaves.left.and.right" : "pause.circle"
+            )
+            .fontWeight(.semibold)
+            .foregroundStyle(viewModel.isLive ? themeTintColor : Color.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            if viewModel.isLive, viewModel.onlineActionText != "-" {
+                Text(viewModel.onlineText)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .font(.caption)
     }
 
     private var followButton: some View {
@@ -579,32 +625,14 @@ private struct LiveRoomPortraitLayoutView: View {
     }
 
     private var sectionPicker: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                ForEach(LiveRoomContentTab.allCases) { tab in
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        Text(tab.title)
-                            .font(.subheadline.weight(selectedTab == tab ? .semibold : .regular))
-                            .foregroundStyle(selectedTab == tab ? Color.primary : Color.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .overlay(alignment: .bottom) {
-                                if selectedTab == tab {
-                                    Capsule().fill(themeTintColor).frame(height: 2)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
-                }
+        Picker("直播间内容", selection: $selectedTab) {
+            ForEach(LiveRoomContentTab.allCases) { tab in
+                Text(tab.title).tag(tab)
             }
-            .padding(.horizontal, 6)
-            Divider()
         }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder
@@ -616,16 +644,16 @@ private struct LiveRoomPortraitLayoutView: View {
                 isDanmakuEnabled: viewModel.isDanmakuEnabled,
                 bottomSafeAreaInset: 0,
                 usesDarkForeground: false,
-                onEnableDanmaku: viewModel.toggleDanmaku
+                onEnableDanmaku: { viewModel.setDanmakuEnabled(true) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case .info:
             LiveRoomSimpleLiveInfoPane(viewModel: viewModel)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case .settings:
             LiveRoomSimpleLiveSettingsPane(viewModel: viewModel)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
@@ -641,10 +669,7 @@ private struct LiveRoomPortraitLayoutView: View {
                 .biliRegularGlassEffect(interactive: true, in: Circle())
                 .accessibilityLabel("返回")
 
-                liveActionButton(title: "刷新", systemImage: "arrow.clockwise") {
-                    viewModel.refreshLiveToLatest()
-                }
-
+                liveEdgeAction
                 liveShareAction
                 roomActions
             }
@@ -676,20 +701,29 @@ private struct LiveRoomPortraitLayoutView: View {
             .contentShape(Circle())
     }
 
-    private func liveActionButton(
-        title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .frame(height: bottomActionBarHeight)
+    private var liveEdgeAction: some View {
+        Button(action: viewModel.refreshLiveToLatest) {
+            HStack(spacing: 6) {
+                if viewModel.isRefreshingLiveEdge {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .accessibilityHidden(true)
+                }
+                Text(viewModel.isRefreshingLiveEdge ? "正在同步…" : "回到直播")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .font(.footnote.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: bottomActionBarHeight)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .biliRegularGlassEffect(interactive: true, in: Capsule())
+        .disabled(viewModel.isRefreshingLiveEdge)
     }
 
     @ViewBuilder
@@ -700,14 +734,11 @@ private struct LiveRoomPortraitLayoutView: View {
                 subject: Text(viewModel.title),
                 message: Text("来自哔哩哔哩的直播间")
             ) {
-                Label("分享", systemImage: "square.and.arrow.up")
-                    .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: bottomActionBarHeight)
+                bottomActionIcon("square.and.arrow.up")
             }
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
-            .biliRegularGlassEffect(interactive: true, in: Capsule())
+            .biliRegularGlassEffect(interactive: true, in: Circle())
             .accessibilityLabel("分享直播间")
         }
     }
@@ -719,9 +750,6 @@ private struct LiveRoomSimpleLiveInfoPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("直播间信息")
-                    .font(.headline)
-
                 detailRow("主播", value: viewModel.anchorName)
                 detailRow("房间号", value: String(viewModel.roomID))
                 detailRow("热度", value: viewModel.onlineText)
@@ -820,10 +848,7 @@ private struct LiveRoomSimpleLiveSettingsPane: View {
     private var danmakuEnabledBinding: Binding<Bool> {
         Binding(
             get: { viewModel.isDanmakuEnabled },
-            set: { shouldEnable in
-                guard shouldEnable != viewModel.isDanmakuEnabled else { return }
-                viewModel.toggleDanmaku()
-            }
+            set: viewModel.setDanmakuEnabled
         )
     }
 
@@ -1057,28 +1082,19 @@ private struct LiveRoomDanmakuEmptyState: View {
     let historyError: String?
 
     var body: some View {
-        VStack(spacing: 10) {
+        Group {
             if showsLoadingIndicator {
-                ProgressView()
-                    .tint(foregroundColor)
+                ProgressView(title)
             } else {
-                Image(systemName: systemImage)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(foregroundColor)
-            }
-
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(primaryTextColor)
-
-            if let subtitle {
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(foregroundColor)
-                    .multilineTextAlignment(.center)
+                ContentUnavailableView {
+                    Label(title, systemImage: systemImage)
+                } description: {
+                    if let subtitle {
+                        Text(subtitle)
+                    }
+                }
             }
         }
-        .padding(.horizontal, 28)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -1151,13 +1167,6 @@ private struct LiveRoomDanmakuEmptyState: View {
             .joined(separator: "，")
     }
 
-    private var primaryTextColor: Color {
-        .primary
-    }
-
-    private var foregroundColor: Color {
-        .secondary
-    }
 }
 
 private struct LiveRoomDanmakuBubble: View {

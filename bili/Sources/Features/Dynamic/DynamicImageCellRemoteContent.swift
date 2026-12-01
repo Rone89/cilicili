@@ -39,9 +39,21 @@ struct DynamicImageCellRemoteContent: View {
                 )
             }
 
+            if showsLongImage || mediaBadgeText != nil {
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.36)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 44)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .allowsHitTesting(false)
+            }
+
             DynamicImageBadgeRow(
                 mediaBadgeText: mediaBadgeText,
-                showsLongImage: showsLongImage
+                showsLongImage: showsLongImage,
+                outerCornerRadius: cornerRadius
             )
             .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)

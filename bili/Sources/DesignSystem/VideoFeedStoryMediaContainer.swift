@@ -1,9 +1,7 @@
 import SwiftUI
 
 struct VideoFeedStoryMediaContainer: View {
-    @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let display: VideoCardDisplayModel
-    @State private var coverLoadedState = VideoCoverLoadedState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -33,52 +31,11 @@ struct VideoFeedStoryMediaContainer: View {
         return Color.clear
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .overlay {
-                ZStack(alignment: .bottom) {
-                    AdaptiveVideoCoverImage(
-                        display: display,
-                        style: .exactCrop,
-                        onPhaseChange: { phase in
-                            coverLoadedState.update(phase: phase, identity: display.coverLoadIdentity)
-                        }
-                    )
-
-                    if coverLoadedState.isLoaded(identity: display.coverLoadIdentity) {
-                        coverBottomScrim
-                        coverMetaOverlay
-                    }
-                }
+                AdaptiveVideoCoverImage(display: display, style: .exactCrop, metadataInset: 12)
             }
             .frame(maxWidth: .infinity)
             .clipped()
             .clipShape(shape)
             .unifiedVideoCoverBorder(in: shape)
-    }
-
-    private var coverMetaOverlay: some View {
-        HStack(spacing: 8) {
-            if !display.viewText.isEmpty {
-                VideoCoverGlassBadge {
-                    Label(display.viewText, systemImage: "play.fill")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            if showsVideoCoverDurationBadges, !display.durationText.isEmpty {
-                VideoCoverDurationBadge(display.durationText)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .clipped()
-    }
-
-    @ViewBuilder
-    private var coverBottomScrim: some View {
-        if !display.viewText.isEmpty || (showsVideoCoverDurationBadges && !display.durationText.isEmpty) {
-            VideoCoverBottomScrim()
-        }
     }
 }

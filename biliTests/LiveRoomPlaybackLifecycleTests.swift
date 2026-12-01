@@ -107,6 +107,38 @@ final class LiveRoomPlaybackLifecycleTests: XCTestCase {
         XCTAssertFalse(viewModel.isShowingLiveDanmakuSettings)
     }
 
+    func testDanmakuToggleKeepsPreferenceVideoOverlayAndChatInSync() {
+        let defaultsName = "LiveRoomDanmakuToggleTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let viewModel = makeViewModel(defaults: defaults, keychainService: defaultsName)
+        XCTAssertTrue(viewModel.isDanmakuEnabled)
+        viewModel.libraryStore.setDanmakuEnabled(false)
+        let chat = LiveRoomChatTimelineState(
+            store: viewModel.liveDanmakuRenderStore,
+            rotationState: viewModel.liveRotationSurfaceAlignmentState
+        )
+
+        for expected in [true, false] {
+            chat.setUpdatesDeferred(true)
+            viewModel.toggleDanmaku()
+            chat.setUpdatesDeferred(false)
+
+            XCTAssertEqual(viewModel.libraryStore.danmakuEnabled, expected)
+            XCTAssertEqual(viewModel.isDanmakuEnabled, expected)
+            XCTAssertEqual(viewModel.liveDanmakuRenderStore.isEnabled, expected)
+            XCTAssertEqual(chat.snapshot.isEnabled, expected)
+        }
+
+        chat.setUpdatesDeferred(true)
+        viewModel.setDanmakuEnabled(true)
+        viewModel.setDanmakuEnabled(true)
+        chat.setUpdatesDeferred(false)
+
+        XCTAssertTrue(chat.snapshot.isEnabled)
+        XCTAssertTrue(makeViewModel(defaults: defaults, keychainService: defaultsName).isDanmakuEnabled)
+    }
+
     private func makeViewModel(defaults: UserDefaults, keychainService: String) -> LiveRoomViewModel {
         let libraryStore = LibraryStore(userDefaults: defaults)
         let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: keychainService))

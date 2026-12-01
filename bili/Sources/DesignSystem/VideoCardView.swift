@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct VideoCardView: View, Equatable {
-    @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     enum SurfaceStyle: Equatable {
         case elevated
         case blended
@@ -12,20 +11,17 @@ struct VideoCardView: View, Equatable {
     private let showsPublishTimeInAuthorRow: Bool
     private let showsAuthorIdentity: Bool
     private let usesGenericAuthorIcon: Bool
-    private let showsCoverViewCountBadge: Bool
     private let surfaceStyle: SurfaceStyle
     private let coverAspectRatio: CGFloat
     private let fixedCoverSize: CGSize?
     private let coverMaximumPixelLength: Int
     private let usesLightweightCoverDuration: Bool
-    @State private var coverLoadedState = VideoCoverLoadedState()
 
     init(
         video: VideoItem,
         showsPublishTimeInAuthorRow: Bool = false,
         showsAuthorIdentity: Bool = true,
         usesGenericAuthorIcon: Bool = false,
-        showsCoverViewCountBadge: Bool = true,
         surfaceStyle: SurfaceStyle = .elevated,
         coverAspectRatio: CGFloat = 16.0 / 9.0,
         fixedCoverSize: CGSize? = nil,
@@ -36,7 +32,6 @@ struct VideoCardView: View, Equatable {
         self.showsPublishTimeInAuthorRow = showsPublishTimeInAuthorRow
         self.showsAuthorIdentity = showsAuthorIdentity
         self.usesGenericAuthorIcon = usesGenericAuthorIcon
-        self.showsCoverViewCountBadge = showsCoverViewCountBadge
         self.surfaceStyle = surfaceStyle
         self.coverAspectRatio = coverAspectRatio
         self.fixedCoverSize = fixedCoverSize
@@ -49,7 +44,6 @@ struct VideoCardView: View, Equatable {
         showsPublishTimeInAuthorRow: Bool = false,
         showsAuthorIdentity: Bool = true,
         usesGenericAuthorIcon: Bool = false,
-        showsCoverViewCountBadge: Bool = true,
         surfaceStyle: SurfaceStyle = .elevated,
         coverAspectRatio: CGFloat = 16.0 / 9.0,
         fixedCoverSize: CGSize? = nil,
@@ -60,7 +54,6 @@ struct VideoCardView: View, Equatable {
         self.showsPublishTimeInAuthorRow = showsPublishTimeInAuthorRow
         self.showsAuthorIdentity = showsAuthorIdentity
         self.usesGenericAuthorIcon = usesGenericAuthorIcon
-        self.showsCoverViewCountBadge = showsCoverViewCountBadge
         self.surfaceStyle = surfaceStyle
         self.coverAspectRatio = coverAspectRatio
         self.fixedCoverSize = fixedCoverSize
@@ -73,7 +66,6 @@ struct VideoCardView: View, Equatable {
             && lhs.showsPublishTimeInAuthorRow == rhs.showsPublishTimeInAuthorRow
             && lhs.showsAuthorIdentity == rhs.showsAuthorIdentity
             && lhs.usesGenericAuthorIcon == rhs.usesGenericAuthorIcon
-            && lhs.showsCoverViewCountBadge == rhs.showsCoverViewCountBadge
             && lhs.surfaceStyle == rhs.surfaceStyle
             && lhs.coverAspectRatio == rhs.coverAspectRatio
             && lhs.fixedCoverSize == rhs.fixedCoverSize
@@ -130,53 +122,16 @@ struct VideoCardView: View, Equatable {
         Color.clear
             .aspectRatio(coverAspectRatio, contentMode: .fit)
             .overlay {
-                ZStack(alignment: .bottom) {
-                    coverImage
-                    if needsCoverOverlay, coverLoadedState.isLoaded(identity: display.coverLoadIdentity) {
-                        coverBottomScrim
-                        coverMetaOverlay
-                    }
-                }
+                AdaptiveVideoCoverImage(
+                    display: display,
+                    style: .exactCrop,
+                    fixedSize: fixedCoverSize,
+                    maximumPixelLength: coverMaximumPixelLength,
+                    usesLightweightDuration: usesLightweightCoverDuration,
+                    metadataInset: usesLightweightCoverDuration ? 8 : 10
+                )
             }
             .frame(maxWidth: .infinity)
             .clipped()
-    }
-
-    private var needsCoverOverlay: Bool {
-        (showsCoverViewCountBadge && !display.viewText.isEmpty)
-            || (showsVideoCoverDurationBadges && !display.durationText.isEmpty)
-    }
-
-    @ViewBuilder
-    private var coverImage: some View {
-        AdaptiveVideoCoverImage(
-            display: display,
-            style: .exactCrop,
-            fixedSize: fixedCoverSize,
-            maximumPixelLength: coverMaximumPixelLength,
-            onPhaseChange: needsCoverOverlay ? { phase in
-                coverLoadedState.update(phase: phase, identity: display.coverLoadIdentity)
-            } : nil
-        )
-    }
-
-    private var coverMetaOverlay: some View {
-        VideoCoverMetaOverlay(
-            viewText: display.viewText,
-            durationText: display.durationText,
-            showsViewCount: showsCoverViewCountBadge,
-            usesLightweightDuration: usesLightweightCoverDuration,
-            horizontalPadding: usesLightweightCoverDuration ? 8 : 10,
-            bottomPadding: usesLightweightCoverDuration ? 6 : 8,
-            spacing: 6
-        )
-    }
-
-    @ViewBuilder
-    private var coverBottomScrim: some View {
-        if (showsCoverViewCountBadge && !display.viewText.isEmpty)
-            || (showsVideoCoverDurationBadges && !display.durationText.isEmpty) {
-            VideoCoverBottomScrim()
-        }
     }
 }

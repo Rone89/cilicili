@@ -7,6 +7,7 @@ struct DynamicCommentsSheetContent: View {
     let showReplies: (Comment) -> Void
     var showReplyInThread: ((Comment, Comment) -> Void)? = nil
     var dividerHorizontalPadding: CGFloat = 14
+    var showsInlineComposer: Bool = true
     var openCommentComposer: (() -> Void)? = nil
     var replyToComment: ((Comment, Comment) -> Void)? = nil
 
@@ -18,6 +19,8 @@ struct DynamicCommentsSheetContent: View {
                     set: selectSort
                 ),
                 canCompose: viewModel.canLoadComments,
+                showsInlineComposer: showsInlineComposer,
+                commentCount: viewModel.displayedReplyCount,
                 openCommentComposer: openCommentComposer
             )
             .padding(.horizontal, 14)

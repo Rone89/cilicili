@@ -5952,3 +5952,88 @@
   - `git diff --check` 通过（退出码 0）。
   - **`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：`CommentPhaseOneEnhancementTests` **8/8 全部通过**（`0 failures, 0 skipped`，`** TEST SUCCEEDED **`，日志 [comment-timestamp-icon-test.log](build/logs/comment-timestamp-icon-test.log)）。
 - **未验证与待办**：尚待执行 `make device-install` 安装到真机实测确认；工作区改动尚未提交或推送。
+
+### 2026-12-01（cilicili 2.0 与轻哩 LiLite 竞品对照）
+
+- **已完成**：对照 [cilicili v2.0.0（2.0 / Build 234）](https://github.com/Rone89/cilicili/releases/tag/v2.0.0) 与 [LiLite v1.0.52](https://github.com/liuliuya2333/LiLite/releases/tag/v1.0.52)，核对 GitHub 发布记录、公开源码及本地重点路径，覆盖系统兼容、播放与弹幕、评论与大屏、资料库及侧载更新。
+- **已核对**：cilicili 发布标签指向 `008759ce`，本地分支 `codex/v2-adaptive-layout-build234` 的 HEAD 为 `bfe77f14`，远端 `main` 为 `0a7c4088`，两者相对发布标签的文件差异均为文档、截图和忽略规则。LiLite `v1.0.49` 至 `v1.0.52` 标签与公开 `main` 指向同一提交 `9456b0c`，各 IPA 新行为按对应发布说明引用。
+- **建议与待办**：优先用现有真机诊断建立点击到首帧、切换画质或 CDN 后恢复、弹幕同步的基线，再检查楼中楼首次定位、键盘与大屏状态连续性、资料库删除后滚动位置；侧载订阅可独立评估。投屏与离线缓存待明确使用需求后评估。
+- **测试与设备**：本轮仅做源码与发布资料分析，未运行构建、测试或双机对照，未安装应用。仅更新本文，未提交。
+
+### 2026-12-01（视频封面播放量和弹幕量开关）
+
+- **已实现**：在「我的 → 首页、动态与搜索」的首页设置中新增「封面显示播放量和弹幕量」，默认关闭、独立于封面时长设置并持久化。共用视频封面以浅色图标和数字在左下角叠加统计，渐变托底，数据缺失时省略对应项。接入首页、动态、搜索、UP 主投稿、相关视频和资料库的常规视频卡片。
+- **数据**：从现有响应读取弹幕量，App 推荐封面的第二个数字按弹幕量处理。首页快照保留两项统计，兼容旧缓存。
+- **已验证**：iPhone 18 Pro Max（iOS 27.0，共享 Xcode-27 缓存）定向测试 24 项通过，覆盖默认值与持久化、App 推荐格式、动态统计、首页缓存和设置搜索。模拟器首页截图确认[默认关闭](../build/logs/video-cover-stats-default-simulator.jpg)与[开启显示](../build/logs/video-cover-stats-enabled-simulator.jpg)。
+- **真机**：`make device-install` 的 Release 2.0 (234) 构建和签名校验通过，目标 iPhone 当前不可连接，CoreDevice 4016 导致安装失败。待设备重新连接后可复用已签名产物安装，封面效果仍待真机验收。 [构建日志](../build/logs/device-install-Release-20261201-140941.log)
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`，本轮改动未提交或推送。
+
+### 2026-12-01（视频封面仅显示播放量）
+
+- **已实现**：「封面显示播放量」沿用原设置值和默认关闭行为。共用封面及资料库封面只在左下角显示播放量，时长沿用独立开关。设置搜索文案已同步。
+- **已验证**：iPhone 18 Pro Max / iOS 27.0 定向测试 24 项通过。开启开关后，[模拟器首页](../build/logs/video-cover-play-count-simulator.jpg)只显示播放量。
+- **真机**：Release 2.0 (234) 构建和签名校验通过。目标 iPhone 仍不可连接，`make device-install` 安装阶段返回 CoreDevice 4016。真机效果待验收。 [构建日志](../build/logs/device-install-Release-20261201-141509.log)
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`，本轮改动未提交或推送。
+
+### 2026-12-01（安装仅显示播放量的版本到 18 Pro Max 模拟器）
+
+- **已验证**：通过 XcodeBuildMCP 将现有 Debug 2.0 (234) 安装并正常启动于 iPhone 18 Pro Max / iOS 27.0。复用已完成定向测试的共享缓存产物，本轮未重新编译或运行测试。
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`。真机安装仍待设备连接。
+
+### 2026-12-01（有边框单列去除重复播放量）
+
+- **已实现**：有边框单列在封面上禁用播放量叠层，作者下方的播放量图标统一为 `play.rectangle`。
+- **已验证**：iPhone 18 Pro Max / iOS 27.0 定向测试 6 项通过。开启封面播放量开关后，验证[有边框单列](../build/logs/video-cover-play-count-bordered-single-simulator.jpg)仅在作者下方显示播放量，封面右下角可显示时长，[双列](../build/logs/video-cover-play-count-double-simulator.jpg)仍显示封面播放量。新版 Debug 2.0 (234) 已安装并正常启动于模拟器。
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`，改动未提交或推送。测试 iPhone 当前不可连接，真机安装待完成。
+
+### 2026-12-01（录播与直播弹幕对照 LiLite）
+
+- **已核对**：cilicili v2.0.0 当前工作区与 LiLite v1.0.50–v1.0.52 发布记录。cilicili 已有 AVPlayer 媒体时钟同步、画面就绪门控、横竖屏在途弹幕重映射、分段预取和直播间弹幕设置。
+- **建议优先验证**：分段并发加载提交旧快照、分段预取失败后重试、拖回已移出内存的段。之后评估独立滚动速度与横竖屏实时生效，再验收 Metal 的布局及设置变更、直播单条弹幕交互与输入连续性。
+- **验证范围**：仅进行源码与发布资料对照。并发与回跳项为代码推断，待复现。未修改应用代码、运行测试或进行设备对测。
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`，本轮仅追加本文。
+
+### 2026-12-01（点播弹幕分段加载与回跳）
+
+- **已复现**：可控请求下，相邻分段并发完成会漏发其中一段，已淘汰的分段仍被标为已加载，拖回后未发起加载。首次返回 HTTP 503 的预取在原实现已自动重试成功。
+- **已修复**：分段排序仍在后台执行，发布时从当前分段与本机发出的弹幕合并。淘汰时清除对应的加载标记，回跳优先复用现有资源缓存。远距离拖动后，已不在保留范围内的迟到结果不进入显示列表。沿用网络层重试配置。
+- **已验证**：iPhone 18 Pro Max / iOS 27.0 定向测试 64 项通过，包含乱序、回跳、503 重试、迟到响应、弹幕发送、解析及渲染回归。Debug 2.0 (234) 已安装并启动于模拟器。
+- **待验收**：测试 iPhone 当前不可连接，真机密集弹幕长播及连续拖动待实测。
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`，改动未提交或推送。
+
+### 2026-12-01（竖屏直播间布局与聊天跟随）
+
+- **已实现**：结合 [Apple Liquid Glass 指南](https://developer.apple.com/design/human-interface-guidelines/materials) 和 [LiLite 直播交互](https://github.com/liuliuya2333/LiLite/releases/tag/v1.0.50) 调整标题、主播及直播状态的层级。聊天、简介、设置使用原生分段控件。底部玻璃操作区使用 44 pt 触控尺寸，「回到直播」显示同步状态，分享使用系统图标及分享面板。
+- **聊天**：空列表显示连接或等待状态。长按单条弹幕可复制。用户手动滚动期间暂停自动追随，回到底部或点「最新弹幕」恢复追随，更新列表时使用固定底部锚点。
+- **已验证**：iPhone 18 Pro Max / iOS 27.0 定向测试 40 项通过（含 3 项全屏/错误重试/退出 UI 流程和聊天跟随状态回归）。Debug 2.0 (234) 已安装，使用真实直播间验证播放画面、分段控件、操作栏及聊天空状态。 [改版前](../build/logs/live-room-hig-before-simulator.jpg) · [改版后](../build/logs/live-room-hig-after-simulator.jpg)
+- **真机**：`make device-install` 完成 Release 2.0 (234) 构建、签名校验、安装和启动。真实密集聊天时的滚动及长按操作待实测。 [构建日志](../build/logs/device-install-Release-20261201-152049.log)
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`，改动未提交或推送。
+
+### 2026-12-01（修复直播间弹幕无法开启）
+
+- **已复现**：直播按钮先修改房间的开关，再写入持久化设置。设置通知到达时同值检查提前返回，画面弹幕与聊天仍保留旧状态。新增回归在旧实现中复现聊天和渲染仍关闭。
+- **已修复**：按钮和设置开关统一通过全局设置同步房间、弹幕渲染和聊天状态。「开启弹幕」明确写入开启，重复点击保持开启。
+- **已验证**：iPhone 18 Pro Max / iOS 27.0 的直播定向测试 41 项通过，覆盖打开、关闭、重复开启及重新创建直播间时恢复已保存设置。Debug 2.0 (234) 已安装，真实直播间确认开启状态显示为「暂时没有新弹幕」。
+- **真机**：`make device-install` 已完成 Release 2.0 (234) 构建、签名校验、安装和启动，真机直播间内的按钮交互待用户现场验收。 [构建日志](../build/logs/device-install-Release-20261201-153301.log)
+- **分支与基线**：`codex/v2-adaptive-layout-build234`，HEAD `bfe77f14`，改动未提交或推送。
+
+
+## 2026-12-01 动态详情页 iOS 设计规范优化轮
+
+- 完成内容（未提交）：
+  1. **详情页单图全宽 4:5 阅读窗与同心圆角**：`DynamicImageCellDisplayMode` 新增 `.detailSingle`，`DynamicImageThumbnailStrip` 在详情页模式下拉满内容宽度并限制最大 4:5 阅读窗（外圆角 `16pt`），`DynamicImageCellRemoteContent` 为带角标图片叠加底部轻暗角渐变，`DynamicImageBadgeRow` 对 `>= 14pt` 外圆角自动采用同心连续圆角（`8pt`）。
+  2. **底部 Grouped Liquid Glass 工具栏**：`DynamicDetailBottomInteractionBar` 改为左侧唯一输入胶囊（「发一条友善的电波…」）+ 右侧 `ToolbarItemGroup` 分组玻璃胶囊（「点赞含实时计数 + 弹性动效 | 分享」），并与正文尾注点赞数联动。
+  3. **消除中段重复评论输入框**：`DynamicCommentsHeader` 与 `DynamicCommentsSheetContent` 支持 `showsInlineComposer: false`，动态详情页内嵌评论区改为「评论 N」区块标题 + 原生 `UIMenu` 排序器。
+  4. **顶部上下文导航与柔和边缘**：`DynamicDetailDestination` 在滚动隐藏「动态详情」标题后于 `.principal` 平滑浮现作者头像与昵称（支持点击进入空间），`DynamicDetailView` 显式应用 `.scrollEdgeEffectStyle(.soft, for: .top)`、右上角 `···` 更多 `Menu`（复制链接/浏览器打开/刷新）、正文尾注元信息行与 `CommentSheetSectionBand` 区块分隔带。
+  5. **触控热区**：`CommentLikeButton` 扩展至标准 `44pt` 触控热区。
+- 验证结论（iPhone 18 Pro Max / iOS 27.0 模拟器）：
+  - 核心 UI 回归通过：`DynamicDetailFlowUITests/testImageTextDynamicOpensNativeDetail` 与 `DynamicSpacingUITests/testProductionSpacingAndDetailFullText` 2/2 通过（`** TEST SUCCEEDED **`）。
+  - 针对性单元测试（`Scripts/run-unit-tests.sh`）：50 通过、0 编译错误（另有 4 项既有的分页/屏幕宽度用例失败，非本轮改动引入）。
+  - 真机视觉与交互体验待真机安装验收。
+
+## 2026-12-01 升级 2.0.1（Build 235）真机安装与构建号规则轮
+
+- **分支与提交**：`main`，本地提交 `a03d386f`（仅包含 `AGENTS.md` 与 `bili.xcodeproj/project.pbxproj`，未推送）。
+- **规则与版本**：在 `AGENTS.md` 新增 `# Version & build number rules`（每次编译前递增 `CURRENT_PROJECT_VERSION`）；将 `bili`、`biliTests`、`biliUITests` 的 Debug/Release 配置统一升级至 `2.0.1 (235)`。
+- **真机安装**：执行 `make device-install`（Release），编译、签名校验（`app.bamboo2779.brussels691`，SHA-256 `ecca3ae2f7fa39ddf56e6043125e99b941d1ec59edcde37d095fdb15bfe9bd01`）并安装拉起至真机 `00008160-001C311028434036`（日志：[device-install-Release-20261201-163027.log](file:///Users/rayc/Desktop/ccswift/build/logs/device-install-Release-20261201-163027.log)）。
+- **未提交状态**：工作区原有的 44 个功能改动已一并编译进本次 `2.0.1 (235)` 真机包，按分步提交规则继续保留在工作区未提交。

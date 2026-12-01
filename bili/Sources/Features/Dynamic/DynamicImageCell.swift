@@ -46,6 +46,18 @@ struct DynamicImageCell: View {
                     borderOpacityScale: thumbnailShadowOpacityScale,
                     appliesUnifiedBorder: false
                 )
+        case .detailSingle(let aspectRatio, let cornerRadius, _):
+            imageContent
+                .aspectRatio(aspectRatio, contentMode: .fill)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .videoCoverSurface(
+                    cornerRadius: cornerRadius,
+                    shadowLevel: nil,
+                    shadowOpacityScale: thumbnailShadowOpacityScale,
+                    borderOpacityScale: thumbnailShadowOpacityScale,
+                    appliesUnifiedBorder: false
+                )
         case .longImage(let cornerRadius):
             imageContent
                 .aspectRatio(9 / 16, contentMode: .fill)

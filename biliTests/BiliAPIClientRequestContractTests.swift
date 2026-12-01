@@ -4021,6 +4021,126 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor
+    func testDanmakuPrefetchRetriesOnceWithoutAnotherPlaybackTick() async throws {
+        let cid = 9_100_311
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            if recorder.requests.count == 1 {
+                return Self.response(for: request, statusCode: 503, data: Data())
+            }
+            return Self.response(for: request, data: Self.protobufDanmakuSegmentData())
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let model = try makeDanmakuDetailModel(cid: cid)
+
+        model.loadDanmakuSegment(cid: cid, segmentIndex: 2, generation: model.danmakuLoadGeneration)
+        let load = try XCTUnwrap(model.danmakuSegmentTasks[2])
+        await load.value
+
+        XCTAssertEqual(recorder.requests.count, 2)
+        XCTAssertEqual(model.danmakuItems.map(\.id), ["\(cid)-seg2-42"])
+    }
+
+    @MainActor
+    func testDanmakuBackSeekReloadsAnEvictedSegmentFromCache() async throws {
+        let cid = 9_100_312
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(for: request, data: Self.protobufDanmakuSegmentData())
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let model = try makeDanmakuDetailModel(cid: cid)
+        model.isDanmakuUnderPlaybackLoad = true
+
+        model.scheduleDanmakuSegments(cid: cid, around: 0, force: false)
+        let first = try XCTUnwrap(model.danmakuSegmentTasks[1])
+        await first.value
+        XCTAssertEqual(model.danmakuItems.map(\.id), ["\(cid)-seg1-42"])
+
+        model.scheduleDanmakuSegments(cid: cid, around: 6 * 360 + 20, force: false)
+        let later = try XCTUnwrap(model.danmakuSegmentTasks[7])
+        await later.value
+        XCTAssertNil(model.danmakuSegmentItems[1])
+
+        model.scheduleDanmakuSegments(cid: cid, around: 0, force: false)
+        let back = try XCTUnwrap(model.danmakuSegmentTasks[1])
+        await back.value
+        XCTAssertEqual(model.danmakuItems.map(\.id), ["\(cid)-seg1-42"])
+        XCTAssertEqual(recorder.requests.count, 2)
+    }
+
+    @MainActor
+    func testOverlappingDanmakuSegmentsPublishBothResultsAndPreserveSelfSentItem() async throws {
+        let cid = 9_100_313
+        let selfSent = DanmakuItem(
+            id: "own", time: 366, mode: 1, fontSize: 25, color: 0xFF_FF_FF, text: "自己发送", isSelfSent: true
+        )
+        RequestContractURLProtocol.install { request in
+            Self.response(for: request, data: Self.protobufDanmakuSegmentData())
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let model = try makeDanmakuDetailModel(cid: cid)
+        // Repeat on warm cache too, where adjacent results often come back in the same turn.
+        for _ in 0..<8 {
+            model.resetDanmakuLoad(clearItems: true)
+            model.loadDanmakuSegment(cid: cid, segmentIndex: 2, generation: model.danmakuLoadGeneration)
+            model.loadDanmakuSegment(cid: cid, segmentIndex: 1, generation: model.danmakuLoadGeneration)
+            model.insertSelfSentDanmaku(selfSent, cid: cid)
+            let tasks = Array(model.danmakuSegmentTasks.values)
+            for task in tasks { await task.value }
+
+            XCTAssertEqual(Set(model.danmakuItems.map(\.id)), ["\(cid)-seg1-42", "\(cid)-seg2-42", "own"])
+        }
+    }
+
+    @MainActor
+    func testLateDanmakuSegmentDoesNotReenterWindowAfterDistantSeek() async throws {
+        let cid = 9_100_314
+        let entered = expectation(description: "old segment request starts")
+        let release = DispatchSemaphore(value: 0)
+        RequestContractURLProtocol.install { request in
+            if Self.queryValues(for: request)["segment_index"] == "1" {
+                entered.fulfill()
+                _ = release.wait(timeout: .now() + 3)
+            }
+            return Self.response(for: request, data: Self.protobufDanmakuSegmentData())
+        }
+        defer {
+            release.signal()
+            RequestContractURLProtocol.reset()
+        }
+        let model = try makeDanmakuDetailModel(cid: cid)
+        model.isDanmakuUnderPlaybackLoad = true
+        model.scheduleDanmakuSegments(cid: cid, around: 0, force: false)
+        let old = try XCTUnwrap(model.danmakuSegmentTasks[1])
+        await fulfillment(of: [entered], timeout: 2)
+
+        model.scheduleDanmakuSegments(cid: cid, around: 6 * 360 + 20, force: false)
+        let latest = try XCTUnwrap(model.danmakuSegmentTasks[7])
+        release.signal()
+        await old.value
+        await latest.value
+
+        XCTAssertNil(model.danmakuSegmentItems[1])
+        XCTAssertEqual(model.danmakuItems.map(\.id), ["\(cid)-seg7-42"])
+    }
+
+    @MainActor
+    private func makeDanmakuDetailModel(cid: Int) throws -> VideoDetailViewModel {
+        let api = try makeAPI(cookieHeader: "", configure: { _, libraryStore in
+            libraryStore.setDanmakuEnabled(true)
+        })
+        let data = Data(#"{"bvid":"BV1xx411c7mD","title":"分段测试","duration":3000,"cid":\#(cid)}"#.utf8)
+        let seed = try JSONDecoder.bili.decode(VideoItem.self, from: data)
+        return VideoDetailViewModel(
+            seedVideo: seed, api: api, libraryStore: api.libraryStore,
+            sessionStore: api.sessionStore, sponsorBlockService: SponsorBlockService()
+        )
+    }
+
+    @MainActor
     func testFetchDanmakuSegmentNormalizesIndexBuildsProtobufRequestAndParses() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         await DanmakuResourceCache.shared.clear()

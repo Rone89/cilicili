@@ -369,10 +369,50 @@ nonisolated struct VideoOwner: Decodable, Hashable, Sendable {
 
 nonisolated struct VideoStat: Decodable, Hashable, Sendable {
     let view: Int?
+    let danmaku: Int?
     let reply: Int?
     let like: Int?
     let coin: Int?
     let favorite: Int?
+
+    init(view: Int?, danmaku: Int? = nil, reply: Int?, like: Int?, coin: Int?, favorite: Int?) {
+        self.view = view
+        self.danmaku = danmaku
+        self.reply = reply
+        self.like = like
+        self.coin = coin
+        self.favorite = favorite
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case view, danmaku, reply, like, coin, favorite
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        view = try container.decodeIfPresent(Int.self, forKey: .view)
+        danmaku = Self.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .danmaku))
+        reply = try container.decodeIfPresent(Int.self, forKey: .reply)
+        like = try container.decodeIfPresent(Int.self, forKey: .like)
+        coin = try container.decodeIfPresent(Int.self, forKey: .coin)
+        favorite = try container.decodeIfPresent(Int.self, forKey: .favorite)
+    }
+
+    static func parseCoverCount(_ text: String?) -> Int? {
+        guard let text else { return nil }
+        let count = text
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "播放", with: "")
+            .replacingOccurrences(of: "弹幕", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if count.hasSuffix("万"), let value = Double(count.dropLast()) {
+            return Int(exactly: (value * 10_000).rounded())
+        }
+        if count.hasSuffix("亿"), let value = Double(count.dropLast()) {
+            return Int(exactly: (value * 100_000_000).rounded())
+        }
+        return Int(count)
+    }
 }
 
 nonisolated struct VideoPage: Identifiable, Decodable, Hashable {
@@ -1117,7 +1157,7 @@ nonisolated struct UploaderAppArchiveItem: Decodable, Hashable {
             duration: duration,
             pubdate: pubdate,
             owner: VideoOwner(mid: defaultMID, name: author ?? "", face: nil),
-            stat: VideoStat(view: play, reply: nil, like: nil, coin: nil, favorite: nil),
+            stat: VideoStat(view: play, danmaku: danmaku, reply: nil, like: nil, coin: nil, favorite: nil),
             cid: cid,
             pages: nil,
             dimension: nil,
@@ -1161,10 +1201,12 @@ nonisolated struct UploaderVideoItem: Decodable, Hashable {
     let pubdate: Int?
     let play: Int?
     let comment: Int?
+    let danmaku: Int?
     let isChargingExclusive: Bool
 
     enum CodingKeys: String, CodingKey {
         case bvid, aid, author, mid, title, pic, description, length, pubdate, created, ctime, play, comment, badge
+        case videoReview = "video_review"
         case isChargingArc = "is_charging_arc"
         case isUpowerExclusive = "is_upower_exclusive"
         case isChargeVideo = "is_charge_video"
@@ -1187,6 +1229,7 @@ nonisolated struct UploaderVideoItem: Decodable, Hashable {
             ?? container.decodeLossyIntIfPresent(forKey: .ctime)
         play = container.decodeLossyIntIfPresent(forKey: .play)
         comment = container.decodeLossyIntIfPresent(forKey: .comment)
+        danmaku = container.decodeLossyIntIfPresent(forKey: .videoReview)
         let badgeText = container.decodeLossyStringIfPresent(forKey: .badge)
         isChargingExclusive = VideoItem.decodeTruthyFlag(from: container, forKey: .isChargingArc)
             || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerExclusive)
@@ -1206,7 +1249,7 @@ nonisolated struct UploaderVideoItem: Decodable, Hashable {
             duration: length.flatMap(Self.durationSeconds),
             pubdate: pubdate,
             owner: VideoOwner(mid: mid ?? defaultMID, name: author ?? "", face: nil),
-            stat: VideoStat(view: play, reply: comment, like: nil, coin: nil, favorite: nil),
+            stat: VideoStat(view: play, danmaku: danmaku, reply: comment, like: nil, coin: nil, favorite: nil),
             cid: nil,
             pages: nil,
             dimension: nil,
@@ -1445,9 +1488,7 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
         recommendReasonStyle = try container.decodeIfPresent(RecommendFeedReason.self, forKey: .recommendReasonStyle)
         bottomRecommendReasonStyle = try container.decodeIfPresent(RecommendFeedReason.self, forKey: .bottomRecommendReasonStyle)
         topRecommendReasonStyle = try container.decodeIfPresent(RecommendFeedReason.self, forKey: .topRecommendReasonStyle)
-        stat = (try container.decodeIfPresent(VideoStat.self, forKey: .stat))
-            ?? Self.stat(from: container.decodeLossyStringIfPresent(forKey: .coverLeftText1))
-            ?? Self.stat(from: container.decodeLossyStringIfPresent(forKey: .coverLeftText2))
+        stat = try Self.decodeStat(from: container)
         dimension = try container.decodeIfPresent(VideoDimension.self, forKey: .dimension)
         threePointV2 = try container.decodeIfPresent([RecommendationThreePoint].self, forKey: .threePointV2)
         let badgeStyle = try? container.decodeIfPresent(RecommendFeedReason.self, forKey: .badgeStyle)
@@ -1560,27 +1601,19 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
         BiliVideoID.extractBVID(from: uri)
     }
 
-    private nonisolated static func stat(from text: String?) -> VideoStat? {
-        guard let view = compactCountValue(from: text) else { return nil }
-        return VideoStat(view: view, reply: nil, like: nil, coin: nil, favorite: nil)
-    }
-
-    private nonisolated static func compactCountValue(from text: String?) -> Int? {
-        guard let text else { return nil }
-        let normalized = text
-            .replacingOccurrences(of: ",", with: "")
-            .replacingOccurrences(of: "播放", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else { return nil }
-        if normalized.hasSuffix("万"),
-           let value = Double(normalized.dropLast()) {
-            return Int((value * 10_000).rounded())
-        }
-        if normalized.hasSuffix("亿"),
-           let value = Double(normalized.dropLast()) {
-            return Int((value * 100_000_000).rounded())
-        }
-        return Int(normalized)
+    private static func decodeStat(from container: KeyedDecodingContainer<CodingKeys>) throws -> VideoStat? {
+        let stats = try container.decodeIfPresent(VideoStat.self, forKey: .stat)
+        let view = stats?.view ?? VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .coverLeftText1))
+        let danmaku = stats?.danmaku ?? VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .coverLeftText2))
+        guard stats != nil || view != nil || danmaku != nil else { return nil }
+        return VideoStat(
+            view: view,
+            danmaku: danmaku,
+            reply: stats?.reply,
+            like: stats?.like,
+            coin: stats?.coin,
+            favorite: stats?.favorite
+        )
     }
 
     private nonisolated static func durationSeconds(from text: String?) -> Int? {
@@ -4139,13 +4172,15 @@ nonisolated struct SearchVideoItem: Identifiable, Decodable, Hashable, Sendable 
     let author: String?
     let mid: Int?
     let play: Int?
+    let danmaku: Int?
     let duration: String?
     let description: String?
     let pubdate: Int?
     let isChargingExclusive: Bool
 
     enum CodingKeys: String, CodingKey {
-        case bvid, aid, title, pic, author, mid, play, duration, description, pubdate, badge
+        case bvid, aid, title, pic, author, mid, play, danmaku, duration, description, pubdate, badge
+        case videoReview = "video_review"
         case isChargeVideo = "is_charge_video"
         case isUpowerExclusive = "is_upower_exclusive"
         case isUpowerPlay = "is_upower_play"
@@ -4162,6 +4197,8 @@ nonisolated struct SearchVideoItem: Identifiable, Decodable, Hashable, Sendable 
         author = try container.decodeIfPresent(String.self, forKey: .author)
         mid = container.decodeLossyIntIfPresent(forKey: .mid)
         play = container.decodeLossyIntIfPresent(forKey: .play)
+        danmaku = container.decodeLossyIntIfPresent(forKey: .danmaku)
+            ?? container.decodeLossyIntIfPresent(forKey: .videoReview)
         duration = container.decodeLossyStringIfPresent(forKey: .duration)
         description = try container.decodeIfPresent(String.self, forKey: .description)
         pubdate = container.decodeLossyIntIfPresent(forKey: .pubdate)
@@ -4184,7 +4221,7 @@ nonisolated struct SearchVideoItem: Identifiable, Decodable, Hashable, Sendable 
             duration: duration.flatMap(Self.durationSeconds),
             pubdate: pubdate,
             owner: VideoOwner(mid: mid ?? 0, name: author ?? "", face: nil),
-            stat: VideoStat(view: play, reply: nil, like: nil, coin: nil, favorite: nil),
+            stat: VideoStat(view: play, danmaku: danmaku, reply: nil, like: nil, coin: nil, favorite: nil),
             cid: nil,
             pages: nil,
             dimension: nil,
@@ -5810,6 +5847,7 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             : nil
         let stat = VideoStat(
             view: statObject?["play"]?.intValue ?? statObject?["view"]?.intValue,
+            danmaku: statObject?["danmaku"]?.intValue,
             reply: statObject?["reply"]?.intValue,
             like: statObject?["like"]?.intValue,
             coin: statObject?["coin"]?.intValue,
@@ -8076,6 +8114,7 @@ nonisolated struct DynamicArchive: Decodable, Hashable {
             owner: author?.owner,
             stat: VideoStat(
                 view: stat?.play,
+                danmaku: stat?.danmaku,
                 reply: stat?.reply,
                 like: stat?.like,
                 coin: stat?.coin,
@@ -8161,18 +8200,20 @@ nonisolated struct DynamicArchive: Decodable, Hashable {
 
 nonisolated struct DynamicArchiveStat: Decodable, Hashable {
     let play: Int?
+    let danmaku: Int?
     let reply: Int?
     let like: Int?
     let coin: Int?
     let favorite: Int?
 
     enum CodingKeys: String, CodingKey {
-        case play, reply, like, coin, favorite
+        case play, danmaku, reply, like, coin, favorite
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        play = container.decodeLossyIntIfPresent(forKey: .play)
+        play = VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .play))
+        danmaku = VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .danmaku))
         reply = container.decodeLossyIntIfPresent(forKey: .reply)
         like = container.decodeLossyIntIfPresent(forKey: .like)
         coin = container.decodeLossyIntIfPresent(forKey: .coin)
@@ -8184,8 +8225,9 @@ nonisolated struct DynamicArchiveStat: Decodable, Hashable {
         play = object["play"]?.intValueForDynamicParsing
             ?? object["view"]?.intValueForDynamicParsing
             ?? object["view_count"]?.intValueForDynamicParsing
+            ?? VideoStat.parseCoverCount(object["play"]?.textValueForDynamicParsing)
+        danmaku = VideoStat.parseCoverCount(object["danmaku"]?.textValueForDynamicParsing)
         reply = object["reply"]?.intValueForDynamicParsing
-            ?? object["danmaku"]?.intValueForDynamicParsing
             ?? object["comment"]?.intValueForDynamicParsing
         like = object["like"]?.intValueForDynamicParsing
         coin = object["coin"]?.intValueForDynamicParsing

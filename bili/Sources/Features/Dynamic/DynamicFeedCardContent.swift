@@ -60,7 +60,8 @@ struct DynamicStandardFeedCardContent: View {
                 if article == nil && !display.imageItems.isEmpty {
                     DynamicImageThumbnailStrip(
                         images: display.imageItems,
-                        availableWidth: contentWidth
+                        availableWidth: contentWidth,
+                        usesDetailSingleImageLayout: !allowsTextCollapsing
                     )
                 }
 

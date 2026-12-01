@@ -1,8 +1,28 @@
+import SwiftUI
 import XCTest
 @testable import bili
 
 @MainActor
 final class LiveDanmakuRenderStoreTests: XCTestCase {
+    func testChatFollowsLatestOnlyAfterUserReturnsToBottom() {
+        var state = LiveRoomChatFollowState()
+        XCTAssertTrue(state.shouldScrollToLatest)
+
+        state.update(phase: .interacting, distanceToBottom: 140)
+        state.update(phase: .decelerating, distanceToBottom: 90)
+        XCTAssertFalse(state.shouldScrollToLatest)
+        state.update(phase: .idle, distanceToBottom: 90)
+        XCTAssertFalse(state.followsLatest)
+
+        state.update(phase: .animating, distanceToBottom: 0)
+        state.update(phase: .idle, distanceToBottom: 0)
+        XCTAssertFalse(state.followsLatest)
+
+        state.update(phase: .interacting, distanceToBottom: 40)
+        state.update(phase: .idle, distanceToBottom: 8)
+        XCTAssertTrue(state.shouldScrollToLatest)
+    }
+
     func testConnectionStatePublishesWaitingWithoutRenderedItems() {
         let store = makeStore()
 

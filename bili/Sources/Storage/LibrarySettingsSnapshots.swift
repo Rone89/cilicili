@@ -9,6 +9,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var appIconPreference: AppIconPreference = .system
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     var showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled
+    var showsVideoCoverStats = false
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
     var commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit
     var commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
@@ -22,6 +23,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         self.appIconPreference = libraryStore.appIconPreference
         self.videoDetailActionButtonStyle = libraryStore.videoDetailActionButtonStyle
         self.showsVideoCoverDurationBadges = libraryStore.showsVideoCoverDurationBadges
+        self.showsVideoCoverStats = libraryStore.showsVideoCoverStats
         self.visibleDynamicFeedKinds = libraryStore.visibleDynamicFeedKinds
         self.commentBodyCollapseLineLimit = libraryStore.commentBodyCollapseLineLimit
         self.commentInlineReplyExpandThreshold = libraryStore.commentInlineReplyExpandThreshold
@@ -35,6 +37,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         appIconPreference: AppIconPreference = .system,
         videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain,
         showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled,
+        showsVideoCoverStats: Bool = false,
         visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder,
         commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit,
         commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
@@ -46,6 +49,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         self.appIconPreference = appIconPreference
         self.videoDetailActionButtonStyle = videoDetailActionButtonStyle
         self.showsVideoCoverDurationBadges = showsVideoCoverDurationBadges
+        self.showsVideoCoverStats = showsVideoCoverStats
         self.visibleDynamicFeedKinds = visibleDynamicFeedKinds
         self.commentBodyCollapseLineLimit = commentBodyCollapseLineLimit
         self.commentInlineReplyExpandThreshold = commentInlineReplyExpandThreshold
@@ -70,6 +74,7 @@ final class RootRuntimeSettingsStore: ObservableObject {
     var appIconPreference: AppIconPreference { snapshot.appIconPreference }
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle { snapshot.videoDetailActionButtonStyle }
     var showsVideoCoverDurationBadges: Bool { snapshot.showsVideoCoverDurationBadges }
+    var showsVideoCoverStats: Bool { snapshot.showsVideoCoverStats }
     var visibleDynamicFeedKinds: [DynamicFeedKind] { snapshot.visibleDynamicFeedKinds }
     var commentInlineReplyExpandThreshold: Int { snapshot.commentInlineReplyExpandThreshold }
 

@@ -10,7 +10,10 @@ struct AdaptiveVideoCoverImage: View {
     let style: Style
     var fixedSize: CGSize?
     var maximumPixelLength: Int = 1280
-    var onPhaseChange: ((RemoteImageLoadingPhase) -> Void)?
+    var showsDurationBadge = true
+    var usesLightweightDuration = false
+    var metadataInset: CGFloat = 8
+    var playBadge: VideoCoverPlayBadge?
 
     @Environment(\.displayScale) private var displayScale
 
@@ -47,8 +50,17 @@ struct AdaptiveVideoCoverImage: View {
             image
                 .resizable()
                 .scaledToFill()
-                .onAppear {
-                    onPhaseChange?(.loaded)
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .overlay {
+                    VideoCoverMetaOverlay(
+                        viewText: display.viewText,
+                        durationText: showsDurationBadge && display.durationText != "--:--" ? display.durationText : "",
+                        usesLightweightDuration: usesLightweightDuration,
+                        horizontalPadding: metadataInset,
+                        bottomPadding: max(metadataInset - 2, 0),
+                        playBadge: playBadge
+                    )
                 }
         } phasePlaceholder: { phase, _ in
             BiliMediaPlaceholder(
@@ -57,12 +69,6 @@ struct AdaptiveVideoCoverImage: View {
                 showsSpinner: phase == .loading,
                 iconSize: 18
             )
-            .onAppear {
-                onPhaseChange?(phase)
-            }
-            .onChange(of: phase) { _, newPhase in
-                onPhaseChange?(newPhase)
-            }
         }
     }
 

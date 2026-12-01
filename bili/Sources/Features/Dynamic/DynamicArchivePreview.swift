@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct DynamicArchivePreview: View {
-    @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     enum Style {
         case large
         case compact
@@ -84,27 +83,13 @@ struct DynamicArchivePreview: View {
         fixedSize: CGSize? = nil
     ) -> some View {
         FixedAspectPreview(aspectRatio: aspectRatio) {
-            ZStack {
-                Color.clear
-
-                AdaptiveVideoCoverImage(display: display, style: .exactCrop, fixedSize: fixedSize)
-
-                if showsPlayGlyph || (showsVideoCoverDurationBadges && showsDurationBadge) {
-                    VideoCoverBottomScrim()
-                }
-
-                if showsPlayGlyph {
-                    DynamicVideoPlayBadge(size: 28, iconSize: 12)
-                        .padding(6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                }
-
-                if showsVideoCoverDurationBadges, showsDurationBadge, video.duration != nil {
-                    VideoCoverDurationBadge(BiliFormatters.duration(video.duration))
-                        .padding(8)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                }
-            }
+            AdaptiveVideoCoverImage(
+                display: display,
+                style: .exactCrop,
+                fixedSize: fixedSize,
+                showsDurationBadge: showsDurationBadge,
+                playBadge: showsPlayGlyph ? VideoCoverPlayBadge(size: 28, iconSize: 12) : nil
+            )
         }
         .background(BiliMediaPlaceholder(style: .video, iconSize: 16))
         .videoCoverSurface(cornerRadius: 16, shadowLevel: nil)

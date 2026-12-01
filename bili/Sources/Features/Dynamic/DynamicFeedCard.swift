@@ -206,6 +206,14 @@ private struct DynamicDetailDestination: View {
     @State private var isNavigationTitleHidden = false
 
     var body: some View {
+        let activeItem: DynamicFeedItem? = switch target {
+        case .loaded(let item):
+            loadedDetailItem ?? item
+        case .remote:
+            remoteItem
+        }
+        let activeDisplay = activeItem.map(DynamicFeedCardDisplayModel.init(item:))
+
         Group {
             switch target {
             case .loaded(let item):
@@ -257,13 +265,48 @@ private struct DynamicDetailDestination: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text("动态详情")
-                    .opacity(isNavigationTitleHidden ? 0 : 1)
-                    .accessibilityHidden(isNavigationTitleHidden)
+                ZStack(alignment: .center) {
+                    Text("动态详情")
+                        .font(.headline)
+                        .opacity(isNavigationTitleHidden ? 0 : 1)
+                        .accessibilityHidden(isNavigationTitleHidden)
+
+                    if let activeDisplay {
+                        stickyAuthorContext(for: activeDisplay)
+                            .opacity(isNavigationTitleHidden ? 1 : 0)
+                            .allowsHitTesting(isNavigationTitleHidden)
+                            .accessibilityHidden(!isNavigationTitleHidden)
+                    }
+                }
             }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationHistoryTitle("动态详情")
+    }
+
+    @ViewBuilder
+    private func stickyAuthorContext(for display: DynamicFeedCardDisplayModel) -> some View {
+        let content = HStack(spacing: 6) {
+            AvatarRemoteImage(urlString: display.authorAvatarURLString, pixelSize: 64) {
+                Image(systemName: "person.crop.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 22, height: 22)
+            .clipShape(Circle())
+
+            Text(display.authorName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        if let owner = display.authorOwner, owner.mid > 0 {
+            VideoOwnerRouteLink(owner: owner) {
+                content
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
     }
 
     private func refreshLoadedDetail(id: String) async {
@@ -283,6 +326,7 @@ private struct DynamicDetailView: View {
     let navigationPath: Binding<NavigationPath>
     @Binding private var isNavigationTitleHidden: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
     @State private var replySheetPresentation: DynamicCommentRepliesSheetPresentation?
@@ -290,6 +334,7 @@ private struct DynamicDetailView: View {
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
     @State private var detailContentWidth: CGFloat?
+    @State private var currentLikeCount: Int
     private let display: DynamicFeedCardDisplayModel
 
     init(
@@ -302,7 +347,9 @@ private struct DynamicDetailView: View {
         self.api = api
         self.navigationPath = navigationPath
         self._isNavigationTitleHidden = isNavigationTitleHidden
-        self.display = DynamicFeedCardDisplayModel(item: item)
+        let displayModel = DynamicFeedCardDisplayModel(item: item)
+        self.display = displayModel
+        _currentLikeCount = State(initialValue: displayModel.initialLikeCount)
         _commentsViewModel = StateObject(wrappedValue: DynamicCommentsViewModel(item: item, api: api))
     }
 
@@ -323,9 +370,13 @@ private struct DynamicDetailView: View {
                 .environment(\.dynamicDetailNavigationPath, navigationPath)
                 .padding(.horizontal, detailInset)
                 .padding(.top, 12)
-                .padding(.bottom, 16)
+                .padding(.bottom, 10)
 
-                Divider()
+                detailMetaFooter
+                    .padding(.horizontal, detailInset)
+                    .padding(.bottom, 14)
+
+                CommentSheetSectionBand()
 
                 DynamicCommentsSheetContent(
                     viewModel: commentsViewModel,
@@ -347,6 +398,7 @@ private struct DynamicDetailView: View {
                             )
                         )
                     },
+                    showsInlineComposer: false,
                     openCommentComposer: {
                         richCommentComposerTarget = .dynamic
                     },
@@ -362,6 +414,7 @@ private struct DynamicDetailView: View {
         .accessibilityIdentifier("dynamic.detail.scroll")
         .scrollIndicators(.hidden)
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil)
         .onGeometryChange(for: CGFloat.self) { geometry in
             let availableWidth = AdaptiveLayoutPolicy.safeContentWidth(for: geometry)
@@ -386,6 +439,27 @@ private struct DynamicDetailView: View {
         .refreshable(action: refreshDetail)
         .background(Color(.systemBackground))
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if let shareURL = detailShareURL {
+                        Button("复制链接", systemImage: "link") {
+                            UIPasteboard.general.string = shareURL.absoluteString
+                            commentActionCoordinator.showToast("已复制链接")
+                        }
+                        Button("在浏览器中打开", systemImage: "safari") {
+                            openURL(shareURL)
+                        }
+                    }
+                    Button("刷新", systemImage: "arrow.clockwise") {
+                        Task { await refreshDetail() }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityIdentifier("dynamic.detail.more")
+                .accessibilityLabel("更多操作")
+            }
+
             if richCommentComposerTarget == nil {
                 DynamicDetailBottomInteractionBar(
                     display: display,
@@ -395,6 +469,9 @@ private struct DynamicDetailView: View {
                     canComment: commentsViewModel.canLoadComments,
                     openComment: {
                         richCommentComposerTarget = .dynamic
+                    },
+                    onLikeStateChange: { state in
+                        currentLikeCount = state.likeCount
                     }
                 )
             }
@@ -551,6 +628,40 @@ private struct DynamicDetailView: View {
 
     private func richCommentDraftBinding(for target: DynamicCommentComposerTarget) -> Binding<RichCommentDraft> {
         richCommentDrafts.binding(for: target)
+    }
+
+    private var detailShareURL: URL? {
+        display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)")
+    }
+
+    @ViewBuilder
+    private var detailMetaFooter: some View {
+        let repostCount = item.repostCount ?? 0
+        let hasStats = repostCount > 0 || currentLikeCount > 0
+        if !display.publishTimeText.isEmpty || hasStats {
+            HStack(spacing: 8) {
+                if !display.publishTimeText.isEmpty {
+                    Text(display.publishTimeText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if hasStats {
+                    HStack(spacing: 8) {
+                        if repostCount > 0 {
+                            Text("\(BiliFormatters.compactCount(repostCount)) 转发")
+                        }
+                        if currentLikeCount > 0 {
+                            Text("\(BiliFormatters.compactCount(currentLikeCount)) 赞")
+                        }
+                    }
+                    .monospacedDigit()
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
     }
 
     private var detailCommentHorizontalAdjustment: CGFloat {

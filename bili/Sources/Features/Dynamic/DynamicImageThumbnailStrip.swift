@@ -6,6 +6,7 @@ struct DynamicImageThumbnailStrip: View {
     let images: [DynamicImageItem]
     var horizontalBleed: CGFloat = 0
     let knownAvailableWidth: CGFloat?
+    let usesDetailSingleImageLayout: Bool
     private let displayedImages: [DynamicImageDisplayItem]
     private let previewItems: [ZoomyImagePreviewItem]
     private static let defaultWidth: CGFloat = 330
@@ -15,11 +16,13 @@ struct DynamicImageThumbnailStrip: View {
     init(
         images: [DynamicImageItem],
         horizontalBleed: CGFloat = 0,
-        availableWidth: CGFloat? = nil
+        availableWidth: CGFloat? = nil,
+        usesDetailSingleImageLayout: Bool = false
     ) {
         self.images = images
         self.horizontalBleed = horizontalBleed
         self.knownAvailableWidth = availableWidth.map { floor($0) }.flatMap { $0 > 1 ? $0 : nil }
+        self.usesDetailSingleImageLayout = usesDetailSingleImageLayout
         let displayedImages = DynamicImageDisplayItems.make(from: images)
         self.displayedImages = displayedImages
         self.previewItems = DynamicImageDisplayItems.previewItems(from: displayedImages)
@@ -85,16 +88,21 @@ struct DynamicImageThumbnailStrip: View {
     private func singleImageContent(width: CGFloat) -> some View {
         if let item = displayedImages.first {
             let fullWidth = max(width + horizontalBleed * 2, 1)
-            let imageWidth = floor(max(fullWidth * Self.singleImageMaxWidthRatio, Self.minSingleImageWidth))
             let aspectRatio = max(item.aspectRatio, 0.1)
-            let displayMode: DynamicImageCell.DisplayMode = item.isLongImage
-                ? .longImage(cornerRadius: 8)
-                : .single
-            let imageHeight = item.isLongImage
-                ? ceil(imageWidth * 16 / 9)
-                : ceil(imageWidth / aspectRatio)
 
-            HStack {
+            if usesDetailSingleImageLayout {
+                let imageWidth = fullWidth
+                let maxDetailHeight = ceil(imageWidth * 5 / 4)
+                let naturalHeight = ceil(imageWidth / aspectRatio)
+                let imageHeight = (item.isLongImage || naturalHeight > maxDetailHeight)
+                    ? maxDetailHeight
+                    : max(naturalHeight, 150)
+                let displayMode: DynamicImageCell.DisplayMode = .detailSingle(
+                    aspectRatio: imageWidth / imageHeight,
+                    cornerRadius: 16,
+                    isLongImage: item.isLongImage
+                )
+
                 DynamicImageButton(
                     image: item.image,
                     previewItems: previewItems,
@@ -104,12 +112,35 @@ struct DynamicImageThumbnailStrip: View {
                 )
                 .frame(width: imageWidth, height: imageHeight)
                 .accessibilityLabel(accessibilityTitle(for: item.index))
+                .padding(.horizontal, horizontalBleed)
+                .frame(width: fullWidth, height: imageHeight, alignment: .leading)
+                .padding(.horizontal, -horizontalBleed)
+            } else {
+                let imageWidth = floor(max(fullWidth * Self.singleImageMaxWidthRatio, Self.minSingleImageWidth))
+                let displayMode: DynamicImageCell.DisplayMode = item.isLongImage
+                    ? .longImage(cornerRadius: 8)
+                    : .single
+                let imageHeight = item.isLongImage
+                    ? ceil(imageWidth * 16 / 9)
+                    : ceil(imageWidth / aspectRatio)
 
-                Spacer(minLength: 0)
+                HStack {
+                    DynamicImageButton(
+                        image: item.image,
+                        previewItems: previewItems,
+                        previewItemID: item.id,
+                        previewGroup: previewGroup,
+                        displayMode: displayMode
+                    )
+                    .frame(width: imageWidth, height: imageHeight)
+                    .accessibilityLabel(accessibilityTitle(for: item.index))
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, horizontalBleed)
+                .frame(width: fullWidth, height: imageHeight, alignment: .leading)
+                .padding(.horizontal, -horizontalBleed)
             }
-            .padding(.horizontal, horizontalBleed)
-            .frame(width: fullWidth, height: imageHeight, alignment: .leading)
-            .padding(.horizontal, -horizontalBleed)
         }
     }
 

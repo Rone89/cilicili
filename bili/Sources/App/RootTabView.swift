@@ -121,6 +121,7 @@ struct RootTabView: View {
         .environment(\.commentInlineReplyExpandThreshold, rootSettings.commentInlineReplyExpandThreshold)
         .environment(\.videoDetailActionButtonStyle, rootSettings.videoDetailActionButtonStyle)
         .environment(\.showsVideoCoverDurationBadges, rootSettings.showsVideoCoverDurationBadges)
+        .environment(\.showsVideoCoverStats, rootSettings.showsVideoCoverStats)
         .environment(\.visibleRootTabs, rootSettings.visibleRootTabs)
         .environment(\.openURL, OpenURLAction { url in
             guard AppLinkRouter.canHandle(url) else { return .systemAction }

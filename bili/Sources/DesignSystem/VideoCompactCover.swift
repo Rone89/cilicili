@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct VideoCompactCover: View, Equatable {
-    @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let display: VideoCardDisplayModel
     let size: CGSize
     let maximumPixelLength: Int
@@ -9,8 +8,6 @@ struct VideoCompactCover: View, Equatable {
     let showsBorder: Bool
     var borderOpacityScale: Double = 1
     var showsShadow = true
-    private let badgeInset: CGFloat = 7
-    @State private var coverLoadedState = VideoCoverLoadedState()
 
     static func == (lhs: VideoCompactCover, rhs: VideoCompactCover) -> Bool {
         lhs.display == rhs.display
@@ -28,25 +25,9 @@ struct VideoCompactCover: View, Equatable {
             style: .exactCrop,
             fixedSize: size,
             maximumPixelLength: maximumPixelLength,
-            onPhaseChange: { phase in
-                coverLoadedState.update(phase: phase, identity: display.coverLoadIdentity)
-            }
+            metadataInset: 7
         )
         .frame(width: size.width, height: size.height)
-        .overlay {
-            if coverLoadedState.isLoaded(identity: display.coverLoadIdentity), showsDurationBadge {
-                VideoCoverBottomScrim()
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if coverLoadedState.isLoaded(identity: display.coverLoadIdentity), showsDurationBadge {
-                VideoCoverDurationBadge(
-                    display.durationText,
-                    maxWidth: max(size.width - badgeInset * 2, 1)
-                )
-                .padding(badgeInset)
-            }
-        }
         .clipped()
         .videoCoverSurface(
             cornerRadius: cornerRadius,
@@ -54,9 +35,5 @@ struct VideoCompactCover: View, Equatable {
             emphasizesBorder: showsBorder,
             borderOpacityScale: borderOpacityScale
         )
-    }
-
-    private var showsDurationBadge: Bool {
-        showsVideoCoverDurationBadges && !display.durationText.isEmpty
     }
 }

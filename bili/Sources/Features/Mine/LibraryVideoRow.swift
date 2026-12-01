@@ -6,7 +6,7 @@ struct LibraryVideoRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            LibraryVideoCover(urlString: item.pic?.normalizedBiliURL())
+            LibraryVideoCover(urlString: item.pic?.normalizedBiliURL(), viewCount: item.stat?.view)
             LibraryVideoInfo(item: item, timestampTitle: timestampTitle)
         }
         .padding(.vertical, 3)
@@ -15,6 +15,7 @@ struct LibraryVideoRow: View {
 
 private struct LibraryVideoCover: View {
     let urlString: String?
+    let viewCount: Int?
 
     var body: some View {
         CachedRemoteImage(
@@ -22,7 +23,17 @@ private struct LibraryVideoCover: View {
             fallbackURL: urlString.flatMap(URL.init(string:)),
             targetPixelSize: 288
         ) { image in
-            image.resizable().scaledToFill()
+            image.resizable()
+                .scaledToFill()
+                .frame(width: 92, height: 58)
+                .clipped()
+                .overlay {
+                    VideoCoverMetaOverlay(
+                        viewText: BiliFormatters.compactCount(viewCount),
+                        horizontalPadding: 5,
+                        bottomPadding: 4
+                    )
+                }
         } placeholder: {
             Color.gray.opacity(0.14)
         }

@@ -41,30 +41,6 @@ enum VideoCoverBadgeContrastBacking {
     }
 }
 
-struct VideoCoverGlassBadge<Content: View>: View {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        content
-            .font(.caption2.weight(.semibold))
-            .videoCoverBadgeForeground(opacity: 0)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .minimumScaleFactor(0.86)
-            .allowsTightening(true)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .videoCoverBadgeBackground(style: .regular, in: Capsule())
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: 146, alignment: .leading)
-            .clipped()
-    }
-}
-
 struct VideoCoverDurationBadge: View {
     enum Style {
         case capsule
@@ -121,32 +97,6 @@ struct VideoCoverDurationBadge: View {
                     .accessibilityLabel("视频时长 \(duration)")
             }
         }
-    }
-}
-
-struct VideoCoverViewCountBadge: View {
-    let viewText: String
-
-    init(_ viewText: String) {
-        self.viewText = viewText
-    }
-
-    var body: some View {
-        Label(viewText, systemImage: "play.fill")
-            .font(.caption2.weight(.semibold))
-            .labelStyle(.titleAndIcon)
-            .videoCoverBadgeForeground(opacity: 0)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .minimumScaleFactor(0.86)
-            .allowsTightening(true)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .videoCoverBadgeBackground(style: .regular, in: Capsule())
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: 112, alignment: .leading)
-            .clipped()
-            .accessibilityLabel("观看次数 \(viewText)")
     }
 }
 

@@ -57,8 +57,4 @@ nonisolated struct VideoCardDisplayModel: Identifiable, Equatable {
     func coverTargetPixelSize(fitting size: CGSize, scale: CGFloat, maximumPixelLength: Int = 1280) -> Int {
         String.biliThumbnailMaxPixelSide(fitting: size, scale: scale, maximumPixelLength: maximumPixelLength)
     }
-
-    var coverLoadIdentity: String {
-        sourceCoverURL?.absoluteString ?? coverURL?.absoluteString ?? id
-    }
 }

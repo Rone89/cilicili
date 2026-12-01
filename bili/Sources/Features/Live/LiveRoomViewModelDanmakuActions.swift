@@ -6,14 +6,12 @@ extension LiveRoomViewModel {
     }
 
     func toggleDanmaku() {
-        isDanmakuEnabled.toggle()
-        libraryStore.setDanmakuEnabled(isDanmakuEnabled)
-        refreshLiveDanmakuDiagnosticsRenderState()
-        if isDanmakuEnabled {
-            resumeLiveDanmakuIfNeeded()
-        } else {
-            stopLiveDanmaku(clearItems: true)
-        }
+        setDanmakuEnabled(!isDanmakuEnabled)
+    }
+
+    func setDanmakuEnabled(_ isEnabled: Bool) {
+        guard libraryStore.danmakuEnabled != isEnabled else { return }
+        libraryStore.setDanmakuEnabled(isEnabled)
     }
 
     func updateDanmakuSettings(_ settings: DanmakuSettings) {

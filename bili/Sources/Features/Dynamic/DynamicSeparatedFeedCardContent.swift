@@ -91,7 +91,8 @@ struct DynamicSeparatedFeedCardContent: View {
     private var imageSquareGrid: some View {
         DynamicImageThumbnailStrip(
             images: display.imageItems,
-            availableWidth: textWidth
+            availableWidth: textWidth,
+            usesDetailSingleImageLayout: !allowsTextCollapsing
         )
     }
 

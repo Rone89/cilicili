@@ -2,6 +2,7 @@ import SwiftUI
 
 nonisolated enum DynamicImageCellDisplayMode {
     case single
+    case detailSingle(aspectRatio: CGFloat, cornerRadius: CGFloat, isLongImage: Bool)
     case longImage(cornerRadius: CGFloat)
     case square(cornerRadius: CGFloat)
     case hero(aspectRatio: CGFloat, cornerRadius: CGFloat)
@@ -37,7 +38,7 @@ nonisolated enum DynamicImageThumbnailSizing {
     ) -> Int {
         let usesExpandedImage: Bool
         switch displayMode {
-        case .single, .longImage, .hero:
+        case .single, .detailSingle, .longImage, .hero:
             usesExpandedImage = true
         case .square, .adaptiveGrid, .fixedHeight:
             usesExpandedImage = false
@@ -76,7 +77,8 @@ extension DynamicImageCellDisplayMode {
         switch self {
         case .single:
             return 8
-        case .longImage(let cornerRadius),
+        case .detailSingle(_, let cornerRadius, _),
+             .longImage(let cornerRadius),
              .square(let cornerRadius),
              .hero(_, let cornerRadius),
              .fixedHeight(_, let cornerRadius):
@@ -87,17 +89,21 @@ extension DynamicImageCellDisplayMode {
     }
 
     var isLongImage: Bool {
-        if case .longImage = self {
+        switch self {
+        case .longImage:
             return true
+        case .detailSingle(_, _, let isLongImage):
+            return isLongImage
+        case .single, .square, .hero, .adaptiveGrid, .fixedHeight:
+            return false
         }
-        return false
     }
 
     var thumbnailContentMode: ZoomyImageContentMode {
         switch self {
         case .fixedHeight:
             return .fit
-        case .single, .longImage, .square, .hero, .adaptiveGrid:
+        case .single, .detailSingle, .longImage, .square, .hero, .adaptiveGrid:
             return .fill
         }
     }
@@ -106,6 +112,8 @@ extension DynamicImageCellDisplayMode {
         switch self {
         case .longImage:
             return .top
+        case .detailSingle(_, _, let isLongImage):
+            return isLongImage ? .top : .center
         case .single, .square, .hero, .adaptiveGrid, .fixedHeight:
             return .center
         }
@@ -115,6 +123,8 @@ extension DynamicImageCellDisplayMode {
         switch self {
         case .single:
             return imageAspectRatio
+        case .detailSingle(let aspectRatio, _, _):
+            return aspectRatio
         case .longImage:
             return 9 / 16
         case .square:
@@ -151,16 +161,20 @@ struct LongImageBadge: View {
 struct DynamicImageBadgeRow: View {
     let mediaBadgeText: String?
     let showsLongImage: Bool
+    var outerCornerRadius: CGFloat? = nil
 
     var body: some View {
         if mediaBadgeText != nil || showsLongImage {
             GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 6) {
                     if let mediaBadgeText {
-                        DynamicImageMediaBadge(title: mediaBadgeText)
+                        DynamicImageMediaBadge(
+                            title: mediaBadgeText,
+                            outerCornerRadius: outerCornerRadius
+                        )
                     }
                     if showsLongImage {
-                        DynamicImageLongBadgeContent()
+                        DynamicImageLongBadgeContent(outerCornerRadius: outerCornerRadius)
                     }
                 }
             }
@@ -170,27 +184,50 @@ struct DynamicImageBadgeRow: View {
 
 struct DynamicImageMediaBadge: View {
     let title: String
+    var outerCornerRadius: CGFloat? = nil
 
     var body: some View {
-        Text(title)
+        let content = Text(title)
             .font(.caption2.weight(.semibold))
             .videoCoverBadgeForeground(opacity: 0)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .videoCoverBadgeBackground(style: .clear, in: Capsule())
-            .accessibilityLabel(title)
+        if let outerCornerRadius, outerCornerRadius >= 14 {
+            content
+                .videoCoverBadgeBackground(
+                    style: .clear,
+                    in: RoundedRectangle(cornerRadius: max(outerCornerRadius - 8, 6), style: .continuous)
+                )
+                .accessibilityLabel(title)
+        } else {
+            content
+                .videoCoverBadgeBackground(style: .clear, in: Capsule())
+                .accessibilityLabel(title)
+        }
     }
 }
 
 private struct DynamicImageLongBadgeContent: View {
+    var outerCornerRadius: CGFloat? = nil
+
     var body: some View {
-        Label("长图", systemImage: "scroll")
+        let content = Label("长图", systemImage: "scroll")
             .font(.caption2.weight(.semibold))
             .labelStyle(.titleAndIcon)
             .videoCoverBadgeForeground(opacity: 0)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .videoCoverBadgeBackground(style: .clear, in: Capsule())
-            .accessibilityLabel("长图")
+        if let outerCornerRadius, outerCornerRadius >= 14 {
+            content
+                .videoCoverBadgeBackground(
+                    style: .clear,
+                    in: RoundedRectangle(cornerRadius: max(outerCornerRadius - 8, 6), style: .continuous)
+                )
+                .accessibilityLabel("长图")
+        } else {
+            content
+                .videoCoverBadgeBackground(style: .clear, in: Capsule())
+                .accessibilityLabel("长图")
+        }
     }
 }
