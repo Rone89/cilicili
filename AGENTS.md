@@ -25,3 +25,11 @@ Follow [the build-cache guide](docs/build-cache.md) for every Xcode build, test,
 - **Never** add `.toolbarVisibility(.hidden, for: .tabBar)` or `.toolbar(.hidden, for: .tabBar)` on pushed secondary/detail views, and **never** replace `setRootTabBarHidden` with declarative `.toolbarVisibility(.hidden, for: .tabBar)` or post-pop `tabBar.alpha` fades:
   - Using `.toolbarVisibility(.hidden, for: .tabBar)` alone causes iOS 26/27 `NavigationStack` to keep `tabBar.isHidden = true` until after the pop transition finishes and then flash the `TabBar` in abruptly.
   - Mixing `.toolbarVisibility(.hidden, for: .tabBar)` on any pushed view alongside `setTabBarHidden` causes a dual-ownership conflict that nulls `UITabBarController._observingScrollView` on pop and breaks `.tabBarMinimizeBehavior(.onScrollDown)`.
+
+# Per-step local commit checkpoints
+
+- After completing each requested change (and its verification), create a **local** git commit so every step can be cleanly inspected or rolled back.
+- Stage only the files modified for the current request (`git add <paths>`). Never blindly run `git add -A` when unrelated uncommitted changes already exist in the working tree; if a pre-existing dirty file overlaps with the files to edit, note it or ask before mixing changes.
+- Keep commits local by default — do **not** run `git push` unless explicitly instructed by the user.
+- Use a concise, descriptive commit message (e.g., `feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`, `chore(...)`) and include the short commit hash in the final response so the user knows the exact rollback point.
+- Never commit local signing overrides, credentials, build caches, or temporary files.
