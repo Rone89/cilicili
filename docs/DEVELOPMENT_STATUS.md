@@ -6084,3 +6084,11 @@
 ## 2026-12-01 安装到 iPhone Duo 模拟器（Build 240）
 
 - **构建与安装**：递增版本号至 `2.0.1 (240)`，使用共享缓存编译 Debug 包并安装拉起至 `iPhone Duo` 模拟器（`04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Bundle ID `cc.bili`，PID `38578`）。
+
+## 2026-12-01 修复大图放大底部 34pt 白条并安装 Duo 模拟器（Build 241）
+
+- **根因**：多图大图预览走 `TabView(.page)` 分页分支时，宿主 `UIHostingController` 未清除安全区注入且分页容器未忽略安全区，导致底部被 `34pt` Home Indicator 安全区硬裁切并露出白色背景。
+- **修复**：
+  - [ZoomyImagePreview.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/DesignSystem/ZoomyImagePreview.swift)：`UIHostingController` 设置 `safeAreaRegions = []`。
+  - [ZoomyFullScreenImageViewer.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/DesignSystem/ZoomyFullScreenImageViewer.swift)：为 `TabView(.page)` 及分页子视图补齐 `.ignoresSafeArea()`，并在 `ZoomyZoomableImageHostView` 与 `ZoomyLivePhotoHostView` 隐藏 `bottomEdgeEffect` / `leftEdgeEffect` / `rightEdgeEffect`。
+- **构建与安装**：递增至 `2.0.1 (241)`，编译并安装拉起至 `iPhone Duo` 模拟器（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `40401`），待你在 Duo 模拟器内放大多图确认效果。

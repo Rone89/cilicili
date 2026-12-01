@@ -576,6 +576,7 @@ private struct ZoomyImageViewerPresenter: UIViewControllerRepresentable {
                     }
                 )
                 let hostingController = UIHostingController(rootView: viewer)
+                hostingController.safeAreaRegions = []
                 hostingController.view.backgroundColor = .clear
                 hostingController.modalPresentationStyle = .custom
                 hostingController.transitioningDelegate = transitionDelegate

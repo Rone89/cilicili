@@ -288,10 +288,12 @@ struct ZoomyFullScreenImageViewer: View {
             ForEach(items) { item in
                 imagePage(for: item)
                     .padding(.horizontal, horizontalInset)
+                    .ignoresSafeArea()
                     .tag(item.id)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
+        .ignoresSafeArea()
     }
 
     private var backgroundOpacity: Double {
@@ -2102,6 +2104,9 @@ private final class ZoomyLivePhotoHostView: UIView, UIScrollViewDelegate, UIGest
         scrollView.showsVerticalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.topEdgeEffect.isHidden = true
+        scrollView.bottomEdgeEffect.isHidden = true
+        scrollView.leftEdgeEffect.isHidden = true
+        scrollView.rightEdgeEffect.isHidden = true
         addSubview(scrollView)
 
         livePhotoView.backgroundColor = .clear
@@ -2307,6 +2312,9 @@ private final class ZoomyZoomableImageHostView: UIView, UIScrollViewDelegate, UI
         scrollView.showsVerticalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.topEdgeEffect.isHidden = true
+        scrollView.bottomEdgeEffect.isHidden = true
+        scrollView.leftEdgeEffect.isHidden = true
+        scrollView.rightEdgeEffect.isHidden = true
         scrollView.isDirectionalLockEnabled = true
         addSubview(scrollView)
 
