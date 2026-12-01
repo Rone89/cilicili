@@ -6,10 +6,11 @@ struct LiveRoomDetailView: View {
     let seedRoom: LiveRoom
     var usesTransparentNavigationBar = false
     @StateObject private var holder = LiveRoomViewModelHolder()
+    @State private var hidesSystemChrome = false
 
     var body: some View {
         PlaybackDetailPageHost(
-            hidesSystemChrome: .constant(false),
+            hidesSystemChrome: $hidesSystemChrome,
             background: VideoDetailTheme.background,
             hidesBackButton: true,
             statusBarStyle: .lightContent,
@@ -23,7 +24,7 @@ struct LiveRoomDetailView: View {
                 LiveRoomShellRepresentable(
                     viewModel: viewModel,
                     usesTransparentNavigationBar: usesTransparentNavigationBar,
-                    onNavigateBack: { dismiss() }
+                    hidesSystemChrome: $hidesSystemChrome
                 )
                 .ignoresSafeArea()
             } initialContent: {
@@ -32,7 +33,25 @@ struct LiveRoomDetailView: View {
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar)
             }
         }
-        .toolbarVisibility(usesTransparentNavigationBar ? .visible : .hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.backward")
+                }
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("ui.live.back")
+            }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            if let viewModel = holder.viewModel {
+                ToolbarItem(placement: .bottomBar) {
+                    LiveRoomMoreMenu(viewModel: viewModel)
+                }
+            }
+        }
+        .toolbarVisibility(hidesSystemChrome ? .hidden : .visible, for: .bottomBar)
+        .toolbarVisibility(usesTransparentNavigationBar && !hidesSystemChrome ? .visible : .hidden, for: .navigationBar)
         .task(id: seedRoom.id) {
             configureAndStartPlaybackIfNeeded()
         }

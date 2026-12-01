@@ -1,71 +1,34 @@
 import SwiftUI
 
-struct LiveRoomPortraitPlayerNavigation: View {
+struct LiveRoomMoreMenu: View {
     @ObservedObject var viewModel: LiveRoomViewModel
-    let onNavigateBack: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onNavigateBack) {
-                controlIcon("chevron.backward")
+        Menu {
+            Button("播放设置", systemImage: "slider.horizontal.3") {
+                viewModel.isShowingPortraitPlaybackSettings = true
             }
-            .buttonStyle(.plain)
-            .biliPlayerClearGlass(interactive: true, in: Circle())
-            .accessibilityLabel("返回")
-            .accessibilityIdentifier("ui.live.back")
 
-            Spacer(minLength: 0)
-
-            Label(
-                viewModel.isLive ? "直播中" : "未开播",
-                systemImage: viewModel.isLive ? "circle.fill" : "pause.circle"
-            )
-            .font(.caption.weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(.black.opacity(0.7), in: Capsule())
-            .allowsHitTesting(false)
-
-            Spacer(minLength: 0)
-
-            Menu {
-                Button("播放设置", systemImage: "slider.horizontal.3") {
-                    viewModel.isShowingPortraitPlaybackSettings = true
-                }
-
-                if viewModel.isLive {
-                    Button(
-                        viewModel.isRefreshingLiveEdge ? "正在同步…" : "回到直播",
-                        systemImage: "arrow.clockwise",
-                        action: viewModel.refreshLiveToLatest
-                    )
-                    .disabled(viewModel.isRefreshingLiveEdge)
-                }
-
-                if viewModel.roomID > 0,
-                   let url = URL(string: "https://live.bilibili.com/\(viewModel.roomID)") {
-                    ShareLink(item: url, subject: Text(viewModel.title)) {
-                        Label("分享直播间", systemImage: "square.and.arrow.up")
-                    }
-                }
-            } label: {
-                controlIcon("ellipsis")
+            if viewModel.isLive {
+                Button(
+                    viewModel.isRefreshingLiveEdge ? "正在同步…" : "回到直播",
+                    systemImage: "arrow.clockwise",
+                    action: viewModel.refreshLiveToLatest
+                )
+                .disabled(viewModel.isRefreshingLiveEdge)
             }
-            .biliPlayerClearGlass(interactive: true, in: Circle())
-            .accessibilityLabel("直播间更多操作")
-            .accessibilityIdentifier("ui.live.more")
+
+            if viewModel.roomID > 0,
+               let url = URL(string: "https://live.bilibili.com/\(viewModel.roomID)") {
+                ShareLink(item: url, subject: Text(viewModel.title)) {
+                    Label("分享直播间", systemImage: "square.and.arrow.up")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
         }
-        .biliLiquidGlassForeground(shadowOpacity: 0.35)
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-    }
-
-    private func controlIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 17, weight: .semibold))
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
+        .accessibilityLabel("直播间更多操作")
+        .accessibilityIdentifier("ui.live.more")
     }
 }
 
@@ -158,42 +121,60 @@ private struct LivePlayerSimpleLiveRouteMenu: View {
     }
 }
 
-struct LivePlayerSimpleLiveFullscreenHeader: View {
+struct LivePlayerFullscreenAnchorMenu: View {
     @ObservedObject var viewModel: LiveRoomViewModel
-    let onExitFullscreen: () -> Void
+    let onOpenAnchorProfile: ((VideoOwner) -> Void)?
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onExitFullscreen) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 34, height: 34)
+        Menu {
+            Button(
+                viewModel.isFollowingAnchor ? "取消关注" : "关注",
+                systemImage: viewModel.isFollowingAnchor ? "person.badge.minus" : "person.badge.plus"
+            ) {
+                Task { await viewModel.toggleFollowAnchor() }
             }
-            .buttonStyle(.plain)
+            .disabled(viewModel.anchorUIDForFollow == nil || viewModel.isMutatingAnchorFollow)
 
-            PlaybackDetailOwnerAvatar(
-                owner: viewModel.anchorOwner,
-                fallbackURLString: viewModel.anchorFace,
-                side: 28,
-                pixelSize: 80
-            )
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(viewModel.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(viewModel.anchorName)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
+            if let onOpenAnchorProfile {
+                Button("进入个人空间", systemImage: "person.crop.circle") {
+                    onOpenAnchorProfile(viewModel.anchorOwner)
+                }
+                .disabled(viewModel.anchorUIDForFollow == nil)
             }
-            .frame(maxWidth: 210, alignment: .leading)
+        } label: {
+            HStack(spacing: 8) {
+                PlaybackDetailOwnerAvatarImage(
+                    urlString: viewModel.anchorFace,
+                    side: 28,
+                    pixelSize: 80,
+                    showsShadow: false,
+                    showsBorder: true
+                )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(viewModel.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(viewModel.anchorName)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: 210, alignment: .leading)
+
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .contentShape(Capsule())
         }
-        .padding(.trailing, 12)
+        .buttonStyle(.plain)
         .biliPlayerClearGlass(interactive: true, in: Capsule())
-        .biliLiquidGlassForeground(shadowOpacity: 0.20)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("退出全屏，\(viewModel.title)，主播 \(viewModel.anchorName)")
+        .biliLiquidGlassForeground()
+        .accessibilityLabel("主播菜单")
+        .accessibilityValue(viewModel.anchorName)
+        .accessibilityIdentifier("ui.live.anchorMenu")
     }
 }
 

@@ -173,7 +173,7 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
         dependencies: AppDependencies,
         onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
         onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void,
-        onNavigateBack: (() -> Void)? = nil
+        onOpenAnchorProfile: ((VideoOwner) -> Void)? = nil
     ) {
         let state = State(playerViewModel: playerViewModel)
         let rotationStabilityState = viewModel.liveRotationSurfaceAlignmentState
@@ -196,7 +196,7 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
                 dependencies: dependencies,
                 onRequestFullscreen: onRequestFullscreen,
                 onExitFullscreen: onExitFullscreen,
-                onNavigateBack: onNavigateBack
+                onOpenAnchorProfile: onOpenAnchorProfile
             )
         )
         super.init(frame: .zero)
@@ -377,7 +377,7 @@ private struct LiveRoomSurfaceRoot: View {
     let dependencies: AppDependencies
     let onRequestFullscreen: (PlayerStateViewModel?) -> Void
     let onExitFullscreen: (PlayerStateViewModel?) -> Void
-    let onNavigateBack: (() -> Void)?
+    let onOpenAnchorProfile: ((VideoOwner) -> Void)?
 
     var body: some View {
         LiveRoomSurfaceOnlyOverlay(
@@ -388,7 +388,7 @@ private struct LiveRoomSurfaceRoot: View {
             dependencies: dependencies,
             onRequestFullscreen: onRequestFullscreen,
             onExitFullscreen: onExitFullscreen,
-            onNavigateBack: onNavigateBack
+            onOpenAnchorProfile: onOpenAnchorProfile
         )
         .id(ObjectIdentifier(state.playerViewModel))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -419,7 +419,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     let dependencies: AppDependencies
     let onRequestFullscreen: (PlayerStateViewModel?) -> Void
     let onExitFullscreen: (PlayerStateViewModel?) -> Void
-    let onNavigateBack: (() -> Void)?
+    let onOpenAnchorProfile: ((VideoOwner) -> Void)?
 
     @StateObject private var surfaceState: PlayerSurfaceStateModel
     @StateObject private var playbackControlsVisibility = PlayerPlaybackControlsVisibilityModel()
@@ -444,7 +444,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         dependencies: AppDependencies,
         onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
         onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void,
-        onNavigateBack: (() -> Void)?
+        onOpenAnchorProfile: ((VideoOwner) -> Void)?
     ) {
         self.playerViewModel = playerViewModel
         self.state = state
@@ -454,7 +454,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         self.dependencies = dependencies
         self.onRequestFullscreen = onRequestFullscreen
         self.onExitFullscreen = onExitFullscreen
-        self.onNavigateBack = onNavigateBack
+        self.onOpenAnchorProfile = onOpenAnchorProfile
         _surfaceState = StateObject(wrappedValue: PlayerSurfaceStateModel(viewModel: playerViewModel))
     }
 
@@ -535,11 +535,6 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             .allowsHitTesting(false)
             .zIndex(2.5)
 
-            if !state.isBareSurfaceTransitionActive, usesPortraitRoomControls, let onNavigateBack {
-                LiveRoomPortraitPlayerNavigation(viewModel: viewModel, onNavigateBack: onNavigateBack)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .zIndex(4)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.clear)
@@ -588,7 +583,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     }
 
     private var usesPortraitRoomControls: Bool {
-        fullscreenMode == nil && onNavigateBack != nil
+        fullscreenMode == nil && onOpenAnchorProfile != nil
     }
 
     private var keepsChromeMounted: Bool {
@@ -608,8 +603,6 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                 ? liveControlsAccessory
                 : nil,
             controlsCenterAccessory: nil,
-            topLeadingControlsAccessory: keepsChromeMounted
-                ? topLeadingControlsAccessory : nil,
             showsMoreControls: false,
             controlLayout: .livePiliPod,
             moreControlsContent: AnyView(
@@ -638,12 +631,13 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         ).configuration()
     }
 
-    private var topLeadingControlsAccessory: AnyView? {
-        guard state.usesLandscapeChrome || state.isPortraitFullscreen else { return nil }
+    private var fullscreenAnchorMenu: AnyView? {
+        guard keepsChromeMounted, fullscreenMode != nil else { return nil }
         return AnyView(
-            LivePlayerSimpleLiveFullscreenHeader(viewModel: viewModel) {
-                onExitFullscreen(playerViewModel)
-            }
+            LivePlayerFullscreenAnchorMenu(
+                viewModel: viewModel,
+                onOpenAnchorProfile: onOpenAnchorProfile
+            )
         )
     }
 
@@ -705,7 +699,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             playbackControlsOpacity: playbackControlsVisibility.opacity,
             playbackControlsAllowsHitTesting: playbackControlsVisibility.acceptsHitTesting,
             topLeadingControlsAccessory: context.configuration.topLeadingControlsAccessory,
-            topCenterControlsAccessory: nil,
+            topCenterControlsAccessory: fullscreenAnchorMenu,
             topTrailingControlsAccessory: nil,
             isFullscreenActive: context.configuration.isFullscreenActive,
             controlsBottomLift: context.configuration.controlsBottomLift,

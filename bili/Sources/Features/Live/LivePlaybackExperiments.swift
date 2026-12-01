@@ -123,6 +123,19 @@ nonisolated enum LiveRoomVideoDetailLayoutPolicy {
     }
 }
 
+nonisolated struct LiveRoomInitialFullscreenPolicy {
+    private var hasResolvedInitialMode = false
+
+    mutating func shouldEnterPortraitFullscreen(videoAspectRatio: CGFloat?) -> Bool {
+        guard !hasResolvedInitialMode,
+              let videoAspectRatio, videoAspectRatio.isFinite, videoAspectRatio > 0.1
+        else { return false }
+
+        hasResolvedInitialMode = true
+        return LiveRoomVideoDetailLayoutPolicy.supportsPortraitFullscreen(videoAspectRatio: videoAspectRatio)
+    }
+}
+
 /// SimpleLive 风格直播页在竖屏同时展示主播栏、播放器、分段内容和底部操作栏。
 /// 播放器不能只按屏幕宽度撑开，否则竖向源或较矮设备会挤掉内容和安全区。
 nonisolated enum LiveRoomSimpleLiveLayoutPolicy {

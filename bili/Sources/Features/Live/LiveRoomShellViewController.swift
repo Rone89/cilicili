@@ -12,7 +12,8 @@ import UIKit
 final class LiveRoomShellViewController: UIViewController {
     private let viewModel: LiveRoomViewModel
     private let dependencies: AppDependencies
-    private let onNavigateBack: () -> Void
+    private let onSystemChromeVisibilityChange: (Bool) -> Void
+    private let onOpenAnchorProfile: (VideoOwner) -> Void
     private let usesTransparentNavigationBar: Bool
     private let navigationBarTouchPassthrough = PlaybackNavigationBarTouchPassthrough()
     private let playerContainer = UIView()
@@ -39,6 +40,8 @@ final class LiveRoomShellViewController: UIViewController {
     private var activePlayerPresentationSizeCancellable: AnyCancellable?
     private var actualVideoAspectRatio: CGFloat?
     private var surfaceVideoAspectRatio: CGFloat = 16.0 / 9.0
+    private var initialFullscreenPolicy = LiveRoomInitialFullscreenPolicy()
+    private var reportedSystemChromeHidden = false
     /// 竖向直播的全屏态：播放器覆盖直播详情，但设备保持竖屏。
     private var isPortraitFullscreen = false
 
@@ -58,8 +61,10 @@ final class LiveRoomShellViewController: UIViewController {
                     onExitFullscreen: { [weak self] _ in
                         self?.requestExitFullscreen()
                     },
-                    onNavigateBack: { [weak self] in
-                        self?.handleBackButton()
+                    onOpenAnchorProfile: { [weak self] owner in
+                        guard let self else { return }
+                        self.setPortraitFullscreen(false)
+                        self.onOpenAnchorProfile(owner)
                     }
                 )
             },
@@ -73,7 +78,8 @@ final class LiveRoomShellViewController: UIViewController {
         viewModel: LiveRoomViewModel,
         dependencies: AppDependencies,
         usesTransparentNavigationBar: Bool,
-        onNavigateBack: @escaping () -> Void
+        onSystemChromeVisibilityChange: @escaping (Bool) -> Void,
+        onOpenAnchorProfile: @escaping (VideoOwner) -> Void
     ) {
         let contentState = LiveRoomShellContentView.State(
             chatStore: viewModel.liveDanmakuRenderStore,
@@ -81,7 +87,8 @@ final class LiveRoomShellViewController: UIViewController {
         )
         self.viewModel = viewModel
         self.dependencies = dependencies
-        self.onNavigateBack = onNavigateBack
+        self.onSystemChromeVisibilityChange = onSystemChromeVisibilityChange
+        self.onOpenAnchorProfile = onOpenAnchorProfile
         self.usesTransparentNavigationBar = usesTransparentNavigationBar
         self.contentState = contentState
         self.backdropHost = UIHostingController(
@@ -94,7 +101,7 @@ final class LiveRoomShellViewController: UIViewController {
             )
         )
         self.loadingHost = UIHostingController(
-            rootView: LiveRoomShellLoadingOverlay(viewModel: viewModel, onNavigateBack: onNavigateBack)
+            rootView: LiveRoomShellLoadingOverlay(viewModel: viewModel)
         )
         super.init(nibName: nil, bundle: nil)
     }
@@ -179,6 +186,7 @@ final class LiveRoomShellViewController: UIViewController {
         isViewActive = true
         updatePlaybackSystemChrome()
         updateOrientationLock()
+        enterInitialPortraitFullscreenIfNeeded()
         restoreSystemBackGestures()
         restoreSystemBackGesturesSoon()
         if usesTransparentNavigationBar {
@@ -329,6 +337,11 @@ final class LiveRoomShellViewController: UIViewController {
     private func updatePlaybackSystemChrome() {
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
+        let isHidden = hidesSystemChrome
+        if reportedSystemChromeHidden != isHidden {
+            reportedSystemChromeHidden = isHidden
+            onSystemChromeVisibilityChange(isHidden)
+        }
     }
 
     private func applyAppearanceMode(_ mode: AppAppearanceMode) {
@@ -351,7 +364,6 @@ final class LiveRoomShellViewController: UIViewController {
 
     private func observeActivePlayerPresentationSize(_ playerViewModel: PlayerStateViewModel?) {
         activePlayerPresentationSizeCancellable = nil
-        actualVideoAspectRatio = nil
         applyLiveVideoPresentationSize(.zero)
 
         guard let playerViewModel else { return }
@@ -364,6 +376,8 @@ final class LiveRoomShellViewController: UIViewController {
 
     private func applyLiveVideoPresentationSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else {
+            // A new quality or route may report zero until it decodes its first frame.
+            if isPortraitFullscreen, viewModel.playerViewModel != nil { return }
             actualVideoAspectRatio = nil
             viewModel.liveRotationSurfaceAlignmentState.updatePresentationSize(.zero)
             surfaceVideoAspectRatio = 16.0 / 9.0
@@ -388,6 +402,15 @@ final class LiveRoomShellViewController: UIViewController {
         updateOrientationLock()
         guard isViewLoaded else { return }
         refreshLivePresentationLayout()
+        enterInitialPortraitFullscreenIfNeeded()
+    }
+
+    private func enterInitialPortraitFullscreenIfNeeded() {
+        guard isViewActive, !isSystemRotationTransitioning,
+              initialFullscreenPolicy.shouldEnterPortraitFullscreen(videoAspectRatio: actualVideoAspectRatio)
+        else { return }
+
+        setPortraitFullscreen(true)
     }
 
     private func refreshLivePresentationLayout() {
@@ -568,14 +591,6 @@ final class LiveRoomShellViewController: UIViewController {
         }
     }
 
-    private func handleBackButton() {
-        if isLiveFullscreenActive {
-            requestExitFullscreen()
-        } else {
-            onNavigateBack()
-        }
-    }
-
     private func startRotationFrameProbe(
         toLandscape: Bool,
         coordinator: UIViewControllerTransitionCoordinator
@@ -633,6 +648,7 @@ final class LiveRoomShellViewController: UIViewController {
                 self.contentHost.view.isHidden = hidesContent
                 self.contentHost.view.isUserInteractionEnabled = !hidesContent
                 self.updatePlaybackSystemChrome()
+                self.enterInitialPortraitFullscreenIfNeeded()
                 self.rotationFrameProbe.mark("第二帧：内容已恢复")
                 self.setBareSurfaceTransitionActive(false)
                 self.contentState.setChatUpdatesDeferred(false)
@@ -877,7 +893,6 @@ extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
 
 private struct LiveRoomShellLoadingOverlay: View {
     @ObservedObject var viewModel: LiveRoomViewModel
-    let onNavigateBack: () -> Void
 
     var body: some View {
         Group {
@@ -896,9 +911,6 @@ private struct LiveRoomShellLoadingOverlay: View {
                                 ?? "正在拉取直播流"
                         )
                     }
-                }
-                .overlay(alignment: .top) {
-                    LiveRoomPortraitPlayerNavigation(viewModel: viewModel, onNavigateBack: onNavigateBack)
                 }
             } else {
                 Color.clear
