@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 extension LiveRoomViewModel {
@@ -322,14 +323,15 @@ extension LiveRoomViewModel {
             candidates: streamCandidates,
             primaryIndex: currentCandidateIndex
         ), plan.primaryIndex == currentCandidateIndex else {
-            slowStartupRouteSwitchStatus = "未触发：没有不同节点的 TS 备用线路"
+            slowStartupRouteSwitchStatus = "未触发：没有同规格的备用 HLS 线路"
             return
         }
 
         let fallbackCandidate = streamCandidates[plan.fallbackIndex]
-        let delayMilliseconds = LivePlaybackPolicy.slowStartupRouteSwitchDelayMilliseconds
+        let delayMilliseconds = plan.delayMilliseconds
         let delayText = String(format: "%.1f", Double(delayMilliseconds) / 1_000)
-        slowStartupRouteSwitchStatus = "观察线路 \(plan.primaryIndex + 1)，超过 \(delayText) 秒自动换线"
+        let condition = plan.requiresNoMediaProgress ? "无媒体进展" : "未出画面"
+        slowStartupRouteSwitchStatus = "观察线路 \(plan.primaryIndex + 1)，\(delayText) 秒后\(condition)则换线"
         PlayerMetricsLog.record(
             .startupScheduler,
             metricsID: "live-\(roomID)",
@@ -338,9 +340,7 @@ extension LiveRoomViewModel {
         )
 
         slowStartupRouteSwitchTask = Task { [weak self, weak viewModel] in
-            try? await Task.sleep(
-                nanoseconds: LivePlaybackPolicy.slowStartupRouteSwitchDelayNanoseconds
-            )
+            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self,
@@ -352,17 +352,28 @@ extension LiveRoomViewModel {
                       self.streamCandidates.indices.contains(plan.fallbackIndex)
                 else { return }
 
+                if plan.requiresNoMediaProgress {
+                    guard viewModel.wantsAutoplay,
+                          let item = viewModel.danmakuSyncPlayer?.currentItem
+                    else { return }
+                    guard plan.canSwitch(
+                        hasReadyItem: item.status == .readyToPlay,
+                        hasBufferedMedia: !item.loadedTimeRanges.isEmpty,
+                        hasReceivedBytes: item.accessLog()?.events.contains { $0.numberOfBytesTransferred > 0 } == true
+                    ) else {
+                        self.slowStartupRouteSwitchStatus = "线路已有媒体进展，继续等待首帧"
+                        return
+                    }
+                }
                 LiveStreamStartupHealthMemory.shared.recordStartupResult(
                     for: candidate,
-                    firstFrameMilliseconds: Int(
-                        LivePlaybackPolicy.slowStartupRouteSwitchDelayNanoseconds / 1_000_000
-                    )
+                    firstFrameMilliseconds: delayMilliseconds
                 )
                 self.currentCandidateIndex = plan.fallbackIndex
                 self.updateStreamMenuItems()
                 self.updateQualityMenuItems()
                 self.streamFallbackMessage = "首帧较慢，正在切换到备用直播线路"
-                self.slowStartupRouteSwitchStatus = "线路 \(plan.primaryIndex + 1) 超过 \(delayText) 秒未出画面，切换线路 \(plan.fallbackIndex + 1)"
+                self.slowStartupRouteSwitchStatus = "线路 \(plan.primaryIndex + 1) 超过 \(delayText) 秒\(condition)，切换线路 \(plan.fallbackIndex + 1)"
                 PlayerMetricsLog.record(
                     .startupScheduler,
                     metricsID: "live-\(self.roomID)",

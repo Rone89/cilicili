@@ -3379,7 +3379,9 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     private func restoreSteadyStateBufferingAfterFirstFrame() {
         guard isStartupFastStartActive else { return }
         isStartupFastStartActive = false
-        player.automaticallyWaitsToMinimizeStalling = !isDirectLiveHLS
+        // Live startup can play immediately. Once a frame is visible, AVPlayer
+        // must retain playback intent and resume on its own if the buffer runs out.
+        player.automaticallyWaitsToMinimizeStalling = true
         guard !isSeekProtectionActive,
               let item = player.currentItem,
               let source = self.source
@@ -3390,7 +3392,7 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
             .startupBreakdown,
             metricsID: source.metricsID,
             title: source.title,
-            message: "bridge=steadyBuffer buffer=\(String(format: "%.2fs", item.preferredForwardBufferDuration)) waits=\(!isDirectLiveHLS)"
+            message: "bridge=steadyBuffer buffer=\(String(format: "%.2fs", item.preferredForwardBufferDuration)) waits=\(player.automaticallyWaitsToMinimizeStalling)"
         )
     }
 

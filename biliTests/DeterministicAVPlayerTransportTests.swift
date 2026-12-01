@@ -10,6 +10,26 @@ import XCTest
 
 final class DeterministicAVPlayerTransportTests: XCTestCase {
     @MainActor
+    func testDirectLiveHLSKeepsAutomaticStallWaitingAfterFirstFrame() async throws {
+        let (server, source) = try await DeterministicDASHPlaybackFixture.makeDirectHLS()
+        defer { server.stop() }
+        let session = PlaybackAudioSession(deactivate: { true }, activate: { true })
+        let engine = AVPlayerHLSBridgeEngine(audioSession: session)
+        let surfaceHost = PlaybackTestSurfaceHost()
+        defer { engine.stop(); surfaceHost.close() }
+        engine.attachSurface(surfaceHost.surface)
+
+        var renderedFirstFrame = false
+        engine.onFirstFrame = { _ in renderedFirstFrame = true }
+        try await engine.prepare(source: source)
+        engine.play()
+        try await waitUntil("direct HLS renders its first frame") { renderedFirstFrame }
+
+        let player = try XCTUnwrap(engine.danmakuSyncPlayer)
+        XCTAssertTrue(player.automaticallyWaitsToMinimizeStalling)
+    }
+
+    @MainActor
     func testQueuedPlayingObservationsCannotOverrideSynchronousPause() async throws {
         let fixture = try await DeterministicDASHPlaybackFixture.make()
         defer { fixture.server.stop() }
@@ -504,6 +524,50 @@ private struct DeterministicDASHPlaybackFixture {
     let server: DeterministicRangeFixtureServer
     let primarySource: PlayerStreamSource
     let mediaURLStrings: Set<String>
+
+    @MainActor
+    static func makeDirectHLS() async throws -> (DeterministicRangeFixtureServer, PlayerStreamSource) {
+        let track = try await makeFragmentedTrack(mediaType: .video)
+        let boxes = try topLevelBoxes(in: track.data)
+        guard let index = boxes.first(where: { $0.type == "sidx" }) else {
+            throw PlaybackFixtureError.invalidFragmentedMovie
+        }
+        let playlist = """
+        #EXTM3U
+        #EXT-X-VERSION:7
+        #EXT-X-TARGETDURATION:8
+        #EXT-X-MEDIA-SEQUENCE:0
+        #EXT-X-MAP:URI="init.mp4"
+        #EXTINF:8.0,
+        segment.m4s
+        #EXT-X-ENDLIST
+
+        """
+        let server = try DeterministicRangeFixtureServer(mediaByPath: [
+            "/live.m3u8": Data(playlist.utf8),
+            "/init.mp4": track.data.prefix(index.offset),
+            "/segment.m4s": track.data.dropFirst(index.offset + index.size)
+        ])
+        try await server.start()
+        return (server, PlayerStreamSource(
+            metricsID: "deterministic-live-hls",
+            videoURL: server.url(path: "/live.m3u8"),
+            audioURL: nil,
+            videoStream: nil,
+            audioStream: nil,
+            alternateVideoRenditions: [],
+            referer: "https://www.bilibili.com",
+            httpHeaders: [:],
+            title: "Generated live HLS fixture",
+            durationHint: nil,
+            isLiveStream: true,
+            isLiveHLS: true,
+            liveHLSFormat: "fmp4",
+            resumeTime: 0,
+            dynamicRange: .sdr,
+            cdnPreference: .automatic
+        ))
+    }
 
     @MainActor
     static func make() async throws -> DeterministicDASHPlaybackFixture {
@@ -1191,16 +1255,17 @@ private final class DeterministicRangeFixtureServer: @unchecked Sendable {
             send(Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), to: connection)
             return
         }
+        let contentType = path.hasSuffix(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp4"
 
         if let rangeHeader,
            let bounds = Self.byteRange(rangeHeader, length: media.count) {
             let body = media.subdata(in: bounds)
             let first = bounds.lowerBound
             let last = bounds.upperBound - 1
-            let header = "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: \(body.count)\r\nContent-Range: bytes \(first)-\(last)/\(media.count)\r\nConnection: close\r\n\r\n"
+            let header = "HTTP/1.1 206 Partial Content\r\nContent-Type: \(contentType)\r\nAccept-Ranges: bytes\r\nContent-Length: \(body.count)\r\nContent-Range: bytes \(first)-\(last)/\(media.count)\r\nConnection: close\r\n\r\n"
             send(Data(header.utf8) + body, to: connection)
         } else {
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: \(media.count)\r\nConnection: close\r\n\r\n"
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nAccept-Ranges: bytes\r\nContent-Length: \(media.count)\r\nConnection: close\r\n\r\n"
             send(Data(header.utf8) + media, to: connection)
         }
     }

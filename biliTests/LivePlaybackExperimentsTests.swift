@@ -62,10 +62,6 @@ final class LivePlaybackExperimentsTests: XCTestCase {
     func testSlowStartupRouteSwitchUsesEarlyConsistentThreshold() {
         XCTAssertEqual(LivePlaybackPolicy.slowStartupThresholdMilliseconds, 2_200)
         XCTAssertEqual(LivePlaybackPolicy.slowStartupRouteSwitchDelayMilliseconds, 2_200)
-        XCTAssertEqual(
-            LivePlaybackPolicy.slowStartupRouteSwitchDelayNanoseconds,
-            2_200_000_000
-        )
     }
 
     func testLiveStartupAuxiliaryDefersOnlyForTransportStreamStartup() {
@@ -282,19 +278,34 @@ final class LivePlaybackExperimentsTests: XCTestCase {
             primaryIndex: 0
         )
 
-        XCTAssertEqual(plan, LiveSlowStartupRouteSwitchPlan(primaryIndex: 0, fallbackIndex: 1))
+        XCTAssertEqual(plan, LiveSlowStartupRouteSwitchPlan(
+            primaryIndex: 0, fallbackIndex: 1, requiresNoMediaProgress: false
+        ))
     }
 
-    func testSlowStartupRouteSwitchDoesNotReplaceFMP4WithAnotherRoute() {
+    func testSlowStartupRouteSwitchFindsEquivalentFMP4OnADistinctHost() throws {
         let primary = makeCandidate(host: "primary.example.com", format: "fmp4")
+        let differentQuality = makeCandidate(host: "other.example.com", quality: 400, format: "fmp4")
+        let differentFormat = makeCandidate(host: "other.example.com", format: "ts")
         let fallback = makeCandidate(host: "fallback.example.com", format: "fmp4")
 
-        let plan = LiveSlowStartupRouteSwitchPlan.make(
+        let plan = try XCTUnwrap(LiveSlowStartupRouteSwitchPlan.make(
             candidates: [primary, fallback],
             primaryIndex: 0
-        )
+        ))
 
-        XCTAssertNil(plan)
+        XCTAssertEqual(plan.fallbackIndex, 1)
+        XCTAssertEqual(plan.delayMilliseconds, 4_500)
+        XCTAssertTrue(plan.canSwitch(hasReadyItem: false, hasBufferedMedia: false, hasReceivedBytes: false))
+        XCTAssertFalse(plan.canSwitch(hasReadyItem: true, hasBufferedMedia: false, hasReceivedBytes: false))
+        XCTAssertFalse(plan.canSwitch(hasReadyItem: false, hasBufferedMedia: true, hasReceivedBytes: false))
+        XCTAssertFalse(plan.canSwitch(hasReadyItem: false, hasBufferedMedia: false, hasReceivedBytes: true))
+        for intervening in [primary, differentQuality, differentFormat] {
+            XCTAssertNil(LiveSlowStartupRouteSwitchPlan.make(
+                candidates: [primary, intervening, fallback],
+                primaryIndex: 0
+            ))
+        }
     }
 
     private func makeCandidate(

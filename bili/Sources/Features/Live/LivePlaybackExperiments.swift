@@ -8,8 +8,7 @@ nonisolated enum LivePlaybackPolicy {
     static let knownUnhealthyHostWatchdogSeconds: TimeInterval = 4.5
     static let slowStartupThresholdMilliseconds = 2_200
     static let slowStartupRouteSwitchDelayMilliseconds = 2_200
-    static let slowStartupRouteSwitchDelayNanoseconds: UInt64 =
-        UInt64(slowStartupRouteSwitchDelayMilliseconds) * 1_000_000
+    static let stalledFMP4StartupRouteSwitchDelayMilliseconds = 4_500
 }
 
 /// Controls the formal live-rotation path. It keeps the player
@@ -269,11 +268,21 @@ final class LiveRotationSurfaceAlignmentState: ObservableObject {
     }
 }
 
-/// A bounded fallback plan for transport-stream live HLS. It only considers
-/// official, equivalent alternatives from the same playurl response.
+/// A bounded fallback plan using equivalent routes from the same playurl response.
 nonisolated struct LiveSlowStartupRouteSwitchPlan: Equatable {
     let primaryIndex: Int
     let fallbackIndex: Int
+    let requiresNoMediaProgress: Bool
+
+    var delayMilliseconds: Int {
+        requiresNoMediaProgress
+            ? LivePlaybackPolicy.stalledFMP4StartupRouteSwitchDelayMilliseconds
+            : LivePlaybackPolicy.slowStartupRouteSwitchDelayMilliseconds
+    }
+
+    func canSwitch(hasReadyItem: Bool, hasBufferedMedia: Bool, hasReceivedBytes: Bool) -> Bool {
+        !requiresNoMediaProgress || (!hasReadyItem && !hasBufferedMedia && !hasReceivedBytes)
+    }
 
     static func make(
         candidates: [LiveStreamURLCandidate],
@@ -281,7 +290,8 @@ nonisolated struct LiveSlowStartupRouteSwitchPlan: Equatable {
     ) -> LiveSlowStartupRouteSwitchPlan? {
         guard candidates.indices.contains(primaryIndex) else { return nil }
         let primary = candidates[primaryIndex]
-        guard primary.isTransportStreamHLS,
+        let isFMP4 = primary.isLikelyHLS && primary.formatName?.lowercased() == "fmp4"
+        guard primary.isTransportStreamHLS || isFMP4,
               let primaryHost = primary.normalizedStartupHost
         else {
             return nil
@@ -289,17 +299,18 @@ nonisolated struct LiveSlowStartupRouteSwitchPlan: Equatable {
 
         let profile = LiveStreamStartupProfile(primary)
         guard let fallbackIndex = candidates.indices.first(where: { index in
-            guard index != primaryIndex else { return false }
+            // Failure recovery walks forward. Keep intervening routes eligible.
+            guard index != primaryIndex, !isFMP4 || index == primaryIndex + 1 else { return false }
             let candidate = candidates[index]
-            return candidate.isTransportStreamHLS
-                && LiveStreamStartupProfile(candidate) == profile
-                && candidate.normalizedStartupHost != primaryHost
+            guard let host = candidate.normalizedStartupHost, host != primaryHost else { return false }
+            return candidate.isLikelyHLS && LiveStreamStartupProfile(candidate) == profile
         }) else {
             return nil
         }
         return LiveSlowStartupRouteSwitchPlan(
             primaryIndex: primaryIndex,
-            fallbackIndex: fallbackIndex
+            fallbackIndex: fallbackIndex,
+            requiresNoMediaProgress: isFMP4
         )
     }
 }
