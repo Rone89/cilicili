@@ -320,7 +320,7 @@ final class DynamicCommentsViewModel: ObservableObject {
                     && cursor != previousCursor
                 guard canSkipEmptyPage else {
                     if !commentsEnd,
-                       cursor.isEmpty || cursor == previousCursor || !didAppendComments {
+                       cursor.isEmpty || !didAppendComments {
                         if cursor.isEmpty { cursor = previousCursor }
                         loadMoreState = .failed("评论分页暂未推进，点击继续加载")
                     }

@@ -17,7 +17,7 @@ extension VideoDetailViewModel {
     func finishCommentPageLoadWithoutSkip(previousCount: Int, previousCursor: String) {
         let didAppendComments = comments.count > previousCount
         if !commentsEnd,
-           commentCursor.isEmpty || commentCursor == previousCursor || !didAppendComments {
+           commentCursor.isEmpty || !didAppendComments {
             if commentCursor.isEmpty { commentCursor = previousCursor }
             commentLoadMoreState = .failed("评论分页暂未推进，点击继续加载")
         }

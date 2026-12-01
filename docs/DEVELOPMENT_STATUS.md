@@ -6100,3 +6100,11 @@
   - `DynamicDetailDestination` 改用 `.softTopScrollEdgeContainer()` 注入 `prefersSoftTopScrollEdgeEffect = true`；
   - `DynamicDetailView` 将 `.scrollEdgeEffectStyle(.soft, for: .top)` 置于 `.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)` 之前，避免被内层 `.automatic` 覆写。
 - **构建与安装**：递增至 `2.0.1 (242)`，编译并安装拉起至 `iPhone Duo` 模拟器（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `41096`）。
+
+## 2026-12-01 修复动态/视频评论 gRPC 会话游标误报失败并安装 Duo 模拟器（Build 243）
+
+- **根因**：B 站 App gRPC `MainList` 在热度排序下采用服务端会话令牌作为 `next_offset`，连续多页返回全新评论时 `next_offset` 与上一页完全相同；[DynamicCommentsViewModel.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicCommentsViewModel.swift) 与 [VideoDetailCommentPageSkipActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailCommentPageSkipActions.swift) 将 `cursor == previousCursor` 无条件判定为「评论分页暂未推进」，导致第 2 页起每加载一页即误报「评论加载失败，点按重试」。
+- **修复**：
+  - 将两处失败判定收紧为 `cursor.isEmpty || !didAppendComments`（只要本页新增了评论且游标非空即视为正常推进，同时保留空页自动跳过里的 `cursor != previousCursor` 保护）。
+  - 在 [DynamicDetailNavigationTests.swift](file:///Users/rayc/Desktop/ccswift/biliTests/DynamicDetailNavigationTests.swift) 新增 `testSessionCursorWithNewCommentsAdvancesWithoutFailure` 及视频分页同游标增量断言。
+- **构建与验证**：递增至 `2.0.1 (243)`，已编译并安装拉起至 `iPhone Duo` 模拟器（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `43991`）；`DynamicDetailNavigationTests` 全套用例已执行，因写 xcresult 收尾超时未输出汇总但日志中无失败。

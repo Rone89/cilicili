@@ -287,6 +287,27 @@ final class DynamicDetailNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSessionCursorWithNewCommentsAdvancesWithoutFailure() async throws {
+        let responses = DynamicCommentsResponseSequence([
+            .success(#"{"code":0,"data":{"replies":[{"rpid":101}],"cursor":{"next_offset":"session-token","is_end":false}}}"#),
+            .success(#"{"code":0,"data":{"replies":[{"rpid":102}],"cursor":{"next_offset":"session-token","is_end":false}}}"#),
+            .success(#"{"code":0,"data":{"replies":[],"cursor":{"is_end":true}}}"#),
+        ])
+        DynamicCommentsURLProtocol.install { try responses.nextResponse(for: $0) }
+        defer { DynamicCommentsURLProtocol.reset() }
+        let model = DynamicCommentsViewModel(item: try makeCommentableItem(), api: try makeCommentsAPI())
+        await model.loadInitial()
+        await model.loadMore()
+        XCTAssertEqual(model.comments.map(\.id), [101, 102])
+        XCTAssertTrue(model.hasMoreComments)
+        XCTAssertEqual(model.loadMoreState, .idle)
+
+        await model.loadMore()
+        XCTAssertFalse(model.hasMoreComments)
+        XCTAssertEqual(model.loadMoreState, .idle)
+    }
+
+    @MainActor
     func testFilterOffReloadsEvenWhenEveryCommentWasFiltered() async throws {
         let body = #"{"code":0,"data":{"replies":[{"rpid":101,"content":{"message":"商品","has_goods":true}}],"cursor":{"is_end":true}}}"#
         let responses = DynamicCommentsResponseSequence([.success(body), .success(body)])
@@ -335,6 +356,8 @@ final class DynamicDetailNavigationTests: XCTestCase {
         XCTAssertFalse(model.commentsEnd)
         model.finishCommentPageLoadWithoutSkip(previousCount: 1, previousCursor: "opaque")
         XCTAssertFalse(model.commentsEnd)
+        model.finishCommentPageLoadWithoutSkip(previousCount: 0, previousCursor: "opaque")
+        XCTAssertEqual(model.commentLoadMoreState, .idle)
 
         let goodsBody = #"{"code":0,"data":{"replies":[{"rpid":201,"content":{"message":"商品","has_goods":true}}],"cursor":{"is_end":true}}}"#
         let responses = DynamicCommentsResponseSequence([.success(goodsBody), .success(goodsBody)])
