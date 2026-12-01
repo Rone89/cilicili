@@ -90,12 +90,11 @@ final class LiveRoomShellViewController: UIViewController {
         self.contentHost = UIHostingController(
             rootView: LiveRoomShellContentView(
                 viewModel: viewModel,
-                state: contentState,
-                onNavigateBack: onNavigateBack
+                state: contentState
             )
         )
         self.loadingHost = UIHostingController(
-            rootView: LiveRoomShellLoadingOverlay(viewModel: viewModel)
+            rootView: LiveRoomShellLoadingOverlay(viewModel: viewModel, onNavigateBack: onNavigateBack)
         )
         super.init(nibName: nil, bundle: nil)
     }
@@ -878,6 +877,7 @@ extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
 
 private struct LiveRoomShellLoadingOverlay: View {
     @ObservedObject var viewModel: LiveRoomViewModel
+    let onNavigateBack: () -> Void
 
     var body: some View {
         Group {
@@ -896,6 +896,9 @@ private struct LiveRoomShellLoadingOverlay: View {
                                 ?? "正在拉取直播流"
                         )
                     }
+                }
+                .overlay(alignment: .top) {
+                    LiveRoomPortraitPlayerNavigation(viewModel: viewModel, onNavigateBack: onNavigateBack)
                 }
             } else {
                 Color.clear

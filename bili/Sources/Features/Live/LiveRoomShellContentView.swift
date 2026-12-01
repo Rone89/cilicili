@@ -213,28 +213,18 @@ struct LiveRoomShellContentView: View {
 
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var state: State
-    let onNavigateBack: () -> Void
-
-    init(
-        viewModel: LiveRoomViewModel,
-        state: State,
-        onNavigateBack: @escaping () -> Void
-    ) {
-        _viewModel = ObservedObject(wrappedValue: viewModel)
-        _state = ObservedObject(wrappedValue: state)
-        self.onNavigateBack = onNavigateBack
-    }
 
     var body: some View {
-        LiveRoomPortraitLayoutView(
-            viewModel: viewModel,
-            state: state,
-            onNavigateBack: onNavigateBack
-        )
-        .nativeBottomScrollEdgeBlur()
-        .frame(width: state.layoutWidth, height: state.layoutHeight, alignment: .top)
-        .clipped()
-        .ignoresSafeArea()
+        LiveRoomPortraitLayoutView(viewModel: viewModel, state: state)
+            .frame(width: state.layoutWidth, height: state.layoutHeight, alignment: .top)
+            .clipped()
+            .ignoresSafeArea()
+            .sheet(isPresented: $viewModel.isShowingPortraitPlaybackSettings) {
+                LiveRoomPortraitPlaybackSettings(viewModel: viewModel)
+                    .softTopScrollEdgeContainer()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
     }
 }
 
@@ -497,7 +487,6 @@ private struct LiveRoomPlainDanmakuRow: View {
 private enum LiveRoomContentTab: String, CaseIterable, Identifiable {
     case chat
     case info
-    case settings
 
     var id: String { rawValue }
 
@@ -507,8 +496,6 @@ private enum LiveRoomContentTab: String, CaseIterable, Identifiable {
             return "聊天"
         case .info:
             return "简介"
-        case .settings:
-            return "设置"
         }
     }
 }
@@ -516,46 +503,26 @@ private enum LiveRoomContentTab: String, CaseIterable, Identifiable {
 private struct LiveRoomPortraitLayoutView: View {
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var state: LiveRoomShellContentView.State
-    @Environment(\.appThemeTintColor) private var themeTintColor
-    let onNavigateBack: () -> Void
-
     @State private var selectedTab: LiveRoomContentTab = .chat
 
-    private let bottomActionBarHeight: CGFloat = 44
-
-    private var bottomActionBarInset: CGFloat {
-        max(state.bottomSafeAreaInset, 10)
-    }
-
     var body: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                Color.black
-                    .frame(height: state.topSafeAreaInset)
-                    .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            Color.black
+                .frame(height: state.topSafeAreaInset)
+                .accessibilityHidden(true)
 
-                // The UIKit surface covers this placeholder. It makes the
-                // SwiftUI detail content follow the true player bottom edge.
-                Color.clear
-                    .frame(height: state.playerHeight)
+            // The UIKit surface covers this placeholder.
+            Color.clear
+                .frame(height: state.playerHeight)
+                .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 0) {
-                    roomSummary
-                    sectionPicker
-                    selectedContent
-                }
-                .padding(.bottom, bottomActionBarHeight + bottomActionBarInset + 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            VStack(alignment: .leading, spacing: 0) {
+                roomSummary
+                sectionPicker
+                selectedContent
             }
-            .frame(
-                width: state.layoutWidth,
-                height: state.layoutHeight,
-                alignment: .top
-            )
-
-            bottomActionBar
-                .padding(.horizontal, 16)
-                .padding(.bottom, bottomActionBarInset)
+            .padding(.bottom, state.bottomSafeAreaInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background(LiveRoomTheme.background)
         .ignoresSafeArea()
@@ -582,7 +549,9 @@ private struct LiveRoomPortraitLayoutView: View {
                         .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    liveStatus
+                    if viewModel.isLive, viewModel.onlineActionText != "-" {
+                        onlineCount
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 followButton
@@ -592,24 +561,12 @@ private struct LiveRoomPortraitLayoutView: View {
         .padding(.vertical, 12)
     }
 
-    private var liveStatus: some View {
-        HStack(spacing: 8) {
-            Label(
-                viewModel.isLive ? "直播中" : "未开播",
-                systemImage: viewModel.isLive ? "dot.radiowaves.left.and.right" : "pause.circle"
-            )
-            .fontWeight(.semibold)
-            .foregroundStyle(viewModel.isLive ? themeTintColor : Color.secondary)
+    private var onlineCount: some View {
+        Text(viewModel.onlineText)
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
             .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            if viewModel.isLive, viewModel.onlineActionText != "-" {
-                Text(viewModel.onlineText)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .font(.caption)
     }
 
     private var followButton: some View {
@@ -651,95 +608,6 @@ private struct LiveRoomPortraitLayoutView: View {
             LiveRoomSimpleLiveInfoPane(viewModel: viewModel)
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        case .settings:
-            LiveRoomSimpleLiveSettingsPane(viewModel: viewModel)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-    }
-
-    private var bottomActionBar: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                Button(action: onNavigateBack) {
-                    bottomActionIcon("chevron.backward")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.primary)
-                .biliRegularGlassEffect(interactive: true, in: Circle())
-                .accessibilityLabel("返回")
-
-                liveEdgeAction
-                liveShareAction
-                roomActions
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var roomActions: some View {
-        Menu {
-            Button("弹幕设置", systemImage: "text.bubble") {
-                viewModel.showLiveDanmakuSettings()
-            }
-            Button("播放诊断", systemImage: "waveform.path.ecg.rectangle") {
-                viewModel.showLivePlaybackDiagnostics()
-            }
-        } label: {
-            bottomActionIcon("ellipsis")
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .biliRegularGlassEffect(interactive: true, in: Circle())
-        .accessibilityLabel("直播间更多操作")
-    }
-
-    private func bottomActionIcon(_ systemImage: String) -> some View {
-        Image(systemName: systemImage)
-            .font(.system(size: 17, weight: .semibold))
-            .frame(width: bottomActionBarHeight, height: bottomActionBarHeight)
-            .contentShape(Circle())
-    }
-
-    private var liveEdgeAction: some View {
-        Button(action: viewModel.refreshLiveToLatest) {
-            HStack(spacing: 6) {
-                if viewModel.isRefreshingLiveEdge {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .accessibilityHidden(true)
-                }
-                Text(viewModel.isRefreshingLiveEdge ? "正在同步…" : "回到直播")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .font(.footnote.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: bottomActionBarHeight)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .biliRegularGlassEffect(interactive: true, in: Capsule())
-        .disabled(viewModel.isRefreshingLiveEdge)
-    }
-
-    @ViewBuilder
-    private var liveShareAction: some View {
-        if let shareURL = URL(string: "https://live.bilibili.com/\(viewModel.roomID)") {
-            ShareLink(
-                item: shareURL,
-                subject: Text(viewModel.title),
-                message: Text("来自哔哩哔哩的直播间")
-            ) {
-                bottomActionIcon("square.and.arrow.up")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .biliRegularGlassEffect(interactive: true, in: Circle())
-            .accessibilityLabel("分享直播间")
         }
     }
 }
@@ -750,27 +618,19 @@ private struct LiveRoomSimpleLiveInfoPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                detailRow("主播", value: viewModel.anchorName)
-                detailRow("房间号", value: String(viewModel.roomID))
-                detailRow("热度", value: viewModel.onlineText)
+                if let descriptionText = viewModel.descriptionText {
+                    Text(descriptionText)
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Divider()
+                }
 
+                detailRow("房间号", value: String(viewModel.roomID))
                 if let areaText = viewModel.areaText {
                     detailRow("分区", value: areaText)
                 }
-
                 if let liveTimeText = viewModel.liveTimeText {
                     detailRow("开播时间", value: liveTimeText)
-                }
-
-                if let descriptionText = viewModel.descriptionText {
-                    Divider()
-
-                    Text("简介")
-                        .font(.subheadline.weight(.semibold))
-                    Text(descriptionText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -789,107 +649,100 @@ private struct LiveRoomSimpleLiveInfoPane: View {
     }
 }
 
-private struct LiveRoomSimpleLiveSettingsPane: View {
+private struct LiveRoomPortraitPlaybackSettings: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: LiveRoomViewModel
+    @State private var showsDanmakuStyle = false
+    @State private var showsDiagnostics = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                GroupBox("播放") {
-                    VStack(spacing: 12) {
-                        qualityMenu
-                        if viewModel.hasMultipleStreamCandidates || viewModel.currentStreamTitle != nil {
-                            Divider()
-                            streamMenu
-                        }
-                        Divider()
-                        Button {
-                            viewModel.showLivePlaybackDiagnostics()
+        NavigationStack {
+            Form {
+                Section("播放") {
+                    if !viewModel.qualityMenuItems.isEmpty {
+                        Menu {
+                            ForEach(viewModel.qualityMenuItems) { item in
+                                Button {
+                                    viewModel.selectQuality(qn: item.qn)
+                                } label: {
+                                    if item.isSelected {
+                                        Label(item.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(item.title)
+                                    }
+                                }
+                            }
                         } label: {
-                            Label("播放诊断", systemImage: "waveform.path.ecg.rectangle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            LabeledContent("画质", value: viewModel.currentQualityTitle ?? "自动")
                         }
-                        .buttonStyle(.plain)
                     }
-                    .padding(.top, 4)
+
+                    if !viewModel.streamMenuItems.isEmpty {
+                        Menu {
+                            ForEach(viewModel.streamMenuItems) { item in
+                                Button {
+                                    viewModel.selectStreamCandidate(id: item.id)
+                                } label: {
+                                    if item.isSelected {
+                                        Label(item.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(item.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            LabeledContent("线路", value: viewModel.currentStreamTitle ?? "自动")
+                        }
+                    }
+
+                    if let message = viewModel.streamFallbackMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else if viewModel.streamMenuItems.isEmpty, viewModel.qualityMenuItems.isEmpty {
+                        Text("等待直播线路")
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
-                GroupBox("弹幕") {
-                    VStack(spacing: 12) {
-                        Toggle("显示滚动弹幕", isOn: danmakuEnabledBinding)
-
-                        Toggle(
-                            "竖屏时隐藏弹幕",
-                            isOn: Binding(
-                                get: { viewModel.danmakuSettings.hidesInPortrait },
-                                set: { viewModel.setDanmakuHidesInPortrait($0) }
-                            )
+                Section("弹幕") {
+                    Toggle(
+                        "弹幕总开关",
+                        isOn: Binding(get: { viewModel.isDanmakuEnabled }, set: viewModel.setDanmakuEnabled)
+                    )
+                    Toggle(
+                        "竖屏隐藏画面弹幕",
+                        isOn: Binding(
+                            get: { viewModel.danmakuSettings.hidesInPortrait },
+                            set: viewModel.setDanmakuHidesInPortrait
                         )
+                    )
+                    .disabled(!viewModel.isDanmakuEnabled)
 
-                        Divider()
-
-                        Button {
-                            viewModel.showLiveDanmakuSettings()
-                        } label: {
-                            Label("打开弹幕设置", systemImage: "slider.horizontal.3")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
+                    Button("弹幕样式", systemImage: "slider.horizontal.3") {
+                        showsDanmakuStyle = true
                     }
-                    .padding(.top, 4)
+                }
+
+                Section {
+                    Button("播放诊断", systemImage: "waveform.path.ecg.rectangle") {
+                        showsDiagnostics = true
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-        }
-        .scrollIndicators(.hidden)
-    }
-
-    private var danmakuEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { viewModel.isDanmakuEnabled },
-            set: viewModel.setDanmakuEnabled
-        )
-    }
-
-    @ViewBuilder
-    private var qualityMenu: some View {
-        if viewModel.hasMultipleQualities || viewModel.currentQualityTitle != nil {
-            HStack(spacing: 12) {
-                Label("画质", systemImage: "slider.horizontal.3")
-                Spacer(minLength: 12)
-                Menu {
-                    ForEach(viewModel.qualityMenuItems) { item in
-                        Button {
-                            viewModel.selectQuality(qn: item.qn)
-                        } label: {
-                            Label(item.title, systemImage: item.isSelected ? "checkmark" : "")
-                        }
-                    }
-                } label: {
-                    Text(viewModel.currentQualityTitle ?? "自动")
-                }
-                .buttonStyle(.bordered)
+            .navigationTitle("播放设置")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                VideoDetailDoneToolbar(finish: { dismiss() })
             }
         }
-    }
-
-    private var streamMenu: some View {
-        HStack(spacing: 12) {
-            Label("线路", systemImage: "antenna.radiowaves.left.and.right")
-            Spacer(minLength: 12)
-            Menu {
-                ForEach(viewModel.streamMenuItems) { item in
-                    Button {
-                        viewModel.selectStreamCandidate(id: item.id)
-                    } label: {
-                        Label(item.title, systemImage: item.isSelected ? "checkmark" : "")
-                    }
-                }
-            } label: {
-                Text(viewModel.currentStreamTitle ?? "自动")
-            }
-            .buttonStyle(.bordered)
+        .sheet(isPresented: $showsDanmakuStyle) {
+            LiveDanmakuSettingsSheet(viewModel: viewModel)
+                .softTopScrollEdgeContainer()
+        }
+        .sheet(isPresented: $showsDiagnostics) {
+            LivePlaybackDiagnosticsSheet(viewModel: viewModel)
+                .softTopScrollEdgeContainer()
         }
     }
 }

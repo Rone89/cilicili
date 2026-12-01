@@ -173,7 +173,7 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
         dependencies: AppDependencies,
         onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
         onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void,
-        onNavigateBack: @escaping () -> Void = {}
+        onNavigateBack: (() -> Void)? = nil
     ) {
         let state = State(playerViewModel: playerViewModel)
         let rotationStabilityState = viewModel.liveRotationSurfaceAlignmentState
@@ -377,7 +377,7 @@ private struct LiveRoomSurfaceRoot: View {
     let dependencies: AppDependencies
     let onRequestFullscreen: (PlayerStateViewModel?) -> Void
     let onExitFullscreen: (PlayerStateViewModel?) -> Void
-    let onNavigateBack: () -> Void
+    let onNavigateBack: (() -> Void)?
 
     var body: some View {
         LiveRoomSurfaceOnlyOverlay(
@@ -419,7 +419,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     let dependencies: AppDependencies
     let onRequestFullscreen: (PlayerStateViewModel?) -> Void
     let onExitFullscreen: (PlayerStateViewModel?) -> Void
-    let onNavigateBack: () -> Void
+    let onNavigateBack: (() -> Void)?
 
     @StateObject private var surfaceState: PlayerSurfaceStateModel
     @StateObject private var playbackControlsVisibility = PlayerPlaybackControlsVisibilityModel()
@@ -444,7 +444,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         dependencies: AppDependencies,
         onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
         onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void,
-        onNavigateBack: @escaping () -> Void
+        onNavigateBack: (() -> Void)?
     ) {
         self.playerViewModel = playerViewModel
         self.state = state
@@ -534,6 +534,12 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             )
             .allowsHitTesting(false)
             .zIndex(2.5)
+
+            if !state.isBareSurfaceTransitionActive, usesPortraitRoomControls, let onNavigateBack {
+                LiveRoomPortraitPlayerNavigation(viewModel: viewModel, onNavigateBack: onNavigateBack)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .zIndex(4)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.clear)
@@ -581,6 +587,10 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         )
     }
 
+    private var usesPortraitRoomControls: Bool {
+        fullscreenMode == nil && onNavigateBack != nil
+    }
+
     private var keepsChromeMounted: Bool {
         !state.isBareSurfaceTransitionActive
             || state.retainsChromeDuringBareSurfaceTransition
@@ -609,9 +619,10 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             controlsBottomLift: 0,
             controlsHorizontalInset: 0,
             isDanmakuEnabled: viewModel.isDanmakuEnabled,
-            onShowDanmakuSettings: {
+            onShowDanmakuSettings: usesPortraitRoomControls ? nil : {
                 viewModel.showLiveDanmakuSettings()
             },
+            isSecondaryControlsPresented: viewModel.isShowingPortraitPlaybackSettings,
             keepsPlayerSurfaceStable: true,
             fullscreenMode: fullscreenMode,
             isLayoutTransitioning: state.isBareSurfaceTransitionActive,
@@ -637,7 +648,10 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     }
 
     private var liveControlsAccessory: AnyView {
-        AnyView(LivePlayerSimpleLiveAccessory(viewModel: viewModel))
+        if usesPortraitRoomControls {
+            return AnyView(LiveRoomPortraitPlaybackSettingsButton(viewModel: viewModel))
+        }
+        return AnyView(LivePlayerSimpleLiveAccessory(viewModel: viewModel))
     }
 
     private var runtimeContext: BiliPlayerViewRuntimeContext {

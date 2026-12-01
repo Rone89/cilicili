@@ -22,6 +22,7 @@ final class LiveRoomViewModel: ObservableObject {
     @Published var isLiveDanmakuDiagnosticsEnabled = false
     @Published var isShowingLivePlaybackDiagnostics = false
     @Published var isShowingLiveDanmakuSettings = false
+    @Published var isShowingPortraitPlaybackSettings = false
     @Published var isRefreshingLiveEdge = false
     @Published var slowStartupRouteSwitchStatus = "未运行"
     @Published private(set) var isMutatingAnchorFollow = false

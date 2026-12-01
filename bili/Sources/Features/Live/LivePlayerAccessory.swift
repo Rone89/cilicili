@@ -1,5 +1,95 @@
 import SwiftUI
 
+struct LiveRoomPortraitPlayerNavigation: View {
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let onNavigateBack: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onNavigateBack) {
+                controlIcon("chevron.backward")
+            }
+            .buttonStyle(.plain)
+            .biliPlayerClearGlass(interactive: true, in: Circle())
+            .accessibilityLabel("返回")
+            .accessibilityIdentifier("ui.live.back")
+
+            Spacer(minLength: 0)
+
+            Label(
+                viewModel.isLive ? "直播中" : "未开播",
+                systemImage: viewModel.isLive ? "circle.fill" : "pause.circle"
+            )
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.7), in: Capsule())
+            .allowsHitTesting(false)
+
+            Spacer(minLength: 0)
+
+            Menu {
+                Button("播放设置", systemImage: "slider.horizontal.3") {
+                    viewModel.isShowingPortraitPlaybackSettings = true
+                }
+
+                if viewModel.isLive {
+                    Button(
+                        viewModel.isRefreshingLiveEdge ? "正在同步…" : "回到直播",
+                        systemImage: "arrow.clockwise",
+                        action: viewModel.refreshLiveToLatest
+                    )
+                    .disabled(viewModel.isRefreshingLiveEdge)
+                }
+
+                if viewModel.roomID > 0,
+                   let url = URL(string: "https://live.bilibili.com/\(viewModel.roomID)") {
+                    ShareLink(item: url, subject: Text(viewModel.title)) {
+                        Label("分享直播间", systemImage: "square.and.arrow.up")
+                    }
+                }
+            } label: {
+                controlIcon("ellipsis")
+            }
+            .biliPlayerClearGlass(interactive: true, in: Circle())
+            .accessibilityLabel("直播间更多操作")
+            .accessibilityIdentifier("ui.live.more")
+        }
+        .biliLiquidGlassForeground(shadowOpacity: 0.35)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    private func controlIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+    }
+}
+
+struct LiveRoomPortraitPlaybackSettingsButton: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    @ObservedObject var viewModel: LiveRoomViewModel
+
+    var body: some View {
+        Button {
+            viewModel.isShowingPortraitPlaybackSettings = true
+        } label: {
+            Text(viewModel.currentQualityTitle ?? "画质")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(minHeight: metrics.controlHeight)
+        }
+        .biliPlayerCompactGlassCapsule(metrics: metrics)
+        .accessibilityLabel("播放设置")
+        .accessibilityValue(viewModel.currentQualityTitle ?? "")
+        .accessibilityIdentifier("ui.live.playbackSettings")
+    }
+}
+
 struct LivePlayerLiveEdgeButton: View {
     @Environment(\.playerNativeControlMetrics) private var metrics
     @ObservedObject var viewModel: LiveRoomViewModel
