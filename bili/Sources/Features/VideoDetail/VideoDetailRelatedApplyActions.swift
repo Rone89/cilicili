@@ -1,13 +1,63 @@
 import UIKit
 
-extension VideoDetailViewModel {
-    func applyLoadedRelatedVideos(_ videos: [VideoItem]) {
-        let filtered = Array(VideoRecommendationFilter.filtered(
-            videos.filter { $0.bvid != detail.bvid },
-            configuration: libraryStore.videoRecommendationFilterConfiguration,
+nonisolated enum VideoDetailRelatedSelectionPolicy {
+    static func selectRecommendations(
+        from videos: [VideoItem],
+        currentBVID: String,
+        watchedBVIDs: Set<String>,
+        filterConfiguration: VideoRecommendationFilterConfiguration,
+        limit: Int
+    ) -> [VideoItem] {
+        guard limit > 0 else { return [] }
+        let normalizedCurrent = currentBVID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seen = Set<String>()
+        let deduplicated = videos.filter { video in
+            let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !bvid.isEmpty, bvid != normalizedCurrent else { return false }
+            return seen.insert(bvid).inserted
+        }
+        let ruleFiltered = VideoRecommendationFilter.filtered(
+            deduplicated,
+            configuration: filterConfiguration,
             context: .related
         )
-            .prefix(Self.relatedRecommendationsLimit))
+        guard !watchedBVIDs.isEmpty else {
+            return Array(ruleFiltered.prefix(limit))
+        }
+        var unwatched: [VideoItem] = []
+        var watched: [VideoItem] = []
+        unwatched.reserveCapacity(min(ruleFiltered.count, limit))
+        for video in ruleFiltered {
+            let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+            if watchedBVIDs.contains(bvid) {
+                watched.append(video)
+            } else {
+                unwatched.append(video)
+            }
+        }
+        if !unwatched.isEmpty {
+            return Array(unwatched.prefix(limit))
+        }
+        return Array(watched.prefix(limit))
+    }
+}
+
+extension VideoDetailViewModel {
+    func filteredRelatedRecommendations(from videos: [VideoItem]) -> [VideoItem] {
+        let watchedBVIDs: Set<String> = detail.isPGCEpisode
+            ? []
+            : libraryStore.watchedVideoBVIDs().union(autoPlayRelatedVisitedKeys)
+        return VideoDetailRelatedSelectionPolicy.selectRecommendations(
+            from: videos,
+            currentBVID: detail.bvid,
+            watchedBVIDs: watchedBVIDs,
+            filterConfiguration: libraryStore.videoRecommendationFilterConfiguration,
+            limit: Self.relatedRecommendationsLimit
+        )
+    }
+
+    func applyLoadedRelatedVideos(_ videos: [VideoItem]) {
+        let filtered = filteredRelatedRecommendations(from: videos)
         guard !filtered.isEmpty || related.isEmpty else { return }
         related = filtered
         lastRelatedLoadTimedOut = false
@@ -22,18 +72,13 @@ extension VideoDetailViewModel {
     func applyRelatedFallbackIfAvailable(reason: String, bvid: String) async -> Bool {
         let fallback = await VideoPreloadCenter.shared.fallbackRelatedVideos(
             excluding: bvid,
-            limit: Self.relatedRecommendationsLimit
+            limit: nil
         )
         guard !Task.isCancelled,
               !isPlaybackInvalidatedForNavigation,
               detail.bvid == bvid
         else { return false }
-        let filteredFallback = Array(VideoRecommendationFilter.filtered(
-            fallback,
-            configuration: libraryStore.videoRecommendationFilterConfiguration,
-            context: .related
-        )
-            .prefix(Self.relatedRecommendationsLimit))
+        let filteredFallback = filteredRelatedRecommendations(from: fallback)
         guard !filteredFallback.isEmpty else { return false }
         related = filteredFallback
         lastRelatedLoadTimedOut = reason.localizedCaseInsensitiveContains("超时")

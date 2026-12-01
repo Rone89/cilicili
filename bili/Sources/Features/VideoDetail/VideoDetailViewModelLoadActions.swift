@@ -3,6 +3,9 @@ import Foundation
 extension VideoDetailViewModel {
     func load() async {
         guard !isPlaybackInvalidatedForNavigation else { return }
+        if playbackOptions.recordsPlaybackHistory {
+            libraryStore.recordSessionWatchedVideo(bvid: detail.bvid)
+        }
         discardTerminatedStablePlayerIfNeeded()
         if state == .loading {
             return

@@ -231,6 +231,9 @@ extension VideoDetailViewModel {
         isPlaybackInvalidatedForNavigation = false
         cancelBackgroundTasks()
         recordAutoPlayVisitedKey(for: video)
+        if playbackOptions.recordsPlaybackHistory {
+            libraryStore.recordSessionWatchedVideo(bvid: video.bvid)
+        }
 
         detail = video
         selectedCID = video.pages?.first?.cid ?? video.cid

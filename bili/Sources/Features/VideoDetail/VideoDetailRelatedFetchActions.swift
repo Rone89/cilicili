@@ -13,14 +13,14 @@ extension VideoDetailViewModel {
                         for: bvid,
                         api: api,
                         priority: .utility,
-                        limit: Self.relatedRecommendationsLimit
+                        limit: nil
                     )
                 }
                 return try await VideoPreloadCenter.shared.relatedVideos(
                     for: bvid,
                     api: api,
                     priority: .background,
-                    limit: Self.relatedRecommendationsLimit
+                    limit: nil
                 )
             }
             group.addTask(priority: .background) { () -> [VideoItem] in

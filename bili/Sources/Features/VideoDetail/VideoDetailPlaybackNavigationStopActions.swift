@@ -136,6 +136,7 @@ extension VideoDetailViewModel {
         // parent player so popping back 1 level resumes instantaneously without
         // stacking multiple live AVPlayerItem / LocalHLSProxyServer instances.
         if isAwaitingRelatedVideoReturnPlayback {
+            stablePlayerViewModel?.stopPictureInPictureIfNeeded()
             stablePlayerViewModel?.pauseForNavigation()
             RelatedVideoSuspendedPlaybackRegistry.shared.registerSuspended(self)
             return

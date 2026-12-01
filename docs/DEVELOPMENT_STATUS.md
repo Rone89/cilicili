@@ -6049,3 +6049,17 @@
   - 单元测试：`AdaptiveLayoutAndPlayerIdentityTests/testInlineQualityAndSubtitleSheetsAvoidNestedNavigationStackAndPreservePushedRoute` 通过（同 suite 中既有 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败，非本次引入）。
   - UI 测试：`iPhone 18 Pro Max`（iOS 27.0）`VideoDetailFlowUITests/testVideoDetailQuickQualitySheetShowsSelectionAndLocksUnavailableChoice` 通过（`** TEST SUCCEEDED **`）；`iPhone Duo`（iOS 27.1）模拟器因 `launchVideoDetail()` 在 Duo 外屏垂直栏模式下使用 `video.detail.toolbar-picker.detail` 而在进入详情前失败，且 Duo 模拟器收尾写 xcresult 卡住已取消。
   - **真机待测**：待执行 `make device-install` 到真机验证 Duo 内屏分辨率与字幕弹窗体验。
+
+## 2026-12-01 修复视频详情页反复显示已看视频并加固路由复用（Build 237）
+
+- **根因**：
+  1. `VideoPreloadCenter.refreshRelatedVideos` 在缓存与过滤前即将接口返回的 40 条相关推荐截断为 5 条，`VideoDetailRelatedApplyActions` 仅排除当前视频而未过滤已看视频，`VideoDetailRelatedCacheActions` 命中缓存时直接赋值绕过过滤，且超时/失败回退会混入此前浏览视频的候选池；
+  2. `RootTabSupport` 的 `VideoDetailView` 缺少 `.id(...)` 身份标识，且被新视频覆盖时未停止旧播放器外部画中画。
+- **修复与优化**：
+  - [PerformanceServices.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Utilities/PerformanceServices.swift)：`refreshRelatedVideos` 去重后缓存完整候选池，仅在返回时按 `limit` 截断。
+  - [LibraryStore.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Storage/LibraryStore.swift)、[VideoDetailViewModelLoadActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailViewModelLoadActions.swift)、[VideoDetailPlaybackCompletionActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailPlaybackCompletionActions.swift)：记录当前会话已看视频并与本地进度历史合并，供相关推荐统一过滤（无痕模式下不记录/不读取）。
+  - [VideoDetailRelatedApplyActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailRelatedApplyActions.swift)、[VideoDetailRelatedCacheActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailRelatedCacheActions.swift)、[VideoDetailRelatedFetchActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailRelatedFetchActions.swift)、[VideoDetailRelatedBackgroundRefreshActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailRelatedBackgroundRefreshActions.swift)：新增 `VideoDetailRelatedSelectionPolicy`，对网络、缓存、后台刷新与回退路径统一执行去重、推荐规则过滤和已看过滤（优先展示未看视频并从完整候选池补足 5 条，仅当全部已看时才兜底）。
+  - [RootTabSupport.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/App/RootTabSupport.swift) & [VideoDetailPlaybackNavigationStopActions.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/VideoDetail/VideoDetailPlaybackNavigationStopActions.swift)：补充 `.id(video.id)` / `.id(route)`，并在被相关视频覆盖时停止旧播放器画中画。
+- **构建与验证**：
+  - 版本号/构建号：`2.0.1 (237)`（按用户要求暂不安装真机）。
+  - 单元测试（`iPhone 18 Pro Max` / iOS 27.0）：`VideoPlaybackOrderPolicyTests` 与 `SystemMiniPlayerCoordinatorTests` 全部通过（`** TEST SUCCEEDED **`）。

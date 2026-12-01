@@ -23,7 +23,7 @@ extension VideoDetailViewModel {
                     for: bvid,
                     api: self.api,
                     priority: .background,
-                    limit: Self.relatedRecommendationsLimit
+                    limit: nil
                 )
                 guard !Task.isCancelled,
                       !self.isPlaybackInvalidatedForNavigation,

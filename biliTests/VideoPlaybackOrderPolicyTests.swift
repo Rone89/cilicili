@@ -342,6 +342,96 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         }
     }
 
+    func testRelatedSelectionPolicyExcludesWatchedAndBackfillsFromLaterCandidates() {
+        let current = makeVideo(bvid: "BVCurrent", aid: 1, cid: 11)
+        let watched1 = makeVideo(bvid: "BVWatched1", aid: 2, cid: 22)
+        let watched2 = makeVideo(bvid: "BVWatched2", aid: 3, cid: 33)
+        let fresh1 = makeVideo(bvid: "BVFresh1", aid: 4, cid: 44)
+        let fresh2 = makeVideo(bvid: "BVFresh2", aid: 5, cid: 55)
+        let fresh3 = makeVideo(bvid: "BVFresh3", aid: 6, cid: 66)
+        let fresh4 = makeVideo(bvid: "BVFresh4", aid: 7, cid: 77)
+        let fresh5 = makeVideo(bvid: "BVFresh5", aid: 8, cid: 88)
+        let fresh6 = makeVideo(bvid: "BVFresh6", aid: 9, cid: 99)
+
+        let selected = VideoDetailRelatedSelectionPolicy.selectRecommendations(
+            from: [current, watched1, fresh1, watched2, fresh2, fresh1, fresh3, fresh4, fresh5, fresh6],
+            currentBVID: "BVCurrent",
+            watchedBVIDs: ["BVWatched1", "BVWatched2"],
+            filterConfiguration: VideoRecommendationFilterConfiguration(
+                minimumDurationSeconds: 0,
+                minimumViewCount: 0,
+                minimumLikeRatioPercent: 0,
+                blockedKeywords: [],
+                appliesToRelatedVideos: false
+            ),
+            limit: 5
+        )
+        XCTAssertEqual(selected.map(\.bvid), ["BVFresh1", "BVFresh2", "BVFresh3", "BVFresh4", "BVFresh5"])
+    }
+
+    func testRelatedSelectionPolicyDoesNotPadWithWatchedAndFallsBackOnlyWhenAllWatched() {
+        let watched = makeVideo(bvid: "BVWatched", aid: 2, cid: 22)
+        let fresh = makeVideo(bvid: "BVFresh", aid: 3, cid: 33)
+        let emptyConfig = VideoRecommendationFilterConfiguration(
+            minimumDurationSeconds: 0,
+            minimumViewCount: 0,
+            minimumLikeRatioPercent: 0,
+            blockedKeywords: [],
+            appliesToRelatedVideos: false
+        )
+
+        let partial = VideoDetailRelatedSelectionPolicy.selectRecommendations(
+            from: [watched, fresh],
+            currentBVID: "BVCurrent",
+            watchedBVIDs: ["BVWatched"],
+            filterConfiguration: emptyConfig,
+            limit: 5
+        )
+        XCTAssertEqual(partial.map(\.bvid), ["BVFresh"])
+
+        let allWatched = VideoDetailRelatedSelectionPolicy.selectRecommendations(
+            from: [watched],
+            currentBVID: "BVCurrent",
+            watchedBVIDs: ["BVWatched"],
+            filterConfiguration: emptyConfig,
+            limit: 5
+        )
+        XCTAssertEqual(allWatched.map(\.bvid), ["BVWatched"])
+    }
+
+    @MainActor
+    func testLibraryStoreSessionWatchedBVIDsRespectIncognito() {
+        let suiteName = "VideoPlaybackOrderPolicyTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        let videoA = makeVideo(bvid: "BVSessionA", aid: 101, cid: 1001)
+        let videoB = makeVideo(bvid: "BVProgressB", aid: 102, cid: 1002)
+
+        store.recordSessionWatchedVideo(bvid: videoA.bvid)
+        store.recordPlaybackProgress(video: videoB, cid: videoB.cid, progress: 30, duration: 120)
+
+        let watched = store.watchedVideoBVIDs()
+        XCTAssertTrue(watched.contains("BVSessionA"))
+        XCTAssertTrue(watched.contains("BVProgressB"))
+
+        store.setIncognitoModeEnabled(true)
+        XCTAssertTrue(store.watchedVideoBVIDs().isEmpty)
+    }
+
+    func testVideoPreloadCenterRetainsFullRelatedCandidatePool() async {
+        let bvid = "BVRelatedPoolTest\(UUID().uuidString.prefix(6))"
+        let candidates = (1...12).map { index in
+            makeVideo(bvid: "BVCandidate\(index)", aid: index, cid: index * 10)
+        }
+        await VideoPreloadCenter.shared.storeRelatedVideos(candidates, for: bvid)
+        let fullCached = await VideoPreloadCenter.shared.cachedRelatedVideos(for: bvid, limit: nil)
+        let limitedCached = await VideoPreloadCenter.shared.cachedRelatedVideos(for: bvid, limit: 5)
+        XCTAssertEqual(fullCached?.count, 12)
+        XCTAssertEqual(limitedCached?.count, 5)
+    }
+
     private func makeVideo(
         bvid: String,
         aid: Int,

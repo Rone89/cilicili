@@ -5,7 +5,7 @@ extension VideoDetailViewModel {
     func applyCachedRelatedVideosIfAvailable(bvid: String) async -> Bool {
         guard let cached = await VideoPreloadCenter.shared.cachedRelatedVideos(
             for: bvid,
-            limit: Self.relatedRecommendationsLimit
+            limit: nil
         ) else {
             return false
         }
@@ -14,13 +14,17 @@ extension VideoDetailViewModel {
               detail.bvid == bvid
         else { return false }
 
-        related = cached
+        let filtered = filteredRelatedRecommendations(from: cached)
+        guard !filtered.isEmpty else { return false }
+
+        related = filtered
         relatedState = .loaded
         relatedElapsedMilliseconds = 0
         lastRelatedLoadTimedOut = false
-        scheduleRelatedPlaybackPreloadIfAppropriate(for: cached)
+        prefetchRelatedArtwork(filtered)
+        scheduleRelatedPlaybackPreloadIfAppropriate(for: filtered)
 
-        guard cached.count < Self.minimumExpandedRelatedCount else {
+        guard filtered.count < Self.minimumExpandedRelatedCount else {
             await refreshRelatedInBackgroundIfNeeded()
             return true
         }

@@ -32,6 +32,7 @@ extension View {
             VideoDetailView(
                 seedVideo: video
             )
+            .id(video.id)
             .environment(\.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)
         }
         .navigationDestination(for: VideoCommentRoute.self) { route in
@@ -39,6 +40,7 @@ extension View {
                 seedVideo: route.video,
                 initialCommentAnchor: route.anchor
             )
+            .id(route)
             .environment(\.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)
         }
         .navigationDestination(for: PgcSeasonRoute.self) { route in

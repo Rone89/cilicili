@@ -523,6 +523,7 @@ final class LibraryStore: ObservableObject {
     private var playbackCDNProbeSnapshotsByContext: [String: PlaybackCDNProbeSnapshot] = [:]
     private var temporarilyAvoidedPlaybackCDNPreferences: [PlaybackCDNPreference: Date] = [:]
     private var playbackProgressByBVID: [String: StoredPlaybackProgress] = [:]
+    private var sessionWatchedBVIDs = Set<String>()
     private var hasLoadedPlaybackProgress = false
 
     var hasDecodedPlaybackProgress: Bool {
@@ -1060,6 +1061,21 @@ final class LibraryStore: ObservableObject {
             isUsablePlaybackProgress(progress, duration: duration)
         else { return nil }
         return progress
+    }
+
+    func recordSessionWatchedVideo(bvid: String) {
+        guard !incognitoModeEnabled else { return }
+        let normalized = bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        sessionWatchedBVIDs.insert(normalized)
+    }
+
+    func watchedVideoBVIDs() -> Set<String> {
+        guard !incognitoModeEnabled else { return [] }
+        ensurePlaybackProgressLoaded()
+        var watched = sessionWatchedBVIDs
+        watched.formUnion(playbackProgressByBVID.keys)
+        return watched
     }
 
     private func isUsablePlaybackProgress(

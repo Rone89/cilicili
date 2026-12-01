@@ -1328,29 +1328,32 @@ actor VideoPreloadCenter {
         limit: Int? = nil
     ) async throws -> [VideoItem] {
         if let task = relatedTasks[bvid] {
-            return try await task.value
+            return Self.limitedRelatedVideos(try await task.value, limit: limit)
         }
 
-        let task = Task(priority: priority) { [bvid, limit] in
+        let task = Task(priority: priority) { [bvid] in
             do {
-                let videos = Self.limitedRelatedVideos(
-                    try await api.fetchVideoRelated(bvid: bvid),
-                    limit: limit
-                )
+                let rawVideos = try await api.fetchVideoRelated(bvid: bvid)
+                var seen = Set<String>()
+                let deduplicated = rawVideos.filter { video in
+                    let candidateBVID = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !candidateBVID.isEmpty else { return false }
+                    return seen.insert(candidateBVID).inserted
+                }
                 guard !Task.isCancelled else {
                     self.finishRelated(bvid)
                     throw CancellationError()
                 }
-                self.storeRelatedVideos(videos, for: bvid)
+                self.storeRelatedVideos(deduplicated, for: bvid)
                 self.finishRelated(bvid)
-                return videos
+                return deduplicated
             } catch {
                 self.finishRelated(bvid)
                 throw error
             }
         }
         relatedTasks[bvid] = task
-        return try await task.value
+        return Self.limitedRelatedVideos(try await task.value, limit: limit)
     }
 
     func storeRelatedVideos(_ videos: [VideoItem], for bvid: String) {
