@@ -280,7 +280,7 @@ private struct DynamicDetailDestination: View {
                 }
             }
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .softTopScrollEdgeContainer()
         .navigationHistoryTitle("动态详情")
     }
 
@@ -413,8 +413,8 @@ private struct DynamicDetailView: View {
         .defersRemoteImageLoadsDuringFastScroll()
         .accessibilityIdentifier("dynamic.detail.scroll")
         .scrollIndicators(.hidden)
-        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .scrollEdgeEffectStyle(.soft, for: .top)
+        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil)
         .onGeometryChange(for: CGFloat.self) { geometry in
             let availableWidth = AdaptiveLayoutPolicy.safeContentWidth(for: geometry)

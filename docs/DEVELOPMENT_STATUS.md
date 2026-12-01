@@ -6092,3 +6092,11 @@
   - [ZoomyImagePreview.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/DesignSystem/ZoomyImagePreview.swift)：`UIHostingController` 设置 `safeAreaRegions = []`。
   - [ZoomyFullScreenImageViewer.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/DesignSystem/ZoomyFullScreenImageViewer.swift)：为 `TabView(.page)` 及分页子视图补齐 `.ignoresSafeArea()`，并在 `ZoomyZoomableImageHostView` 与 `ZoomyLivePhotoHostView` 隐藏 `bottomEdgeEffect` / `leftEdgeEffect` / `rightEdgeEffect`。
 - **构建与安装**：递增至 `2.0.1 (241)`，编译并安装拉起至 `iPhone Duo` 模拟器（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `40401`），待你在 Duo 模拟器内放大多图确认效果。
+
+## 2026-12-01 修复动态详情页顶部 `.soft` 边缘效果并安装 Duo 模拟器（Build 242）
+
+- **根因**：[DynamicFeedCard.swift](file:///Users/rayc/Desktop/ccswift/bili/Sources/Features/Dynamic/DynamicFeedCard.swift) 中 `DynamicDetailView` 把 `.scrollEdgeEffectStyle(.soft, for: .top)` 放在 `.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)` 外层，而内层 `TopScrollEdgeEffect` 在 `prefersSoftTopScrollEdgeEffect == false` 时将顶部边缘效果覆写为 `.automatic`（带 `.principal` 栏的内联导航栏下解析为 `.hard` 硬切）。
+- **修复**：
+  - `DynamicDetailDestination` 改用 `.softTopScrollEdgeContainer()` 注入 `prefersSoftTopScrollEdgeEffect = true`；
+  - `DynamicDetailView` 将 `.scrollEdgeEffectStyle(.soft, for: .top)` 置于 `.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)` 之前，避免被内层 `.automatic` 覆写。
+- **构建与安装**：递增至 `2.0.1 (242)`，编译并安装拉起至 `iPhone Duo` 模拟器（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `41096`）。
