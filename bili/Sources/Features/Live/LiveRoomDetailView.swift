@@ -45,6 +45,8 @@ struct LiveRoomDetailView: View {
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             if let viewModel = holder.viewModel {
+                LiveRoomToolbarQuickActions(viewModel: viewModel)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     LiveRoomMoreMenu(viewModel: viewModel)
                 }

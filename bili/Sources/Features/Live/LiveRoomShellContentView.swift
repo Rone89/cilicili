@@ -144,6 +144,7 @@ struct LiveRoomShellContentView: View {
             var height: CGFloat
             var topSafeAreaInset: CGFloat
             var bottomSafeAreaInset: CGFloat
+            var roomHeaderHeight: CGFloat
             var playerHeight: CGFloat
         }
 
@@ -154,6 +155,7 @@ struct LiveRoomShellContentView: View {
         var layoutHeight: CGFloat { layout.height }
         var topSafeAreaInset: CGFloat { layout.topSafeAreaInset }
         var bottomSafeAreaInset: CGFloat { layout.bottomSafeAreaInset }
+        var roomHeaderHeight: CGFloat { layout.roomHeaderHeight }
         var playerHeight: CGFloat { layout.playerHeight }
 
         init(
@@ -167,6 +169,7 @@ struct LiveRoomShellContentView: View {
                 height: layoutHeight,
                 topSafeAreaInset: 0,
                 bottomSafeAreaInset: 0,
+                roomHeaderHeight: 0,
                 playerHeight: 0
             )
             self.chatTimelineState = LiveRoomChatTimelineState(
@@ -184,6 +187,7 @@ struct LiveRoomShellContentView: View {
             layoutHeight: CGFloat,
             topSafeAreaInset: CGFloat,
             bottomSafeAreaInset: CGFloat,
+            roomHeaderHeight: CGFloat,
             playerHeight: CGFloat
         ) {
             let nextLayout = Layout(
@@ -196,6 +200,10 @@ struct LiveRoomShellContentView: View {
                 bottomSafeAreaInset: resolvedLayoutValue(
                     current: layout.bottomSafeAreaInset,
                     candidate: bottomSafeAreaInset
+                ),
+                roomHeaderHeight: resolvedLayoutValue(
+                    current: layout.roomHeaderHeight,
+                    candidate: roomHeaderHeight
                 ),
                 playerHeight: resolvedLayoutValue(
                     current: layout.playerHeight,
@@ -213,9 +221,14 @@ struct LiveRoomShellContentView: View {
 
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var state: State
+    let onOpenAnchorProfile: (VideoOwner) -> Void
 
     var body: some View {
-        LiveRoomPortraitLayoutView(viewModel: viewModel, state: state)
+        LiveRoomPortraitLayoutView(
+            viewModel: viewModel,
+            state: state,
+            onOpenAnchorProfile: onOpenAnchorProfile
+        )
             .frame(width: state.layoutWidth, height: state.layoutHeight, alignment: .top)
             .clipped()
             .ignoresSafeArea()
@@ -484,26 +497,11 @@ private struct LiveRoomPlainDanmakuRow: View {
     }
 }
 
-private enum LiveRoomContentTab: String, CaseIterable, Identifiable {
-    case chat
-    case info
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .chat:
-            return "聊天"
-        case .info:
-            return "简介"
-        }
-    }
-}
-
 private struct LiveRoomPortraitLayoutView: View {
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var state: LiveRoomShellContentView.State
-    @State private var selectedTab: LiveRoomContentTab = .chat
+    let onOpenAnchorProfile: (VideoOwner) -> Void
+    @State private var showsRoomInfo = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -511,91 +509,16 @@ private struct LiveRoomPortraitLayoutView: View {
                 .frame(height: state.topSafeAreaInset)
                 .accessibilityHidden(true)
 
+            LiveRoomAnchorBar(viewModel: viewModel, onOpenAnchorProfile: onOpenAnchorProfile)
+                .frame(height: state.roomHeaderHeight)
+                .background(.black)
+
             // The UIKit surface covers this placeholder.
             Color.clear
                 .frame(height: state.playerHeight)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 0) {
-                roomSummary
-                sectionPicker
-                selectedContent
-            }
-            .padding(.bottom, state.bottomSafeAreaInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .background(LiveRoomTheme.background)
-        .ignoresSafeArea()
-    }
-
-    private var roomSummary: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(viewModel.title)
-                .appTypography(.liveRoomTitle, fallback: .headline)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-                .commentCopyContextMenu(text: viewModel.title, title: "复制标题")
-
-            HStack(spacing: 10) {
-                PlaybackDetailOwnerAvatar(
-                    owner: viewModel.anchorOwner,
-                    fallbackURLString: viewModel.anchorFace,
-                    side: 36,
-                    pixelSize: 96
-                )
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(viewModel.anchorName)
-                        .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if viewModel.isLive, viewModel.onlineActionText != "-" {
-                        onlineCount
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                followButton
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-
-    private var onlineCount: some View {
-        Text(viewModel.onlineText)
-            .font(.caption)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-    }
-
-    private var followButton: some View {
-        DetailToolbarFollowButton(
-            isFollowing: viewModel.isFollowingAnchor,
-            isLoading: viewModel.isMutatingAnchorFollow,
-            canFollow: viewModel.anchorUIDForFollow != nil
-        ) {
-            Task {
-                await viewModel.toggleFollowAnchor()
-            }
-        }
-    }
-
-    private var sectionPicker: some View {
-        Picker("直播间内容", selection: $selectedTab) {
-            ForEach(LiveRoomContentTab.allCases) { tab in
-                Text(tab.title).tag(tab)
-            }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-    }
-
-    @ViewBuilder
-    private var selectedContent: some View {
-        switch selectedTab {
-        case .chat:
+            chatHeader
             LiveRoomPlainDanmakuTimeline(
                 renderState: state.chatTimelineState,
                 isDanmakuEnabled: viewModel.isDanmakuEnabled,
@@ -603,40 +526,150 @@ private struct LiveRoomPortraitLayoutView: View {
                 usesDarkForeground: false,
                 onEnableDanmaku: { viewModel.setDanmakuEnabled(true) }
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        case .info:
-            LiveRoomSimpleLiveInfoPane(viewModel: viewModel)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.bottom, state.bottomSafeAreaInset)
         }
+        .background(LiveRoomTheme.background)
+        .ignoresSafeArea()
+        .sheet(isPresented: $showsRoomInfo) {
+            LiveRoomInfoSheet(viewModel: viewModel)
+                .softTopScrollEdgeContainer()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var chatHeader: some View {
+        HStack(spacing: 8) {
+            Text("聊天")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            Button {
+                showsRoomInfo = true
+            } label: {
+                Label("简介", systemImage: "info.circle")
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("ui.live.roomInfo")
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
-private struct LiveRoomSimpleLiveInfoPane: View {
+private struct LiveRoomAnchorBar: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let onOpenAnchorProfile: (VideoOwner) -> Void
+
+    private var onlineCount: String? {
+        viewModel.isLive && viewModel.onlineActionText != "-" ? viewModel.onlineText : nil
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                onOpenAnchorProfile(viewModel.anchorOwner)
+            } label: {
+                HStack(spacing: 9) {
+                    PlaybackDetailOwnerAvatarImage(
+                        urlString: viewModel.anchorFace,
+                        side: 34,
+                        pixelSize: 96,
+                        showsShadow: false,
+                        showsBorder: true
+                    )
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(viewModel.anchorName)
+                                .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if let onlineCount, !dynamicTypeSize.isAccessibilitySize {
+                                Text(onlineCount)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.70))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        Text(viewModel.title)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.76))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.anchorUIDForFollow == nil)
+            .accessibilityLabel("主播 \(viewModel.anchorName)，\(viewModel.title)")
+            .accessibilityValue(onlineCount ?? "")
+            .accessibilityHint("进入个人空间")
+            .accessibilityIdentifier("ui.live.anchorProfile")
+
+            DetailToolbarFollowButton(
+                isFollowing: viewModel.isFollowingAnchor,
+                isLoading: viewModel.isMutatingAnchorFollow,
+                canFollow: viewModel.anchorUIDForFollow != nil
+            ) {
+                Task { await viewModel.toggleFollowAnchor() }
+            }
+        }
+        .padding(.horizontal, 16)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+private struct LiveRoomInfoSheet: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: LiveRoomViewModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let descriptionText = viewModel.descriptionText {
-                    Text(descriptionText)
-                        .font(.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Divider()
-                }
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(viewModel.title)
+                        .appTypography(.liveRoomTitle, fallback: .headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .commentCopyContextMenu(text: viewModel.title, title: "复制标题")
 
-                detailRow("房间号", value: String(viewModel.roomID))
-                if let areaText = viewModel.areaText {
-                    detailRow("分区", value: areaText)
+                    if let description = viewModel.descriptionText {
+                        Text(description)
+                            .font(.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Divider()
+                    detailRow("房间号", value: String(viewModel.roomID))
+                    if viewModel.isLive, viewModel.onlineActionText != "-" {
+                        detailRow("在线", value: viewModel.onlineActionText)
+                    }
+                    if let area = viewModel.areaText {
+                        detailRow("分区", value: area)
+                    }
+                    if let liveTime = viewModel.liveTimeText {
+                        detailRow("开播时间", value: liveTime)
+                    }
                 }
-                if let liveTimeText = viewModel.liveTimeText {
-                    detailRow("开播时间", value: liveTimeText)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+            .navigationTitle("直播简介")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                VideoDetailDoneToolbar(finish: { dismiss() })
+            }
         }
-        .scrollIndicators(.hidden)
     }
 
     private func detailRow(_ title: String, value: String) -> some View {

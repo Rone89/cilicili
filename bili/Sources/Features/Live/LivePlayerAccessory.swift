@@ -1,5 +1,36 @@
 import SwiftUI
 
+struct LiveRoomToolbarQuickActions: ToolbarContent {
+    @ObservedObject var viewModel: LiveRoomViewModel
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .bottomBar) {
+            Button {
+                viewModel.toggleDanmaku()
+            } label: {
+                Image(systemName: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
+            }
+            .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
+            .accessibilityIdentifier("ui.live.danmaku")
+        }
+
+        if viewModel.isLive {
+            ToolbarItem(placement: .bottomBar) {
+                Button(action: viewModel.refreshLiveToLatest) {
+                    if viewModel.isRefreshingLiveEdge {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(viewModel.isRefreshingLiveEdge)
+                .accessibilityLabel(viewModel.isRefreshingLiveEdge ? "正在同步直播" : "回到直播")
+                .accessibilityIdentifier("ui.live.liveEdge")
+            }
+        }
+    }
+}
+
 struct LiveRoomMoreMenu: View {
     @ObservedObject var viewModel: LiveRoomViewModel
 
@@ -7,15 +38,6 @@ struct LiveRoomMoreMenu: View {
         Menu {
             Button("播放设置", systemImage: "slider.horizontal.3") {
                 viewModel.isShowingPortraitPlaybackSettings = true
-            }
-
-            if viewModel.isLive {
-                Button(
-                    viewModel.isRefreshingLiveEdge ? "正在同步…" : "回到直播",
-                    systemImage: "arrow.clockwise",
-                    action: viewModel.refreshLiveToLatest
-                )
-                .disabled(viewModel.isRefreshingLiveEdge)
             }
 
             if viewModel.roomID > 0,

@@ -97,7 +97,8 @@ final class LiveRoomShellViewController: UIViewController {
         self.contentHost = UIHostingController(
             rootView: LiveRoomShellContentView(
                 viewModel: viewModel,
-                state: contentState
+                state: contentState,
+                onOpenAnchorProfile: onOpenAnchorProfile
             )
         )
         self.loadingHost = UIHostingController(
@@ -176,6 +177,10 @@ final class LiveRoomShellViewController: UIViewController {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
             (viewController: LiveRoomShellViewController, _) in
             viewController.updatePlaybackSystemChrome()
+        }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (viewController: LiveRoomShellViewController, _) in
+            viewController.view.setNeedsLayout()
         }
 
         bindPlayerSurface()
@@ -429,6 +434,8 @@ final class LiveRoomShellViewController: UIViewController {
         let safeAreaBottom = min(max(safeAreaInsets.bottom, 0), bounds.height)
         let usesFullscreenLayout = usesLandscapeLiveFullscreen(forLandscape: landscape)
             || isPortraitFullscreen
+        let headerHeight = usesFullscreenLayout ? 0 : UIFontMetrics(forTextStyle: .subheadline)
+            .scaledValue(for: 56, compatibleWith: traitCollection)
 
         backdropHost.view.frame = bounds
         if usesFullscreenLayout {
@@ -457,7 +464,7 @@ final class LiveRoomShellViewController: UIViewController {
             contentHost.view.frame = stageBounds
             playerContainer.frame = liveRoomPlayerFrame(
                 in: stageBounds,
-                safeAreaTop: safeAreaTop,
+                safeAreaTop: safeAreaTop + headerHeight,
                 safeAreaBottom: safeAreaBottom
             )
         }
@@ -468,6 +475,7 @@ final class LiveRoomShellViewController: UIViewController {
                 layoutHeight: effectiveContentBounds.height,
                 topSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaTop,
                 bottomSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaBottom,
+                roomHeaderHeight: headerHeight,
                 playerHeight: !usesFullscreenLayout
                     ? playerContainer.bounds.height
                     : 0
