@@ -6381,3 +6381,5 @@
   - `NativeFullscreenOrientationLeaseTests`：9/9 通过（含 `testCustomClearGlassControlsInheritHostAppearanceUnderLightThemeHost` 与 `testNativeSurfaceWithCustomControlsModeMountsAVPlayerViewControllerAndInteractiveCustomGlassOverlay`）
   - `AdaptiveLayoutUITests/testAdaptiveVideoDetailSplitAndFullscreenAcrossOrientations`：通过（0 失败）
 - **真机待验证**：竖屏小窗、横屏全屏与“降低透明度”辅助功能开关下的视觉与触控体验待真机安装验收。
+
+- **Build 285 真机安装（2026-12-02）**：已通过 `make device-install` 构建 Release `2.0.1 (285)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
