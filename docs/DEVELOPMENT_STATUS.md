@@ -6401,3 +6401,4 @@
   - **直播应用内画中画**：扩展 `PictureInPictureRestoreCoordinator` 与 `SystemMiniPlayerCoordinator.RetainedSession` 支持 `liveRoom: LiveRoom?`；在 `LiveRoomViewModelHolder` / `LiveRoomDetailView` 退出直播间时自动移交系统 PiP 小窗，点击小窗通过 `RootTabViewActions.restoreLiveRoomPlaybackUIForPictureInPicture` 恢复直播间并接管原 `PlayerStateViewModel`。
   - **搜索直播间**：`SearchScope` 新增 `.live`（「直播」），`BiliAPIClient+Search` 新增 `searchLiveRooms`（`search_type=live_room`），`BiliModels` 新增 `SearchLiveRoomItem`，`SearchRouteRows` 新增 `SearchLiveRoomResultRow` 并支持点击跳转直播间。
   - **模拟器回归（Build 293，iPhone 18 Pro Max / iOS 27.0）**：`SystemMiniPlayerCoordinatorTests`（20/20）与 `SearchViewModelProgressiveLoadingTests`（5/5）共 25/25 通过，0 失败。真机端直播后台播放、PiP 与实时搜索待安装验收。
+- **Build 294 真机安装（2026-12-03）**：已通过 `make device-install` 构建 Release `2.0.1 (294)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
