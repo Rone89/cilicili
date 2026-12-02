@@ -6236,3 +6236,10 @@
 - 已实现：直播页复用动态页「最常访问」的头像栏，关注且在播的 UP 主可横滑查看和点按进房，末尾提供继续加载。推荐列表增加可以置顶的一级分区栏和原生子分类菜单，使用真实分区数据及独立的筛选、刷新和分页请求。参考 [PiliPlus 直播页](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/main/lib/pages/live/view.dart)。
 - 已验证：Build 259 在 iPhone 18 Pro Max／iOS 27.0 通过三项直播列表回归，覆盖短页去重、跟随主账号的关注列表、分区和子分类请求及分页刷新。模拟器使用真实数据切换推荐、网游、CS2，确认分区栏随推荐列表滚动时固定在顶部，子分类可从滚动后的位置切换并回到列表开头。
 - 待真机验收：主账号实际关注数据及横向头像栏点按体验。
+
+## 2026-12-02（关注头像栏和直播分区真机构建 · Build 260）
+
+- 分支 `main`，功能提交 `f12c371d`。本节随 Build 260 版本递增提交。
+- 已验证：`make device-install` 构建 Release 2.0.1（260）成功，并通过签名校验。构建日志 `build/logs/device-install-Release-20261202-135857.log`。
+- 真机版本已核对：首次无线安装超时后，设备仍显示 Build 257。使用 `SKIP_BUILD=1 ./Scripts/install_device.sh` 免编译重试，命令虽超时，但随后的两次设备应用查询均列出 2.0.1（260）。
+- 真机启动待验收：CoreDevice 发起启动时 iOS 返回 `Busy (Application failed preflight checks)`，带直播启动参数和常规启动均未成功，未进入真实账号的关注列表。
