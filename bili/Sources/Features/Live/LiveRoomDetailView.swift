@@ -93,6 +93,11 @@ struct LiveRoomDetailView: View {
             api: dependencies.api,
             libraryStore: dependencies.libraryStore
         )
+        holder.viewModel?.onRequestInAppMiniPlayer = {
+            holder.requestInAppMiniPlayerOnExit = true
+            AppOrientationLock.restorePortrait()
+            dismiss()
+        }
         holder.viewModel?.resumePlaybackAfterCoveredNavigationIfNeeded()
     }
 

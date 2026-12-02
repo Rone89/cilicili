@@ -132,6 +132,7 @@ extension LiveRoomViewModel {
             )
         }
         playerViewModel = viewModel
+        viewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
         if candidate.isLikelyHLS {
             let usesImmediatePlayback = LiveHLSFastStartPolicy.usesImmediatePlayback(
                 isDirectLiveHLS: true,

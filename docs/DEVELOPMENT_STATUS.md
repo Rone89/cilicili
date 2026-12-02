@@ -6403,3 +6403,7 @@
   - **模拟器回归（Build 293，iPhone 18 Pro Max / iOS 27.0）**：`SystemMiniPlayerCoordinatorTests`（20/20）与 `SearchViewModelProgressiveLoadingTests`（5/5）共 25/25 通过，0 失败。真机端直播后台播放、PiP 与实时搜索待安装验收。
 - **Build 294 真机安装（2026-12-03）**：已通过 `make device-install` 构建 Release `2.0.1 (294)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
 - **Build 295 竖屏直播画中画入口与弹幕设置排版修复（2026-12-03）**：在 `LiveRoomShellContentView.swift` 的 `LiveRoomPortraitPlaybackSettings`「播放」分组新增「画中画」入口（关闭设置弹窗后触发 `togglePictureInPicture()`）；为 `LiveRoomDetailDanmakuViews.swift` 的 `LiveDanmakuSettingsSheet` 补充 `.formStyle(.grouped)` 修复弹幕设置卡片与行间距排版异常。Simulator `xcodebuild build` 编译通过。
+- **Build 296 直播后台播放策略打通、菜单补全与真机安装（2026-12-03）**：
+  - 修复 `PlayerStateViewModel.swift` 中 `PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground` 与 `PlayerNowPlayingPublicationPolicy.shouldPublish` 此前排除 `isLiveStream` 的限制，并在 `LiveRoomViewModelPlaybackActions.swift` 创建直播 `PlayerStateViewModel` 时同步 `backgroundPlaybackEnabled`。
+  - 在直播竖屏（`LiveRoomPortraitPlaybackSettings`）与横屏（`LivePlayerMoreControlsContent`）更多设置菜单中新增「后台播放」开关与「应用内小窗」按钮（触发 `LiveRoomViewModelHolder.requestInAppMiniPlayerOnExit` 并退出直播间移交小窗）。
+  - 已通过 `make device-install` 构建 Release `2.0.1 (296)` 并安装拉起到真机 `00008160-001C311028434036`。

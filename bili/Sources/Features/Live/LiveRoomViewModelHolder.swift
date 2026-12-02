@@ -10,6 +10,7 @@ final class LiveRoomViewModelHolder: ObservableObject {
     private var lastSnapshot: LiveRoomToolbarSnapshot?
 
     private var transferredToMiniPlayer = false
+    var requestInAppMiniPlayerOnExit = false
 
     func configure(room: LiveRoom, api: BiliAPIClient, libraryStore: LibraryStore) {
         guard viewModel == nil else { return }
@@ -37,9 +38,14 @@ final class LiveRoomViewModelHolder: ObservableObject {
         }
     }
 
-    func transferToMiniPlayerIfPossible(room: LiveRoom, api: BiliAPIClient, libraryStore: LibraryStore) -> Bool {
+    func transferToMiniPlayerIfPossible(
+        room: LiveRoom,
+        api: BiliAPIClient,
+        libraryStore: LibraryStore,
+        force: Bool = false
+    ) -> Bool {
         guard !transferredToMiniPlayer,
-              libraryStore.autoPictureInPictureOnExitEnabled,
+              (force || requestInAppMiniPlayerOnExit || libraryStore.autoPictureInPictureOnExitEnabled),
               let viewModel,
               let playerViewModel = viewModel.playerViewModel,
               SystemMiniPlayerCoordinator.shared.canStartMiniPlayer(for: playerViewModel)

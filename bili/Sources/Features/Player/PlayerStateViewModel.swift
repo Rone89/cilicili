@@ -73,7 +73,7 @@ enum PlayerSystemMediaPresentationPolicy {
         backgroundPlaybackEnabled: Bool
     ) -> Bool {
         playbackContentMode == .audioOnly
-            || (!isLiveStream && backgroundPlaybackEnabled)
+            || backgroundPlaybackEnabled
     }
 
     static func mediaType(for contentMode: PlayerPlaybackContentMode) -> MPNowPlayingInfoMediaType {
@@ -92,7 +92,7 @@ enum PlayerNowPlayingPublicationPolicy {
         isLiveStream: Bool = false
     ) -> Bool {
         guard playbackContentMode == .audioOnly
-                || (!isLiveStream && PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo)
+                || PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo
         else {
             return false
         }

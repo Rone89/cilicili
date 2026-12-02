@@ -144,6 +144,21 @@ final class LiveRoomViewModel: ObservableObject {
         startLoading()
     }
 
+    var onRequestInAppMiniPlayer: (() -> Void)?
+
+    var isBackgroundPlaybackEnabled: Bool {
+        libraryStore.backgroundPlaybackEnabled
+    }
+
+    func setBackgroundPlaybackEnabled(_ isEnabled: Bool) {
+        libraryStore.setBackgroundPlaybackEnabled(isEnabled)
+        playerViewModel?.setBackgroundPlaybackEnabled(isEnabled)
+    }
+
+    func requestInAppMiniPlayer() {
+        onRequestInAppMiniPlayer?()
+    }
+
     func adoptRetainedPlayerViewModel(_ player: PlayerStateViewModel) {
         playerViewModel = player
         state = .loaded

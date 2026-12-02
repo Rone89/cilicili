@@ -311,6 +311,26 @@ struct LivePlayerMoreControlsContent: View {
 
             if viewModel.playerViewModel != nil {
                 Button {
+                    viewModel.setBackgroundPlaybackEnabled(!viewModel.isBackgroundPlaybackEnabled)
+                } label: {
+                    LivePlayerMoreControlsRow(
+                        title: "后台播放",
+                        systemImage: viewModel.isBackgroundPlaybackEnabled ? "checkmark.circle.fill" : "headphones",
+                        value: viewModel.isBackgroundPlaybackEnabled ? "已开启" : "已关闭"
+                    )
+                }
+
+                Button {
+                    viewModel.requestInAppMiniPlayer()
+                } label: {
+                    LivePlayerMoreControlsRow(
+                        title: "应用内小窗",
+                        systemImage: "rectangle.inset.bottomright.filled",
+                        value: nil
+                    )
+                }
+
+                Button {
                     viewModel.playerViewModel?.togglePictureInPicture()
                 } label: {
                     LivePlayerMoreControlsRow(
@@ -432,6 +452,26 @@ private struct LiveCompactSettingsMenu: View {
             Divider()
 
             if viewModel.playerViewModel != nil {
+                Button {
+                    viewModel.setBackgroundPlaybackEnabled(!viewModel.isBackgroundPlaybackEnabled)
+                } label: {
+                    LivePlayerMoreControlsRow(
+                        title: "后台播放",
+                        systemImage: viewModel.isBackgroundPlaybackEnabled ? "checkmark.circle.fill" : "headphones",
+                        value: viewModel.isBackgroundPlaybackEnabled ? "已开启" : "已关闭"
+                    )
+                }
+
+                Button {
+                    viewModel.requestInAppMiniPlayer()
+                } label: {
+                    LivePlayerMoreControlsRow(
+                        title: "应用内小窗",
+                        systemImage: "rectangle.inset.bottomright.filled",
+                        value: nil
+                    )
+                }
+
                 Button {
                     viewModel.playerViewModel?.togglePictureInPicture()
                 } label: {

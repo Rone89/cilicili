@@ -738,6 +738,24 @@ private struct LiveRoomPortraitPlaybackSettings: View {
                     }
 
                     if let playerViewModel = viewModel.playerViewModel {
+                        Toggle(
+                            "后台播放",
+                            isOn: Binding(
+                                get: { viewModel.isBackgroundPlaybackEnabled },
+                                set: { viewModel.setBackgroundPlaybackEnabled($0) }
+                            )
+                        )
+
+                        Button {
+                            dismiss()
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(180))
+                                viewModel.requestInAppMiniPlayer()
+                            }
+                        } label: {
+                            Label("应用内小窗", systemImage: "rectangle.inset.bottomright.filled")
+                        }
+
                         Button {
                             dismiss()
                             Task { @MainActor in
