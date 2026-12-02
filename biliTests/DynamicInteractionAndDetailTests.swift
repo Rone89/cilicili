@@ -81,12 +81,12 @@ final class DynamicInteractionAndDetailTests: XCTestCase {
         XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 393), 16)
         XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 402), 16)
         XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 413.5), 16)
-        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 414), 20)
-        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 428), 20)
-        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 430), 20)
-        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 440), 20)
-        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 768), 20)
-        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 0), 20)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 414), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 428), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 430), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 440), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 768), 16)
+        XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 0), 16)
 
         let compactMetrics = HomeFeedLayoutMetrics(
             mode: .doubleColumn,
@@ -99,8 +99,8 @@ final class DynamicInteractionAndDetailTests: XCTestCase {
             mode: .doubleColumn,
             containerWidth: 440
         )
-        XCTAssertEqual(regularMetrics.feedHorizontalPadding, 20)
-        XCTAssertEqual(regularMetrics.singleColumnHorizontalPadding, 20)
+        XCTAssertEqual(regularMetrics.feedHorizontalPadding, 16)
+        XCTAssertEqual(regularMetrics.singleColumnHorizontalPadding, 16)
     }
 
     func testVideoDetailActionButtonStyleDefaultsPlainAndPersists() {

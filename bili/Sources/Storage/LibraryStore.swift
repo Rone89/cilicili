@@ -593,7 +593,7 @@ final class LibraryStore: ObservableObject {
     }
 
     nonisolated static let compactPageHorizontalInset: CGFloat = 16
-    nonisolated static let regularPageHorizontalInset: CGFloat = 20
+    nonisolated static let regularPageHorizontalInset: CGFloat = 16
     nonisolated static let largeScreenHorizontalInsetBreakpoint: CGFloat = 414
 
     nonisolated static func standardPageHorizontalInset(forWidth width: CGFloat) -> CGFloat {
