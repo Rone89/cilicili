@@ -78,7 +78,10 @@ struct DynamicFeedScreenContent: View {
     var body: some View {
         GeometryReader { proxy in
             let metrics = DynamicFeedLayoutGeometry.resolve(
-                containerSize: proxy.size,
+                containerSize: CGSize(
+                    width: AdaptiveLayoutPolicy.safeContentWidth(for: proxy).rounded(.down),
+                    height: proxy.size.height
+                ),
                 horizontalSizeClass: horizontalSizeClass,
                 layoutMode: layoutMode
             )

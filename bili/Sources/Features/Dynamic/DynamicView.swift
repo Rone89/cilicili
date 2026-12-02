@@ -60,7 +60,6 @@ struct DynamicContentRoot: View {
                 ScrollView {
                     if let strip = holder.topUploaderStripViewModel {
                         FollowedLiveStrip(items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading)
-                            .padding(.horizontal, LibraryStore.standardPageHorizontalInset)
                     }
                     ContentUnavailableView {
                         Label("选择 UP 主", systemImage: "person.crop.circle")
@@ -71,6 +70,7 @@ struct DynamicContentRoot: View {
                             .disabled(!sessionStore.isLoggedIn)
                     }
                 }
+                .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readingColumnMaxWidth)
                 .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
                 .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
                 .task { holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded() }
