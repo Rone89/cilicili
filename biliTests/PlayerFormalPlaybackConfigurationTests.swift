@@ -51,7 +51,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 isEditing: false,
                 sliderVisualScale: 0.82
             ),
-            5.0,
+            8.0,
             accuracy: 0.001
         )
         XCTAssertEqual(
@@ -60,9 +60,10 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 isEditing: true,
                 sliderVisualScale: 0.82
             ),
-            10.0,
+            13.0,
             accuracy: 0.001
         )
+        XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeLayoutHeight, 28.0, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeHitHeight, 44.0, accuracy: 0.001)
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(

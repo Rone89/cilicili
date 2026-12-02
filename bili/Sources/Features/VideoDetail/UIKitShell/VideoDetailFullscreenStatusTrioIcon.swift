@@ -54,7 +54,7 @@ struct VideoDetailFullscreenClockStatus: View {
             Text(formattedTime)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.94))
+                .foregroundStyle(.white.opacity(0.98))
                 .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                 .accessibilityLabel("时间，\(formattedTime)")
                 .accessibilityIdentifier("video.fullscreen.status.time")
@@ -100,11 +100,11 @@ struct VideoDetailFullscreenBatteryStatus: View {
             Text(percentageText)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(batteryTint.opacity(0.94))
+                .foregroundStyle(batteryTint.opacity(0.98))
 
             Image(systemName: batterySymbol)
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(batteryTint.opacity(0.94))
+                .foregroundStyle(batteryTint.opacity(0.98))
                 .overlay(alignment: .bottomTrailing) {
                     if battery.isCharging {
                         Image(systemName: "bolt.fill")

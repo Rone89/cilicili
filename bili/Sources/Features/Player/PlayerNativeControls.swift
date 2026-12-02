@@ -56,7 +56,7 @@ struct PlayerNativePlaybackControls: View {
     var body: some View {
         Group {
             if progressStyle.usesEdgeToEdgeBottomAlignment {
-                VStack(spacing: 0) {
+                VStack(spacing: 2) {
                     if layout.showsProgress {
                         HStack(spacing: 10) {
                             PlayerNativeEdgeTimestampLabel(

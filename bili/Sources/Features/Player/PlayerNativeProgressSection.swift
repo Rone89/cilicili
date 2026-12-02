@@ -14,7 +14,7 @@ struct PlayerNativeProgressSection: View {
 
     private var sectionHeight: CGFloat {
         style.usesEdgeToEdgeBottomAlignment
-            ? PlayerNativeProgressSlider.bottomEdgeHitHeight
+            ? PlayerNativeProgressSlider.bottomEdgeLayoutHeight
             : metrics.progressControlHeight
     }
 

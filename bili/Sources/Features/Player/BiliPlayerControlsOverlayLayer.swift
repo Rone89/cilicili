@@ -146,7 +146,7 @@ struct BiliPlayerControlsOverlayLayer: View {
                                 EdgeInsets(
                                     top: 0,
                                     leading: bottomEdgeLeadingPadding,
-                                    bottom: bottomEdgeButtonRowClearance,
+                                    bottom: bottomEdgeButtonRowClearance(bottomInset: bottomInset),
                                     trailing: bottomEdgeTrailingPadding
                                 )
                             )
@@ -157,7 +157,7 @@ struct BiliPlayerControlsOverlayLayer: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .padding(.leading, leadingControlsPadding)
                             .padding(.trailing, trailingControlsPadding)
-                            .padding(.bottom, bottomControlsPadding + state.controlsBottomLift + bottomInset)
+                            .padding(.bottom, bottomControlsPadding(bottomInset: bottomInset) + state.controlsBottomLift + bottomInset)
                     }
                 }
                 .environment(\.playerScrubProgressOnlyActive, presentation.isProgressOnlyScrubbing)
@@ -192,12 +192,18 @@ struct BiliPlayerControlsOverlayLayer: View {
         controlMetrics.horizontalEdgeInset
     }
 
-    private var bottomControlsPadding: CGFloat {
-        usesFullscreenChromeSpacing ? 14 : 8
+    private func bottomControlsPadding(bottomInset: CGFloat) -> CGFloat {
+        if bottomInset > 0 {
+            return 4
+        }
+        return usesFullscreenChromeSpacing ? 10 : 8
     }
 
-    private var bottomEdgeButtonRowClearance: CGFloat {
-        usesFullscreenChromeSpacing ? 14 : 8
+    private func bottomEdgeButtonRowClearance(bottomInset: CGFloat) -> CGFloat {
+        if bottomInset > 0 {
+            return 2
+        }
+        return usesFullscreenChromeSpacing ? 10 : 6
     }
 }
 
@@ -209,15 +215,16 @@ private struct PlayerControlEdgeScrimLayer: View {
         GeometryReader { proxy in
             let visibleWidth = max(1, proxy.size.width - contentInsets.leading - contentInsets.trailing)
             let visibleHeight = max(1, proxy.size.height - contentInsets.top - contentInsets.bottom)
-            let topHeight = min(max(visibleHeight * 0.20, 64), 120)
+            let topHeight = min(max(visibleHeight * 0.24, 80), 132)
             let bottomHeight = min(max(visibleHeight * 0.28, 72), 148)
 
             VStack(spacing: 0) {
                 if showsTopScrim {
                     LinearGradient(
                         stops: [
-                            .init(color: .black.opacity(0.36), location: 0),
-                            .init(color: .black.opacity(0.15), location: 0.48),
+                            .init(color: .black.opacity(0.64), location: 0),
+                            .init(color: .black.opacity(0.36), location: 0.45),
+                            .init(color: .black.opacity(0.10), location: 0.78),
                             .init(color: .clear, location: 1),
                         ],
                         startPoint: .top,

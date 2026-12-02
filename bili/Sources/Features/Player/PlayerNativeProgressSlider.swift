@@ -11,8 +11,9 @@ enum PlayerNativeProgressStyle: Equatable {
 }
 
 struct PlayerNativeProgressSlider: View {
-    static let bottomEdgeIdleTrackHeight: CGFloat = 5.0
-    static let bottomEdgeEditingTrackHeight: CGFloat = 10.0
+    static let bottomEdgeIdleTrackHeight: CGFloat = 8.0
+    static let bottomEdgeEditingTrackHeight: CGFloat = 13.0
+    static let bottomEdgeLayoutHeight: CGFloat = 28.0
     static let bottomEdgeHitHeight: CGFloat = 44.0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -50,7 +51,9 @@ struct PlayerNativeProgressSlider: View {
 
                 PlayerNativeProgressGestureCaptureLayer(
                     isEnabled: effectiveCanSeek,
-                    verticalHitPadding: style.usesEdgeToEdgeBottomAlignment ? 0 : -8,
+                    verticalHitPadding: style.usesEdgeToEdgeBottomAlignment
+                        ? -max((Self.bottomEdgeHitHeight - Self.bottomEdgeLayoutHeight) / 2, 0)
+                        : -8,
                     usesFineScrubbing: style.usesEdgeToEdgeBottomAlignment,
                     onScrubChanged: { progress in
                         updateScrub(at: progress)
@@ -94,7 +97,7 @@ struct PlayerNativeProgressSlider: View {
             let fillWidth = max(0, width * CGFloat(displayProgress))
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(isEditing ? 0.30 : 0.24))
+                    .fill(Color.white.opacity(isEditing ? 0.34 : 0.28))
 
                 Capsule()
                     .fill(Color.white.opacity(isEditing ? 1.0 : 0.96))
@@ -107,12 +110,12 @@ struct PlayerNativeProgressSlider: View {
             .overlay {
                 Capsule()
                     .stroke(
-                        Color.white.opacity(isEditing ? 0.44 : 0.18),
+                        Color.white.opacity(isEditing ? 0.48 : 0.24),
                         lineWidth: 0.5
                     )
             }
             .shadow(
-                color: Color.black.opacity(isEditing ? 0.28 : 0.16),
+                color: Color.black.opacity(isEditing ? 0.30 : 0.20),
                 radius: isEditing ? 6 : 2,
                 y: isEditing ? 2 : 1
             )

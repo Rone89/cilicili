@@ -26,12 +26,15 @@ struct VideoDetailInlineQualityMenuControl: View {
                 )
                 if usesStandaloneGlass {
                     button
-                        .frame(width: metrics.qualityButtonMaxWidth, height: metrics.controlHeight)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 52, maxWidth: metrics.qualityButtonMaxWidth)
+                        .frame(height: metrics.controlHeight)
                         .biliPlayerClearGlass(interactive: true, in: Capsule())
                         .biliPlayerExpandedHitTarget(metrics: metrics)
                 } else {
                     button
-                        .frame(minWidth: max(metrics.qualityButtonMaxWidth - 8, 44))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 48, maxWidth: metrics.qualityButtonMaxWidth)
                         .frame(height: metrics.controlHeight)
                 }
             }
@@ -68,7 +71,23 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
         button.accessibilityIdentifier = "ui.player.quality.quick"
         button.overrideUserInterfaceStyle = .dark
         button.tintColor = .white
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: VideoDetailQualityMenuUIButton,
+        context: Context
+    ) -> CGSize? {
+        let intrinsic = uiView.intrinsicContentSize
+        let intrinsicWidth = intrinsic.width == UIView.noIntrinsicMetric
+            ? metrics.qualityButtonMaxWidth
+            : ceil(intrinsic.width)
+        let minWidth: CGFloat = 48
+        let resolvedWidth = min(max(intrinsicWidth, minWidth), metrics.qualityButtonMaxWidth)
+        return CGSize(width: resolvedWidth, height: metrics.controlHeight)
     }
 
     func updateUIView(_ button: VideoDetailQualityMenuUIButton, context: Context) {

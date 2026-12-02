@@ -5316,16 +5316,33 @@ private struct VideoDetailFullscreenStatusBarView: View {
             if !title.isEmpty {
                 Text(title)
                     .font(.system(size: metrics.controlHeight >= 40 ? 15 : 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.96))
+                    .foregroundStyle(.white.opacity(0.98))
                     .lineLimit(1)
-                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.black.opacity(0.44), in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                    }
             }
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 VideoDetailFullscreenClockStatus()
+                Text("·")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
                 VideoDetailFullscreenBatteryStatus()
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.44), in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
             }
         }
         .frame(maxWidth: metrics.maxChromeWidth ?? .infinity)

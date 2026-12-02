@@ -6383,3 +6383,10 @@
 - **真机待验证**：竖屏小窗、横屏全屏与“降低透明度”辅助功能开关下的视觉与触控体验待真机安装验收。
 
 - **Build 285 真机安装（2026-12-02）**：已通过 `make device-install` 构建 Release `2.0.1 (285)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
+
+- **Build 286 播放器控件真机细节打磨（2026-12-02）**：
+  - 顶部状态与标题对比度：加强 `PlayerControlEdgeScrimLayer` 顶部渐变遮罩（`0.64 → 0.36 → 0.10 → 0`，高度 `80–132pt`），并为全屏标题与时间/电量添加轻质深色半透胶囊底托（`black 0.44` + `white 0.14` 细描边）。
+  - 清晰度胶囊收窄：为 `VideoDetailInlineQualityMenuButton` 实现 `sizeThatFits` 与水平紧贴约束（`48pt`～`qualityButtonMaxWidth`），解决 `[清晰度 | 字幕]` 共享胶囊被撑满横屏宽度的问题。
+  - 横屏底部高度下沉：当存在底部安全区（Home 条）时，`bottomEdgeButtonRowClearance` 降至 `2pt`、`bottomControlsPadding` 降至 `4pt`；进度条布局高度收紧至 `28pt`，通过负向 `verticalHitPadding` 维持完整 `44pt` 触控热区。
+  - 进度条静止态粗细提升：静止态高度从 `5pt` 提升至 `8pt`，拖拽态从 `10pt` 提升至 `13pt`，并增强底轨与高光描边对比度。
+  - 模拟器回归（Build 286，iPhone 18 Pro Max / iOS 27.0）：`PlayerFormalPlaybackConfigurationTests`（81/81）、`PlaybackDetailSharedLayoutTests`（55/55）、`NativeFullscreenOrientationLeaseTests`（9/9）共 145/145 通过，0 失败。真机效果待安装验收。
