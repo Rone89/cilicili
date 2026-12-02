@@ -43,18 +43,6 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                 defaultPlaybackRatePicker
                 subtitlePreferencePicker
             }
-
-            Section {
-                NavigationLink {
-                    DanmakuRendererDiagnosticsView()
-                } label: {
-                    MineSettingsLabel("弹幕诊断", systemImage: "waveform.path.ecg")
-                }
-                .accessibilityIdentifier("mine.settings.playback.danmakuDiagnostics")
-            } header: {
-                MineSettingsSectionHeader("弹幕", info: "查看 DanmakuKit 弹幕加载与渲染状态。")
-            }
-
         }
 
         if showsAdvancedPreferences {

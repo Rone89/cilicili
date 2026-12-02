@@ -19,7 +19,6 @@ struct VideoDetailDanmakuOverlay: View {
         let isEffectivelyVisible = snapshot.isEnabled
             && isVisibleInCurrentOrientation
             && !snapshot.isPictureInPictureActive
-        let rendererPreference = danmakuRendererPreference
 
         DanmakuOverlayView(
             items: snapshot.items,
@@ -39,7 +38,7 @@ struct VideoDetailDanmakuOverlay: View {
             isLayoutTransitioning: isLayoutTransitioning,
             playbackClock: clock,
             onPlaybackTime: onPlaybackTime,
-            rendererPreference: rendererPreference,
+            clockMode: .avPlayer,
             syncPlayer: playerViewModel.danmakuSyncPlayer,
             logicalCanvasSize: logicalCanvasSize,
             videoAspectRatio: videoAspectRatio
@@ -76,12 +75,5 @@ struct VideoDetailDanmakuOverlay: View {
             state: state,
             onPlaybackTime: onPlaybackTime
         )
-    }
-
-    /// 弹幕渲染后端选择：点播默认走系统媒体时钟同步层（`AVSynchronizedLayer`），
-    /// 直播或无 AVPlayer 场景自动回退到 Metal。
-    private var danmakuRendererPreference: DanmakuRendererPreference {
-        if PlaybackDiagnosticsExperiment.forceMetalDanmaku { return .metal }
-        return playerViewModel.danmakuSyncPlayer != nil ? .synchronizedLayer : .metal
     }
 }

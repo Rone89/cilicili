@@ -6,7 +6,7 @@ import UIKit
 struct DanmakuOverlayView: UIViewRepresentable {
     fileprivate struct ConfigurationSignature: Equatable {
         let itemsRevision: Int
-        let rendererPreference: DanmakuRendererPreference
+        let clockMode: DanmakuTimelineClockMode
         let videoAspectRatioMilli: Int?
         let currentTimeBucket: Int?
         let isPlaying: Bool
@@ -20,7 +20,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
 
         init(
             itemsRevision: Int,
-            rendererPreference: DanmakuRendererPreference,
+            clockMode: DanmakuTimelineClockMode,
             videoAspectRatio: CGFloat?,
             currentTime: TimeInterval,
             usesExternalClock: Bool,
@@ -34,7 +34,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
             bottomInset: CGFloat
         ) {
             self.itemsRevision = itemsRevision
-            self.rendererPreference = rendererPreference
+            self.clockMode = clockMode
             videoAspectRatioMilli = videoAspectRatio.flatMap { $0.isFinite ? Int(($0 * 1_000).rounded()) : nil }
             // When a PlayerPlaybackClock is bound, UIKit receives time ticks directly.
             // Without one, keep a coarse time bucket so live-style callers can resync.
@@ -50,7 +50,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
         }
     }
 
-    let rendererPreference: DanmakuRendererPreference
+    let clockMode: DanmakuTimelineClockMode
     let syncPlayer: AVPlayer?
     let videoAspectRatio: CGFloat?
     let logicalCanvasSize: CGSize?
@@ -84,12 +84,12 @@ struct DanmakuOverlayView: UIViewRepresentable {
         isLayoutTransitioning: Bool = false,
         playbackClock: PlayerPlaybackClock? = nil,
         onPlaybackTime: ((TimeInterval, Bool) -> Void)? = nil,
-        rendererPreference: DanmakuRendererPreference = .metal,
+        clockMode: DanmakuTimelineClockMode = .avPlayer,
         syncPlayer: AVPlayer? = nil,
         logicalCanvasSize: CGSize? = nil,
         videoAspectRatio: CGFloat? = nil
     ) {
-        self.rendererPreference = rendererPreference
+        self.clockMode = clockMode
         self.syncPlayer = syncPlayer
         self.videoAspectRatio = videoAspectRatio
         self.logicalCanvasSize = logicalCanvasSize
@@ -116,7 +116,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
     func makeUIView(context: Context) -> DanmakuRendererHostView {
         let view = DanmakuRendererHostView(frame: .zero)
         view.setLogicalCanvasSize(logicalCanvasSize)
-        view.selectRenderer(preference: rendererPreference)
+        view.setClockMode(clockMode)
         view.setPlaybackPlayer(syncPlayer)
         view.setLayoutTransitioning(isLayoutTransitioning)
         let resolvedCurrentTime = playbackClock?.currentTime ?? currentTime
@@ -146,7 +146,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: DanmakuRendererHostView, context: Context) {
-        uiView.selectRenderer(preference: rendererPreference)
+        uiView.setClockMode(clockMode)
         uiView.setPlaybackPlayer(syncPlayer)
         if isLayoutTransitioning { uiView.setLayoutTransitioning(true) }
         uiView.setLogicalCanvasSize(logicalCanvasSize)
@@ -183,7 +183,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
     private func configurationSignature(resolvedCurrentTime: TimeInterval) -> ConfigurationSignature {
         ConfigurationSignature(
             itemsRevision: itemsRevision,
-            rendererPreference: rendererPreference,
+            clockMode: clockMode,
             videoAspectRatio: videoAspectRatio,
             currentTime: resolvedCurrentTime,
             usesExternalClock: playbackClock != nil,

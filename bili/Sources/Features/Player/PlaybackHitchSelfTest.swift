@@ -45,14 +45,10 @@ final class PlaybackHitchSelfTest {
             mark("failed reason=noPlayback")
             return
         }
-        // `--hitch-mode off|kit|metal`：每次启动只固定一种弹幕配置，避免运行时切换污染数据。
+        // `--hitch-mode off|sdr|nostream|nocomment`：每次启动只固定一种配置，避免运行时切换污染数据。
         let mode = Self.argumentValue(after: "--hitch-mode") ?? "off"
         PlaybackDiagnosticsExperiment.reset()
         switch mode {
-        case "metal":
-            PlaybackDiagnosticsExperiment.forceMetalDanmaku = true
-            libraryStore?.setDanmakuEnabled(true)
-            viewModel.isDanmakuEnabled = true
         case "nostream":
             libraryStore?.setDanmakuEnabled(false)
             viewModel.isDanmakuEnabled = false

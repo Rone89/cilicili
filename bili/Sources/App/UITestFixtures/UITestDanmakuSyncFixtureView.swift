@@ -24,7 +24,7 @@ struct UITestDanmakuSyncFixtureView: View {
             player = AVPlayer(playerItem: item)
             let host = self.host
             let items = Self.makeProbeItems()
-            host.selectRenderer(preference: .synchronizedLayer)
+            host.setClockMode(.avPlayer)
             host.setPlaybackPlayer(player)
             let configuration = DanmakuOverlayConfiguration(
                 items: items,

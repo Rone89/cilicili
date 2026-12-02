@@ -2,11 +2,12 @@ import AVFoundation
 import OSLog
 import UIKit
 
-/// 弹幕渲染后端选择。点播使用 `synchronizedLayer`（绑定 `AVPlayer`），
-/// 无 `AVPlayer` 场景（如直播间）默认使用 `metal`。
-enum DanmakuRendererPreference: Equatable {
-    case synchronizedLayer
-    case metal
+/// 弹幕时间轴时钟来源。
+/// 点播绑定 `AVPlayerItem` 媒体时钟（`AVSynchronizedLayer`）；
+/// 直播与无播放器测试夹具使用独立 Core Animation 时钟，不受 HLS PTS 偏移或切线影响。
+enum DanmakuTimelineClockMode: Equatable {
+    case avPlayer
+    case standalone
 }
 
 struct DanmakuOverlayConfiguration {
@@ -30,43 +31,22 @@ protocol DanmakuOverlayRendering: AnyObject {
     func apply(configuration: DanmakuOverlayConfiguration)
     func synchronizePlaybackTime(_ time: TimeInterval, force: Bool)
     func setLayoutTransitioning(_ transitioning: Bool)
+    func setClockMode(_ mode: DanmakuTimelineClockMode)
     func stop()
-    /// 必须是协议要求而非仅扩展方法：存在体（any DanmakuOverlayRendering）
-    /// 调用时扩展方法会静态分发到默认空实现，具体类型的实现不会被执行。
     func attachPlaybackPlayer(_ player: AVPlayer?)
 }
 
-extension DanmakuOverlayRendering {
-    /// 仅 AVSynchronizedLayer 后端有实际实现；Metal 保持空操作。
-    func attachPlaybackPlayer(_ player: AVPlayer?) {}
-}
-
-/// One UIKit host and one clock subscription. Switching only replaces its child;
-/// it never loads data or touches AVPlayer / PlayerItem.
+/// One UIKit host and one clock subscription wrapping `DanmakuSynchronizedLayerView`.
+/// Keeps the visible clip window separate from the child's logical track coordinates.
 final class DanmakuRendererHostView: UIView {
-    private var renderer: (UIView & DanmakuOverlayRendering)?
-    private var requestedPreference: DanmakuRendererPreference?
+    private var renderer: DanmakuSynchronizedLayerView?
+    private var clockMode: DanmakuTimelineClockMode = .avPlayer
     private var playbackPlayer: AVPlayer?
     private var logicalCanvasSize: CGSize?
-    private var videoAspectRatio: CGFloat?
     private var isTransitioning = false
-    private(set) var usesMetal = false
     private(set) var usesSynchronizedLayer = false
     var debugActiveRenderer: (UIView & DanmakuOverlayRendering)? { renderer }
     var isLoadSheddingValue: Bool { renderer?.isLoadSheddingValue ?? false }
-    #if DEBUG
-    var debugDiagnostics: DanmakuRendererDiagnostics? { didSet { configureDebugRenderer() } }
-    var debugPreferredFramesPerSecond: Int? { didSet { configureDebugRenderer() } }
-    private func configureDebugRenderer() {
-        (renderer as? MetalDanmakuView)?.debugDiagnostics = debugDiagnostics
-        (renderer as? MetalDanmakuView)?.debugPreferredFramesPerSecond = debugPreferredFramesPerSecond
-    }
-    var debugMaximumActiveCount: Int? {
-        didSet {
-            (renderer as? MetalDanmakuView)?.debugMaximumActiveCount = debugMaximumActiveCount
-        }
-    }
-    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -75,62 +55,40 @@ final class DanmakuRendererHostView: UIView {
         isUserInteractionEnabled = false
         clipsToBounds = true
     }
+
     required init?(coder: NSCoder) { nil }
+
     isolated deinit { renderer?.stop() }
 
-    func selectRenderer(preference: DanmakuRendererPreference) {
-        let rendererChanged = renderer == nil || requestedPreference != preference
-        if rendererChanged {
-            renderer?.stop()
-            renderer?.removeFromSuperview()
-            renderer = nil
-            requestedPreference = preference
-            usesMetal = false
-            usesSynchronizedLayer = false
-            switch preference {
-            case .synchronizedLayer:
-                renderer = DanmakuSynchronizedLayerView(frame: bounds)
-                usesSynchronizedLayer = true
-            case .metal:
-                if let metal = MetalDanmakuView.make() {
-                    renderer = metal
-                    usesMetal = true
-                } else {
-                    renderer = DanmakuSynchronizedLayerView(frame: bounds)
-                    usesSynchronizedLayer = true
-                }
-            }
-            forwardPlaybackPlayerToRenderer()
-            PlayerMetricsLog.logger.info(
-                "danmakuSync host selected preference=\(String(describing: preference), privacy: .public) name=\(self.rendererName, privacy: .public) player=\(self.playbackPlayer != nil, privacy: .public)"
-            )
+    func setClockMode(_ mode: DanmakuTimelineClockMode) {
+        let modeChanged = clockMode != mode
+        clockMode = mode
+        ensureRendererInstalled()
+        if modeChanged {
+            renderer?.setClockMode(mode)
         }
-        guard let renderer, rendererChanged else { return }
-        #if DEBUG
-        (renderer as? MetalDanmakuView)?.debugMaximumActiveCount = debugMaximumActiveCount
-        configureDebugRenderer()
-        (debugDiagnostics ?? .shared).rendererType = rendererName
-        #endif
-        addSubview(renderer)
+    }
+
+    private func ensureRendererInstalled() {
+        guard renderer == nil else { return }
+        let view = DanmakuSynchronizedLayerView(frame: bounds)
+        renderer = view
+        usesSynchronizedLayer = true
+        view.setClockMode(clockMode)
+        view.attachPlaybackPlayer(playbackPlayer)
+        addSubview(view)
         layoutRenderer()
-        renderer.setLayoutTransitioning(isTransitioning)
+        view.setLayoutTransitioning(isTransitioning)
+        PlayerMetricsLog.logger.info(
+            "danmakuSync host installed mode=\(String(describing: self.clockMode), privacy: .public) player=\(self.playbackPlayer != nil, privacy: .public)"
+        )
     }
 
-    private var rendererName: String {
-        if usesSynchronizedLayer { return "AVSynchronizedLayer" }
-        if usesMetal { return "Metal" }
-        return "DanmakuKit"
-    }
-
-    /// 同步层后端需要 AVPlayer 挂 AVSynchronizedLayer；其余后端忽略。
+    /// 点播同步层模式需要绑定 AVPlayer 以挂载 AVSynchronizedLayer；独立时钟模式忽略。
     func setPlaybackPlayer(_ player: AVPlayer?) {
         guard playbackPlayer !== player else { return }
         playbackPlayer = player
-        forwardPlaybackPlayerToRenderer()
-    }
-
-    private func forwardPlaybackPlayerToRenderer() {
-        renderer?.attachPlaybackPlayer(playbackPlayer)
+        renderer?.attachPlaybackPlayer(player)
     }
 
     /// Only the host follows the visible window. The child keeps its track coordinates.
@@ -164,21 +122,24 @@ final class DanmakuRendererHostView: UIView {
     }
 
     func apply(configuration: DanmakuOverlayConfiguration) {
-        videoAspectRatio = configuration.videoAspectRatio
+        ensureRendererInstalled()
         layoutRenderer()
         renderer?.apply(configuration: configuration)
     }
+
     func synchronizePlaybackTime(_ time: TimeInterval, force: Bool = false) {
         renderer?.synchronizePlaybackTime(time, force: force)
     }
+
     func setLayoutTransitioning(_ transitioning: Bool) {
         isTransitioning = transitioning
         renderer?.setLayoutTransitioning(transitioning)
     }
+
     func stop() {
         renderer?.stop()
         renderer?.removeFromSuperview()
         renderer = nil
-        requestedPreference = nil
+        usesSynchronizedLayer = false
     }
 }

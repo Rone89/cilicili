@@ -138,7 +138,8 @@ struct LiveDanmakuOverlay: View {
                 bottomInset: usesLandscapeChrome ? 84 : 54,
                 isLayoutTransitioning: isLayoutTransitioning,
                 playbackClock: nil,
-                onPlaybackTime: nil
+                onPlaybackTime: nil,
+                clockMode: .standalone
             )
             .padding(videoContentInsets(in: proxy.size))
             .padding(.horizontal, usesLandscapeChrome ? 18 : 4)

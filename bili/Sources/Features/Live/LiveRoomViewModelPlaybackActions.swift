@@ -312,6 +312,7 @@ extension LiveRoomViewModel {
             title: title,
             message: "liveSlowStartSwitch=firstFrame route=\(routeNumber) host=\(candidate.url.host ?? "-") elapsed=\(elapsedMilliseconds)ms"
         )
+        resumeLiveDanmakuIfNeeded()
     }
 
     private func scheduleSlowStartupRouteSwitch(

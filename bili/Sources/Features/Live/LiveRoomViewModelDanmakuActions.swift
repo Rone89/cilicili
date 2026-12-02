@@ -134,6 +134,10 @@ extension LiveRoomViewModel {
         if clearItems {
             liveDanmakuHistoryLoadedRoomID = nil
             liveDanmakuRenderStore.clearItems()
+        } else {
+            // 退后台重置了本地弹幕时钟基准，保留聊天记录但清空旧时钟下的画面弹幕，
+            // 避免回到前台后旧时间戳弹幕在未来时刻错误重放。
+            liveDanmakuRenderStore.clearOverlayItems()
         }
         refreshLiveDanmakuDiagnosticsRenderState()
     }

@@ -258,6 +258,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
 
     // MARK: Timeline state
 
+    private var clockMode: DanmakuTimelineClockMode = .avPlayer
     private weak var playbackPlayer: AVPlayer?
     private var currentItemObservation: NSKeyValueObservation?
     private var timeObserver: Any?
@@ -268,6 +269,13 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     private var incompleteCacheKeysByURL: [URL: Set<String>] = [:]
     private var failedEmoteCooldownByURL: [URL: ContinuousClock.Instant] = [:]
     private var synchronizedLayer: AVSynchronizedLayer?
+    private var standaloneClockLayer: CALayer?
+    private var standaloneSchedulerTimer: Timer?
+    private var standaloneAnchorLogicalTime: Double = 0
+    private var standaloneAnchorHostTime: CFTimeInterval = 0
+    private var standaloneIsPlaying = false
+    private var standalonePlaybackRate: Double = 1
+    private var hasStandaloneTimeAnchor = false
     private var containerLayer: CALayer?
     private var sortedItems: [DanmakuItem] = []
     private var cursor = 0
@@ -284,6 +292,10 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     private var isTransitioning = false
     private(set) var isLoadSheddingValue = false
 
+    private var activeTimelineLayer: CALayer? {
+        synchronizedLayer ?? standaloneClockLayer
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         // 挂窗前 install/apply 时 isRenderingActive 为 false（无窗口），进入窗口后
@@ -297,6 +309,10 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     // MARK: Test hooks（@testable 使用）
 
     var isSyncLayerInstalled: Bool { synchronizedLayer != nil }
+    var isStandaloneClockInstalled: Bool { standaloneClockLayer != nil }
+    var isTimelineLayerInstalled: Bool { activeTimelineLayer != nil }
+    var debugStandaloneClockLayer: CALayer? { standaloneClockLayer }
+    var debugResolvedPlaybackTime: Double { resolvedPlaybackTime() }
     var activeDanmakuCount: Int { activeEntries.count }
     var pooledLayerCount: Int { layerPool.count }
     private(set) var debugSynchronousTextRasterizationCount = 0
@@ -335,7 +351,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
 
     /// 以显式媒体时刻驱动一次排程/回收（单测与诊断用，绕过真实播放器时钟）。
     func debugScheduleForTesting(at now: Double) {
-        guard isRenderingActive, synchronizedLayer != nil else { return }
+        guard isRenderingActive, activeTimelineLayer != nil else { return }
         lastObservedPlaybackTime = now
         recycleExpiredLayers(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
@@ -370,7 +386,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         let presentationFrame = bullet?.presentation()?.frame ?? .zero
         let animationKeys = (bullet?.animationKeys() ?? []).joined(separator: ",")
         return [
-            "syncFrame=\(synchronizedLayer?.frame ?? .zero)",
+            "syncFrame=\(activeTimelineLayer?.frame ?? .zero)",
             "containerFrame=\(containerLayer?.frame ?? .zero)",
             "bounds=\(bounds)",
             "active=\(activeEntries.count)",
@@ -440,12 +456,19 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
             if parametersChanged {
                 rebuildAllocatorIfNeeded(parameters: parameters)
             }
+            hasStandaloneTimeAnchor = false
             lastAppliedItemsRevision = nil
             sortedItems = []
             restartSchedulingAtPlaybackTime()
             updateRenderingActivity()
             return
         }
+
+        let didStandaloneTimeJump = syncStandaloneClock(
+            currentTime: configuration.currentTime,
+            isPlaying: configuration.isPlaying,
+            playbackRate: configuration.playbackRate
+        )
 
         // 窗口滑动（每 8s 重算 + 状态变化）走增量合并：飞行中子弹保留，
         // 不清场。全量重放仅限空集合、可见上限收紧与禁用切换；几何/布局参数
@@ -471,6 +494,11 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
                 rebuildAllocatorIfNeeded(parameters: parameters)
             }
             restartSchedulingAtPlaybackTime()
+        } else if didStandaloneTimeJump, activeTimelineLayer != nil {
+            if parametersChanged {
+                rebuildAllocatorIfNeeded(parameters: parameters)
+            }
+            resynchronizePresentation(at: resolvedPlaybackTime())
         } else if filterPolicyChanged {
             reconcileActiveEntriesForFilterPolicyChange(
                 configuration: configuration,
@@ -484,17 +512,17 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         } else if let previousMaxVisibleCount,
                   nextMaxVisibleCount > previousMaxVisibleCount,
                   isRenderingActive,
-                  synchronizedLayer != nil {
+                  activeTimelineLayer != nil {
             let now = resolvedPlaybackTime()
             positionCursor(at: now)
             scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         } else if itemsChanged {
             let now = resolvedPlaybackTime()
             positionCursor(at: now)
-            let hasUnmaterializedSelfSent = sortedItems.contains {
+            let shouldScheduleImmediately = clockMode == .standalone || sortedItems.contains {
                 $0.isSelfSent && !materializedAheadIds.contains($0.id)
             }
-            if hasUnmaterializedSelfSent, isRenderingActive, synchronizedLayer != nil {
+            if shouldScheduleImmediately, isRenderingActive, activeTimelineLayer != nil {
                 scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
             } else if isRenderingActive {
                 prewarmUpcomingTextCache(
@@ -503,7 +531,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
                     configuration: configuration
                 )
             }
-        } else if synchronizedLayer == nil {
+        } else if activeTimelineLayer == nil {
             updateRenderingActivity()
         }
         updateRenderingActivity()
@@ -583,10 +611,31 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     }
 
     func synchronizePlaybackTime(_ time: TimeInterval, force: Bool) {
-        guard synchronizedLayer != nil else { return }
-        let mediaTime = resolvedPlaybackTime()
-        guard force || abs(mediaTime - time) > Self.seekResyncThreshold else { return }
-        resynchronizePresentation(at: mediaTime)
+        switch clockMode {
+        case .avPlayer:
+            guard synchronizedLayer != nil else { return }
+            let mediaTime = resolvedPlaybackTime()
+            guard force || abs(mediaTime - time) > Self.seekResyncThreshold else { return }
+            resynchronizePresentation(at: mediaTime)
+        case .standalone:
+            let didJump = syncStandaloneClock(
+                currentTime: time,
+                isPlaying: standaloneIsPlaying,
+                playbackRate: standalonePlaybackRate,
+                forceResync: force
+            )
+            if didJump, standaloneClockLayer != nil {
+                resynchronizePresentation(at: resolvedPlaybackTime())
+            }
+        }
+    }
+
+    func setClockMode(_ mode: DanmakuTimelineClockMode) {
+        guard clockMode != mode else { return }
+        teardownRendering()
+        clockMode = mode
+        hasStandaloneTimeAnchor = false
+        updateRenderingActivity()
     }
 
     func setLayoutTransitioning(_ transitioning: Bool) {
@@ -601,6 +650,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
 
     func stop() {
         lastAppliedItemsRevision = nil
+        hasStandaloneTimeAnchor = false
         cancelEmoteLoads()
         incompleteCacheKeysByURL.removeAll()
         failedEmoteCooldownByURL.removeAll()
@@ -609,7 +659,9 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
 
     func attachPlaybackPlayer(_ player: AVPlayer?) {
         guard playbackPlayer !== player else { return }
-        teardownRendering()
+        if clockMode == .avPlayer {
+            teardownRendering()
+        }
         currentItemObservation?.invalidate()
         currentItemObservation = nil
         playbackPlayer = player
@@ -617,7 +669,10 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         guard let player else { return }
         currentItemObservation = player.observe(\.currentItem, options: [.initial, .new]) { [weak self] observedPlayer, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.playbackPlayer === observedPlayer else { return }
+                guard let self,
+                      self.clockMode == .avPlayer,
+                      self.playbackPlayer === observedPlayer
+                else { return }
                 self.installSynchronizedLayerIfNeeded(for: observedPlayer.currentItem)
             }
         }
@@ -629,21 +684,47 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         guard let configuration,
               configuration.isEnabled,
               configuration.hasPresentedPlayback,
-              window != nil,
-              playbackPlayer != nil
+              window != nil
         else { return false }
-        return true
+        switch clockMode {
+        case .avPlayer:
+            return playbackPlayer != nil
+        case .standalone:
+            return true
+        }
     }
 
     private func updateRenderingActivity() {
-        guard isRenderingActive, let player = playbackPlayer else {
+        guard isRenderingActive else {
             teardownRendering()
             return
         }
-        installSynchronizedLayerIfNeeded(for: player.currentItem)
-        guard synchronizedLayer != nil else { return }
-        if timeObserver == nil {
-            addScheduler(to: player)
+        switch clockMode {
+        case .avPlayer:
+            removeStandaloneSchedulerIfNeeded()
+            teardownStandaloneClockLayer()
+            guard let player = playbackPlayer else {
+                teardownRendering()
+                return
+            }
+            installSynchronizedLayerIfNeeded(for: player.currentItem)
+            guard synchronizedLayer != nil else { return }
+            if timeObserver == nil {
+                addScheduler(to: player)
+            }
+        case .standalone:
+            removeTimeObserverIfNeeded()
+            teardownSynchronizedLayer()
+            if let configuration, !hasStandaloneTimeAnchor {
+                syncStandaloneClock(
+                    currentTime: configuration.currentTime,
+                    isPlaying: configuration.isPlaying,
+                    playbackRate: configuration.playbackRate
+                )
+            }
+            installStandaloneClockLayerIfNeeded()
+            guard standaloneClockLayer != nil else { return }
+            addStandaloneSchedulerIfNeeded()
         }
     }
 
@@ -651,7 +732,9 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         prewarmTask?.cancel()
         prewarmTask = nil
         teardownSynchronizedLayer()
+        teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
+        removeStandaloneSchedulerIfNeeded()
         layoutResynchronizationWork?.cancel()
         layoutResynchronizationWork = nil
         lastObservedPlaybackTime = nil
@@ -679,6 +762,9 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         let container = CALayer()
         container.frame = bounds
         container.actions = nullActions
+        if let layoutParameters {
+            container.opacity = Float(layoutParameters.opacity)
+        }
         syncLayer.addSublayer(container)
         layer.addSublayer(syncLayer)
         synchronizedLayer = syncLayer
@@ -695,6 +781,159 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
             }
         }
         restartSchedulingAtPlaybackTime()
+    }
+
+    private func installStandaloneClockLayerIfNeeded() {
+        guard standaloneClockLayer == nil else { return }
+
+        let nullActions: [String: CAAction] = [
+            "position": NSNull(),
+            "bounds": NSNull(),
+            "frame": NSNull(),
+            "opacity": NSNull(),
+            "sublayers": NSNull(),
+            "masksToBounds": NSNull(),
+            "speed": NSNull(),
+            "timeOffset": NSNull(),
+            "beginTime": NSNull(),
+        ]
+        let clockLayer = CALayer()
+        clockLayer.actions = nullActions
+        clockLayer.frame = bounds
+        clockLayer.masksToBounds = true
+        clockLayer.fillMode = .both
+        let container = CALayer()
+        container.frame = bounds
+        container.actions = nullActions
+        if let layoutParameters {
+            container.opacity = Float(layoutParameters.opacity)
+        }
+        clockLayer.addSublayer(container)
+        layer.addSublayer(clockLayer)
+        standaloneClockLayer = clockLayer
+        containerLayer = container
+        applyStandaloneClockLayerTiming()
+        PlayerMetricsLog.logger.info("danmakuSync standalone clock installed")
+        restartSchedulingAtPlaybackTime()
+    }
+
+    private func teardownStandaloneClockLayer() {
+        guard standaloneClockLayer != nil else { return }
+        recycleAllActiveLayers()
+        standaloneClockLayer?.removeFromSuperlayer()
+        standaloneClockLayer = nil
+        if synchronizedLayer == nil {
+            containerLayer = nil
+        }
+    }
+
+    @discardableResult
+    private func syncStandaloneClock(
+        currentTime rawTime: TimeInterval,
+        isPlaying: Bool,
+        playbackRate: Double,
+        forceResync: Bool = false
+    ) -> Bool {
+        guard clockMode == .standalone else { return false }
+        let sanitizedTime = rawTime.isFinite ? max(0, rawTime) : 0
+        let sanitizedRate = playbackRate.isFinite ? max(0.1, playbackRate) : 1
+        let nowHost = CACurrentMediaTime()
+
+        if !hasStandaloneTimeAnchor {
+            standaloneAnchorLogicalTime = sanitizedTime
+            standaloneAnchorHostTime = nowHost
+            standaloneIsPlaying = isPlaying
+            standalonePlaybackRate = sanitizedRate
+            hasStandaloneTimeAnchor = true
+            applyStandaloneClockLayerTiming()
+            return false
+        }
+
+        let previousLogical = currentStandaloneLogicalTime(at: nowHost)
+        let playingChanged = standaloneIsPlaying != isPlaying
+        let rateChanged = abs(standalonePlaybackRate - sanitizedRate) > 0.001
+        let delta = sanitizedTime - previousLogical
+        let isDiscontinuousJump = forceResync
+            || hasDiscontinuousTimeJump(from: previousLogical, to: sanitizedTime)
+        // 避免每 0.5s 周期上报在正常漂移范围内改写 CALayer.beginTime 造成微抖动。
+        let needsReanchor = isDiscontinuousJump
+            || playingChanged
+            || rateChanged
+            || abs(delta) > 0.35
+
+        if needsReanchor {
+            if isDiscontinuousJump {
+                standaloneAnchorLogicalTime = sanitizedTime
+            } else if playingChanged || rateChanged {
+                standaloneAnchorLogicalTime = isPlaying && !standaloneIsPlaying
+                    ? (abs(delta) <= 0.5 ? previousLogical : sanitizedTime)
+                    : previousLogical
+            } else {
+                standaloneAnchorLogicalTime = sanitizedTime
+            }
+            standaloneAnchorHostTime = nowHost
+            standaloneIsPlaying = isPlaying
+            standalonePlaybackRate = sanitizedRate
+            applyStandaloneClockLayerTiming()
+        }
+        return isDiscontinuousJump
+    }
+
+    private func currentStandaloneLogicalTime(at hostTime: CFTimeInterval) -> Double {
+        guard hasStandaloneTimeAnchor else {
+            let raw = configuration?.currentTime ?? 0
+            return raw.isFinite ? max(0, raw) : 0
+        }
+        guard standaloneIsPlaying else {
+            return max(0, standaloneAnchorLogicalTime)
+        }
+        return max(
+            0,
+            standaloneAnchorLogicalTime + max(0, hostTime - standaloneAnchorHostTime) * standalonePlaybackRate
+        )
+    }
+
+    private func applyStandaloneClockLayerTiming() {
+        guard let clockLayer = standaloneClockLayer else { return }
+        let nowHost = CACurrentMediaTime()
+        let logicalNow = currentStandaloneLogicalTime(at: nowHost)
+        let parentNow = layer.convertTime(nowHost, from: nil)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if standaloneIsPlaying {
+            let rate = max(0.1, standalonePlaybackRate)
+            let shifted = logicalNow / rate
+            if parentNow >= shifted {
+                clockLayer.beginTime = parentNow - shifted
+                clockLayer.timeOffset = 0
+            } else {
+                clockLayer.beginTime = 0
+                clockLayer.timeOffset = logicalNow - parentNow * rate
+            }
+            clockLayer.speed = Float(rate)
+        } else {
+            clockLayer.speed = 0
+            clockLayer.beginTime = 0
+            clockLayer.timeOffset = logicalNow
+        }
+        CATransaction.commit()
+    }
+
+    private func addStandaloneSchedulerIfNeeded() {
+        guard standaloneSchedulerTimer == nil else { return }
+        let timer = Timer(timeInterval: Self.schedulerInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.clockMode == .standalone else { return }
+                self.handleSchedulerTick(at: self.resolvedPlaybackTime())
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        standaloneSchedulerTimer = timer
+    }
+
+    private func removeStandaloneSchedulerIfNeeded() {
+        standaloneSchedulerTimer?.invalidate()
+        standaloneSchedulerTimer = nil
     }
 
     private func handleTimeJumpNotification() {
@@ -715,12 +954,15 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     }
 
     private func teardownSynchronizedLayer() {
+        guard synchronizedLayer != nil || timeJumpObserver != nil else { return }
         recycleAllActiveLayers()
         timeJumpObserver.map { NotificationCenter.default.removeObserver($0) }
         timeJumpObserver = nil
         synchronizedLayer?.removeFromSuperlayer()
         synchronizedLayer = nil
-        containerLayer = nil
+        if standaloneClockLayer == nil {
+            containerLayer = nil
+        }
     }
 
     // MARK: Scheduling
@@ -746,7 +988,8 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     }
 
     private func handleSchedulerTick(at now: Double) {
-        guard isRenderingActive, synchronizedLayer != nil else { return }
+        guard isRenderingActive, activeTimelineLayer != nil else { return }
+        if clockMode == .standalone, !standaloneIsPlaying { return }
         if let lastObservedPlaybackTime,
            hasDiscontinuousTimeJump(from: lastObservedPlaybackTime, to: now) {
             resynchronizePresentation(at: now)
@@ -758,7 +1001,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     }
 
     private func restartSchedulingAtPlaybackTime() {
-        guard isRenderingActive, synchronizedLayer != nil else { return }
+        guard isRenderingActive, activeTimelineLayer != nil else { return }
         let now = resolvedPlaybackTime()
         lastObservedPlaybackTime = now
         recycleAllActiveLayers()
@@ -768,7 +1011,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     }
 
     private func resynchronizePresentation(at explicitTime: Double? = nil) {
-        guard synchronizedLayer != nil, bounds.width > 0, bounds.height > 0 else { return }
+        guard activeTimelineLayer != nil, bounds.width > 0, bounds.height > 0 else { return }
         let now = explicitTime ?? resolvedPlaybackTime()
         // 时间轴跳变（seek/循环）= 全量回收 + 重放，已物化记录一并清空，
         // 否则重放窗口内的物品全部被去重集合挡住，弹幕从此消失。
@@ -785,6 +1028,9 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
 
     private func scheduleItems(through horizon: Double, currentTime: Double) {
         guard let configuration else { return }
+        if clockMode == .standalone, (bounds.width <= 0 || bounds.height <= 0) {
+            return
+        }
         let parameters = layoutParameters ?? resolveLayoutParameters(for: configuration)
         let maximumActiveCount = DanmakuRenderPolicy.maximumActiveCount(
             width: viewportWidth,
@@ -1136,7 +1382,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         animation.fillMode = .both
         animation.isRemovedOnCompletion = false
         animation.timingFunction = timingFunction
-        let frameRate = MetalDanmakuFrameRatePolicy.preferredFramesPerSecond(
+        let frameRate = DanmakuFrameRatePolicy.preferredFramesPerSecond(
             displayMaximum: window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
             isLoadShedding: configuration.isLoadShedding,
             isLowPowerMode: PlaybackEnvironment.current.isLowPowerModeEnabled,
@@ -1206,7 +1452,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         UIView.performWithoutAnimation {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            synchronizedLayer?.frame = bounds
+            activeTimelineLayer?.frame = bounds
             containerLayer?.frame = bounds
             CATransaction.commit()
             guard bounds.width > 0, bounds.height > 0 else { return }
@@ -1223,7 +1469,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     }
 
     private func relayoutActiveEntriesForGeometryChange(at explicitTime: Double? = nil) {
-        guard isRenderingActive, synchronizedLayer != nil,
+        guard isRenderingActive, activeTimelineLayer != nil,
               bounds.width > 0, bounds.height > 0,
               let configuration else {
             if let parameters = layoutParameters {
@@ -1354,7 +1600,7 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
         laneAllocator = nextAllocator
         materializedAheadIds = Set(activeEntries.map(\.item.id))
 
-        if isRenderingActive, synchronizedLayer != nil {
+        if isRenderingActive, activeTimelineLayer != nil {
             let now = resolvedPlaybackTime()
             positionCursor(at: now)
             scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
@@ -1375,8 +1621,13 @@ final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
     // MARK: Time
 
     private func resolvedPlaybackTime() -> Double {
-        guard let seconds = playbackPlayer?.currentTime().seconds, seconds.isFinite else { return 0 }
-        return max(0, seconds)
+        switch clockMode {
+        case .avPlayer:
+            guard let seconds = playbackPlayer?.currentTime().seconds, seconds.isFinite else { return 0 }
+            return max(0, seconds)
+        case .standalone:
+            return currentStandaloneLogicalTime(at: CACurrentMediaTime())
+        }
     }
 
     private func lowerBound(of time: Double) -> Int {

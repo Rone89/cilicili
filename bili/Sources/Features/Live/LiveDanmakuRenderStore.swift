@@ -193,6 +193,17 @@ final class LiveDanmakuRenderStore: ObservableObject {
         appendHistoryItems(itemsToPrepend, retainingLimit: deferredHistoryItemsRetainingLimit)
     }
 
+    func clearOverlayItems() {
+        pendingLiveItemsFlushTask?.cancel()
+        pendingLiveItemsFlushTask = nil
+        pendingLiveItems.removeAll(keepingCapacity: true)
+        deferredPlaybackTime = nil
+        if !items.isEmpty {
+            items.removeAll()
+            itemsRevision &+= 1
+        }
+    }
+
     func clearItems() {
         pendingLiveItemsFlushTask?.cancel()
         pendingLiveItemsFlushTask = nil

@@ -250,6 +250,21 @@ final class LiveDanmakuRenderStoreTests: XCTestCase {
         XCTAssertEqual(store.chatItemsRevision, 0)
     }
 
+    func testClearOverlayItemsPreservesChatHistoryWhileClearingVideoOverlay() {
+        let store = makeStore()
+        store.prependHistoryItems([makeItem(id: "history")], retainingLimit: 20)
+        store.appendItems([makeItem(id: "live")], retainingLimit: 20)
+        store.flushPendingLiveItems()
+
+        XCTAssertEqual(store.items.map(\.id), ["live"])
+        XCTAssertEqual(store.chatItems.map(\.id), ["history", "live"])
+
+        store.clearOverlayItems()
+
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(store.chatItems.map(\.id), ["history", "live"])
+    }
+
     private func makeStore() -> LiveDanmakuRenderStore {
         LiveDanmakuRenderStore(
             isEnabled: true,

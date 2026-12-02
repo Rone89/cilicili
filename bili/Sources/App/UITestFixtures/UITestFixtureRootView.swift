@@ -12,8 +12,6 @@ struct UITestFixtureRootView: View {
             case .danmaku:
                 UITestDanmakuFixtureView(libraryStore: dependencies.libraryStore)
             #if DEBUG
-            case .danmakuBenchmark:
-                NavigationStack { DanmakuRendererBenchmarkView() }
             case .danmakuSync:
                 UITestDanmakuSyncFixtureView()
             case .searchScroll:
@@ -744,7 +742,8 @@ private struct UITestDanmakuFixtureView: View {
                     bottomInset: 72,
                     isLayoutTransitioning: false,
                     playbackClock: nil,
-                    onPlaybackTime: nil
+                    onPlaybackTime: nil,
+                    clockMode: .standalone
                 )
                 .accessibilityIdentifier("ui.videoDetail.danmakuOverlay")
                 .allowsHitTesting(false)
