@@ -6,10 +6,15 @@ struct DynamicCommentsSheetContent: View {
     let selectSort: @MainActor @Sendable (CommentSort) -> Void
     let showReplies: (Comment) -> Void
     var showReplyInThread: ((Comment, Comment) -> Void)? = nil
-    var dividerHorizontalPadding: CGFloat = 14
+    var contentHorizontalPadding: CGFloat = 14
+    var dividerHorizontalPadding: CGFloat? = nil
     var showsInlineComposer: Bool = true
     var openCommentComposer: (() -> Void)? = nil
     var replyToComment: ((Comment, Comment) -> Void)? = nil
+
+    private var resolvedDividerHorizontalPadding: CGFloat {
+        dividerHorizontalPadding ?? contentHorizontalPadding
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -23,7 +28,7 @@ struct DynamicCommentsSheetContent: View {
                 commentCount: viewModel.displayedReplyCount,
                 openCommentComposer: openCommentComposer
             )
-            .padding(.horizontal, 14)
+            .padding(.horizontal, contentHorizontalPadding)
             .padding(.top, 4)
             .padding(.bottom, 6)
 
@@ -32,7 +37,8 @@ struct DynamicCommentsSheetContent: View {
                 highlightedCommentID: highlightedCommentID,
                 showReplies: showReplies,
                 showReplyInThread: showReplyInThread,
-                dividerHorizontalPadding: dividerHorizontalPadding,
+                contentHorizontalPadding: contentHorizontalPadding,
+                dividerHorizontalPadding: resolvedDividerHorizontalPadding,
                 replyToComment: replyToComment
             )
         }

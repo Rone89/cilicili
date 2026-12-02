@@ -320,12 +320,18 @@ private struct DynamicDetailDestination: View {
     }
 }
 
+nonisolated private struct DynamicDetailViewportGeometry: Equatable, Sendable {
+    let safeSize: CGSize
+    let trailingChromeClearance: CGFloat
+}
+
 private struct DynamicDetailView: View {
     let item: DynamicFeedItem
     let api: BiliAPIClient
     let navigationPath: Binding<NavigationPath>
     @Binding private var isNavigationTitleHidden: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
@@ -333,7 +339,7 @@ private struct DynamicDetailView: View {
     @State private var richCommentComposerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
-    @State private var detailContentWidth: CGFloat?
+    @State private var viewportGeometry: DynamicDetailViewportGeometry?
     @State private var currentLikeCount: Int
     private let display: DynamicFeedCardDisplayModel
 
@@ -353,8 +359,31 @@ private struct DynamicDetailView: View {
         _commentsViewModel = StateObject(wrappedValue: DynamicCommentsViewModel(item: item, api: api))
     }
 
+    private var detailInset: CGFloat {
+        guard let viewportGeometry else {
+            return libraryStore.standardPageHorizontalInset
+        }
+        return AdaptiveLayoutPolicy.horizontalInset(
+            for: viewportGeometry.safeSize.width,
+            horizontalSizeClass: horizontalSizeClass,
+            containerHeight: viewportGeometry.safeSize.height,
+            adaptiveEnabled: true
+        )
+    }
+
+    private var detailContentWidth: CGFloat? {
+        guard let viewportGeometry else { return nil }
+        let maxWidth = min(viewportGeometry.safeSize.width, AdaptiveLayoutPolicy.readingColumnMaxWidth)
+        let resolved = floor(maxWidth - detailInset * 2)
+        return resolved > 1 ? resolved : nil
+    }
+
+    private var trailingChromeClearance: CGFloat {
+        viewportGeometry?.trailingChromeClearance ?? 0
+    }
+
     var body: some View {
-        let detailInset = standardDetailInset
+        let inset = detailInset
 
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -368,12 +397,12 @@ private struct DynamicDetailView: View {
                     showsActionBar: false
                 )
                 .environment(\.dynamicDetailNavigationPath, navigationPath)
-                .padding(.horizontal, detailInset)
+                .padding(.horizontal, inset)
                 .padding(.top, 12)
                 .padding(.bottom, 10)
 
                 detailMetaFooter
-                    .padding(.horizontal, detailInset)
+                    .padding(.horizontal, inset)
                     .padding(.bottom, 14)
 
                 CommentSheetSectionBand()
@@ -398,17 +427,18 @@ private struct DynamicDetailView: View {
                             )
                         )
                     },
+                    contentHorizontalPadding: inset,
                     showsInlineComposer: false,
                     openCommentComposer: {
                         richCommentComposerTarget = .dynamic
                     },
                     replyToComment: replyToCommentAction
                 )
-                .padding(.horizontal, detailCommentHorizontalAdjustment)
                 .padding(.top, 10)
                 .accessibilityIdentifier("dynamic.detail.inlineComments")
             }
             .adaptiveReadableWidth()
+            .padding(.trailing, trailingChromeClearance)
         }
         .defersRemoteImageLoadsDuringFastScroll()
         .accessibilityIdentifier("dynamic.detail.scroll")
@@ -416,13 +446,15 @@ private struct DynamicDetailView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil)
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            let availableWidth = AdaptiveLayoutPolicy.safeContentWidth(for: geometry)
-            let maxWidth = min(availableWidth, AdaptiveLayoutPolicy.readingColumnMaxWidth)
-            return max(floor(maxWidth - detailInset * 2), 0)
-        } action: { _, width in
-            guard width > 1 else { return }
-            detailContentWidth = width
+        .onGeometryChange(for: DynamicDetailViewportGeometry.self) { geometry in
+            DynamicDetailViewportGeometry(
+                safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
+                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry)
+            )
+        } action: { _, nextGeometry in
+            if viewportGeometry != nextGeometry {
+                viewportGeometry = nextGeometry
+            }
         }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top > 18
@@ -662,13 +694,5 @@ private struct DynamicDetailView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-    }
-
-    private var detailCommentHorizontalAdjustment: CGFloat {
-        standardDetailInset - 14
-    }
-
-    private var standardDetailInset: CGFloat {
-        libraryStore.standardPageHorizontalInset
     }
 }

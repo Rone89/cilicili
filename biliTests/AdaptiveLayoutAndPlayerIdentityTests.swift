@@ -1097,6 +1097,27 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             343
         )
 
+        for (size, sizeClass, expectedInset, expectedReadingWidth) in [
+            (CGSize(width: 390, height: 844), UserInterfaceSizeClass.compact, CGFloat(16), CGFloat(358)),
+            (CGSize(width: 440, height: 956), UserInterfaceSizeClass.compact, CGFloat(20), CGFloat(400)),
+            (CGSize(width: 381, height: 678), UserInterfaceSizeClass.compact, CGFloat(16), CGFloat(349)),
+            (CGSize(width: 669, height: 951), UserInterfaceSizeClass.regular, CGFloat(24), CGFloat(621)),
+            (CGSize(width: 1024, height: 1366), UserInterfaceSizeClass.regular, CGFloat(28), CGFloat(664)),
+        ] {
+            let inset = AdaptiveLayoutPolicy.horizontalInset(
+                for: size.width,
+                horizontalSizeClass: sizeClass,
+                containerHeight: size.height
+            )
+            let readingWidth = AdaptiveLayoutPolicy.centeredContentWidth(
+                containerWidth: size.width,
+                maxContentWidth: AdaptiveLayoutPolicy.readingColumnMaxWidth,
+                horizontalInset: inset
+            )
+            XCTAssertEqual(inset, expectedInset)
+            XCTAssertEqual(readingWidth, expectedReadingWidth)
+        }
+
         XCTAssertTrue(MineSearchCatalog.search("动态页默认样式").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("经典列表").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("等高网格").contains { $0.route == .homeAndSearchSettings })

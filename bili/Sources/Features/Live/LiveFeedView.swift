@@ -1,5 +1,10 @@
 import SwiftUI
 
+nonisolated private struct LiveFeedViewportGeometry: Equatable, Sendable {
+    let safeSize: CGSize
+    let trailingChromeClearance: CGFloat
+}
+
 struct LiveFeedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.feedChromeTitleState) private var titleState
@@ -9,14 +14,17 @@ struct LiveFeedView: View {
     var followedViewModel: LiveViewModel?
     var refreshAction: (() async -> Void)?
     @State private var containerSize: CGSize = .zero
+    @State private var trailingChromeClearance: CGFloat = 0
 
     private var horizontalInset: CGFloat {
-        AdaptiveLayoutPolicy.horizontalInset(
-            for: containerSize.width,
-            horizontalSizeClass: horizontalSizeClass,
-            containerHeight: containerSize.height,
-            adaptiveEnabled: true
-        )
+        containerSize.width > 0
+            ? AdaptiveLayoutPolicy.horizontalInset(
+                for: containerSize.width,
+                horizontalSizeClass: horizontalSizeClass,
+                containerHeight: containerSize.height,
+                adaptiveEnabled: true
+            )
+            : LibraryStore.standardPageHorizontalInset
     }
 
     private var columnCount: Int {
@@ -54,18 +62,23 @@ struct LiveFeedView: View {
             .frame(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
             .padding(.horizontal, horizontalInset)
             .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.trailing, trailingChromeClearance)
             .padding(.bottom, 22)
         }
-        .onGeometryChange(for: CGSize.self) { geometry in
-            CGSize(
-                width: AdaptiveLayoutPolicy.safeContentWidth(for: geometry),
-                height: geometry.size.height
+        .onGeometryChange(for: LiveFeedViewportGeometry.self) { geometry in
+            LiveFeedViewportGeometry(
+                safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
+                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry)
             )
-        } action: { _, size in
-            let rounded = CGSize(width: size.width.rounded(.down), height: size.height.rounded(.down))
-            guard abs(rounded.width - containerSize.width) > 0.5
-                    || abs(rounded.height - containerSize.height) > 0.5 else { return }
-            containerSize = rounded
+        } action: { _, geometry in
+            let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
+            if abs(rounded.width - containerSize.width) > 0.5
+                || abs(rounded.height - containerSize.height) > 0.5 {
+                containerSize = rounded
+            }
+            if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
+                trailingChromeClearance = geometry.trailingChromeClearance
+            }
         }
         .rootFloatingTabBarContentPadding()
         .contentMargins(.top, 0, for: .scrollContent)

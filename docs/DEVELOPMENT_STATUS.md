@@ -6329,3 +6329,15 @@
 - 已验证（iPhone 18 Pro Max / iOS 27.0，Debug 2.0.1 / Build 276，日志 `build/logs/margins-p0-unit-v3.log`）：
   - `DynamicInteractionAndDetailTests` 15/15 通过；`AdaptiveLayoutAndPlayerIdentityTests` 24/25 通过（含新增 `<414pt`、Duo 折叠外屏 `381pt`、Duo 内屏 `669pt -> 24pt`、紧凑横屏 `844×390 / 956×440` 与 iPad `1366pt -> 343pt` 断言；仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败，原因系 `fetchCommentReplies` 启用 gRPC 首试后回退 REST 触发第二次响应）。
 - 待续与真机待验收：继续实施 P1（骨架屏与详情页边距对齐）与 P2（公共容器抽离与清理）；P0/P1/P2 全部完成后统一补充真机或模拟器 UI 验证。
+
+## 2026-12-02（页面左右边距 P1 对齐：骨架屏、空态与详情页 · Build 277）
+
+- 分支 `main`，基线 `14f068de`。本节随 P1 阶段改动与 Build 277 一起提交。
+- 已实现：
+  - `LiveView` 骨架屏改为按 `safeContentSize`、`horizontalInset`、`feedGridColumnCount`、`multiColumnFeedMaxWidth` 与 `trailingChromeClearance` 居中，消除与 `LiveFeedView` 切换时的列数和边距跳变。
+  - `LiveFeedView` 修复 `containerSize.width == 0` 时首帧跳 `20pt -> 16pt` 的问题并补充 `trailingChromeClearance`；`SearchListView` 补充 `trailingChromeClearance`；`SearchLoadingList` 改为 `.standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth)`。
+  - `DynamicView`“看 UP 主”未选态改用 `DynamicFeedLayoutGeometry.resolve` 与 `trailingChromeClearance`，选中前后顶部“最常访问”头像条像素级对齐。
+  - `DynamicCommentsSheetContent` 与 `DynamicCommentsListContent` 参数化 `contentHorizontalPadding`（默认 `14`，`dividerHorizontalPadding` 可空默认对齐 `contentHorizontalPadding`）；`DynamicDetailView`、`ArticleDetailView` 与 `LiveRoomContentSections` 统一接入 `AdaptiveLayoutPolicy.horizontalInset` 四档自适应边距与 `trailingChromeClearance`，移除 `detailInset - 14` 与 `-6` 负边距补偿。
+- 已验证（iPhone 18 Pro Max / iOS 27.0，Debug 2.0.1 / Build 277，日志 `build/logs/margins-p1-unit.log`）：
+  - `PlaybackDetailSharedLayoutTests` 55/55 通过；`DynamicInteractionAndDetailTests` 15/15 通过；`AdaptiveLayoutAndPlayerIdentityTests` 24/25 通过（含新增 390/440/381/669/1024pt 阅读列对齐断言，仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败）。
+- 待续与真机待验收：继续实施 P2（抽离共享居中容器与清理 `HomeFeedLayoutMetrics` 死参数）并补跑 `AdaptiveLayoutUITests/testAdaptiveRootTabsAndDeveloperToggle`。

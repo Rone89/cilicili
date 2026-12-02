@@ -113,7 +113,12 @@ struct LiveRoomContentView: View {
                     topInset: contentTopInset,
                     background: VideoDetailTheme.background
                 ) {
-                    detailScrollPage(viewModel, layoutWidth: contentWidth)
+                    detailScrollPage(
+                        viewModel,
+                        layoutWidth: contentWidth,
+                        containerHeight: contentHeight,
+                        horizontalSizeClass: horizontalSizeClass
+                    )
                         .frame(width: contentWidth, alignment: .top)
                 }
                 .frame(width: contentWidth, height: contentHeight)

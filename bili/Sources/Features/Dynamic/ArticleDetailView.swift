@@ -84,11 +84,17 @@ struct ArticleDetailDestination: View {
     }
 }
 
+nonisolated private struct ArticleDetailViewportGeometry: Equatable, Sendable {
+    let safeSize: CGSize
+    let trailingChromeClearance: CGFloat
+}
+
 private struct ArticleDetailView: View {
     let route: ArticleRoute
     let detail: ArticleDetail
     let api: BiliAPIClient
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
@@ -96,6 +102,7 @@ private struct ArticleDetailView: View {
     @State private var richCommentComposerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
+    @State private var viewportGeometry: ArticleDetailViewportGeometry?
 
     init(route: ArticleRoute, detail: ArticleDetail, api: BiliAPIClient) {
         self.route = route
@@ -155,6 +162,22 @@ private struct ArticleDetailView: View {
             }
             return false
         }
+    }
+
+    private var articleInset: CGFloat {
+        guard let viewportGeometry else {
+            return libraryStore.standardPageHorizontalInset
+        }
+        return AdaptiveLayoutPolicy.horizontalInset(
+            for: viewportGeometry.safeSize.width,
+            horizontalSizeClass: horizontalSizeClass,
+            containerHeight: viewportGeometry.safeSize.height,
+            adaptiveEnabled: true
+        )
+    }
+
+    private var trailingChromeClearance: CGFloat {
+        viewportGeometry?.trailingChromeClearance ?? 0
     }
 
     var body: some View {
@@ -230,6 +253,7 @@ private struct ArticleDetailView: View {
                                 )
                             )
                         },
+                        contentHorizontalPadding: 0,
                         openCommentComposer: {
                             richCommentComposerTarget = .dynamic
                         },
@@ -237,13 +261,23 @@ private struct ArticleDetailView: View {
                             richCommentComposerTarget = .reply(root: root, parent: parent)
                         }
                     )
-                    .padding(.horizontal, -6)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, articleInset)
             .padding(.top, 12)
             .padding(.bottom, 28)
             .adaptiveReadableWidth()
+            .padding(.trailing, trailingChromeClearance)
+        }
+        .onGeometryChange(for: ArticleDetailViewportGeometry.self) { geometry in
+            ArticleDetailViewportGeometry(
+                safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
+                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry)
+            )
+        } action: { _, nextGeometry in
+            if viewportGeometry != nextGeometry {
+                viewportGeometry = nextGeometry
+            }
         }
         .defersRemoteImageLoadsDuringFastScroll()
         .scrollIndicators(.hidden)

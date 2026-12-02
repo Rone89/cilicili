@@ -1,5 +1,10 @@
 import SwiftUI
 
+nonisolated private struct SearchListViewportGeometry: Equatable, Sendable {
+    let safeSize: CGSize
+    let trailingChromeClearance: CGFloat
+}
+
 struct SearchListView: View {
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -10,6 +15,7 @@ struct SearchListView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var isPaginationVisible = false
     @State private var containerSize: CGSize = .zero
+    @State private var trailingChromeClearance: CGFloat = 0
     // Offset samples do not drive UI updates while the user scrolls.
     @State private var scrollOffsets = ScrollOffsets()
 
@@ -79,18 +85,23 @@ struct SearchListView: View {
             .frame(maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, alignment: .leading)
             .padding(.horizontal, horizontalInset)
             .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.trailing, trailingChromeClearance)
             .padding(.bottom, 18)
         }
-        .onGeometryChange(for: CGSize.self) { geometry in
-            CGSize(
-                width: AdaptiveLayoutPolicy.safeContentWidth(for: geometry),
-                height: geometry.size.height
+        .onGeometryChange(for: SearchListViewportGeometry.self) { geometry in
+            SearchListViewportGeometry(
+                safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
+                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry)
             )
-        } action: { _, size in
-            let rounded = CGSize(width: size.width.rounded(.down), height: size.height.rounded(.down))
-            guard abs(rounded.width - containerSize.width) > 0.5
-                    || abs(rounded.height - containerSize.height) > 0.5 else { return }
-            containerSize = rounded
+        } action: { _, geometry in
+            let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
+            if abs(rounded.width - containerSize.width) > 0.5
+                || abs(rounded.height - containerSize.height) > 0.5 {
+                containerSize = rounded
+            }
+            if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
+                trailingChromeClearance = geometry.trailingChromeClearance
+            }
         }
         .accessibilityIdentifier("search.results")
         .scrollPosition($scrollPosition)

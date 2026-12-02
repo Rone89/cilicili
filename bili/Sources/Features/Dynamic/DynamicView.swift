@@ -57,23 +57,38 @@ struct DynamicContentRoot: View {
     var body: some View {
         Group {
             if selectedFeed == .up, selectedUP == nil {
-                ScrollView {
-                    if let strip = holder.topUploaderStripViewModel {
-                        FollowedLiveStrip(items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading)
-                            .padding(.horizontal, LibraryStore.standardPageHorizontalInset)
+                GeometryReader { proxy in
+                    let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+                    let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+                    let metrics = DynamicFeedLayoutGeometry.resolve(
+                        containerSize: safeSize,
+                        horizontalSizeClass: horizontalSizeClass,
+                        layoutMode: runtimeSettings.dynamicFeedLayoutMode
+                    )
+
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            if let strip = holder.topUploaderStripViewModel {
+                                FollowedLiveStrip(items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading)
+                            }
+                            ContentUnavailableView {
+                                Label("选择 UP 主", systemImage: "person.crop.circle")
+                            } description: {
+                                Text(sessionStore.isLoggedIn ? "选择一个 UP 主，查看 TA 的动态。" : "登录后可选择 UP 主查看动态。")
+                            } actions: {
+                                Button("选择 UP 主") { showsUPSelector = true }
+                                    .disabled(!sessionStore.isLoggedIn)
+                            }
+                        }
+                        .frame(width: metrics.contentWidth, alignment: .leading)
+                        .padding(.horizontal, metrics.horizontalInset)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.trailing, trailingChromeClearance)
                     }
-                    ContentUnavailableView {
-                        Label("选择 UP 主", systemImage: "person.crop.circle")
-                    } description: {
-                        Text(sessionStore.isLoggedIn ? "选择一个 UP 主，查看 TA 的动态。" : "登录后可选择 UP 主查看动态。")
-                    } actions: {
-                        Button("选择 UP 主") { showsUPSelector = true }
-                            .disabled(!sessionStore.isLoggedIn)
-                    }
+                    .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
+                    .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
+                    .task { holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded() }
                 }
-                .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
-                .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
-                .task { holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded() }
             } else if let viewModel = holder.viewModel {
                 DynamicFeedScreenContent(
                     api: api,
