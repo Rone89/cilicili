@@ -6311,3 +6311,9 @@
 - 根因与已实现：直播此前独占 Metal 后端，但 `MetalDanmakuTimeline.replaceItemsPreservingActive` 将游标直接推进到 `index(after: time)`，导致经过 150ms 批处理窗口到达的实时直播弹幕全部被跳过。现将 `DanmakuSynchronizedLayerView` 扩展支持 `DanmakuTimelineClockMode`（点播走 `.avPlayer` 媒体时钟，直播与无播放器夹具走 `.standalone` 独立 Core Animation 时钟），支持直播增量弹幕即时入场、内嵌表情热替换、暂停/恢复与旋转坐标重映射；同时补齐退后台清空旧时钟画面弹幕（保留聊天记录）及 TS 切线首帧补启弹幕。抽离共享的 `DanmakuVideoViewport` 与 `DanmakuFrameRatePolicy` 至 `DanmakuVideoViewport.swift`，并完整移除 `MetalDanmaku/` 目录、旧弹幕渲染诊断/基准页、`forceMetalDanmaku` 及 Metal 专属测试。
 - 已验证（iPhone 18 Pro Max / iOS 27.0，Debug 2.0.1 / Build 272，`bili` / `biliTests` / `biliUITests` 全量编译通过）：核心单测 7 组全通过（`DanmakuSynchronizedLayerTests` 36/36、`DanmakuSettingsTests` 6/6、`LiveDanmakuRenderStoreTests` 16/16、`LiveDanmakuServiceTests` 9/9、`LivePlaybackExperimentsTests` 18/18、`LiveRoomPlaybackLifecycleTests` 5/5、`PlayerFormalPlaybackConfigurationTests` 80/80），含新增的直播增量合批、竖屏隐藏转横屏、暂停/恢复/时间跳变、内嵌表情热替换与 `clearOverlayItems` 回归；`VideoDetailSurfaceHostTests` 中 `testPortraitFullscreenConstrainsControlsAndDanmakuToCenteredNineSixteenArea` 通过，该类另有 2 项既有 `UIImageView` 画质过渡图用例失败（与本次改动无关）。UI 回归 5/5 通过（`LiveFullscreenFlowUITests` 3/3 与 `VideoDetailFlowUITests` 2 项独立时钟弹幕 Fixture 用例）。
 - 待真机验收：尚未执行 `make device-install` 安装到 RCe2027；实播横屏滚动弹幕、内嵌表情显示、横竖屏旋转衔接及切线后持续出弹幕待真机确认。
+
+## 2026-12-02（直播同步层弹幕真机构建 · Build 273）
+
+- 分支 `main`，功能提交 `29a4e5f8`。本节随 Build 273 版本递增提交。
+- 已验证构建与签名：`make device-install` 完成 Release 2.0.1（273）编译与深度签名校验（`app.bamboo2779.brussels691`，构建日志 `build/logs/device-install-Release-20261202-164001.log`）。
+- 真机待安装：RCe2027（`00008160-001C311028434036`，iOS 27.3）当前通过 `localNetwork` 无线连接，首次安装与两次 `SKIP_BUILD=1 ./Scripts/install_device.sh` 重试均在传输阶段遇到 CoreDevice 中断（`IXRemoteErrorDomain error 6` / `Failed to allocate RSD device`）；设备应用查询确认当前仍为 2.0.1（269）。已保留 Build 273 产物，解锁手机或接入数据线后可直接运行 `SKIP_BUILD=1 ./Scripts/install_device.sh` 免编译安装。
