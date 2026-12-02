@@ -2301,7 +2301,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             let chromeState = surfaceChromeState(
                 context: renderContext,
                 renderState: renderState,
-                contentInsets: videoInsets
+                contentInsets: EdgeInsets()
             )
             ZStack {
                 if isAudioOnlyPlayback {
