@@ -5312,41 +5312,38 @@ private struct VideoDetailFullscreenStatusBarView: View {
     let title: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            if !title.isEmpty {
-                Text(title)
-                    .font(.system(size: metrics.controlHeight >= 40 ? 15 : 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.98))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.black.opacity(0.44), in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-                    }
-            }
+        let capsuleHeight = max(metrics.controlHeight - 6, 30)
+        GlassEffectContainer(spacing: metrics.groupSpacing) {
+            HStack(spacing: 12) {
+                if !title.isEmpty {
+                    Text(title)
+                        .font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.98))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .shadow(color: .black.opacity(0.40), radius: 2, y: 1)
+                        .padding(.horizontal, 12)
+                        .frame(height: capsuleHeight)
+                        .biliPlayerClearGlass(interactive: false, in: Capsule())
+                }
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
-                VideoDetailFullscreenClockStatus()
-                Text("·")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.45))
-                VideoDetailFullscreenBatteryStatus()
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(Color.black.opacity(0.44), in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                HStack(spacing: 8) {
+                    VideoDetailFullscreenClockStatus()
+                    Text("·")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.55))
+                    VideoDetailFullscreenBatteryStatus()
+                }
+                .padding(.horizontal, 12)
+                .frame(height: capsuleHeight)
+                .biliPlayerClearGlass(interactive: false, in: Capsule())
             }
         }
         .frame(maxWidth: metrics.maxChromeWidth ?? .infinity)
         .frame(maxWidth: .infinity, alignment: .center)
+        .biliLiquidGlassForeground(shadowOpacity: 0.20)
     }
 }
 
