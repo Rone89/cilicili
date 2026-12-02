@@ -5,6 +5,7 @@ struct VideoDetailInlineQualityMenuControl: View {
     @ObservedObject var store: VideoDetailQualityControlRenderStore
     let metrics: PlayerNativeControlMetrics
     let isLandscape: Bool
+    var usesStandaloneGlass: Bool = true
     let onPress: () -> Void
     let onMenuWillOpen: () -> Void
     let onMenuDidClose: () -> Void
@@ -13,7 +14,7 @@ struct VideoDetailInlineQualityMenuControl: View {
     var body: some View {
         Group {
             if store.hasQualityMenu {
-                VideoDetailInlineQualityMenuButton(
+                let button = VideoDetailInlineQualityMenuButton(
                     store: store,
                     title: store.qualityInlineButtonTitle,
                     metrics: metrics,
@@ -23,9 +24,16 @@ struct VideoDetailInlineQualityMenuControl: View {
                     onMenuDidClose: onMenuDidClose,
                     selectPlayVariant: selectPlayVariant
                 )
-                .frame(width: metrics.qualityButtonMaxWidth, height: metrics.controlHeight)
-                .biliPlayerClearGlass(interactive: true, in: Capsule())
-                .biliPlayerExpandedHitTarget(metrics: metrics)
+                if usesStandaloneGlass {
+                    button
+                        .frame(width: metrics.qualityButtonMaxWidth, height: metrics.controlHeight)
+                        .biliPlayerClearGlass(interactive: true, in: Capsule())
+                        .biliPlayerExpandedHitTarget(metrics: metrics)
+                } else {
+                    button
+                        .frame(minWidth: max(metrics.qualityButtonMaxWidth - 8, 44))
+                        .frame(height: metrics.controlHeight)
+                }
             }
         }
     }

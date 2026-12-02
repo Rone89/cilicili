@@ -10,11 +10,15 @@ struct BiliPlayerViewRenderState {
 
     init(
         context: BiliPlayerViewRenderContext,
-        verticalSizeClass: UserInterfaceSizeClass?
+        verticalSizeClass: UserInterfaceSizeClass?,
+        containerSize: CGSize = .zero,
+        horizontalSizeClass: UserInterfaceSizeClass? = nil
     ) {
         controlMetrics = Self.makeControlMetrics(
             configuration: context.configuration,
-            verticalSizeClass: verticalSizeClass
+            verticalSizeClass: verticalSizeClass,
+            containerSize: containerSize,
+            horizontalSizeClass: horizontalSizeClass
         )
         visibilityActions = BiliPlayerPlaybackControlsVisibilityActions(
             playbackControlsVisibility: context.playbackControlsVisibility,
@@ -35,18 +39,18 @@ struct BiliPlayerViewRenderState {
 
     private static func makeControlMetrics(
         configuration: BiliPlayerViewConfiguration,
-        verticalSizeClass: UserInterfaceSizeClass?
+        verticalSizeClass: UserInterfaceSizeClass?,
+        containerSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass?
     ) -> PlayerNativeControlMetrics {
-        if configuration.fullscreenMode?.isLandscape == true {
-            return .landscape
-        }
-        if configuration.controlLayout.isLive {
-            return .livePortrait
-        }
-        if verticalSizeClass == .compact {
-            return .landscape
-        }
-        return .portrait
+        PlayerNativeControlMetrics.adaptive(
+            for: containerSize,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass,
+            isFullscreen: configuration.isFullscreenActive || configuration.presentation == .fullScreen,
+            isLandscapeFullscreen: configuration.fullscreenMode?.isLandscape == true,
+            isLive: configuration.controlLayout.isLive
+        )
     }
 
     private static func makeShowsPlayerLoadingChrome(

@@ -44,10 +44,15 @@ extension View {
             .padding(.vertical, -vertical)
     }
 
+    @ViewBuilder
     func biliPlayerExpandedHitTarget(metrics: PlayerNativeControlMetrics) -> some View {
-        let horizontal = max((44 - metrics.controlHeight) / 2, 4)
-        let vertical = max((44 - metrics.controlHeight) / 2, 8)
-        return biliPlayerExpandedHitTarget(horizontal: horizontal, vertical: vertical)
+        let horizontal = max((44 - metrics.controlHeight) / 2, 0)
+        let vertical = max((44 - metrics.controlHeight) / 2, 0)
+        if horizontal == 0 && vertical == 0 {
+            self
+        } else {
+            biliPlayerExpandedHitTarget(horizontal: horizontal, vertical: vertical)
+        }
     }
 }
 
@@ -60,12 +65,19 @@ struct BiliPlayerGlassSheetBackground: View {
 }
 
 private struct BiliPlayerClearGlassModifier<GlassShape: Shape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let interactive: Bool
     let shape: GlassShape
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
+        if reduceTransparency {
+            content
+                .background(Color.black.opacity(0.62), in: shape)
+                .overlay {
+                    shape.stroke(Color.white.opacity(0.24), lineWidth: 0.5)
+                }
+        } else if #available(iOS 26, *) {
             content.glassEffect(
                 .clear
                     .interactive(interactive),

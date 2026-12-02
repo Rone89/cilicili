@@ -60,10 +60,10 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 isEditing: true,
                 sliderVisualScale: 0.82
             ),
-            9.0,
+            10.0,
             accuracy: 0.001
         )
-        XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeHitHeight, 32.0, accuracy: 0.001)
+        XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeHitHeight, 44.0, accuracy: 0.001)
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(
                 for: .telegram,
@@ -82,6 +82,77 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             10.0,
             accuracy: 0.001
         )
+    }
+
+    @MainActor
+    func testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad() {
+        let duoCover = PlayerNativeControlMetrics.adaptive(
+            for: CGSize(width: 381, height: 214),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular,
+            isFullscreen: false
+        )
+        XCTAssertEqual(duoCover.controlHeight, 32)
+        XCTAssertEqual(duoCover.horizontalEdgeInset, 16)
+        XCTAssertNil(duoCover.maxChromeWidth)
+
+        let compactPhone = PlayerNativeControlMetrics.adaptive(
+            for: CGSize(width: 390, height: 220),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular,
+            isFullscreen: false
+        )
+        XCTAssertEqual(compactPhone.controlHeight, 32)
+        XCTAssertEqual(compactPhone.horizontalEdgeInset, 16)
+
+        let proMaxInline = PlayerNativeControlMetrics.adaptive(
+            for: CGSize(width: 440, height: 248),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular,
+            isFullscreen: false
+        )
+        XCTAssertEqual(proMaxInline.controlHeight, 34)
+        XCTAssertEqual(proMaxInline.horizontalEdgeInset, 20)
+
+        let portraitFullscreen = PlayerNativeControlMetrics.adaptive(
+            for: CGSize(width: 440, height: 956),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular,
+            isFullscreen: true
+        )
+        XCTAssertEqual(portraitFullscreen.controlHeight, 38)
+        XCTAssertEqual(portraitFullscreen.horizontalEdgeInset, 20)
+
+        let duoInner = PlayerNativeControlMetrics.adaptive(
+            for: CGSize(width: 669, height: 376),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular,
+            isFullscreen: false
+        )
+        XCTAssertEqual(duoInner.controlHeight, 38)
+        XCTAssertEqual(duoInner.horizontalEdgeInset, 24)
+
+        let landscapeFullscreen = PlayerNativeControlMetrics.adaptive(
+            for: CGSize(width: 956, height: 440),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .compact,
+            isFullscreen: true,
+            isLandscapeFullscreen: true
+        )
+        XCTAssertEqual(landscapeFullscreen.controlHeight, 40)
+        XCTAssertEqual(landscapeFullscreen.horizontalEdgeInset, 28)
+        XCTAssertEqual(landscapeFullscreen.maxChromeWidth, 960)
+
+        let iPadWideFullscreen = PlayerNativeControlMetrics.adaptive(
+            for: CGSize(width: 1366, height: 1024),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular,
+            isFullscreen: true,
+            isLandscapeFullscreen: true
+        )
+        XCTAssertEqual(iPadWideFullscreen.controlHeight, 44)
+        XCTAssertEqual(iPadWideFullscreen.horizontalEdgeInset, 32)
+        XCTAssertEqual(iPadWideFullscreen.maxChromeWidth, 960)
     }
 
     @MainActor

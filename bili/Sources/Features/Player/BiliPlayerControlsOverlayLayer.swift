@@ -46,6 +46,7 @@ nonisolated struct PlayerControlsOverlayPresentation: Equatable {
 
 struct BiliPlayerControlsOverlayLayer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.playerNativeControlMetrics) private var controlMetrics
     @AppStorage(LibraryStore.playerControlEdgeScrimEnabledKey) private var isEdgeScrimEnabled = true
     @ObservedObject private var scrubState: PlayerScrubChromeState
     let state: BiliPlayerSurfaceChromeState
@@ -89,10 +90,16 @@ struct BiliPlayerControlsOverlayLayer: View {
             activeScrubSource: scrubState.activeSource,
             allowsProgressOnlyOverlay: allowsProgressOnlyOverlay
         )
+        let hasTopChrome = state.topLeadingControlsAccessory != nil
+            || state.topCenterControlsAccessory != nil
+            || state.topTrailingControlsAccessory != nil
         ZStack(alignment: .bottom) {
             Group {
                 if isEdgeScrimEnabled, presentation.showsAuxiliaryChrome {
-                    PlayerControlEdgeScrimLayer(contentInsets: state.contentInsets)
+                    PlayerControlEdgeScrimLayer(
+                        contentInsets: state.contentInsets,
+                        showsTopScrim: hasTopChrome
+                    )
                         .transition(.opacity)
                         .zIndex(1)
                 }
@@ -178,11 +185,11 @@ struct BiliPlayerControlsOverlayLayer: View {
     }
 
     private var horizontalControlsPadding: CGFloat {
-        20
+        controlMetrics.horizontalEdgeInset
     }
 
     private var bottomEdgeHorizontalPadding: CGFloat {
-        usesFullscreenChromeSpacing ? 20 : 16
+        controlMetrics.horizontalEdgeInset
     }
 
     private var bottomControlsPadding: CGFloat {
@@ -196,25 +203,29 @@ struct BiliPlayerControlsOverlayLayer: View {
 
 private struct PlayerControlEdgeScrimLayer: View {
     let contentInsets: EdgeInsets
+    var showsTopScrim: Bool = true
 
     var body: some View {
         GeometryReader { proxy in
             let visibleWidth = max(1, proxy.size.width - contentInsets.leading - contentInsets.trailing)
             let visibleHeight = max(1, proxy.size.height - contentInsets.top - contentInsets.bottom)
-            let height = min(max(visibleHeight * 0.28, 64), 170)
+            let topHeight = min(max(visibleHeight * 0.20, 64), 120)
+            let bottomHeight = min(max(visibleHeight * 0.28, 72), 148)
 
             VStack(spacing: 0) {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.36), location: 0),
-                        .init(color: .black.opacity(0.15), location: 0.48),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(width: visibleWidth, height: height)
-                .frame(maxWidth: .infinity, alignment: .top)
+                if showsTopScrim {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.36), location: 0),
+                            .init(color: .black.opacity(0.15), location: 0.48),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(width: visibleWidth, height: topHeight)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                }
 
                 Spacer(minLength: 0)
 
@@ -227,7 +238,7 @@ private struct PlayerControlEdgeScrimLayer: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(width: visibleWidth, height: height)
+                .frame(width: visibleWidth, height: bottomHeight)
                 .frame(maxWidth: .infinity, alignment: .bottom)
             }
             .padding(.top, contentInsets.top)

@@ -6359,3 +6359,25 @@
 - 分支 `main`，功能提交 `14f068de` / `d191c4ec` / `d03afe21`。本节随 Build 279 版本递增提交。
 - 已验证真机安装：`make device-install` 完成 Release 2.0.1（279）编译、深度签名校验（`app.bamboo2779.brussels691`）、真机安装（`00008160-001C311028434036`）并成功拉起应用。构建日志 `build/logs/device-install-Release-20261202-192127.log`。
 - 待真机验收：实机上首页、动态、我的、直播、搜索与详情页切换时的左右边距与卡片对齐观感。
+
+
+## 2026-12-02 播放器控件 iOS 26/27 Liquid Glass HIG 自适应改版（Build 284）
+
+- **分支与基线**：`main`（基线 `32473eef`），版本 `2.0.1 / Build 284`。
+- **已完成改动**：
+  - **无中央快进/快退/暂停按钮**：严格保持画面中央清爽（仅保留未起播前的显式播放按钮 `showsCenterPlaybackControl`），播放/暂停固定在左下角。
+  - **5 档宽度自适应 `PlayerNativeControlMetrics`**：按容器宽度与 `horizontalSizeClass` 分级（`32pt / 34pt / 38pt / 40pt / 44pt` 按钮高度、`16/20/24/28/32pt` 水平边距），宽屏全屏限制 `maxChromeWidth: 960pt` 并居中；通过 `GeometryReader` 无 `@State` 写入地注入视频详情页与直播间覆盖层。
+  - **Liquid Glass HIG 优化**：
+    - 合并底栏 `[清晰度 | 字幕]` 与全屏 `[发弹幕 | 更多]` 为共享胶囊玻璃，保留播放/暂停与全屏切换独立按钮；
+    - `PlayerNativeProgressSlider` 底部触发热区扩至 `44pt`，拖拽态轨道加粗至 `10pt`；
+    - `BiliPlayerClearGlassModifier` 支持 `accessibilityReduceTransparency` 深色磨砂降级；
+    - `biliPlayerExpandedHitTarget` 动态补足至 `44pt`；
+    - `PlayerControlEdgeScrimLayer` 仅在存在顶部控件时绘制顶部渐变；
+    - 全屏顶部栏去除时间/电量非交互玻璃胶囊，改为轻量化单行标题 + 时间/电量。
+  - **稳定性修复**：修复 `SurfaceOnlyPlayerOverlayRoot.controlMetrics` 访问 `configuration.isFullscreenActive` 导致的同步无限递归崩溃，并将 `NativeFullscreenOrientationLeaseTests` 中陈旧的直接父子视图断言改为递归查找 `VideoDetailShellSurfaceHost` 与 `_UIHostingView`。
+- **模拟器验证结论（Build 284，iPhone 18 Pro Max / iOS 27.0）**：
+  - `PlayerFormalPlaybackConfigurationTests`：81/81 通过
+  - `PlaybackDetailSharedLayoutTests`：55/55 通过
+  - `NativeFullscreenOrientationLeaseTests`：9/9 通过（含 `testCustomClearGlassControlsInheritHostAppearanceUnderLightThemeHost` 与 `testNativeSurfaceWithCustomControlsModeMountsAVPlayerViewControllerAndInteractiveCustomGlassOverlay`）
+  - `AdaptiveLayoutUITests/testAdaptiveVideoDetailSplitAndFullscreenAcrossOrientations`：通过（0 失败）
+- **真机待验证**：竖屏小窗、横屏全屏与“降低透明度”辅助功能开关下的视觉与触控体验待真机安装验收。

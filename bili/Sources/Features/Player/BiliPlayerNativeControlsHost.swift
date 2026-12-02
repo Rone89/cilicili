@@ -1,17 +1,20 @@
 import SwiftUI
 
 struct BiliPlayerNativeControlsHost: View {
+    @Environment(\.playerNativeControlMetrics) private var environmentControlMetrics
+
     let context: BiliPlayerViewRenderContext
     let renderState: BiliPlayerViewRenderState
     var actions: PlayerNativePlaybackControlsActions?
     var progressStyle: PlayerNativeProgressStyle = .standard
     var isFullscreenActiveOverride: Bool? = nil
+    var usesEnvironmentControlMetrics: Bool = false
 
     var body: some View {
         let isFullscreenActive = isFullscreenActiveOverride ?? context.configuration.isFullscreenActive
         PlayerNativePlaybackControls(
             clock: context.viewModel.playbackClock,
-            metrics: renderState.controlMetrics,
+            metrics: usesEnvironmentControlMetrics ? environmentControlMetrics : renderState.controlMetrics,
             layout: context.configuration.controlLayout,
             canSeek: context.surfaceState.canSeek,
             isPlaying: context.surfaceState.isPlaying,

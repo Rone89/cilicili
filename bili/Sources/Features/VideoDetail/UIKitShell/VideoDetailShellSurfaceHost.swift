@@ -2148,6 +2148,7 @@ private struct PlayerOverlayHostRoot: View {
 }
 
 private struct SurfaceOnlyPlayerOverlayRoot: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let viewModel: PlayerStateViewModel
@@ -2268,7 +2269,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         let renderContext = context.renderContext
         let renderState = BiliPlayerViewRenderState(
             context: renderContext,
-            verticalSizeClass: verticalSizeClass
+            verticalSizeClass: verticalSizeClass,
+            horizontalSizeClass: horizontalSizeClass
         )
         let visibilityActions = renderState.visibilityActions
         let speedActions = renderState.speedBoostActions
@@ -2288,6 +2290,14 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
 
         GeometryReader { proxy in
             let videoInsets = visibleVideoInsets(in: proxy.size)
+            let dynamicMetrics = PlayerNativeControlMetrics.adaptive(
+                for: proxy.size,
+                horizontalSizeClass: horizontalSizeClass,
+                verticalSizeClass: verticalSizeClass,
+                isFullscreen: fullscreenMode != nil || renderContext.configuration.isFullscreenActive,
+                isLandscapeFullscreen: fullscreenMode?.isLandscape == true,
+                isLive: false
+            )
             let chromeState = surfaceChromeState(
                 context: renderContext,
                 renderState: renderState,
@@ -2340,7 +2350,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                                     renderState: renderState,
                                     actions: nativeActions,
                                     progressStyle: resolvedProgressStyle,
-                                    isFullscreenActiveOverride: isPortraitFullscreen ? true : nil
+                                    isFullscreenActiveOverride: isPortraitFullscreen ? true : nil,
+                                    usesEnvironmentControlMetrics: true
                                 )
                             ),
                             usesFullscreenSafeArea: isPortraitFullscreen,
@@ -2348,6 +2359,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                             scrubState: renderContext.seekPreviewModel.scrubState,
                             allowsProgressOnlyOverlay: renderContext.configuration.showsPlaybackControls
                         )
+                        .environment(\.playerNativeControlMetrics, dynamicMetrics)
                         .zIndex(3)
 
                         if isAudioOnlyPlayback {
@@ -2679,26 +2691,79 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         )
     }
 
-    /// 暂停/播放按钮右侧的左侧快捷槽位：清晰度 + 字幕（有字幕轨时显示）。
+    /// 暂停/播放按钮右侧的左侧快捷槽位：清晰度 + 字幕（同时存在时合并入共享玻璃胶囊）。
     private var leadingQualityAndSubtitleControlsAccessory: some View {
-        HStack(spacing: controlMetrics.controlSpacing) {
-            qualityMenuControl
-
-            if hasSelectableSubtitleTracks {
-                subtitleControlButton
+        VideoDetailLeadingMediaControlsGroup(
+            qualityStore: detailViewModel.playbackRenderStore.qualityControlStore,
+            subtitleStore: detailViewModel.subtitleRenderStore,
+            hasSelectableSubtitleTracks: hasSelectableSubtitleTracks,
+            isLandscape: isLandscape,
+            onQualityPress: {
+                guard !isLandscape else { return }
+                playbackControlsVisibility.cancelAutoHide()
+                setQualitySelectionPresented(true)
+            },
+            onMenuWillOpen: {
+                guard isLandscape else { return }
+                playbackControlsVisibility.cancelAutoHide()
+            },
+            onMenuDidClose: {
+                guard isLandscape else { return }
+                playbackControlsVisibility.showAndSchedule(
+                    showsPlaybackControls: keepsChromeMounted,
+                    isLayoutTransitioning: isBareSurfaceTransitionActive
+                )
+            },
+            selectPlayVariant: { detailViewModel.selectPlayVariant($0) },
+            onSelectSubtitleTrack: { lan in
+                Task { await detailViewModel.selectSubtitleTrack(lan: lan) }
+                playbackControlsVisibility.showAndSchedule(
+                    showsPlaybackControls: keepsChromeMounted,
+                    isLayoutTransitioning: isBareSurfaceTransitionActive
+                )
+            },
+            onShowPortraitSubtitleSheet: {
+                playbackControlsVisibility.cancelAutoHide()
+                detailViewModel.isShowingSubtitleSelection = true
             }
-        }
+        )
     }
 
-    /// 底部右侧快捷槽位：发弹幕 + 横屏更多播放设置按钮。
+    /// 底部右侧快捷槽位：全屏下合并“发弹幕 + 更多”为共享胶囊，小窗保留独立发弹幕圆按钮。
     private var trailingDanmakuAndMoreControlsAccessory: some View {
-        HStack(spacing: controlMetrics.controlSpacing) {
-            sendDanmakuControlButton
-
-            if usesFullscreenStatusChrome {
-                moreControlsButton
+        VideoDetailTrailingDanmakuAndMoreControlsGroup(
+            usesFullscreenStatusChrome: usesFullscreenStatusChrome,
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onMorePressBegan: {
+                isMoreControlsButtonPressed = true
+                playbackControlsVisibility.cancelAutoHide()
+            },
+            onMorePressEnded: {
+                isMoreControlsButtonPressed = false
+                guard portraitMoreControlsRequestID == nil,
+                      !isMoreControlsPresented
+                else { return }
+                playbackControlsVisibility.scheduleAutoHide(
+                    showsPlaybackControls: keepsChromeMounted,
+                    isLayoutTransitioning: isBareSurfaceTransitionActive
+                )
+            },
+            onMoreAction: {
+                playbackControlsVisibility.cancelAutoHide()
+                if isLandscape {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                        isMoreControlsPresented = true
+                    }
+                } else {
+                    let requestID = UUID()
+                    portraitMoreControlsRequestID = requestID
+                    onShowMoreControls {
+                        guard portraitMoreControlsRequestID == requestID else { return }
+                        portraitMoreControlsRequestID = nil
+                    }
+                }
             }
-        }
+        )
     }
 
     /// 纯图标发弹幕按钮：横竖屏播放器内均显示，位于清晰度与设置之间；
@@ -2827,7 +2892,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         ).context
     }
 
-    private var moreControlsButton: some View {
+    private var moreControlsInlineButton: some View {
         SurfaceOnlyUIKitMoreControlsButton(
             metrics: controlMetrics,
             systemImageName: usesFullscreenStatusChrome ? "gearshape.fill" : "ellipsis.circle",
@@ -2861,10 +2926,13 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             }
         }
         .frame(width: controlMetrics.controlHeight, height: controlMetrics.controlHeight)
-        // Render the glass with the same SwiftUI container/visibility as the other controls.
-        .biliPlayerClearGlass(interactive: true, in: Circle())
-        .biliPlayerExpandedHitTarget(metrics: controlMetrics)
         .accessibilityLabel("更多播放设置")
+    }
+
+    private var moreControlsButton: some View {
+        moreControlsInlineButton
+            .biliPlayerClearGlass(interactive: true, in: Circle())
+            .biliPlayerExpandedHitTarget(metrics: controlMetrics)
     }
 
     private func persistentMoreControlsButton(contentInsets: EdgeInsets) -> some View {
@@ -2924,19 +2992,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     }
 
     private var fullscreenStatusControls: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                VideoDetailFullscreenClockStatus()
-                    .frame(height: controlMetrics.controlHeight)
-                    .biliPlayerClearGlass(interactive: false, in: Capsule())
-
-                Spacer(minLength: 0)
-
-                VideoDetailFullscreenBatteryStatus()
-                    .frame(height: controlMetrics.controlHeight)
-                    .biliPlayerClearGlass(interactive: false, in: Capsule())
-            }
-        }
+        VideoDetailFullscreenStatusBarView(title: overlaySnapshot.historyVideo.title)
     }
 
     private func visibleVideoInsets(in size: CGSize) -> EdgeInsets {
@@ -2995,11 +3051,19 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         return window.safeAreaInsets
     }
 
+    private var isFullscreenOverlayActive: Bool {
+        fullscreenMode != nil || isLandscape || isPortraitFullscreen
+    }
+
     private var controlMetrics: PlayerNativeControlMetrics {
-        if fullscreenMode?.isLandscape == true || verticalSizeClass == .compact {
-            return .landscape
-        }
-        return .portrait
+        PlayerNativeControlMetrics.adaptive(
+            for: .zero,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass,
+            isFullscreen: isFullscreenOverlayActive,
+            isLandscapeFullscreen: fullscreenMode?.isLandscape == true,
+            isLive: false
+        )
     }
 
     private var usesFullscreenStatusChrome: Bool {
@@ -5113,6 +5177,159 @@ extension View {
             .overlay {
                 shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 0.5)
             }
+    }
+}
+
+private struct VideoDetailLeadingMediaControlsGroup: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
+    @ObservedObject var subtitleStore: VideoDetailSubtitleStore
+    let hasSelectableSubtitleTracks: Bool
+    let isLandscape: Bool
+    let onQualityPress: () -> Void
+    let onMenuWillOpen: () -> Void
+    let onMenuDidClose: () -> Void
+    let selectPlayVariant: (PlayVariant) -> Void
+    let onSelectSubtitleTrack: (String?) -> Void
+    let onShowPortraitSubtitleSheet: () -> Void
+
+    var body: some View {
+        let showsQuality = qualityStore.hasQualityMenu
+        let showsSubtitle = hasSelectableSubtitleTracks
+        if showsQuality && showsSubtitle {
+            HStack(spacing: 2) {
+                VideoDetailInlineQualityMenuControl(
+                    store: qualityStore,
+                    metrics: metrics,
+                    isLandscape: isLandscape,
+                    usesStandaloneGlass: false,
+                    onPress: onQualityPress,
+                    onMenuWillOpen: onMenuWillOpen,
+                    onMenuDidClose: onMenuDidClose,
+                    selectPlayVariant: selectPlayVariant
+                )
+
+                Color.white.opacity(0.28)
+                    .frame(width: 0.5, height: metrics.controlHeight * 0.44)
+
+                subtitleButton
+                    .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+            }
+            .padding(.horizontal, 2)
+            .biliPlayerClearGlass(interactive: true, in: Capsule())
+            .biliPlayerExpandedHitTarget(metrics: metrics)
+        } else {
+            HStack(spacing: metrics.controlSpacing) {
+                if showsQuality {
+                    VideoDetailInlineQualityMenuControl(
+                        store: qualityStore,
+                        metrics: metrics,
+                        isLandscape: isLandscape,
+                        usesStandaloneGlass: true,
+                        onPress: onQualityPress,
+                        onMenuWillOpen: onMenuWillOpen,
+                        onMenuDidClose: onMenuDidClose,
+                        selectPlayVariant: selectPlayVariant
+                    )
+                }
+
+                if showsSubtitle {
+                    subtitleButton
+                        .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                        .biliPlayerClearGlass(interactive: true, in: Circle())
+                        .biliPlayerExpandedHitTarget(metrics: metrics)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var subtitleButton: some View {
+        if isLandscape {
+            VideoDetailSubtitleMenuButton(
+                store: subtitleStore,
+                metrics: metrics,
+                onMenuWillOpen: onMenuWillOpen,
+                onSelect: onSelectSubtitleTrack
+            )
+        } else {
+            VideoDetailSubtitleControlButton(
+                store: subtitleStore,
+                metrics: metrics,
+                onSelect: onShowPortraitSubtitleSheet
+            )
+        }
+    }
+}
+
+private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    let usesFullscreenStatusChrome: Bool
+    let onOpenDanmakuComposer: () -> Void
+    let onMorePressBegan: () -> Void
+    let onMorePressEnded: () -> Void
+    let onMoreAction: () -> Void
+
+    var body: some View {
+        if usesFullscreenStatusChrome {
+            HStack(spacing: 2) {
+                SurfaceOnlyUIKitSendDanmakuButton(
+                    metrics: metrics,
+                    action: onOpenDanmakuComposer
+                )
+                .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+
+                Color.white.opacity(0.28)
+                    .frame(width: 0.5, height: metrics.controlHeight * 0.44)
+
+                SurfaceOnlyUIKitMoreControlsButton(
+                    metrics: metrics,
+                    systemImageName: "gearshape.fill",
+                    onPressBegan: onMorePressBegan,
+                    onPressEnded: onMorePressEnded,
+                    action: onMoreAction
+                )
+                .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                .accessibilityLabel("更多播放设置")
+            }
+            .padding(.horizontal, 2)
+            .biliPlayerClearGlass(interactive: true, in: Capsule())
+            .biliPlayerExpandedHitTarget(metrics: metrics)
+        } else {
+            SurfaceOnlyUIKitSendDanmakuButton(
+                metrics: metrics,
+                action: onOpenDanmakuComposer
+            )
+            .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+            .biliPlayerClearGlass(interactive: true, in: Circle())
+            .biliPlayerExpandedHitTarget(metrics: metrics)
+        }
+    }
+}
+
+private struct VideoDetailFullscreenStatusBarView: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !title.isEmpty {
+                Text(title)
+                    .font(.system(size: metrics.controlHeight >= 40 ? 15 : 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.96))
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 10) {
+                VideoDetailFullscreenClockStatus()
+                VideoDetailFullscreenBatteryStatus()
+            }
+        }
+        .frame(maxWidth: metrics.maxChromeWidth ?? .infinity)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 

@@ -58,7 +58,7 @@ struct PlayerNativePlaybackControls: View {
             if progressStyle.usesEdgeToEdgeBottomAlignment {
                 VStack(spacing: 0) {
                     if layout.showsProgress {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             PlayerNativeEdgeTimestampLabel(
                                 clock: clock,
                                 metrics: metrics,
@@ -116,6 +116,8 @@ struct PlayerNativePlaybackControls: View {
                             .allowsHitTesting(false)
                     }
                 }
+                .frame(maxWidth: metrics.maxChromeWidth ?? .infinity)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.leading, bottomEdgeButtonRowInsets.leading)
                 .padding(.trailing, bottomEdgeButtonRowInsets.trailing)
                 .padding(.bottom, bottomEdgeButtonRowInsets.bottom)
@@ -160,7 +162,8 @@ struct PlayerNativePlaybackControls: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: metrics.maxChromeWidth ?? .infinity)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
         }

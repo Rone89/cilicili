@@ -12,8 +12,8 @@ enum PlayerNativeProgressStyle: Equatable {
 
 struct PlayerNativeProgressSlider: View {
     static let bottomEdgeIdleTrackHeight: CGFloat = 5.0
-    static let bottomEdgeEditingTrackHeight: CGFloat = 9.0
-    static let bottomEdgeHitHeight: CGFloat = 32.0
+    static let bottomEdgeEditingTrackHeight: CGFloat = 10.0
+    static let bottomEdgeHitHeight: CGFloat = 44.0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.playerScrubProgressOnlyActive) private var isExternallyScrubbing

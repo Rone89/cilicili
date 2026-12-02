@@ -52,10 +52,10 @@ struct VideoDetailFullscreenClockStatus: View {
         TimelineView(.everyMinute) { context in
             let formattedTime = context.date.formatted(date: .omitted, time: .shortened)
             Text(formattedTime)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
+                .foregroundStyle(.white.opacity(0.94))
+                .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                 .accessibilityLabel("时间，\(formattedTime)")
                 .accessibilityIdentifier("video.fullscreen.status.time")
         }
@@ -96,25 +96,25 @@ struct VideoDetailFullscreenBatteryStatus: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 5) {
             Text(percentageText)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(batteryTint)
+                .foregroundStyle(batteryTint.opacity(0.94))
 
             Image(systemName: batterySymbol)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(batteryTint)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(batteryTint.opacity(0.94))
                 .overlay(alignment: .bottomTrailing) {
                     if battery.isCharging {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: 7, weight: .bold))
                             .foregroundStyle(batteryTint)
                             .offset(x: 3, y: 3)
                     }
                 }
         }
-        .padding(.horizontal, 12)
+        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
         .accessibilityIdentifier("video.fullscreen.status.battery")

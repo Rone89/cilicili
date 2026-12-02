@@ -241,14 +241,17 @@ final class NativeFullscreenOrientationLeaseTests: XCTestCase {
         let directSurface = try XCTUnwrap(
             findView(matchingClassSubstring: "DirectUIKitPlayerSurfaceHostView", in: bridge.view)
         )
-        let surfaceHost = try XCTUnwrap(directSurface.superview as? VideoDetailShellSurfaceHost)
+        let surfaceHost = try XCTUnwrap(
+            findView(matchingClassSubstring: "VideoDetailShellSurfaceHost", in: bridge.view) as? VideoDetailShellSurfaceHost
+        )
+        XCTAssertTrue(directSurface.isDescendant(of: surfaceHost))
         XCTAssertFalse(directSurface.isUserInteractionEnabled)
         surfaceHost.revealPlaybackControlsForTesting()
         try await Task.sleep(for: .milliseconds(250))
         window.layoutIfNeeded()
 
         let overlayView = try XCTUnwrap(
-            surfaceHost.subviews.first { NSStringFromClass(type(of: $0)).contains("_UIHostingView") }
+            findView(matchingClassSubstring: "_UIHostingView", in: surfaceHost)
         )
         var overlayHostingCandidate: UIViewController?
         var responder: UIResponder? = overlayView.next

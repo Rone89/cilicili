@@ -408,6 +408,7 @@ private struct LiveRoomSurfaceRoot: View {
 /// The native video surface lives below this view. This root owns only the
 /// SwiftUI interaction, controls, loading chrome and live danmaku layers.
 private struct LiveRoomSurfaceOnlyOverlay: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @ObservedObject var playerViewModel: PlayerStateViewModel
@@ -463,7 +464,8 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         let renderContext = context.renderContext
         let renderState = BiliPlayerViewRenderState(
             context: renderContext,
-            verticalSizeClass: verticalSizeClass
+            verticalSizeClass: verticalSizeClass,
+            horizontalSizeClass: horizontalSizeClass
         )
         let visibilityActions = renderState.visibilityActions
         let speedActions = renderState.speedBoostActions
@@ -483,58 +485,70 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             renderState: renderState
         )
 
-        ZStack {
-            if keepsChromeMounted {
-                Group {
-                    BiliPlayerSurfaceGestureLayerHost(
-                        content: Color.clear
-                            .frame(maxWidth: .infinity, maxHeight: .infinity),
-                        visibilityActions: visibilityActions,
-                        speedBoostActions: speedActions,
-                        viewModel: playerViewModel,
-                        allowsDoubleTapPlaybackToggle: configuration.allowsDoubleTapPlaybackToggle,
-                        seekPreviewModel: renderContext.seekPreviewModel,
-                        seekPreviewAPI: renderContext.seekPreviewAPI,
-                        seekPreviewContext: renderContext.seekPreviewContext,
-                        holdCurrentFrameForSeek: holdCurrentFrameForSeek,
-                        prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
-                        resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }
-                    )
-                    .zIndex(1)
+        GeometryReader { proxy in
+            let dynamicMetrics = PlayerNativeControlMetrics.adaptive(
+                for: proxy.size,
+                horizontalSizeClass: horizontalSizeClass,
+                verticalSizeClass: verticalSizeClass,
+                isFullscreen: fullscreenMode != nil,
+                isLandscapeFullscreen: fullscreenMode?.isLandscape == true,
+                isLive: true
+            )
 
-                    BiliPlayerSurfaceOverlayLayer(
-                        state: chromeState,
-                        speedBoostModel: renderContext.speedBoostModel,
-                        seekPreviewModel: renderContext.seekPreviewModel
-                    )
-                    .zIndex(2)
+            ZStack {
+                if keepsChromeMounted {
+                    Group {
+                        BiliPlayerSurfaceGestureLayerHost(
+                            content: Color.clear
+                                .frame(maxWidth: .infinity, maxHeight: .infinity),
+                            visibilityActions: visibilityActions,
+                            speedBoostActions: speedActions,
+                            viewModel: playerViewModel,
+                            allowsDoubleTapPlaybackToggle: configuration.allowsDoubleTapPlaybackToggle,
+                            seekPreviewModel: renderContext.seekPreviewModel,
+                            seekPreviewAPI: renderContext.seekPreviewAPI,
+                            seekPreviewContext: renderContext.seekPreviewContext,
+                            holdCurrentFrameForSeek: holdCurrentFrameForSeek,
+                            prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
+                            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }
+                        )
+                        .zIndex(1)
 
-                    BiliPlayerControlsOverlayLayer(
-                        state: chromeState,
-                        playbackControls: AnyView(
-                            BiliPlayerNativeControlsHost(
-                                context: renderContext,
-                                renderState: renderState,
-                                actions: nativeActions
+                        BiliPlayerSurfaceOverlayLayer(
+                            state: chromeState,
+                            speedBoostModel: renderContext.speedBoostModel,
+                            seekPreviewModel: renderContext.seekPreviewModel
+                        )
+                        .zIndex(2)
+
+                        BiliPlayerControlsOverlayLayer(
+                            state: chromeState,
+                            playbackControls: AnyView(
+                                BiliPlayerNativeControlsHost(
+                                    context: renderContext,
+                                    renderState: renderState,
+                                    actions: nativeActions,
+                                    usesEnvironmentControlMetrics: true
+                                )
                             )
                         )
-                    )
-                    .zIndex(3)
+                        .environment(\.playerNativeControlMetrics, dynamicMetrics)
+                        .zIndex(3)
+                    }
+                    .opacity(state.isBareSurfaceTransitionActive ? 0 : 1)
+                    .allowsHitTesting(!state.isBareSurfaceTransitionActive)
                 }
-                .opacity(state.isBareSurfaceTransitionActive ? 0 : 1)
-                .allowsHitTesting(!state.isBareSurfaceTransitionActive)
+
+                LiveDanmakuOverlay(
+                    state: danmakuOverlayState,
+                    playerViewModel: playerViewModel,
+                    usesLandscapeChrome: state.usesLandscapeChrome,
+                    isLayoutTransitioning: state.isBareSurfaceTransitionActive,
+                    videoAspectRatio: state.videoAspectRatio
+                )
+                .allowsHitTesting(false)
+                .zIndex(2.5)
             }
-
-            LiveDanmakuOverlay(
-                state: danmakuOverlayState,
-                playerViewModel: playerViewModel,
-                usesLandscapeChrome: state.usesLandscapeChrome,
-                isLayoutTransitioning: state.isBareSurfaceTransitionActive,
-                videoAspectRatio: state.videoAspectRatio
-            )
-            .allowsHitTesting(false)
-            .zIndex(2.5)
-
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.clear)
