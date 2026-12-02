@@ -38,24 +38,26 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
     }
 
     func testHomeFeedLayoutMetricsAdaptsColumnsWithoutAffectingCompact() {
-        let compact = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 390,
-            viewportHeight: 844,
-            horizontalSizeClass: .compact
-        )
-        XCTAssertEqual(compact.doubleColumns.count, 2)
-        XCTAssertEqual(compact.feedHorizontalPadding, 16)
-        XCTAssertNil(compact.maxContentWidth)
+        for mode in [HomeFeedLayout.doubleColumn, .borderedDoubleColumn] {
+            let compact = HomeFeedLayoutMetrics(
+                mode: mode,
+                containerWidth: 390,
+                viewportHeight: 844,
+                horizontalSizeClass: .compact
+            )
+            XCTAssertEqual(compact.doubleColumns.count, 2)
+            XCTAssertEqual(compact.feedHorizontalPadding, 16)
+            XCTAssertNil(compact.maxContentWidth)
 
-        let largePhone = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 440,
-            viewportHeight: 956,
-            horizontalSizeClass: .compact
-        )
-        XCTAssertEqual(largePhone.doubleColumns.count, 2)
-        XCTAssertEqual(largePhone.feedHorizontalPadding, 16)
+            let largePhone = HomeFeedLayoutMetrics(
+                mode: mode,
+                containerWidth: 440,
+                viewportHeight: 956,
+                horizontalSizeClass: .compact
+            )
+            XCTAssertEqual(largePhone.doubleColumns.count, 2)
+            XCTAssertEqual(largePhone.feedHorizontalPadding, 20)
+        }
         XCTAssertEqual(
             AdaptiveLayoutPolicy.horizontalInset(
                 for: 844,
@@ -80,7 +82,7 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             horizontalSizeClass: .compact
         )
         XCTAssertEqual(duoFolded.doubleColumns.count, 2)
-        XCTAssertEqual(duoFolded.feedHorizontalPadding, 16)
+        XCTAssertEqual(duoFolded.feedHorizontalPadding, 20)
 
         let duoInnerPortrait = HomeFeedLayoutMetrics(
             mode: .doubleColumn,

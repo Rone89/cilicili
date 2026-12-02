@@ -6256,3 +6256,10 @@
 - 分支 `main`，功能提交 `81a5e78f`。本节随 Build 262 版本递增提交。
 - 已验证：Release 2.0.1（262）构建及签名校验成功。首次安装时 CoreDevice 返回 `Failed to allocate RSD device`，通过 `SKIP_BUILD=1 ./Scripts/install_device.sh` 使用同一构建重试后收到 RCe2027 的安装成功回执。日志 `build/logs/device-install-Release-20261202-142856.log`。
 - 真机待验收：自动启动时手机锁定，iOS 返回 `Locked`。安装后额外的应用列表查询超时，真机启动与实际菜单交互仍待验证。
+
+## 2026-12-02（首页双列与直播页边距统一 · Build 263）
+
+- 分支 `main`，基线 `dd15fc64`。本节随布局与 Build 263 一起提交。
+- 已实现：首页双列和带框双列统一使用现有自适应边距。紧凑布局可用宽度 440 pt 时每侧 20 pt，390 pt 时每侧 16 pt。
+- 已验证：iPhone 18 Pro Max／iOS 27.0 两项布局测试通过。模拟器首页带框双列与直播预览的原始截图均测得每侧 60 px（@3× 即 20 pt）。
+- 待真机验收：首页与直播列表切换时的卡片外缘对齐。

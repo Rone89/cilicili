@@ -117,11 +117,11 @@ struct HomeFeedLayoutMetrics: Equatable {
         case .doubleColumn:
             feedColumns = doubleColumns
             feedSpacing = 22
-            feedHorizontalPadding = tier == .compact ? min(effectiveInset, 16) : effectiveInset
+            feedHorizontalPadding = effectiveInset
         case .borderedDoubleColumn:
             feedColumns = doubleColumns
             feedSpacing = 18
-            feedHorizontalPadding = tier == .compact ? min(effectiveInset, 16) : effectiveInset
+            feedHorizontalPadding = effectiveInset
         }
 
         let effectiveContainerWidth = maxContentWidth.map { min(containerWidth, $0) } ?? containerWidth
