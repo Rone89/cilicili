@@ -6341,3 +6341,15 @@
 - 已验证（iPhone 18 Pro Max / iOS 27.0，Debug 2.0.1 / Build 277，日志 `build/logs/margins-p1-unit.log`）：
   - `PlaybackDetailSharedLayoutTests` 55/55 通过；`DynamicInteractionAndDetailTests` 15/15 通过；`AdaptiveLayoutAndPlayerIdentityTests` 24/25 通过（含新增 390/440/381/669/1024pt 阅读列对齐断言，仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败）。
 - 待续与真机待验收：继续实施 P2（抽离共享居中容器与清理 `HomeFeedLayoutMetrics` 死参数）并补跑 `AdaptiveLayoutUITests/testAdaptiveRootTabsAndDeveloperToggle`。
+
+## 2026-12-02（页面左右边距 P2 收口：共享居中容器与参数清理 · Build 278）
+
+- 分支 `main`，基线 `d191c4ec`。本节随 P2 阶段改动与 Build 278 一起提交。
+- 已实现：
+  - `AdaptiveLayoutPolicy` 新增 `AdaptiveCenteredFeedContainerModifier` 与 `adaptiveCenteredFeedContainer(maxWidth:horizontalInset:trailingChromeClearance:)`，替换 `HomeFeedDoubleColumnContent`、`HomeFeedSingleColumnContent`、`HomeFeedSkeletonSection`、`LiveView`、`LiveFeedView` 与 `SearchListView` 的手写居中限宽样板代码。
+  - 清理 `HomeFeedLayoutMetrics`、`HomeFeedViewportState`、`HomeFeedScreenBody`、`UploaderSpaceContentView` 及 `DynamicInteractionAndDetailTests` 中未使用的 `standardHorizontalInset` 死参数。
+  - 保留 `AdaptiveLayoutPolicy.formListMaxWidth = 680`（受既有 `testReadableHorizontalContentMarginCapsLargeScreensWithoutShrinkingPhones` 对 `1366 -> 343` 约束）。
+- 已验证（iPhone 18 Pro Max / iOS 27.0，Debug 2.0.1 / Build 278，日志 `build/logs/margins-p2-verify.log`）：
+  - `AdaptiveLayoutUITests/testAdaptiveRootTabsAndDeveloperToggle` 1/1 通过（25.643 秒）。
+  - `PlaybackDetailSharedLayoutTests` 55/55 通过；`DynamicInteractionAndDetailTests` 15/15 通过；`AdaptiveLayoutAndPlayerIdentityTests` 24/25 通过（仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败）。
+- 待真机验收：iPhone / Duo / iPad 实机上的表单卡片视觉宽度与各页切换观感。

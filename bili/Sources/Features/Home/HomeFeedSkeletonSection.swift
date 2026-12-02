@@ -12,9 +12,10 @@ struct HomeFeedSkeletonSection: View {
                         VideoFeedSkeletonCard(style: .grid)
                     }
                 }
-                .frame(maxWidth: metrics.maxContentWidth ?? .infinity)
-                .padding(.horizontal, metrics.feedHorizontalPadding)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth,
+                    horizontalInset: metrics.feedHorizontalPadding
+                )
             } else if metrics.mode == .borderedSingleColumn {
                 Group {
                     if metrics.singleColumnColumns.count > 1 {
@@ -41,9 +42,10 @@ struct HomeFeedSkeletonSection: View {
                         }
                     }
                 }
-                .frame(maxWidth: metrics.maxContentWidth ?? .infinity)
-                .padding(.horizontal, metrics.singleColumnHorizontalPadding)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth,
+                    horizontalInset: metrics.singleColumnHorizontalPadding
+                )
             } else {
                 Group {
                     if metrics.singleColumnColumns.count > 1 {
@@ -60,9 +62,10 @@ struct HomeFeedSkeletonSection: View {
                         }
                     }
                 }
-                .frame(maxWidth: metrics.maxContentWidth ?? .infinity)
-                .padding(.horizontal, metrics.singleColumnHorizontalPadding)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth,
+                    horizontalInset: metrics.singleColumnHorizontalPadding
+                )
             }
         }
         .allowsHitTesting(false)

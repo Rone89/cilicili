@@ -18,7 +18,6 @@ struct HomeFeedScreenBody: View {
         let layout = effectiveLayout
         let layoutMetrics = viewportState.layoutMetrics(
             for: layout,
-            standardHorizontalInset: libraryStore.standardPageHorizontalInset,
             horizontalSizeClass: horizontalSizeClass
         )
         let imagePrefetchProfile = HomeFeedCoverPrefetchProfile.make(

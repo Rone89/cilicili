@@ -54,10 +54,11 @@ struct LiveFeedScreenContent: View {
 
                 ScrollView {
                     LiveFeedSkeletonList(columnCount: columnCount)
-                        .frame(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, alignment: .leading)
-                        .padding(.horizontal, horizontalInset)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.trailing, trailingClearance)
+                        .adaptiveCenteredFeedContainer(
+                            maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                            horizontalInset: horizontalInset,
+                            trailingChromeClearance: trailingClearance
+                        )
                 }
                 .rootFloatingTabBarContentPadding()
                 .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)

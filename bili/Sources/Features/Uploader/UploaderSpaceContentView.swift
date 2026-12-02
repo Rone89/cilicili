@@ -41,8 +41,7 @@ struct UploaderSpaceContentView: View {
             mode: .doubleColumn,
             containerWidth: contentWidth,
             viewportHeight: viewportHeight,
-            horizontalSizeClass: horizontalSizeClass,
-            standardHorizontalInset: effectiveHorizontalInset
+            horizontalSizeClass: horizontalSizeClass
         )
     }
 

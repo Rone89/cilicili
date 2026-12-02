@@ -31,8 +31,7 @@ struct HomeFeedLayoutMetrics: Equatable {
         mode: HomeFeedLayout,
         containerWidth: CGFloat,
         viewportHeight: CGFloat = 900,
-        horizontalSizeClass: UserInterfaceSizeClass? = nil,
-        standardHorizontalInset: CGFloat = 20
+        horizontalSizeClass: UserInterfaceSizeClass? = nil
     ) {
         self.mode = mode
         let effectiveInset = AdaptiveLayoutPolicy.horizontalInset(

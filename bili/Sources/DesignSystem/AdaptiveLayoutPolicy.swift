@@ -659,6 +659,20 @@ struct AdaptiveReadableWidthModifier: ViewModifier {
     }
 }
 
+struct AdaptiveCenteredFeedContainerModifier: ViewModifier {
+    let maxWidth: CGFloat?
+    let horizontalInset: CGFloat
+    let trailingChromeClearance: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: maxWidth ?? .infinity, alignment: .leading)
+            .padding(.horizontal, horizontalInset)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.trailing, trailingChromeClearance)
+    }
+}
+
 extension EnvironmentValues {
     @Entry var isDuoUnfoldedInnerDisplay = false
     @Entry var restrictsHomeFeedLayoutToAdaptiveGrid = false
@@ -667,6 +681,20 @@ extension EnvironmentValues {
 extension View {
     func adaptiveReadableWidth(maxWidth: CGFloat = AdaptiveLayoutPolicy.readingColumnMaxWidth) -> some View {
         modifier(AdaptiveReadableWidthModifier(maxWidth: maxWidth))
+    }
+
+    func adaptiveCenteredFeedContainer(
+        maxWidth: CGFloat?,
+        horizontalInset: CGFloat,
+        trailingChromeClearance: CGFloat = 0
+    ) -> some View {
+        modifier(
+            AdaptiveCenteredFeedContainerModifier(
+                maxWidth: maxWidth,
+                horizontalInset: horizontalInset,
+                trailingChromeClearance: trailingChromeClearance
+            )
+        )
     }
 
     /// Disables the iOS 27.1 vertical system bar and hides status bar / persistent

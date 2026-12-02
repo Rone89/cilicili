@@ -90,16 +90,14 @@ final class DynamicInteractionAndDetailTests: XCTestCase {
 
         let compactMetrics = HomeFeedLayoutMetrics(
             mode: .doubleColumn,
-            containerWidth: 393,
-            standardHorizontalInset: LibraryStore.standardPageHorizontalInset(forWidth: 393)
+            containerWidth: 393
         )
         XCTAssertEqual(compactMetrics.feedHorizontalPadding, 16)
         XCTAssertEqual(compactMetrics.singleColumnHorizontalPadding, 16)
 
         let regularMetrics = HomeFeedLayoutMetrics(
             mode: .doubleColumn,
-            containerWidth: 440,
-            standardHorizontalInset: LibraryStore.standardPageHorizontalInset(forWidth: 440)
+            containerWidth: 440
         )
         XCTAssertEqual(regularMetrics.feedHorizontalPadding, 20)
         XCTAssertEqual(regularMetrics.singleColumnHorizontalPadding, 20)

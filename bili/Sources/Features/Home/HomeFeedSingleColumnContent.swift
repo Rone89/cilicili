@@ -71,9 +71,10 @@ struct HomeFeedSingleColumnContent: View {
                 }
             }
         }
-        .frame(maxWidth: metrics.maxContentWidth ?? .infinity)
-        .padding(.horizontal, metrics.singleColumnHorizontalPadding)
-        .frame(maxWidth: .infinity, alignment: .center)
+        .adaptiveCenteredFeedContainer(
+            maxWidth: metrics.maxContentWidth,
+            horizontalInset: metrics.singleColumnHorizontalPadding
+        )
         .padding(.top, 0)
         .padding(.bottom, 18)
     }

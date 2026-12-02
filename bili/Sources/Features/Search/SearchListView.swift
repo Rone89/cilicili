@@ -82,10 +82,11 @@ struct SearchListView: View {
                     resultsContent
                 }
             }
-            .frame(maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, alignment: .leading)
-            .padding(.horizontal, horizontalInset)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.trailing, trailingChromeClearance)
+            .adaptiveCenteredFeedContainer(
+                maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth,
+                horizontalInset: horizontalInset,
+                trailingChromeClearance: trailingChromeClearance
+            )
             .padding(.bottom, 18)
         }
         .onGeometryChange(for: SearchListViewportGeometry.self) { geometry in

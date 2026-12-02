@@ -59,10 +59,11 @@ struct LiveFeedView: View {
                 LiveFeedContent(viewModel: viewModel, columnCount: columnCount)
                 LiveFeedPaginationFooter(viewModel: viewModel)
             }
-            .frame(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
-            .padding(.horizontal, horizontalInset)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.trailing, trailingChromeClearance)
+            .adaptiveCenteredFeedContainer(
+                maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                horizontalInset: horizontalInset,
+                trailingChromeClearance: trailingChromeClearance
+            )
             .padding(.bottom, 22)
         }
         .onGeometryChange(for: LiveFeedViewportGeometry.self) { geometry in
