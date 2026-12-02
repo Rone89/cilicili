@@ -6,6 +6,7 @@ struct LiveFeedView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var viewModel: LiveViewModel
     var showsNativeRefreshButton = true
+    var sourceSelection: Binding<LiveFeedSource>?
     @State private var containerSize: CGSize = .zero
 
     private var horizontalInset: CGFloat {
@@ -33,12 +34,23 @@ struct LiveFeedView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                if let sourceSelection {
+                    Picker("直播列表", selection: sourceSelection) {
+                        ForEach(LiveFeedSource.allCases, id: \.self) { source in
+                            Text(source.title).tag(source)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("live.feed.source")
+                    .padding(.bottom, 14)
+                }
                 LiveFeedContent(viewModel: viewModel, columnCount: columnCount)
-                    .frame(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
-                    .padding(.horizontal, horizontalInset)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 22)
+                LiveFeedPaginationFooter(viewModel: viewModel)
             }
+            .frame(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
+            .padding(.horizontal, horizontalInset)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.bottom, 22)
         }
         .onGeometryChange(for: CGSize.self) { geometry in
             CGSize(
@@ -69,20 +81,19 @@ struct LiveFeedView: View {
             if showsNativeRefreshButton {
                 ToolbarItem(placement: .topBarTrailing) {
                     LiveRefreshToolbarButton(
-                        isLoading: viewModel.isRefreshing || (viewModel.rooms.isEmpty && viewModel.state.isLoading)
+                        isLoading: viewModel.isRefreshing || (viewModel.rooms.isEmpty && viewModel.state.isLoading),
+                        source: viewModel.source,
+                        requiresLogin: viewModel.requiresLogin
                     ) {
                         Task { await viewModel.refresh() }
                     }
                 }
             }
         }
-        .task {
+        .task(id: viewModel.accountRevision) {
             await viewModel.loadInitial()
         }
         .refreshable(action: viewModel.refresh)
-        .overlay {
-            LiveFeedErrorOverlay(viewModel: viewModel)
-        }
         .transaction { transaction in
             if reduceMotion {
                 transaction.animation = nil
@@ -104,12 +115,31 @@ private struct LiveFeedContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if viewModel.rooms.isEmpty && viewModel.state.isLoading {
+            if viewModel.requiresLogin {
+                ContentUnavailableView {
+                    Label("登录后查看关注的直播", systemImage: "person.crop.circle")
+                } actions: {
+                    NavigationLink("登录", value: MineOverlayRoute.accountManagement)
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(.top, 76)
+            } else if viewModel.rooms.isEmpty && viewModel.state.isLoading {
                 LiveFeedLoadingState(columnCount: columnCount)
+            } else if viewModel.rooms.isEmpty, case .failed(let message) = viewModel.state {
+                ErrorStateView(title: "直播加载失败", message: message) {
+                    Task { await viewModel.refresh() }
+                }
+                .padding(.top, 76)
             } else if viewModel.rooms.isEmpty {
-                LiveFeedEmptyState(viewModel: viewModel)
+                EmptyStateView(
+                    title: viewModel.hasMore ? "本页暂无直播" : viewModel.emptyTitle,
+                    systemImage: "play.tv",
+                    message: viewModel.hasMore ? "继续加载以查看后续直播间。" : "下拉刷新或稍后再来看看。"
+                )
+                .frame(maxWidth: .infinity)
+                .padding(.top, 76)
             } else {
-                LiveFeedRoomList(viewModel: viewModel, columnCount: columnCount)
+                LiveFeedRoomList(rooms: viewModel.rooms, columnCount: columnCount)
             }
         }
     }
@@ -124,22 +154,8 @@ private struct LiveFeedLoadingState: View {
     }
 }
 
-private struct LiveFeedEmptyState: View {
-    @ObservedObject var viewModel: LiveViewModel
-
-    var body: some View {
-        EmptyStateView(
-            title: viewModel.emptyTitle,
-            systemImage: "play.tv",
-            message: viewModel.emptyMessage
-        )
-        .frame(maxWidth: .infinity)
-        .padding(.top, 120)
-    }
-}
-
 private struct LiveFeedRoomList: View {
-    @ObservedObject var viewModel: LiveViewModel
+    let rooms: [LiveRoom]
     let columnCount: Int
 
     private var columns: [GridItem] {
@@ -147,22 +163,9 @@ private struct LiveFeedRoomList: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(viewModel.rooms) { room in
-                    LiveFeedRoomLink(room: room, viewModel: viewModel)
-                }
-
-                if viewModel.isLoadingMore {
-                    InlineLoadingStateView(title: "正在加载更多")
-                        .padding(.vertical, 8)
-                        .gridCellColumns(columns.count)
-                }
-            }
-
-            if !viewModel.isLoadingMore, let message = viewModel.loadMoreMessage {
-                LiveFeedFooter(text: message, showsProgress: false)
-                    .padding(.top, 8)
+        LazyVGrid(columns: columns, spacing: 18) {
+            ForEach(rooms) { room in
+                LiveFeedRoomLink(room: room)
             }
         }
     }
@@ -170,7 +173,6 @@ private struct LiveFeedRoomList: View {
 
 private struct LiveFeedRoomLink: View {
     let room: LiveRoom
-    @ObservedObject var viewModel: LiveViewModel
     @Environment(\.openLiveRoomAction) private var openLiveRoom
 
     @ViewBuilder
@@ -182,24 +184,26 @@ private struct LiveFeedRoomLink: View {
                 LiveRoomCard(room: room)
             }
             .buttonStyle(.plain)
-            .onAppear {
-                Task { await viewModel.loadMoreIfNeeded(current: room) }
-            }
+            .accessibilityIdentifier("live.feed.card.\(room.id)")
         } else {
             NavigationLink(value: room) {
                 LiveRoomCard(room: room)
             }
             .buttonStyle(.plain)
-            .onAppear {
-                Task { await viewModel.loadMoreIfNeeded(current: room) }
-            }
+            .accessibilityIdentifier("live.feed.card.\(room.id)")
         }
     }
 }
 
 struct LiveRefreshToolbarButton: View {
     let isLoading: Bool
+    var source: LiveFeedSource = .recommended
+    var requiresLogin = false
     let onRefresh: () -> Void
+
+    private var title: String {
+        source == .recommended ? "刷新推荐直播间" : "刷新关注的直播"
+    }
 
     var body: some View {
         Button(action: onRefresh) {
@@ -207,27 +211,46 @@ struct LiveRefreshToolbarButton: View {
                 ProgressView()
                     .controlSize(.small)
             } else {
-                Label("刷新推荐直播间", systemImage: "arrow.clockwise")
+                Label(title, systemImage: "arrow.clockwise")
                     .labelStyle(.iconOnly)
             }
         }
         .tint(.primary)
-        .disabled(isLoading)
-        .accessibilityLabel("刷新推荐直播间")
+        .disabled(isLoading || requiresLogin)
+        .accessibilityLabel(title)
         .accessibilityIdentifier("live.feed.refresh")
     }
 }
 
-private struct LiveFeedErrorOverlay: View {
+private struct LiveFeedPaginationFooter: View {
     @ObservedObject var viewModel: LiveViewModel
 
     var body: some View {
-        if case .failed(let message) = viewModel.state, viewModel.rooms.isEmpty {
-            ErrorStateView(title: "直播加载失败", message: message) {
-                Task { await viewModel.refresh() }
+        if viewModel.hasMore || viewModel.loadMoreMessage != nil || viewModel.isLoadingMore {
+            VStack(spacing: 0) {
+                if viewModel.isLoadingMore {
+                    LiveFeedFooter(text: "正在加载更多", showsProgress: true)
+                } else {
+                    if let message = viewModel.loadMoreMessage {
+                        LiveFeedFooter(text: message, showsProgress: false)
+                    }
+                    if viewModel.hasMore {
+                        Button(viewModel.loadMoreMessage == nil ? "加载更多" : "继续加载") {
+                            Task { await viewModel.loadMore() }
+                        }
+                        .font(.footnote)
+                        .frame(minHeight: 44)
+                        .disabled(viewModel.state.isLoading)
+                        .accessibilityIdentifier("live.feed.loadMore")
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(.systemBackground).opacity(0.96))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.top, 8)
+            .onScrollVisibilityChange(threshold: 0.5) { isVisible in
+                guard isVisible, viewModel.loadMoreMessage == nil else { return }
+                Task { await viewModel.loadMore() }
+            }
         }
     }
 }

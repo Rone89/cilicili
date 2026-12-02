@@ -13,17 +13,15 @@ struct LiveRoomCard: View {
             .videoCardBorderedCover(cornerRadius: 16)
 
             LiveRoomCardMetadataRow(
-                room: room,
                 title: title,
-                anchorName: anchorName,
-                metadataText: metadataText
+                anchorName: anchorName
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel("\(title)，\(anchorName)")
     }
 
     private var coverURL: URL? {
@@ -59,30 +57,4 @@ struct LiveRoomCard: View {
         room.uname.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "UP 主"
     }
 
-    private var onlineText: String? {
-        guard let online = room.online, online > 0 else { return nil }
-        return BiliFormatters.compactCount(online)
-    }
-
-    private var areaText: String? {
-        [room.parentAreaName, room.areaName]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
-            .joined(separator: " / ")
-            .nilIfEmpty
-    }
-
-    private var metadataText: String {
-        [areaText, onlineText.map { "\($0)在线" }]
-            .compactMap { value in
-                guard let value, !value.isEmpty else { return nil }
-                return value
-            }
-            .joined(separator: " · ")
-    }
-
-    private var accessibilityLabel: String {
-        [title, anchorName, areaText, onlineText.map { "\($0)人在线" }]
-            .compactMap { $0 }
-            .joined(separator: "，")
-    }
 }

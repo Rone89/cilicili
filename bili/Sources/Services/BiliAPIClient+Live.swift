@@ -398,7 +398,9 @@ extension BiliAPIClient {
         )
     }
 
-    func fetchFollowedLiveRooms(page: Int = 1, pageSize: Int = 10) async throws -> [LiveRoom] {
+    func fetchFollowedLiveRooms(page: Int, pageSize: Int) async throws -> FollowedLiveRoomsData {
+        let identity = requestSnapshot(purpose: .main)
+        guard identity.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
         let response: BiliResponse<FollowedLiveRoomsData> = try await get(
             base: liveAPIURL,
             path: "/xlive/web-ucenter/v1/xfetter/FeedList",
@@ -406,14 +408,18 @@ extension BiliAPIClient {
                 "page": String(page),
                 "page_size": String(pageSize),
                 "platform": "web",
+                "ignoreRecord": "1",
+                "hit_ab": "true",
             ],
             referer: "https://live.bilibili.com",
-            responseCachePolicy: .brief
+            cookieHeader: identity.cookieHeader,
+            cachePolicy: .reloadIgnoringLocalCacheData
         )
         guard response.code == 0 else {
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)
         }
-        return response.payload?.roomList.filter { $0.roomID > 0 && $0.isLive } ?? []
+        guard let result = response.payload else { throw BiliAPIError.missingPayload }
+        return result
     }
 
     private func fetchLiveStreamInfoAttempt(

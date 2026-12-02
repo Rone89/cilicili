@@ -4265,6 +4265,79 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor
+    func testLiveFeedLoadsTheNextShortPageAndSkipsDuplicatePages() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            let ids: [Int]
+            switch Self.queryValue(named: "page", in: request) {
+            case "1", "2": ids = [701, 702]
+            case "3": ids = [702, 703]
+            default: ids = []
+            }
+            let rooms = ids.map { id in
+                "{\"roomid\":\(id),\"title\":\"房间 \(id)\",\"uname\":\"主播 \(id)\"}"
+            }.joined(separator: ",")
+            return Self.response(
+                for: request,
+                body: "{\"code\":0,\"data\":{\"recommend_room_list\":[\(rooms)]}}"
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(cookieHeader: "")
+        let model = LiveViewModel(api: api)
+        await model.refresh()
+        XCTAssertEqual(model.rooms.map(\.id), [701, 702])
+        XCTAssertTrue(model.hasMore)
+
+        await model.loadMore()
+        XCTAssertEqual(model.rooms.map(\.id), [701, 702, 703])
+        await model.loadMore()
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(model.rooms.map(\.id), [701, 702, 703])
+        XCTAssertEqual(recorder.requests.compactMap { Self.queryValue(named: "page", in: $0) }, ["1", "2", "3", "4"])
+        await LiveFeedWarmCache.shared.store([])
+    }
+
+    @MainActor
+    func testFollowedLiveFeedSkipsOfflineRoomsAndClearsOnLogout() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            let isFirstPage = Self.queryValue(named: "page", in: request) == "1"
+            let rooms = isFirstPage
+                ? """
+                  {"roomid":801,"title":"未开播","uname":"关注甲","live_status":0}
+                  """
+                : """
+                  {"roomid":802,"title":"正在播","uname":"关注乙","live_status":1,"room_cover":"https://example.com/live.jpg"}
+                  """
+            return Self.response(
+                for: request,
+                body: "{\"code\":0,\"data\":{\"totalPage\":2,\"live_count\":1,\"list\":[\(rooms)]}}"
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
+        let model = LiveViewModel(api: api, source: .followed)
+        await model.loadInitial()
+        XCTAssertEqual(model.rooms.map(\.id), [802])
+        XCTAssertEqual(model.rooms.first?.displayCover, "https://example.com/live.jpg")
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(recorder.requests.compactMap { Self.queryValue(named: "page", in: $0) }, ["1", "2"])
+        XCTAssertTrue(recorder.requests.allSatisfy { $0.url?.path == "/xlive/web-ucenter/v1/xfetter/FeedList" })
+        XCTAssertTrue(recorder.requests.allSatisfy { $0.value(forHTTPHeaderField: "Cookie")?.contains("DedeUserID=1001") == true })
+
+        try api.sessionStore.logout()
+        XCTAssertTrue(model.requiresLogin)
+        XCTAssertTrue(model.rooms.isEmpty)
+        await model.refresh()
+        XCTAssertEqual(recorder.requests.count, 2)
+    }
+
+    @MainActor
     func testFetchLiveStreamInfoBuildsWebAndAndroidRequestsAndDecodesCandidate() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
 

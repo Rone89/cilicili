@@ -1,21 +1,44 @@
 import Combine
 import Foundation
 
+nonisolated enum LiveFeedSource: CaseIterable, Hashable {
+    case recommended
+    case followed
+
+    var title: String {
+        switch self {
+        case .recommended: "推荐"
+        case .followed: "我关注的直播"
+        }
+    }
+}
+
 @MainActor
 final class LiveViewModelHolder: ObservableObject {
-    @Published var viewModel: LiveViewModel?
+    @Published private(set) var viewModel: LiveViewModel?
+    private var feeds: [LiveFeedSource: LiveViewModel] = [:]
     private var cancellable: AnyCancellable?
     private var lastSnapshot: LiveRenderSnapshot?
 
+    var selectedSource: LiveFeedSource { viewModel?.source ?? .recommended }
+
     func configure(api: BiliAPIClient) {
         guard viewModel == nil else { return }
-        let viewModel = LiveViewModel(api: api)
-        self.viewModel = viewModel
-        lastSnapshot = LiveRenderSnapshot(viewModel)
-        cancellable = viewModel.objectWillChange.sink { [weak self] _ in
-            Task { @MainActor [weak self, weak viewModel] in
-                guard let self, let viewModel else { return }
-                let snapshot = LiveRenderSnapshot(viewModel)
+        feeds = [
+            .recommended: LiveViewModel(api: api),
+            .followed: LiveViewModel(api: api, source: .followed)
+        ]
+        select(.recommended)
+    }
+
+    func select(_ source: LiveFeedSource) {
+        guard let feed = feeds[source], viewModel !== feed else { return }
+        viewModel = feed
+        lastSnapshot = LiveRenderSnapshot(feed)
+        cancellable = feed.objectWillChange.sink { [weak self, weak feed] _ in
+            Task { @MainActor in
+                guard let self, let feed, self.viewModel === feed else { return }
+                let snapshot = LiveRenderSnapshot(feed)
                 guard snapshot != self.lastSnapshot else { return }
                 self.lastSnapshot = snapshot
                 self.objectWillChange.send()
@@ -34,18 +57,27 @@ final class LiveViewModel: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published private(set) var loadMoreMessage: String?
     @Published private(set) var roomsRevision = 0
+    @Published private(set) var hasMore = false
+    @Published private(set) var accountRevision = 0
 
+    let source: LiveFeedSource
     private let api: BiliAPIClient
+    private var accountChanges: AnyCancellable?
     private var page = 1
-    private var hasMore = true
     private var generation = 0
     private var refreshIndex = 0
     private let pageSize = 20
     private var imagePrefetchTask: Task<Void, Never>?
     private var cachedInitialRefreshTask: Task<Void, Never>?
 
-    init(api: BiliAPIClient) {
+    init(api: BiliAPIClient, source: LiveFeedSource = .recommended) {
         self.api = api
+        self.source = source
+        if source == .followed {
+            accountChanges = api.sessionStore.$playbackCredentialVersion
+                .dropFirst()
+                .sink { [weak self] revision in self?.resetFollowedFeed(accountRevision: revision) }
+        }
     }
 
     deinit {
@@ -53,20 +85,30 @@ final class LiveViewModel: ObservableObject {
         cachedInitialRefreshTask?.cancel()
     }
 
-    var emptyTitle: String {
-        "暂无直播"
+    var requiresLogin: Bool {
+        source == .followed && !api.sessionStore.isLoggedIn
     }
 
-    var emptyMessage: String {
-        if case .failed(let message) = state {
-            return message
-        }
-        return "下拉刷新或稍后再来看看。"
+    var emptyTitle: String {
+        source == .followed ? "关注的 UP 主暂未开播" : "暂无推荐直播"
+    }
+
+    private func resetFollowedFeed(accountRevision revision: Int) {
+        generation &+= 1
+        imagePrefetchTask?.cancel()
+        rooms = []
+        page = 1
+        hasMore = false
+        isLoadingMore = false
+        isRefreshing = false
+        loadMoreMessage = nil
+        state = .idle
+        accountRevision = revision
     }
 
     func loadInitial() async {
-        guard rooms.isEmpty, !state.isLoading else { return }
-        if let cachedRooms = await LiveFeedWarmCache.shared.rooms() {
+        guard !requiresLogin, rooms.isEmpty, !state.isLoading else { return }
+        if source == .recommended, let cachedRooms = await LiveFeedWarmCache.shared.rooms() {
             rooms = cachedRooms
             state = .loaded
             scheduleImagePrefetch(for: cachedRooms)
@@ -77,15 +119,10 @@ final class LiveViewModel: ObservableObject {
     }
 
     func refresh() async {
-        guard !isRefreshing else { return }
+        guard !requiresLogin, !isRefreshing else { return }
         cachedInitialRefreshTask?.cancel()
         cachedInitialRefreshTask = nil
         await loadFirstPage(isUserInitiated: true)
-    }
-
-    func loadMoreIfNeeded(current room: LiveRoom) async {
-        guard rooms.last?.id == room.id else { return }
-        await loadMore()
     }
 
     private func loadFirstPage(isUserInitiated: Bool) async {
@@ -111,8 +148,8 @@ final class LiveViewModel: ObservableObject {
         )
     }
 
-    private func loadMore() async {
-        guard hasMore, !state.isLoading, !isLoadingMore else { return }
+    func loadMore() async {
+        guard !requiresLogin, hasMore, !state.isLoading, !isLoadingMore else { return }
         let currentGeneration = generation
         let nextPage = page
         loadMoreMessage = nil
@@ -145,43 +182,69 @@ final class LiveViewModel: ObservableObject {
         }
 
         do {
-            let fetchedRooms = try await api.fetchLiveRooms(
-                page: targetPage,
-                refreshIndex: targetRefreshIndex
-            )
-            guard targetGeneration == generation else { return }
+            var updatedRooms = reset ? [] : previousRooms
+            let startingCount = updatedRooms.count
+            var nextPage = targetPage
+            var canContinue = true
 
-            if reset {
-                rooms = Self.uniqued(fetchedRooms)
-                await LiveFeedWarmCache.shared.store(rooms)
-            } else {
-                rooms = Self.appendingUnique(fetchedRooms, to: rooms)
+            // A page can contain only duplicate recommendations or offline followed accounts.
+            for _ in 0..<3 {
+                let result = try await fetchPage(nextPage, refreshIndex: targetRefreshIndex)
+                try Task.checkCancellation()
+                guard targetGeneration == generation else { return }
+                updatedRooms = Self.appendingUnique(result.rooms, to: updatedRooms)
+                nextPage += 1
+                canContinue = result.hasMore && (result.liveCount.map { updatedRooms.count < $0 } ?? true)
+                if !canContinue || updatedRooms.count > startingCount { break }
             }
 
-            scheduleImagePrefetch(for: reset ? rooms : fetchedRooms)
-            page = targetPage + 1
-            hasMore = fetchedRooms.count >= pageSize
+            if rooms != updatedRooms {
+                rooms = updatedRooms
+            }
+            page = nextPage
+            hasMore = canContinue
+            if canContinue && updatedRooms.count == startingCount {
+                loadMoreMessage = "暂未获取到新的直播间"
+            }
             state = .loaded
+            scheduleImagePrefetch(for: Array(updatedRooms.dropFirst(startingCount)))
+            if reset, source == .recommended {
+                await LiveFeedWarmCache.shared.store(updatedRooms)
+            }
         } catch {
             guard targetGeneration == generation else { return }
-            let message = error.localizedDescription
-            if reset, !previousRooms.isEmpty {
-                rooms = previousRooms
+            if Task.isCancelled || error is CancellationError {
+                state = previousRooms.isEmpty ? .idle : .loaded
+            } else if reset, !previousRooms.isEmpty {
                 page = previousPage
                 hasMore = previousHasMore
-                loadMoreMessage = "刷新失败，已保留当前推荐"
+                loadMoreMessage = "刷新失败，已保留当前直播列表"
                 state = .loaded
-            } else if reset || rooms.isEmpty {
-                state = .failed(message)
+            } else if reset {
+                page = 1
+                hasMore = false
+                state = .failed(error.localizedDescription)
             } else {
-                loadMoreMessage = "加载更多失败，稍后再试"
+                loadMoreMessage = "加载更多失败"
                 state = .loaded
             }
         }
     }
 
-    private static func uniqued(_ rooms: [LiveRoom]) -> [LiveRoom] {
-        appendingUnique(rooms, to: [])
+    private func fetchPage(
+        _ page: Int,
+        refreshIndex: Int
+    ) async throws -> (rooms: [LiveRoom], hasMore: Bool, liveCount: Int?) {
+        switch source {
+        case .recommended:
+            let rooms = try await api.fetchLiveRooms(page: page, refreshIndex: refreshIndex)
+            return (rooms, !rooms.isEmpty, nil)
+        case .followed:
+            let result = try await api.fetchFollowedLiveRooms(page: page, pageSize: pageSize)
+            let rooms = result.roomList.filter { $0.roomID > 0 && $0.isLive }
+            let hasMore = result.totalPages.map { page < $0 } ?? !result.roomList.isEmpty
+            return (rooms, hasMore, result.liveCount)
+        }
     }
 
     private func refreshCachedInitialPage() {
@@ -205,47 +268,20 @@ final class LiveViewModel: ObservableObject {
 
     private func scheduleImagePrefetch(for rooms: [LiveRoom]) {
         imagePrefetchTask?.cancel()
-        let environment = PlaybackEnvironment.current
-        let plan = imagePrefetchPlan(for: rooms, limit: environment.shouldPreferConservativePlayback ? 6 : 10)
-        guard !plan.coverSources.isEmpty || !plan.avatarSources.isEmpty else { return }
-        imagePrefetchTask = Task(priority: .utility) {
-            async let coverPrefetch: Void = RemoteImageCache.shared.prefetch(
-                plan.coverSources,
-                targetPixelSize: 420,
-                maximumConcurrentLoads: environment.shouldPreferConservativePlayback ? 1 : 2
-            )
-            async let avatarPrefetch: Void = RemoteImageCache.shared.prefetch(
-                plan.avatarSources,
-                targetPixelSize: 56,
-                maximumConcurrentLoads: 1
-            )
-            _ = await (coverPrefetch, avatarPrefetch)
-        }
-    }
-
-    private func imagePrefetchPlan(
-        for rooms: [LiveRoom],
-        limit: Int
-    ) -> (coverSources: [RemoteImageSource], avatarSources: [RemoteImageSource]) {
+        let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
         var seenCovers = Set<String>()
-        var seenAvatars = Set<String>()
-        var coverSources = [RemoteImageSource]()
-        var avatarSources = [RemoteImageSource]()
-
-        for room in rooms.prefix(limit) {
-            if let coverSource = coverSource(for: room),
-               seenCovers.insert(coverSource.identity).inserted {
-                coverSources.append(coverSource.source)
-            }
-
-            if let face = room.face?.normalizedBiliURL(),
-               let url = URL(string: face.biliAvatarThumbnailURL(size: 56)),
-               seenAvatars.insert(face).inserted {
-                avatarSources.append(RemoteImageSource(url: url, fallbackURL: URL(string: face)))
-            }
+        let coverSources = rooms.prefix(conservative ? 6 : 10).compactMap { room -> RemoteImageSource? in
+            guard let cover = coverSource(for: room), seenCovers.insert(cover.identity).inserted else { return nil }
+            return cover.source
         }
-
-        return (coverSources, avatarSources)
+        guard !coverSources.isEmpty else { return }
+        imagePrefetchTask = Task(priority: .utility) {
+            await RemoteImageCache.shared.prefetch(
+                coverSources,
+                targetPixelSize: 420,
+                maximumConcurrentLoads: conservative ? 1 : 2
+            )
+        }
     }
 
     private func coverSource(for room: LiveRoom) -> (identity: String, source: RemoteImageSource)? {
@@ -279,6 +315,7 @@ private struct LiveRenderSnapshot: Equatable {
     let firstRoomID: Int?
     let lastRoomID: Int?
     let roomsRevision: Int
+    let accountRevision: Int
 
     init(_ viewModel: LiveViewModel) {
         state = viewModel.state
@@ -289,5 +326,6 @@ private struct LiveRenderSnapshot: Equatable {
         firstRoomID = viewModel.rooms.first?.roomID
         lastRoomID = viewModel.rooms.last?.roomID
         roomsRevision = viewModel.roomsRevision
+        accountRevision = viewModel.accountRevision
     }
 }

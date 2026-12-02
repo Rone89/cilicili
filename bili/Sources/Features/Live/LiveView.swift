@@ -21,7 +21,12 @@ struct LiveView: View {
         )
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                LiveRefreshToolbarButton(isLoading: isLoading, onRefresh: refresh)
+                LiveRefreshToolbarButton(
+                    isLoading: isLoading,
+                    source: holder.selectedSource,
+                    requiresLogin: holder.viewModel?.requiresLogin == true,
+                    onRefresh: refresh
+                )
             }
         }
         .toolbarVisibility(.visible, for: .navigationBar)
@@ -44,7 +49,12 @@ struct LiveFeedScreenContent: View {
 
     var body: some View {
         if let viewModel = holder.viewModel {
-            LiveFeedView(viewModel: viewModel, showsNativeRefreshButton: false)
+            LiveFeedView(
+                viewModel: viewModel,
+                showsNativeRefreshButton: false,
+                sourceSelection: Binding(get: { holder.selectedSource }, set: holder.select)
+            )
+            .id(viewModel.source)
         } else {
             ScrollView {
                 LiveFeedSkeletonList()

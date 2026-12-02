@@ -101,6 +101,7 @@ nonisolated struct LiveRoom: Identifiable, Decodable, Hashable {
         case parentAreaNameAlt = "parent_area_name"
         case parentAreaNameV2 = "parent_area_v2_name"
         case userCover = "user_cover"
+        case roomCover = "room_cover"
         case systemCover = "system_cover"
     }
 
@@ -117,6 +118,7 @@ nonisolated struct LiveRoom: Identifiable, Decodable, Hashable {
         cover =
             try container.decodeIfPresent(String.self, forKey: .cover)
             ?? container.decodeIfPresent(String.self, forKey: .userCover)
+            ?? container.decodeIfPresent(String.self, forKey: .roomCover)
         keyframe =
             try container.decodeIfPresent(String.self, forKey: .keyframe)
             ?? container.decodeIfPresent(String.self, forKey: .systemCover)
@@ -426,16 +428,26 @@ nonisolated struct LiveAnchorRelationInfo: Decodable, Hashable {
 }
 
 nonisolated struct FollowedLiveRoomsData: Decodable {
-    let list: [LiveRoom]?
-    let rooms: [LiveRoom]?
+    let roomList: [LiveRoom]
+    let totalPages: Int?
+    let liveCount: Int?
 
     enum CodingKeys: String, CodingKey {
         case list
         case rooms = "room_list"
+        case totalPage
+        case totalPageAlt = "total_page"
+        case liveCount = "live_count"
     }
 
-    var roomList: [LiveRoom] {
-        list ?? rooms ?? []
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        roomList = try container.decodeIfPresent([LiveRoom].self, forKey: .list)
+            ?? container.decodeIfPresent([LiveRoom].self, forKey: .rooms)
+            ?? []
+        totalPages = container.decodeLossyIntIfPresent(forKey: .totalPage)
+            ?? container.decodeLossyIntIfPresent(forKey: .totalPageAlt)
+        liveCount = container.decodeLossyIntIfPresent(forKey: .liveCount)
     }
 }
 

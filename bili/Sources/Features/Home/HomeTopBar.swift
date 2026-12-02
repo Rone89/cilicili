@@ -39,7 +39,9 @@ struct HomeTopBar: ToolbarContent {
         if let liveViewModel {
             ToolbarItem(placement: .topBarTrailing) {
                 LiveRefreshToolbarButton(
-                    isLoading: liveViewModel.isRefreshing || (liveViewModel.rooms.isEmpty && liveViewModel.state.isLoading)
+                    isLoading: liveViewModel.isRefreshing || (liveViewModel.rooms.isEmpty && liveViewModel.state.isLoading),
+                    source: liveViewModel.source,
+                    requiresLogin: liveViewModel.requiresLogin
                 ) {
                     Task { await liveViewModel.refresh() }
                 }
