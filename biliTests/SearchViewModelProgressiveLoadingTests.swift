@@ -120,6 +120,8 @@ private actor SearchAPIStub: SearchAPIProviding {
 
     func fetchSearchSuggest(term: String) async throws -> [SearchSuggestItem] { [] }
 
+    func searchLiveRooms(keyword: String, page: Int) async throws -> [SearchLiveRoomItem] { [] }
+
     func searchVideos(keyword: String, page: Int, order: String?) async throws -> [VideoItem] {
         requestedScopes.append(.video)
         if keyword == "旧关键词" {

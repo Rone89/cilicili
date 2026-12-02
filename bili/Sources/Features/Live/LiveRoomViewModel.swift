@@ -144,6 +144,11 @@ final class LiveRoomViewModel: ObservableObject {
         startLoading()
     }
 
+    func adoptRetainedPlayerViewModel(_ player: PlayerStateViewModel) {
+        playerViewModel = player
+        state = .loaded
+    }
+
     func stopPlaybackForNavigation() {
         stopCurrentLoadAndPlayback()
         streamCandidates = []

@@ -178,6 +178,9 @@ struct RootTabView: View {
             PictureInPictureRestoreCoordinator.shared.restoreHandler = { video in
                 await restoreVideoPlaybackUIForPictureInPicture(video)
             }
+            PictureInPictureRestoreCoordinator.shared.restoreLiveRoomHandler = { room in
+                await restoreLiveRoomPlaybackUIForPictureInPicture(room)
+            }
             hostedRootTabs = runtimeSettings.visibleRootTabs
             mineViewModelHolder.configure(
                 api: dependencies.api,

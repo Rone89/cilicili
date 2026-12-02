@@ -309,6 +309,18 @@ struct LivePlayerMoreControlsContent: View {
                 }
             }
 
+            if viewModel.playerViewModel != nil {
+                Button {
+                    viewModel.playerViewModel?.togglePictureInPicture()
+                } label: {
+                    LivePlayerMoreControlsRow(
+                        title: "画中画",
+                        systemImage: "pip.enter",
+                        value: nil
+                    )
+                }
+            }
+
             Button {
                 viewModel.showLivePlaybackDiagnostics()
             } label: {
@@ -418,6 +430,18 @@ private struct LiveCompactSettingsMenu: View {
             }
 
             Divider()
+
+            if viewModel.playerViewModel != nil {
+                Button {
+                    viewModel.playerViewModel?.togglePictureInPicture()
+                } label: {
+                    LivePlayerMoreControlsRow(
+                        title: "画中画",
+                        systemImage: "pip.enter",
+                        value: nil
+                    )
+                }
+            }
 
             Button {
                 viewModel.showLivePlaybackDiagnostics()

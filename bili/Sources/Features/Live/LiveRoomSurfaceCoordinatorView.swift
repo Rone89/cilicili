@@ -567,7 +567,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             presentation: configuration.presentation,
             isLayoutTransitioning: configuration.isLayoutTransitioning,
             isSecondaryControlsPresented: configuration.isSecondaryControlsPresented,
-            isPictureInPictureEnabled: libraryStore.pictureInPictureEnabled,
+            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController,
             actions: context.lifecycleActions
         )
         .onChange(of: state.isBareSurfaceTransitionActive) { _, isActive in
@@ -680,7 +680,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             historyCID: nil,
             historyDuration: nil,
             configuration: configuration,
-            isPictureInPictureEnabled: libraryStore.pictureInPictureEnabled,
+            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController,
             videoGravity: .resizeAspect,
             holdCurrentFrameForSeek: holdCurrentFrameForSeek,
             prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,

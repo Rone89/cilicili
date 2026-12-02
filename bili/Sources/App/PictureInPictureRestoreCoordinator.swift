@@ -5,6 +5,7 @@ final class PictureInPictureRestoreCoordinator {
     static let shared = PictureInPictureRestoreCoordinator()
 
     var restoreHandler: ((VideoItem) async -> Bool)?
+    var restoreLiveRoomHandler: ((LiveRoom) async -> Bool)?
     private var pendingRestore: PendingRestore?
 
     private init() {}
@@ -25,6 +26,11 @@ final class PictureInPictureRestoreCoordinator {
             pendingRestore = nil
         }
         return didRestore
+    }
+
+    func restoreLiveRoomUI(for room: LiveRoom) async -> Bool {
+        guard let restoreLiveRoomHandler else { return false }
+        return await restoreLiveRoomHandler(room)
     }
 
     private struct PendingRestore {

@@ -427,7 +427,7 @@ private struct SearchScopedResultSkeletonRow: View {
             SearchNonVideoResultSkeletonRow(style: .media)
         case .article:
             SearchNonVideoResultSkeletonRow(style: .article)
-        case .video:
+        case .video, .live:
             SearchVideoResultSkeletonRow()
         }
     }

@@ -22,6 +22,7 @@ final class SystemMiniPlayerCoordinator {
         let recordsPlaybackHistory: Bool
         let api: BiliAPIClient
         let libraryStore: LibraryStore
+        var liveRoom: LiveRoom? = nil
         var isRestoringUserInterface = false
         var hasPictureInPictureStarted = false
     }
@@ -46,8 +47,30 @@ final class SystemMiniPlayerCoordinator {
     private init() {}
 
     func hasRetainedSession(for targetVideo: VideoItem) -> Bool {
-        guard let session = activeSession else { return false }
+        guard let session = activeSession, session.liveRoom == nil else { return false }
         return Self.matches(session: session, targetVideo: targetVideo)
+    }
+
+    func hasRetainedLiveSession(for roomID: Int) -> Bool {
+        guard let session = activeSession, let liveRoom = session.liveRoom else { return false }
+        return liveRoom.roomID == roomID
+    }
+
+    func claimLiveSessionIfMatching(roomID: Int) -> RetainedSession? {
+        guard let session = activeSession else { return nil }
+        guard session.liveRoom?.roomID == roomID else {
+            stopActiveMiniPlayer()
+            return nil
+        }
+
+        activeSession = nil
+        let player = session.playerViewModel
+        player.onPictureInPictureDidStart = nil
+        player.onPictureInPictureDidStop = nil
+        player.onPictureInPictureFailedToStart = nil
+        player.beginSurfaceMigrationHold()
+        detachStagingContainer(for: player, waitsForAdoptedSurfaceAttachment: true)
+        return session
     }
 
     func canStartMiniPlayer(for playerViewModel: PlayerStateViewModel?) -> Bool {
@@ -235,7 +258,12 @@ final class SystemMiniPlayerCoordinator {
 
             session.isRestoringUserInterface = true
             self.activeSession = session
-            let didRestore = await PictureInPictureRestoreCoordinator.shared.restorePlaybackUI(for: session.video)
+            let didRestore: Bool
+            if let liveRoom = session.liveRoom {
+                didRestore = await PictureInPictureRestoreCoordinator.shared.restoreLiveRoomUI(for: liveRoom)
+            } else {
+                didRestore = await PictureInPictureRestoreCoordinator.shared.restorePlaybackUI(for: session.video)
+            }
             PlayerMetricsLog.diagnostic("miniPlayer restoreUICompleted id=\(session.video.bvid) didRestore=\(didRestore)")
             if !didRestore {
                 if var latest = self.activeSession, latest.playerViewModel === player {

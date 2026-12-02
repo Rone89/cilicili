@@ -34,6 +34,11 @@ extension BiliAPIClient {
             .filter { $0.articleID > 0 }
     }
 
+    func searchLiveRooms(keyword: String, page: Int = 1) async throws -> [SearchLiveRoomItem] {
+        try await searchTypedResults(keyword: keyword, searchType: "live_room", page: page)
+            .filter { $0.roomID > 0 }
+    }
+
     private func searchTypedResults<Result: Decodable & Sendable>(
         keyword: String,
         searchType: String,

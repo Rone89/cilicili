@@ -8555,3 +8555,78 @@ extension KeyedDecodingContainer {
         return nil
     }
 }
+
+
+nonisolated struct SearchLiveRoomItem: Identifiable, Decodable, Hashable, Sendable {
+    let roomID: Int
+    let uid: Int
+    let uname: String
+    let uface: String?
+    let title: String
+    let cover: String?
+    let userCover: String?
+    let online: Int?
+    let cateName: String?
+    let liveStatus: Int?
+
+    var id: Int { roomID }
+
+    enum CodingKeys: String, CodingKey {
+        case roomID = "roomid"
+        case uid
+        case uname
+        case uface
+        case title
+        case cover
+        case userCover = "user_cover"
+        case online
+        case cateName = "cate_name"
+        case liveStatus = "live_status"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        roomID = (try? container.decodeIfPresent(Int.self, forKey: .roomID)) ?? 0
+        uid = (try? container.decodeIfPresent(Int.self, forKey: .uid)) ?? 0
+        uname = Self.stripHTML(try? container.decodeIfPresent(String.self, forKey: .uname)) ?? ""
+        uface = try? container.decodeIfPresent(String.self, forKey: .uface)
+        title = Self.stripHTML(try? container.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        cover = try? container.decodeIfPresent(String.self, forKey: .cover)
+        userCover = try? container.decodeIfPresent(String.self, forKey: .userCover)
+        online = try? container.decodeIfPresent(Int.self, forKey: .online)
+        cateName = Self.stripHTML(try? container.decodeIfPresent(String.self, forKey: .cateName))
+        liveStatus = try? container.decodeIfPresent(Int.self, forKey: .liveStatus)
+    }
+
+    private static func stripHTML(_ value: String?) -> String? {
+        value?.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+    }
+
+    var resolvedCoverURL: URL? {
+        let raw = [userCover, cover, uface]
+            .compactMap { $0 }
+            .first { !$0.isEmpty }
+        return raw.flatMap { URL(string: $0.normalizedBiliURL()) }
+    }
+
+    var resolvedFaceURL: URL? {
+        guard let uface, !uface.isEmpty else { return nil }
+        return URL(string: uface.normalizedBiliURL())
+    }
+
+    func asLiveRoom() -> LiveRoom {
+        LiveRoom(
+            roomID: roomID,
+            title: title,
+            uname: uname,
+            uid: uid,
+            face: uface,
+            cover: userCover ?? cover ?? "",
+            keyframe: nil,
+            online: online,
+            areaName: cateName,
+            parentAreaName: nil,
+            liveStatus: liveStatus ?? 1
+        )
+    }
+}

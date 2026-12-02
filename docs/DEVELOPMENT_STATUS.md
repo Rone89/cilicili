@@ -6396,3 +6396,8 @@
 - **Build 290 iPhone 竖屏边距统一为 16pt（2026-12-02）**：将 `LibraryStore.regularPageHorizontalInset` 从 `20` 统一为 `16`，使 18 Pro Max（`440pt`）及所有 iPhone 竖屏下的首页、动态、直播、搜索、UP 主主页、视频详情评论区统一使用 `16pt` 左右边距。模拟器回归 `DynamicInteractionAndDetailTests` 15/15 通过。
 - **Build 291 真机安装（2026-12-02）**：已通过 `SKIP_BUILD=1 ./scripts/install_device.sh` 将 Release `2.0.1 (291)` 安装并拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
 - **Build 292 我的页显示构建号与未签名 IPA 打包（2026-12-02）**：在 `MineAboutSection.swift` 的 `versionText` 中于版本号后追加显示构建号（`2.0.1 (292)`）；已通过 `./Scripts/build-release-unsigned-ipa.sh` 打包未签名 Release IPA（`build/release-unsigned-ipa/bili-release-unsigned.ipa`，SHA-256：`d895a83155d507751b787f8a6d68f881c627a93ead4282c97bf6afe24283093f`）。
+- **Build 293 直播后台播放、应用外/应用内画中画与搜索直播间（2026-12-02）**：
+  - **直播后台播放与应用外画中画**：`LiveRoomSurfaceCoordinatorView` 改用 `libraryStore.allowsPictureInPictureController` 控制 PiP 生命周期；`LivePlayerMoreControlsContent` 新增「画中画」菜单入口。
+  - **直播应用内画中画**：扩展 `PictureInPictureRestoreCoordinator` 与 `SystemMiniPlayerCoordinator.RetainedSession` 支持 `liveRoom: LiveRoom?`；在 `LiveRoomViewModelHolder` / `LiveRoomDetailView` 退出直播间时自动移交系统 PiP 小窗，点击小窗通过 `RootTabViewActions.restoreLiveRoomPlaybackUIForPictureInPicture` 恢复直播间并接管原 `PlayerStateViewModel`。
+  - **搜索直播间**：`SearchScope` 新增 `.live`（「直播」），`BiliAPIClient+Search` 新增 `searchLiveRooms`（`search_type=live_room`），`BiliModels` 新增 `SearchLiveRoomItem`，`SearchRouteRows` 新增 `SearchLiveRoomResultRow` 并支持点击跳转直播间。
+  - **模拟器回归（Build 293，iPhone 18 Pro Max / iOS 27.0）**：`SystemMiniPlayerCoordinatorTests`（20/20）与 `SearchViewModelProgressiveLoadingTests`（5/5）共 25/25 通过，0 失败。真机端直播后台播放、PiP 与实时搜索待安装验收。

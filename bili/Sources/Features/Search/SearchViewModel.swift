@@ -39,6 +39,7 @@ enum SearchSortOrder: String, CaseIterable, Identifiable, Hashable {
 
 enum SearchScope: String, CaseIterable, Identifiable, Hashable, Sendable {
     case video
+    case live
     case bangumi
     case movie
     case article
@@ -50,6 +51,8 @@ enum SearchScope: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .video:
             return "视频"
+        case .live:
+            return "直播"
         case .bangumi:
             return "番剧"
         case .movie:
@@ -65,6 +68,8 @@ enum SearchScope: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .video:
             return "play.rectangle"
+        case .live:
+            return "dot.radiowaves.left.and.right"
         case .bangumi:
             return "play.tv"
         case .movie:
@@ -83,6 +88,7 @@ enum SearchScope: String, CaseIterable, Identifiable, Hashable, Sendable {
 
 enum SearchResultItem: Identifiable, Hashable, Sendable {
     case video(VideoItem)
+    case live(SearchLiveRoomItem)
     case user(SearchUserItem)
     case bangumi(SearchMediaItem)
     case movie(SearchMediaItem)
@@ -92,6 +98,8 @@ enum SearchResultItem: Identifiable, Hashable, Sendable {
         switch self {
         case .video(let video):
             return "video-\(video.id)"
+        case .live(let room):
+            return "live-\(room.roomID)"
         case .user(let user):
             return "user-\(user.id)"
         case .bangumi(let media):
@@ -107,6 +115,8 @@ enum SearchResultItem: Identifiable, Hashable, Sendable {
         switch self {
         case .video:
             return "视频"
+        case .live:
+            return "直播"
         case .user:
             return "UP主"
         case .bangumi:
@@ -122,6 +132,8 @@ enum SearchResultItem: Identifiable, Hashable, Sendable {
         switch self {
         case .video:
             return "play.rectangle"
+        case .live:
+            return "dot.radiowaves.left.and.right"
         case .user:
             return "person.crop.circle"
         case .bangumi:
@@ -138,6 +150,7 @@ nonisolated protocol SearchAPIProviding: Sendable {
     func fetchHotSearch() async throws -> [HotSearchItem]
     func fetchSearchSuggest(term: String) async throws -> [SearchSuggestItem]
     func searchVideos(keyword: String, page: Int, order: String?) async throws -> [VideoItem]
+    func searchLiveRooms(keyword: String, page: Int) async throws -> [SearchLiveRoomItem]
     func searchUsers(keyword: String, page: Int) async throws -> [SearchUserItem]
     func searchBangumi(keyword: String, page: Int) async throws -> [SearchMediaItem]
     func searchMovies(keyword: String, page: Int) async throws -> [SearchMediaItem]
@@ -386,6 +399,9 @@ final class SearchViewModel: ObservableObject {
         case .video:
             return try await api.searchVideos(keyword: keyword, page: page, order: order.apiValue)
                 .map(SearchResultItem.video)
+        case .live:
+            return try await api.searchLiveRooms(keyword: keyword, page: page)
+                .map(SearchResultItem.live)
         case .bangumi:
             return try await api.searchBangumi(keyword: keyword, page: page)
                 .map(SearchResultItem.bangumi)
@@ -461,6 +477,9 @@ final class SearchViewModel: ObservableObject {
                       let url = URL(string: pic.biliCoverThumbnailURL(width: 480, height: 270))
                 else { return nil }
                 return RemoteImageSource(url: url, fallbackURL: URL(string: pic))
+            case .live(let room):
+                guard let url = room.resolvedCoverURL else { return nil }
+                return RemoteImageSource(url: url)
             case .bangumi(let media), .movie(let media):
                 guard let cover = media.cover?.normalizedBiliURL(),
                       let url = URL(string: cover)

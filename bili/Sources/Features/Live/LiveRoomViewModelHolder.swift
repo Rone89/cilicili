@@ -9,13 +9,19 @@ final class LiveRoomViewModelHolder: ObservableObject {
     private var cleanupPlayback: (@Sendable () -> Void)?
     private var lastSnapshot: LiveRoomToolbarSnapshot?
 
+    private var transferredToMiniPlayer = false
+
     func configure(room: LiveRoom, api: BiliAPIClient, libraryStore: LibraryStore) {
         guard viewModel == nil else { return }
-        SystemMiniPlayerCoordinator.shared.stopActiveMiniPlayer()
+        let retainedSession = SystemMiniPlayerCoordinator.shared.claimLiveSessionIfMatching(roomID: room.roomID)
         let viewModel = LiveRoomViewModel(seedRoom: room, api: api, libraryStore: libraryStore)
+        if let retainedSession {
+            viewModel.adoptRetainedPlayerViewModel(retainedSession.playerViewModel)
+        }
         self.viewModel = viewModel
-        cleanupPlayback = { [viewModel] in
-            Task { @MainActor [viewModel] in
+        cleanupPlayback = { [weak self, viewModel] in
+            Task { @MainActor [weak self, viewModel] in
+                guard self?.transferredToMiniPlayer != true else { return }
                 viewModel.stopPlaybackForNavigation()
             }
         }
@@ -29,6 +35,51 @@ final class LiveRoomViewModelHolder: ObservableObject {
                 self.objectWillChange.send()
             }
         }
+    }
+
+    func transferToMiniPlayerIfPossible(room: LiveRoom, api: BiliAPIClient, libraryStore: LibraryStore) -> Bool {
+        guard !transferredToMiniPlayer,
+              libraryStore.autoPictureInPictureOnExitEnabled,
+              let viewModel,
+              let playerViewModel = viewModel.playerViewModel,
+              SystemMiniPlayerCoordinator.shared.canStartMiniPlayer(for: playerViewModel)
+        else { return false }
+
+        let placeholderVideo = VideoItem(
+            bvid: "LIVE-\(room.roomID)",
+            aid: nil,
+            title: viewModel.title.isEmpty ? room.title : viewModel.title,
+            pic: room.cover,
+            desc: nil,
+            duration: nil,
+            pubdate: nil,
+            owner: viewModel.anchorOwner,
+            stat: nil,
+            cid: nil,
+            pages: nil,
+            dimension: nil,
+            isChargingExclusive: false
+        )
+        let session = SystemMiniPlayerCoordinator.RetainedSession(
+            video: placeholderVideo,
+            selectedCID: nil,
+            playVariants: [],
+            selectedPlayVariant: nil,
+            currentPlayURLData: nil,
+            isDanmakuEnabled: viewModel.isDanmakuEnabled,
+            hasResolvedDetailMetadata: true,
+            stablePlayerIdentity: "live-\(room.roomID)",
+            playerViewModel: playerViewModel,
+            recordsPlaybackHistory: false,
+            api: api,
+            libraryStore: libraryStore,
+            liveRoom: room
+        )
+        guard SystemMiniPlayerCoordinator.shared.beginMiniPlayer(with: session) else {
+            return false
+        }
+        transferredToMiniPlayer = true
+        return true
     }
 
     deinit {

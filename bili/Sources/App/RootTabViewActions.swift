@@ -207,6 +207,25 @@ extension RootTabView {
         }
     }
 
+    func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {
+        AppOrientationLock.restorePortrait()
+        didConsumeStartupLiveRoom = true
+        let targetCount = activeRootNavigationPathCount + 1
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            appendActiveRootRoute(room)
+        }
+        for _ in 0..<20 {
+            if activeRootNavigationPathCount >= targetCount,
+               !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID) {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
+    }
+
     func restoreVideoPlaybackUIForPictureInPicture(_ video: VideoItem) async -> Bool {
         AppOrientationLock.restorePortrait()
 

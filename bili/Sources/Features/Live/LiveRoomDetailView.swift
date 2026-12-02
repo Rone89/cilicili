@@ -76,7 +76,13 @@ struct LiveRoomDetailView: View {
                 }
             },
             onDisappear: {
-                holder.viewModel?.stopPlaybackForNavigation()
+                if !holder.transferToMiniPlayerIfPossible(
+                    room: seedRoom,
+                    api: dependencies.api,
+                    libraryStore: dependencies.libraryStore
+                ) {
+                    holder.viewModel?.stopPlaybackForNavigation()
+                }
             }
         )
     }
