@@ -30,7 +30,7 @@ struct MineContentView: View {
         .tint(appTintColor)
         .formStyle(.grouped)
         .contentMargins(.top, 0, for: .scrollContent)
-        .standardPageHorizontalContentMargins()
+        .standardPageHorizontalContentMargins(LibraryStore.standardPageHorizontalInset)
         .formScrollsToTopOnRootTabReselection()
         .onScrollGeometryChange(for: MineTitleScrollSample.self) { geometry in
             MineTitleScrollSample(

@@ -7,10 +7,7 @@ struct DynamicFeedSkeletonScrollContent: View {
     var body: some View {
         GeometryReader { proxy in
             let metrics = DynamicFeedLayoutGeometry.resolve(
-                containerSize: CGSize(
-                    width: AdaptiveLayoutPolicy.safeContentWidth(for: proxy).rounded(.down),
-                    height: proxy.size.height
-                ),
+                containerSize: proxy.size,
                 horizontalSizeClass: horizontalSizeClass,
                 layoutMode: layoutMode
             )

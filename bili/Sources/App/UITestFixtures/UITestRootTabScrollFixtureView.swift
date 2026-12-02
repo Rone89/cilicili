@@ -160,12 +160,7 @@ struct UITestRootTabScrollFixtureView: View {
                 LazyVStack { ForEach(1...60, id: \.self) { Text("首页内容 \($0)").frame(height: 120) } }
             }
         case .dynamic:
-            DynamicFeedScreenContent(
-                api: api,
-                viewModel: dynamic,
-                topUploaderStripViewModel: dynamic,
-                isLoggedIn: true
-            )
+            DynamicFeedScrollContent(api: api, viewModel: dynamic, isLoggedIn: true, contentWidth: 360, horizontalInset: 20)
         case .live:
             LiveFeedView(viewModel: live)
         case .search:

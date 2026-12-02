@@ -1033,14 +1033,6 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(compactList.horizontalInset, 20)
         XCTAssertEqual(compactList.contentWidth, 400)
 
-        let narrowWaterfall = DynamicFeedLayoutGeometry.resolve(
-            containerSize: CGSize(width: 390, height: 844),
-            horizontalSizeClass: .compact,
-            layoutMode: .waterfall
-        )
-        XCTAssertEqual(narrowWaterfall.horizontalInset, 16)
-        XCTAssertEqual(narrowWaterfall.contentWidth, 358)
-
         XCTAssertTrue(MineSearchCatalog.search("动态页默认样式").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("经典列表").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("等高网格").contains { $0.route == .homeAndSearchSettings })

@@ -329,53 +329,50 @@ enum FeedTypography {
 
 private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
     nonisolated private struct Metrics: Equatable, Sendable {
-        let leadingMargin: CGFloat
+        let contentWidth: CGFloat
         let trailingChromeClearance: CGFloat
     }
 
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var metrics: Metrics?
-    let baseInset: CGFloat?
+    @State private var containerWidth: CGFloat = 0
+    @State private var trailingChromeClearance: CGFloat = 0
+    let baseInset: CGFloat
     let maxContentWidth: CGFloat
 
-    func body(content: Content) -> some View {
-        let sizeClass = horizontalSizeClass
-        let baseInset = baseInset
-        let maxContentWidth = maxContentWidth
-        let leadingMargin = metrics?.leadingMargin ?? baseInset ?? LibraryStore.standardPageHorizontalInset
-        let trailingChromeClearance = metrics?.trailingChromeClearance ?? 0
+    private var resolvedMargin: CGFloat {
+        AdaptiveLayoutPolicy.readableHorizontalContentMargin(
+            containerWidth: containerWidth,
+            baseInset: baseInset,
+            maxContentWidth: maxContentWidth,
+            adaptiveEnabled: true
+        )
+    }
 
+    func body(content: Content) -> some View {
         content
             .onGeometryChange(for: Metrics.self) { proxy in
-                let width = AdaptiveLayoutPolicy.safeContentWidth(for: proxy).rounded(.down)
-                let inset = baseInset ?? AdaptiveLayoutPolicy.horizontalInset(
-                    for: width,
-                    horizontalSizeClass: sizeClass,
-                    containerHeight: proxy.size.height
-                )
-                return Metrics(
-                    leadingMargin: AdaptiveLayoutPolicy.readableHorizontalContentMargin(
-                        containerWidth: width,
-                        baseInset: inset,
-                        maxContentWidth: maxContentWidth
-                    ),
+                Metrics(
+                    contentWidth: AdaptiveLayoutPolicy.safeContentWidth(for: proxy),
                     trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
                 )
-            } action: { newMetrics in
-                metrics = newMetrics
+            } action: { metrics in
+                if abs(containerWidth - metrics.contentWidth) > 0.5 {
+                    containerWidth = metrics.contentWidth
+                }
+                if abs(trailingChromeClearance - metrics.trailingChromeClearance) > 0.5 {
+                    trailingChromeClearance = metrics.trailingChromeClearance
+                }
             }
-            .contentMargins(.leading, leadingMargin, for: .scrollContent)
-            .contentMargins(.trailing, leadingMargin + trailingChromeClearance, for: .scrollContent)
+            .contentMargins(.leading, resolvedMargin, for: .scrollContent)
+            .contentMargins(.trailing, resolvedMargin + trailingChromeClearance, for: .scrollContent)
     }
 }
 
 extension View {
     /// Applies horizontal content inset to scroll content and caps readable width
     /// on large displays (Duo unfolded landscape, iPad) while preserving full-width
-    /// scrolling and edge scroll indicators. Omit the inset to use the viewport's
-    /// adaptive page inset.
+    /// scrolling and edge scroll indicators.
     func standardPageHorizontalContentMargins(
-        _ inset: CGFloat? = nil,
+        _ inset: CGFloat,
         maxContentWidth: CGFloat = AdaptiveLayoutPolicy.formListMaxWidth
     ) -> some View {
         modifier(
