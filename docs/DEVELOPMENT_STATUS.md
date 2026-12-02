@@ -6353,3 +6353,9 @@
   - `AdaptiveLayoutUITests/testAdaptiveRootTabsAndDeveloperToggle` 1/1 通过（25.643 秒）。
   - `PlaybackDetailSharedLayoutTests` 55/55 通过；`DynamicInteractionAndDetailTests` 15/15 通过；`AdaptiveLayoutAndPlayerIdentityTests` 24/25 通过（仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败）。
 - 待真机验收：iPhone / Duo / iPad 实机上的表单卡片视觉宽度与各页切换观感。
+
+## 2026-12-02（页面左右边距统一真机安装 · Build 279）
+
+- 分支 `main`，功能提交 `14f068de` / `d191c4ec` / `d03afe21`。本节随 Build 279 版本递增提交。
+- 已验证真机安装：`make device-install` 完成 Release 2.0.1（279）编译、深度签名校验（`app.bamboo2779.brussels691`）、真机安装（`00008160-001C311028434036`）并成功拉起应用。构建日志 `build/logs/device-install-Release-20261202-192127.log`。
+- 待真机验收：实机上首页、动态、我的、直播、搜索与详情页切换时的左右边距与卡片对齐观感。
