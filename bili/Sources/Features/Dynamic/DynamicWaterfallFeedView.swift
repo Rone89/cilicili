@@ -221,26 +221,26 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
     ) -> CGFloat {
         let safeWidth = max(cardWidth, 140)
         let headline = headlineText(for: item, display: display)
-        let visualHeight: CGFloat
-        let hasVisualCover: Bool
+        let titleHeight = DynamicGridCardMetrics.headlineLineAreaHeight(for: .large)
+        let footerHeight = DynamicGridCardMetrics.titleToMetadataSpacing
+            + DynamicGridCardMetrics.metadataRowHeight(for: .large)
+            + DynamicGridCardMetrics.contentInset
+
         if let ratio = visualAspectRatio(for: item, display: display), ratio > 0 {
-            visualHeight = (safeWidth / ratio).rounded()
-            hasVisualCover = true
-        } else {
-            hasVisualCover = false
-            let style = DynamicTextOnlyCardStyle.resolve(for: headline, isUniformGrid: false)
-            switch style.tier {
-            case .ultraShort, .short:
-                visualHeight = 76
-            case .medium:
-                visualHeight = 96
-            case .long:
-                visualHeight = 122
-            }
+            let coverHeight = (safeWidth / ratio).rounded()
+            let headlineBlock = headline.isEmpty ? 0 : DynamicGridCardMetrics.coverToTitleSpacing + titleHeight
+            return coverHeight + headlineBlock + footerHeight
         }
-        let textHeight: CGFloat = (hasVisualCover && !headline.isEmpty) ? 38 : 0
-        let footerHeight: CGFloat = 34
-        return visualHeight + textHeight + footerHeight + 14
+
+        let charactersPerLine = max(Int((safeWidth - 2 * DynamicGridCardMetrics.contentInset) / 14), 1)
+        let estimatedLines = headline.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .reduce(0) { $0 + max(1, ($1.count + charactersPerLine - 1) / charactersPerLine) }
+        let lineCount = min(max(estimatedLines, 2), DynamicGridCardMetrics.textPreviewLineLimit)
+        let forwardingLabelHeight: CGFloat = item.isForward || item.original != nil ? 20 : 0
+        return titleHeight / 2 * CGFloat(lineCount)
+            + 2 * DynamicGridCardMetrics.contentInset
+            + forwardingLabelHeight
+            + footerHeight
     }
 
     static func headlineText(
@@ -284,104 +284,6 @@ final class DynamicWaterfallLayoutPlanner: ObservableObject {
     }
 }
 
-enum DynamicTextOnlyCardStyle {
-    enum Tier: Equatable {
-        case ultraShort
-        case short
-        case medium
-        case long
-    }
-
-    struct Metrics {
-        let tier: Tier
-        let fontSize: CGFloat
-        let fontWeight: Font.Weight
-        let lineSpacing: CGFloat
-        let lineLimit: Int?
-        let textAlignment: TextAlignment
-        let textFrameAlignment: Alignment
-        let containerAlignment: Alignment
-        let horizontalPadding: CGFloat
-        let verticalPadding: CGFloat
-        let waterfallMinHeight: CGFloat
-        let showsQuoteOrnament: Bool
-    }
-
-    static func resolve(for text: String, isUniformGrid: Bool) -> Metrics {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let charCount = trimmed.count
-        let newlineCount = trimmed.reduce(into: 0) { count, character in
-            if character.isNewline { count += 1 }
-        }
-
-        if charCount <= 10 && newlineCount == 0 {
-            return Metrics(
-                tier: .ultraShort,
-                fontSize: 21,
-                fontWeight: .semibold,
-                lineSpacing: 3,
-                lineLimit: 3,
-                textAlignment: .center,
-                textFrameAlignment: .center,
-                containerAlignment: .center,
-                horizontalPadding: 14,
-                verticalPadding: 14,
-                waterfallMinHeight: 76,
-                showsQuoteOrnament: true
-            )
-        }
-
-        if charCount <= 24 && newlineCount <= 1 {
-            return Metrics(
-                tier: .short,
-                fontSize: 17.5,
-                fontWeight: .semibold,
-                lineSpacing: 3.5,
-                lineLimit: 4,
-                textAlignment: .center,
-                textFrameAlignment: .center,
-                containerAlignment: .center,
-                horizontalPadding: 14,
-                verticalPadding: 14,
-                waterfallMinHeight: 78,
-                showsQuoteOrnament: true
-            )
-        }
-
-        if charCount <= 56 && newlineCount <= 2 {
-            return Metrics(
-                tier: .medium,
-                fontSize: 15,
-                fontWeight: .medium,
-                lineSpacing: 3,
-                lineLimit: isUniformGrid ? nil : 5,
-                textAlignment: .leading,
-                textFrameAlignment: .leading,
-                containerAlignment: isUniformGrid ? .center : .topLeading,
-                horizontalPadding: 12,
-                verticalPadding: 12,
-                waterfallMinHeight: 82,
-                showsQuoteOrnament: isUniformGrid
-            )
-        }
-
-        return Metrics(
-            tier: .long,
-            fontSize: 13.5,
-            fontWeight: .regular,
-            lineSpacing: 2.5,
-            lineLimit: isUniformGrid ? nil : 5,
-            textAlignment: .leading,
-            textFrameAlignment: .leading,
-            containerAlignment: .topLeading,
-            horizontalPadding: 11,
-            verticalPadding: 11,
-            waterfallMinHeight: 88,
-            showsQuoteOrnament: false
-        )
-    }
-}
-
 struct DynamicWaterfallFeedView: View {
     let api: BiliAPIClient
     let viewModel: DynamicViewModel
@@ -390,8 +292,8 @@ struct DynamicWaterfallFeedView: View {
     let columnCount: Int
     @StateObject private var planner = DynamicWaterfallLayoutPlanner()
 
-    private let columnSpacing: CGFloat = 12
-    private let rowSpacing: CGFloat = 12
+    private let columnSpacing = DynamicGridCardMetrics.columnSpacing
+    private let rowSpacing = DynamicGridCardMetrics.rowSpacing
 
     private var cardWidth: CGFloat {
         let count = CGFloat(max(1, columnCount))
@@ -442,19 +344,34 @@ struct DynamicWaterfallFeedView: View {
     }
 }
 
-enum DynamicUniformGridMetrics {
+enum DynamicGridCardMetrics {
     static let videoAspectRatio: CGFloat = 16.0 / 9.0
-    static let headlineLineAreaHeight: CGFloat = 36
-    static let headlineTopPadding: CGFloat = 9
-    static let headlineBottomPadding: CGFloat = 5
-    static let headlineTotalHeight: CGFloat = headlineLineAreaHeight + headlineTopPadding + headlineBottomPadding
+    static let columnSpacing: CGFloat = 12
+    static let rowSpacing: CGFloat = 18
+    static let contentInset: CGFloat = 10
+    static let coverToTitleSpacing: CGFloat = 8
+    static let titleToMetadataSpacing: CGFloat = 5
+    static let metadataItemSpacing: CGFloat = 5
+    static let authorBadgeSize: CGFloat = 14
+    static let textPreviewLineLimit = 5
+
+    static func headlineLineAreaHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        StableVideoTitleText.minimumTwoLineHeight(for: .homeCompact, dynamicTypeSize: dynamicTypeSize)
+    }
+
+    static func metadataRowHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let category = dynamicTypeSize.uiContentSizeCategory
+        let authorHeight = AppTypography.Role.homeCardAuthor.uiFont(contentSizeCategory: category).lineHeight
+        let countHeight = AppTypography.Role.homeCardMeta.uiFont(contentSizeCategory: category).lineHeight
+        return ceil(max(authorHeight, countHeight) + 8)
+    }
 
     static func mediaHeight(forCardWidth cardWidth: CGFloat) -> CGFloat {
         (max(cardWidth, 1) / videoAspectRatio).rounded()
     }
 
-    static func textOnlyBodyHeight(forCardWidth cardWidth: CGFloat) -> CGFloat {
-        mediaHeight(forCardWidth: cardWidth) + headlineTotalHeight
+    static func textOnlyBodyHeight(forCardWidth cardWidth: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        mediaHeight(forCardWidth: cardWidth) + coverToTitleSpacing + headlineLineAreaHeight(for: dynamicTypeSize)
     }
 }
 
@@ -465,7 +382,7 @@ struct DynamicUniformGridFeedView: View {
     let contentWidth: CGFloat
     let columnCount: Int
 
-    private let columnSpacing: CGFloat = 10
+    private let columnSpacing = DynamicGridCardMetrics.columnSpacing
 
     private var safeColumnCount: Int {
         max(1, columnCount)
@@ -494,7 +411,7 @@ struct DynamicUniformGridFeedView: View {
     var body: some View {
         let lastID = lastItemID
         let triggerID = prefetchTriggerID
-        LazyVGrid(columns: gridColumns, alignment: .center, spacing: 10) {
+        LazyVGrid(columns: gridColumns, alignment: .center, spacing: DynamicGridCardMetrics.rowSpacing) {
             ForEach(cells) { cell in
                 DynamicWaterfallCard(
                     item: cell.item,
@@ -568,6 +485,7 @@ nonisolated enum DynamicWaterfallCoverThumbnailSizing {
 private struct DynamicWaterfallCard: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dynamicArticleFeedContext) private var articleFeedContext
     @Environment(\.dynamicDetailNavigationPath) private var detailNavigationPath
     @Environment(\.openVideoAction) private var openVideoAction
@@ -604,7 +522,7 @@ private struct DynamicWaterfallCard: View {
         let coverSource = Self.resolveCoverSource(for: item, display: resolvedDisplay)
         let aspectRatio: CGFloat?
         if uniformVideoCardHeight {
-            aspectRatio = coverSource != nil ? DynamicUniformGridMetrics.videoAspectRatio : nil
+            aspectRatio = coverSource != nil ? DynamicGridCardMetrics.videoAspectRatio : nil
         } else {
             aspectRatio = DynamicWaterfallLayoutPlanner.visualAspectRatio(for: item, display: resolvedDisplay)
         }
@@ -715,33 +633,8 @@ private struct DynamicWaterfallCard: View {
                 VStack(alignment: .leading, spacing: 0) {
                     mediaHeader
 
-                    if uniformVideoCardHeight {
-                        if coverURL != nil {
-                            Text(headline.isEmpty ? " " : headline)
-                                .appTypography(.homeCardTitle, fallback: .subheadline.weight(.semibold))
-                                .foregroundStyle(CommentPalette.bodyText)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                                .frame(
-                                    maxWidth: .infinity,
-                                    minHeight: DynamicUniformGridMetrics.headlineLineAreaHeight,
-                                    maxHeight: DynamicUniformGridMetrics.headlineLineAreaHeight,
-                                    alignment: .topLeading
-                                )
-                                .padding(.horizontal, 10)
-                                .padding(.top, DynamicUniformGridMetrics.headlineTopPadding)
-                                .padding(.bottom, DynamicUniformGridMetrics.headlineBottomPadding)
-                        }
-                    } else if !headline.isEmpty, coverURL != nil {
-                        Text(headline)
-                            .appTypography(.homeCardTitle, fallback: .subheadline.weight(.semibold))
-                            .foregroundStyle(CommentPalette.bodyText)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.top, 9)
-                            .padding(.bottom, 5)
+                    if coverURL != nil, uniformVideoCardHeight || !headline.isEmpty {
+                        coveredHeadline
                     }
                 }
                 .contentShape(Rectangle())
@@ -749,9 +642,9 @@ private struct DynamicWaterfallCard: View {
             .buttonStyle(.plain)
 
             footerRow
-                .padding(.horizontal, 10)
-                .padding(.top, uniformVideoCardHeight ? 4 : (coverURL == nil ? 8 : 4))
-                .padding(.bottom, 10)
+                .padding(.horizontal, DynamicGridCardMetrics.contentInset)
+                .padding(.top, DynamicGridCardMetrics.titleToMetadataSpacing)
+                .padding(.bottom, DynamicGridCardMetrics.contentInset)
         }
         .frame(width: cardWidth, alignment: .leading)
         .videoCardBorderedSurface(cornerRadius: cardCornerRadius, showsShadow: false, usesGroupedSurface: true)
@@ -815,70 +708,53 @@ private struct DynamicWaterfallCard: View {
             }
             .videoCardBorderedCover(in: coverShape)
         } else {
-            let bodyText = headline.isEmpty ? "查看动态详情" : headline
-            let style = DynamicTextOnlyCardStyle.resolve(
-                for: bodyText,
-                isUniformGrid: uniformVideoCardHeight
-            )
-            let isForwardCard = item.isForward || item.original != nil
-
-            ZStack(alignment: style.containerAlignment) {
-                if style.showsQuoteOrnament {
-                    Image(systemName: "quote.opening")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Color.primary.opacity(0.08))
-                        .padding(.leading, 11)
-                        .padding(.top, isForwardCard ? 32 : 10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .accessibilityHidden(true)
-                }
-
-                if isForwardCard {
-                    Text("转发动态")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                        .padding(.leading, 11)
-                        .padding(.top, 10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-
-                Text(bodyText)
-                    .font(.system(size: style.fontSize, weight: style.fontWeight))
-                    .lineSpacing(style.lineSpacing)
-                    .foregroundStyle(.primary)
-                    .lineLimit(style.lineLimit)
-                    .multilineTextAlignment(style.textAlignment)
-                    .frame(maxWidth: .infinity, alignment: style.textFrameAlignment)
-                    .padding(.horizontal, style.horizontalPadding)
-                    .padding(.top, isForwardCard ? max(style.verticalPadding, 32) : style.verticalPadding)
-                    .padding(.bottom, style.verticalPadding)
-            }
-            .frame(
-                width: cardWidth,
-                height: uniformVideoCardHeight ? DynamicUniformGridMetrics.textOnlyBodyHeight(forCardWidth: cardWidth) : nil,
-                alignment: style.containerAlignment
-            )
-            .frame(minHeight: uniformVideoCardHeight ? nil : style.waterfallMinHeight, alignment: style.containerAlignment)
-            .clipped()
-            .background(
-                LinearGradient(
-                    colors: [
-                        Color(.tertiarySystemFill).opacity(0.68),
-                        Color(.tertiarySystemFill).opacity(0.32),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color(.separator).opacity(0.22))
-                    .frame(height: 0.5)
-            }
+            textOnlyPreview
         }
+    }
+
+    private var coveredHeadline: some View {
+        let titleHeight = DynamicGridCardMetrics.headlineLineAreaHeight(for: dynamicTypeSize)
+        return StableVideoTitleText(headline.isEmpty ? " " : headline, style: .homeCompact)
+            .frame(
+                minHeight: titleHeight,
+                maxHeight: uniformVideoCardHeight ? titleHeight : nil,
+                alignment: .topLeading
+            )
+            .padding(.horizontal, DynamicGridCardMetrics.contentInset)
+            .padding(.top, DynamicGridCardMetrics.coverToTitleSpacing)
+    }
+
+    private var textOnlyPreview: some View {
+        let titleHeight = DynamicGridCardMetrics.headlineLineAreaHeight(for: dynamicTypeSize)
+        return VStack(alignment: .leading, spacing: DynamicGridCardMetrics.titleToMetadataSpacing) {
+            if item.isForward || item.original != nil {
+                Text("转发动态")
+                    .appTypography(.badge, fallback: .caption2.weight(.semibold))
+                    .foregroundStyle(CommentPalette.secondaryMeta)
+            }
+
+            Text(headline.isEmpty ? "查看动态详情" : headline)
+                .appTypography(.homeCardTitle, fallback: .subheadline.weight(.semibold))
+                .lineSpacing(StableVideoTitleText.Style.homeCompact.defaultLineSpacing)
+                .foregroundStyle(CommentPalette.bodyText)
+                .lineLimit(DynamicGridCardMetrics.textPreviewLineLimit)
+                .multilineTextAlignment(.leading)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: uniformVideoCardHeight ? nil : titleHeight,
+                    alignment: .topLeading
+                )
+        }
+        .padding(DynamicGridCardMetrics.contentInset)
+        .frame(
+            width: cardWidth,
+            height: uniformVideoCardHeight
+                ? DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: cardWidth, dynamicTypeSize: dynamicTypeSize)
+                : nil,
+            alignment: .topLeading
+        )
+        .clipped()
+        .background(Color(.tertiarySystemFill).opacity(0.4))
     }
 
     private var footerRow: some View {
@@ -888,16 +764,11 @@ private struct DynamicWaterfallCard: View {
                     openVideoOwnerRouteAction?(owner)
                 }
             } label: {
-                HStack(spacing: 5) {
-                    AvatarRemoteImage(urlString: display.authorAvatarURLString, pixelSize: 64) {
-                        Circle()
-                            .fill(Color(.tertiarySystemFill))
-                    }
-                    .frame(width: 18, height: 18)
-                    .clipShape(Circle())
+                HStack(spacing: DynamicGridCardMetrics.metadataItemSpacing) {
+                    BilibiliUPBadge(size: DynamicGridCardMetrics.authorBadgeSize, color: CommentPalette.secondaryMeta)
 
                     Text(display.authorName)
-                        .appTypography(.homeCardMeta, fallback: .caption)
+                        .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
                         .foregroundStyle(CommentPalette.authorName)
                         .lineLimit(1)
                 }
@@ -920,7 +791,7 @@ private struct DynamicWaterfallCard: View {
                             .lineLimit(1)
                     }
                 }
-                .padding(.vertical, 4)
+                .frame(minHeight: DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

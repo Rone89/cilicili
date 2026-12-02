@@ -135,69 +135,36 @@ struct DynamicFeedSkeletonCard: View {
     }
 }
 
-struct DynamicUniformGridSkeletonCard: View {
+struct DynamicGridSkeletonCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let cardWidth: CGFloat
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SkeletonBlock(
-                height: DynamicUniformGridMetrics.mediaHeight(forCardWidth: cardWidth),
-                shape: .rounded(0)
-            )
-
-            VStack(alignment: .leading, spacing: 5) {
-                SkeletonBlock(height: 14, shape: .rounded(4))
-                SkeletonBlock(width: max(cardWidth * 0.62, 60), height: 14, shape: .rounded(4))
-            }
-            .frame(height: DynamicUniformGridMetrics.headlineLineAreaHeight, alignment: .topLeading)
-            .padding(.top, DynamicUniformGridMetrics.headlineTopPadding)
-            .padding(.bottom, DynamicUniformGridMetrics.headlineBottomPadding)
-            .padding(.horizontal, 10)
-
-            HStack(spacing: 6) {
-                SkeletonBlock(width: 18, height: 18, shape: .circle)
-                SkeletonBlock(width: 64, height: 11, shape: .capsule)
-                Spacer(minLength: 4)
-                SkeletonBlock(width: 34, height: 11, shape: .capsule)
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
-        }
-        .frame(width: cardWidth, alignment: .topLeading)
-        .videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .accessibilityLabel("正在加载动态")
-    }
-}
-
-struct DynamicWaterfallSkeletonCard: View {
-    let cardWidth: CGFloat
-    let mediaAspectRatio: CGFloat
-
-    private var mediaHeight: CGFloat {
-        (max(cardWidth, 1) / max(mediaAspectRatio, 0.5)).rounded()
-    }
+    let mediaHeight: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SkeletonBlock(height: mediaHeight, shape: .rounded(0))
 
-            VStack(alignment: .leading, spacing: 5) {
-                SkeletonBlock(height: 14, shape: .rounded(4))
-                SkeletonBlock(width: max(cardWidth * 0.66, 60), height: 14, shape: .rounded(4))
-            }
-            .padding(.top, 9)
-            .padding(.bottom, 6)
-            .padding(.horizontal, 10)
+            VStack(alignment: .leading, spacing: DynamicGridCardMetrics.titleToMetadataSpacing) {
+                VStack(alignment: .leading, spacing: 5) {
+                    SkeletonBlock(height: 14, shape: .rounded(4))
+                    SkeletonBlock(width: max(cardWidth * 0.64, 60), height: 14, shape: .rounded(4))
+                }
+                .frame(
+                    height: DynamicGridCardMetrics.headlineLineAreaHeight(for: dynamicTypeSize),
+                    alignment: .topLeading
+                )
 
-            HStack(spacing: 6) {
-                SkeletonBlock(width: 18, height: 18, shape: .circle)
-                SkeletonBlock(width: 64, height: 11, shape: .capsule)
-                Spacer(minLength: 4)
-                SkeletonBlock(width: 34, height: 11, shape: .capsule)
+                HStack(spacing: DynamicGridCardMetrics.metadataItemSpacing) {
+                    SkeletonBlock(width: DynamicGridCardMetrics.authorBadgeSize, height: 8, shape: .rounded(2))
+                    SkeletonBlock(width: 64, height: 11, shape: .capsule)
+                    Spacer(minLength: 4)
+                    SkeletonBlock(width: 34, height: 11, shape: .capsule)
+                }
+                .frame(minHeight: DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize))
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.top, DynamicGridCardMetrics.coverToTitleSpacing)
+            .padding(.horizontal, DynamicGridCardMetrics.contentInset)
+            .padding(.bottom, DynamicGridCardMetrics.contentInset)
         }
         .frame(width: cardWidth, alignment: .topLeading)
         .videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)

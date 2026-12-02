@@ -160,7 +160,11 @@ struct UITestRootTabScrollFixtureView: View {
                 LazyVStack { ForEach(1...60, id: \.self) { Text("首页内容 \($0)").frame(height: 120) } }
             }
         case .dynamic:
-            DynamicFeedScrollContent(api: api, viewModel: dynamic, isLoggedIn: true, contentWidth: 360, horizontalInset: 20)
+            DynamicFeedScrollContent(
+                api: api, viewModel: dynamic, isLoggedIn: true, contentWidth: 360, horizontalInset: 20,
+                layoutMode: ProcessInfo.processInfo.arguments.contains("--test-dynamic-waterfall")
+                    ? .waterfall : .uniformGrid
+            )
         case .live:
             LiveFeedView(viewModel: live)
         case .search:

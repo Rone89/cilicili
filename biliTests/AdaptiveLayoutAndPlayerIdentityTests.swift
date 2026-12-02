@@ -1040,11 +1040,12 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         // Uniform grid locks preview media to 16:9 and matches text-only card height
         // exactly to video card media + 2-line headline area.
         let cardWidth: CGFloat = 240
-        let mediaHeight = DynamicUniformGridMetrics.mediaHeight(forCardWidth: cardWidth)
+        let mediaHeight = DynamicGridCardMetrics.mediaHeight(forCardWidth: cardWidth)
         XCTAssertEqual(mediaHeight, 135)
         XCTAssertEqual(
-            DynamicUniformGridMetrics.textOnlyBodyHeight(forCardWidth: cardWidth),
-            mediaHeight + DynamicUniformGridMetrics.headlineTotalHeight
+            DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: cardWidth, dynamicTypeSize: .large),
+            mediaHeight + DynamicGridCardMetrics.coverToTitleSpacing
+                + DynamicGridCardMetrics.headlineLineAreaHeight(for: .large)
         )
     }
 
@@ -1471,39 +1472,19 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(outerToolbarEvents, [true, false])
     }
 
-    func testDynamicTextOnlyCardStyleScalesTypographyAndAlignmentByLength() {
-        let ultraShort = DynamicTextOnlyCardStyle.resolve(for: "獐子岛：6", isUniformGrid: true)
-        XCTAssertEqual(ultraShort.tier, .ultraShort)
-        XCTAssertEqual(ultraShort.fontSize, 21)
-        XCTAssertEqual(ultraShort.textAlignment, .center)
-        XCTAssertEqual(ultraShort.containerAlignment, .center)
-        XCTAssertTrue(ultraShort.showsQuoteOrnament)
-        XCTAssertEqual(ultraShort.waterfallMinHeight, 76)
+    func testDynamicGridPreviewAdaptsToHomeTitleTypography() {
+        let large = DynamicGridCardMetrics.headlineLineAreaHeight(for: .large)
+        let accessibility = DynamicGridCardMetrics.headlineLineAreaHeight(for: .accessibility2)
+        XCTAssertEqual(large, StableVideoTitleText.minimumTwoLineHeight(for: .homeCompact, dynamicTypeSize: .large))
+        XCTAssertGreaterThan(accessibility, large)
 
-        let shortQuote = DynamicTextOnlyCardStyle.resolve(for: "今晚十点准时开播，大家别忘了来看！", isUniformGrid: false)
-        XCTAssertEqual(shortQuote.tier, .short)
-        XCTAssertEqual(shortQuote.fontSize, 17.5)
-        XCTAssertEqual(shortQuote.textAlignment, .center)
-        XCTAssertTrue(shortQuote.showsQuoteOrnament)
-
-        let medium = DynamicTextOnlyCardStyle.resolve(
-            for: "这周的视频已经剪完一半了，预计周六晚上发出来，顺便整理了一下大家在评论区提的问题。",
-            isUniformGrid: true
+        let defaultPreview = DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: 195, dynamicTypeSize: .large)
+        let accessiblePreview = DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: 195, dynamicTypeSize: .accessibility2)
+        XCTAssertEqual(accessiblePreview - defaultPreview, accessibility - large)
+        XCTAssertGreaterThan(
+            DynamicGridCardMetrics.metadataRowHeight(for: .accessibility2),
+            DynamicGridCardMetrics.metadataRowHeight(for: .large)
         )
-        XCTAssertEqual(medium.tier, .medium)
-        XCTAssertEqual(medium.fontSize, 15)
-        XCTAssertEqual(medium.textAlignment, .leading)
-        XCTAssertEqual(medium.containerAlignment, .center)
-
-        let long = DynamicTextOnlyCardStyle.resolve(
-            for: String(repeating: "这是一段较长的纯文本动态内容，用于测试多行左对齐常规字号排版。", count: 3),
-            isUniformGrid: false
-        )
-        XCTAssertEqual(long.tier, .long)
-        XCTAssertEqual(long.fontSize, 13.5)
-        XCTAssertEqual(long.textAlignment, .leading)
-        XCTAssertEqual(long.containerAlignment, .topLeading)
-        XCTAssertFalse(long.showsQuoteOrnament)
     }
 
     func testTopScrollEdgePolicySeparatesSheetSoftBlurFromRootAutomaticChrome() {

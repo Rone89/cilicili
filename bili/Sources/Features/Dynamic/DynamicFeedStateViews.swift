@@ -54,7 +54,7 @@ private struct DynamicUniformGridSkeletonView: View {
     let contentWidth: CGFloat
     let columnCount: Int
 
-    private let columnSpacing: CGFloat = 10
+    private let columnSpacing = DynamicGridCardMetrics.columnSpacing
 
     private var safeColumnCount: Int {
         max(1, columnCount)
@@ -74,9 +74,12 @@ private struct DynamicUniformGridSkeletonView: View {
 
     var body: some View {
         SkeletonLoadingContainer {
-            LazyVGrid(columns: gridColumns, alignment: .center, spacing: 10) {
+            LazyVGrid(columns: gridColumns, alignment: .center, spacing: DynamicGridCardMetrics.rowSpacing) {
                 ForEach(0..<(safeColumnCount * 3), id: \.self) { _ in
-                    DynamicUniformGridSkeletonCard(cardWidth: cardWidth)
+                    DynamicGridSkeletonCard(
+                        cardWidth: cardWidth,
+                        mediaHeight: DynamicGridCardMetrics.mediaHeight(forCardWidth: cardWidth)
+                    )
                 }
             }
             .padding(.top, 8)
@@ -90,8 +93,8 @@ private struct DynamicWaterfallSkeletonView: View {
     let contentWidth: CGFloat
     let columnCount: Int
 
-    private let columnSpacing: CGFloat = 12
-    private let rowSpacing: CGFloat = 12
+    private let columnSpacing = DynamicGridCardMetrics.columnSpacing
+    private let rowSpacing = DynamicGridCardMetrics.rowSpacing
     private static let aspectPatterns: [[CGFloat]] = [
         [0.85, 1.35, 1.05],
         [1.30, 0.90, 1.20],
@@ -115,9 +118,9 @@ private struct DynamicWaterfallSkeletonView: View {
                     let ratios = Self.aspectPatterns[columnIndex % Self.aspectPatterns.count]
                     LazyVStack(spacing: rowSpacing) {
                         ForEach(0..<ratios.count, id: \.self) { rowIndex in
-                            DynamicWaterfallSkeletonCard(
+                            DynamicGridSkeletonCard(
                                 cardWidth: cardWidth,
-                                mediaAspectRatio: ratios[rowIndex]
+                                mediaHeight: (cardWidth / ratios[rowIndex]).rounded()
                             )
                         }
                     }
