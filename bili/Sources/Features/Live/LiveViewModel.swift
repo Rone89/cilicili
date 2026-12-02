@@ -1,38 +1,27 @@
 import Combine
 import Foundation
 
-nonisolated enum LiveFeedSource: CaseIterable, Hashable {
+nonisolated enum LiveFeedSource: Equatable {
     case recommended
     case followed
+}
 
-    var title: String {
-        switch self {
-        case .recommended: "推荐"
-        case .followed: "我关注的直播"
-        }
-    }
+nonisolated struct LiveFeedCategory: Hashable {
+    let parentID: Int
+    var areaID = 0
 }
 
 @MainActor
 final class LiveViewModelHolder: ObservableObject {
     @Published private(set) var viewModel: LiveViewModel?
-    private var feeds: [LiveFeedSource: LiveViewModel] = [:]
+    private(set) var followedViewModel: LiveViewModel?
     private var cancellable: AnyCancellable?
     private var lastSnapshot: LiveRenderSnapshot?
 
-    var selectedSource: LiveFeedSource { viewModel?.source ?? .recommended }
-
     func configure(api: BiliAPIClient) {
         guard viewModel == nil else { return }
-        feeds = [
-            .recommended: LiveViewModel(api: api),
-            .followed: LiveViewModel(api: api, source: .followed)
-        ]
-        select(.recommended)
-    }
-
-    func select(_ source: LiveFeedSource) {
-        guard let feed = feeds[source], viewModel !== feed else { return }
+        followedViewModel = LiveViewModel(api: api, source: .followed)
+        let feed = LiveViewModel(api: api)
         viewModel = feed
         lastSnapshot = LiveRenderSnapshot(feed)
         cancellable = feed.objectWillChange.sink { [weak self, weak feed] _ in
@@ -44,6 +33,12 @@ final class LiveViewModelHolder: ObservableObject {
                 self.objectWillChange.send()
             }
         }
+    }
+
+    func refresh() async {
+        async let followed: Void? = followedViewModel?.refresh()
+        await viewModel?.refresh()
+        _ = await followed
     }
 }
 
@@ -59,6 +54,9 @@ final class LiveViewModel: ObservableObject {
     @Published private(set) var roomsRevision = 0
     @Published private(set) var hasMore = false
     @Published private(set) var accountRevision = 0
+    @Published private(set) var categories: [LiveAreaGroup] = []
+    @Published private(set) var categoryLoadFailed = false
+    @Published private(set) var selectedCategory: LiveFeedCategory?
 
     let source: LiveFeedSource
     private let api: BiliAPIClient
@@ -69,6 +67,7 @@ final class LiveViewModel: ObservableObject {
     private let pageSize = 20
     private var imagePrefetchTask: Task<Void, Never>?
     private var cachedInitialRefreshTask: Task<Void, Never>?
+    private var isLoadingCategories = false
 
     init(api: BiliAPIClient, source: LiveFeedSource = .recommended) {
         self.api = api
@@ -90,10 +89,39 @@ final class LiveViewModel: ObservableObject {
     }
 
     var emptyTitle: String {
-        source == .followed ? "关注的 UP 主暂未开播" : "暂无推荐直播"
+        if source == .followed { return "关注的 UP 主暂未开播" }
+        return selectedCategory == nil ? "暂无推荐直播" : "这个分区暂无直播"
+    }
+
+    func loadCategories() async {
+        guard categories.isEmpty, !isLoadingCategories else { return }
+        isLoadingCategories = true
+        categoryLoadFailed = false
+        defer { isLoadingCategories = false }
+        do {
+            let result = try await api.fetchLiveAreas()
+            try Task.checkCancellation()
+            categories = result
+            categoryLoadFailed = result.isEmpty
+        } catch {
+            if !Task.isCancelled { categoryLoadFailed = true }
+        }
+    }
+
+    func selectCategory(_ category: LiveFeedCategory?) {
+        guard source == .recommended, selectedCategory != category else { return }
+        cachedInitialRefreshTask?.cancel()
+        cachedInitialRefreshTask = nil
+        resetFeed()
+        selectedCategory = category
     }
 
     private func resetFollowedFeed(accountRevision revision: Int) {
+        resetFeed()
+        accountRevision = revision
+    }
+
+    private func resetFeed() {
         generation &+= 1
         imagePrefetchTask?.cancel()
         rooms = []
@@ -103,12 +131,15 @@ final class LiveViewModel: ObservableObject {
         isRefreshing = false
         loadMoreMessage = nil
         state = .idle
-        accountRevision = revision
     }
 
     func loadInitial() async {
-        guard !requiresLogin, rooms.isEmpty, !state.isLoading else { return }
-        if source == .recommended, let cachedRooms = await LiveFeedWarmCache.shared.rooms() {
+        guard !requiresLogin, state == .idle else { return }
+        let currentGeneration = generation
+        let cachedRooms = source == .recommended && selectedCategory == nil
+            ? await LiveFeedWarmCache.shared.rooms() : nil
+        guard !Task.isCancelled, currentGeneration == generation, state == .idle else { return }
+        if let cachedRooms {
             rooms = cachedRooms
             state = .loaded
             scheduleImagePrefetch(for: cachedRooms)
@@ -208,7 +239,7 @@ final class LiveViewModel: ObservableObject {
             }
             state = .loaded
             scheduleImagePrefetch(for: Array(updatedRooms.dropFirst(startingCount)))
-            if reset, source == .recommended {
+            if reset, source == .recommended, selectedCategory == nil {
                 await LiveFeedWarmCache.shared.store(updatedRooms)
             }
         } catch {
@@ -237,7 +268,16 @@ final class LiveViewModel: ObservableObject {
     ) async throws -> (rooms: [LiveRoom], hasMore: Bool, liveCount: Int?) {
         switch source {
         case .recommended:
-            let rooms = try await api.fetchLiveRooms(page: page, refreshIndex: refreshIndex)
+            let rooms: [LiveRoom]
+            if let selectedCategory {
+                rooms = try await api.fetchLiveRooms(
+                    parentAreaID: selectedCategory.parentID,
+                    areaID: selectedCategory.areaID,
+                    page: page
+                )
+            } else {
+                rooms = try await api.fetchLiveRooms(page: page, refreshIndex: refreshIndex)
+            }
             return (rooms, !rooms.isEmpty, nil)
         case .followed:
             let result = try await api.fetchFollowedLiveRooms(page: page, pageSize: pageSize)
@@ -267,6 +307,7 @@ final class LiveViewModel: ObservableObject {
     }
 
     private func scheduleImagePrefetch(for rooms: [LiveRoom]) {
+        guard source == .recommended else { return }
         imagePrefetchTask?.cancel()
         let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
         var seenCovers = Set<String>()

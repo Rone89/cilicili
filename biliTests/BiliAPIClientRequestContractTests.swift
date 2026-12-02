@@ -4301,6 +4301,50 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor
+    func testLiveFeedUsesAreaAndSubcategoryForPaginationAndRefresh() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path.hasSuffix("/Area/getList") == true {
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":[{"id":"2","name":"网游","list":[{"id":"86","parent_id":"2","name":"英雄联盟"}]}]}
+                        """
+                )
+            }
+            let page = Int(Self.queryValue(named: "page", in: request) ?? "") ?? 0
+            let area = Int(Self.queryValue(named: "area_id", in: request) ?? "") ?? 0
+            let id = 900 + area + page
+            return Self.response(
+                for: request,
+                body: "{\"code\":0,\"data\":[{\"roomid\":\(id),\"title\":\"直播间\",\"uname\":\"UP 主\"}]}"
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let model = LiveViewModel(api: try makeAPI(cookieHeader: ""))
+        await model.loadCategories()
+        let group = try XCTUnwrap(model.categories.first)
+        let child = try XCTUnwrap(group.children.first)
+        model.selectCategory(LiveFeedCategory(parentID: group.id))
+        await model.loadInitial()
+        await model.loadMore()
+        XCTAssertEqual(model.rooms.map(\.id), [901, 902])
+
+        model.selectCategory(LiveFeedCategory(parentID: group.id, areaID: child.id))
+        XCTAssertTrue(model.rooms.isEmpty)
+        await model.loadInitial()
+        await model.refresh()
+        XCTAssertEqual(model.rooms.map(\.id), [987])
+
+        let roomRequests = recorder.requests.filter { $0.url?.path == "/room/v1/area/getRoomList" }
+        XCTAssertEqual(roomRequests.compactMap { Self.queryValue(named: "parent_area_id", in: $0) }, ["2", "2", "2", "2"])
+        XCTAssertEqual(roomRequests.compactMap { Self.queryValue(named: "area_id", in: $0) }, ["0", "0", "86", "86"])
+        XCTAssertEqual(roomRequests.compactMap { Self.queryValue(named: "page", in: $0) }, ["1", "2", "1", "1"])
+    }
+
+    @MainActor
     func testFollowedLiveFeedSkipsOfflineRoomsAndClearsOnLogout() async throws {
         let recorder = RequestContractRecorder()
         RequestContractURLProtocol.install { request in

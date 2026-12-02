@@ -33,6 +33,7 @@ struct HomeTopBar: ToolbarContent {
     let hiddenTabs: [AppTab]
     let actions: HomeTopBarActions
     let liveViewModel: LiveViewModel?
+    let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
 
     var body: some ToolbarContent {
@@ -40,11 +41,8 @@ struct HomeTopBar: ToolbarContent {
             ToolbarItem(placement: .topBarTrailing) {
                 LiveRefreshToolbarButton(
                     isLoading: liveViewModel.isRefreshing || (liveViewModel.rooms.isEmpty && liveViewModel.state.isLoading),
-                    source: liveViewModel.source,
-                    requiresLogin: liveViewModel.requiresLogin
-                ) {
-                    Task { await liveViewModel.refresh() }
-                }
+                    onRefresh: onRefreshLive
+                )
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }

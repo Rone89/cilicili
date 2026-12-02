@@ -22,17 +22,21 @@ struct DynamicTopUploaderStripItem: Identifiable, Hashable {
 struct FollowedLiveStrip: View {
     let items: [DynamicTopUploaderStripItem]
     let isLoading: Bool
+    var title = "最常访问"
+    var isLoadingMore = false
+    var onLoadMore: (() -> Void)?
     @Environment(\.openLiveRoomAction) private var openLiveRoom
 
     var body: some View {
         if !items.isEmpty || isLoading {
             VStack(alignment: .leading, spacing: 8) {
-                Text("最常访问")
+                Text(title)
                     .appTypography(
                         .homeCardAuthor,
                         fallback: .footnote.weight(.semibold)
                     )
                     .foregroundStyle(CommentPalette.authorName)
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 2)
 
                 ScrollView(.horizontal) {
@@ -44,6 +48,18 @@ struct FollowedLiveStrip: View {
                         } else {
                             ForEach(items) { item in
                                 stripItemLink(item)
+                            }
+                            if let onLoadMore {
+                                Button(action: onLoadMore) {
+                                    if isLoadingMore {
+                                        ProgressView()
+                                    } else {
+                                        Text("更多").font(.footnote)
+                                    }
+                                }
+                                .frame(minWidth: 44, minHeight: 44)
+                                .disabled(isLoadingMore)
+                                .accessibilityLabel("加载更多关注直播")
                             }
                         }
                     }

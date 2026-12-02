@@ -54,6 +54,7 @@ struct HomeView: View {
                 },
                 actions: topBarActions,
                 liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,
+                onRefreshLive: { Task { await liveFeedHolder.refresh() } },
                 onSelect: selectPage
             )
         }

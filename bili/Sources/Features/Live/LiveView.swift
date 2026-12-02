@@ -23,8 +23,6 @@ struct LiveView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 LiveRefreshToolbarButton(
                     isLoading: isLoading,
-                    source: holder.selectedSource,
-                    requiresLogin: holder.viewModel?.requiresLogin == true,
                     onRefresh: refresh
                 )
             }
@@ -38,8 +36,7 @@ struct LiveView: View {
         if holder.viewModel == nil {
             holder.configure(api: dependencies.api)
         }
-        guard let viewModel = holder.viewModel else { return }
-        Task { await viewModel.refresh() }
+        Task { await holder.refresh() }
     }
 }
 
@@ -52,9 +49,9 @@ struct LiveFeedScreenContent: View {
             LiveFeedView(
                 viewModel: viewModel,
                 showsNativeRefreshButton: false,
-                sourceSelection: Binding(get: { holder.selectedSource }, set: holder.select)
+                followedViewModel: holder.followedViewModel,
+                refreshAction: holder.refresh
             )
-            .id(viewModel.source)
         } else {
             ScrollView {
                 LiveFeedSkeletonList()

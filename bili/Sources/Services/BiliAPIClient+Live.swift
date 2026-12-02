@@ -73,6 +73,7 @@ extension BiliAPIClient {
             path: "/room/v1/Area/getList",
             query: ["show_pinyin": "1"],
             referer: "https://live.bilibili.com",
+            cookieHeader: await anonymousCookieHeader(),
             responseCachePolicy: .long
         )
         guard response.code == 0 else {
@@ -94,7 +95,8 @@ extension BiliAPIClient {
                 "platform": "web",
             ],
             referer: "https://live.bilibili.com",
-            responseCachePolicy: .brief
+            cookieHeader: await anonymousCookieHeader(),
+            cachePolicy: .reloadIgnoringLocalCacheData
         )
         guard response.code == 0 else {
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)
