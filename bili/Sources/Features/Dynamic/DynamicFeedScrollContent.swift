@@ -10,6 +10,7 @@ struct DynamicFeedScrollContent: View {
     let isLoggedIn: Bool
     let contentWidth: CGFloat
     let horizontalInset: CGFloat
+    var trailingChromeClearance: CGFloat = 0
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var waterfallColumnCount: Int = 2
     var selectedUP: VideoOwner? = nil
@@ -32,6 +33,7 @@ struct DynamicFeedScrollContent: View {
                 .frame(width: contentWidth, alignment: .leading)
                 .padding(.horizontal, horizontalInset)
                 .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.trailing, trailingChromeClearance)
                 .padding(.bottom, 18)
             }
             .background {

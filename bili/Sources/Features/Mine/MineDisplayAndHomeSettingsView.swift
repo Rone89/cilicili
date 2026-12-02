@@ -10,7 +10,7 @@ struct MineInterfaceSettingsView: View {
         }
         .tint(libraryStore.appTintColor)
         .formStyle(.grouped)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .hiddenInlineNavigationTitle()
     }
@@ -26,7 +26,7 @@ struct MineHomeAndSearchSettingsView: View {
         }
         .tint(libraryStore.appTintColor)
         .formStyle(.grouped)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .hiddenInlineNavigationTitle()
     }
@@ -41,7 +41,7 @@ struct MineDetailAndCommentSettingsView: View {
         }
         .tint(libraryStore.appTintColor)
         .formStyle(.grouped)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .hiddenInlineNavigationTitle()
     }

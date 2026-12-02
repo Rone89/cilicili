@@ -80,7 +80,7 @@ struct DynamicFeedTabSettingsView: View {
         }
         .tint(libraryStore.appTintColor)
         .formStyle(.grouped)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .hiddenInlineNavigationTitle()
         .toolbar {

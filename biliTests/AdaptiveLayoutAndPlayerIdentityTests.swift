@@ -1033,6 +1033,70 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(compactList.horizontalInset, 20)
         XCTAssertEqual(compactList.contentWidth, 400)
 
+        let narrowWaterfall = DynamicFeedLayoutGeometry.resolve(
+            containerSize: CGSize(width: 390, height: 844),
+            horizontalSizeClass: .compact,
+            layoutMode: .waterfall
+        )
+        XCTAssertEqual(narrowWaterfall.horizontalInset, 16)
+        XCTAssertEqual(narrowWaterfall.contentWidth, 358)
+
+        let duoFoldedSafeWidth = AdaptiveLayoutPolicy.safeContentWidth(
+            containerSize: CGSize(width: 466, height: 678),
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84)
+        )
+        let duoFoldedDynamic = DynamicFeedLayoutGeometry.resolve(
+            containerSize: CGSize(width: duoFoldedSafeWidth, height: 678),
+            horizontalSizeClass: .compact,
+            layoutMode: .uniformGrid
+        )
+        XCTAssertEqual(duoFoldedDynamic.horizontalInset, 16)
+        XCTAssertEqual(duoFoldedDynamic.contentWidth, 349)
+
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                containerSize: CGSize(width: 390, height: 844),
+                horizontalSizeClass: .compact
+            ),
+            16
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                containerSize: CGSize(width: 390, height: 844),
+                horizontalSizeClass: .compact,
+                maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
+            ),
+            16
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                containerSize: CGSize(width: 669, height: 951),
+                horizontalSizeClass: .regular
+            ),
+            24
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                containerSize: CGSize(width: 844, height: 390),
+                horizontalSizeClass: .compact
+            ),
+            16
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                containerSize: CGSize(width: 956, height: 440),
+                horizontalSizeClass: .compact
+            ),
+            20
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                containerSize: CGSize(width: 1366, height: 1024),
+                horizontalSizeClass: .regular
+            ),
+            343
+        )
+
         XCTAssertTrue(MineSearchCatalog.search("动态页默认样式").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("经典列表").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("等高网格").contains { $0.route == .homeAndSearchSettings })

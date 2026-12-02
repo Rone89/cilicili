@@ -41,7 +41,7 @@ struct FavoriteFolderContentPage: View {
         .onChange(of: searchText) { _, _ in selectedIDs = [] }
         .onChange(of: sortOrder) { _, _ in selectedIDs = [] }
         .nativeTopScrollEdgeEffect()
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .hiddenInlineNavigationTitle()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

@@ -178,7 +178,7 @@ struct PlaybackCDNSelectionSettingsView: View {
         }
         .tint(libraryStore.appTintColor)
         .listStyle(.insetGrouped)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .hiddenInlineNavigationTitle()
         .task {

@@ -50,7 +50,7 @@ struct AccountLibraryListPage: View {
         .onChange(of: sortOrder) { _, _ in selectedIDs = [] }
         .onChange(of: viewingFilter) { _, _ in selectedIDs = [] }
         .nativeTopScrollEdgeEffect()
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .hiddenInlineNavigationTitle()
         .confirmationDialog("清空稍后再看？", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("清空全部", role: .destructive) {

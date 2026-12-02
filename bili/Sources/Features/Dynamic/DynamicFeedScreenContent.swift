@@ -77,8 +77,10 @@ struct DynamicFeedScreenContent: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+            let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
             let metrics = DynamicFeedLayoutGeometry.resolve(
-                containerSize: proxy.size,
+                containerSize: safeSize,
                 horizontalSizeClass: horizontalSizeClass,
                 layoutMode: layoutMode
             )
@@ -90,6 +92,7 @@ struct DynamicFeedScreenContent: View {
                 isLoggedIn: isLoggedIn,
                 contentWidth: metrics.contentWidth,
                 horizontalInset: metrics.horizontalInset,
+                trailingChromeClearance: trailingChromeClearance,
                 layoutMode: layoutMode,
                 waterfallColumnCount: metrics.columnCount,
                 selectedUP: selectedUP, onChooseUP: onChooseUP,

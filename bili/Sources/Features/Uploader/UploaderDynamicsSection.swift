@@ -23,8 +23,7 @@ struct UploaderDynamicsSection: View {
     }
 
     private var cardWidth: CGFloat? {
-        guard contentWidth > horizontalInset * 2 else { return nil }
-        return contentWidth - horizontalInset * 2
+        contentWidth > 0 ? contentWidth : nil
     }
 
     var body: some View {

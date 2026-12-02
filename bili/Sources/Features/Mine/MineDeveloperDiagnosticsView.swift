@@ -20,7 +20,7 @@ struct MineDeveloperDiagnosticsView: View {
         }
         .tint(libraryStore.appTintColor)
         .formStyle(.grouped)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .hiddenInlineNavigationTitle()
     }

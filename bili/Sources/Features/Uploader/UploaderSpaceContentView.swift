@@ -1,5 +1,10 @@
 import SwiftUI
 
+nonisolated private struct UploaderViewportGeometry: Equatable, Sendable {
+    let safeSize: CGSize
+    let trailingChromeClearance: CGFloat
+}
+
 struct UploaderSpaceContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -9,13 +14,23 @@ struct UploaderSpaceContentView: View {
     let allowsPullToRefresh: Bool
     var horizontalInset: CGFloat = 20
     @State private var selectedSection: UploaderSpaceSection = .home
-    @State private var contentWidth: CGFloat = 0
+    @State private var containerSize: CGSize = .zero
+    @State private var trailingChromeClearance: CGFloat = 0
+
+    private var contentWidth: CGFloat {
+        containerSize.width
+    }
+
+    private var viewportHeight: CGFloat {
+        containerSize.height > 0 ? containerSize.height : 900
+    }
 
     private var effectiveHorizontalInset: CGFloat {
         contentWidth > 0
             ? AdaptiveLayoutPolicy.horizontalInset(
                 for: contentWidth,
                 horizontalSizeClass: horizontalSizeClass,
+                containerHeight: viewportHeight,
                 adaptiveEnabled: true
             )
             : horizontalInset
@@ -25,6 +40,7 @@ struct UploaderSpaceContentView: View {
         HomeFeedLayoutMetrics(
             mode: .doubleColumn,
             containerWidth: contentWidth,
+            viewportHeight: viewportHeight,
             horizontalSizeClass: horizontalSizeClass,
             standardHorizontalInset: effectiveHorizontalInset
         )
@@ -113,7 +129,6 @@ struct UploaderSpaceContentView: View {
     private var baseScrollContent: some View {
         ScrollView {
             VStack(spacing: 0) {
-                UploaderContentWidthReader()
                 if backgroundURL != nil {
                     Color.clear.frame(height: visibleBannerHeight)
                         .accessibilityHidden(true)
@@ -124,14 +139,29 @@ struct UploaderSpaceContentView: View {
                         .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
                     selectedContent
                 }
+                .padding(.trailing, trailingChromeClearance)
                 .padding(.bottom, 24)
                 .background(.background)
             }
         }
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
-        .onPreferenceChange(UploaderContentWidthPreferenceKey.self) { width in
-            let rounded = width.rounded(.down)
-            if abs(rounded - contentWidth) > 0.5 { contentWidth = rounded }
+        .onGeometryChange(for: UploaderViewportGeometry.self) { proxy in
+            UploaderViewportGeometry(
+                safeSize: AdaptiveLayoutPolicy.safeContentSize(for: proxy),
+                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+            )
+        } action: { geometry in
+            let roundedSize = CGSize(
+                width: geometry.safeSize.width,
+                height: geometry.safeSize.height.rounded(.down)
+            )
+            if abs(roundedSize.width - containerSize.width) > 0.5
+                || abs(roundedSize.height - containerSize.height) > 0.5 {
+                containerSize = roundedSize
+            }
+            if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
+                trailingChromeClearance = geometry.trailingChromeClearance
+            }
         }
     }
 
@@ -139,8 +169,10 @@ struct UploaderSpaceContentView: View {
         switch selectedSection {
         case .home:
             UploaderSpaceOverviewContent(viewModel: viewModel, metrics: metrics) { selectedSection = $0 }
+                .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
         case .videos:
             UploaderVideosSection(viewModel: viewModel, metrics: metrics)
+                .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
         case .dynamics:
             UploaderDynamicsSection(api: dependencies.api, viewModel: viewModel,
                                    contentWidth: dynamicsContentWidth,

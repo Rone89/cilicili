@@ -52,7 +52,7 @@ private struct UploaderFavoriteFolderList: View {
                 }
             }
         }
-        .standardPageHorizontalContentMargins(20)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .navigationTitle(folder.displayTitle)
         .navigationBarTitleDisplayMode(.inline)

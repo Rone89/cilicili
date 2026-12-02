@@ -49,9 +49,9 @@ struct UploaderSpaceHeaderView: View {
             }
             .padding(.horizontal, horizontalInset)
             UploaderStatsRow(viewModel: viewModel, card: card)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, horizontalInset)
             Divider()
-                .padding(.horizontal, 20)
+                .padding(.horizontal, horizontalInset)
             UploaderFollowMessage(message: viewModel.followMessage, isFollowing: viewModel.isFollowing)
                 .padding(.horizontal, horizontalInset)
             UploaderProfileStatusMessage(state: viewModel.profileState)

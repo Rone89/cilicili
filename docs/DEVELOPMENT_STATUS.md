@@ -6317,3 +6317,15 @@
 - 分支 `main`，功能提交 `29a4e5f8`。本节随 Build 273 版本递增提交。
 - 已验证构建与签名：`make device-install` 完成 Release 2.0.1（273）编译与深度签名校验（`app.bamboo2779.brussels691`，构建日志 `build/logs/device-install-Release-20261202-164001.log`）。
 - 真机待安装：RCe2027（`00008160-001C311028434036`，iOS 27.3）当前通过 `localNetwork` 无线连接，首次安装与两次 `SKIP_BUILD=1 ./Scripts/install_device.sh` 重试均在传输阶段遇到 CoreDevice 中断（`IXRemoteErrorDomain error 6` / `Failed to allocate RSD device`）；设备应用查询确认当前仍为 2.0.1（269）。已保留 Build 273 产物，解锁手机或接入数据线后可直接运行 `SKIP_BUILD=1 ./Scripts/install_device.sh` 免编译安装。
+
+## 2026-12-02（页面左右边距 P0 统一：表单/UP主空间与折叠外屏测量 · Build 276）
+
+- 分支 `main`，基线 `25f12670`。本节随 P0 阶段改动与 Build 276 一起提交。
+- 已实现：
+  - `AdaptiveLayoutPolicy` 新增 `safeContentSize(for:)` 与 `standardPageLeadingMargin(...)`（`compact` 档含紧凑横屏保留 `16/20pt` 而不触发 `680pt` 居中，`.medium`/`.expanded`/`.wide` 按 `horizontalInset` 24/28/32pt 为下限居中）。
+  - `StandardPageHorizontalContentMarginsModifier` 支持无参自适应 `baseInset`，并更新 `MineContentView`、`AccountLibraryListPage`、`FavoriteFolderContentPage`、`AccountMessageCenterView`、私信页、UP 主收藏夹与各设置/诊断页，修复 Duo 内屏竖屏 `669pt` 停在 `20pt` 及消息子页写死 `20pt` 忽略 `<414pt` 屏宽的问题。
+  - `HomeFeedScrollView`、`DynamicFeedScreenContent`、`DynamicFeedSkeletonScrollContent`、`DynamicFeedScrollContent` 改用 `safeContentWidth` / `safeContentSize` 与 `duoFoldedTrailingChromeClearance`，统一 iPhone Duo 折叠外屏左 `9:16` 安全区测量口径。
+  - `UploaderSpaceContentView` 改由外层 `ScrollView` 直接读取 `safeContentSize` 与 `trailingChromeClearance` 传入 `horizontalInset` 与 `HomeFeedLayoutMetrics`（移除 `UploaderContentWidthReader.swift`），修复紧凑横屏缺少 `containerHeight` 误升 `.expanded` 及 `UploaderDynamicsSection` 双重扣除 `horizontalInset * 2`、主客态网格缺 `multiColumnFeedMaxWidth` 限宽、`UploaderSpaceHeaderView` 统计行/分割线写死 `20pt` 的问题。
+- 已验证（iPhone 18 Pro Max / iOS 27.0，Debug 2.0.1 / Build 276，日志 `build/logs/margins-p0-unit-v3.log`）：
+  - `DynamicInteractionAndDetailTests` 15/15 通过；`AdaptiveLayoutAndPlayerIdentityTests` 24/25 通过（含新增 `<414pt`、Duo 折叠外屏 `381pt`、Duo 内屏 `669pt -> 24pt`、紧凑横屏 `844×390 / 956×440` 与 iPad `1366pt -> 343pt` 断言；仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败，原因系 `fetchCommentReplies` 启用 gRPC 首试后回退 REST 触发第二次响应）。
+- 待续与真机待验收：继续实施 P1（骨架屏与详情页边距对齐）与 P2（公共容器抽离与清理）；P0/P1/P2 全部完成后统一补充真机或模拟器 UI 验证。

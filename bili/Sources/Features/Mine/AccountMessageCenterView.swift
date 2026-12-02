@@ -59,7 +59,7 @@ struct AccountMessageCenterView: View {
         }
         .navigationTitle("通知")
         .toolbarTitleDisplayMode(.inline)
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .toolbarBackground(.hidden, for: .navigationBar)
         .nativeTopScrollEdgeEffect()
         .toolbar {
@@ -135,7 +135,7 @@ private struct AccountMessageInboxView: View {
             content
         }
         .hiddenInlineNavigationTitle()
-        .standardPageHorizontalContentMargins(20, maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
+        .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
         .nativeTopScrollEdgeEffect()
         .searchable(text: $searchText, prompt: "搜索已加载消息")
         .toolbar {
@@ -296,7 +296,7 @@ struct AccountMessageFeedView: View {
             content
         }
         .hiddenInlineNavigationTitle()
-        .standardPageHorizontalContentMargins(20, maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
+        .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
         .nativeTopScrollEdgeEffect()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -927,7 +927,7 @@ private struct AccountMessageLikeDetailView: View {
             }
         }
         .hiddenInlineNavigationTitle()
-        .standardPageHorizontalContentMargins(20, maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
+        .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
         .nativeTopScrollEdgeEffect()
         .task {
             guard state == .idle else { return }
@@ -1112,7 +1112,7 @@ private struct AccountMessageFollowersView: View {
             }
         }
         .hiddenInlineNavigationTitle()
-        .standardPageHorizontalContentMargins(20, maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
+        .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
         .nativeTopScrollEdgeEffect()
         .task {
             guard state == .idle else { return }

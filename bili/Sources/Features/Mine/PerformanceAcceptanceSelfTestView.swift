@@ -25,7 +25,7 @@ struct PerformanceAcceptanceSelfTestView: View {
         }
         .tint(libraryStore.appTintColor)
         .formStyle(.grouped)
-        .standardPageHorizontalContentMargins(LibraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .nativeTopScrollEdgeEffect()
         .navigationTitle("一键性能验收自测")
         .toolbarTitleDisplayMode(.inline)

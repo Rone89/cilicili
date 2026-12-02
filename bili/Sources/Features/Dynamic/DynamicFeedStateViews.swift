@@ -6,8 +6,10 @@ struct DynamicFeedSkeletonScrollContent: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+            let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
             let metrics = DynamicFeedLayoutGeometry.resolve(
-                containerSize: proxy.size,
+                containerSize: safeSize,
                 horizontalSizeClass: horizontalSizeClass,
                 layoutMode: layoutMode
             )
@@ -21,6 +23,7 @@ struct DynamicFeedSkeletonScrollContent: View {
                 .frame(width: metrics.contentWidth, alignment: .leading)
                 .padding(.horizontal, metrics.horizontalInset)
                 .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.trailing, trailingChromeClearance)
             }
             .nativeTopScrollEdgeEffect()
         }

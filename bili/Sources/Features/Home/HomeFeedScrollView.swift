@@ -19,12 +19,19 @@ private struct HomeTitleScrollSample: Equatable {
     let isAtTop: Bool
 }
 
+nonisolated private struct HomeFeedViewportGeometry: Equatable, Sendable {
+    let safeWidth: CGFloat
+    let viewportHeight: CGFloat
+    let trailingChromeClearance: CGFloat
+}
+
 struct HomeFeedScrollView<FeedContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.feedChromeTitleState) private var chromeTitleState
     @State private var isAtTop = false
+    @State private var trailingChromeClearance: CGFloat = 0
     @ObservedObject var viewModel: HomeViewModel
     @Binding var viewportState: HomeFeedViewportState
     @ObservedObject var scrollActions: HomeFeedScrollActions
@@ -44,15 +51,8 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                     )
                 }
                 .padding(.top, 6)
+                .padding(.trailing, trailingChromeClearance)
                 .id(HomeFeedScrollAnchor.top)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.width
-                } action: { width in
-                    let updatedState = scrollActions.updateFeedContainerWidth(width, state: viewportState)
-                    if updatedState != viewportState {
-                        viewportState = updatedState
-                    }
-                }
                 .background {
                     NativeFeedRefreshControlTrigger(
                         requestID: scrollActions.programmaticRefreshRequestID,
@@ -74,12 +74,21 @@ struct HomeFeedScrollView<FeedContent: View>: View {
             }
             .modifier(HomeFeedBottomSafeAreaPadding(isRegularWidth: horizontalSizeClass == .regular))
             .contentMargins(.top, 0, for: .scrollContent)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { height in
-                let updatedState = scrollActions.updateViewportHeight(height, state: viewportState)
+            .onGeometryChange(for: HomeFeedViewportGeometry.self) { proxy in
+                let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+                return HomeFeedViewportGeometry(
+                    safeWidth: safeSize.width,
+                    viewportHeight: safeSize.height,
+                    trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+                )
+            } action: { geometry in
+                var updatedState = scrollActions.updateFeedContainerWidth(geometry.safeWidth, state: viewportState)
+                updatedState = scrollActions.updateViewportHeight(geometry.viewportHeight, state: updatedState)
                 if updatedState != viewportState {
                     viewportState = updatedState
+                }
+                if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
+                    trailingChromeClearance = geometry.trailingChromeClearance
                 }
             }
             .refreshable(action: viewModel.refreshFromUserPull)

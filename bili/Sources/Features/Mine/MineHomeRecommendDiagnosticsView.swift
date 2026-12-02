@@ -181,7 +181,7 @@ struct MineHomeRecommendDiagnosticsView: View {
                 }
             }
         }
-        .standardPageHorizontalContentMargins(libraryStore.standardPageHorizontalInset)
+        .standardPageHorizontalContentMargins()
         .tint(libraryStore.appTintColor)
         .formStyle(.grouped)
         .nativeTopScrollEdgeEffect()

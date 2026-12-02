@@ -222,6 +222,35 @@ nonisolated enum AdaptiveLayoutPolicy {
         return max(normalizedBase, centeredMargin)
     }
 
+    static func standardPageLeadingMargin(
+        containerSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass? = nil,
+        explicitBaseInset: CGFloat? = nil,
+        maxContentWidth: CGFloat = formListMaxWidth,
+        adaptiveEnabled: Bool = true
+    ) -> CGFloat {
+        let resolvedBaseInset = explicitBaseInset ?? horizontalInset(
+            for: containerSize.width,
+            horizontalSizeClass: horizontalSizeClass,
+            containerHeight: containerSize.height,
+            adaptiveEnabled: adaptiveEnabled
+        )
+        let tier = widthTier(
+            containerSize: containerSize,
+            horizontalSizeClass: horizontalSizeClass,
+            adaptiveEnabled: adaptiveEnabled
+        )
+        guard tier != .compact else {
+            return max(resolvedBaseInset, 0)
+        }
+        return readableHorizontalContentMargin(
+            containerWidth: containerSize.width,
+            baseInset: resolvedBaseInset,
+            maxContentWidth: maxContentWidth,
+            adaptiveEnabled: adaptiveEnabled
+        )
+    }
+
     /// Adaptive column count for Xiaohongshu-style masonry waterfall and uniform-grid
     /// dynamic feeds, sharing the exact same breakpoints as `feedGridColumnCount`
     /// (2 cols on iPhone/Duo cover, 3 cols on Duo inner portrait, 4 cols on Duo inner
@@ -392,6 +421,14 @@ nonisolated enum AdaptiveLayoutPolicy {
             safeAreaInsets: geometry.safeAreaInsets,
             windowBoundsSize: window?.bounds.size,
             windowSafeAreaInsets: windowSafeAreaInsets
+        )
+    }
+
+    @MainActor
+    static func safeContentSize(for geometry: GeometryProxy) -> CGSize {
+        CGSize(
+            width: safeContentWidth(for: geometry).rounded(.down),
+            height: geometry.size.height
         )
     }
 
