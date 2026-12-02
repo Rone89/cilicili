@@ -6390,3 +6390,4 @@
   - 横屏底部高度下沉：当存在底部安全区（Home 条）时，`bottomEdgeButtonRowClearance` 降至 `2pt`、`bottomControlsPadding` 降至 `4pt`；进度条布局高度收紧至 `28pt`，通过负向 `verticalHitPadding` 维持完整 `44pt` 触控热区。
   - 进度条静止态粗细提升：静止态高度从 `5pt` 提升至 `8pt`，拖拽态从 `10pt` 提升至 `13pt`，并增强底轨与高光描边对比度。
   - 模拟器回归（Build 286，iPhone 18 Pro Max / iOS 27.0）：`PlayerFormalPlaybackConfigurationTests`（81/81）、`PlaybackDetailSharedLayoutTests`（55/55）、`NativeFullscreenOrientationLeaseTests`（9/9）共 145/145 通过，0 失败。真机效果待安装验收。
+- **Build 287 真机安装（2026-12-02）**：已通过 `make device-install` 构建 Release `2.0.1 (287)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
