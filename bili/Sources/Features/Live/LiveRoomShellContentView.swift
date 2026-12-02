@@ -736,6 +736,18 @@ private struct LiveRoomPortraitPlaybackSettings: View {
                         Text("等待直播线路")
                             .foregroundStyle(.secondary)
                     }
+
+                    if let playerViewModel = viewModel.playerViewModel {
+                        Button {
+                            dismiss()
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(180))
+                                playerViewModel.togglePictureInPicture()
+                            }
+                        } label: {
+                            Label("画中画", systemImage: "pip.enter")
+                        }
+                    }
                 }
 
                 Section("弹幕") {

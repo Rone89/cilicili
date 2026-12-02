@@ -190,6 +190,7 @@ struct LiveDanmakuSettingsSheet: View {
                     updateSettings: viewModel.updateDanmakuSettings
                 )
             }
+            .formStyle(.grouped)
             .navigationTitle("弹幕设置")
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
