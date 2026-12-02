@@ -38,12 +38,7 @@ struct HomeTopBar: ToolbarContent {
 
     var body: some ToolbarContent {
         if let liveViewModel {
-            ToolbarItem(placement: .topBarTrailing) {
-                LiveRefreshToolbarButton(
-                    isLoading: liveViewModel.isRefreshing || (liveViewModel.rooms.isEmpty && liveViewModel.state.isLoading),
-                    onRefresh: onRefreshLive
-                )
-            }
+            LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
 

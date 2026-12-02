@@ -5,7 +5,7 @@ struct LiveFeedView: View {
     @Environment(\.feedChromeTitleState) private var titleState
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var viewModel: LiveViewModel
-    var showsNativeRefreshButton = true
+    var showsNativeToolbar = true
     var followedViewModel: LiveViewModel?
     var refreshAction: (() async -> Void)?
     @State private var containerSize: CGSize = .zero
@@ -43,19 +43,13 @@ struct LiveFeedView: View {
 
     private var feed: some View {
         ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+            LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 0).id("live.feed.top")
                 if let followedViewModel {
                     LiveFeedFollowedSection(viewModel: followedViewModel)
                 }
-                Section {
-                    LiveFeedContent(viewModel: viewModel, columnCount: columnCount)
-                    LiveFeedPaginationFooter(viewModel: viewModel)
-                } header: {
-                    if followedViewModel != nil {
-                        LiveFeedCategoryBar(viewModel: viewModel)
-                    }
-                }
+                LiveFeedContent(viewModel: viewModel, columnCount: columnCount)
+                LiveFeedPaginationFooter(viewModel: viewModel)
             }
             .frame(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
             .padding(.horizontal, horizontalInset)
@@ -88,13 +82,9 @@ struct LiveFeedView: View {
         .scrollBounceBehavior(.always, axes: .vertical)
         .background(Color(.systemGroupedBackground))
         .toolbar {
-            if showsNativeRefreshButton {
-                ToolbarItem(placement: .topBarTrailing) {
-                    LiveRefreshToolbarButton(
-                        isLoading: viewModel.isRefreshing || (viewModel.rooms.isEmpty && viewModel.state.isLoading)
-                    ) {
-                        Task { await refresh() }
-                    }
+            if showsNativeToolbar {
+                LiveFeedToolbar(viewModel: viewModel) {
+                    Task { await refresh() }
                 }
             }
         }
@@ -102,7 +92,7 @@ struct LiveFeedView: View {
             await viewModel.loadInitial()
         }
         .task {
-            if followedViewModel != nil { await viewModel.loadCategories() }
+            await viewModel.loadCategories()
         }
         .refreshable(action: refresh)
         .transaction { transaction in
@@ -190,88 +180,99 @@ private struct LiveFeedFollowedSection: View {
     }
 }
 
-private struct LiveFeedCategoryBar: View {
-    @Environment(\.appThemeTintColor) private var tintColor
+struct LiveFeedToolbar: ToolbarContent {
+    let viewModel: LiveViewModel
+    let onRefresh: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            LiveCategoryToolbarButton(viewModel: viewModel)
+            LiveRefreshToolbarButton(viewModel: viewModel, onRefresh: onRefresh)
+        }
+    }
+}
+
+private struct LiveCategoryToolbarButton: View {
     @ObservedObject var viewModel: LiveViewModel
 
-    private var selectedGroup: LiveAreaGroup? {
-        viewModel.categories.first { $0.id == viewModel.selectedCategory?.parentID }
+    private var selectedTitle: String {
+        guard let selected = viewModel.selectedCategory,
+              let group = viewModel.categories.first(where: { $0.id == selected.parentID }) else {
+            return "推荐"
+        }
+        let area = group.children.first { $0.id == selected.areaID }
+        return area.map { "\(group.name)，\($0.name)" } ?? group.name
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    categoryButton("推荐", parentID: nil)
-                    ForEach(viewModel.categories) { group in
-                        categoryButton(group.name, parentID: group.id)
+        Menu {
+            categoryButton("推荐", category: nil)
+            if viewModel.categories.isEmpty {
+                if viewModel.categoryLoadFailed {
+                    Button("重试加载分区") {
+                        Task { await viewModel.loadCategories() }
                     }
-                    if viewModel.categoryLoadFailed {
-                        Button("重试加载分区") {
-                            Task { await viewModel.loadCategories() }
-                        }
-                        .font(.footnote)
-                        .frame(minHeight: 44)
-                    }
+                } else {
+                    Text("正在加载分区…")
                 }
-            }
-            .scrollIndicators(.hidden)
-
-            if let group = selectedGroup, group.children.contains(where: { $0.id > 0 }) {
-                subcategoryMenu(for: group)
-            }
-        }
-        .padding(.bottom, 6)
-        .background(Color(.systemGroupedBackground))
-        .accessibilityIdentifier("live.feed.categories")
-    }
-
-    private func categoryButton(_ title: String, parentID: Int?) -> some View {
-        let isSelected = viewModel.selectedCategory?.parentID == parentID
-        return Button {
-            if !isSelected {
-                viewModel.selectCategory(parentID.map { LiveFeedCategory(parentID: $0) })
-            }
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? tintColor : Color.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(isSelected ? tintColor.opacity(0.13) : Color.clear, in: Capsule())
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("live.feed.category.\(parentID.map(String.init) ?? "recommended")")
-    }
-
-    private func subcategoryMenu(for group: LiveAreaGroup) -> some View {
-        let areaID = viewModel.selectedCategory?.areaID ?? 0
-        let selection = Binding(
-            get: { areaID },
-            set: { viewModel.selectCategory(LiveFeedCategory(parentID: group.id, areaID: $0)) }
-        )
-        return Menu {
-            Picker("子分类", selection: selection) {
-                Text("全部\(group.name)").tag(0)
-                ForEach(group.children.filter { $0.id > 0 }) { area in
-                    Text(area.name).tag(area.id)
+            } else {
+                Section("直播分区") {
+                    ForEach(viewModel.categories) { group in
+                        groupMenu(group)
+                    }
                 }
             }
         } label: {
             Label(
-                group.children.first { $0.id == areaID }?.name ?? "全部\(group.name)",
-                systemImage: "chevron.down"
+                "直播分类",
+                systemImage: viewModel.selectedCategory == nil
+                    ? "line.3.horizontal.decrease.circle"
+                    : "line.3.horizontal.decrease.circle.fill"
             )
-            .font(.footnote.weight(.medium))
-            .labelStyle(.titleAndIcon)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .labelStyle(.iconOnly)
         }
-        .accessibilityIdentifier("live.feed.subcategory")
+        .tint(.primary)
+        .menuOrder(.fixed)
+        .accessibilityLabel("直播分类")
+        .accessibilityValue(selectedTitle)
+        .accessibilityIdentifier("live.feed.categories")
+    }
+
+    @ViewBuilder
+    private func groupMenu(_ group: LiveAreaGroup) -> some View {
+        let children = group.children.filter { $0.id > 0 }
+        let category = LiveFeedCategory(parentID: group.id)
+        if children.isEmpty {
+            categoryButton(group.name, category: category)
+        } else {
+            Menu {
+                categoryButton("全部\(group.name)", category: category)
+                Divider()
+                ForEach(children) { area in
+                    categoryButton(area.name, category: LiveFeedCategory(parentID: group.id, areaID: area.id))
+                }
+            } label: {
+                if viewModel.selectedCategory?.parentID == group.id {
+                    Label(group.name, systemImage: "checkmark")
+                } else {
+                    Text(group.name)
+                }
+            }
+        }
+    }
+
+    private func categoryButton(_ title: String, category: LiveFeedCategory?) -> some View {
+        let isSelected = viewModel.selectedCategory == category
+        return Button {
+            viewModel.selectCategory(category)
+        } label: {
+            if isSelected {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -353,9 +354,13 @@ private struct LiveFeedRoomLink: View {
     }
 }
 
-struct LiveRefreshToolbarButton: View {
-    let isLoading: Bool
+private struct LiveRefreshToolbarButton: View {
+    @ObservedObject var viewModel: LiveViewModel
     let onRefresh: () -> Void
+
+    private var isLoading: Bool {
+        viewModel.isRefreshing || (viewModel.rooms.isEmpty && viewModel.state.isLoading)
+    }
 
     var body: some View {
         Button(action: onRefresh) {

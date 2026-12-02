@@ -1,17 +1,11 @@
 import SwiftUI
 
 struct LiveView: View {
-    @EnvironmentObject private var dependencies: AppDependencies
     @StateObject private var holder = LiveViewModelHolder()
     @StateObject private var titleState = FeedChromeTitleState()
 
-    private var isLoading: Bool {
-        guard let viewModel = holder.viewModel else { return false }
-        return viewModel.isRefreshing || (viewModel.rooms.isEmpty && viewModel.state.isLoading)
-    }
-
     var body: some View {
-        LiveFeedScreenContent(holder: holder)
+        LiveFeedScreenContent(holder: holder, showsNativeToolbar: true)
         .environment(\.feedChromeTitleState, titleState)
         .contentMargins(.top, 12, for: .scrollContent)
         .rootFloatingFeedTitle(
@@ -19,36 +13,22 @@ struct LiveView: View {
             state: titleState,
             accessibilityID: "live.feed.title"
         )
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                LiveRefreshToolbarButton(
-                    isLoading: isLoading,
-                    onRefresh: refresh
-                )
-            }
-        }
         .toolbarVisibility(.visible, for: .navigationBar)
         .toolbarTitleDisplayMode(.inline)
         .navigationTitle("")
-    }
-
-    private func refresh() {
-        if holder.viewModel == nil {
-            holder.configure(api: dependencies.api)
-        }
-        Task { await holder.refresh() }
     }
 }
 
 struct LiveFeedScreenContent: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @ObservedObject var holder: LiveViewModelHolder
+    var showsNativeToolbar = false
 
     var body: some View {
         if let viewModel = holder.viewModel {
             LiveFeedView(
                 viewModel: viewModel,
-                showsNativeRefreshButton: false,
+                showsNativeToolbar: showsNativeToolbar,
                 followedViewModel: holder.followedViewModel,
                 refreshAction: holder.refresh
             )
