@@ -536,7 +536,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                         .environment(\.playerNativeControlMetrics, dynamicMetrics)
                         .zIndex(3)
 
-                        if fullscreenMode != nil, isLandscapeMoreControlsPresented {
+                        if fullscreenMode?.isLandscape == true, isLandscapeMoreControlsPresented {
                             LiveRoomLandscapeSettingsDrawerOverlay(
                                 viewModel: viewModel,
                                 drawerWidth: min(340, max(280, proxy.size.width * 0.42)),
@@ -586,7 +586,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                 playbackControlsVisibility.cancelAutoHide()
             }
         }
-        .onChange(of: fullscreenMode == nil) { _, isExited in
+        .onChange(of: fullscreenMode?.isLandscape != true) { _, isExited in
             if isExited {
                 isLandscapeMoreControlsPresented = false
             }
@@ -644,7 +644,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                         isFullscreen: fullscreenMode != nil,
                         onOpenMoreControls: {
                             playbackControlsVisibility.cancelAutoHide()
-                            if fullscreenMode != nil {
+                            if fullscreenMode?.isLandscape == true {
                                 isLandscapeMoreControlsPresented = true
                             } else {
                                 viewModel.isShowingPortraitPlaybackSettings = true
@@ -665,7 +665,11 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             isDanmakuEnabled: viewModel.isDanmakuEnabled,
             onShowDanmakuSettings: usesPortraitRoomControls ? nil : {
                 playbackControlsVisibility.cancelAutoHide()
-                isLandscapeMoreControlsPresented = true
+                if fullscreenMode?.isLandscape == true {
+                    isLandscapeMoreControlsPresented = true
+                } else {
+                    viewModel.isShowingPortraitPlaybackSettings = true
+                }
             },
             isSecondaryControlsPresented: viewModel.isShowingPortraitPlaybackSettings || isLandscapeMoreControlsPresented,
             keepsPlayerSurfaceStable: true,

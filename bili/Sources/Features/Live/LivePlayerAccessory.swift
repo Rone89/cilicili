@@ -10,6 +10,7 @@ struct LiveRoomToolbarQuickActions: ToolbarContent {
             } label: {
                 Image(systemName: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
             }
+            .tint(.primary)
             .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
             .accessibilityIdentifier("ui.live.danmaku")
         }
@@ -23,6 +24,7 @@ struct LiveRoomToolbarQuickActions: ToolbarContent {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
+                .tint(.primary)
                 .disabled(viewModel.isRefreshingLiveEdge)
                 .accessibilityLabel(viewModel.isRefreshingLiveEdge ? "正在同步直播" : "回到直播")
                 .accessibilityIdentifier("ui.live.liveEdge")
@@ -49,6 +51,7 @@ struct LiveRoomMoreMenu: View {
         } label: {
             Image(systemName: "ellipsis")
         }
+        .tint(.primary)
         .accessibilityLabel("直播间更多操作")
         .accessibilityIdentifier("ui.live.more")
     }
@@ -689,6 +692,12 @@ struct LiveRoomLeadingMediaControlsGroup: View {
         .modifier(LiveRoomOptionalCapsuleGlassModifier(isEnabled: usesStandaloneGlass, metrics: metrics))
     }
 
+    private var shortRouteTitle: String {
+        guard let full = viewModel.currentStreamTitle, !full.isEmpty else { return "线路" }
+        let prefix = full.components(separatedBy: " · ").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? full
+        return prefix.isEmpty ? "线路" : prefix
+    }
+
     private func routeMenuButton(usesStandaloneGlass: Bool) -> some View {
         Menu {
             ForEach(viewModel.streamMenuItems) { item in
@@ -704,7 +713,7 @@ struct LiveRoomLeadingMediaControlsGroup: View {
                 }
             }
         } label: {
-            Text(viewModel.currentStreamTitle ?? "线路")
+            Text(shortRouteTitle)
                 .font(.system(size: metrics.iconSize, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -753,7 +762,8 @@ struct LiveRoomTrailingControlsGroup: View {
                         .foregroundStyle(.white)
                         .frame(width: metrics.controlHeight, height: metrics.controlHeight)
                 }
-                .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
+                .tint(.primary)
+            .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
 
                 Color.white.opacity(0.28)
                     .frame(width: 0.5, height: metrics.controlHeight * 0.44)

@@ -40,6 +40,7 @@ struct LiveRoomDetailView: View {
                 } label: {
                     Image(systemName: "chevron.backward")
                 }
+                .tint(.primary)
                 .accessibilityLabel("返回")
                 .accessibilityIdentifier("ui.live.back")
             }
@@ -56,6 +57,19 @@ struct LiveRoomDetailView: View {
         .toolbarVisibility(usesTransparentNavigationBar && !hidesSystemChrome ? .visible : .hidden, for: .navigationBar)
         .task(id: seedRoom.id) {
             configureAndStartPlaybackIfNeeded()
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { holder.viewModel?.isShowingPortraitPlaybackSettings ?? false },
+                set: { holder.viewModel?.isShowingPortraitPlaybackSettings = $0 }
+            )
+        ) {
+            if let viewModel = holder.viewModel {
+                LiveRoomPortraitPlaybackSettings(viewModel: viewModel)
+                    .softTopScrollEdgeContainer()
+                    .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 

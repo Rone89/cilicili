@@ -6431,3 +6431,8 @@
   - 在 `AccountLibraryListPage.swift` 为观看记录页（`.history`）顶部新增参考「我的」页样式的内联搜索栏，支持实时过滤、清除与取消及交互收起键盘。
   - 模拟器回归（Build 304）：`DynamicInteractionAndDetailTests`（15/15）+ `LibraryVideoOrderingTests`（3/3）共 18/18 通过。
 - **Build 305 真机安装（2026-12-03）**：已通过 `make device-install` 构建 Release `2.0.1 (305)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
+- **Build 306 直播竖屏全屏设置弹窗、线路简称与中性底栏（2026-12-03）**：
+  - 将 `LiveRoomPortraitPlaybackSettings` 弹窗挂载迁移至 `LiveRoomDetailView`，并在 `LiveRoomSurfaceCoordinatorView` 区分竖屏全屏与横屏全屏：竖屏全屏下弹出与未全屏一致的 `LiveRoomPortraitPlaybackSettings` 弹窗，仅横屏全屏弹出右侧玻璃抽屉。
+  - 在 `LivePlayerAccessory.swift` 的 `LiveRoomLeadingMediaControlsGroup` 中新增 `shortRouteTitle`，控件胶囊仅展示 `线路 1` / `线路 2` 简称，展开菜单后展示完整线路与编码信息。
+  - 为直播间底部 Toolbar 的返回、弹幕、刷新与更多按钮统一设置 `.tint(.primary)`，去除主题色着色。
+  - 模拟器回归（Build 306）：`PlaybackDetailSharedLayoutTests`（55/55）+ `LiveDanmakuRenderStoreTests`（16/16）共 71/71 通过。

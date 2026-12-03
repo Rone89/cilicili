@@ -232,12 +232,6 @@ struct LiveRoomShellContentView: View {
             .frame(width: state.layoutWidth, height: state.layoutHeight, alignment: .top)
             .clipped()
             .ignoresSafeArea()
-            .sheet(isPresented: $viewModel.isShowingPortraitPlaybackSettings) {
-                LiveRoomPortraitPlaybackSettings(viewModel: viewModel)
-                    .softTopScrollEdgeContainer()
-                    .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
     }
 }
 
@@ -778,7 +772,7 @@ private enum LiveRoomPortraitMoreDestination: Hashable {
     case pipAndBackground
 }
 
-private struct LiveRoomPortraitPlaybackSettings: View {
+struct LiveRoomPortraitPlaybackSettings: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: LiveRoomViewModel
     @State private var destination: LiveRoomPortraitMoreDestination?
