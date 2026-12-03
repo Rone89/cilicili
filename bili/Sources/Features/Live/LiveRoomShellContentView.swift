@@ -509,16 +509,16 @@ private struct LiveRoomPortraitLayoutView: View {
                 .frame(height: state.topSafeAreaInset)
                 .accessibilityHidden(true)
 
-            LiveRoomAnchorBar(viewModel: viewModel, onOpenAnchorProfile: onOpenAnchorProfile)
-                .frame(height: state.roomHeaderHeight)
-                .background(.black)
-
             // The UIKit surface covers this placeholder.
             Color.clear
                 .frame(height: state.playerHeight)
                 .accessibilityHidden(true)
 
-            chatHeader
+            LiveRoomBelowPlayerAnchorStrip(
+                viewModel: viewModel,
+                onOpenAnchorProfile: onOpenAnchorProfile,
+                onOpenRoomInfo: { showsRoomInfo = true }
+            )
             LiveRoomPlainDanmakuTimeline(
                 renderState: state.chatTimelineState,
                 isDanmakuEnabled: viewModel.isDanmakuEnabled,
@@ -558,6 +558,97 @@ private struct LiveRoomPortraitLayoutView: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 44)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+private struct LiveRoomBelowPlayerAnchorStrip: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let onOpenAnchorProfile: (VideoOwner) -> Void
+    let onOpenRoomInfo: () -> Void
+
+    private var onlineCount: String? {
+        viewModel.isLive && viewModel.onlineActionText != "-" ? viewModel.onlineText : nil
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                onOpenAnchorProfile(viewModel.anchorOwner)
+            } label: {
+                HStack(spacing: 9) {
+                    PlaybackDetailOwnerAvatarImage(
+                        urlString: viewModel.anchorFace,
+                        side: 34,
+                        pixelSize: 96,
+                        showsShadow: false,
+                        showsBorder: false
+                    )
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(viewModel.anchorName)
+                                .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if let onlineCount, !dynamicTypeSize.isAccessibilitySize {
+                                Text(onlineCount)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        if !viewModel.title.isEmpty {
+                            Text(viewModel.title)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 8)
+
+            if viewModel.anchorUIDForFollow != nil {
+                Button {
+                    Task { await viewModel.toggleFollowAnchor() }
+                } label: {
+                    Text(viewModel.isFollowingAnchor ? "已关注" : "+ 关注")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(viewModel.isFollowingAnchor ? Color.secondary : Color.white)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 30)
+                        .background(
+                            viewModel.isFollowingAnchor
+                                ? Color(.tertiarySystemFill)
+                                : Color.accentColor,
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isMutatingAnchorFollow)
+            }
+
+            Button(action: onOpenRoomInfo) {
+                Label("简介", systemImage: "info.circle")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 30)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ui.live.roomInfo")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(.secondarySystemGroupedBackground))
         .overlay(alignment: .bottom) { Divider() }
     }
 }
@@ -690,110 +781,19 @@ private struct LiveRoomPortraitPlaybackSettings: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("播放") {
-                    if !viewModel.qualityMenuItems.isEmpty {
-                        Menu {
-                            ForEach(viewModel.qualityMenuItems) { item in
-                                Button {
-                                    viewModel.selectQuality(qn: item.qn)
-                                } label: {
-                                    if item.isSelected {
-                                        Label(item.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(item.title)
-                                    }
-                                }
-                            }
-                        } label: {
-                            LabeledContent("画质", value: viewModel.currentQualityTitle ?? "自动")
-                        }
-                    }
-
-                    if !viewModel.streamMenuItems.isEmpty {
-                        Menu {
-                            ForEach(viewModel.streamMenuItems) { item in
-                                Button {
-                                    viewModel.selectStreamCandidate(id: item.id)
-                                } label: {
-                                    if item.isSelected {
-                                        Label(item.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(item.title)
-                                    }
-                                }
-                            }
-                        } label: {
-                            LabeledContent("线路", value: viewModel.currentStreamTitle ?? "自动")
-                        }
-                    }
-
-                    if let message = viewModel.streamFallbackMessage {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else if viewModel.streamMenuItems.isEmpty, viewModel.qualityMenuItems.isEmpty {
-                        Text("等待直播线路")
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if let playerViewModel = viewModel.playerViewModel {
-                        Toggle(
-                            "后台播放",
-                            isOn: Binding(
-                                get: { viewModel.isBackgroundPlaybackEnabled },
-                                set: { viewModel.setBackgroundPlaybackEnabled($0) }
-                            )
-                        )
-
-                        Button {
-                            dismiss()
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(180))
-                                viewModel.requestInAppMiniPlayer()
-                            }
-                        } label: {
-                            Label("应用内小窗", systemImage: "rectangle.inset.bottomright.filled")
-                        }
-
-                        Button {
-                            dismiss()
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(180))
-                                playerViewModel.togglePictureInPicture()
-                            }
-                        } label: {
-                            Label("画中画", systemImage: "pip.enter")
-                        }
-                    }
-                }
-
-                Section("弹幕") {
-                    Toggle(
-                        "弹幕总开关",
-                        isOn: Binding(get: { viewModel.isDanmakuEnabled }, set: viewModel.setDanmakuEnabled)
-                    )
-                    Toggle(
-                        "竖屏隐藏画面弹幕",
-                        isOn: Binding(
-                            get: { viewModel.danmakuSettings.hidesInPortrait },
-                            set: viewModel.setDanmakuHidesInPortrait
-                        )
-                    )
-                    .disabled(!viewModel.isDanmakuEnabled)
-
-                    Button("弹幕样式", systemImage: "slider.horizontal.3") {
-                        showsDanmakuStyle = true
-                    }
-                }
-
-                Section {
-                    Button("播放诊断", systemImage: "waveform.path.ecg.rectangle") {
-                        showsDiagnostics = true
-                    }
-                }
+            ScrollView {
+                LiveRoomPlaybackSettingsPanel(
+                    style: .sheet,
+                    viewModel: viewModel,
+                    onDismiss: { dismiss() },
+                    onOpenDanmakuStyle: { showsDanmakuStyle = true },
+                    onOpenDiagnostics: { showsDiagnostics = true }
+                )
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .navigationTitle("播放设置")
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("直播播放设置")
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 VideoDetailDoneToolbar(finish: { dismiss() })
@@ -807,6 +807,288 @@ private struct LiveRoomPortraitPlaybackSettings: View {
             LivePlaybackDiagnosticsSheet(viewModel: viewModel)
                 .softTopScrollEdgeContainer()
         }
+    }
+}
+
+struct LiveRoomLandscapeSettingsDrawerOverlay: View {
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let drawerWidth: CGFloat
+    let close: () -> Void
+    @State private var showsDanmakuStyle = false
+    @State private var showsDiagnostics = false
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture(perform: close)
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text("直播设置")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .frame(width: 28, height: 28)
+                            .background(Color.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 8)
+
+                ScrollView {
+                    LiveRoomPlaybackSettingsPanel(
+                        style: .landscapeGlass,
+                        viewModel: viewModel,
+                        onDismiss: close,
+                        onOpenDanmakuStyle: { showsDanmakuStyle = true },
+                        onOpenDiagnostics: { showsDiagnostics = true }
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 16)
+                }
+            }
+            .frame(width: drawerWidth)
+            .frame(maxHeight: .infinity)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+            }
+            .padding(.vertical, 12)
+            .padding(.trailing, 12)
+            .environment(\.colorScheme, .dark)
+        }
+        .sheet(isPresented: $showsDanmakuStyle) {
+            LiveDanmakuSettingsSheet(viewModel: viewModel)
+                .softTopScrollEdgeContainer()
+        }
+        .sheet(isPresented: $showsDiagnostics) {
+            LivePlaybackDiagnosticsSheet(viewModel: viewModel)
+                .softTopScrollEdgeContainer()
+        }
+    }
+}
+
+struct LiveRoomPlaybackSettingsPanel: View {
+    let style: PlaybackSettingsSurfaceStyle
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let onDismiss: () -> Void
+    let onOpenDanmakuStyle: () -> Void
+    let onOpenDiagnostics: () -> Void
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: columns, spacing: 8) {
+                quickTile(
+                    title: viewModel.isDanmakuEnabled ? "弹幕已开" : "弹幕已关",
+                    systemImage: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble",
+                    isActive: viewModel.isDanmakuEnabled
+                ) {
+                    viewModel.toggleDanmaku()
+                }
+
+                quickTile(
+                    title: "画中画",
+                    systemImage: "pip.enter",
+                    isActive: false,
+                    isDisabled: viewModel.playerViewModel == nil
+                ) {
+                    guard let player = viewModel.playerViewModel else { return }
+                    onDismiss()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(180))
+                        player.togglePictureInPicture()
+                    }
+                }
+
+                quickTile(
+                    title: "后台播放",
+                    systemImage: "headphones",
+                    isActive: viewModel.isBackgroundPlaybackEnabled
+                ) {
+                    viewModel.setBackgroundPlaybackEnabled(!viewModel.isBackgroundPlaybackEnabled)
+                }
+
+                quickTile(
+                    title: "刷新最新",
+                    systemImage: "arrow.clockwise",
+                    isActive: false
+                ) {
+                    viewModel.refreshLiveToLatest()
+                }
+            }
+
+            if !viewModel.qualityMenuItems.isEmpty {
+                pillCard(title: "画质") {
+                    PlaybackSettingsWrappingFlowLayout(spacing: 8, rowSpacing: 8) {
+                        ForEach(viewModel.qualityMenuItems) { item in
+                            optionPill(title: item.title, isSelected: item.isSelected) {
+                                viewModel.selectQuality(qn: item.qn)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !viewModel.streamMenuItems.isEmpty {
+                pillCard(title: "线路") {
+                    PlaybackSettingsWrappingFlowLayout(spacing: 8, rowSpacing: 8) {
+                        ForEach(viewModel.streamMenuItems) { item in
+                            optionPill(title: item.title, isSelected: item.isSelected) {
+                                viewModel.selectStreamCandidate(id: item.id)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(spacing: 0) {
+                if viewModel.playerViewModel != nil {
+                    actionRow(
+                        title: "应用内小窗",
+                        systemImage: "rectangle.inset.bottomright.filled",
+                        value: "缩成小窗并返回"
+                    ) {
+                        onDismiss()
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(180))
+                            viewModel.requestInAppMiniPlayer()
+                        }
+                    }
+                    Divider().overlay(style.dividerColor)
+                }
+
+                Toggle(isOn: Binding(
+                    get: { viewModel.danmakuSettings.hidesInPortrait },
+                    set: viewModel.setDanmakuHidesInPortrait
+                )) {
+                    Label("竖屏隐藏画面弹幕", systemImage: "eye.slash")
+                        .font(.subheadline)
+                }
+                .disabled(!viewModel.isDanmakuEnabled)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+                Divider().overlay(style.dividerColor)
+
+                actionRow(
+                    title: "弹幕显示设置",
+                    systemImage: "slider.horizontal.3",
+                    value: viewModel.isDanmakuEnabled ? viewModel.danmakuSettings.danmakuKit.displayArea.title : "已关闭"
+                ) {
+                    onOpenDanmakuStyle()
+                }
+
+                Divider().overlay(style.dividerColor)
+
+                actionRow(
+                    title: "直播播放诊断",
+                    systemImage: "waveform.path.ecg.rectangle",
+                    value: nil
+                ) {
+                    onOpenDiagnostics()
+                }
+            }
+            .background(style.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(style.cardBorder, lineWidth: 0.5)
+            }
+        }
+    }
+
+    private func quickTile(
+        title: String,
+        systemImage: String,
+        isActive: Bool,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .semibold))
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isActive ? Color.accentColor : .primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 58)
+            .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape)
+            .overlay {
+                shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.5)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
+    }
+
+    private func pillCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(style.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(style.cardBorder, lineWidth: 0.5)
+        }
+    }
+
+    private func optionPill(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(isSelected ? style.activePillBackground : style.pillBackground, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func actionRow(
+        title: String,
+        systemImage: String,
+        value: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Label(title, systemImage: systemImage)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                if let value, !value.isEmpty {
+                    Text(value)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

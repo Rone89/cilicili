@@ -436,6 +436,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     }
     @StateObject private var progressReporter = PlayerPlaybackProgressReporter()
     @State private var lastPreparedScrubProgress = -1.0
+    @State private var isLandscapeMoreControlsPresented = false
 
     init(
         playerViewModel: PlayerStateViewModel,
@@ -534,6 +535,15 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                         )
                         .environment(\.playerNativeControlMetrics, dynamicMetrics)
                         .zIndex(3)
+
+                        if fullscreenMode != nil, isLandscapeMoreControlsPresented {
+                            LiveRoomLandscapeSettingsDrawerOverlay(
+                                viewModel: viewModel,
+                                drawerWidth: min(340, max(280, proxy.size.width * 0.42)),
+                                close: { isLandscapeMoreControlsPresented = false }
+                            )
+                            .zIndex(9)
+                        }
                     }
                     .opacity(state.isBareSurfaceTransitionActive ? 0 : 1)
                     .allowsHitTesting(!state.isBareSurfaceTransitionActive)
@@ -572,7 +582,13 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         )
         .onChange(of: state.isBareSurfaceTransitionActive) { _, isActive in
             if isActive {
+                isLandscapeMoreControlsPresented = false
                 playbackControlsVisibility.cancelAutoHide()
+            }
+        }
+        .onChange(of: fullscreenMode == nil) { _, isExited in
+            if isExited {
+                isLandscapeMoreControlsPresented = false
             }
         }
         .onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
@@ -613,8 +629,29 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             allowsDoubleTapPlaybackToggle: true,
             showsStartupLoadingIndicator: keepsChromeMounted,
             pausesOnDisappear: false,
+            controlsLeadingAccessory: keepsChromeMounted
+                ? AnyView(
+                    LiveRoomLeadingMediaControlsGroup(
+                        viewModel: viewModel,
+                        isFullscreen: fullscreenMode != nil
+                    )
+                )
+                : nil,
             controlsAccessory: keepsChromeMounted
-                ? liveControlsAccessory
+                ? AnyView(
+                    LiveRoomTrailingControlsGroup(
+                        viewModel: viewModel,
+                        isFullscreen: fullscreenMode != nil,
+                        onOpenMoreControls: {
+                            playbackControlsVisibility.cancelAutoHide()
+                            if fullscreenMode != nil {
+                                isLandscapeMoreControlsPresented = true
+                            } else {
+                                viewModel.isShowingPortraitPlaybackSettings = true
+                            }
+                        }
+                    )
+                )
                 : nil,
             controlsCenterAccessory: nil,
             showsMoreControls: false,
@@ -629,7 +666,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             onShowDanmakuSettings: usesPortraitRoomControls ? nil : {
                 viewModel.showLiveDanmakuSettings()
             },
-            isSecondaryControlsPresented: viewModel.isShowingPortraitPlaybackSettings,
+            isSecondaryControlsPresented: viewModel.isShowingPortraitPlaybackSettings || isLandscapeMoreControlsPresented,
             keepsPlayerSurfaceStable: true,
             fullscreenMode: fullscreenMode,
             isLayoutTransitioning: state.isBareSurfaceTransitionActive,
@@ -648,7 +685,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     private var fullscreenAnchorMenu: AnyView? {
         guard keepsChromeMounted, fullscreenMode != nil else { return nil }
         return AnyView(
-            LivePlayerFullscreenAnchorMenu(
+            LiveRoomFullscreenStatusBarView(
                 viewModel: viewModel,
                 onOpenAnchorProfile: onOpenAnchorProfile
             )

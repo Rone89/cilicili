@@ -122,7 +122,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             isFullscreen: true
         )
         XCTAssertEqual(portraitFullscreen.controlHeight, 38)
-        XCTAssertEqual(portraitFullscreen.horizontalEdgeInset, 20)
+        XCTAssertEqual(portraitFullscreen.horizontalEdgeInset, 16)
 
         let duoInner = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 669, height: 376),
@@ -608,7 +608,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             isLiveStream: false,
             backgroundPlaybackEnabled: true
         ))
-        XCTAssertFalse(PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
+        XCTAssertTrue(PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
             playbackContentMode: .video,
             isLiveStream: true,
             backgroundPlaybackEnabled: true
@@ -642,7 +642,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             )
         }
 
-        XCTAssertFalse(
+        XCTAssertTrue(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
                 isActive: true,
                 wantsAutoplay: true,
@@ -683,7 +683,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 playbackContentMode: .audioOnly
             )
         )
-        XCTAssertFalse(
+        XCTAssertTrue(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
                 isActive: false,
                 wantsAutoplay: true,

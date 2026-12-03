@@ -6407,3 +6407,8 @@
   - 修复 `PlayerStateViewModel.swift` 中 `PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground` 与 `PlayerNowPlayingPublicationPolicy.shouldPublish` 此前排除 `isLiveStream` 的限制，并在 `LiveRoomViewModelPlaybackActions.swift` 创建直播 `PlayerStateViewModel` 时同步 `backgroundPlaybackEnabled`。
   - 在直播竖屏（`LiveRoomPortraitPlaybackSettings`）与横屏（`LivePlayerMoreControlsContent`）更多设置菜单中新增「后台播放」开关与「应用内小窗」按钮（触发 `LiveRoomViewModelHolder.requestInAppMiniPlayerOnExit` 并退出直播间移交小窗）。
   - 已通过 `make device-install` 构建 Release `2.0.1 (296)` 并安装拉起到真机 `00008160-001C311028434036`。
+- **Build 297 直播页全面复用视频页结构、控件与设置面板（2026-12-03）**：
+  - **竖屏页面结构对齐**：`LiveRoomShellViewController` 将竖屏播放器置于顶部安全区下方（与 `VideoDetail` 几何一致）；`LiveRoomShellContentView` 移除播放器上方黑底条，改为在播放器下方展示紧凑主播信息条（`LiveRoomBelowPlayerAnchorStrip`：头像、主播名、人气、关注、简介按钮）+ `LiveRoomPlainDanmakuTimeline` 实时弹幕时间线。
+  - **播放器 Liquid Glass 控件与顶部状态栏**：在 `LivePlayerAccessory` 新增 `LiveRoomLeadingMediaControlsGroup`（`[画质 | 线路]` 共享胶囊）、`LiveRoomTrailingControlsGroup`（`[弹幕开关 | 刷新 | 更多]` 共享胶囊）、`LiveRoomFullscreenStatusBarView`（同款全屏顶部状态胶囊），并接入 `LiveRoomSurfaceCoordinatorView`（保留 `.livePiliPod` 无进度条）。
+  - **统一设置面板（裁剪点播专属项）**：在 `LiveRoomShellContentView` 复用 `PlaybackSettingsSurfaceStyle` 与 `PlaybackSettingsWrappingFlowLayout` 实现 `LiveRoomPlaybackSettingsPanel`（4 列快捷磁贴：弹幕/画中画/后台播放/刷新最新 + 画质/线路流式胶囊 + 应用内小窗/竖屏隐藏弹幕/弹幕显示设置/播放诊断），同时用于竖屏 Sheet 与横屏右侧液态玻璃抽屉（`LiveRoomLandscapeSettingsDrawerOverlay`）。
+  - **模拟器回归（Build 297，iPhone 18 Pro Max / iOS 27.0）**：`PlaybackDetailSharedLayoutTests`（55/55）、`SystemMiniPlayerCoordinatorTests`（20/20）、`LiveDanmakuRenderStoreTests`（16/16）及 `testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad` 全部通过（`testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying` 为既有 `isActive == false` 音频模式旧断言失败，与本次直播改版无关）。

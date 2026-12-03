@@ -464,7 +464,7 @@ final class LiveRoomShellViewController: UIViewController {
             contentHost.view.frame = stageBounds
             playerContainer.frame = liveRoomPlayerFrame(
                 in: stageBounds,
-                safeAreaTop: safeAreaTop + headerHeight,
+                safeAreaTop: safeAreaTop,
                 safeAreaBottom: safeAreaBottom
             )
         }
@@ -475,7 +475,7 @@ final class LiveRoomShellViewController: UIViewController {
                 layoutHeight: effectiveContentBounds.height,
                 topSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaTop,
                 bottomSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaBottom,
-                roomHeaderHeight: headerHeight,
+                roomHeaderHeight: 0,
                 playerHeight: !usesFullscreenLayout
                     ? playerContainer.bounds.height
                     : 0

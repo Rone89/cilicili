@@ -630,3 +630,232 @@ private struct LiveDanmakuDiagnosticsButton: View {
         .accessibilityLabel(viewModel.isLiveDanmakuDiagnosticsEnabled ? "关闭直播弹幕诊断" : "开启直播弹幕诊断")
     }
 }
+
+
+/// 直播底栏左侧快捷槽位：紧邻播放/暂停按钮，横屏合并“画质 | 线路”为共享液态玻璃胶囊，竖屏展示“画质”胶囊。
+struct LiveRoomLeadingMediaControlsGroup: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let isFullscreen: Bool
+
+    var body: some View {
+        let showsQuality = viewModel.hasMultipleQualities || viewModel.currentQualityTitle != nil
+        let showsRoute = isFullscreen && viewModel.hasMultipleStreamCandidates
+
+        if showsQuality && showsRoute {
+            HStack(spacing: 2) {
+                qualityMenuButton(usesStandaloneGlass: false)
+
+                Color.white.opacity(0.28)
+                    .frame(width: 0.5, height: metrics.controlHeight * 0.44)
+
+                routeMenuButton(usesStandaloneGlass: false)
+            }
+            .padding(.horizontal, 2)
+            .biliPlayerClearGlass(interactive: true, in: Capsule())
+            .biliPlayerExpandedHitTarget(metrics: metrics)
+        } else if showsQuality {
+            qualityMenuButton(usesStandaloneGlass: true)
+        } else if showsRoute {
+            routeMenuButton(usesStandaloneGlass: true)
+        }
+    }
+
+    private func qualityMenuButton(usesStandaloneGlass: Bool) -> some View {
+        Menu {
+            ForEach(viewModel.qualityMenuItems) { item in
+                Button {
+                    viewModel.selectQuality(qn: item.qn)
+                } label: {
+                    Label(
+                        item.title,
+                        systemImage: item.isSelected ? "checkmark" : "slider.horizontal.3"
+                    )
+                }
+            }
+        } label: {
+            Text(viewModel.currentQualityTitle ?? "画质")
+                .font(.system(size: metrics.iconSize, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, metrics.qualityHorizontalPadding)
+                .frame(minWidth: 48, maxWidth: metrics.qualityButtonMaxWidth)
+                .frame(height: metrics.controlHeight)
+        }
+        .accessibilityLabel("画质")
+        .accessibilityValue(viewModel.currentQualityTitle ?? "")
+        .accessibilityIdentifier("ui.live.playbackSettings")
+        .modifier(LiveRoomOptionalCapsuleGlassModifier(isEnabled: usesStandaloneGlass, metrics: metrics))
+    }
+
+    private func routeMenuButton(usesStandaloneGlass: Bool) -> some View {
+        Menu {
+            ForEach(viewModel.streamMenuItems) { item in
+                Button {
+                    viewModel.selectStreamCandidate(id: item.id)
+                } label: {
+                    Label(
+                        item.title,
+                        systemImage: item.isSelected
+                            ? "checkmark"
+                            : "antenna.radiowaves.left.and.right"
+                    )
+                }
+            }
+        } label: {
+            Text(viewModel.currentStreamTitle ?? "线路")
+                .font(.system(size: metrics.iconSize, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, metrics.qualityHorizontalPadding)
+                .frame(minWidth: 48, maxWidth: metrics.qualityButtonMaxWidth)
+                .frame(height: metrics.controlHeight)
+        }
+        .accessibilityLabel("线路")
+        .accessibilityValue(viewModel.currentStreamTitle ?? "")
+        .modifier(LiveRoomOptionalCapsuleGlassModifier(isEnabled: usesStandaloneGlass, metrics: metrics))
+    }
+}
+
+private struct LiveRoomOptionalCapsuleGlassModifier: ViewModifier {
+    let isEnabled: Bool
+    let metrics: PlayerNativeControlMetrics
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .biliPlayerClearGlass(interactive: true, in: Capsule())
+                .biliPlayerExpandedHitTarget(metrics: metrics)
+        } else {
+            content
+        }
+    }
+}
+
+/// 直播底栏右侧快捷槽位：紧邻全屏按钮，合并“弹幕开关(全屏) | 刷新最新 | 更多设置”为共享液态玻璃胶囊。
+struct LiveRoomTrailingControlsGroup: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let isFullscreen: Bool
+    let onOpenMoreControls: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if isFullscreen {
+                Button {
+                    viewModel.toggleDanmaku()
+                } label: {
+                    Image(systemName: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
+                        .font(.system(size: metrics.iconSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                }
+                .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
+
+                Color.white.opacity(0.28)
+                    .frame(width: 0.5, height: metrics.controlHeight * 0.44)
+            }
+
+            Button {
+                viewModel.refreshLiveToLatest()
+            } label: {
+                Group {
+                    if viewModel.isRefreshingLiveEdge {
+                        ProgressView()
+                            .tint(.white)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: metrics.iconSize, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+            }
+            .accessibilityLabel("刷新到直播最新进度")
+
+            Color.white.opacity(0.28)
+                .frame(width: 0.5, height: metrics.controlHeight * 0.44)
+
+            Button(action: onOpenMoreControls) {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: metrics.iconSize, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+            }
+            .accessibilityLabel("直播播放设置")
+        }
+        .padding(.horizontal, 2)
+        .biliPlayerClearGlass(interactive: true, in: Capsule())
+        .biliPlayerExpandedHitTarget(metrics: metrics)
+    }
+}
+
+/// 直播横屏全屏顶部状态栏：与视频详情页同款 Liquid Glass 胶囊（左侧直播状态+主播/标题，右侧时间·电量）。
+struct LiveRoomFullscreenStatusBarView: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let onOpenAnchorProfile: ((VideoOwner) -> Void)?
+
+    private var headerText: String {
+        if viewModel.title.isEmpty {
+            return viewModel.anchorName
+        }
+        return "\(viewModel.anchorName) · \(viewModel.title)"
+    }
+
+    var body: some View {
+        let capsuleHeight = max(metrics.controlHeight - 6, 30)
+        GlassEffectContainer(spacing: metrics.groupSpacing) {
+            HStack(spacing: 12) {
+                leadingTitlePill(height: capsuleHeight)
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 8) {
+                    VideoDetailFullscreenClockStatus()
+                    Text("·")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.55))
+                    VideoDetailFullscreenBatteryStatus()
+                }
+                .padding(.horizontal, 12)
+                .frame(height: capsuleHeight)
+                .biliPlayerClearGlass(interactive: false, in: Capsule())
+            }
+        }
+        .frame(maxWidth: metrics.maxChromeWidth ?? .infinity)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .biliLiquidGlassForeground(shadowOpacity: 0.20)
+    }
+
+    @ViewBuilder
+    private func leadingTitlePill(height: CGFloat) -> some View {
+        let content = HStack(spacing: 7) {
+            Circle()
+                .fill(viewModel.isLive ? Color.pink : Color.secondary)
+                .frame(width: 7, height: 7)
+            Text(headerText)
+                .font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.98))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .shadow(color: .black.opacity(0.40), radius: 2, y: 1)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: height)
+
+        if let onOpenAnchorProfile {
+            Button {
+                onOpenAnchorProfile(viewModel.anchorOwner)
+            } label: {
+                content
+            }
+            .buttonStyle(.plain)
+            .biliPlayerClearGlass(interactive: true, in: Capsule())
+        } else {
+            content
+                .biliPlayerClearGlass(interactive: false, in: Capsule())
+        }
+    }
+}
