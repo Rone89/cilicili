@@ -4,14 +4,9 @@ struct PlayerNativeControlButtonRow: View {
     let clock: PlayerPlaybackClock
     let metrics: PlayerNativeControlMetrics
     let layout: BiliPlayerControlLayout
-    let isPlaying: Bool
-    let isDanmakuEnabled: Bool
-    let showsDanmakuButton: Bool
-    let canToggleFullscreen: Bool
-    let isFullscreenActive: Bool
+    let isPlaying, isDanmakuEnabled, showsDanmakuButton, canToggleFullscreen, isFullscreenActive: Bool
     var controlsLeadingAccessory: AnyView? = nil
-    let controlsAccessory: AnyView?
-    let controlsCenterAccessory: AnyView?
+    let controlsAccessory, controlsCenterAccessory: AnyView?
     var hidesTimeLabel: Bool = false
     let actions: PlayerNativePlaybackControlsActions
     var body: some View {

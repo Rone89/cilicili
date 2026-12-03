@@ -24,9 +24,7 @@ struct VideoDetailCoinSheetHost: View {
                     Group {
                         if isSubmitting {
                             ProgressView()
-                        } else {
-                            Label("投 \(selectedCoinCount) 枚", systemImage: "bitcoinsign.circle")
-                        }
+                        } else { Label("投 \(selectedCoinCount) 枚", systemImage: "bitcoinsign.circle") }
                     }.frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).tint(appTintColor).controlSize(.large).disabled(
                     isSubmitting || availableCoinCounts.isEmpty)

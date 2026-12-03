@@ -4,9 +4,7 @@ extension VideoDetailViewModel {
     func beginPlaybackStartupAttempt() {
         if stablePlayerViewModel?.hasPresentedPlayback == true {
             finishPlaybackStartupWaiters(with: .firstFrame)
-        } else {
-            playbackStartupRelease = nil
-        }
+        } else { playbackStartupRelease = nil }
     }
     func finishPlaybackStartupWaiters(with release: VideoDetailPlaybackStartupRelease?) {
         playbackStartupRelease = release

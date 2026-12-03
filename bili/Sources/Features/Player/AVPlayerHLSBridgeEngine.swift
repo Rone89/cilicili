@@ -22,17 +22,13 @@ import UIKit
     private let player = AVPlayer()
     private let audioSession: PlaybackAudioSession
     private weak var viewModel: PlayerStateViewModel?
-    nonisolated(unsafe) private var itemEndObserver: Any?
-    nonisolated(unsafe) private var itemFailedObserver: Any?
-    nonisolated(unsafe) private var itemStalledObserver: Any?
+    nonisolated(unsafe) private var itemEndObserver, itemFailedObserver, itemStalledObserver: Any?
     nonisolated(unsafe) private var itemAccessLogObserver: Any?
-    private var itemReadinessTimeoutTask: Task<Void, Never>?
-    private var firstFrameWatchdogTask: Task<Void, Never>?
+    private var itemReadinessTimeoutTask, firstFrameWatchdogTask: Task<Void, Never>?
     private var firstFrameWatchdogGeneration = 0
     private var playerObservers: [NSKeyValueObservation] = []
     private var itemObservers: [NSKeyValueObservation] = []
-    private var layerReadyForDisplayObserver: NSKeyValueObservation?
-    private var controllerReadyForDisplayObserver: NSKeyValueObservation?
+    private var layerReadyForDisplayObserver, controllerReadyForDisplayObserver: NSKeyValueObservation?
     nonisolated(unsafe) private var periodicTimeObserver: Any?
     nonisolated private static let sharedVideoFrameContext = CIContext(options: [.cacheIntermediates: false])
     private final class SendablePixelBufferBox: @unchecked Sendable {
@@ -46,8 +42,7 @@ import UIKit
     private var playerItem: AVPlayerItem?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var lastVideoFrameImage: UIImage?
-    private var asyncFirstFrameSeedTask: Task<Void, Never>?
-    private var recoveryFrameCacheTask: Task<Void, Never>?
+    private var asyncFirstFrameSeedTask, recoveryFrameCacheTask: Task<Void, Never>?
     private var source: PlayerStreamSource?
     private var hlsBridge: LocalHLSBridge?
     private var currentItemCreatedAt: CFTimeInterval?
@@ -595,9 +590,7 @@ import UIKit
                 item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
                 if isStartupFastStartActive {
                     item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
-                } else {
-                    applyRateAwareBuffering()
-                }
+                } else { applyRateAwareBuffering() }
             }
             if item.status == .unknown { beginPlayback() }
             onLoadingProgressChange?(0.72)
@@ -608,9 +601,7 @@ import UIKit
             item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
             if isStartupFastStartActive {
                 item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
-            } else {
-                applyRateAwareBuffering()
-            }
+            } else { applyRateAwareBuffering() }
         }
         beginPlayback()
         scheduleTerminalStallWatchdog(reason: "play")
@@ -760,9 +751,7 @@ import UIKit
         if isSuppressed {
             player.isMuted = true
             player.volume = 0
-        } else {
-            applyTargetAudioState()
-        }
+        } else { applyTargetAudioState() }
     }
     func seek(toTime time: TimeInterval) -> TimeInterval? {
         guard !isStopped, player.currentItem != nil else { return nil }
@@ -954,9 +943,7 @@ import UIKit
         if playerViewController != nil, finished {
             let actual = displayTime(fromPlayerTime: player.currentTime().seconds)
             landedDisplayTime = (actual.isFinite && actual >= 0) ? actual : displayTarget
-        } else {
-            landedDisplayTime = displayTarget
-        }
+        } else { landedDisplayTime = displayTarget }
         finishSeekTransaction(generation: generation, finished: finished, shouldResume: false)
         return finished ? landedDisplayTime : nil
     }
@@ -1049,9 +1036,7 @@ import UIKit
                 } else if fastBlackCheck == nil {
                     seedRecoveryFrameImageAsynchronously(from: pixelBuffer, requiresBlackFrameCheck: true)
                 }
-            } else {
-                _ = cacheVideoFrameImage(from: pixelBuffer)
-            }
+            } else { _ = cacheVideoFrameImage(from: pixelBuffer) }
         }
         let playerTime =
             itemDisplayTime.isValid && itemDisplayTime.seconds.isFinite ? itemDisplayTime.seconds : hostItemTime.seconds
@@ -1099,9 +1084,7 @@ import UIKit
             player.playImmediately(atRate: currentRate)
         } else if isDirectLiveHLS {
             player.play()
-        } else {
-            player.playImmediately(atRate: currentRate)
-        }
+        } else { player.playImmediately(atRate: currentRate) }
         #if DEBUG
             debugObserveRecoveryStatus(
                 player.timeControlStatus, reason: player.reasonForWaitingToPlay?.rawValue, at: CACurrentMediaTime())
@@ -1378,9 +1361,7 @@ import UIKit
                 publishPlaybackState(.buffering)
                 scheduleTerminalStallWatchdog(reason: "item-ready-waiting")
             }
-        } else {
-            publishPlaybackState(.ready)
-        }
+        } else { publishPlaybackState(.ready) }
     }
     private func isCurrentPlayerLayer(_ identity: ObjectIdentifier) -> Bool {
         guard let playerLayer else { return false }
@@ -1622,9 +1603,7 @@ import UIKit
         } else if let bandwidth = source.videoStream?.bandwidth, bandwidth > 0 {
             let peakBitRateMultiplier = environment.shouldPreferConservativePlayback ? 0.92 : 1.05
             item.preferredPeakBitRate = Double(bandwidth) * peakBitRateMultiplier
-        } else if source.audioURL == nil {
-            item.preferredPeakBitRate = 0
-        }
+        } else if source.audioURL == nil { item.preferredPeakBitRate = 0 }
     }
     private func recordPrepareStage(
         source: PlayerStreamSource, stage: String, startedAt: CFTimeInterval, extra: String? = nil
@@ -1678,9 +1657,7 @@ import UIKit
             item.preferredForwardBufferDuration = preferredForwardBufferDuration
             if let audioTimePitchAlgorithm {
                 item.audioTimePitchAlgorithm = audioTimePitchAlgorithm
-            } else {
-                applyRateAwareAudioPitchAlgorithm(to: item)
-            }
+            } else { applyRateAwareAudioPitchAlgorithm(to: item) }
             player.replaceCurrentItem(with: item)
         }
         var debugDefaultRate: Float { player.defaultRate }
@@ -1759,9 +1736,7 @@ import UIKit
                         let errorMessage = self.normalizedPlaybackFailureMessage(for: item, fallback: rawErrorMessage)
                         if await self.recoverFromPlaybackFailureIfPossible(
                             item: item, errorMessage: errorMessage, reason: "status")
-                        {
-                            return
-                        }
+                        { return }
                         self.publishPlaybackState(.failed(errorMessage))
                     case .unknown: break
                     @unknown default: break
@@ -1830,9 +1805,7 @@ import UIKit
                 let errorMessage = self.normalizedPlaybackFailureMessage(for: item, fallback: rawErrorMessage)
                 if await self.recoverFromPlaybackFailureIfPossible(
                     item: item, errorMessage: errorMessage, reason: "failedToEnd")
-                {
-                    return
-                }
+                { return }
                 self.publishPlaybackState(.failed(errorMessage))
             }
         }
@@ -1864,9 +1837,7 @@ import UIKit
         if let reason = hlsBridge?.recentRemoteFailureReason() { return reason.playbackMessage }
         if let statusCode = item.errorLog()?.events.last?.errorStatusCode,
             let message = HLSBridgeRemoteFailure.playbackMessage(forHTTPStatus: statusCode)
-        {
-            return message
-        }
+        { return message }
         guard let fallback, !fallback.isEmpty else { return nil }
         return fallback
     }
@@ -1901,9 +1872,7 @@ import UIKit
             case .missingVideoURL, .missingAudioURL: category = .invalidResponse
             case .unsupportedMedia: category = .hardwareDecodeRejected
             }
-        } else {
-            category = HLSBridgeRemoteFailure.reason(for: error).category
-        }
+        } else { category = HLSBridgeRemoteFailure.reason(for: error).category }
         return HLSBridgeFailureReason(
             layer: .local, category: category, statusCode: nil, urlHost: sourceFailureHost(source),
             rangeDescription: nil, underlyingDescription: error.localizedDescription)
@@ -1916,9 +1885,7 @@ import UIKit
         if let lastPlaybackFailureReason, !lastPlaybackFailureReason.allowsSameSourceRecovery { return false }
         if let statusCode = item.errorLog()?.events.last?.errorStatusCode,
             !HLSBridgeRemoteFailure.allowsSameSourceRecovery(forHTTPStatus: statusCode)
-        {
-            return false
-        }
+        { return false }
         if let errorMessage, !HLSBridgeRemoteFailure.allowsSameSourceRecovery(forPlaybackMessage: errorMessage) {
             return false
         }
@@ -2128,9 +2095,7 @@ import UIKit
         isPerformingSeek = true
         if let targetDisplayTime, targetDisplayTime.isFinite, targetDisplayTime >= 0 {
             seekProtectionTargetTime = targetDisplayTime
-        } else {
-            seekProtectionTargetTime = nil
-        }
+        } else { seekProtectionTargetTime = nil }
         if let item = player.currentItem, let source {
             applySeekProtection(to: item, source: source, shouldRecordMetric: true)
         }
@@ -2237,9 +2202,7 @@ import UIKit
         if let automaticallyWaitsBeforeSeekProtection {
             player.automaticallyWaitsToMinimizeStalling = automaticallyWaitsBeforeSeekProtection
             self.automaticallyWaitsBeforeSeekProtection = nil
-        } else {
-            player.automaticallyWaitsToMinimizeStalling = !isStartupFastStartActive && !isDirectLiveHLS
-        }
+        } else { player.automaticallyWaitsToMinimizeStalling = !isStartupFastStartActive && !isDirectLiveHLS }
         guard let item = player.currentItem, let source else { return }
         configureStartupBuffering(for: item, source: source)
         applyRateAwareBuffering()
@@ -2297,9 +2260,7 @@ import UIKit
         )
         if await recoverFromPlaybackFailureIfPossible(
             item: item, errorMessage: message, reason: "terminalStall-\(reason)")
-        {
-            return
-        }
+        { return }
         guard isCurrentPlayerItem(item) else { return }
         publishPlaybackState(.failed(message))
     }
@@ -2307,9 +2268,7 @@ import UIKit
         updateLoadingProgress(for: item)
         if wantsPlayback, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, !item.isPlaybackLikelyToKeepUp {
             scheduleTerminalStallWatchdog(reason: "buffer-waiting")
-        } else if player.rate > 0 || item.isPlaybackLikelyToKeepUp {
-            cancelTerminalStallWatchdog()
-        }
+        } else if player.rate > 0 || item.isPlaybackLikelyToKeepUp { cancelTerminalStallWatchdog() }
         maybeReleaseSeekProtectionIfReady(for: item, reason: "buffer")
     }
     private func maybeReleaseSeekProtectionIfReady(for item: AVPlayerItem? = nil, reason: String) {
@@ -2544,9 +2503,7 @@ import UIKit
                 "hdrFirstFrameTimeout dynamicRange=\(source.dynamicRange.rawValue) reason=\(reason) elapsed=\(elapsedMilliseconds)ms status=\(item.status.rawValue) keepUp=\(item.isPlaybackLikelyToKeepUp) buffer=\(String(format: "%.2fs", bufferAhead(for: item)))"
         )
         if await recoverFromPlaybackFailureIfPossible(item: item, errorMessage: message, reason: "hdrFirstFrameTimeout")
-        {
-            return
-        }
+        { return }
         publishPlaybackState(.failed(message))
     }
     private func restoreSteadyStateBufferingAfterFirstFrame() {
@@ -2929,13 +2886,11 @@ extension URL {
 
 struct LocalHLSBridge: Sendable {
     let masterPlaylistURL: URL
-    let mediaTimeOffset: TimeInterval
-    let videoClockDelay: TimeInterval
+    let mediaTimeOffset, videoClockDelay: TimeInterval
     let videoVariantCount: Int
     let videoVariantQualities: [Int]
     let videoVariantDetails: [String]
-    let routePlanCacheState: String
-    let serverCacheState: String
+    let routePlanCacheState, serverCacheState: String
     private let seekPlanner: HLSBridgeSeekPlanner?
     private let server: LocalHLSProxyServer
     #if DEBUG
@@ -2946,9 +2901,7 @@ struct LocalHLSBridge: Sendable {
                 for (track, map) in [("video", seekPlanner.video), ("audio", Optional(seekPlanner.audio))] {
                     if let map, let url = map.sourceURLs.first,
                         let range = map.warmRanges(around: target).dropFirst().first
-                    {
-                        targets.append(RecoveryRangeScope.identity(url: url, track: track, range: range))
-                    }
+                    { targets.append(RecoveryRangeScope.identity(url: url, track: track, range: range)) }
                 }
             }
             server.recoveryScope.attach(traceID: traceID, targets: targets)
@@ -3669,9 +3622,7 @@ struct LocalHLSBridge: Sendable {
             gap = indexRange.start - initialization.endInclusive - 1
         } else if indexRange.endInclusive < initialization.start {
             gap = initialization.start - indexRange.endInclusive - 1
-        } else {
-            gap = 0
-        }
+        } else { gap = 0 }
         let combinedLength = upperBound - lowerBound + 1
         guard gap <= maxBootstrapCombinedGapBytes, combinedLength <= maxBootstrapCombinedRangeBytes else { return nil }
         return HTTPByteRange(start: lowerBound, endInclusive: upperBound)
@@ -3951,9 +3902,7 @@ struct LocalHLSBridge: Sendable {
                     collected.append(byte)
                 }
                 data = collected
-            } else {
-                (data, response) = try await session.data(for: request)
-            }
+            } else { (data, response) = try await session.data(for: request) }
         } catch let error as URLError { throw HLSBridgeRemoteFailure.urlSession(error, url: url, range: range) } catch {
             throw error
         }
@@ -4636,9 +4585,7 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                 connection.cancel()
             } else if isComplete || requestData.count > 64 * 1024 {
                 self.sendError(400, reason: "Bad Request", to: connection)
-            } else {
-                self.receiveRequest(from: connection, accumulatedData: requestData)
-            }
+            } else { self.receiveRequest(from: connection, accumulatedData: requestData) }
         }
     }
     private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
@@ -4758,9 +4705,7 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
                 hasIndependentSegments = true
             } else if trimmedLine.hasPrefix("#EXT-X-PLAYLIST-TYPE") {
                 hasPlaylistType = true
-            } else if trimmedLine.hasPrefix("#EXT-X-ENDLIST") {
-                hasEndList = true
-            }
+            } else if trimmedLine.hasPrefix("#EXT-X-ENDLIST") { hasEndList = true }
             guard !trimmedLine.isEmpty, !trimmedLine.hasPrefix("#") else { return line }
             guard let remoteURL = URL(string: trimmedLine, relativeTo: url)?.absoluteURL else { return line }
             let routePath = liveSegmentPath(for: remoteURL)
@@ -4771,14 +4716,10 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
             let insertionIndex = rewrittenLines.firstIndex(where: {
                 !$0.hasPrefix("#EXTM3U") && !$0.hasPrefix("#EXT-X-VERSION")
             })
-        {
-            rewrittenLines.insert("#EXT-X-INDEPENDENT-SEGMENTS", at: insertionIndex)
-        }
+        { rewrittenLines.insert("#EXT-X-INDEPENDENT-SEGMENTS", at: insertionIndex) }
         if !hasPlaylistType, !hasEndList,
             let insertionIndex = rewrittenLines.firstIndex(where: { $0.hasPrefix("#EXT-X-MEDIA-SEQUENCE") })
-        {
-            rewrittenLines.insert("#EXT-X-PLAYLIST-TYPE:EVENT", at: insertionIndex)
-        }
+        { rewrittenLines.insert("#EXT-X-PLAYLIST-TYPE:EVENT", at: insertionIndex) }
         if rewrittenLines.last?.isEmpty != true { rewrittenLines.append("") }
         return (Data(rewrittenLines.joined(separator: "\n").utf8), routes)
     }
@@ -4815,9 +4756,7 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         let filename = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         if !filename.isEmpty,
             let encodedFilename = filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
-        {
-            return "/live-segment/\(encodedFilename)"
-        }
+        { return "/live-segment/\(encodedFilename)" }
         return "/live-segment/\(abs(url.absoluteString.hashValue)).ts"
     }
     private func sendData(
@@ -4835,9 +4774,7 @@ nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
         if let servedRange, let totalLength {
             statusLine = "HTTP/1.1 206 Partial Content"
             headers["Content-Range"] = "bytes \(servedRange.start)-\(servedRange.endInclusive)/\(totalLength)"
-        } else {
-            statusLine = "HTTP/1.1 200 OK"
-        }
+        } else { statusLine = "HTTP/1.1 200 OK" }
         sendResponse(
             statusLine: statusLine, headers: headers, body: body, to: connection, closesConnection: closesConnection,
             trailingData: trailingData)
@@ -5092,9 +5029,7 @@ private actor HLSRenditionCache {
         let dolbyVisionConfiguration: PersistedDolbyVisionConfiguration?
         let videoColorInformation: VideoColorInformation?
         let hlsBaseLayerCodec: String?
-        let dimensionsWidth: Double?
-        let dimensionsHeight: Double?
-        let frameRate: Double?
+        let dimensionsWidth, dimensionsHeight, frameRate: Double?
         init?(rendition: HLSRendition) {
             self.sourceURL = rendition.sourceURL.absoluteString
             self.fallbackSourceURLs = rendition.fallbackSourceURLs.map(\.absoluteString)
@@ -5123,9 +5058,7 @@ private actor HLSRenditionCache {
             let dimensions: CGSize?
             if let dimensionsWidth, let dimensionsHeight, dimensionsWidth > 0, dimensionsHeight > 0 {
                 dimensions = CGSize(width: dimensionsWidth, height: dimensionsHeight)
-            } else {
-                dimensions = nil
-            }
+            } else { dimensions = nil }
             return HLSRendition(
                 sourceURL: sourceURL, fallbackSourceURLs: fallbackSourceURLs.compactMap(URL.init(string:)),
                 mediaType: resolvedMediaType, quality: quality, initialization: initialization.makeRange(),
@@ -5140,11 +5073,8 @@ private actor HLSRenditionCache {
     }
     private struct PersistedDolbyVisionConfiguration: Codable {
         let boxType: String
-        let profile: Int
-        let level: Int
-        let rpuPresent: Bool
-        let enhancementLayerPresent: Bool
-        let baseLayerPresent: Bool
+        let profile, level: Int
+        let rpuPresent, enhancementLayerPresent, baseLayerPresent: Bool
         let baseLayerSignalCompatibilityID: Int
         init(configuration: DolbyVisionCodecConfiguration) {
             self.boxType = configuration.boxType
@@ -5163,8 +5093,7 @@ private actor HLSRenditionCache {
         }
     }
     private struct PersistedRange: Codable {
-        let start: Int64
-        let endInclusive: Int64
+        let start, endInclusive: Int64
         init(range: HTTPByteRange) {
             self.start = range.start
             self.endInclusive = range.endInclusive
@@ -5173,8 +5102,7 @@ private actor HLSRenditionCache {
     }
     private struct PersistedReference: Codable {
         let range: PersistedRange
-        let duration: TimeInterval
-        let startTime: TimeInterval
+        let duration, startTime: TimeInterval
         let startTimeTicks: UInt64
         let timescale: UInt32
         init(reference: SIDXParser.Reference) {
@@ -5545,8 +5473,7 @@ actor HLSSourcePreferenceCache {
     private let maxCount = 256
     private let maxHostScoreCount = 192
     private let fileManager = FileManager.default
-    private let storeURL: URL
-    private let hostScoreStoreURL: URL
+    private let storeURL, hostScoreStoreURL: URL
     private var entries: [String: Entry] = [:]
     private var hostScores: [String: HostScore] = [:]
     private var sessionAvoidance: [String: SessionAvoidance] = [:]
@@ -5721,9 +5648,7 @@ actor HLSSourcePreferenceCache {
         for url in urls {
             if isSessionAvoided(url.host, networkClass: networkClass) {
                 avoided.append(url)
-            } else {
-                preferred.append(url)
-            }
+            } else { preferred.append(url) }
         }
         guard !preferred.isEmpty else { return urls }
         return preferred + avoided
@@ -5796,14 +5721,10 @@ actor HLSSourcePreferenceCache {
         hasLoadedStore = true
         if let data = try? Data(contentsOf: storeURL),
             let persisted = try? JSONDecoder().decode([String: Entry].self, from: data)
-        {
-            entries = persisted
-        }
+        { entries = persisted }
         if let data = try? Data(contentsOf: hostScoreStoreURL),
             let persistedScores = try? JSONDecoder().decode([String: HostScore].self, from: data)
-        {
-            hostScores = persistedScores
-        }
+        { hostScores = persistedScores }
         trimExpired()
         trimIfNeeded()
         trimHostScoresIfNeeded()
@@ -5855,10 +5776,8 @@ actor HLSSourcePreferenceCache {
         var expiresAt: Date
     }
     private struct HostScore: Codable, Sendable {
-        var averageMilliseconds: Double
-        var averageKilobytesPerSecond: Double
-        var successCount: Int
-        var failureCount: Int
+        var averageMilliseconds, averageKilobytesPerSecond: Double
+        var successCount, failureCount: Int
         var date: Date
         init(
             averageMilliseconds: Double = 900, averageKilobytesPerSecond: Double = 0, successCount: Int = 0,
@@ -5889,9 +5808,7 @@ actor HLSSourcePreferenceCache {
                     averageKilobytesPerSecond =
                         averageKilobytesPerSecond * (1 - throughputAlpha) + kbps * throughputAlpha
                 }
-            } else {
-                failureCount += 1
-            }
+            } else { failureCount += 1 }
             if successCount + failureCount > 80 {
                 successCount = max(successCount / 2, succeeded ? 1 : 0)
                 failureCount = failureCount / 2
@@ -5904,9 +5821,7 @@ actor HLSSourcePreferenceCache {
 nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated final class RemoteDownloadStats: @unchecked Sendable {
         struct Snapshot {
-            let bytes: Int
-            let active: Int
-            let peak: Int
+            let bytes, active, peak: Int
         }
         private struct State {
             var bytes = 0
@@ -6091,9 +6006,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 connection.cancel()
             } else if isComplete || requestData.count > 64 * 1024 {
                 self.sendError(400, reason: "Bad Request", to: connection)
-            } else {
-                self.receiveRequest(from: connection, accumulatedData: requestData)
-            }
+            } else { self.receiveRequest(from: connection, accumulatedData: requestData) }
         }
     }
     nonisolated private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
@@ -6168,9 +6081,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             fetchRange = HTTPByteRange(
                 start: sourceRange.start + resolvedRange.start,
                 endInclusive: sourceRange.start + resolvedRange.endInclusive)
-        } else {
-            fetchRange = sourceRange
-        }
+        } else { fetchRange = sourceRange }
         let sourceURLs = ([url] + fallbackURLs).removingDuplicates()
         #if DEBUG
             let recoveryTicket = recoveryScope.begin(
@@ -6406,9 +6317,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             track = "video"
         } else if path.contains("/media/audio/") {
             track = "audio"
-        } else {
-            return nil
-        }
+        } else { return nil }
         if path.hasSuffix("/init.mp4") { return "\(track)Init" }
         guard path.contains("/segment-0.m4s") else { return nil }
         if path.contains("/segment-0.m4s") { return "\(track)Media" }
@@ -6454,9 +6363,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             bucket = "seg0"
         } else if path.contains("/segment-1.m4s") {
             bucket = "seg1"
-        } else {
-            bucket = "startup"
-        }
+        } else { bucket = "startup" }
         return "\(bucket)-slow-\(Int(elapsedMilliseconds.rounded()))ms"
     }
     nonisolated private func streamHedgedStartupRange(

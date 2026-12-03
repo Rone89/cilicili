@@ -18,9 +18,7 @@ struct UploaderFollowButton: View {
         HStack(spacing: 6) {
             if viewModel.isMutatingFollow {
                 ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: viewModel.isFollowing ? "checkmark" : "plus").font(.caption.weight(.bold))
-            }
+            } else { Image(systemName: viewModel.isFollowing ? "checkmark" : "plus").font(.caption.weight(.bold)) }
             Text(viewModel.isFollowing ? "已关注" : "关注").font(.caption.weight(.semibold))
         }.frame(minWidth: 62)
     }

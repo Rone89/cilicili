@@ -64,9 +64,7 @@ nonisolated enum AppLinkRouter {
         {
             if let destination = await internalDestination(
                 forResolvedURL: resolvedURL, originalURL: normalizedURL, api: api)
-            {
-                return destination
-            }
+            { return destination }
         }
         return .browser(normalizedURL)
     }
@@ -82,9 +80,7 @@ nonisolated enum AppLinkRouter {
         for key in ["url", "target", "jump_url", "link"] {
             if let rawTarget = queryItems.firstValue(named: key), let targetHTTP = normalizedHTTPURLString(rawTarget),
                 let targetURL = URL(string: targetHTTP)
-            {
-                return targetURL
-            }
+            { return targetURL }
         }
         let host = (components?.host ?? "").lowercased()
         let pathSegments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
@@ -97,9 +93,7 @@ nonisolated enum AppLinkRouter {
                     normalizedTarget = target
                 } else if target.allSatisfy(\.isNumber) {
                     normalizedTarget = "av\(target)"
-                } else {
-                    normalizedTarget = target
-                }
+                } else { normalizedTarget = target }
                 if let resolved = URL(string: "https://www.bilibili.com/video/\(normalizedTarget)\(queryString)") {
                     return resolved
                 }
@@ -134,21 +128,15 @@ nonisolated enum AppLinkRouter {
         case "opus":
             if let opusID = pathSegments.first, !opusID.isEmpty,
                 let resolved = URL(string: "https://www.bilibili.com/opus/\(opusID)\(queryString)")
-            {
-                return resolved
-            }
+            { return resolved }
         case "space", "author":
             if let mid = pathSegments.first, !mid.isEmpty,
                 let resolved = URL(string: "https://space.bilibili.com/\(mid)\(queryString)")
-            {
-                return resolved
-            }
+            { return resolved }
         case "live":
             if let roomID = pathSegments.first, !roomID.isEmpty,
                 let resolved = URL(string: "https://live.bilibili.com/\(roomID)\(queryString)")
-            {
-                return resolved
-            }
+            { return resolved }
         default: break
         }
         return url

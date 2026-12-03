@@ -28,18 +28,14 @@ struct VideoDetailPlaybackRecoveryInput: Sendable, Equatable {
     let reason: HLSBridgeFailureReason?
     let failedVariantID: String
     let selectedVariantID: String?
-    let hasFallbackVariant: Bool
-    let playURLIsLoading: Bool
-    let recoveryAttemptCount: Int
-    let maxRecoveryReloadAttempts: Int
-    let isPlaybackInvalidatedForNavigation: Bool
-    let hasPendingNavigationInterruption: Bool
+    let hasFallbackVariant, playURLIsLoading: Bool
+    let recoveryAttemptCount, maxRecoveryReloadAttempts: Int
+    let isPlaybackInvalidatedForNavigation, hasPendingNavigationInterruption: Bool
 }
 
 struct VideoDetailPlaybackRecoveryDecision: Sendable, Equatable {
     let action: VideoDetailPlaybackRecoveryAction
-    let shouldMarkFailedVariant: Bool
-    let shouldRefreshCDN: Bool
+    let shouldMarkFailedVariant, shouldRefreshCDN: Bool
     var shouldHandleFailure: Bool {
         switch action {
         case .ignore: return false
@@ -140,9 +136,7 @@ private struct FailureSignature: Hashable, Sendable {
         if let reason = input.reason {
             reasonKey = [reason.category.rawValue, reason.layer.rawValue, reason.statusCode.map(String.init) ?? "-"]
                 .joined(separator: ":")
-        } else {
-            reasonKey = "message:\(Self.normalizedMessageKey(input.message))"
-        }
+        } else { reasonKey = "message:\(Self.normalizedMessageKey(input.message))" }
     }
     private static func normalizedMessageKey(_ message: String) -> String {
         let normalized = message.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(

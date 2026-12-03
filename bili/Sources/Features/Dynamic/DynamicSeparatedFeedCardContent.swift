@@ -4,8 +4,7 @@ struct DynamicSeparatedFeedCardContent: View {
     let item: DynamicFeedItem
     let display: DynamicFeedCardDisplayModel
     let contentWidth: CGFloat?
-    let usesExternalHorizontalInsets: Bool
-    let allowsTextCollapsing: Bool
+    let usesExternalHorizontalInsets, allowsTextCollapsing: Bool
     @Binding var isTextExpanded: Bool
     let onShowComments: () -> Void
     let onOpenDetail: (() -> Void)?
@@ -45,9 +44,7 @@ struct DynamicSeparatedFeedCardContent: View {
                         item: original, parentID: item.id, contentWidth: textWidth,
                         maxTextLines: allowsTextCollapsing ? 5 : nil,
                         onOpenDetail: onOpenOriginalDetail.map { action in { action(original) } })
-                } else if item.isForward {
-                    DynamicForwardUnavailableView()
-                }
+                } else if item.isForward { DynamicForwardUnavailableView() }
             }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
                 onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content")
         }.padding(.horizontal, horizontalContentInset).padding(.top, 1).frame(maxWidth: .infinity, alignment: .leading)

@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct SearchMetadataLabel: View {
-    let text: String
-    let systemImage: String
+    let text, systemImage: String
     @ViewBuilder var body: some View {
         if !text.isEmpty, text != "-" { Label(text, systemImage: systemImage).labelStyle(.titleAndIcon).lineLimit(1) }
     }

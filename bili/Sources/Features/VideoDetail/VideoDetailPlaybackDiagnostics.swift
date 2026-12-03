@@ -18,20 +18,12 @@
     struct VideoDetailRotationDiagnosticRecord: Codable, Equatable, Sendable {
         let target: String
         var sequence = 0
-        var durationMilliseconds: Double?
-        var systemTransitionDurationMilliseconds: Double?
-        var blackFrameDurationMilliseconds: Double?
+        var durationMilliseconds, systemTransitionDurationMilliseconds, blackFrameDurationMilliseconds: Double?
         var blackFrameMeasurementStatus: String?
-        var firstPlaybackLatencyMilliseconds: Double?
-        var firstFrameLatencyMilliseconds: Double?
-        var firstCorrectSurfaceGeometryMilliseconds: Double?
-        var firstOverlayGeometryMilliseconds: Double?
+        var firstPlaybackLatencyMilliseconds, firstFrameLatencyMilliseconds: Double?
+        var firstCorrectSurfaceGeometryMilliseconds, firstOverlayGeometryMilliseconds: Double?
         var danmakuCanvasConfiguredMilliseconds: Double?
-        var playerViewModelIdentity: String?
-        var avPlayerIdentity: String?
-        var avPlayerItemIdentity: String?
-        var surfaceIdentity: String?
-        var actualOrientation: String?
+        var playerViewModelIdentity, avPlayerIdentity, avPlayerItemIdentity, surfaceIdentity, actualOrientation: String?
         var playerIdentityChangeCount = 0
         var playerItemIdentityChangeCount = 0
         var surfaceIdentityChangeCount = 0
@@ -46,18 +38,13 @@
         private var cancellables = Set<AnyCancellable>()
         private weak var observedPlayer: PlayerStateViewModel?
         private var blackFrameProbeTask: Task<Void, Never>?
-        private var blackFrameProbeStartedAt: CFTimeInterval?
-        private var pageStartedAt: CFTimeInterval?
-        private var firstPlaybackAt: CFTimeInterval?
-        private var firstFrameAt: CFTimeInterval?
+        private var blackFrameProbeStartedAt, pageStartedAt, firstPlaybackAt, firstFrameAt: CFTimeInterval?
         private var rotationStartedAt: CFTimeInterval?
         private var rotationSequence = 0
         private var systemTransitionEndedAt: CFTimeInterval?
         private var rotationSignpostState: OSSignpostIntervalState?
         private var lastSignpostedPlaybackState: String?
-        private var lastPlayerID: ObjectIdentifier?
-        private var lastPlayerItemID: ObjectIdentifier?
-        private var lastSurfaceID: ObjectIdentifier?
+        private var lastPlayerID, lastPlayerItemID, lastSurfaceID: ObjectIdentifier?
         private var hasLoggedPageSummary = false
         private var activeRotationRecord: VideoDetailRotationDiagnosticRecord?
         private(set) var completedRotationRecords: [VideoDetailRotationDiagnosticRecord] = []
@@ -349,9 +336,7 @@
             PlayerMetricsLog.signpostEvent("VideoDetailBlackFrameEnd")
             if let duration {
                 record("videoDetail.blackFrameDuration=\(milliseconds(duration)) \(identitySummary)")
-            } else {
-                record("videoDetail.blackFrameDuration=unresolved \(identitySummary)")
-            }
+            } else { record("videoDetail.blackFrameDuration=unresolved \(identitySummary)") }
         }
         private func finishPendingBlackFrameProbe() {
             guard blackFrameProbeTask != nil else { return }
@@ -476,20 +461,12 @@
     struct VideoDetailRotationDiagnosticRecord: Codable, Equatable, Sendable {
         let target: String
         var sequence = 0
-        var durationMilliseconds: Double?
-        var systemTransitionDurationMilliseconds: Double?
-        var blackFrameDurationMilliseconds: Double?
+        var durationMilliseconds, systemTransitionDurationMilliseconds, blackFrameDurationMilliseconds: Double?
         var blackFrameMeasurementStatus: String?
-        var firstPlaybackLatencyMilliseconds: Double?
-        var firstFrameLatencyMilliseconds: Double?
-        var firstCorrectSurfaceGeometryMilliseconds: Double?
-        var firstOverlayGeometryMilliseconds: Double?
+        var firstPlaybackLatencyMilliseconds, firstFrameLatencyMilliseconds: Double?
+        var firstCorrectSurfaceGeometryMilliseconds, firstOverlayGeometryMilliseconds: Double?
         var danmakuCanvasConfiguredMilliseconds: Double?
-        var playerViewModelIdentity: String?
-        var avPlayerIdentity: String?
-        var avPlayerItemIdentity: String?
-        var surfaceIdentity: String?
-        var actualOrientation: String?
+        var playerViewModelIdentity, avPlayerIdentity, avPlayerItemIdentity, surfaceIdentity, actualOrientation: String?
         var playerIdentityChangeCount = 0
         var playerItemIdentityChangeCount = 0
         var surfaceIdentityChangeCount = 0

@@ -19,9 +19,7 @@ extension LiveRoomViewModel {
         if let currentQN = candidate.currentQN, currentQN > 0 { parts.append(liveQualityTitle(currentQN)) }
         if let protocolName = candidate.protocolName?.uppercased(), !protocolName.isEmpty {
             parts.append(protocolName)
-        } else if candidate.isLikelyHLS {
-            parts.append("HLS")
-        }
+        } else if candidate.isLikelyHLS { parts.append("HLS") }
         if let formatName = candidate.formatName?.uppercased(), !formatName.isEmpty { parts.append(formatName) }
         if let codecName = candidate.codecName?.uppercased(), !codecName.isEmpty { parts.append(codecName) }
         return parts.joined(separator: " · ")
@@ -51,9 +49,7 @@ extension LiveRoomViewModel {
                     && candidates[index].formatName == preferredSource.formatName
                     && candidates[index].codecName == preferredSource.codecName
             })
-        {
-            return matchingSource
-        }
+        { return matchingSource }
         if let hlsIndex = searchIndices.first(where: { candidates[$0].isLikelyHLS }) { return hlsIndex }
         return searchIndices.first ?? 0
     }

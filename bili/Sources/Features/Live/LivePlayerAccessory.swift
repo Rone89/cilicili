@@ -16,9 +16,7 @@ struct LiveRoomToolbarQuickActions: ToolbarContent {
                 Button(action: viewModel.refreshLiveToLatest) {
                     if viewModel.isRefreshingLiveEdge {
                         ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                    }
+                    } else { Image(systemName: "arrow.clockwise") }
                 }.tint(.primary).disabled(viewModel.isRefreshingLiveEdge).accessibilityLabel(
                     viewModel.isRefreshingLiveEdge ? "正在同步直播" : "回到直播"
                 ).accessibilityIdentifier("ui.live.liveEdge")
@@ -69,9 +67,7 @@ struct LivePlayerLiveEdgeButton: View {
             Group {
                 if viewModel.isRefreshingLiveEdge {
                     ProgressView().tint(.white)
-                } else {
-                    Image(systemName: "arrow.clockwise").font(.system(size: metrics.iconSize, weight: .semibold))
-                }
+                } else { Image(systemName: "arrow.clockwise").font(.system(size: metrics.iconSize, weight: .semibold)) }
             }.frame(width: metrics.controlHeight, height: metrics.controlHeight)
         }.biliPlayerCompactGlassCircle(metrics: metrics).accessibilityLabel("刷新到直播最新进度")
     }
@@ -285,8 +281,7 @@ struct LivePlayerMoreControlsContent: View {
 }
 
 private struct LivePlayerMoreControlsRow: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     let value: String?
     var body: some View {
         HStack(spacing: 10) {
@@ -352,9 +347,7 @@ private struct LiveCompactSettingsMenu: View {
             }
             Button {
                 viewModel.showLivePlaybackDiagnostics()
-            } label: {
-                Label("播放诊断", systemImage: "waveform.path.ecg.rectangle")
-            }
+            } label: { Label("播放诊断", systemImage: "waveform.path.ecg.rectangle") }
             Divider()
             Button {
                 viewModel.toggleDanmaku()
@@ -469,18 +462,14 @@ struct LiveRoomLeadingMediaControlsGroup: View {
                 .biliPlayerExpandedHitTarget(metrics: metrics)
         } else if showsQuality {
             qualityMenuButton(usesStandaloneGlass: true)
-        } else if showsRoute {
-            routeMenuButton(usesStandaloneGlass: true)
-        }
+        } else if showsRoute { routeMenuButton(usesStandaloneGlass: true) }
     }
     private func qualityMenuButton(usesStandaloneGlass: Bool) -> some View {
         Menu {
             ForEach(viewModel.qualityMenuItems) { item in
                 Button {
                     viewModel.selectQuality(qn: item.qn)
-                } label: {
-                    Label(item.title, systemImage: item.isSelected ? "checkmark" : "slider.horizontal.3")
-                }
+                } label: { Label(item.title, systemImage: item.isSelected ? "checkmark" : "slider.horizontal.3") }
             }
         } label: {
             Text(viewModel.currentQualityTitle ?? "画质").font(.system(size: metrics.iconSize, weight: .semibold))
@@ -521,9 +510,7 @@ private struct LiveRoomOptionalCapsuleGlassModifier: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled {
             content.biliPlayerClearGlass(interactive: true, in: Capsule()).biliPlayerExpandedHitTarget(metrics: metrics)
-        } else {
-            content
-        }
+        } else { content }
     }
 }
 
@@ -610,8 +597,6 @@ struct LiveRoomFullscreenStatusBarView: View {
             } label: {
                 content
             }.buttonStyle(.plain).biliPlayerClearGlass(interactive: true, in: Capsule())
-        } else {
-            content.biliPlayerClearGlass(interactive: false, in: Capsule())
-        }
+        } else { content.biliPlayerClearGlass(interactive: false, in: Capsule()) }
     }
 }

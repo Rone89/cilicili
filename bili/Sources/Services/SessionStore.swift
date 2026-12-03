@@ -102,9 +102,7 @@ nonisolated enum LoginCredentialKind: String, Codable, Sendable {
                 || storedRegistry?.dynamicFeedAccountMID != resolvedDynamicFeedMID
                 || storedRegistry?.interactionAccountMID != resolvedInteractionMID
                 || storedRegistry?.accounts != loadedAccounts
-        {
-            try? persistRegistry()
-        }
+        { try? persistRegistry() }
         self.credentialStorageError =
             keychain.failureCount != initialFailureCount ? keychain.lastFailure?.localizedDescription : nil
     }
@@ -376,9 +374,7 @@ nonisolated enum LoginCredentialKind: String, Codable, Sendable {
         credentialsByMID[mid] = credentials
         if let index = accounts.firstIndex(where: { $0.mid == mid }) {
             accounts[index].credentialKind = credentialKind
-        } else {
-            accounts.append(BiliAccountSummary(mid: mid, name: nil, face: nil, credentialKind: credentialKind))
-        }
+        } else { accounts.append(BiliAccountSummary(mid: mid, name: nil, face: nil, credentialKind: credentialKind)) }
         accounts.sort { $0.mid < $1.mid }
         if mainAccountMID == nil || makeMain { mainAccountMID = mid }
         if playbackAccountMID == nil { playbackAccountMID = mainAccountMID }
@@ -478,9 +474,7 @@ nonisolated enum LoginCredentialKind: String, Codable, Sendable {
         try keychain.save(credentials.credentialKind.rawValue, for: Self.accountCredentialKindKey(mid))
         if let accessKey = Self.nonEmpty(credentials.accessKey) {
             try keychain.save(accessKey, for: Self.accountAccessKeyKey(mid))
-        } else {
-            try keychain.delete(Self.accountAccessKeyKey(mid))
-        }
+        } else { try keychain.delete(Self.accountAccessKeyKey(mid)) }
     }
     private func deleteAccountCredentials(for mid: Int) throws {
         try keychain.delete(Self.accountCookieKey(mid))
@@ -495,9 +489,7 @@ nonisolated enum LoginCredentialKind: String, Codable, Sendable {
         try keychain.save(credentials.credentialKind.rawValue, for: loginCredentialKindKey)
         if let accessKey = Self.nonEmpty(credentials.accessKey) {
             try keychain.save(accessKey, for: accessKeyKey)
-        } else {
-            try keychain.delete(accessKeyKey)
-        }
+        } else { try keychain.delete(accessKeyKey) }
     }
     private static func loadRegistry(from keychain: KeychainStore, key: String) -> StoredBiliAccountRegistry? {
         guard let raw = try? keychain.read(key), let data = raw.data(using: .utf8) else { return nil }

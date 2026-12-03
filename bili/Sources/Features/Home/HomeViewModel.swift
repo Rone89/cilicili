@@ -82,9 +82,7 @@ import Foundation
             newVideos = HomeRecommendationFeedbackPolicy.filtered(
                 incomingVideos, blockedMIDs: libraryStore.blockedHomeRecommendationUPMIDs
             ).filter { !hiddenRecommendationIDs.contains($0.id) }
-        } else {
-            newVideos = incomingVideos
-        }
+        } else { newVideos = incomingVideos }
         videoCells = cellStore.update(with: newVideos)
         videos = newVideos
         if !newVideos.isEmpty { StageOneBaselineMetricsStore.shared.markHomeFirstData() }

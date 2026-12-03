@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct DynamicCommentComposerTarget: Identifiable, Equatable, Sendable {
-    let rootID: Int?
-    let parentID: Int?
+    let rootID, parentID: Int?
     let authorName: String?
     let authorMID: Int?
     init(rootID: Int?, parentID: Int?, authorName: String?, authorMID: Int? = nil) {
@@ -108,9 +107,7 @@ struct DynamicInlineCommentEmotePicker: View {
                         Divider().opacity(0.45)
                         packageTabBar(activePackageID: activePackage.id)
                     }
-                } else {
-                    ContentUnavailableView("暂无可用表情", systemImage: "face.smiling")
-                }
+                } else { ContentUnavailableView("暂无可用表情", systemImage: "face.smiling") }
             }
             if let onDelete {
                 Button(action: onDelete) { Image(systemName: "delete.left").frame(width: 32, height: 32) }.buttonStyle(

@@ -291,9 +291,7 @@ struct PlaybackSettingsQuickActionsGrid: View {
             VStack(spacing: 6) {
                 if isLoading {
                     ProgressView().controlSize(.small).frame(height: 18)
-                } else {
-                    Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18)
-                }
+                } else { Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18) }
                 Text(title).font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.82)
             }.foregroundStyle(isActive ? Color.accentColor : Color.primary).frame(maxWidth: .infinity).frame(height: 64)
                 .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {
@@ -349,9 +347,7 @@ private struct PlaybackSettingsWatchLaterTile: View {
             VStack(spacing: 6) {
                 if isBusy || (isLoading && effectiveAdded == nil) {
                     ProgressView().controlSize(.small).frame(height: 18)
-                } else {
-                    Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18)
-                }
+                } else { Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18) }
                 Text(title).font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.82)
             }.foregroundStyle(isActive ? Color.accentColor : Color.primary).frame(maxWidth: .infinity).frame(height: 64)
                 .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {

@@ -17,9 +17,7 @@ struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
             onOpenAnchorProfile: { owner in
                 if let openVideoOwnerRoute {
                     openVideoOwnerRoute(owner)
-                } else {
-                    navigationHistory?.path.wrappedValue.append(owner)
-                }
+                } else { navigationHistory?.path.wrappedValue.append(owner) }
             })
     }
     func updateUIViewController(_: LiveRoomShellViewController, context _: Context) {}

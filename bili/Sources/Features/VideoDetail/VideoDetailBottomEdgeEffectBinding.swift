@@ -155,9 +155,7 @@ import UIKit
             !VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
                 velocity: panGestureRecognizer.velocity(in: self),
                 translation: panGestureRecognizer.translation(in: self))
-        {
-            return false
-        }
+        { return false }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
     private func updateBottomEdgeBinding() {

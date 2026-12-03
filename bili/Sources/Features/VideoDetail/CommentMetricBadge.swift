@@ -8,10 +8,8 @@ nonisolated struct CommentLikeDisplayState: Equatable, Sendable {
 }
 
 nonisolated struct CommentLikeEntryKey: Hashable, Sendable {
-    let accountScope: String
-    let oid: String
-    let type: Int
-    let rpid: Int
+    let accountScope, oid: String
+    let type, rpid: Int
 }
 
 /// 跨 cell 复用与跨弹窗（主列表 / 楼中楼 / 对话）共享的评论点赞状态覆盖层。
@@ -58,9 +56,7 @@ nonisolated struct CommentLikeEntryKey: Hashable, Sendable {
                 let current = resolvedState(for: comment, key: key)
                 if current.isLiked { setOverride(current.toggled(), for: key) }
             }
-        } else {
-            changed = dislikedKeys.remove(key) != nil
-        }
+        } else { changed = dislikedKeys.remove(key) != nil }
         if changed { didChangeDislike.send((key: key, isDisliked: disliked)) }
     }
     func beginMutation(for key: CommentLikeEntryKey) -> Bool { inFlightKeys.insert(key).inserted }
@@ -139,9 +135,7 @@ struct CommentLikeButton: View {
                     isMutating || likeStore.isMutating(entryKey)
                 ).accessibilityLabel(resolved.isLiked ? "取消点赞评论" : "点赞评论").accessibilityValue(
                     "\(resolved.likeCount) 个赞")
-            } else {
-                badge(for: resolved)
-            }
+            } else { badge(for: resolved) }
         }.onChange(of: comment.rpid) { _, _ in
             isMutating = false
             errorMessage = nil

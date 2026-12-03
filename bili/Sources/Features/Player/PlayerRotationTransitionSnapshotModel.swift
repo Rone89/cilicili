@@ -120,9 +120,7 @@ private enum PlayerRotationTransitionSnapshotTiming {
                 self.opacity = 1
                 PlayerMetricsLog.diagnostic(
                     "rotationSnapshot releaseReveal hasSnapshot=true snapshotVideo=\(revealSnapshot.isVideoFrame)")
-            } else {
-                PlayerMetricsLog.diagnostic("rotationSnapshot releaseReveal hasSnapshot=false")
-            }
+            } else { PlayerMetricsLog.diagnostic("rotationSnapshot releaseReveal hasSnapshot=false") }
             setOpacityToZero(duration: fadeDuration)
             try? await Task.sleep(nanoseconds: removalDelayNanoseconds)
             guard !Task.isCancelled, self.releaseGeneration == generation else { return }

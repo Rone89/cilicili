@@ -114,8 +114,7 @@ struct VideoDetailSubtitleMenuButton: UIViewRepresentable {
 /// 字幕轨行：竖屏系统 sheet 使用。
 struct VideoDetailSubtitleSelectionRow: View {
     let title: String
-    let isAI: Bool
-    let isSelected: Bool
+    let isAI, isSelected: Bool
     let accessibilityIdentifier: String
     let action: () -> Void
     var body: some View {

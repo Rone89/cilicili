@@ -15,9 +15,7 @@ struct LiveRoomPlayerHero: View {
             ZStack {
                 if viewModel.playerViewModel != nil {
                     coordinatedLivePlayer()
-                } else {
-                    loadingPlaceholder().frame(width: playerWidth).frame(height: playerHeight)
-                }
+                } else { loadingPlaceholder().frame(width: playerWidth).frame(height: playerHeight) }
                 streamFallbackMessage
                 if viewModel.isLiveDanmakuDiagnosticsEnabled {
                     LiveDanmakuDiagnosticsOverlay(

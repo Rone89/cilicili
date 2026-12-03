@@ -17,18 +17,14 @@ struct VideoDetailHistoryBackMenu: View {
             explicitBackAction()
         } else if let envOnBack {
             envOnBack()
-        } else {
-            history.popOne()
-        }
+        } else { history.popOne() }
     }
     @ViewBuilder private var iconLabel: some View {
         if let size = circularControlSize {
             Image(systemName: "chevron.backward").font(.system(size: 17, weight: .medium)).frame(
                 width: size, height: size
             ).contentShape(Circle())
-        } else {
-            Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(Circle())
-        }
+        } else { Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(Circle()) }
     }
     var body: some View {
         Group {

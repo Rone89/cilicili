@@ -1,18 +1,10 @@
 import SwiftUI
 
 struct PlayerNativeControlMetrics: Equatable {
-    let controlHeight: CGFloat
-    let progressControlHeight: CGFloat
-    let sliderVisualScale: CGFloat
-    let iconSize: CGFloat
+    let controlHeight, progressControlHeight, sliderVisualScale, iconSize: CGFloat
     let timeFont: Font
-    let stackSpacing: CGFloat
-    let groupSpacing: CGFloat
-    let controlSpacing: CGFloat
-    let timeLabelWidth: CGFloat
-    let qualityButtonMaxWidth: CGFloat
-    let qualityHorizontalPadding: CGFloat
-    let horizontalEdgeInset: CGFloat
+    let stackSpacing, groupSpacing, controlSpacing, timeLabelWidth, qualityButtonMaxWidth: CGFloat
+    let qualityHorizontalPadding, horizontalEdgeInset: CGFloat
     let maxChromeWidth: CGFloat?
     init(
         controlHeight: CGFloat, progressControlHeight: CGFloat, sliderVisualScale: CGFloat, iconSize: CGFloat,

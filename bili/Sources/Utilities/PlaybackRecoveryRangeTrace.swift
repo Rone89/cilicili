@@ -5,15 +5,12 @@ import QuartzCore
 nonisolated final class RecoveryRangeScope: @unchecked Sendable {
     #if DEBUG
         struct Identity: Hashable, Sendable {
-            let resource: String
-            let track: String
-            let start: Int64
-            let length: Int64
+            let resource, track: String
+            let start, length: Int64
             let host: String
         }
         struct Ticket: Sendable {
-            let traceID: String
-            let requestID: String
+            let traceID, requestID: String
             let identity: Identity
             let origin: String
             let target: Bool
@@ -24,8 +21,7 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
             var source: String
         }
         private struct PendingEvent {
-            let traceID: String
-            let name: String
+            let traceID, name: String
             let at: Double
             let fields: [String: String]
         }
@@ -96,9 +92,7 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
                         return "true"
                     } else if warmedIdentities.contains(where: { $0.track == identity.track }) {
                         return "false"
-                    } else {
-                        return "unknown"
-                    }
+                    } else { return "unknown" }
                 }()
                 let ticket = Ticket(
                     traceID: selectedTraceID, requestID: UUID().uuidString, identity: identity, origin: origin,
@@ -278,10 +272,7 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
 #if DEBUG
     /// Metadata follows the actual cache reservation; URL equality never implies task ownership.
     nonisolated struct RecoveryRangeTaskOwner: Sendable {
-        let taskID: String
-        let traceID: String
-        let requestID: String
-        let origin: String
+        let taskID, traceID, requestID, origin: String
         init(context: RecoveryRangeTaskContext?) {
             taskID = UUID().uuidString
             traceID = context?.ticket.traceID ?? "-"

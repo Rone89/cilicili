@@ -12,11 +12,7 @@ enum PlaybackDetailContentMetrics {
 }
 
 struct PlaybackDetailContentPage<Content: View>: View {
-    let layoutWidth: CGFloat
-    let horizontalPadding: CGFloat
-    let topPadding: CGFloat
-    let bottomPadding: CGFloat
-    let spacing: CGFloat
+    let layoutWidth, horizontalPadding, topPadding, bottomPadding, spacing: CGFloat
     let background: Color
     let content: (CGFloat) -> Content
     init(

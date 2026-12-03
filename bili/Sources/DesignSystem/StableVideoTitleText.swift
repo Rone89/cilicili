@@ -85,8 +85,7 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
     let lineLimit: Int
     let lineSpacing: CGFloat
     let preferredWidth: CGFloat?
-    let adjustsFontForContentSizeCategory: Bool
-    let allowsNaturalHeight: Bool
+    let adjustsFontForContentSizeCategory, allowsNaturalHeight: Bool
     final class Coordinator {
         var lastSignature: Signature?
         var lastMeasuredWidth: CGFloat?
@@ -107,15 +106,13 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
         }
     }
     struct Signature: Equatable {
-        let title: String
-        let fontName: String
+        let title, fontName: String
         let pointSize: CGFloat
         let textColor: UIColor
         let lineLimit: Int
         let lineSpacing: CGFloat
         let preferredWidth: CGFloat?
-        let adjustsFontForContentSizeCategory: Bool
-        let allowsNaturalHeight: Bool
+        let adjustsFontForContentSizeCategory, allowsNaturalHeight: Bool
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> UILabel {

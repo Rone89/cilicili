@@ -104,9 +104,7 @@ nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
         if publishedResult == nil, !isFinishing, !cancellationRequested, hasExternalOwner || !registeredLeases.isEmpty {
             producerTask = task
             attached = true
-        } else if publishedResult == nil, !isFinishing {
-            cancellationRequested = true
-        }
+        } else if publishedResult == nil, !isFinishing { cancellationRequested = true }
         lock.unlock()
         guard !attached else { return }
         task.cancel()

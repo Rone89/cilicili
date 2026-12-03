@@ -22,9 +22,7 @@ extension VideoDetailSystemBackGestureBridge.Controller {
         while let current = responder {
             if let viewController = current as? UIViewController,
                 let navigationController = viewController.navigationController
-            {
-                return navigationController
-            }
+            { return navigationController }
             responder = current.next
         }
         return nil

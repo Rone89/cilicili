@@ -88,9 +88,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                         tabSwipeDriver: tabSwipeDriver, sheetDriver: sheetDriver,
                         showsBottomEdgeEffect: !hidesBottomToolbar, scrollAdjustment: scrollAdjustment,
                         onScrollOffsetChange: onScrollOffsetChange, onScrollPhaseChange: onScrollPhaseChange))
-            } else {
-                Color.clear.allowsHitTesting(false)
-            }
+            } else { Color.clear.allowsHitTesting(false) }
         } else if placesTopInsetInScrollContent {
             VideoDetailInteractiveScrollingTabPage(
                 tab: tab, scrollAdjustment: scrollAdjustment, onScrollOffsetChange: onScrollOffsetChange,
@@ -117,17 +115,14 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     let onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)?
     let summary: AnyView?
-    let topInset: CGFloat
-    let minimumPlayerHeight: CGFloat
-    let bottomEdgeBlurEnabled: Bool
-    let isActiveContent: Bool
+    let topInset, minimumPlayerHeight: CGFloat
+    let bottomEdgeBlurEnabled, isActiveContent: Bool
     let tabSwipeDriver: VideoDetailTabSwipeDriver?
     let contentTapGuard: VideoDetailContentTapGuard?
     let sheetDriver: VideoDetailContentSheetDriver?
     let contentRevision: Int
     let contentMountsSecondaryContent: Bool
-    let bottomInset: CGFloat
-    let standardHorizontalInset: CGFloat
+    let bottomInset, standardHorizontalInset: CGFloat
     let content: () -> Content
     var body: some View {
         GeometryReader { proxy in
@@ -187,17 +182,14 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     let onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)?
     let summary: AnyView?
-    let topInset: CGFloat
-    let minimumPlayerHeight: CGFloat
-    let bottomEdgeBlurEnabled: Bool
-    let isActiveContent: Bool
+    let topInset, minimumPlayerHeight: CGFloat
+    let bottomEdgeBlurEnabled, isActiveContent: Bool
     let tabSwipeDriver: VideoDetailTabSwipeDriver?
     let contentTapGuard: VideoDetailContentTapGuard?
     let sheetDriver: VideoDetailContentSheetDriver?
     let contentRevision: Int
     let contentMountsSecondaryContent: Bool
-    let bottomInset: CGFloat
-    let standardHorizontalInset: CGFloat
+    let bottomInset, standardHorizontalInset: CGFloat
     let content: () -> Content
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> VideoDetailInteractiveScrollContainerView {
@@ -331,9 +323,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
             contentRevision: contentRevision, contentMountsSecondaryContent: contentMountsSecondaryContent)
     }
     fileprivate struct ContentConfiguration: Equatable {
-        let viewportHeight: CGFloat
-        let topInset: CGFloat
-        let minimumPlayerHeight: CGFloat
+        let viewportHeight, topInset, minimumPlayerHeight: CGFloat
         let contentRevision: Int
         let contentMountsSecondaryContent: Bool
     }
@@ -469,10 +459,7 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     let onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)?
     let summary: AnyView?
-    let topInset: CGFloat
-    let minimumPlayerHeight: CGFloat
-    let bottomInset: CGFloat
-    let standardHorizontalInset: CGFloat
+    let topInset, minimumPlayerHeight, bottomInset, standardHorizontalInset: CGFloat
     @ViewBuilder let content: (VideoDetailContentTab) -> Content
     @State private var position = ScrollPosition()
     var body: some View {
@@ -533,9 +520,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     private func resolveUsesVerticalRightRail(proxy: GeometryProxy) -> Bool {
         if AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
             containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
-        {
-            return true
-        }
+        { return true }
         return AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
             for: UIApplication.shared.playbackDetailForegroundKeyWindow)
     }
@@ -617,9 +602,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                 }
             }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(
                 isHidden ? .hidden : .automatic, for: .bottomBar)
-        } else {
-            content
-        }
+        } else { content }
     }
 }
 
@@ -629,9 +612,7 @@ private struct VideoDetailCollapsedToolbarTitleView: View {
     var body: some View {
         if let store {
             VideoDetailCollapsedToolbarObservedTitleView(store: store, fallbackTitle: fallbackTitle)
-        } else {
-            titleText(fallbackTitle)
-        }
+        } else { titleText(fallbackTitle) }
     }
     @ViewBuilder fileprivate static func renderedTitle(_ text: String) -> some View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

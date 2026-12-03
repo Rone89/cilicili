@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct DynamicImageCellRemoteContent: View {
-    let normalizedURLString: String?
-    let mediaBadgeText: String?
+    let normalizedURLString, mediaBadgeText: String?
     let showsLongImage: Bool
     let previewItems: [ZoomyImagePreviewItem]
     let previewItemID: String?

@@ -31,9 +31,7 @@ final class ArticleDetailTests: XCTestCase {
         if case .heading(_, let level, let text) = blocks[0] {
             XCTAssertEqual(level, 1)
             XCTAssertEqual(text, "主标题 & 概览")
-        } else {
-            XCTFail("Expected heading block at index 0")
-        }
+        } else { XCTFail("Expected heading block at index 0") }
         if case .paragraph(_, let runs, _) = blocks[1] {
             let joined = runs.map(\.text).joined()
             XCTAssertTrue(joined.contains("加粗"))
@@ -44,38 +42,26 @@ final class ArticleDetailTests: XCTestCase {
             XCTAssertTrue(runs.contains(where: { $0.isStrikethrough && $0.text == "删除" }))
             XCTAssertTrue(runs.contains(where: { $0.isCode && $0.text == "inline()" }))
             XCTAssertTrue(runs.contains(where: { $0.linkURL?.absoluteString == "https://www.bilibili.com/read/cv999" }))
-        } else {
-            XCTFail("Expected paragraph block at index 1")
-        }
+        } else { XCTFail("Expected paragraph block at index 1") }
         if case .image(_, let url, let caption, let width, let height) = blocks[2] {
             XCTAssertEqual(url.absoluteString, "https://i0.hdslb.com/bfs/article/sample.jpg")
             XCTAssertEqual(caption, "图注说明")
             XCTAssertEqual(width, 1200)
             XCTAssertEqual(height, 800)
-        } else {
-            XCTFail("Expected image block at index 2")
-        }
+        } else { XCTFail("Expected image block at index 2") }
         if case .blockquote(_, let runs) = blocks[3] {
             XCTAssertEqual(runs.map(\.text).joined(), "引用内容 \"测试\"")
-        } else {
-            XCTFail("Expected blockquote block at index 3")
-        }
+        } else { XCTFail("Expected blockquote block at index 3") }
         if case .list(_, let ordered, let items) = blocks[4] {
             XCTAssertFalse(ordered)
             XCTAssertEqual(items.map { $0.map(\.text).joined() }, ["列表项一", "列表项二"])
-        } else {
-            XCTFail("Expected list block at index 4")
-        }
+        } else { XCTFail("Expected list block at index 4") }
         if case .code(_, _, let text) = blocks[5] {
             XCTAssertEqual(text, "let value = 42")
-        } else {
-            XCTFail("Expected code block at index 5")
-        }
+        } else { XCTFail("Expected code block at index 5") }
         if case .divider = blocks[6] {
             // Expected divider
-        } else {
-            XCTFail("Expected divider block at index 6")
-        }
+        } else { XCTFail("Expected divider block at index 6") }
     }
     func testParseOpusParagraphsDecodesTextPicAndDivider() throws {
         let json = """
@@ -116,21 +102,15 @@ final class ArticleDetailTests: XCTestCase {
             XCTAssertEqual(alignment, .center)
             XCTAssertEqual(runs.first?.text, "居中的加粗段落")
             XCTAssertEqual(runs.first?.isBold, true)
-        } else {
-            XCTFail("Expected paragraph block")
-        }
+        } else { XCTFail("Expected paragraph block") }
         if case .image(_, let url, _, let width, let height) = blocks[1] {
             XCTAssertEqual(url.absoluteString, "https://i0.hdslb.com/bfs/new_dyn/pic.png")
             XCTAssertEqual(width, 800)
             XCTAssertEqual(height, 600)
-        } else {
-            XCTFail("Expected image block")
-        }
+        } else { XCTFail("Expected image block") }
         if case .divider = blocks[2] {
             // Expected divider
-        } else {
-            XCTFail("Expected divider block")
-        }
+        } else { XCTFail("Expected divider block") }
     }
     func testDynamicArticleBuildsCVRouteFromRawArticle() throws {
         let rawJSON = """

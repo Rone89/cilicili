@@ -255,9 +255,7 @@ import Foundation
             guard !Task.isCancelled else { return }
             if autoConfirmMessage.isEmpty {
                 qrLoginState = .scanned(info, "已用当前账号确认，正在获取移动端凭证")
-            } else {
-                qrLoginState = .waiting(info, "自动确认未完成：\(autoConfirmMessage)。可用 B 站扫码或打开确认")
-            }
+            } else { qrLoginState = .waiting(info, "自动确认未完成：\(autoConfirmMessage)。可用 B 站扫码或打开确认") }
             qrLoginTask = Task { [weak self] in await self?.pollQRCodeLogin(info) }
         } catch { qrLoginState = .failed(error.localizedDescription) }
     }
@@ -283,9 +281,7 @@ import Foundation
         guard sessionStore.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
         if sessionStore.appAccessKey() == nil {
             loginMessage = "登录成功，但没有拿到 access_key"
-        } else {
-            loginMessage = "短信登录成功，App 端推荐会更接近官方客户端。"
-        }
+        } else { loginMessage = "短信登录成功，App 端推荐会更接近官方客户端。" }
         await refreshUser()
     }
     private func pollQRCodeLogin(_ info: QRCodeLoginInfo) async {
@@ -389,9 +385,7 @@ import Foundation
             await refreshFavoriteFolder(folder)
         } else if kind == .favorites {
             await refreshFavorites()
-        } else if kind == .watchLater {
-            await refreshWatchLater()
-        }
+        } else if kind == .watchLater { await refreshWatchLater() }
     }
     private func libraryReadMayApply(
         identity: BiliAPIClient.RequestSnapshot, revision: Int, purpose: BiliAccountPurpose

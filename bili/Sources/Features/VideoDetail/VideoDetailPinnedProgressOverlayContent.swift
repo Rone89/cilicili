@@ -6,8 +6,6 @@ struct VideoDetailPinnedProgressOverlayContent: View {
     var body: some View {
         if let playerViewModel {
             VideoDetailPinnedProgressBar(playerViewModel: playerViewModel, onPrepareSeek: onPrepareSeek)
-        } else {
-            VideoDetailPinnedProgressPlaceholder()
-        }
+        } else { VideoDetailPinnedProgressPlaceholder() }
     }
 }

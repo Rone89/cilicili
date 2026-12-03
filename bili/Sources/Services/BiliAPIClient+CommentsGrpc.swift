@@ -61,9 +61,7 @@ nonisolated enum BiliReplyMainListCodec {
             case (27, .lengthDelimited):
                 if foldCard == nil {
                     foldCard = try decodeFoldCardFromMixedCard(reader.readLengthDelimited())
-                } else {
-                    _ = try reader.readLengthDelimited()
-                }
+                } else { _ = try reader.readLengthDelimited() }
             default: try reader.skipField(wire: key.wire)
             }
         }
@@ -187,13 +185,7 @@ nonisolated enum BiliReplyMainListCodec {
         var reader = BiliProtoReader(bytes: bytes)
         var nested: [Comment] = []
         var rpid = 0
-        var fallbackMID: Int?
-        var rootID: Int?
-        var parentID: Int?
-        var dialogID: Int?
-        var like: Int?
-        var ctime: Int?
-        var replyCount: Int?
+        var fallbackMID, rootID, parentID, dialogID, like, ctime, replyCount: Int?
         var content: CommentContent?
         var member: CommentMember?
         var likeState: Int?
@@ -354,9 +346,7 @@ nonisolated enum BiliReplyMainListCodec {
                     if decodedURL?.isGoods == true || BiliContentFilter.isGoodsText(urlKey)
                         || (decodedURL?.pcURL.map(BiliContentFilter.isGoodsText) == true)
                         || (decodedURL?.appURLSchema.map(BiliContentFilter.isGoodsText) == true)
-                    {
-                        hasGoodsMetadata = true
-                    }
+                    { hasGoodsMetadata = true }
                     if let decodedURL { urlEntries[urlKey] = decodedURL.asDynamicJSONValue() }
                 }
             case (6, .lengthDelimited): vote = try decodeVote(bytes: reader.readLengthDelimited())
@@ -421,8 +411,7 @@ nonisolated enum BiliReplyMainListCodec {
     }
     private static func decodeRichNote(_ bytes: [UInt8]) throws -> CommentRichNote? {
         var reader = BiliProtoReader(bytes: bytes)
-        var summary: String?
-        var clickURL: String?
+        var summary, clickURL: String?
         var opusID: Int?
         while !reader.isAtEnd {
             let key = try reader.readKey()
@@ -479,8 +468,7 @@ nonisolated enum BiliReplyMainListCodec {
         var reader = BiliProtoReader(bytes: bytes)
         var labelKind: CommentVoteOption.LabelKind = .unspecified
         var desc = ""
-        var idx: Int?
-        var voteID: Int?
+        var idx, voteID: Int?
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
@@ -499,11 +487,8 @@ nonisolated enum BiliReplyMainListCodec {
         return CommentVoteOption(labelKind: labelKind, desc: desc, idx: idx, voteID: voteID)
     }
     private struct DecodedReplyURL {
-        let title: String?
-        let appURLSchema: String?
-        let pcURL: String?
-        let isGoods: Bool
-        let isWordSearch: Bool
+        let title, appURLSchema, pcURL: String?
+        let isGoods, isWordSearch: Bool
         func asDynamicJSONValue() -> DynamicJSONValue {
             var object: [String: DynamicJSONValue] = [:]
             if let title, !title.isEmpty { object["title"] = .string(title) }
@@ -518,9 +503,7 @@ nonisolated enum BiliReplyMainListCodec {
     /// Url_Extra: 1 goodsItemId, 2 goodsPrefetchedCache, 4 isWordSearch, 5 goodsCmControl。
     private static func decodeURL(_ bytes: [UInt8]) throws -> DecodedReplyURL {
         var reader = BiliProtoReader(bytes: bytes)
-        var title: String?
-        var appURLSchema: String?
-        var pcURL: String?
+        var title, appURLSchema, pcURL: String?
         var isGoods = false
         var isWordSearch = false
         while !reader.isAtEnd {
@@ -551,12 +534,7 @@ nonisolated enum BiliReplyMainListCodec {
     private static func decodeEmote(_ bytes: [UInt8]) throws -> CommentEmote {
         var reader = BiliProtoReader(bytes: bytes)
         var size: Int?
-        var url: String?
-        var jumpURL: String?
-        var jumpTitle: String?
-        var gifURL: String?
-        var text: String?
-        var webpURL: String?
+        var url, jumpURL, jumpTitle, gifURL, text, webpURL: String?
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
@@ -584,8 +562,7 @@ nonisolated enum BiliReplyMainListCodec {
     private static func decodePicture(_ bytes: [UInt8]) throws -> DynamicImageItem? {
         var reader = BiliProtoReader(bytes: bytes)
         var src = ""
-        var width: Int?
-        var height: Int?
+        var width, height: Int?
         var size: Double?
         while !reader.isAtEnd {
             let key = try reader.readKey()
@@ -618,9 +595,7 @@ nonisolated enum BiliReplyMainListCodec {
     /// Member: 1 mid, 2 name, 4 face, 5 level, 7 vipType, 8 vipStatus, 32 isSeniorMember。
     private static func decodeMember(_ bytes: [UInt8]) throws -> CommentMember {
         var reader = BiliProtoReader(bytes: bytes)
-        var mid: String?
-        var uname: String?
-        var avatar: String?
+        var mid, uname, avatar: String?
         var level = 0
         var vipType = 0
         var vipStatus = 0
@@ -691,9 +666,7 @@ nonisolated enum BiliReplyDetailListCodec {
             case (11, .lengthDelimited):
                 if foldCard == nil {
                     foldCard = try BiliReplyMainListCodec.decodeFoldCardFromMixedCard(reader.readLengthDelimited())
-                } else {
-                    _ = try reader.readLengthDelimited()
-                }
+                } else { _ = try reader.readLengthDelimited() }
             default: try reader.skipField(wire: key.wire)
             }
         }
@@ -853,8 +826,7 @@ nonisolated enum BiliReplyTranslateCodec {
     /// ReplyInfo: 12 content, 17 translatedContent。优先取 field 17，缺失时回退 field 12。
     private static func decodeTranslatedContent(fromReplyBytes bytes: [UInt8]) throws -> CommentContent? {
         var reader = BiliProtoReader(bytes: bytes)
-        var translatedBytes: [UInt8]?
-        var fallbackContentBytes: [UInt8]?
+        var translatedBytes, fallbackContentBytes: [UInt8]?
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {

@@ -112,9 +112,7 @@ extension LiveRoomViewModel {
         scheduleStartupWatchdog(for: viewModel, candidate: candidate, generation: generation)
         if allowSlowStartupRouteSwitch {
             scheduleSlowStartupRouteSwitch(for: viewModel, candidate: candidate, generation: generation)
-        } else {
-            slowStartupRouteSwitchStatus = "已切换备用线路，等待首帧"
-        }
+        } else { slowStartupRouteSwitchStatus = "已切换备用线路，等待首帧" }
         schedulePlaybackStallWatchdog(for: viewModel, generation: generation)
     }
     func handlePlaybackFailure(message: String?, generation: Int) {
@@ -181,9 +179,7 @@ extension LiveRoomViewModel {
             updateQualityMenuItems()
             if selectedCandidate.currentQN != qn {
                 streamFallbackMessage = "该画质暂不可用，已切到 \(currentQualityTitle ?? "可用画质")"
-            } else {
-                streamFallbackMessage = nil
-            }
+            } else { streamFallbackMessage = nil }
             installPlayer(for: selectedCandidate, generation: generation)
             state = .loaded
             playerViewModel?.play()
@@ -325,9 +321,7 @@ extension LiveRoomViewModel {
                     let currentTime = viewModel.currentTime
                     if viewModel.isBuffering || abs(currentTime - lastTime) < 0.1 {
                         stalledChecks += 1
-                    } else {
-                        stalledChecks = 0
-                    }
+                    } else { stalledChecks = 0 }
                     lastTime = currentTime
                     return stalledChecks >= 2 && self.currentCandidateIndex + 1 < self.streamCandidates.count
                 }
@@ -362,8 +356,6 @@ extension LiveRoomViewModel {
         if let currentQN {
             currentQualityTitle =
                 qualities.first(where: { $0.qn == currentQN })?.title ?? LiveStreamQuality.defaultTitle(for: currentQN)
-        } else {
-            currentQualityTitle = nil
-        }
+        } else { currentQualityTitle = nil }
     }
 }

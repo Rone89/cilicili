@@ -107,9 +107,7 @@ nonisolated enum ZoomyViewerImageSizing {
         let longestSideUnderPixelBudget: CGFloat
         if widthToHeightAspectRatio >= 1 {
             longestSideUnderPixelBudget = sqrt(originalMaximumDecodedPixelCount * widthToHeightAspectRatio)
-        } else {
-            longestSideUnderPixelBudget = sqrt(originalMaximumDecodedPixelCount / widthToHeightAspectRatio)
-        }
+        } else { longestSideUnderPixelBudget = sqrt(originalMaximumDecodedPixelCount / widthToHeightAspectRatio) }
         return max(1, Int(min(maximumDecodedDimension, longestSideUnderPixelBudget).rounded(.down)))
     }
 }
@@ -206,9 +204,7 @@ struct ZoomyFullScreenImageViewer: View {
                 onPagingStateChanged: { transitioning in isPagingTransitioning = transitioning },
                 pageBuilder: { item in imagePage(for: item) }
             ).ignoresSafeArea()
-        } else {
-            imagePage(for: items.first).ignoresSafeArea()
-        }
+        } else { imagePage(for: items.first).ignoresSafeArea() }
     }
     private var backgroundOpacity: Double {
         ZoomyViewerInteractionPolicy.dismissBackgroundOpacity(
@@ -307,9 +303,7 @@ struct ZoomyFullScreenImageViewer: View {
                     selectedSnapshot = snapshot
                     if let image = snapshot.image { onImageUpdated(image) }
                 })
-        } else {
-            ProgressView().tint(.primary)
-        }
+        } else { ProgressView().tint(.primary) }
     }
     private var selectedIndex: Int { items.firstIndex { $0.id == selectedItemID } ?? 0 }
     private var selectedItem: ZoomyImagePreviewItem {
@@ -335,9 +329,7 @@ struct ZoomyFullScreenImageViewer: View {
         originalLoadStates[selectedItem.id] = .loading
         if originalRequestedItemIDs.contains(selectedItem.id) {
             originalRetryRequests[selectedItem.id, default: 0] &+= 1
-        } else {
-            originalRequestedItemIDs.insert(selectedItem.id)
-        }
+        } else { originalRequestedItemIDs.insert(selectedItem.id) }
     }
     private func item(withID id: String) -> ZoomyImagePreviewItem? { items.first { $0.id == id } }
     private func initialImage(for item: ZoomyImagePreviewItem) -> UIImage? {
@@ -463,9 +455,7 @@ struct ZoomyFullScreenImageViewer: View {
             if didSave {
                 Haptics.success()
                 showToast("已保存到照片")
-            } else {
-                showToast("保存失败")
-            }
+            } else { showToast("保存失败") }
         }
     }
     private func shareCurrentImage() {
@@ -555,9 +545,7 @@ private final class ZoomyImagePagerController<PageContent: View>: UIPageViewCont
                 setViewControllers([vc], direction: direction, animated: false)
             }
             trimPages()
-        } else {
-            refreshVisiblePages()
-        }
+        } else { refreshVisiblePages() }
     }
     private func pageController(at index: Int) -> UIHostingController<PageContent>? {
         guard items.indices.contains(index), let pageBuilder else { return nil }
@@ -623,8 +611,7 @@ private struct ZoomyViewerImagePage: View {
     let loadsOriginalImage: Bool
     let originalRetryRequestID: Int
     let onOriginalLoadStateChanged: (ZoomyOriginalLoadState) -> Void
-    let isSelected: Bool
-    let isDismissGestureEnabled: Bool
+    let isSelected, isDismissGestureEnabled: Bool
     @Binding var isPresented: Bool
     let onSingleTap: () -> Void
     let onLongPress: () -> Void
@@ -693,14 +680,10 @@ private struct ZoomyViewerImagePage: View {
                 }.ignoresSafeArea().onAppear { reportSnapshotIfNeeded() }
             } else if loader.loadFailed {
                 failureIndicator
-            } else {
-                loadingIndicator
-            }
+            } else { loadingIndicator }
             if loader.isLoadingFinalMedia, loader.snapshot?.image != nil, !loadsOriginalImage {
                 compactLoadingIndicator
-            } else if loader.loadFailed, loader.snapshot?.image != nil, !loadsOriginalImage {
-                compactRetryButton
-            }
+            } else if loader.loadFailed, loader.snapshot?.image != nil, !loadsOriginalImage { compactRetryButton }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).task(
             id:
                 "\(item.displayURL?.absoluteString ?? item.id)|\(isSelected)|\(loadsOriginalImage)|\(retryRequestID)|\(originalRetryRequestID)"
@@ -888,13 +871,9 @@ private struct ZoomyViewerImagePage: View {
 
 private struct ZoomyViewerMediaSnapshot {
     let image: UIImage?
-    let imageFileURL: URL?
-    let liveVideoFileURL: URL?
+    let imageFileURL, liveVideoFileURL: URL?
     let livePhoto: PHLivePhoto?
-    let isAnimatedGIF: Bool
-    let isLivePhoto: Bool
-    let isFinal: Bool
-    let isOriginalQuality: Bool
+    let isAnimatedGIF, isLivePhoto, isFinal, isOriginalQuality: Bool
     let sourcePixelSize: CGSize?
     init(
         image: UIImage?, imageFileURL: URL? = nil, liveVideoFileURL: URL? = nil, livePhoto: PHLivePhoto? = nil,
@@ -986,9 +965,7 @@ private enum ZoomyShareItemBuilder {
         if snapshot.isLivePhoto, let imageFileURL = snapshot.imageFileURL,
             let liveVideoFileURL = snapshot.liveVideoFileURL,
             await saveLivePhoto(imageFileURL: imageFileURL, videoFileURL: liveVideoFileURL)
-        {
-            return true
-        }
+        { return true }
         if snapshot.isAnimatedGIF {
             if let fileURL = snapshot.imageFileURL, await saveImageFile(fileURL) { return true }
         }
@@ -1029,9 +1006,7 @@ private enum ZoomyShareItemBuilder {
 }
 
 struct ZoomyAnimatedImageDecodeBudget: Equatable {
-    let maximumFrameCount: Int
-    let maximumPixelSize: Int
-    let maximumDecodedPixels: Int
+    let maximumFrameCount, maximumPixelSize, maximumDecodedPixels: Int
     static func current(targetPixelSize: Int) -> Self {
         let processInfo = ProcessInfo.processInfo
         let isConstrained = processInfo.isLowPowerModeEnabled || isConstrained(processInfo.thermalState)
@@ -1173,8 +1148,7 @@ private enum ZoomyViewerMediaLoader {
         }
     }
     static func loadLivePhoto(imageURL: URL, videoURL: URL, targetPixelSize: Int) async -> ZoomyViewerMediaSnapshot? {
-        var imageFileURL: URL?
-        var videoFileURL: URL?
+        var imageFileURL, videoFileURL: URL?
         do {
             async let imageDownload = downloadTemporaryFile(
                 from: imageURL, acceptsVideo: false, fallbackExtension: "jpg")
@@ -1338,8 +1312,7 @@ private enum ZoomyViewerMediaLoader {
 }
 
 private struct ZoomyViewerPageControl: UIViewRepresentable {
-    let numberOfPages: Int
-    let currentPage: Int
+    let numberOfPages, currentPage: Int
     private var indicatorColor: UIColor { .label }
     func makeUIView(context _: Context) -> UIPageControl {
         let control = UIPageControl()
@@ -1625,9 +1598,7 @@ private final class ZoomyLivePhotoHostView: UIView, UIScrollViewDelegate, UIGest
         let targetScale: CGFloat
         if scrollView.zoomScale <= scrollView.minimumZoomScale + 0.01 {
             targetScale = min(scrollView.maximumZoomScale, max(scrollView.minimumZoomScale * 2.4, 2.4))
-        } else {
-            targetScale = scrollView.minimumZoomScale
-        }
+        } else { targetScale = scrollView.minimumZoomScale }
         if targetScale <= scrollView.minimumZoomScale + 0.01 {
             scrollView.setZoomScale(scrollView.minimumZoomScale, animated: true)
         } else {
@@ -1796,9 +1767,7 @@ private final class ZoomyZoomableImageHostView: UIView, UIScrollViewDelegate, UI
         let targetScale: CGFloat
         if scrollView.zoomScale <= scrollView.minimumZoomScale + 0.01 {
             targetScale = min(scrollView.maximumZoomScale, max(scrollView.minimumZoomScale * 2.4, 2.4))
-        } else {
-            targetScale = scrollView.minimumZoomScale
-        }
+        } else { targetScale = scrollView.minimumZoomScale }
         if targetScale <= scrollView.minimumZoomScale + 0.01 {
             scrollView.setZoomScale(scrollView.minimumZoomScale, animated: true)
         } else {

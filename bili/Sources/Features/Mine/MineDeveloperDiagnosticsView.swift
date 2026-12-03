@@ -37,24 +37,16 @@ struct MineDeveloperDiagnosticsView: View {
             }
             NavigationLink {
                 RemoteImageDiagnosticsView(libraryStore: libraryStore)
-            } label: {
-                PlainSettingsNavigationRow(title: "图片加载诊断", subtitle: "缓存命中、CDN 节点和最近加载事件")
-            }
+            } label: { PlainSettingsNavigationRow(title: "图片加载诊断", subtitle: "缓存命中、CDN 节点和最近加载事件") }
             NavigationLink {
                 MineHomeRecommendDiagnosticsView()
-            } label: {
-                PlainSettingsNavigationRow(title: "首页推荐诊断", subtitle: "推荐来源、请求状态和快照")
-            }
+            } label: { PlainSettingsNavigationRow(title: "首页推荐诊断", subtitle: "推荐来源、请求状态和快照") }
             NavigationLink {
                 MinePlaybackSettingsView(libraryStore: libraryStore, api: api, mode: .developer)
-            } label: {
-                PlainSettingsNavigationRow(title: "播放与网络诊断", subtitle: "播放性能、网络线路、导航时延和性能日志")
-            }
+            } label: { PlainSettingsNavigationRow(title: "播放与网络诊断", subtitle: "播放性能、网络线路、导航时延和性能日志") }
             NavigationLink {
                 ResourceLoadingDiagnosticsView(libraryStore: libraryStore)
-            } label: {
-                PlainSettingsNavigationRow(title: "资源加载诊断", subtitle: "资源命中、耗时和最近加载事件")
-            }
+            } label: { PlainSettingsNavigationRow(title: "资源加载诊断", subtitle: "资源命中、耗时和最近加载事件") }
         }
     }
     private var experimentsSection: some View {
@@ -80,9 +72,7 @@ struct MineDeveloperDiagnosticsView: View {
         Section("缓存与资源") {
             NavigationLink {
                 ResourceCacheManagementView(mode: .developer)
-            } label: {
-                PlainSettingsNavigationRow(title: "资源缓存实现", subtitle: "详细占用、缓存上限和分类清理")
-            }
+            } label: { PlainSettingsNavigationRow(title: "资源缓存实现", subtitle: "详细占用、缓存上限和分类清理") }
         }
     }
 }

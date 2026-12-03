@@ -26,9 +26,7 @@ private struct UploaderSpaceSeasonPreview: View {
                 if let openSeason {
                     Button {
                         openSeason(route)
-                    } label: {
-                        label
-                    }
+                    } label: { label }
                 } else {
                     NavigationLink(value: route) { label }
                 }

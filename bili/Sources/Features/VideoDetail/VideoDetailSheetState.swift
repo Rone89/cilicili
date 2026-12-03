@@ -38,8 +38,6 @@ struct VideoDetailCommentThreadSheetPresentation: Identifiable {
 
 struct VideoDetailSheetState {
     var route: Binding<VideoDetailSheetRoute?>
-    var isShowingFavoriteFolders: Binding<Bool>
-    var isShowingCoinPicker: Binding<Bool>
-    var isShowingDanmakuSettings: Binding<Bool>
+    var isShowingFavoriteFolders, isShowingCoinPicker, isShowingDanmakuSettings: Binding<Bool>
     var isShowingNetworkDiagnostics: Binding<Bool>
 }

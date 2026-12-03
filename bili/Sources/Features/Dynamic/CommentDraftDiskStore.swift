@@ -2,13 +2,11 @@ import Foundation
 
 nonisolated struct StoredCommentDraft: Codable, Sendable {
     nonisolated struct Part: Codable, Sendable {
-        let kind: String
-        let value: String
+        let kind, value: String
     }
     let key: ScopedCommentDraftKey
     let parts: [Part]
-    let selectionLocation: Int?
-    let selectionLength: Int?
+    let selectionLocation, selectionLength: Int?
     let authorName: String?
     let imageCount: Int
     let updatedAt: Date

@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct VideoDetailInitialPlayerPlaceholder: View {
-    let width: CGFloat
-    let height: CGFloat
+    let width, height: CGFloat
     let showsPinnedProgressBar: Bool
     var body: some View {
         PlaybackDetailPlayerSurface(width: width, height: height) {

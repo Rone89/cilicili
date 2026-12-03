@@ -44,9 +44,7 @@ extension MinePlaybackSettingsView {
                     let sourceText = resolved.isFallbackSample ? "公开样本视频" : "最近观看视频"
                     playbackCDNProbeMessage =
                         "已使用\(sourceText)测速：推荐 \(preference.title)，\(result.formattedMetricsSummary)"
-                } else {
-                    playbackCDNProbeMessage = "未找到可用 CDN，已保留当前设置"
-                }
+                } else { playbackCDNProbeMessage = "未找到可用 CDN，已保留当前设置" }
                 refreshPlaybackURLPreferenceSnapshots()
             } catch {
                 guard !Task.isCancelled else { return }

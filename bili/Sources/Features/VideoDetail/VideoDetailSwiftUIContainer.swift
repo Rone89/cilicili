@@ -187,9 +187,7 @@ import UIKit
         else { return false }
         if rotationCoordinator.isTransitioning, insets.top <= 0,
             rootSafeAreaInsets.top > 0 || (lastEmbeddedSafeAreaInsets?.top ?? 0) > 0
-        {
-            return false
-        }
+        { return false }
         return true
     }
     func applySafeAreaInsetsIfAppropriate(_ insets: UIEdgeInsets, isPortraitContainer: Bool) {
@@ -241,9 +239,7 @@ import UIKit
                 effectivePlayerHeight =
                     pausedPlayerHeight ?? currentPlayerHeight ?? expandedPlayerHeight(bounds: effectiveCompactBounds)
             }
-        } else {
-            effectivePlayerHeight = currentPlayerHeight
-        }
+        } else { effectivePlayerHeight = currentPlayerHeight }
         let layout = VideoDetailShellLayout.resolve(
             bounds: CGRect(origin: .zero, size: size), safeAreaTop: safeAreaTop, safeAreaBottom: safeAreaBottom,
             safeAreaLeading: safeAreaLeading, safeAreaTrailing: safeAreaTrailing, videoAspectRatio: videoAspectRatio,
@@ -395,9 +391,7 @@ import UIKit
             let targetOffset: CGFloat
             if pendingInteractiveTab == tab {
                 targetOffset = pendingInteractiveTabOffset
-            } else {
-                targetOffset = prepareInteractiveTabChange(to: tab, bounds: bounds)
-            }
+            } else { targetOffset = prepareInteractiveTabChange(to: tab, bounds: bounds) }
             contentState.requestScrollAdjustment(tab: tab, offset: targetOffset)
             return
         }
@@ -413,9 +407,7 @@ import UIKit
                 lastScrollOffset = preservedOffset
                 if preservedOffset <= 0.5 {
                     currentPlayerHeight = nil
-                } else {
-                    applyPlayerHeight(forOffset: preservedOffset, bounds: bounds)
-                }
+                } else { applyPlayerHeight(forOffset: preservedOffset, bounds: bounds) }
                 contentState.requestScrollAdjustment(tab: tab, offset: preservedOffset)
                 updateCollapsedChrome(bounds: bounds)
             }
@@ -469,9 +461,7 @@ import UIKit
         let targetOffset: CGFloat
         if storedOffset > currentMetrics.collapseDistance + 0.5 {
             targetOffset = storedOffset
-        } else {
-            targetOffset = currentMetrics.collapseOffset
-        }
+        } else { targetOffset = currentMetrics.collapseOffset }
         guard pendingInteractiveTab != tab || abs(pendingInteractiveTabOffset - targetOffset) > 0.5 else {
             return targetOffset
         }
@@ -494,9 +484,7 @@ import UIKit
         if offset <= 0.5 {
             lastScrollOffset = 0
             if previousOffset > 0.5 { currentPlayerHeight = nil }
-        } else {
-            applyPlayerHeight(forOffset: offset, bounds: bounds)
-        }
+        } else { applyPlayerHeight(forOffset: offset, bounds: bounds) }
         updateCollapsedChrome(bounds: bounds)
     }
     func recordContentScrollOffset(
@@ -521,9 +509,7 @@ import UIKit
             applyInteractiveScrollOffset(
                 tab: tab, offset: effectiveOffset, selectedTab: selectedTab,
                 bounds: resolvedStageBounds(fallback: bounds))
-        } else {
-            lastScrollOffset = normalizedOffset
-        }
+        } else { lastScrollOffset = normalizedOffset }
     }
     func recordInteractiveScrollOffset(
         tab: VideoDetailContentTab, offset: CGFloat, selectedTab: VideoDetailContentTab, bounds: CGSize
@@ -637,9 +623,7 @@ import UIKit
     private func resolvedStageBounds(fallback bounds: CGSize) -> CGSize {
         if let lastCompactStageBoundsSize, lastCompactStageBoundsSize.width > 0, lastCompactStageBoundsSize.height > 0,
             abs(lastCompactStageBoundsSize.width - bounds.width) <= 1
-        {
-            return lastCompactStageBoundsSize
-        }
+        { return lastCompactStageBoundsSize }
         return bounds
     }
     private func expandedPlayerHeight(bounds: CGSize) -> CGFloat {
@@ -822,9 +806,7 @@ import UIKit
             updatePausedCollapsedToolbarVisible(false)
             if playerFrame.height > 0 {
                 pausedPlayerHeight = playerFrame.height
-            } else if let currentPlayerHeight {
-                pausedPlayerHeight = currentPlayerHeight
-            }
+            } else if let currentPlayerHeight { pausedPlayerHeight = currentPlayerHeight }
             pausedContentCoverState.handlePlaybackPaused()
             isPlaybackActiveSnapshot = false
             let pausedHeight = pausedPlayerHeight ?? playerFrame.height
@@ -885,9 +867,7 @@ import UIKit
         #endif
         if isInteractiveScrollCollapseActive {
             setInteractiveScrollOffset(targetPlayingOuterOffset, for: activeContentTab, updatesLayout: true)
-        } else {
-            lastScrollOffset = activeOffset
-        }
+        } else { lastScrollOffset = activeOffset }
     }
 }
 
@@ -899,10 +879,7 @@ import UIKit
     @ObservedObject var rotationCoordinator: PlaybackRotationCoordinator
     let viewModel: VideoDetailViewModel
     let size: CGSize
-    let safeAreaTop: CGFloat
-    let safeAreaBottom: CGFloat
-    let safeAreaLeading: CGFloat
-    let safeAreaTrailing: CGFloat
+    let safeAreaTop, safeAreaBottom, safeAreaLeading, safeAreaTrailing: CGFloat
     let selectedContentTab: VideoDetailContentTab
     let dependencies: AppDependencies
     let runtimeSettings: VideoDetailRuntimeSettingsStore
@@ -1054,9 +1031,7 @@ import UIKit
                     onSelectedTabChange: { tab in
                         if layout.adaptiveMode == .compactStacked,
                             !model.contentState.sheetDriver.configuration.isCompactStacked
-                        {
-                            model.prepareInteractiveTabChange(to: tab, bounds: stageBounds)
-                        }
+                        { model.prepareInteractiveTabChange(to: tab, bounds: stageBounds) }
                         DispatchQueue.main.async {
                             model.handleSelectedTabChange(
                                 tab, bounds: stageBounds, rotationCoordinator: rotationCoordinator)
@@ -1472,9 +1447,7 @@ import UIKit
     private func syncSplitSheetCommentThread() {
         if case .commentThread(let presentation) = sheetRoute.wrappedValue {
             splitSheetContainer.updateCommentThreadPresentation(presentation)
-        } else {
-            splitSheetContainer.updateCommentThreadPresentation(nil)
-        }
+        } else { splitSheetContainer.updateCommentThreadPresentation(nil) }
     }
     private func makeRootView() -> VideoDetailSwiftUIContainer {
         VideoDetailSwiftUIContainer(

@@ -61,22 +61,18 @@ struct FeedToolbarTitle: View {
 /// hosting view once scrolled past `0.9` so UIKit `UIBarButtonItem` does not
 /// keep an invisible static text in the accessibility hierarchy.
 struct FeedScrolledToolbarTitle: View {
-    let title: String
-    let accessibilityID: String
+    let title, accessibilityID: String
     @ObservedObject var state: FeedChromeTitleState
     var body: some View {
         if state.progress <= 0.9 {
             FeedToolbarTitle(title: title, state: state, accessibilityID: accessibilityID)
-        } else {
-            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-        }
+        } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
     }
 }
 
 nonisolated struct RootFloatingFeedTitlePlacement: Equatable, Sendable {
     let usesInlineTopChrome: Bool
-    let titleOffsetY: CGFloat
-    let extraTopSafeAreaPadding: CGFloat
+    let titleOffsetY, extraTopSafeAreaPadding: CGFloat
 }
 
 nonisolated enum RootFloatingFeedTitleLayout {
@@ -107,9 +103,7 @@ nonisolated enum RootFloatingFeedTitleLayout {
         let titleOffsetY: CGFloat
         if effectiveTopSafeArea > 0 && effectiveTopSafeArea < minimumNavigationBarTopSafeArea {
             titleOffsetY = -max(effectiveTopSafeArea - minimumTopEdgeMargin, 0)
-        } else {
-            titleOffsetY = navigationBarTitleOffsetY
-        }
+        } else { titleOffsetY = navigationBarTitleOffsetY }
         return RootFloatingFeedTitlePlacement(
             usesInlineTopChrome: false, titleOffsetY: titleOffsetY, extraTopSafeAreaPadding: 0)
     }

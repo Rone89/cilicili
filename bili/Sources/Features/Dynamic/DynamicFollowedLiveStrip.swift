@@ -55,9 +55,7 @@ struct FollowedLiveStrip: View {
             }
         } else if item.owner.mid > 0 {
             VideoOwnerRouteLink(owner: item.owner) { FollowedLiveAvatar(item: item) }
-        } else {
-            FollowedLiveAvatar(item: item)
-        }
+        } else { FollowedLiveAvatar(item: item) }
     }
 }
 

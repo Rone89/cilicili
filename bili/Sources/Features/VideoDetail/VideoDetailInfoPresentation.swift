@@ -1,12 +1,10 @@
 import Foundation
 
 struct VideoDetailInfoPresentation {
-    let titleText: String
-    let descriptionText: String
+    let titleText, descriptionText: String
     let hasDescriptionContent: Bool
     let ownerName: String?
-    let detailMetadataText: String
-    let metadataText: String
+    let detailMetadataText, metadataText: String
     init(store: VideoDetailDescriptionRenderStore, isExpanded: Bool) {
         titleText = Self.titleText(from: store)
         descriptionText = store.descriptionText

@@ -21,9 +21,7 @@ extension VideoDetailViewModel {
             self?.stablePlayerViewModel?.setSponsorBlockEnabled(isEnabled)
             if isEnabled {
                 self?.scheduleSponsorBlockSegmentsAfterFirstFrame()
-            } else {
-                self?.resetSponsorBlockSegments()
-            }
+            } else { self?.resetSponsorBlockSegments() }
         }
     }
 }

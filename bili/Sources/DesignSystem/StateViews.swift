@@ -37,9 +37,7 @@ struct ErrorStateView: View {
 }
 
 struct EmptyStateView: View {
-    let title: String
-    let systemImage: String
-    let message: String
+    let title, systemImage, message: String
     var body: some View {
         BiliContentStateSurface(title: title, message: message, systemImage: systemImage, tint: .secondary)
     }

@@ -39,9 +39,7 @@ import Foundation
         let nextSession: PlayerPerformanceSession?
         if let metricsID {
             nextSession = store.session(for: metricsID)
-        } else {
-            nextSession = store.mostRecentSession()
-        }
+        } else { nextSession = store.mostRecentSession() }
         if session != nextSession { session = nextSession }
     }
     deinit { pendingRefreshTask?.cancel() }

@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct PlayerNativeGlassIconButton: View {
-    let systemName: String
-    let accessibilityLabel: String
+    let systemName, accessibilityLabel: String
     let accessibilityIdentifier: String?
     let metrics: PlayerNativeControlMetrics
     let action: () -> Void

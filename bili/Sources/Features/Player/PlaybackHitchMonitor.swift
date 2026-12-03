@@ -53,9 +53,7 @@ import os
                 ownerID = nextOwnerID
                 context = nextContext
                 resetWindow(at: CACurrentMediaTime())
-            } else {
-                context = nextContext
-            }
+            } else { context = nextContext }
             return
         }
         ownerID = nextOwnerID

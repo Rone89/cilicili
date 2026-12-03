@@ -5,8 +5,7 @@ struct DynamicCommentsListContent: View {
     let highlightedCommentID: Int?
     let showReplies: (Comment) -> Void
     let showReplyInThread: ((Comment, Comment) -> Void)?
-    let contentHorizontalPadding: CGFloat
-    let dividerHorizontalPadding: CGFloat
+    let contentHorizontalPadding, dividerHorizontalPadding: CGFloat
     var replyToComment: ((Comment, Comment) -> Void)? = nil
     init(
         viewModel: DynamicCommentsViewModel, highlightedCommentID: Int?, showReplies: @escaping (Comment) -> Void,
@@ -52,8 +51,7 @@ private struct DynamicCommentsLoadedList: View {
     let highlightedCommentID: Int?
     let showReplies: (Comment) -> Void
     let showReplyInThread: ((Comment, Comment) -> Void)?
-    let contentHorizontalPadding: CGFloat
-    let dividerHorizontalPadding: CGFloat
+    let contentHorizontalPadding, dividerHorizontalPadding: CGFloat
     let replyToComment: ((Comment, Comment) -> Void)?
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {

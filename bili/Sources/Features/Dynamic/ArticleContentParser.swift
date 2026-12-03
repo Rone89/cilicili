@@ -16,9 +16,7 @@ nonisolated enum ArticleContentParser {
                 if isOpusHeadingParagraph(object["text"], runs: runs) {
                     let combined = runs.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
                     if !combined.isEmpty { blocks.append(.heading(id: "opus-h-\(index)", level: 2, text: combined)) }
-                } else {
-                    blocks.append(.paragraph(id: "opus-p-\(index)", runs: runs, alignment: alignment))
-                }
+                } else { blocks.append(.paragraph(id: "opus-p-\(index)", runs: runs, alignment: alignment)) }
             case 2:
                 let pics = opusPics(from: object["pic"])
                 for (picIndex, pic) in pics.enumerated() {
@@ -137,9 +135,7 @@ nonisolated enum ArticleContentParser {
             } else if nodeType == "TEXT_NODE_TYPE_EMOJI" || obj["emoji"] != nil {
                 if let emojiText = obj["emoji"]?.objectValueForDynamicParsing?["text"]?.textValueForDynamicParsing,
                     !emojiText.isEmpty
-                {
-                    runs.append(ArticleTextRun(text: emojiText))
-                }
+                { runs.append(ArticleTextRun(text: emojiText)) }
             }
         }
         return runs
@@ -212,9 +208,7 @@ nonisolated enum ArticleContentParser {
                     let captionText = extractPlainText(from: inner, insideTag: "figcaption")
                     if case .tag(_, let imgAttrs, _, _) = imgTag,
                         let imgBlock = makeImageBlock(id: nextID("html-fig"), attrs: imgAttrs, caption: captionText)
-                    {
-                        blocks.append(imgBlock)
-                    }
+                    { blocks.append(imgBlock) }
                     index = nextIdx
                 case "h1", "h2", "h3", "h4":
                     let level = Int(String(name.dropFirst())) ?? 2
@@ -261,9 +255,7 @@ nonisolated enum ArticleContentParser {
                             if let imgBlock = makeImageBlock(id: nextID("html-pimg"), attrs: imgAttrs, caption: nil) {
                                 blocks.append(imgBlock)
                             }
-                        } else {
-                            currentInline.append(item)
-                        }
+                        } else { currentInline.append(item) }
                     }
                     appendParagraphRuns(parseInlineTokens(currentInline), alignment: alignment)
                     index = nextIdx
@@ -359,9 +351,7 @@ nonisolated enum ArticleContentParser {
                 if isClosing {
                     depth -= 1
                     if depth == 0 { return (collected, idx + 1) }
-                } else if !isSelfClosing {
-                    depth += 1
-                }
+                } else if !isSelfClosing { depth += 1 }
             }
             collected.append(token)
             idx += 1
@@ -393,9 +383,7 @@ nonisolated enum ArticleContentParser {
                 let runs = trimBoundaryWhitespace(parseInlineTokens(inner))
                 if !runs.isEmpty { items.append(runs) }
                 idx = nextIdx
-            } else {
-                idx += 1
-            }
+            } else { idx += 1 }
         }
         return items
     }
@@ -421,9 +409,7 @@ nonisolated enum ArticleContentParser {
             case .tag(let name, _, let isClosing, _):
                 if !isClosing && name == "br" {
                     buffer += "\n"
-                } else if preservesLineBreaks && isClosing && (name == "p" || name == "div") {
-                    buffer += "\n"
-                }
+                } else if preservesLineBreaks && isClosing && (name == "p" || name == "div") { buffer += "\n" }
             }
         }
         return buffer
@@ -455,9 +441,7 @@ nonisolated enum ArticleContentParser {
                 case "a":
                     if isClosing {
                         if !linkStack.isEmpty { linkStack.removeLast() }
-                    } else {
-                        linkStack.append(attrs["href"].flatMap(normalizedWebURL))
-                    }
+                    } else { linkStack.append(attrs["href"].flatMap(normalizedWebURL)) }
                 default: break
                 }
             }
@@ -520,9 +504,7 @@ nonisolated enum ArticleContentParser {
             let scalarValue: UInt32?
             if rawCode.lowercased().hasPrefix("x") {
                 scalarValue = UInt32(rawCode.dropFirst(), radix: 16)
-            } else {
-                scalarValue = UInt32(rawCode, radix: 10)
-            }
+            } else { scalarValue = UInt32(rawCode, radix: 10) }
             if let scalarValue, let scalar = UnicodeScalar(scalarValue) {
                 output.replaceSubrange(fullRange, with: String(scalar))
             }

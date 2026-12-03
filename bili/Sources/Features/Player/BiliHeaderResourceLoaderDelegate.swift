@@ -164,9 +164,7 @@ nonisolated final class BiliHeaderResourceLoaderDelegate: NSObject, AVAssetResou
         if let contentRange = response.value(forHTTPHeaderField: "Content-Range"),
             let slashIndex = contentRange.lastIndex(of: "/"),
             let total = Int64(contentRange[contentRange.index(after: slashIndex)...])
-        {
-            return total
-        }
+        { return total }
         if response.expectedContentLength > 0 { return response.expectedContentLength }
         return Int64(dataLength)
     }

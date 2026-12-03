@@ -5,8 +5,7 @@ struct BiliPlayerSurfaceGestureLayer<Content: View>: View {
     let content: Content
     let clock: PlayerPlaybackClock
     let durationHint: TimeInterval?
-    let canSeek: Bool
-    let allowsDoubleTapPlaybackToggle: Bool
+    let canSeek, allowsDoubleTapPlaybackToggle: Bool
     let onSingleTap: () -> Void
     let onDoubleTap: () -> Void
     let onBeginSpeedBoost: () -> Bool
@@ -124,8 +123,7 @@ struct BiliPlayerSurfaceGestureLayer<Content: View>: View {
 private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
     let clock: PlayerPlaybackClock
     let durationHint: TimeInterval?
-    let canSeek: Bool
-    let allowsDoubleTapPlaybackToggle: Bool
+    let canSeek, allowsDoubleTapPlaybackToggle: Bool
     let onSingleTap: () -> Void
     let onDoubleTap: () -> Void
     let onBeginSpeedBoost: () -> Bool
@@ -230,9 +228,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             if case .seeking = panMode {
                 parent.onHorizontalSeekCancelled()
                 parent.clock.clearSeekPreview()
-            } else if case .adjusting = panMode {
-                parent.onVerticalAdjustmentEnded()
-            }
+            } else if case .adjusting = panMode { parent.onVerticalAdjustmentEnded() }
             resetPanState()
             isPinchInteractionActive = false
             didTriggerPinchFullscreen = false
@@ -252,9 +248,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             let location = gesture.location(in: view)
             if PlayerDoubleTapGesturePolicy.shouldTogglePlayback(locationX: location.x, width: view.bounds.width) {
                 parent.onDoubleTap()
-            } else {
-                parent.onSingleTap()
-            }
+            } else { parent.onSingleTap() }
         }
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
@@ -265,9 +259,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     guard PlayerSpeedBoostPolicy.allowsGestureStart(at: location.x, containerWidth: view.bounds.width)
                     else { return }
                     speedBoostStartLocation = location
-                } else {
-                    speedBoostStartLocation = .zero
-                }
+                } else { speedBoostStartLocation = .zero }
                 let didBegin = parent.onBeginSpeedBoost()
                 isSpeedBoostActive = didBegin
                 if didBegin, case .undecided = panMode { panMode = .ignored }
@@ -487,14 +479,10 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         ) -> Bool {
             if (gestureRecognizer === panGesture && otherGestureRecognizer === longPressGesture)
                 || (gestureRecognizer === longPressGesture && otherGestureRecognizer === panGesture)
-            {
-                return true
-            }
+            { return true }
             if (gestureRecognizer === pinchGesture && otherGestureRecognizer === panGesture)
                 || (gestureRecognizer === panGesture && otherGestureRecognizer === pinchGesture)
-            {
-                return !isPanInteractionActive
-            }
+            { return !isPanInteractionActive }
             return false
         }
     }

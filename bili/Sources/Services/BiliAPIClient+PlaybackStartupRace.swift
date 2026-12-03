@@ -23,9 +23,7 @@ extension BiliAPIClient {
                 for: Self.startupWBIRouteHintKey(
                     bvid: bvid, cid: cid, requestedQuality: requestedQuality, accountMID: context.currentUserMID,
                     credentialVersion: context.playbackCredentialVersion))
-        } else {
-            routeHint = nil
-        }
+        } else { routeHint = nil }
         let shouldRaceWBI = suppressionStatus == nil && routeHint != .webpageOnly
         let playbackEnvironment = PlaybackEnvironment.current
         let startupGrace = playbackEnvironment.preferredPlayURLStartupGrace

@@ -8,8 +8,7 @@ nonisolated enum RecommendationFeedbackKind: String, Codable, Sendable {
 
 nonisolated struct RecommendationFeedbackReason: Codable, Hashable, Sendable, Identifiable {
     let id: Int?
-    let name: String?
-    let toast: String?
+    let name, toast: String?
     var isValid: Bool { id != nil && name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
     enum CodingKeys: String, CodingKey { case id, name, toast }
     init(from decoder: Decoder) throws {

@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct DanmakuSettingsChip: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     var body: some View {
         Label(title, systemImage: systemImage).font(.caption2.weight(.semibold)).labelStyle(.titleAndIcon).lineLimit(1)
             .minimumScaleFactor(0.78).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 5)

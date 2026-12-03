@@ -18,9 +18,7 @@ struct BiliPlayerViewHost<PlayerSurface: View>: View {
             stableSurface
         } else if configuration.presentation == .embedded {
             embeddedSurface
-        } else {
-            fullscreenSurface
-        }
+        } else { fullscreenSurface }
     }
     private var stableSurface: some View {
         playerSurface.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center).clipped()

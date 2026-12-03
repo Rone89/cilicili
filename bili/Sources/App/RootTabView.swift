@@ -2,9 +2,7 @@ import Foundation
 import SwiftUI
 
 nonisolated private struct RootDisplayLayoutTraits: Equatable, Sendable {
-    let isDuoUnfoldedInnerDisplay: Bool
-    let restrictsHomeFeedLayoutToAdaptiveGrid: Bool
-    let isLandscape: Bool
+    let isDuoUnfoldedInnerDisplay, restrictsHomeFeedLayoutToAdaptiveGrid, isLandscape: Bool
 }
 
 struct RootTabView: View {
@@ -52,9 +50,7 @@ struct RootTabView: View {
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
             let isDuoUnfolded: Bool = {
                 if AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(containerSize: proxy.size, userInterfaceIdiom: idiom)
-                {
-                    return true
-                }
+                { return true }
                 if let window {
                     return AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
                         containerSize: window.bounds.size, userInterfaceIdiom: window.traitCollection.userInterfaceIdiom
@@ -360,14 +356,10 @@ struct RootTabView: View {
                                 let mid = user.mid, mid > 0
                             {
                                 openVideoOwnerRoute(VideoOwner(mid: mid, name: user.uname ?? "", face: user.face))
-                            } else {
-                                openMineOverlayRoute(.accountManagement)
-                            }
+                            } else { openMineOverlayRoute(.accountManagement) }
                         }, onOpenMessages: { openMineOverlayRoute(.accountMessages) },
                         onOpenRootPage: selectRootPageFromMenu))
-            } else {
-                rootTabContent(for: tab, detailPath: detailPath)
-            }
+            } else { rootTabContent(for: tab, detailPath: detailPath) }
         }.environment(\.isRootTabContent, true)
     }
     @ViewBuilder private func rootTabContent(for tab: AppTab, detailPath: Binding<NavigationPath>) -> some View {
@@ -428,9 +420,7 @@ struct RootTabView: View {
         if !rootSearchQueryBuffer.isEmpty, viewModel.query != rootSearchQueryBuffer {
             viewModel.query = rootSearchQueryBuffer
             viewModel.queryChanged()
-        } else {
-            rootSearchQueryBuffer = viewModel.query
-        }
+        } else { rootSearchQueryBuffer = viewModel.query }
     }
     private func submitRootSearch() {
         guard let viewModel = searchViewModelHolder.viewModel else { return }

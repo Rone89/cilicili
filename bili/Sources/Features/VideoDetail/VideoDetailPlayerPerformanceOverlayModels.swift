@@ -1,8 +1,7 @@
 import Foundation
 
 struct PrepareStageMetric: Hashable {
-    let name: String
-    let value: String
+    let name, value: String
     var milliseconds: Int? {
         let numericText = value.replacingOccurrences(of: "ms", with: "").replacingOccurrences(of: "s", with: "")
         guard let number = Double(numericText) else { return nil }
@@ -11,17 +10,12 @@ struct PrepareStageMetric: Hashable {
 }
 
 struct StartupWaterfallStage: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let start: Date
-    let end: Date
+    let id, title: String
+    let start, end: Date
     var milliseconds: Int { max(Int((end.timeIntervalSince(start) * 1000).rounded()), 0) }
 }
 
 struct StartupSampleMetricSummary: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let minimumMilliseconds: Int
-    let averageMilliseconds: Int
-    let maximumMilliseconds: Int
+    let id, title: String
+    let minimumMilliseconds, averageMilliseconds, maximumMilliseconds: Int
 }

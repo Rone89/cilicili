@@ -73,9 +73,7 @@ extension BiliAPIClient {
             body["bvid"] = normalizedBVID
         } else if let aid, aid > 0 {
             body["aid"] = String(aid)
-        } else {
-            throw BiliAPIError.missingPayload
-        }
+        } else { throw BiliAPIError.missingPayload }
         if let cid, cid > 0 { body["cid"] = String(cid) }
         let referer: String
         if let normalizedBVID, !normalizedBVID.isEmpty {

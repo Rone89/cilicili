@@ -44,9 +44,7 @@ struct DetailToolbarAvatar: View {
 }
 
 struct DetailToolbarFollowButton: View {
-    let isFollowing: Bool
-    let isLoading: Bool
-    let canFollow: Bool
+    let isFollowing, isLoading, canFollow: Bool
     let action: () -> Void
     var body: some View {
         if isFollowing {

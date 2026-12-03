@@ -16,12 +16,9 @@ struct DanmakuOverlayConfiguration {
     var currentTime: TimeInterval
     let isPlaying: Bool
     let playbackRate: Double
-    let isEnabled: Bool
-    let hasPresentedPlayback: Bool
-    let isLoadShedding: Bool
+    let isEnabled, hasPresentedPlayback, isLoadShedding: Bool
     let settings: DanmakuSettings
-    let topInset: CGFloat
-    let bottomInset: CGFloat
+    let topInset, bottomInset: CGFloat
     var videoAspectRatio: CGFloat? = nil
 }
 

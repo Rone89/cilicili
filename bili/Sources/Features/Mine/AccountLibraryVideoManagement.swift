@@ -3,8 +3,7 @@ import SwiftUI
 struct AccountLibraryManagedVideoRow: View {
     let item: AccountVideoEntry
     let timestampTitle: String
-    let isEditing: Bool
-    let canManage: Bool
+    let isEditing, canManage: Bool
     let remove: () -> Void
     var body: some View {
         Group {
@@ -92,9 +91,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                             guard let action = transferAction else { return }
                             transferAction = nil
                             if case .move = action { run(.move(folder.id)) } else { run(.copy(folder.id)) }
-                        } label: {
-                            FavoriteFolderRow(folder: folder)
-                        }
+                        } label: { FavoriteFolderRow(folder: folder) }
                     }
                     if folders.filter({ $0.id != source?.id }).isEmpty {
                         Text("没有其他收藏夹，请先创建一个收藏夹").foregroundStyle(.secondary)

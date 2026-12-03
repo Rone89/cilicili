@@ -10,8 +10,7 @@ import QuartzCore
     private let deactivateOperation: @Sendable () -> Bool
     private let activateOperation: (@MainActor () -> Bool)?
     private let asyncActivateOperation: (@Sendable () -> Bool)?
-    private var pendingDeactivation: Task<Void, Never>?
-    private var pendingActivation: Task<Void, Never>?
+    private var pendingDeactivation, pendingActivation: Task<Void, Never>?
     private var isSessionActive = false
     private nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
     var isDeactivating: Bool { pendingDeactivation != nil }

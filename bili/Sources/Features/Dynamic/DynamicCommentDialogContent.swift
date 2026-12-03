@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct DynamicCommentDialogContent: View {
-    let rootComment: Comment
-    let focusReply: Comment
+    let rootComment, focusReply: Comment
     let replyToComment: (Comment) -> Void
     @ObservedObject var replyStore: DynamicCommentReplyStore
     var body: some View {
@@ -15,8 +14,7 @@ struct DynamicCommentDialogContent: View {
 
 private struct DynamicCommentDialogStateContent: View {
     let snapshot: DynamicCommentDialogSnapshot
-    let rootComment: Comment
-    let focusReply: Comment
+    let rootComment, focusReply: Comment
     let replyToComment: (Comment) -> Void
     @ObservedObject var replyStore: DynamicCommentReplyStore
     var body: some View {

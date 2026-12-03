@@ -2,10 +2,7 @@ import SwiftUI
 
 struct YouTubeStyleVideoFeedCardView: View, Equatable {
     let display: VideoCardDisplayModel
-    private let showsMetadataSummary: Bool
-    private let showsPlayBadge: Bool
-    private let usesGenericAuthorIcon: Bool
-    private let placesViewAndPublishTimeTrailing: Bool
+    private let showsMetadataSummary, showsPlayBadge, usesGenericAuthorIcon, placesViewAndPublishTimeTrailing: Bool
     private let fixedCoverAspectRatio: CGFloat?
     private let fixedCoverSize: CGSize?
     private let coverMaximumPixelLength: Int

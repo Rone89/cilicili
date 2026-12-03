@@ -2,9 +2,7 @@ import SwiftUI
 
 struct SearchPosterCover: View {
     let sourceURLString: String?
-    let thumbnailWidth: Int
-    let thumbnailHeight: Int
-    let targetPixelSize: Int
+    let thumbnailWidth, thumbnailHeight, targetPixelSize: Int
     let size: CGSize
     let placeholderSystemImage: String
     var body: some View {

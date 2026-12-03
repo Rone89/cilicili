@@ -19,9 +19,7 @@ struct MineSettingsBackupView: View {
                 }
                 Text("仅备份外观、播放偏好、弹幕、内容过滤、评论与隐私开关等本地设置；不包含登录 Cookie、账号凭证、私信草稿、缓存与播放进度，适合自签或换证重装后快速恢复。").font(.footnote)
                     .foregroundStyle(.secondary)
-            } header: {
-                Text("备份范围")
-            }
+            } header: { Text("备份范围") }
             Section("备份与恢复") {
                 Button {
                     prepareExport()

@@ -3,8 +3,7 @@ import Foundation
 nonisolated struct VideoDetailCommentTarget: Hashable {
     let oid: String
     let type: Int
-    let bvid: String
-    let contextKey: String
+    let bvid, contextKey: String
     init?(detail: VideoItem) {
         let bvid = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         if let aid = detail.aid, aid > 0 {
@@ -13,9 +12,7 @@ nonisolated struct VideoDetailCommentTarget: Hashable {
         } else if detail.isPGCEpisode, let episodeID = detail.pgcEpisodeID, episodeID > 0 {
             self.oid = String(episodeID)
             self.type = 33
-        } else {
-            return nil
-        }
+        } else { return nil }
         self.bvid = bvid
         self.contextKey = [
             bvid, detail.cid.map(String.init) ?? "cid-", detail.pgcSeasonID.map { "ss\($0)" } ?? "ss-",

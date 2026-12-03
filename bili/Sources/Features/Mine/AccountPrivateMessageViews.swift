@@ -21,9 +21,7 @@ struct AccountPrivateMessageSessionsView: View {
                         Spacer(minLength: 8)
                         Button("重试") { Task { await load() } }.buttonStyle(.bordered).controlSize(.small)
                     }
-                } footer: {
-                    Text(message)
-                }
+                } footer: { Text(message) }
             }
             Section {
                 ForEach(filteredSessions) { session in
@@ -51,9 +49,7 @@ struct AccountPrivateMessageSessionsView: View {
                         }
                         Button(role: .destructive) {
                             pendingRemoval = session
-                        } label: {
-                            Label("删除会话", systemImage: "trash")
-                        }
+                        } label: { Label("删除会话", systemImage: "trash") }
                     }.listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 }
             }
@@ -102,9 +98,7 @@ struct AccountPrivateMessageSessionsView: View {
                 isPresented: Binding(get: { actionErrorMessage != nil }, set: { if !$0 { actionErrorMessage = nil } })
             ) {
                 Button("好") { actionErrorMessage = nil }
-            } message: {
-                Text(actionErrorMessage ?? "请稍后重试")
-            }
+            } message: { Text(actionErrorMessage ?? "请稍后重试") }
     }
     @ViewBuilder private var sessionListOverlay: some View {
         if sessions.isEmpty {
@@ -120,9 +114,7 @@ struct AccountPrivateMessageSessionsView: View {
                 }
             case .idle, .loaded: ContentUnavailableView("暂时没有私信", systemImage: "bubble.left.and.bubble.right")
             }
-        } else if filteredSessions.isEmpty {
-            ContentUnavailableView.search(text: searchText)
-        }
+        } else if filteredSessions.isEmpty { ContentUnavailableView.search(text: searchText) }
     }
     private func load() async {
         guard !state.isLoading, !isMarkingAllRead else { return }
@@ -496,9 +488,7 @@ struct AccountPrivateMessageConversationView: View {
         } catch {
             if reset {
                 state = .failed(error.localizedDescription)
-            } else {
-                loadMoreState = .failed(error.localizedDescription)
-            }
+            } else { loadMoreState = .failed(error.localizedDescription) }
         }
     }
     private func scrollToLatest(using proxy: ScrollViewProxy) {
@@ -543,9 +533,7 @@ struct AccountPrivateMessageConversationView: View {
             messages = merged.values.sorted { $0.sequence < $1.sequence }
             if let latestIncomingSequence = page.items.last(where: { !$0.isOutgoing })?.sequence,
                 latestIncomingSequence > previousLatestSequence
-            {
-                await markReadIfNeeded(latestSequence: latestIncomingSequence)
-            }
+            { await markReadIfNeeded(latestSequence: latestIncomingSequence) }
             return (messages.last?.sequence ?? 0) > previousLatestSequence
         } catch { return nil }
     }
@@ -562,16 +550,12 @@ struct AccountPrivateMessageConversationView: View {
         if let copyableText = copyableText(for: message) {
             Button {
                 UIPasteboard.general.string = copyableText
-            } label: {
-                Label("复制文字", systemImage: "doc.on.doc")
-            }
+            } label: { Label("复制文字", systemImage: "doc.on.doc") }
         }
         if let imageURLString = message.imageURLString, !message.isWithdrawn {
             Button {
                 UIPasteboard.general.string = imageURLString
-            } label: {
-                Label("复制图片链接", systemImage: "link")
-            }
+            } label: { Label("复制图片链接", systemImage: "link") }
         }
         if message.canWithdraw {
             Button(role: .destructive) {
@@ -699,9 +683,7 @@ struct AccountPrivateMessageConversationView: View {
                 if isPermanentImageSendFailure(error) { self.failedImageData = nil }
                 sendErrorMessage = privateImageSendErrorMessage(error)
             }
-        } else {
-            await send(using: proxy)
-        }
+        } else { await send(using: proxy) }
     }
     private func completeImageSend(_ imageData: Data, using proxy: ScrollViewProxy) async throws {
         try await viewModel.sendPrivateImageMessage(talkerID: session.talkerID, imageData: imageData)
@@ -938,9 +920,7 @@ private struct AccountPrivateMessageBubble: View {
     @ViewBuilder private var destination: some View {
         if let routeURL = message.isWithdrawn ? nil : message.routeURL {
             AppLinkButton(url: routeURL) { bubble }
-        } else {
-            bubble
-        }
+        } else { bubble }
     }
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -950,9 +930,7 @@ private struct AccountPrivateMessageBubble: View {
             } else if let imageURLString = message.imageURLString {
                 if message.messageType == 2 || message.messageType == 6 {
                     previewableMessageImage(imageURLString)
-                } else {
-                    cardImage(imageURLString)
-                }
+                } else { cardImage(imageURLString) }
             }
             if shouldShowText, !message.isWithdrawn {
                 BiliEmoteText(

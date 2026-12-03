@@ -77,9 +77,7 @@
                     if tab == selectedTab {
                         guard paths[tab]?.isEmpty ?? true else { return }
                         scrollRequests[tab] = RootTabScrollRequest()
-                    } else {
-                        selectedTab = tab
-                    }
+                    } else { selectedTab = tab }
                 })
         }
         var body: some View {
@@ -112,9 +110,7 @@
                 ForEach(AppTab.defaultVisibleTabs) { tab in
                     Tab(value: tab, role: tab == .search ? .search : nil) {
                         navigationStack(tab)
-                    } label: {
-                        Label(tab.title, systemImage: tab.systemImage)
-                    }
+                    } label: { Label(tab.title, systemImage: tab.systemImage) }
                 }
             }
         }

@@ -5,12 +5,8 @@ import SwiftUI
 struct VideoDetailCompactSelectionItem: Identifiable, Equatable {
     let id: Int
     let displayTitle: String
-    let numberLabel: String?
-    let durationText: String?
-    let badgeText: String?
-    let coverURLString: String?
-    let isSelected: Bool
-    let isSelectable: Bool
+    let numberLabel, durationText, badgeText, coverURLString: String?
+    let isSelected, isSelectable: Bool
     let selectVideo: VideoItem?
     init(
         id: Int, displayTitle: String, numberLabel: String?, durationText: String?, badgeText: String?,
@@ -86,8 +82,7 @@ extension VideoDetailCompactSelectionItem {
 
 /// 实验开关开启时的单行入口：区块名 + 当前选中项 + 总数，点按打开选择弹窗。
 struct VideoDetailCompactEntryButton: View {
-    let sectionTitle: String
-    let countUnit: String
+    let sectionTitle, countUnit: String
     let items: [VideoDetailCompactSelectionItem]
     let accessibilityIdentifier: String
     @Binding var showsSheet: Bool
@@ -258,12 +253,8 @@ private struct VideoDetailCompactSelectionRow: View {
                 animatesAppearance: false
             ) { image in
                 image.resizable().scaledToFill()
-            } placeholder: {
-                BiliMediaPlaceholder(style: .video, iconSize: 16)
-            }
-        } else {
-            BiliMediaPlaceholder(style: .video, iconSize: 16)
-        }
+            } placeholder: { BiliMediaPlaceholder(style: .video, iconSize: 16) }
+        } else { BiliMediaPlaceholder(style: .video, iconSize: 16) }
     }
     private var rowLabel: String {
         guard let numberLabel = item.numberLabel, numberLabel != item.displayTitle else { return item.displayTitle }

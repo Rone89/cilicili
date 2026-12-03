@@ -152,9 +152,7 @@ private struct LocalBlockedUPSettingsView: View {
                     guard !Task.isCancelled else { return }
                     if libraryStore.blockedHomeRecommendationUPNames[String(mid)] == nil,
                         let name = try? await api.fetchUploaderName(mid: Int(mid))
-                    {
-                        libraryStore.updateBlockedHomeRecommendationUPName(mid: mid, name: name)
-                    }
+                    { libraryStore.updateBlockedHomeRecommendationUPName(mid: mid, name: name) }
                 }
             }
     }
@@ -189,14 +187,10 @@ private struct AccountBlacklistSettingsView: View {
                     if let errorMessage {
                         Text(errorMessage).foregroundStyle(.secondary)
                         Button("重试") { Task { await load(reset: users.isEmpty) } }.disabled(loading)
-                    } else if users.isEmpty && !loading {
-                        Text("暂无已拉黑用户").foregroundStyle(.secondary)
-                    }
+                    } else if users.isEmpty && !loading { Text("暂无已拉黑用户").foregroundStyle(.secondary) }
                     if hasMore { Button("加载更多") { Task { await load(reset: false) } }.disabled(loading || removing) }
                 }
-            } header: {
-                MineSettingsSectionHeader("账户黑名单", info: "管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。")
-            }
+            } header: { MineSettingsSectionHeader("账户黑名单", info: "管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。") }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
             .hiddenInlineNavigationTitle().task(id: sessionStore.mainAccountMID) { await load(reset: true) }.refreshable
         { await load(reset: true) }.confirmationDialog(

@@ -241,9 +241,7 @@ import UIKit
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         if let view = gesture.view {
             handleLongPressState(gesture.state, location: gesture.location(in: view), containerWidth: view.bounds.width)
-        } else {
-            handleLongPressState(gesture.state)
-        }
+        } else { handleLongPressState(gesture.state) }
     }
     private func handleLongPressState(
         _ state: UIGestureRecognizer.State, location: CGPoint? = nil, containerWidth: CGFloat = 0
@@ -257,9 +255,7 @@ import UIKit
             guard !isSpeedBoostGestureActive, !isPanInteractionActive else { return }
             if let location, containerWidth > 0,
                 !PlayerSpeedBoostPolicy.allowsGestureStart(at: location.x, containerWidth: containerWidth)
-            {
-                return
-            }
+            { return }
             speedBoostStartLocation = location
             let isSurfacePlaying = viewModel.isPlaying || (playerViewController?.player?.rate ?? 0) > 0
             let didBegin = speedBoostModel.beginIfNeeded(
@@ -358,9 +354,7 @@ import UIKit
         if case .seeking = panMode {
             if commitsSeek, let currentSeekProgress {
                 viewModel?.seekAfterSliderCommit(to: currentSeekProgress)
-            } else {
-                viewModel?.cancelUserScrubInteraction()
-            }
+            } else { viewModel?.cancelUserScrubInteraction() }
             viewModel?.playbackClock.clearSeekPreview()
         }
         panMode = .undecided
@@ -434,9 +428,7 @@ import UIKit
                 controlsRoot = view
             } else if className.contains("DisplayModeControls") || className.contains("TimelineView")
                 || className.contains("AuxiliaryControls") || className.contains("PlaybackControls")
-            {
-                animatedViews.append(view)
-            }
+            { animatedViews.append(view) }
             queue.append(contentsOf: view.subviews)
         }
         if let controlsRoot, controlsRoot.isHidden || controlsRoot.alpha <= 0.05 { return false }

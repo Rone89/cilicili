@@ -162,23 +162,18 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         let mode: DanmakuSyncMode
         var lane: Int
         let size: CGSize
-        let startTime: Double
-        let endTime: Double
+        let startTime, endTime: Double
         let item: DanmakuItem
         var missingEmoteURLs: Set<URL>
     }
     private struct SyncLayoutParameters: Equatable {
         let laneHeight: CGFloat
-        let scrollLaneCount: Int
-        let staticLaneCount: Int
+        let scrollLaneCount, staticLaneCount: Int
         let contentFrame: CGRect
         let opacity: CGFloat
     }
     private struct SyncFilterPolicy: Equatable {
-        let enablesFloating: Bool
-        let enablesTop: Bool
-        let enablesBottom: Bool
-        let blocksColorful: Bool
+        let enablesFloating, enablesTop, enablesBottom, blocksColorful: Bool
         init(settings: DanmakuKitRenderSettings) {
             self.enablesFloating = settings.enablesFloating
             self.enablesTop = settings.enablesTop
@@ -413,9 +408,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
                     after: now + Self.schedulingLookAhead, through: now + Self.prewarmLookAhead,
                     configuration: configuration)
             }
-        } else if activeTimelineLayer == nil {
-            updateRenderingActivity()
-        }
+        } else if activeTimelineLayer == nil { updateRenderingActivity() }
         updateRenderingActivity()
     }
     private func pruneExpiredHistoryIfNeeded(currentTime: Double, incomingIDs: Set<String>) {
@@ -665,9 +658,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
                 standaloneAnchorLogicalTime =
                     isPlaying && !standaloneIsPlaying
                     ? (abs(delta) <= 0.5 ? previousLogical : sanitizedTime) : previousLogical
-            } else {
-                standaloneAnchorLogicalTime = sanitizedTime
-            }
+            } else { standaloneAnchorLogicalTime = sanitizedTime }
             standaloneAnchorHostTime = nowHost
             standaloneIsPlaying = isPlaying
             standalonePlaybackRate = sanitizedRate
@@ -881,9 +872,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
                 effectiveStart = spacedStart
             } else if item.isSelfSent {
                 effectiveStart = requestedStart
-            } else {
-                return .busy
-            }
+            } else { return .busy }
             cached = cachedText(for: item, configuration: configuration)
             duration = DanmakuRenderPolicy.scrollDuration(viewportWidth: viewportWidth, bitmapWidth: cached.size.width)
             let bitmapWidth = max(cached.size.width, 1)
@@ -976,9 +965,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             let y: CGFloat
             if mode == .top {
                 y = contentFrame.minY + laneHeight * (CGFloat(lane) + 0.5)
-            } else {
-                y = contentFrame.maxY - laneHeight * (CGFloat(lane) + 0.5)
-            }
+            } else { y = contentFrame.maxY - laneHeight * (CGFloat(lane) + 0.5) }
             layer.position = CGPoint(x: contentFrame.midX, y: y)
             layer.opacity = 0
             let visibility = CAKeyframeAnimation(keyPath: "opacity")
@@ -1025,9 +1012,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             let y: CGFloat
             if mode == .top {
                 y = contentFrame.minY + laneHeight * (CGFloat(lane) + 0.5)
-            } else {
-                y = contentFrame.maxY - laneHeight * (CGFloat(lane) + 0.5)
-            }
+            } else { y = contentFrame.maxY - laneHeight * (CGFloat(lane) + 0.5) }
             layer.position = CGPoint(x: contentFrame.midX, y: y)
         }
         CATransaction.commit()
@@ -1171,9 +1156,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         for entry in activeEntries {
             if entry.item.isSelfSent || DanmakuRenderPolicy.supports(entry.item, settings: configuration.settings) {
                 survivingEntries.append(entry)
-            } else {
-                recycleLayer(entry.layer)
-            }
+            } else { recycleLayer(entry.layer) }
         }
         activeEntries = survivingEntries
         var nextAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))
@@ -1256,9 +1239,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         for url in urls {
             if let image = cachedEmoteImageProvider(url), let cgImage = image.cgImage {
                 snapshots[url] = DanmakuEmoteBitmap(cgImage: cgImage, scale: image.scale)
-            } else {
-                missingURLs.append(url)
-            }
+            } else { missingURLs.append(url) }
         }
         return (snapshots, missingURLs)
     }

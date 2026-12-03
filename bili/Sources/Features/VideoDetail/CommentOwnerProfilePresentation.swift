@@ -98,9 +98,7 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                 Group {
                     if let activeDestination = path.last {
                         wrappedContent(destinationContent(activeDestination))
-                    } else {
-                        wrappedContent(rootContent())
-                    }
+                    } else { wrappedContent(rootContent()) }
                 }.scrollContentBackground(.hidden).background(.clear).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .safeAreaInset(edge: .top, spacing: 0) { inlineSplitHeader }.scrollEdgeEffectStyle(.soft, for: .top)
                     .background(.clear)

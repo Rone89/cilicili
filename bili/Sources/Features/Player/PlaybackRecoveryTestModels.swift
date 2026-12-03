@@ -31,8 +31,7 @@ nonisolated enum PlaybackRecoveryTestScenario: String, Codable, CaseIterable, Se
 
 nonisolated struct PlaybackRecoveryTestCommand: Codable, Equatable, Sendable {
     let action: String
-    let startedMilliseconds: Double
-    let durationMilliseconds: Double
+    let startedMilliseconds, durationMilliseconds: Double
     let audioDeactivationPending: Bool?
     var isPlayingAfterCommand: Bool? = nil
     var wantsPlaybackAfterCommand: Bool? = nil
@@ -78,9 +77,7 @@ nonisolated struct PlaybackRecoveryTestMetric: Codable, Equatable, Sendable {
         if kind == "seek" || kind == "seekRecovery", let first = message.split(whereSeparator: \.isWhitespace).first,
             first.count <= 64,
             first.allSatisfy({ $0.asciiValue != nil && ($0.isLetter || $0.isNumber || "_-".contains($0)) })
-        {
-            fields["action"] = String(first)
-        }
+        { fields["action"] = String(first) }
         if kind == "failure" { fields = ["reason": "playerReportedFailure"] }
         guard !fields.isEmpty else { return nil }
         return Self(kind: kind, receivedMilliseconds: receivedMilliseconds, fields: fields)
@@ -92,10 +89,7 @@ nonisolated struct PlaybackRecoveryTestTrial: Codable, Equatable, Identifiable, 
     let scenario: PlaybackRecoveryTestScenario
     let repetition: Int
     var outcome = "running"
-    var requestedPauseSeconds: Double?
-    var actualPauseMilliseconds: Double?
-    var pauseCommandMilliseconds: Double?
-    var pauseHoldMilliseconds: Double?
+    var requestedPauseSeconds, actualPauseMilliseconds, pauseCommandMilliseconds, pauseHoldMilliseconds: Double?
     var playCommandMilliseconds: Double?
     var seekCommandMilliseconds: [Double]?
     var commands: [PlaybackRecoveryTestCommand]?

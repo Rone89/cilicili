@@ -41,9 +41,7 @@ extension VideoDetailViewModel {
         if !addedComments.isEmpty { commentListState.comments.append(contentsOf: addedComments) }
         if let foldCard = page.foldCard {
             commentListState.foldCard = foldCard
-        } else if isInitialPage {
-            commentListState.foldCard = nil
-        }
+        } else if isInitialPage { commentListState.foldCard = nil }
         commentListState.cursor = page.cursor?.effectiveNext ?? ""
         commentListState.end = page.cursor?.isEnd ?? ((page.replies ?? []).isEmpty && commentListState.cursor.isEmpty)
         if isInitialPage { commentListState.didCompleteInitialLoad = true }
@@ -74,9 +72,7 @@ extension VideoDetailViewModel {
                     let parentIndex = replies.firstIndex(where: { $0.id == parentID })
                 {
                     replies.insert(submitted, at: parentIndex + 1)
-                } else {
-                    replies.insert(submitted, at: 0)
-                }
+                } else { replies.insert(submitted, at: 0) }
             }
             replyThreads[rootID] = replies
             if replyThreadStates[rootID] == nil || replyThreadStates[rootID] == .idle {
@@ -89,9 +85,7 @@ extension VideoDetailViewModel {
                 guard belongsToRoot, let existing = dialogThreads[key] else { return false }
                 if let submittedDialog = submitted.dialogID, submittedDialog > 0,
                     key == "dialog-\(rootID)-\(submittedDialog)"
-                {
-                    return true
-                }
+                { return true }
                 if let parentID = target.parentID, existing.contains(where: { $0.id == parentID }) { return true }
                 return false
             }
@@ -129,8 +123,6 @@ extension VideoDetailViewModel {
         if let inserted {
             insertSubmittedComment(inserted, target: composerTarget)
             transientFeedbackToast = VideoDetailTransientToast(message: "评论已发送")
-        } else {
-            await retryComments()
-        }
+        } else { await retryComments() }
     }
 }

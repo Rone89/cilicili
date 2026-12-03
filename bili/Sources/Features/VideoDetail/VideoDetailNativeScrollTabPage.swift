@@ -8,8 +8,7 @@ struct VideoDetailScrollAdjustment: Equatable {
 
 struct VideoDetailNativeScrollTabPage<Content: View>: View {
     let tab: VideoDetailContentTab
-    let layoutWidth: CGFloat
-    let topInset: CGFloat
+    let layoutWidth, topInset: CGFloat
     var scrollAdjustment: VideoDetailScrollAdjustment?
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     let content: (VideoDetailContentTab) -> Content

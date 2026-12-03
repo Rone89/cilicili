@@ -33,9 +33,7 @@ struct VideoDetailResolvedInfoContent: View {
     @ViewBuilder private func titleRow(presentation: VideoDetailInfoPresentation) -> some View {
         if Self.canToggleExpansion(allowsCollapse: allowsCollapse, presentation: presentation) {
             expandableTitle(presentation: presentation)
-        } else {
-            VideoDetailInfoTitleText(text: presentation.titleText, isExpanded: effectiveIsExpanded)
-        }
+        } else { VideoDetailInfoTitleText(text: presentation.titleText, isExpanded: effectiveIsExpanded) }
     }
     private func expandableTitle(presentation: VideoDetailInfoPresentation) -> some View {
         HStack(alignment: .top, spacing: 6) {

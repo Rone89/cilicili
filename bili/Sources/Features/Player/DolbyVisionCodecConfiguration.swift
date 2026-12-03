@@ -2,9 +2,7 @@ import Foundation
 
 nonisolated struct DolbyVisionInitializationNormalization: Equatable, Sendable {
     let data: Data?
-    let originalSampleEntryType: String?
-    let hlsSampleEntryType: String?
-    let hlsBaseLayerCodec: String?
+    let originalSampleEntryType, hlsSampleEntryType, hlsBaseLayerCodec: String?
     nonisolated var didRewriteSampleEntry: Bool {
         guard let originalSampleEntryType, let hlsSampleEntryType else { return false }
         return originalSampleEntryType != hlsSampleEntryType
@@ -13,9 +11,7 @@ nonisolated struct DolbyVisionInitializationNormalization: Equatable, Sendable {
 
 nonisolated struct VideoColorInformation: Codable, Equatable, Sendable {
     let colorType: String
-    let colorPrimaries: Int
-    let transferCharacteristics: Int
-    let matrixCoefficients: Int
+    let colorPrimaries, transferCharacteristics, matrixCoefficients: Int
     let fullRangeFlag: Bool?
     nonisolated var hlsVideoRangeAttribute: String? {
         switch transferCharacteristics {
@@ -36,11 +32,8 @@ nonisolated struct VideoColorInformation: Codable, Equatable, Sendable {
 
 nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
     let boxType: String
-    let profile: Int
-    let level: Int
-    let rpuPresent: Bool
-    let enhancementLayerPresent: Bool
-    let baseLayerPresent: Bool
+    let profile, level: Int
+    let rpuPresent, enhancementLayerPresent, baseLayerPresent: Bool
     let baseLayerSignalCompatibilityID: Int
     nonisolated static func parse(from initializationData: Data?) -> DolbyVisionCodecConfiguration? {
         guard let initializationData, !initializationData.isEmpty else { return nil }
@@ -320,9 +313,7 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
             {
                 output += makeBox(entry.type, payload: rebuilt.bytes)
                 removed = removed || rebuilt.removed
-            } else {
-                output += Array(bytes[entry.boxRange])
-            }
+            } else { output += Array(bytes[entry.boxRange]) }
             entryOffset = entry.boxRange.upperBound
         }
         guard entryOffset == payloadRange.upperBound else { return nil }
@@ -394,9 +385,7 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
             {
                 output += makeBox(entry.type, payload: rebuilt.bytes)
                 added = rebuilt.added
-            } else {
-                output += Array(bytes[entry.boxRange])
-            }
+            } else { output += Array(bytes[entry.boxRange]) }
             entryOffset = entry.boxRange.upperBound
         }
         guard entryOffset == payloadRange.upperBound else { return nil }
@@ -440,9 +429,7 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         if colorType == "nclx" {
             guard valuesOffset + 7 <= payloadRange.upperBound else { return nil }
             fullRangeFlag = (bytes[valuesOffset + 6] & 0x80) != 0
-        } else {
-            fullRangeFlag = nil
-        }
+        } else { fullRangeFlag = nil }
         return VideoColorInformation(
             colorType: colorType, colorPrimaries: colorPrimaries, transferCharacteristics: transferCharacteristics,
             matrixCoefficients: matrixCoefficients, fullRangeFlag: fullRangeFlag)
@@ -480,8 +467,7 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         guard boxOffset >= 0, boxOffset + 8 <= bytes.count else { return nil }
         guard upperBound <= bytes.count, boxOffset + 8 <= upperBound else { return nil }
         let size32 = readUInt32(in: bytes, at: boxOffset)
-        let headerSize: Int
-        let boxSize: Int
+        let headerSize, boxSize: Int
         if size32 == 1 {
             guard boxOffset + 16 <= bytes.count, let largeSize = Int(exactly: readUInt64(in: bytes, at: boxOffset + 8))
             else { return nil }

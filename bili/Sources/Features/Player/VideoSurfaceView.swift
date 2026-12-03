@@ -6,9 +6,7 @@ struct VideoSurfaceView: UIViewRepresentable {
     @ObservedObject var viewModel: PlayerStateViewModel
     let prefersNativePlaybackControls: Bool
     let isPictureInPictureEnabled: Bool
-    var showsNativePlaybackControls: Bool?
-    var showsNativePlaybackSpeeds: Bool?
-    var enablesNativeSurfaceGestures: Bool?
+    var showsNativePlaybackControls, showsNativePlaybackSpeeds, enablesNativeSurfaceGestures: Bool?
     var nativeAllowsPictureInPicturePlayback: Bool?
     var disablesImplicitLayoutAnimations = false
     var usesLiveSurfaceDuringLayoutTransition = false
@@ -53,9 +51,7 @@ struct VideoSurfaceView: UIViewRepresentable {
         uiView.invalidateVideoLayout()
         if disablesImplicitLayoutAnimations || usesLiveSurfaceDuringLayoutTransition {
             uiView.scheduleCoordinatedSurfaceLayoutRefresh(for: viewModel)
-        } else {
-            uiView.cancelCoordinatedSurfaceLayoutRefresh()
-        }
+        } else { uiView.cancelCoordinatedSurfaceLayoutRefresh() }
     }
     private func applyNativeControlsPreferences(to view: VideoSurfaceContainerView) {
         let resolvedShowsControls =
@@ -150,8 +146,7 @@ final class VideoSurfaceContainerView: UIView {
     private var lastReportedBounds = CGRect.null
     private var isPendingSurfaceDetach = false
     private var surfaceBindingGeneration = 0
-    private var coordinatedSurfaceLayoutTask: Task<Void, Never>?
-    private var deferredSurfaceDetachTask: Task<Void, Never>?
+    private var coordinatedSurfaceLayoutTask, deferredSurfaceDetachTask: Task<Void, Never>?
     private var deferredBoundSurfaceLayoutRefreshTask: Task<Void, Never>?
     #if DEBUG
         private(set) var debugBoundSurfaceLayoutRefreshCount = 0
@@ -187,9 +182,7 @@ final class VideoSurfaceContainerView: UIView {
                     PlayerMetricsLog.signpostEvent("VideoDetailSynchronousBoundsRefresh")
                 #endif
                 self.refreshBoundPlayerSurfaceLayout(for: viewModel)
-            } else {
-                self.scheduleDeferredBoundSurfaceLayoutRefresh(for: viewModel)
-            }
+            } else { self.scheduleDeferredBoundSurfaceLayoutRefresh(for: viewModel) }
         }
     }
     func setPlayerViewModel(_ viewModel: PlayerStateViewModel, prefersNativePlaybackControls: Bool) {
@@ -322,12 +315,8 @@ final class VideoSurfaceContainerView: UIView {
                     self.configureBoundsRefresh(for: playerViewModel)
                     playerViewModel.refreshSurfaceLayout()
                     self.scheduleCoordinatedSurfaceLayoutRefresh(for: playerViewModel)
-                } else {
-                    self.detachPlayerSurface()
-                }
-            } else {
-                self.detachPlayerSurface()
-            }
+                } else { self.detachPlayerSurface() }
+            } else { self.detachPlayerSurface() }
         }
     }
     private func deferPlayerSurfaceDetachAfterLayoutHandoff(
@@ -524,9 +513,7 @@ final class VideoSurfaceContainerView: UIView {
         super.didMoveToWindow()
         if window == nil {
             removeNativePlayerViewController()
-        } else if isNativePlaybackControllerEnabled {
-            installNativePlayerViewControllerIfPossible()
-        }
+        } else if isNativePlaybackControllerEnabled { installNativePlayerViewControllerIfPossible() }
     }
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
@@ -537,9 +524,7 @@ final class VideoSurfaceContainerView: UIView {
         while let current = responder {
             if let viewController = current as? UIViewController,
                 let navigationController = viewController.navigationController
-            {
-                return navigationController
-            }
+            { return navigationController }
             responder = current.next
         }
         return nil
@@ -555,9 +540,7 @@ final class VideoSurfaceContainerView: UIView {
         nativePlayerViewController.isPlaybackControlsSuppressedBySurfaceGesture = isSuppressed
         let updatedEffective = effectiveShowsSystemPlaybackControls
         if previousEffective != updatedEffective || nativePlayerViewController.showsPlaybackControls != updatedEffective
-        {
-            nativePlayerViewController.showsPlaybackControls = updatedEffective
-        }
+        { nativePlayerViewController.showsPlaybackControls = updatedEffective }
         if previousSuppressed != isSuppressed || previousEffective != updatedEffective {
             nativePlayerViewController.onPlaybackControlsSuppressionChanged?(isSuppressed)
         }

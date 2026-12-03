@@ -107,12 +107,7 @@ struct LiveRoomChatTimelineSnapshot: Equatable {
 struct LiveRoomShellContentView: View {
     @MainActor final class State: ObservableObject {
         struct Layout: Equatable {
-            var width: CGFloat
-            var height: CGFloat
-            var topSafeAreaInset: CGFloat
-            var bottomSafeAreaInset: CGFloat
-            var roomHeaderHeight: CGFloat
-            var playerHeight: CGFloat
+            var width, height, topSafeAreaInset, bottomSafeAreaInset, roomHeaderHeight, playerHeight: CGFloat
         }
         @Published private(set) var layout: Layout
         let chatTimelineState: LiveRoomChatTimelineState
@@ -722,9 +717,7 @@ private struct LiveRoomPictureInPictureAndBackgroundPage: View {
                     Button {
                         viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = true
                         closeSheet()
-                    } label: {
-                        Label("应用内小窗（缩成小窗并返回）", systemImage: "rectangle.inset.bottomright.filled")
-                    }
+                    } label: { Label("应用内小窗（缩成小窗并返回）", systemImage: "rectangle.inset.bottomright.filled") }
                 }
             }
             Section("自动行为") {
@@ -965,9 +958,7 @@ private struct LiveRoomDanmakuTimeline: View {
                 LiveRoomDanmakuEmptyState(
                     phase: snapshot.connectionPhase, error: snapshot.connectionError,
                     isLoadingHistory: snapshot.isLoadingHistory, historyError: snapshot.historyError)
-            } else {
-                timeline
-            }
+            } else { timeline }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(LiveRoomTheme.background)
     }
     private var timeline: some View {

@@ -15,10 +15,7 @@ enum MineSearchSection: CaseIterable, Identifiable {
 }
 
 struct MineSearchItem: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let subtitle: String
-    let systemImage: String
+    let id, title, subtitle, systemImage: String
     let section: MineSearchSection
     let route: MineOverlayRoute
     let keywords: [String]

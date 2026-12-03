@@ -22,11 +22,9 @@ nonisolated struct LiveAreaGroup: Identifiable, Decodable, Hashable {
 }
 
 nonisolated struct LiveArea: Identifiable, Decodable, Hashable {
-    let id: Int
-    let parentID: Int
+    let id, parentID: Int
     let name: String
-    let parentName: String?
-    let pic: String?
+    let parentName, pic: String?
     enum CodingKeys: String, CodingKey {
         case id, name, pic
         case parentID = "parent_id"
@@ -45,15 +43,11 @@ nonisolated struct LiveArea: Identifiable, Decodable, Hashable {
 nonisolated struct LiveRoom: Identifiable, Decodable, Hashable {
     var id: Int { roomID }
     let roomID: Int
-    let title: String
-    let uname: String
+    let title, uname: String
     let uid: Int?
-    let face: String?
-    let cover: String?
-    let keyframe: String?
+    let face, cover, keyframe: String?
     let online: Int?
-    let areaName: String?
-    let parentAreaName: String?
+    let areaName, parentAreaName: String?
     let liveStatus: Int?
     init(
         roomID: Int, title: String, uname: String, uid: Int?, face: String?, cover: String?, keyframe: String?,
@@ -129,14 +123,9 @@ nonisolated struct LiveRoomInfo: Decodable, Hashable {
     let roomID: Int
     let uid: Int?
     let title: String
-    let userCover: String?
-    let keyframe: String?
-    let description: String?
-    let liveStatus: Int?
-    let online: Int?
-    let areaName: String?
-    let parentAreaName: String?
-    let liveTime: String?
+    let userCover, keyframe, description: String?
+    let liveStatus, online: Int?
+    let areaName, parentAreaName, liveTime: String?
     enum CodingKeys: String, CodingKey {
         case uid, title, keyframe, description, online
         case roomID = "room_id"
@@ -167,8 +156,7 @@ nonisolated struct LiveRoomInfo: Decodable, Hashable {
 nonisolated struct LiveRoomSummary: Decodable, Hashable {
     let roomID: Int
     let liveStatus: Int?
-    let title: String?
-    let cover: String?
+    let title, cover: String?
     let online: Int?
     let link: String?
     enum CodingKeys: String, CodingKey {
@@ -226,9 +214,7 @@ nonisolated struct LiveRoomPlayURLItem: Decodable { let url: String }
 
 nonisolated struct LiveStreamURLCandidate: Equatable, Hashable {
     let url: URL
-    let protocolName: String?
-    let formatName: String?
-    let codecName: String?
+    let protocolName, formatName, codecName: String?
     let currentQN: Int?
     let qualityTitle: String?
     let source: String
@@ -305,9 +291,7 @@ nonisolated struct LiveAnchorInfoData: Decodable, Hashable {
 
 nonisolated struct LiveAnchorProfile: Decodable, Hashable {
     let uid: Int?
-    let uname: String?
-    let face: String?
-    let gender: String?
+    let uname, face, gender: String?
     enum CodingKeys: String, CodingKey { case uid, uname, face, gender }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -329,8 +313,7 @@ nonisolated struct LiveAnchorRelationInfo: Decodable, Hashable {
 
 nonisolated struct FollowedLiveRoomsData: Decodable {
     let roomList: [LiveRoom]
-    let totalPages: Int?
-    let liveCount: Int?
+    let totalPages, liveCount: Int?
     enum CodingKeys: String, CodingKey {
         case list
         case rooms = "room_list"
@@ -365,8 +348,7 @@ nonisolated struct LiveDanmakuConnectionInfoData: Decodable, Sendable {
 }
 
 nonisolated struct LiveDanmakuHistoryData: Decodable, Sendable {
-    let admin: [LiveDanmakuHistoryMessage]
-    let room: [LiveDanmakuHistoryMessage]
+    let admin, room: [LiveDanmakuHistoryMessage]
     enum CodingKeys: String, CodingKey {
         case admin
         case room
@@ -385,8 +367,7 @@ nonisolated struct LiveDanmakuHistoryData: Decodable, Sendable {
 
 nonisolated struct LiveDanmakuHistoryMessage: Decodable, Hashable, Sendable {
     let text: String
-    let nickname: String?
-    let timeline: String?
+    let nickname, timeline: String?
     enum CodingKeys: String, CodingKey {
         case text
         case nickname
@@ -412,9 +393,7 @@ nonisolated struct LiveDanmakuHistoryMessage: Decodable, Hashable, Sendable {
 
 nonisolated struct LiveDanmakuHost: Decodable, Hashable, Sendable {
     let host: String
-    let port: Int?
-    let wssPort: Int?
-    let wsPort: Int?
+    let port, wssPort, wsPort: Int?
     enum CodingKeys: String, CodingKey {
         case host
         case port
@@ -544,18 +523,14 @@ nonisolated struct LiveStreamCodec: Decodable {
             normalizedHost = ""
         } else if host.hasPrefix("//") {
             normalizedHost = "https:" + host
-        } else {
-            normalizedHost = host
-        }
+        } else { normalizedHost = host }
         var urlString = normalizedHost + trimmedBase
         if let extra, !extra.isEmpty {
             if urlString.hasSuffix("?") || urlString.hasSuffix("&") {
                 urlString += extra.trimmingPrefixCharacters(["?", "&"])
             } else if extra.hasPrefix("?") || extra.hasPrefix("&") {
                 urlString += extra
-            } else {
-                urlString += urlString.contains("?") ? "&\(extra)" : "?\(extra)"
-            }
+            } else { urlString += urlString.contains("?") ? "&\(extra)" : "?\(extra)" }
         }
         return URL(string: urlString)
     }
@@ -587,9 +562,7 @@ nonisolated extension LiveStreamURLCandidate {
             score -= 240
         } else if codec.contains("hevc") || codec.contains("h265") {
             score += 260
-        } else if codec.contains("av1") {
-            score += 420
-        }
+        } else if codec.contains("av1") { score += 420 }
         if let currentQN { score += max(0, currentQN - 400) / 100 }
         return score
     }

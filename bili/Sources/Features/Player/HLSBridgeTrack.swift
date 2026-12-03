@@ -53,9 +53,7 @@ struct HLSBridgeSourceDiagnosticsSnapshot: Identifiable, Equatable, Sendable {
     let host: String
     let order: Int
     let averageMilliseconds: Int?
-    let averageKilobytesPerSecond: Int
-    let successCount: Int
-    let failureCount: Int
+    let averageKilobytesPerSecond, successCount, failureCount: Int
     let isSessionAvoided: Bool
     let avoidanceReason: String?
     let avoidanceExpiresAt: Date?

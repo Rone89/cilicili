@@ -71,9 +71,7 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
             self.isHidden = isHidden
             if isChromeActive && style == .lightContent && !isHidden {
                 applyNavigationBarStyleIfNeeded()
-            } else {
-                restoreNavigationBarStyle()
-            }
+            } else { restoreNavigationBarStyle() }
             if changed { requestChromeUpdate() }
         }
         private func applyNavigationBarStyleIfNeeded() {

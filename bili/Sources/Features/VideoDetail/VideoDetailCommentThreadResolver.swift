@@ -26,9 +26,7 @@ nonisolated enum VideoDetailCommentThreadResolver {
 
 nonisolated struct VideoDetailCommentSignature: Equatable {
     let id: Int
-    let like: Int?
-    let likeState: Int?
-    let replyCount: Int?
+    let like, likeState, replyCount: Int?
     let isPinned: Bool
     let message: String?
     let replyIDs: [Int]

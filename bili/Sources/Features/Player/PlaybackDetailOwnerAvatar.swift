@@ -6,8 +6,7 @@ struct PlaybackDetailOwnerAvatar: View {
     let fallbackURLString: String?
     let side: CGFloat
     let pixelSize: Int
-    let showsShadow: Bool
-    let showsBorder: Bool
+    let showsShadow, showsBorder: Bool
     init(
         owner: VideoOwner?, fallbackURLString: String? = nil, side: CGFloat, pixelSize: Int = 112,
         showsShadow: Bool = true, showsBorder: Bool = true
@@ -40,16 +39,13 @@ struct PlaybackDetailOwnerAvatarImage: View {
     let urlString: String?
     let side: CGFloat
     let pixelSize: Int
-    let showsShadow: Bool
-    let showsBorder: Bool
+    let showsShadow, showsBorder: Bool
     var body: some View {
         Group {
             if showsShadow {
                 avatarSurface.shadow(color: .black.opacity(0.24), radius: 5, x: 0, y: 2.2).shadow(
                     color: .black.opacity(0.10), radius: 1.2, x: 0, y: 0.6)
-            } else {
-                avatarSurface
-            }
+            } else { avatarSurface }
         }.frame(width: side, height: side).contentShape(Circle())
     }
     private var avatarSurface: some View {

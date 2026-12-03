@@ -3,8 +3,7 @@ import SwiftUI
 struct VideoDetailPinnedProgressBarActions {
     let playerViewModel: PlayerStateViewModel
     let canSeek: Bool
-    let displayedProgress: Double
-    let accessibilityStep: Double
+    let displayedProgress, accessibilityStep: Double
     @Binding var isScrubbing: Bool
     @Binding var scrubProgress: Double
     @Binding var lastPreparedProgress: Double

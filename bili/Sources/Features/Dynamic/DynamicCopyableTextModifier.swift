@@ -8,13 +8,9 @@ struct DynamicCopyableTextModifier: ViewModifier {
             content.contextMenu {
                 Button {
                     UIPasteboard.general.string = copyText
-                } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                }
+                } label: { Label("复制", systemImage: "doc.on.doc") }
             }
-        } else {
-            content
-        }
+        } else { content }
     }
     private var copyText: String? {
         let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

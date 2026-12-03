@@ -1746,8 +1746,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     var videoOutputRefreshResult = true
     var pausedPlaybackWarmResult = true
     var playerItemRecoveryResult: TimeInterval? = 12
-    var videoFrameImage: UIImage?
-    var surfaceSnapshotImage: UIImage?
+    var videoFrameImage, surfaceSnapshotImage: UIImage?
     private(set) var videoFrameImageReadCount = 0
     private(set) var surfaceSnapshotImageReadCount = 0
     private(set) var pauseCallCount = 0

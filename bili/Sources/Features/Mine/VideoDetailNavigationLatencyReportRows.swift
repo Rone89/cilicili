@@ -44,8 +44,7 @@ enum VideoDetailNavigationLatencyReportFormatter {
 
 private enum VideoDetailNavigationLatencyTiming {
     struct Presentation {
-        let displayText: String
-        let copyText: String
+        let displayText, copyText: String
         let durationMilliseconds: Int?
         let milestone: PlaybackDetailPerformanceMilestone
         let isLatency: Bool

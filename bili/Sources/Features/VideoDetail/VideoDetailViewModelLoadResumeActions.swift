@@ -12,9 +12,7 @@ extension VideoDetailViewModel {
         guard stablePlayerViewModel == nil else { return }
         if selectedPlayVariant?.isPlayable == true {
             restoreStablePlayerForLoadedDetail()
-        } else {
-            await loadPlayURLIfNeeded()
-        }
+        } else { await loadPlayURLIfNeeded() }
     }
     func restoreStablePlayerForLoadedDetail() {
         let resumeTime = pendingNavigationResumeTime

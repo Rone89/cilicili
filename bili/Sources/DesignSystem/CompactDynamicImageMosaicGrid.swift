@@ -26,9 +26,7 @@ struct CompactDynamicImageMosaicGrid: View {
                     if proxy.size.width > DynamicImageGridMetrics.spacing * 2 { mosaicContent(width: proxy.size.width) }
                 }
             }
-        } else if imageCount == 1 {
-            mosaicContent(width: CompactDynamicImageMosaicMetrics.compactWidth)
-        }
+        } else if imageCount == 1 { mosaicContent(width: CompactDynamicImageMosaicMetrics.compactWidth) }
     }
     private func mosaicContent(width: CGFloat) -> some View {
         CompactDynamicImageMosaicContent(

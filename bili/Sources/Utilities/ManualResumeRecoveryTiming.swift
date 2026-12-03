@@ -2,12 +2,10 @@ import Foundation
 
 nonisolated struct ManualResumeRecoveryTiming: Sendable {
     struct TransportTiming: Equatable, Sendable {
-        let pauseToPlayMilliseconds: Double
-        let playToTransportMilliseconds: Double
+        let pauseToPlayMilliseconds, playToTransportMilliseconds: Double
     }
     struct FrameTiming: Equatable, Sendable {
-        let pauseToFrameMilliseconds: Double
-        let playToFrameMilliseconds: Double
+        let pauseToFrameMilliseconds, playToFrameMilliseconds: Double
     }
     let sampleID = UUID().uuidString
     var baselineContext: String?

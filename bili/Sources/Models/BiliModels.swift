@@ -63,10 +63,8 @@ enum BiliVideoDynamicRange: String, Hashable, Sendable {
 
 nonisolated struct BiliResponse<T: Decodable>: Decodable {
     let code: Int
-    let message: String?
-    let msg: String?
-    let data: T?
-    let result: T?
+    let message, msg: String?
+    let data, result: T?
     nonisolated var payload: T? { data ?? result }
     nonisolated var displayMessage: String? { message ?? msg }
 }
@@ -74,9 +72,7 @@ nonisolated struct BiliResponse<T: Decodable>: Decodable {
 extension BiliResponse: Sendable where T: Sendable {}
 
 nonisolated struct BiliPage<T: Decodable>: Decodable {
-    let list: [T]?
-    let item: [T]?
-    let result: [T]?
+    let list, item, result: [T]?
 }
 
 extension BiliPage: Sendable where T: Sendable {}
@@ -86,10 +82,8 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     let bvid: String
     let aid: Int?
     let title: String
-    let pic: String?
-    let desc: String?
-    let duration: Int?
-    let pubdate: Int?
+    let pic, desc: String?
+    let duration, pubdate: Int?
     let owner: VideoOwner?
     let stat: VideoStat?
     let cid: Int?
@@ -99,8 +93,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     let historyCID: Int?
     let recommendReason: String?
     let recommendationFeedback: HomeRecommendationFeedbackMetadata?
-    let pgcSeasonID: Int?
-    let pgcEpisodeID: Int?
+    let pgcSeasonID, pgcEpisodeID: Int?
     let ugcSeason: UgcSeason?
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
@@ -257,9 +250,7 @@ nonisolated struct VideoOwner: Decodable, Hashable, Sendable {
             mergedName = richerName
         } else if !currentName.isEmpty {
             mergedName = currentName
-        } else {
-            mergedName = "Unknown"
-        }
+        } else { mergedName = "Unknown" }
         let richerFace = richerOwner.face?.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentFace = face?.trimmingCharacters(in: .whitespacesAndNewlines)
         return VideoOwner(
@@ -269,12 +260,7 @@ nonisolated struct VideoOwner: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct VideoStat: Decodable, Hashable, Sendable {
-    let view: Int?
-    let danmaku: Int?
-    let reply: Int?
-    let like: Int?
-    let coin: Int?
-    let favorite: Int?
+    let view, danmaku, reply, like, coin, favorite: Int?
     init(view: Int?, danmaku: Int? = nil, reply: Int?, like: Int?, coin: Int?, favorite: Int?) {
         self.view = view
         self.danmaku = danmaku
@@ -317,9 +303,7 @@ nonisolated struct VideoPage: Identifiable, Decodable, Hashable {
 }
 
 nonisolated struct VideoDimension: Decodable, Hashable {
-    let width: Int?
-    let height: Int?
-    let rotate: Int?
+    let width, height, rotate: Int?
     var aspectRatio: Double? {
         guard var width, var height, width > 0, height > 0 else { return nil }
         if abs(rotate ?? 0) == 90 || abs(rotate ?? 0) == 270 { swap(&width, &height) }
@@ -331,8 +315,7 @@ nonisolated struct VideoDimension: Decodable, Hashable {
 /// 多个 section（如"正片/花絮"）按序展平；条目是独立视频（各自 bvid/cid）。
 nonisolated struct UgcSeason: Decodable, Hashable, Sendable {
     let id: Int?
-    let title: String?
-    let cover: String?
+    let title, cover: String?
     let sections: [UgcSeasonSection]?
     enum CodingKeys: String, CodingKey { case id, title, cover, sections }
     init(id: Int?, title: String?, cover: String?, sections: [UgcSeasonSection]?) {
@@ -371,14 +354,11 @@ nonisolated struct UgcSeasonSection: Decodable, Hashable, Sendable {
 
 /// 合集中的单个视频条目；顶层字段缺失时回落到 `arc` 档案对象。
 nonisolated struct UgcSeasonEpisode: Decodable, Hashable, Sendable {
-    let id: Int?
-    let aid: Int?
+    let id, aid: Int?
     let bvid: String?
     let cid: Int?
-    let title: String?
-    let cover: String?
-    let duration: Int?
-    let pubdate: Int?
+    let title, cover: String?
+    let duration, pubdate: Int?
     let dimension: VideoDimension?
     let arc: Arc?
     enum CodingKeys: String, CodingKey { case id, aid, bvid, cid, title, cover, duration, pubdate, dimension, arc }
@@ -399,10 +379,8 @@ nonisolated struct UgcSeasonEpisode: Decodable, Hashable, Sendable {
         let aid: Int?
         let bvid: String?
         let cid: Int?
-        let title: String?
-        let pic: String?
-        let duration: Int?
-        let pubdate: Int?
+        let title, pic: String?
+        let duration, pubdate: Int?
         enum CodingKeys: String, CodingKey { case aid, bvid, cid, title, pic, duration, pubdate }
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -460,8 +438,7 @@ nonisolated struct UploaderProfile: Decodable, Hashable {
     let card: UploaderCard?
     let follower: Int?
     let following: Bool?
-    let likeNum: Int?
-    let archiveCount: Int?
+    let likeNum, archiveCount: Int?
     enum CodingKeys: String, CodingKey {
         case card, follower, following
         case fans, relation, likes, archive
@@ -490,16 +467,12 @@ nonisolated struct UploaderProfile: Decodable, Hashable {
             following = relationFollowing
         } else if let isFollowed = container.decodeLossyBoolIfPresent(forKey: .isFollowed) {
             following = isFollowed
-        } else {
-            following = container.decodeLossyBoolIfPresent(forKey: .following)
-        }
+        } else { following = container.decodeLossyBoolIfPresent(forKey: .following) }
         let likes = try container.decodeIfPresent(UploaderLikes.self, forKey: .likes)
         likeNum = container.decodeLossyIntIfPresent(forKey: .likeNum) ?? likes?.likeNum ?? card?.likes?.likeNum
         if let archive = try container.decodeIfPresent(UploaderArchiveStats.self, forKey: .archive) {
             archiveCount = container.decodeLossyIntIfPresent(forKey: .archiveCount) ?? archive.count
-        } else {
-            archiveCount = container.decodeLossyIntIfPresent(forKey: .archiveCount)
-        }
+        } else { archiveCount = container.decodeLossyIntIfPresent(forKey: .archiveCount) }
     }
     init(from card: UploaderCard, archiveCount: Int? = nil) {
         self.card = card
@@ -537,9 +510,7 @@ nonisolated struct UploaderViewerRelation: Decodable, Hashable {
             following = attribute > 0 && attribute != 128
         } else if let special {
             following = special > 0
-        } else {
-            following = nil
-        }
+        } else { following = nil }
     }
 }
 
@@ -551,11 +522,8 @@ extension UploaderViewerRelation {
 
 nonisolated struct UploaderCard: Decodable, Hashable {
     let mid: Int?
-    let name: String?
-    let face: String?
-    let sign: String?
-    let fans: Int?
-    let attention: Int?
+    let name, face, sign: String?
+    let fans, attention: Int?
     let relation: UploaderRelationState?
     let likes: UploaderLikes?
     enum CodingKeys: String, CodingKey { case mid, name, face, sign, fans, attention, friend, relation, likes }
@@ -598,10 +566,8 @@ nonisolated struct UploaderCard: Decodable, Hashable {
 }
 
 nonisolated struct UploaderRelationState: Decodable, Hashable {
-    let isFollowing: Bool?
-    let isFollowedByUploader: Bool?
-    let status: Int?
-    let attribute: Int?
+    let isFollowing, isFollowedByUploader: Bool?
+    let status, attribute: Int?
     enum CodingKeys: String, CodingKey {
         case isFollow = "is_follow"
         case isFollowed = "is_followed"
@@ -643,9 +609,7 @@ nonisolated struct UploaderRelationState: Decodable, Hashable {
             isFollowing = decodedStatus > 0 && decodedStatus != 128
         } else if let decodedAttribute {
             isFollowing = decodedAttribute > 0 && decodedAttribute != 128
-        } else {
-            isFollowing = decodedIsFollowed
-        }
+        } else { isFollowing = decodedIsFollowed }
     }
 }
 
@@ -689,8 +653,7 @@ nonisolated struct UploaderArchiveStats: Decodable, Hashable {
 }
 
 nonisolated struct UploaderRelationStat: Decodable, Hashable {
-    let following: Int?
-    let follower: Int?
+    let following, follower: Int?
     enum CodingKeys: String, CodingKey {
         case following
         case follower
@@ -711,8 +674,7 @@ extension UploaderRelationStat {
 }
 
 nonisolated struct UploaderUpStat: Decodable, Hashable {
-    let likes: Int?
-    let archiveCount: Int?
+    let likes, archiveCount: Int?
     enum CodingKeys: String, CodingKey {
         case likes
         case like
@@ -732,9 +694,7 @@ nonisolated struct UploaderUpStat: Decodable, Hashable {
             archiveCount = archive.decodeLossyIntIfPresent(forKey: .count)
         } else if let archive = try? container.decodeIfPresent(Int.self, forKey: .archive) {
             archiveCount = archive
-        } else {
-            archiveCount = nil
-        }
+        } else { archiveCount = nil }
     }
 }
 
@@ -800,17 +760,10 @@ extension UploaderAppArchiveData {
 
 nonisolated struct UploaderAppArchiveItem: Decodable, Hashable {
     let title: String
-    let cover: String?
-    let param: String?
-    let uri: String?
-    let bvid: String?
-    let cid: Int?
-    let duration: Int?
-    let length: String?
-    let author: String?
-    let play: Int?
-    let danmaku: Int?
-    let pubdate: Int?
+    let cover, param, uri, bvid: String?
+    let cid, duration: Int?
+    let length, author: String?
+    let play, danmaku, pubdate: Int?
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
         case title, cover, param, uri, bvid, duration, length, author, play, danmaku, ctime, pubdate, badge
@@ -882,13 +835,8 @@ nonisolated struct UploaderVideoItem: Decodable, Hashable {
     let author: String?
     let mid: Int?
     let title: String
-    let pic: String?
-    let description: String?
-    let length: String?
-    let pubdate: Int?
-    let play: Int?
-    let comment: Int?
-    let danmaku: Int?
+    let pic, description, length: String?
+    let pubdate, play, comment, danmaku: Int?
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
         case bvid, aid, author, mid, title, pic, description, length, pubdate, created, ctime, play, comment, badge
@@ -946,8 +894,7 @@ nonisolated struct AppRecommendNextIndexResult: Hashable, Sendable {
 }
 
 nonisolated struct RecommendFeedData: Decodable, Sendable {
-    let item: [RecommendFeedItem]?
-    let items: [RecommendFeedItem]?
+    let item, items: [RecommendFeedItem]?
     let config: RecommendFeedConfig?
     nonisolated var feedItems: [RecommendFeedItem] { item ?? items ?? [] }
     nonisolated func appNextIndex(after requestedIndex: Int) -> Int? { appNextIndexResult(after: requestedIndex).value }
@@ -963,12 +910,7 @@ nonisolated struct RecommendFeedData: Decodable, Sendable {
 }
 
 nonisolated struct RecommendFeedConfig: Decodable, Hashable, Sendable {
-    let idx: Int?
-    let nextIdx: Int?
-    let nextIndex: Int?
-    let freshIdx: Int?
-    let feedIdx: Int?
-    let offset: Int?
+    let idx, nextIdx, nextIndex, freshIdx, feedIdx, offset: Int?
     nonisolated var preferredNextIndex: AppRecommendNextIndexResult? {
         [
             (idx, "config.idx"), (nextIdx, "config.next_idx"), (nextIndex, "config.next_index"),
@@ -1020,31 +962,17 @@ nonisolated struct RecommendFeedReason: Decodable, Hashable, Sendable {
 
 nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendable {
     nonisolated var id: String { bvid ?? String(aid ?? 0) }
-    let idValue: Int?
-    let aid: Int?
+    let idValue, aid: Int?
     let bvid: String?
     let cid: Int?
-    let title: String?
-    let pic: String?
-    let cover: String?
-    let uri: String?
-    let param: String?
-    let goto: String?
-    let cardGoto: String?
-    let duration: Int?
-    let pubdate: Int?
-    let idx: Int?
-    let owner: VideoOwner?
-    let ownerInfo: VideoOwner?
+    let title, pic, cover, uri, param, goto, cardGoto: String?
+    let duration, pubdate, idx: Int?
+    let owner, ownerInfo: VideoOwner?
     let args: RecommendFeedItemArgs?
     let descButton: RecommendFeedDescButton?
     let desc: String?
-    let recommendReason: RecommendFeedReason?
-    let bottomRecommendReason: RecommendFeedReason?
-    let topRecommendReason: RecommendFeedReason?
-    let recommendReasonStyle: RecommendFeedReason?
-    let bottomRecommendReasonStyle: RecommendFeedReason?
-    let topRecommendReasonStyle: RecommendFeedReason?
+    let recommendReason, bottomRecommendReason, topRecommendReason, recommendReasonStyle: RecommendFeedReason?
+    let bottomRecommendReasonStyle, topRecommendReasonStyle: RecommendFeedReason?
     let stat: VideoStat?
     let dimension: VideoDimension?
     let threePointV2: [RecommendationThreePoint]?
@@ -1229,8 +1157,7 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
 
 nonisolated struct RecommendFeedItemArgs: Decodable, Hashable, Sendable {
     let upID: Int?
-    let upName: String?
-    let upFace: String?
+    let upName, upFace: String?
     enum CodingKeys: String, CodingKey {
         case upID = "up_id"
         case upMID = "up_mid"
@@ -1267,8 +1194,7 @@ nonisolated struct RecommendFeedItemArgs: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct RecommendFeedDescButton: Decodable, Hashable, Sendable {
-    let text: String?
-    let uri: String?
+    let text, uri: String?
     enum CodingKeys: String, CodingKey { case text, uri }
     nonisolated var owner: VideoOwner? {
         let trimmedName = text?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1437,9 +1363,7 @@ nonisolated struct PlayURLData: Decodable, Sendable {
             reason = "frameRateUnknown"
         } else if dash?.bestAudioStream?.playURL(cdnPreference: cdnPreference) == nil {
             reason = "audioMissing"
-        } else {
-            reason = "codecOrPairingFiltered"
-        }
+        } else { reason = "codecOrPairingFiltered" }
         let playableTitle = isPlayable ? "yes" : "no"
         return
             "targetAvailability target=\(requestedQuality) accept=\(accept) support=\(support) dash=\(dashSummary) playable=\(playableTitle) reason=\(reason)"
@@ -1676,13 +1600,9 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
     nonisolated var id: String { "\(quality)-\(videoURL?.absoluteString ?? "locked")" }
     let quality: Int
     let title: String
-    let videoURL: URL?
-    let audioURL: URL?
-    let videoStream: DASHStream?
-    let audioStream: DASHStream?
-    let codec: String?
-    let resolution: String?
-    let frameRate: String?
+    let videoURL, audioURL: URL?
+    let videoStream, audioStream: DASHStream?
+    let codec, resolution, frameRate: String?
     let bandwidth: Int?
     let isHDR: Bool
     let badge: String?
@@ -1722,9 +1642,7 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
         guard isDynamicRangePlaybackCompatible else { return false }
         if let videoStream {
             guard videoStream.isHardwareDecodingCompatibleVideo else { return false }
-        } else {
-            return false
-        }
+        } else { return false }
         if let audioStream { guard audioStream.isHardwareDecodingCompatibleAudio else { return false } }
         return videoURL != nil
     }
@@ -1790,9 +1708,7 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
     nonisolated private var unavailableReason: String {
         if videoURL != nil,
             let dynamicRangeReason = PlaybackCodecPolicy.unsupportedDynamicRangeReason(for: dynamicRange)
-        {
-            return dynamicRangeReason
-        }
+        { return dynamicRangeReason }
         if let videoStream, !videoStream.isHardwareDecodingCompatibleVideo { return "当前设备暂不可播" }
         return "需要登录或权限"
     }
@@ -1814,9 +1730,7 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
         if [116, 74].contains(quality) { return "60fps" }
         if title.contains("高帧") || title.contains("60") || badge?.contains("高帧") == true
             || badge?.contains("60") == true
-        {
-            return "60fps"
-        }
+        { return "60fps" }
         return nil
     }
     nonisolated private var bitrateLabel: String? {
@@ -1828,11 +1742,7 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
 
 nonisolated struct PlaySupportFormat: Decodable, Sendable {
     let quality: Int?
-    let format: String?
-    let newDescription: String?
-    let displayDescription: String?
-    let legacyDescription: String?
-    let superscript: String?
+    let format, newDescription, displayDescription, legacyDescription, superscript: String?
     let codecs: [String]?
     enum CodingKeys: String, CodingKey {
         case quality, format, superscript, codecs
@@ -1878,8 +1788,7 @@ nonisolated struct PlayDURL: Decodable, Sendable {
 
 nonisolated struct DASHInfo: Decodable, Sendable {
     let duration: Int?
-    let video: [DASHStream]?
-    let audio: [DASHStream]?
+    let video, audio: [DASHStream]?
     enum CodingKeys: String, CodingKey { case duration, video, audio, dolby, flac }
     enum NestedMediaCodingKeys: String, CodingKey { case audio, video }
     init(from decoder: Decoder) throws {
@@ -1934,11 +1843,8 @@ nonisolated struct DASHStream: Decodable, Hashable, Sendable {
     let backupURL: [String]?
     let bandwidth: Int?
     let codecs: String?
-    let codecid: Int?
-    let width: Int?
-    let height: Int?
-    let frameRate: String?
-    let mimeType: String?
+    let codecid, width, height: Int?
+    let frameRate, mimeType: String?
     let segmentBase: DASHSegmentBase?
     enum CodingKeys: String, CodingKey {
         case id, bandwidth, codecs, codecid, width, height
@@ -2166,8 +2072,7 @@ nonisolated struct DASHStream: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct DASHSegmentBase: Decodable, Hashable, Sendable {
-    let initialization: String?
-    let indexRange: String?
+    let initialization, indexRange: String?
     enum CodingKeys: String, CodingKey {
         case initialization
         case initializationAlt = "Initialization"
@@ -2188,8 +2093,7 @@ nonisolated struct DASHSegmentBase: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct HTTPByteRange: Hashable, Sendable {
-    let start: Int64
-    let endInclusive: Int64
+    let start, endInclusive: Int64
     nonisolated var length: Int64 { max(endInclusive - start + 1, 0) }
     nonisolated init(start: Int64, endInclusive: Int64) {
         self.start = start
@@ -2244,8 +2148,7 @@ nonisolated struct HTTPByteRange: Hashable, Sendable {
 nonisolated struct CommentSubjectControl: Equatable, Hashable, Sendable {
     let upMid: Int?
     let inputDisable: Bool
-    let rootText: String?
-    let title: String?
+    let rootText, title: String?
     let count: Int?
     init(
         upMid: Int? = nil, inputDisable: Bool = false, rootText: String? = nil, title: String? = nil, count: Int? = nil
@@ -2288,8 +2191,7 @@ nonisolated struct CommentFoldCard: Equatable, Hashable, Sendable {
 }
 
 nonisolated struct CommentPage: Decodable, Sendable {
-    let replies: [Comment]?
-    let topReplies: [Comment]?
+    let replies, topReplies: [Comment]?
     let root: Comment?
     let cursor: CommentCursor?
     let page: CommentReplyPagination?
@@ -2327,18 +2229,14 @@ nonisolated struct CommentPage: Decodable, Sendable {
             subjectControl = CommentSubjectControl(
                 upMid: webUpper?.mid, inputDisable: webControl?.inputDisable ?? false,
                 rootText: trimmedRootText?.isEmpty == false ? trimmedRootText : nil, title: nil, count: page?.count)
-        } else {
-            subjectControl = nil
-        }
+        } else { subjectControl = nil }
     }
 }
 
 // Reply pagination describes server-visible replies, independently of local filtering
 // and the parent comment's potentially stale reply count.
 nonisolated struct CommentReplyPagination: Decodable, Sendable {
-    let num: Int?
-    let size: Int?
-    let count: Int?
+    let num, size, count: Int?
 }
 
 extension CommentPage {
@@ -2386,8 +2284,7 @@ nonisolated enum CommentThreadPaginationPolicy {
 }
 
 nonisolated struct CommentCursor: Decodable, Sendable {
-    let next: String?
-    let nextOffset: String?
+    let next, nextOffset: String?
     let isEnd: Bool?
     var effectiveNext: String? { Self.nonEmpty(nextOffset) ?? Self.nonEmpty(next) }
     enum CodingKeys: String, CodingKey {
@@ -2466,8 +2363,7 @@ nonisolated struct CommentVoteRef: Decodable, Equatable, Hashable, Sendable {
 }
 
 nonisolated struct CommentRichNote: Decodable, Equatable, Hashable, Sendable {
-    let summary: String?
-    let clickURL: String?
+    let summary, clickURL: String?
     let opusID: Int?
     enum CodingKeys: String, CodingKey {
         case summary
@@ -2488,9 +2384,7 @@ nonisolated struct CommentRichNote: Decodable, Equatable, Hashable, Sendable {
     var resolvedURL: URL? {
         if let raw = clickURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
             let url = URL(string: raw.normalizedBiliURL()) ?? URL(string: raw)
-        {
-            return url
-        }
+        { return url }
         if let opusID, opusID > 0 { return URL(string: "https://www.bilibili.com/opus/\(opusID)") }
         return nil
     }
@@ -2523,8 +2417,7 @@ nonisolated struct CommentVoteOption: Decodable, Equatable, Hashable, Sendable {
     }
     let labelKind: LabelKind
     let desc: String
-    let idx: Int?
-    let voteID: Int?
+    let idx, voteID: Int?
     enum CodingKeys: String, CodingKey {
         case labelKind = "label_kind"
         case desc, idx
@@ -2555,19 +2448,13 @@ nonisolated enum CommentTranslationSwitch: Int, Equatable, Hashable, Sendable {
 
 nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
     let rpid: Int
-    let rootID: Int?
-    let parentID: Int?
-    let dialogID: Int?
+    let rootID, parentID, dialogID: Int?
     let member: CommentMember?
     let content: CommentContent?
-    let like: Int?
-    let ctime: Int?
+    let like, ctime: Int?
     let replies: [Comment]?
-    let replyCount: Int?
-    let likeState: Int?
-    let isPinned: Bool
-    let isUpLiked: Bool
-    let isUpReplied: Bool
+    let replyCount, likeState: Int?
+    let isPinned, isUpLiked, isUpReplied: Bool
     let translationSwitch: CommentTranslationSwitch
     let cardLabels: [CommentCardLabel]
     let voteOption: CommentVoteOption?
@@ -2692,8 +2579,7 @@ nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
 }
 
 private nonisolated struct CommentUpAction: Decodable, Sendable {
-    let like: Bool?
-    let reply: Bool?
+    let like, reply: Bool?
     enum CodingKeys: String, CodingKey { case like, reply }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -2703,13 +2589,7 @@ private nonisolated struct CommentUpAction: Decodable, Sendable {
 }
 
 private nonisolated struct CommentReplyControl: Decodable, Sendable {
-    let upLike: Bool?
-    let upReply: Bool?
-    let isUpTop: Bool?
-    let isAdminTop: Bool?
-    let isVoteTop: Bool?
-    let isNote: Bool?
-    let isNoteV2: Bool?
+    let upLike, upReply, isUpTop, isAdminTop, isVoteTop, isNote, isNoteV2: Bool?
     let cardLabels: [CommentCardLabel]?
     let voteOption: CommentVoteOption?
     let translationSwitch: Int?
@@ -2741,13 +2621,10 @@ private nonisolated struct CommentReplyControl: Decodable, Sendable {
 }
 
 nonisolated struct CommentMember: Decodable, Hashable, Sendable {
-    let mid: String?
-    let uname: String?
-    let avatar: String?
+    let mid, uname, avatar: String?
     let levelInfo: CommentLevelInfo?
     let isSeniorMember: Bool
-    let vipType: Int
-    let vipStatus: Int
+    let vipType, vipStatus: Int
     let nicknameColor: String?
     enum CodingKeys: String, CodingKey {
         case mid, uname, avatar, vip
@@ -2796,8 +2673,7 @@ nonisolated struct CommentMember: Decodable, Hashable, Sendable {
 }
 
 private nonisolated struct CommentMemberVIP: Decodable, Sendable {
-    let vipType: Int?
-    let vipStatus: Int?
+    let vipType, vipStatus: Int?
     let nicknameColor: String?
     enum CodingKeys: String, CodingKey {
         case vipType
@@ -2901,15 +2777,9 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
 private nonisolated struct CommentEmoteMeta: Decodable, Sendable { let size: Int? }
 
 nonisolated struct CommentEmote: Decodable, Hashable, Sendable {
-    let text: String?
-    let url: String?
-    let gifURL: String?
-    let webpURL: String?
-    let width: Int?
-    let height: Int?
-    let size: Int?
-    let jumpURL: String?
-    let jumpTitle: String?
+    let text, url, gifURL, webpURL: String?
+    let width, height, size: Int?
+    let jumpURL, jumpTitle: String?
     enum CodingKeys: String, CodingKey {
         case text, url, width, height, size, meta
         case gifURL = "gif_url"
@@ -2972,10 +2842,8 @@ nonisolated struct AccountVideoEntry: Identifiable, Hashable {
     let stat: VideoStat?
     let cid: Int?
     let savedAt: Date
-    let playbackTime: TimeInterval?
-    let playbackDuration: TimeInterval?
-    let pgcSeasonID: Int?
-    let pgcEpisodeID: Int?
+    let playbackTime, playbackDuration: TimeInterval?
+    let pgcSeasonID, pgcEpisodeID: Int?
     var videoItem: VideoItem {
         VideoItem(
             bvid: bvid, aid: aid, title: title, pic: pic, desc: nil, duration: duration, pubdate: nil, owner: owner,
@@ -3034,13 +2902,9 @@ nonisolated struct SearchVideoItem: Identifiable, Decodable, Hashable, Sendable 
     let bvid: String
     let aid: Int?
     let title: String
-    let pic: String?
-    let author: String?
-    let mid: Int?
-    let play: Int?
-    let danmaku: Int?
-    let duration: String?
-    let description: String?
+    let pic, author: String?
+    let mid, play, danmaku: Int?
+    let duration, description: String?
     let pubdate: Int?
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
@@ -3096,10 +2960,8 @@ nonisolated struct SearchUserItem: Identifiable, Decodable, Hashable, Sendable {
     var id: Int { mid }
     let mid: Int
     let name: String
-    let face: String?
-    let sign: String?
-    let fans: Int?
-    let videos: Int?
+    let face, sign: String?
+    let fans, videos: Int?
     let officialDescription: String?
     let isFollowing: Bool?
     enum CodingKeys: String, CodingKey {
@@ -3133,17 +2995,9 @@ nonisolated struct SearchMediaItem: Identifiable, Decodable, Hashable, Sendable 
         if let seasonID { return "season-\(seasonID)" }
         return title
     }
-    let mediaID: Int?
-    let seasonID: Int?
+    let mediaID, seasonID: Int?
     let title: String
-    let cover: String?
-    let description: String?
-    let typeName: String?
-    let indexShow: String?
-    let rating: String?
-    let stylesText: String?
-    let url: String?
-    let gotoURL: String?
+    let cover, description, typeName, indexShow, rating, stylesText, url, gotoURL: String?
     enum CodingKeys: String, CodingKey {
         case title, cover, url, rating, styles
         case mediaID = "media_id"
@@ -3202,13 +3056,9 @@ nonisolated struct SearchArticleItem: Identifiable, Decodable, Hashable, Sendabl
     var id: Int { articleID }
     let articleID: Int
     let title: String
-    let description: String?
-    let author: String?
+    let description, author: String?
     let imageURLs: [String]
-    let view: Int?
-    let reply: Int?
-    let like: Int?
-    let pubTime: Int?
+    let view, reply, like, pubTime: Int?
     let url: String?
     enum CodingKeys: String, CodingKey {
         case title, author, view, reply, like, url
@@ -3246,9 +3096,7 @@ nonisolated struct SearchArticleItem: Identifiable, Decodable, Hashable, Sendabl
             source = .cv(id: articleID)
         } else if let destinationURL {
             source = ArticleRoute.parseSource(from: destinationURL)
-        } else {
-            return nil
-        }
+        } else { return nil }
         let coverURL = imageURLs.first.flatMap { URL(string: $0) }
         return ArticleRoute(
             source: source, title: title, coverURL: coverURL, authorName: author,
@@ -3278,8 +3126,7 @@ nonisolated struct HotSearchTrending: Decodable, Sendable { let list: [HotSearch
 nonisolated struct HotSearchItem: Identifiable, Decodable, Hashable, Sendable {
     var id: String { keyword }
     let keyword: String
-    let showName: String?
-    let icon: String?
+    let showName, icon: String?
     enum CodingKeys: String, CodingKey {
         case keyword, icon
         case showName = "show_name"
@@ -3299,8 +3146,7 @@ nonisolated struct VideoInteractionState: Hashable, Sendable {
 nonisolated struct VideoArchiveRelationState: Decodable, Hashable {
     let isLiked: Bool
     let coinCount: Int
-    let isFavorited: Bool
-    let isFollowing: Bool
+    let isFavorited, isFollowing: Bool
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         isLiked = container.decodeLossyBoolIfPresent(forKey: .like) ?? false
@@ -3344,14 +3190,9 @@ nonisolated struct FavoriteFolder: Identifiable, Decodable, Hashable {
     let id: Int
     let ownerMID: Int?
     let title: String?
-    let favState: Int?
-    let mediaCount: Int?
-    let cover: String?
-    let intro: String?
-    let attr: Int?
-    let state: Int?
-    let ctime: Int?
-    let mtime: Int?
+    let favState, mediaCount: Int?
+    let cover, intro: String?
+    let attr, state, ctime, mtime: Int?
     enum CodingKeys: String, CodingKey {
         case id, title, cover, intro, attr, state, ctime, mtime
         case ownerMID = "mid"
@@ -3439,9 +3280,7 @@ nonisolated struct BiliMention: Hashable, Sendable {
         if let components = URLComponents(string: normalized) {
             if let queryMID = components.queryItems?.first(where: {
                 ["mid", "uid", "vmid"].contains($0.name.lowercased())
-            })?.value.flatMap(Int.init) {
-                return queryMID
-            }
+            })?.value.flatMap(Int.init) { return queryMID }
             let host = components.host?.lowercased()
             let pathID = components.path.split(separator: "/").compactMap { Int($0) }.first
             if host == "space.bilibili.com" || host == "space" { return pathID }
@@ -3628,9 +3467,7 @@ nonisolated private func normalizedDynamicSegments(_ segments: [DynamicTextSegme
             if case .text(let previous) = result.last {
                 result.removeLast()
                 result.append(.text(previous + value))
-            } else {
-                result.append(.text(value))
-            }
+            } else { result.append(.text(value)) }
         case .emoji(let text, let url):
             guard !text.isEmpty else { continue }
             result.append(.emoji(text: text, url: url))
@@ -3687,9 +3524,7 @@ nonisolated private func dynamicPlainTextSegments(_ text: String?) -> [DynamicTe
         let trimmed = dynamicURLByTrimmingTrailingPunctuation(rawURL)
         if let url = normalizedOpenDynamicURL(trimmed.url) {
             result.append(.link(title: "查看链接", url: url))
-        } else {
-            result.append(.text(rawURL))
-        }
+        } else { result.append(.text(rawURL)) }
         if !trimmed.trailing.isEmpty { result.append(.text(trimmed.trailing)) }
         cursor = range.upperBound
     }
@@ -3725,9 +3560,7 @@ nonisolated private func shouldRenderDynamicLinkNode(type: String?, url: String?
     if uppercasedType.contains("WEB") || uppercasedType.contains("LINK") || uppercasedType.contains("URL")
         || uppercasedType.contains("ARTICLE") || uppercasedType.contains("GOODS") || uppercasedType.contains("VOTE")
         || uppercasedType.contains("LOTTERY")
-    {
-        return true
-    }
+    { return true }
     return normalizedOpenDynamicURL(url) != nil
 }
 
@@ -3782,8 +3615,7 @@ enum BiliContentFilter {
 }
 
 nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
-    let blocksGoodsComments: Bool
-    let blocksAtOnlyComments: Bool
+    let blocksGoodsComments, blocksAtOnlyComments: Bool
     let blockedAtMentionLimit: Int
     let blockedKeywords: [String]
     let blockedAuthorMIDs: Set<Int64>
@@ -3802,9 +3634,7 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
     func shouldHide(_ comment: Comment) -> Bool {
         if let midString = comment.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines),
             let mid = Int64(midString), blockedAuthorMIDs.contains(mid)
-        {
-            return true
-        }
+        { return true }
         if blocksGoodsComments, comment.containsGoodsPromotion { return true }
         if blocksAtOnlyComments, Self.isAtOnlyComment(comment) { return true }
         if blockedAtMentionLimit > 0 {
@@ -3813,9 +3643,7 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
         }
         if !blockedKeywords.isEmpty, let message = comment.content?.message, !message.isEmpty,
             Self.matchesBlockedKeywords(blockedKeywords, in: message)
-        {
-            return true
-        }
+        { return true }
         return false
     }
     func filter(_ comments: [Comment]) -> [Comment] {
@@ -3849,9 +3677,7 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
                 let pattern = String(keyword.dropFirst().dropLast())
                 if !pattern.isEmpty, let regex = cachedRegex(forPattern: pattern),
                     regex.firstMatch(in: message, range: searchRange) != nil
-                {
-                    return true
-                }
+                { return true }
             }
             if message.range(of: keyword, options: [.caseInsensitive, .widthInsensitive]) != nil { return true }
         }
@@ -3926,9 +3752,7 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             while !array.isAtEnd {
                 if let value = try? array.decode(DynamicJSONValue.self) {
                     values.append(value)
-                } else {
-                    _ = try? array.decode(DynamicDiscardedValue.self)
-                }
+                } else { _ = try? array.decode(DynamicDiscardedValue.self) }
             }
             self = .array(values)
             return
@@ -3952,9 +3776,7 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             self = .number(String(format: "%.3f", value))
         } else if let value = try? single.decode(Bool.self) {
             self = .bool(value)
-        } else {
-            self = .null
-        }
+        } else { self = .null }
     }
     func encode(to encoder: Encoder) throws {
         switch self {
@@ -4052,9 +3874,7 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             ])
             if shouldRenderDynamicLinkNode(type: type, url: linkCandidate),
                 let url = normalizedOpenDynamicURL(linkCandidate ?? text)
-            {
-                return [.link(title: "查看链接", url: url)]
-            }
+            { return [.link(title: "查看链接", url: url)] }
             return dynamicPlainTextSegments(text)
         case .string(let value), .number(let value): return dynamicPlainTextSegments(value)
         case .array, .bool, .null: return []
@@ -4502,20 +4322,14 @@ nonisolated struct DynamicFeedItem: Identifiable, Decodable, Hashable {
     var isChargingVideo: Bool {
         if let paidContent, paidContent.isChargeExclusive, !paidContent.isChargeArticleLike,
             paidContent.kind != .article, paidContent.kind != .course
-        {
-            return true
-        }
+        { return true }
         if archive?.isChargingExclusive == true { return true }
         if VideoItem.isChargingBadgeText(author?.pubAction)
             || VideoItem.isChargingBadgeText(modules?.moduleTag?.content)
-        {
-            return true
-        }
+        { return true }
         if let originalPaid = original?.paidContent, originalPaid.isChargeExclusive, !originalPaid.isChargeArticleLike,
             originalPaid.kind != .article, originalPaid.kind != .course
-        {
-            return true
-        }
+        { return true }
         if original?.archive?.isChargingExclusive == true { return true }
         return VideoItem.isChargingBadgeText(original?.author?.pubAction)
             || VideoItem.isChargingBadgeText(original?.modules?.moduleTag?.content)
@@ -4676,9 +4490,7 @@ nonisolated struct DynamicModules: Decodable, Hashable {
 
 nonisolated struct DynamicAuthor: Decodable, Hashable {
     let mid: Int?
-    let name: String?
-    let face: String?
-    let pubTime: String?
+    let name, face, pubTime: String?
     let pubTS: Int?
     let pubAction: String?
     enum CodingKeys: String, CodingKey {
@@ -4759,8 +4571,7 @@ nonisolated struct DynamicAdditional: Decodable, Hashable {
 }
 
 nonisolated struct DynamicRichTextNode: Decodable, Hashable {
-    let text: String?
-    let origText: String?
+    let text, origText: String?
     let emoji: DynamicRichTextEmoji?
     enum CodingKeys: String, CodingKey {
         case text, emoji
@@ -4854,15 +4665,10 @@ nonisolated struct DynamicPaidContent: Hashable {
     }
     let kind: Kind
     let title: String
-    let subtitle: String?
-    let cover: String?
-    let jumpURL: String?
-    let bvid: String?
-    let aid: Int?
-    let cvid: Int?
+    let subtitle, cover, jumpURL, bvid: String?
+    let aid, cvid: Int?
     let badgeText: String
-    let isChargeExclusive: Bool
-    let isLocked: Bool
+    let isChargeExclusive, isLocked: Bool
     init?(raw: DynamicJSONValue, sourceKey: String?, preferredKind: Kind?) {
         guard case .object(let rootObject) = raw else { return nil }
         let rootType = rootObject["type"]?.textValueForDynamicParsing
@@ -4941,9 +4747,7 @@ nonisolated struct DynamicPaidContent: Hashable {
             case .string(let text):
                 if let data = text.data(using: .utf8),
                     let decoded = try? JSONDecoder().decode(DynamicJSONValue.self, from: data)
-                {
-                    append(key, value: decoded)
-                }
+                { append(key, value: decoded) }
             case .number, .bool, .null: return
             }
         }
@@ -5031,14 +4835,10 @@ nonisolated struct DynamicPaidContent: Hashable {
         if source.contains("course") || source.contains("courses") { return .course }
         if source.contains("pgc") || source.contains("season") || source.contains("medialist")
             || source.contains("subscription")
-        {
-            return .collection
-        }
+        { return .collection }
         if source.contains("archive") || source.contains("video") || source.contains("ugc") || object["bvid"] != nil
             || object["bvid_str"] != nil
-        {
-            return .video
-        }
+        { return .video }
         if object["cvid"] != nil || object["cv_id"] != nil { return .article }
         return .unknown
     }
@@ -5170,14 +4970,11 @@ nonisolated struct DynamicPaidContent: Hashable {
 }
 
 nonisolated struct DynamicLive: Decodable, Hashable {
-    let title: String?
-    let cover: String?
-    let roomID: Int?
-    let uid: Int?
+    let title, cover: String?
+    let roomID, uid: Int?
     let link: String?
     let online: Int?
-    let areaName: String?
-    let watchedText: String?
+    let areaName, watchedText: String?
     let liveStatus: Int?
     let badgeText: String?
     enum CodingKeys: String, CodingKey {
@@ -5265,9 +5062,7 @@ nonisolated struct DynamicLive: Decodable, Hashable {
             let matched = String(link[range])
             if let digitRange = matched.range(of: #"\d+"#, options: .regularExpression),
                 let value = Int(matched[digitRange])
-            {
-                return value
-            }
+            { return value }
         }
         return nil
     }
@@ -5322,9 +5117,7 @@ nonisolated struct DynamicLive: Decodable, Hashable {
             if let text = firstNonBlankDynamicText([
                 candidate["text"]?.textValueForDynamicParsing, candidate["content"]?.textValueForDynamicParsing,
                 candidate["name"]?.textValueForDynamicParsing,
-            ]) {
-                return text
-            }
+            ]) { return text }
         }
         return nil
     }
@@ -5361,12 +5154,8 @@ nonisolated struct DynamicLive: Decodable, Hashable {
 }
 
 nonisolated struct DynamicOpus: Decodable, Hashable {
-    let opusID: String?
-    let jumpURL: String?
-    let title: String?
-    let summary: DynamicText?
-    let content: DynamicText?
-    let desc: DynamicText?
+    let opusID, jumpURL, title: String?
+    let summary, content, desc: DynamicText?
     let pics: [DynamicImageItem]?
     enum CodingKeys: String, CodingKey {
         case title, summary, content, desc, pics, images, items
@@ -5407,8 +5196,7 @@ nonisolated struct DynamicOpus: Decodable, Hashable {
 nonisolated struct DynamicDraw: Decodable, Hashable {
     let items: [DynamicImageItem]?
     let title: String?
-    let summary: DynamicText?
-    let desc: DynamicText?
+    let summary, desc: DynamicText?
     var displayText: String? { firstNonBlankDynamicText([summary?.displayText, desc?.displayText, title]) }
     var segments: [DynamicTextSegment] {
         firstNonEmptyDynamicSegments([summary?.segments ?? [], desc?.segments ?? [], dynamicPlainTextSegments(title)])
@@ -5440,8 +5228,7 @@ nonisolated struct DynamicImageItem: Decodable, Hashable, Sendable {
         return CGSize(width: width, height: height)
     }
     let url: String
-    let width: Int?
-    let height: Int?
+    let width, height: Int?
     let size: Double?
     let mediaType: String?
     let isLivePhotoFlag: Bool
@@ -5612,12 +5399,7 @@ nonisolated struct DynamicImageItem: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct DynamicModuleStat: Decodable, Hashable {
-    let like: DynamicStatItem?
-    let reply: DynamicStatItem?
-    let comment: DynamicStatItem?
-    let comments: DynamicStatItem?
-    let repost: DynamicStatItem?
-    let forward: DynamicStatItem?
+    let like, reply, comment, comments, repost, forward: DynamicStatItem?
     enum CodingKeys: String, CodingKey { case like, reply, comment, comments, repost, forward }
 }
 
@@ -5671,11 +5453,7 @@ nonisolated struct DynamicStatItem: Decodable, Hashable {
 
 nonisolated struct DynamicArchive: Decodable, Hashable {
     let aid: Int?
-    let bvid: String?
-    let title: String?
-    let cover: String?
-    let desc: String?
-    let durationText: String?
+    let bvid, title, cover, desc, durationText: String?
     let duration: Int?
     let stat: DynamicArchiveStat?
     let isChargingExclusive: Bool
@@ -5845,12 +5623,7 @@ nonisolated struct DynamicArchive: Decodable, Hashable {
 }
 
 nonisolated struct DynamicArchiveStat: Decodable, Hashable {
-    let play: Int?
-    let danmaku: Int?
-    let reply: Int?
-    let like: Int?
-    let coin: Int?
-    let favorite: Int?
+    let play, danmaku, reply, like, coin, favorite: Int?
     enum CodingKeys: String, CodingKey { case play, danmaku, reply, like, coin, favorite }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -5945,9 +5718,7 @@ nonisolated extension String {
         if normalized.hasSuffix("_0e.webp"),
             let match = BiliModelCompiledRegex.fit0eWebpSuffixRegex?.firstMatch(in: normalized, range: fullRange),
             let suffix = Range(match.range, in: normalized)
-        {
-            return "\(base)#fit\(normalized[suffix])"
-        }
+        { return "\(base)#fit\(normalized[suffix])" }
         let hasAtWidthSuffix =
             normalized.contains("@")
             && BiliModelCompiledRegex.atWidthResizeRegex?.firstMatch(in: normalized, range: fullRange) != nil
@@ -6003,14 +5774,10 @@ nonisolated extension String {
             let suffixRange = NSRange(suffix.startIndex..<suffix.endIndex, in: suffix)
             if let match = BiliModelCompiledRegex.pixelBucketWidthRegex?.firstMatch(in: suffix, range: suffixRange),
                 let valueRange = Range(match.range(at: 1), in: suffix), let value = Int(suffix[valueRange]), value > 0
-            {
-                pixelLengths.append(value)
-            }
+            { pixelLengths.append(value) }
             if let match = BiliModelCompiledRegex.pixelBucketHeightRegex?.firstMatch(in: suffix, range: suffixRange),
                 let valueRange = Range(match.range(at: 1), in: suffix), let value = Int(suffix[valueRange]), value > 0
-            {
-                pixelLengths.append(value)
-            }
+            { pixelLengths.append(value) }
         }
         guard let maxSide = pixelLengths.max() else { return nil }
         let bucket = 160
@@ -6084,13 +5851,11 @@ extension KeyedDecodingContainer {
 }
 
 nonisolated struct SearchLiveRoomItem: Identifiable, Decodable, Hashable, Sendable {
-    let roomID: Int
-    let uid: Int
+    let roomID, uid: Int
     let uname: String
     let uface: String?
     let title: String
-    let cover: String?
-    let userCover: String?
+    let cover, userCover: String?
     let online: Int?
     let cateName: String?
     let liveStatus: Int?

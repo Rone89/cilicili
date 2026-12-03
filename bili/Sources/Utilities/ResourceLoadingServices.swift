@@ -5,12 +5,8 @@ import UIKit
 
 nonisolated struct PlayURLCacheKey: Hashable, Sendable {
     let bvid: String
-    let cid: Int
-    let requestedQuality: Int
-    let audioLanguage: String
-    let fnval: String
-    let fnver: String
-    let platform: String
+    let cid, requestedQuality: Int
+    let audioLanguage, fnval, fnver, platform: String
 }
 
 nonisolated struct PlayURLCacheLoginScope: Hashable, Sendable {
@@ -27,13 +23,7 @@ nonisolated struct PlayURLCacheLoginScope: Hashable, Sendable {
 }
 
 nonisolated struct PlayURLCacheStatistics: Sendable {
-    let count: Int
-    let capacity: Int
-    let hits: Int
-    let misses: Int
-    let stores: Int
-    let evictions: Int
-    let invalidations: Int
+    let count, capacity, hits, misses, stores, evictions, invalidations: Int
 }
 
 extension PlayURLData {
@@ -115,9 +105,7 @@ nonisolated enum PlayURLMediaExpiration {
         let integerValue: Int64?
         if allowsHex, let hexValue = Int64(trimmed, radix: 16) {
             integerValue = hexValue
-        } else {
-            integerValue = Int64(trimmed)
-        }
+        } else { integerValue = Int64(trimmed) }
         guard let integerValue else { return nil }
         let seconds = integerValue > 10_000_000_000 ? TimeInterval(integerValue) / 1000 : TimeInterval(integerValue)
         guard seconds > 1_500_000_000, seconds < 4_102_444_800 else { return nil }
@@ -130,8 +118,7 @@ actor PlayURLCache {
     private struct Entry {
         let data: PlayURLData
         let scope: PlayURLCacheLoginScope
-        let storedAt: Date
-        let expiresAt: Date
+        let storedAt, expiresAt: Date
         let usesMediaURLExpiration: Bool
         var lastAccessedAt: Date
     }
@@ -453,8 +440,7 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
     private static let maximumMarkerLength = markers.map(\.count).max() ?? 0
     private(set) var buffer = Data()
     private var markerSearchStart = 0
-    private var scanIndex: Int?
-    private var objectStartIndex: Int?
+    private var scanIndex, objectStartIndex: Int?
     private var depth = 0
     private var isInsideString = false
     private var isEscaped = false
@@ -484,9 +470,7 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
                     isEscaped = false
                 } else if byte == UInt8(ascii: "\\") {
                     isEscaped = true
-                } else if byte == UInt8(ascii: "\"") {
-                    isInsideString = false
-                }
+                } else if byte == UInt8(ascii: "\"") { isInsideString = false }
             } else if byte == UInt8(ascii: "\"") {
                 isInsideString = true
             } else if byte == UInt8(ascii: "{") {
@@ -570,9 +554,7 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
                 taskBox.bind(task)
                 task.resume()
             }
-        } onCancel: {
-            taskBox.cancel()
-        }
+        } onCancel: { taskBox.cancel() }
     }
     func urlSession(
         _: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -688,18 +670,13 @@ private nonisolated final class BiliWebPagePlayInfoStreamingTaskBox: @unchecked 
 }
 
 nonisolated struct URLCacheStatistics: Sendable {
-    let memoryUsage: Int
-    let memoryCapacity: Int
-    let diskUsage: Int
-    let diskCapacity: Int
+    let memoryUsage, memoryCapacity, diskUsage, diskCapacity: Int
 }
 
 nonisolated struct BiliNetworkRetryPolicy: Sendable {
     let label: String
     let attempts: Int
-    let baseDelayNanoseconds: UInt64
-    let maxDelayNanoseconds: UInt64
-    let jitterNanoseconds: UInt64
+    let baseDelayNanoseconds, maxDelayNanoseconds, jitterNanoseconds: UInt64
     let retryStatusCodes: Set<Int>
     let retryMethods: Set<String>
     let retriesEmptyData: Bool
@@ -873,9 +850,7 @@ nonisolated enum BiliNetworkRetry {
                 taskBox.task = task
                 task.resume()
             }
-        } onCancel: {
-            taskBox.cancel()
-        }
+        } onCancel: { taskBox.cancel() }
     }
     private static func retryReason(data: Data, response: URLResponse, policy: BiliNetworkRetryPolicy) -> String? {
         if policy.retriesEmptyData, data.isEmpty { return "emptyData" }
@@ -1112,8 +1087,7 @@ nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
     private let lock = NSLock()
     private let dataSessionFactory: @Sendable () -> URLSession
     private let probeSessionFactory: @Sendable () -> URLSession
-    private var dataSession: BiliPlaybackNetworkSessionLease
-    private var probeSession: BiliPlaybackNetworkSessionLease
+    private var dataSession, probeSession: BiliPlaybackNetworkSessionLease
     init(
         dataSessionFactory: @escaping @Sendable () -> URLSession = { BiliURLSessionFactory.makePlaybackDataSession() },
         probeSessionFactory: @escaping @Sendable () -> URLSession = { BiliURLSessionFactory.makePlaybackProbeSession() }
@@ -1136,8 +1110,7 @@ nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
         return session
     }
     func refreshForNetworkPathChange() {
-        let oldDataSession: BiliPlaybackNetworkSessionLease
-        let oldProbeSession: BiliPlaybackNetworkSessionLease
+        let oldDataSession, oldProbeSession: BiliPlaybackNetworkSessionLease
         lock.lock()
         oldDataSession = dataSession
         oldProbeSession = probeSession
@@ -1149,8 +1122,7 @@ nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
 }
 
 nonisolated struct BiliAPIResponseCachePolicy: Sendable {
-    let freshTTL: TimeInterval
-    let staleTTL: TimeInterval
+    let freshTTL, staleTTL: TimeInterval
     init(freshTTL: TimeInterval, staleTTL: TimeInterval) {
         self.freshTTL = max(0, freshTTL)
         self.staleTTL = max(self.freshTTL, staleTTL)
@@ -1162,24 +1134,14 @@ nonisolated struct BiliAPIResponseCachePolicy: Sendable {
 }
 
 nonisolated struct BiliAPIResponseMemoryCacheStatistics: Sendable {
-    let count: Int
-    let estimatedBytes: Int
-    let byteCapacity: Int
-    let freshCount: Int
-    let staleCount: Int
-    let hits: Int
-    let staleHits: Int
-    let misses: Int
-    let stores: Int
-    let evictions: Int
+    let count, estimatedBytes, byteCapacity, freshCount, staleCount, hits, staleHits, misses, stores, evictions: Int
 }
 
 actor BiliAPIResponseMemoryCache {
     static let shared = BiliAPIResponseMemoryCache()
     private struct Entry {
         let data: Data
-        let freshUntil: Date
-        let staleUntil: Date
+        let freshUntil, staleUntil: Date
         var lastAccessedAt: Date
     }
     private let maxEntries = 128
@@ -1282,8 +1244,7 @@ actor BiliAPIResponseMemoryCache {
 }
 
 nonisolated struct ProgressiveMediaCacheKey: Hashable, Sendable {
-    let url: String
-    let rangeHeader: String
+    let url, rangeHeader: String
 }
 
 nonisolated struct ProgressiveMediaCacheResponse: Sendable {
@@ -1294,13 +1255,7 @@ nonisolated struct ProgressiveMediaCacheResponse: Sendable {
 }
 
 nonisolated struct ProgressiveMediaCacheStatistics: Sendable {
-    let entryCount: Int
-    let estimatedBytes: Int
-    let byteCapacity: Int
-    let hits: Int
-    let misses: Int
-    let stores: Int
-    let evictions: Int
+    let entryCount, estimatedBytes, byteCapacity, hits, misses, stores, evictions: Int
 }
 
 actor ProgressiveMediaSegmentCache {
@@ -1311,9 +1266,7 @@ actor ProgressiveMediaSegmentCache {
         let storedAt: Date
         var lastAccessedAt: Date
     }
-    private let byteCapacity: Int
-    private let itemLimit: Int
-    private let maxEntryBytes: Int
+    private let byteCapacity, itemLimit, maxEntryBytes: Int
     private let ttl: TimeInterval
     private var entries: [ProgressiveMediaCacheKey: Entry] = [:]
     private var estimatedBytes = 0
@@ -1394,36 +1347,20 @@ actor ProgressiveMediaSegmentCache {
 }
 
 nonisolated struct RemoteImageCacheStatistics: Sendable {
-    let memoryEntryCount: Int
-    let inFlightCount: Int
-    let memoryCostLimit: Int
-    let diskUsage: Int
-    let diskCapacity: Int
-    let hits: Int
-    let misses: Int
-    let stores: Int
-    let evictions: Int
-    let inFlightReuseCount: Int
-    let loadTaskCount: Int
+    let memoryEntryCount, inFlightCount, memoryCostLimit, diskUsage, diskCapacity, hits, misses, stores, evictions: Int
+    let inFlightReuseCount, loadTaskCount: Int
 }
 
 nonisolated struct RemoteImageDisplayCacheStatistics: Sendable {
-    let hits: Int
-    let misses: Int
+    let hits, misses: Int
 }
 
 nonisolated struct DanmakuSegmentCacheKey: Hashable, Sendable {
-    let cid: Int
-    let segmentIndex: Int
+    let cid, segmentIndex: Int
 }
 
 nonisolated struct TimedResourceCacheStatistics: Sendable {
-    let danmakuSegmentCount: Int
-    let estimatedBytes: Int
-    let byteCapacity: Int
-    let hits: Int
-    let misses: Int
-    let evictions: Int
+    let danmakuSegmentCount, estimatedBytes, byteCapacity, hits, misses, evictions: Int
 }
 
 actor DanmakuResourceCache {
@@ -1435,8 +1372,7 @@ actor DanmakuResourceCache {
         var lastAccessedAt: Date
     }
     private let ttl: TimeInterval
-    private let danmakuLimit: Int
-    private let byteCapacity: Int
+    private let danmakuLimit, byteCapacity: Int
     private var danmakuSegments: [DanmakuSegmentCacheKey: DanmakuEntry] = [:]
     private var closedByOwnerCIDs: Set<Int> = []
     private var estimatedBytes = 0

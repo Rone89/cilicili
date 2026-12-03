@@ -8,8 +8,7 @@ struct DynamicFeedScrollContent: View {
     @ObservedObject var viewModel: DynamicViewModel
     var topUploaderStripViewModel: DynamicViewModel? = nil
     let isLoggedIn: Bool
-    let contentWidth: CGFloat
-    let horizontalInset: CGFloat
+    let contentWidth, horizontalInset: CGFloat
     var trailingChromeClearance: CGFloat = 0
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var waterfallColumnCount: Int = 2

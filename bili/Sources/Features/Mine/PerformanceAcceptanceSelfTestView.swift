@@ -38,9 +38,7 @@ struct PerformanceAcceptanceSelfTestView: View {
                 }.padding(.vertical, 4)
                 Button(role: .destructive) {
                     runner.cancel()
-                } label: {
-                    Label("取消自测", systemImage: "stop.circle")
-                }
+                } label: { Label("取消自测", systemImage: "stop.circle") }
             } else {
                 Button {
                     didCopyReport = false

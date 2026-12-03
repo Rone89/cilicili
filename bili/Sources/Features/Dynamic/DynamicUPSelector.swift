@@ -40,9 +40,7 @@ struct DynamicUPSelector: View {
                         }
                     } else if searching, model.searchOwners.isEmpty {
                         Text("未找到匹配的已关注 UP 主").foregroundStyle(.secondary)
-                    } else if !searching, model.owners.isEmpty {
-                        Text("暂无关注的 UP 主").foregroundStyle(.secondary)
-                    }
+                    } else if !searching, model.owners.isEmpty { Text("暂无关注的 UP 主").foregroundStyle(.secondary) }
                 }
             }.searchable(
                 text: Binding(

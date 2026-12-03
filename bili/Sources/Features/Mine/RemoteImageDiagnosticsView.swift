@@ -49,9 +49,7 @@ struct RemoteImageDiagnosticsView: View {
             } label: {
                 Label("重置诊断数据", systemImage: "arrow.counterclockwise")
             }.disabled(isLoading)
-        } footer: {
-            Text("只统计数量和 CDN 节点名，不记录图片地址、图片内容或账号信息。重置不会清理图片缓存，也不会改变当前节点降级状态。")
-        }
+        } footer: { Text("只统计数量和 CDN 节点名，不记录图片地址、图片内容或账号信息。重置不会清理图片缓存，也不会改变当前节点降级状态。") }
     }
     private var cacheSection: some View {
         Section("缓存") {
@@ -74,9 +72,7 @@ struct RemoteImageDiagnosticsView: View {
                     value:
                         "\(ResourceCacheByteFormatter.bytes(cacheStatistics.diskUsage)) / \(ResourceCacheByteFormatter.bytes(cacheStatistics.diskCapacity))"
                 )
-            } else {
-                loadingRow
-            }
+            } else { loadingRow }
         }
     }
     private var cdnSection: some View {
@@ -91,9 +87,7 @@ struct RemoteImageDiagnosticsView: View {
                 LabeledContent("其他网络失败", value: cdnStatistics.otherFailureCount.formatted())
                 LabeledContent("取消", value: cdnStatistics.cancellationCount.formatted())
                 LabeledContent("自动切换", value: cdnStatistics.automaticSwitchCount.formatted())
-            } else {
-                loadingRow
-            }
+            } else { loadingRow }
         }
     }
     private var scrollSection: some View {
@@ -103,9 +97,7 @@ struct RemoteImageDiagnosticsView: View {
                 LabeledContent("滚动中可见请求放行", value: scrollStatistics.visibleBypassCount.formatted())
                 LabeledContent("滚动中后台预取延后", value: scrollStatistics.deferredPrefetchCount.formatted())
                 LabeledContent("当前抑制滚动容器", value: scrollStatistics.activeScopeCount.formatted())
-            } else {
-                loadingRow
-            }
+            } else { loadingRow }
         }
     }
     private var nodeSection: some View {
@@ -119,9 +111,7 @@ struct RemoteImageDiagnosticsView: View {
                         ).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-            } else {
-                loadingRow
-            }
+            } else { loadingRow }
         }
     }
     private var degradedNodeSection: some View {
@@ -134,9 +124,7 @@ struct RemoteImageDiagnosticsView: View {
                         LabeledContent(node.host, value: "剩余 \(Int(node.remainingTime.rounded(.up))) 秒")
                     }
                 }
-            } else {
-                loadingRow
-            }
+            } else { loadingRow }
         }
     }
     private var loadingRow: some View {

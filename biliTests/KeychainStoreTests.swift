@@ -129,9 +129,7 @@ import XCTest
     }
     @MainActor private final class SecurityStub {
         var values: [String: Data] = [:]
-        var updateFailure: OSStatus?
-        var addFailure: OSStatus?
-        var deleteFailure: OSStatus?
+        var updateFailure, addFailure, deleteFailure: OSStatus?
         var readFailures: [String: OSStatus] = [:]
         var lastAccessibility: String?
         var addCalls = 0

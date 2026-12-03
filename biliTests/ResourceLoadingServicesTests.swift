@@ -12,9 +12,7 @@ final class ResourceLoadingServicesTests: XCTestCase {
     override func tearDown() {
         if let previousCodecPreference {
             UserDefaults.standard.set(previousCodecPreference, forKey: VideoCodecPreference.storageKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: VideoCodecPreference.storageKey)
-        }
+        } else { UserDefaults.standard.removeObject(forKey: VideoCodecPreference.storageKey) }
         super.tearDown()
     }
     func testRetryAfterHonorsShortWaitAndStopsWhenWaitExceedsBudget() throws {
@@ -233,9 +231,7 @@ final class ResourceLoadingServicesTests: XCTestCase {
         defer {
             if let previousCodecPreference {
                 defaults.set(previousCodecPreference, forKey: VideoCodecPreference.storageKey)
-            } else {
-                defaults.removeObject(forKey: VideoCodecPreference.storageKey)
-            }
+            } else { defaults.removeObject(forKey: VideoCodecPreference.storageKey) }
         }
         let json = """
             {

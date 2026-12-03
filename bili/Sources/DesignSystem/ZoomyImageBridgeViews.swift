@@ -70,9 +70,7 @@ nonisolated enum ZoomySourceVisibilityPolicy {
         let convertedFrame: CGRect
         if let window = container.window {
             convertedFrame = container.convert(windowFrame, from: window).integral
-        } else {
-            convertedFrame = windowFrame.integral
-        }
+        } else { convertedFrame = windowFrame.integral }
         let visible = convertedFrame.intersection(container.bounds.inset(by: container.safeAreaInsets))
         return ZoomySourceVisibilityPolicy.isUsableSource(rect: convertedFrame, visibleRect: visible)
             ? convertedFrame : nil

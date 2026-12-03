@@ -27,17 +27,14 @@ enum PlayerPlaybackContentMode: String, Equatable, Sendable {
 
 struct PlayerStreamSource: Equatable, Sendable {
     let metricsID: String
-    let videoURL: URL?
-    let audioURL: URL?
-    let videoStream: DASHStream?
-    let audioStream: DASHStream?
+    let videoURL, audioURL: URL?
+    let videoStream, audioStream: DASHStream?
     let alternateVideoRenditions: [PlayerVideoRenditionSource]
     let referer: String
     let httpHeaders: [String: String]
     let title: String
     let durationHint: TimeInterval?
-    let isLiveStream: Bool
-    let isLiveHLS: Bool
+    let isLiveStream, isLiveHLS: Bool
     let liveHLSFormat: String?
     let resumeTime: TimeInterval
     let dynamicRange: BiliVideoDynamicRange
@@ -54,8 +51,7 @@ struct PlayerStreamSource: Equatable, Sendable {
 }
 
 struct PlayerBufferedRange: Equatable, Sendable {
-    let start: TimeInterval
-    let end: TimeInterval
+    let start, end: TimeInterval
     var duration: TimeInterval { max(end - start, 0) }
     func intersectionDuration(from lowerBound: TimeInterval, to upperBound: TimeInterval) -> TimeInterval {
         let intersectionStart = max(start, lowerBound)
@@ -65,12 +61,10 @@ struct PlayerBufferedRange: Equatable, Sendable {
 }
 
 struct PlayerPlaybackSnapshot: Equatable, Sendable {
-    let currentTime: TimeInterval?
-    let renderedVideoTime: TimeInterval?
+    let currentTime, renderedVideoTime: TimeInterval?
     let requiresRenderedVideoTimeForRecovery: Bool
     let duration: TimeInterval?
-    let isPlaying: Bool
-    let isSeekable: Bool
+    let isPlaying, isSeekable: Bool
     let bufferedRanges: [PlayerBufferedRange]
     let bufferObservationAvailable: Bool
     init(
@@ -130,28 +124,19 @@ struct PlayerEngineDiagnostics: Equatable, Sendable {
     var playbackContentMode: PlayerPlaybackContentMode = .video
     var decodePath: DecodePath
     var playbackPipeline: PlaybackPipeline
-    var codec: String?
-    var videoCodecIdentifier: String?
-    var audioCodecIdentifier: String?
-    var videoCodecid: Int?
-    var audioCodecid: Int?
-    var resolution: String?
-    var frameRate: String?
+    var codec, videoCodecIdentifier, audioCodecIdentifier: String?
+    var videoCodecid, audioCodecid: Int?
+    var resolution, frameRate: String?
     var bandwidth: Int?
     var dynamicRange: BiliVideoDynamicRange
-    var isDASH: Bool
-    var usesLocalHLSBridge: Bool
-    var localPlaylistURL: String?
-    var sourceVideoHost: String?
-    var sourceAudioHost: String?
+    var isDASH, usesLocalHLSBridge: Bool
+    var localPlaylistURL, sourceVideoHost, sourceAudioHost: String?
     var cellularBiliTrafficCompatibility: CellularBiliTrafficCompatibility.RuntimeState = .inactive
     var hlsVideoVariantCount: Int
     var hlsVideoVariantQualities: [Int]
     var hlsVideoVariantDetails: [String]
-    var preferredForwardBufferDuration: TimeInterval?
-    var maxBufferDuration: TimeInterval?
-    var asynchronousDecompressionEnabled: Bool
-    var hardwareDecodeRequested: Bool
+    var preferredForwardBufferDuration, maxBufferDuration: TimeInterval?
+    var asynchronousDecompressionEnabled, hardwareDecodeRequested: Bool
     var isHardwareDecodeCompatible: Bool?
     var environmentSummary: String?
     static let empty = PlayerEngineDiagnostics(
@@ -267,11 +252,8 @@ struct PlayerQualityControls {
 }
 
 struct PlayerQualityControlItem: Identifiable {
-    let id: String
-    let title: String
-    let systemImage: String
-    let isSelected: Bool
-    let isDisabled: Bool
+    let id, title, systemImage: String
+    let isSelected, isDisabled: Bool
     let action: @MainActor () -> Void
 }
 
@@ -456,12 +438,10 @@ enum PlayerMetricsLog {
     nonisolated static let signposter = OSSignposter(logger: logger)
     private static let diagnosticsFileName = "player-diagnostics.log"
     struct RelatedCandidateClickContext: Sendable {
-        let traceID: String
-        let bvid: String
+        let traceID, bvid: String
         let cid: Int
         let clickedAt: CFTimeInterval
-        let state: String
-        let source: String
+        let state, source: String
         let requestedQuality: Int?
         let requestedCodec: String?
     }
@@ -474,13 +454,11 @@ enum PlayerMetricsLog {
         @MainActor private static var latestRelatedTraceByCandidate: [String: String] = [:]
         @MainActor private static var relatedPrefetchTraceIDsByEvent: [String: Set<String>] = [:]
         private struct RelatedCandidateTrace {
-            let traceID: String
-            let bvid: String
+            let traceID, bvid: String
             let cid: Int
             let source: String
             let createdAt: CFTimeInterval
-            var visibleAt: CFTimeInterval?
-            var selectedAt: CFTimeInterval?
+            var visibleAt, selectedAt: CFTimeInterval?
             let requestedQuality: Int?
             let requestedCodec: String?
             var state: String
@@ -715,9 +693,7 @@ enum PlayerMetricsLog {
                 if let removed = relatedCandidateTraces.removeValue(forKey: removedID),
                     latestRelatedTraceByCandidate[relatedCandidateKey(bvid: removed.bvid, cid: removed.cid)]
                         == removedID
-                {
-                    latestRelatedTraceByCandidate[relatedCandidateKey(bvid: removed.bvid, cid: removed.cid)] = nil
-                }
+                { latestRelatedTraceByCandidate[relatedCandidateKey(bvid: removed.bvid, cid: removed.cid)] = nil }
             }
         }
     #endif
@@ -993,8 +969,7 @@ struct PlayerPerformanceEvent: Identifiable, Equatable {
     let date = Date()
     let kind: Kind
     let metricsID: String
-    let title: String?
-    let message: String?
+    let title, message: String?
 }
 
 struct PlayerPerformanceTimelineEntry: Identifiable, Equatable {
@@ -1014,40 +989,19 @@ struct PlayerPerformanceSampleGroup: Identifiable, Equatable {
     static let minimumReliableSampleCount = 5
     let id: String
     let quality: Int?
-    let cdnKey: String
-    let cdnTitle: String
-    let networkKey: String
-    let networkTitle: String
-    let startupSourceKey: String
-    let startupSourceTitle: String
-    let codecKey: String
-    let codecTitle: String
+    let cdnKey, cdnTitle, networkKey, networkTitle, startupSourceKey, startupSourceTitle, codecKey, codecTitle: String
     let avPlayerStartupPathOptimizationExperimentEnabled: Bool?
-    let playerCreationModeKey: String
-    let playerCreationModeTitle: String
-    let piliPlusStylePlayURLSelectionExperimentEnabled: Bool?
-    let relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
+    let playerCreationModeKey, playerCreationModeTitle: String
+    let piliPlusStylePlayURLSelectionExperimentEnabled, relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
     let relatedStartupPackageWarmupExperimentEnabled: Bool?
-    let playURLSelectionStrategyKey: String
-    let playURLSelectionStrategyTitle: String
+    let playURLSelectionStrategyKey, playURLSelectionStrategyTitle: String
     let sampleCount: Int
     let lastUpdatedAt: Date
-    let averageDetailMilliseconds: Int?
-    let averagePlayURLMilliseconds: Int?
-    let averagePrepareMilliseconds: Int?
-    let averageFirstFrameMilliseconds: Int?
-    let p50FirstFrameMilliseconds: Int?
-    let p90FirstFrameMilliseconds: Int?
-    let averagePlayerFirstFrameMilliseconds: Int?
-    let averageSeekRecoveryMilliseconds: Int?
-    let averageSeekBufferReadyCoveragePercent: Int?
-    let averageObservedBitrateKilobitsPerSecond: Int?
-    let slowStartupCount: Int
-    let failedCount: Int
-    let bufferCount: Int
-    let seekCount: Int
-    let seekRecoverySlowCount: Int
-    let accessLogStallCount: Int
+    let averageDetailMilliseconds, averagePlayURLMilliseconds, averagePrepareMilliseconds: Int?
+    let averageFirstFrameMilliseconds, p50FirstFrameMilliseconds, p90FirstFrameMilliseconds: Int?
+    let averagePlayerFirstFrameMilliseconds, averageSeekRecoveryMilliseconds: Int?
+    let averageSeekBufferReadyCoveragePercent, averageObservedBitrateKilobitsPerSecond: Int?
+    let slowStartupCount, failedCount, bufferCount, seekCount, seekRecoverySlowCount, accessLogStallCount: Int
     let speedBoostInterruptionCount: Int
     var qualityTitle: String {
         guard let quality else { return "未知画质" }
@@ -1097,22 +1051,12 @@ struct PlayerPerformanceSampleGroup: Identifiable, Equatable {
 private struct PlayerPerformanceSampleGroupAccumulator {
     let id: String
     let quality: Int?
-    let cdnKey: String
-    let cdnTitle: String
-    let networkKey: String
-    let networkTitle: String
-    let startupSourceKey: String
-    let startupSourceTitle: String
-    let codecKey: String
-    let codecTitle: String
+    let cdnKey, cdnTitle, networkKey, networkTitle, startupSourceKey, startupSourceTitle, codecKey, codecTitle: String
     let avPlayerStartupPathOptimizationExperimentEnabled: Bool?
-    let playerCreationModeKey: String
-    let playerCreationModeTitle: String
-    let piliPlusStylePlayURLSelectionExperimentEnabled: Bool?
-    let relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
+    let playerCreationModeKey, playerCreationModeTitle: String
+    let piliPlusStylePlayURLSelectionExperimentEnabled, relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
     let relatedStartupPackageWarmupExperimentEnabled: Bool?
-    let playURLSelectionStrategyKey: String
-    let playURLSelectionStrategyTitle: String
+    let playURLSelectionStrategyKey, playURLSelectionStrategyTitle: String
     var sampleCount = 0
     var lastUpdatedAt = Date.distantPast
     var detailSum = 0
@@ -1222,60 +1166,36 @@ private struct PlayerPerformancePersistedSession: Codable, Equatable, Sendable {
     let id: String
     var title: String?
     var lastUpdatedAt: Date
-    var detailLoadMilliseconds: Int?
-    var playURLMilliseconds: Int?
-    var mediaPreparedMilliseconds: Int?
-    var prepareMilliseconds: Int?
+    var detailLoadMilliseconds, playURLMilliseconds, mediaPreparedMilliseconds, prepareMilliseconds: Int?
     var resumeApplyMilliseconds: Int?
-    var resumeRecoveryCount: Int
-    var resumeRecoverySlowCount: Int
+    var resumeRecoveryCount, resumeRecoverySlowCount: Int
     var lastResumeRecoveryMilliseconds: Int?
     var manualResumeRecoveryMessage: String?
-    var firstFrameTotalMilliseconds: Int?
-    var firstFramePlayerMilliseconds: Int?
-    var bufferCount: Int
-    var seekCount: Int
-    var seekRecoveryCount: Int
-    var seekRecoverySlowCount: Int
+    var firstFrameTotalMilliseconds, firstFramePlayerMilliseconds: Int?
+    var bufferCount, seekCount, seekRecoveryCount, seekRecoverySlowCount: Int
     var lastSeekRecoveryMilliseconds: Int?
-    var speedBoostCount: Int
-    var speedBoostInterruptionCount: Int
-    var startupGapMessage: String?
-    var startupBreakdownMessage: String?
-    var hlsStartupMessage: String?
-    var startupSchedulerMessage: String?
+    var speedBoostCount, speedBoostInterruptionCount: Int
+    var startupGapMessage, startupBreakdownMessage, hlsStartupMessage, startupSchedulerMessage: String?
     var relatedPrefetchTraceMessage: String?
-    var startupQuality: Int?
-    var startupTargetQuality: Int?
-    var startupCodec: String?
-    var startupDecisionMessage: String?
-    var startupCDNKey: String?
-    var startupCDNTitle: String?
-    var startupNetworkKey: String?
+    var startupQuality, startupTargetQuality: Int?
+    var startupCodec, startupDecisionMessage, startupCDNKey, startupCDNTitle, startupNetworkKey: String?
     var startupNetworkTitle: String?
     var avPlayerStartupPathOptimizationExperimentEnabled: Bool?
     var startupPlayerCreationMode: String?
-    var piliPlusStylePlayURLSelectionExperimentEnabled: Bool?
-    var relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
+    var piliPlusStylePlayURLSelectionExperimentEnabled, relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
     var relatedStartupPackageWarmupExperimentEnabled: Bool?
-    var startupSource: String?
-    var startupPlayURLSource: String?
+    var startupSource, startupPlayURLSource: String?
     var startupPlayURLVariantCount: Int?
     var startupRoutePlanState: String?
     var startupRoutePlanMilliseconds: Int?
     var startupRoutePrebuildState: String?
     var startupRoutePrebuildMilliseconds: Int?
-    var startupPackageRoutePlanState: String?
-    var startupPackageRangeState: String?
-    var startupRangeWarmState: String?
+    var startupPackageRoutePlanState, startupPackageRangeState, startupRangeWarmState: String?
     var startupRangeWarmMilliseconds: Int?
     var startupPackageMessage: String?
     var lastSeekBufferReadyCoveragePercent: Int?
-    var accessLogMessage: String?
-    var decodeLogMessage: String?
-    var observedBitrateKilobitsPerSecond: Int?
-    var indicatedBitrateKilobitsPerSecond: Int?
-    var accessLogStallCount: Int?
+    var accessLogMessage, decodeLogMessage: String?
+    var observedBitrateKilobitsPerSecond, indicatedBitrateKilobitsPerSecond, accessLogStallCount: Int?
     var accessLogTransferMilliseconds: Int?
     var accessLogBytesTransferred: Int64?
     var accessLogMediaRequestCount: Int?
@@ -1423,28 +1343,12 @@ private actor PlayerPerformanceSessionPersistenceWriter {
 struct PlayerStartupPerformanceSample: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let date: Date
-    let firstFrameTotalMilliseconds: Int?
-    let firstFramePlayerMilliseconds: Int?
-    let prepareToFrameMilliseconds: Int?
-    let playToFrameMilliseconds: Int?
-    let endpointMilliseconds: Int?
-    let layerMilliseconds: Int?
-    let readyMilliseconds: Int?
-    let renderMilliseconds: Int?
-    let decodedMilliseconds: Int?
-    let ksRenderMilliseconds: Int?
-    let ffmpegMilliseconds: Int?
-    let ffmpegOpenMilliseconds: Int?
-    let ffmpegFindMilliseconds: Int?
-    let ffmpegReadyMilliseconds: Int?
-    let frameDecodedMilliseconds: Int?
-    let frameFetchedMilliseconds: Int?
-    let displayEnqueueMilliseconds: Int?
-    let metalDrawMilliseconds: Int?
-    let probe: String?
-    let codec: String?
-    let frameRate: String?
-    let resolution: String?
+    let firstFrameTotalMilliseconds, firstFramePlayerMilliseconds, prepareToFrameMilliseconds: Int?
+    let playToFrameMilliseconds, endpointMilliseconds, layerMilliseconds, readyMilliseconds, renderMilliseconds: Int?
+    let decodedMilliseconds, ksRenderMilliseconds, ffmpegMilliseconds, ffmpegOpenMilliseconds: Int?
+    let ffmpegFindMilliseconds, ffmpegReadyMilliseconds, frameDecodedMilliseconds, frameFetchedMilliseconds: Int?
+    let displayEnqueueMilliseconds, metalDrawMilliseconds: Int?
+    let probe, codec, frameRate, resolution: String?
     let breakdownMessage: String
     init(
         date: Date = Date(), firstFrameTotalMilliseconds: Int?, firstFramePlayerMilliseconds: Int?,
@@ -1487,27 +1391,15 @@ struct PlayerPerformanceSession: Identifiable, Equatable {
     let id: String
     var metricsID: String { id }
     var title: String?
-    var openedAt: Date?
-    var detailStartedAt: Date?
-    var playURLStartedAt: Date?
-    var playURLLoadedAt: Date?
-    var playerCreatedAt: Date?
-    var prepareStartedAt: Date?
-    var prepareReturnedAt: Date?
-    var playRequestedAt: Date?
-    var firstFrameAt: Date?
+    var openedAt, detailStartedAt, playURLStartedAt, playURLLoadedAt, playerCreatedAt, prepareStartedAt: Date?
+    var prepareReturnedAt, playRequestedAt, firstFrameAt: Date?
     var lastUpdatedAt = Date()
     var eventCount = 0
-    var detailLoadMilliseconds: Int?
-    var playURLMilliseconds: Int?
-    var mediaPreparedMilliseconds: Int?
-    var prepareMilliseconds: Int?
+    var detailLoadMilliseconds, playURLMilliseconds, mediaPreparedMilliseconds, prepareMilliseconds: Int?
     var resumeApplyMilliseconds: Int?
     var resumeRecoveryCount = 0
     var resumeRecoverySlowCount = 0
-    var lastResumeRecoveryMilliseconds: Int?
-    var firstFrameTotalMilliseconds: Int?
-    var firstFramePlayerMilliseconds: Int?
+    var lastResumeRecoveryMilliseconds, firstFrameTotalMilliseconds, firstFramePlayerMilliseconds: Int?
     var bufferCount = 0
     var seekCount = 0
     var seekRecoveryCount = 0
@@ -1515,60 +1407,32 @@ struct PlayerPerformanceSession: Identifiable, Equatable {
     var lastSeekRecoveryMilliseconds: Int?
     var speedBoostCount = 0
     var speedBoostInterruptionCount = 0
-    var lastBufferMessage: String?
-    var networkMessage: String?
-    var hlsStartupMessage: String?
-    var startupSchedulerMessage: String?
-    var relatedPrefetchTraceMessage: String?
-    var accessLogMessage: String?
-    var decodeLogMessage: String?
-    var observedBitrateKilobitsPerSecond: Int?
-    var indicatedBitrateKilobitsPerSecond: Int?
-    var accessLogStallCount: Int?
+    var lastBufferMessage, networkMessage, hlsStartupMessage, startupSchedulerMessage: String?
+    var relatedPrefetchTraceMessage, accessLogMessage, decodeLogMessage: String?
+    var observedBitrateKilobitsPerSecond, indicatedBitrateKilobitsPerSecond, accessLogStallCount: Int?
     var accessLogTransferMilliseconds: Int?
     var accessLogBytesTransferred: Int64?
     var accessLogMediaRequestCount: Int?
-    var mediaCacheMessage: String?
-    var manifestStageMessage: String?
-    var qualitySupplementMessage: String?
-    var resumeDecisionMessage: String?
-    var resumeRecoveryMessage: String?
-    var manualResumeRecoveryMessage: String?
-    var seekMessage: String?
-    var seekRecoveryMessage: String?
-    var speedBoostMessage: String?
+    var mediaCacheMessage, manifestStageMessage, qualitySupplementMessage, resumeDecisionMessage: String?
+    var resumeRecoveryMessage, manualResumeRecoveryMessage, seekMessage, seekRecoveryMessage, speedBoostMessage: String?
     var playbackRecoveryCount = 0
     var playbackRecoveryFailureCount = 0
-    var playbackRecoveryMessage: String?
-    var cdnHostMessage: String?
-    var selectedQualityMessage: String?
-    var detailSourceMessage: String?
-    var prepareStageMessage: String?
-    var startupGapMessage: String?
-    var startupBreakdownMessage: String?
-    var startupQuality: Int?
-    var startupTargetQuality: Int?
-    var startupCodec: String?
-    var startupDecisionMessage: String?
-    var startupCDNKey: String?
-    var startupCDNTitle: String?
-    var startupNetworkKey: String?
+    var playbackRecoveryMessage, cdnHostMessage, selectedQualityMessage, detailSourceMessage: String?
+    var prepareStageMessage, startupGapMessage, startupBreakdownMessage: String?
+    var startupQuality, startupTargetQuality: Int?
+    var startupCodec, startupDecisionMessage, startupCDNKey, startupCDNTitle, startupNetworkKey: String?
     var startupNetworkTitle: String?
     var avPlayerStartupPathOptimizationExperimentEnabled: Bool?
     var startupPlayerCreationMode: String?
-    var piliPlusStylePlayURLSelectionExperimentEnabled: Bool?
-    var relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
+    var piliPlusStylePlayURLSelectionExperimentEnabled, relatedEarlyPlayURLPrefetchExperimentEnabled: Bool?
     var relatedStartupPackageWarmupExperimentEnabled: Bool?
-    var startupSource: String?
-    var startupPlayURLSource: String?
+    var startupSource, startupPlayURLSource: String?
     var startupPlayURLVariantCount: Int?
     var startupRoutePlanState: String?
     var startupRoutePlanMilliseconds: Int?
     var startupRoutePrebuildState: String?
     var startupRoutePrebuildMilliseconds: Int?
-    var startupPackageRoutePlanState: String?
-    var startupPackageRangeState: String?
-    var startupRangeWarmState: String?
+    var startupPackageRoutePlanState, startupPackageRangeState, startupRangeWarmState: String?
     var startupRangeWarmMilliseconds: Int?
     var startupPackageMessage: String?
     var lastSeekBufferReadyCoveragePercent: Int?
@@ -1731,11 +1595,8 @@ enum PlayerPerformanceCopyTextFormatter {
         return redactedDiagnosticText(lines.joined(separator: "\n"))
     }
     private struct SampleMetricSummary {
-        let id: String
-        let title: String
-        let minimumMilliseconds: Int
-        let averageMilliseconds: Int
-        let maximumMilliseconds: Int
+        let id, title: String
+        let minimumMilliseconds, averageMilliseconds, maximumMilliseconds: Int
     }
     private static func latestSampleValue(
         _ samples: [PlayerStartupPerformanceSample], _ keyPath: KeyPath<PlayerStartupPerformanceSample, String?>
@@ -2029,9 +1890,7 @@ enum PlayerPerformanceCopyTextFormatter {
             session.prepareReturnedAt = event.date
             if let start = session.prepareStartedAt {
                 session.prepareMilliseconds = Self.milliseconds(from: start, to: event.date)
-            } else {
-                session.prepareMilliseconds = Self.firstMilliseconds(in: event.message)
-            }
+            } else { session.prepareMilliseconds = Self.firstMilliseconds(in: event.message) }
         case .playRequested:
             guard session.firstFrameTotalMilliseconds == nil else { break }
             session.playRequestedAt = session.playRequestedAt ?? event.date
@@ -2128,9 +1987,7 @@ enum PlayerPerformanceCopyTextFormatter {
         case .resumeDecision:
             if event.message?.contains("player applied") == true,
                 let applyMilliseconds = Self.firstMilliseconds(in: event.message)
-            {
-                session.resumeApplyMilliseconds = applyMilliseconds
-            }
+            { session.resumeApplyMilliseconds = applyMilliseconds }
             session.resumeDecisionMessage = Self.appendDiagnosticMessage(
                 session.resumeDecisionMessage, event.message, maxParts: 5)
         case .resumeRecovery:
@@ -2153,9 +2010,7 @@ enum PlayerPerformanceCopyTextFormatter {
                 let tokens = Self.keyValueTokens(in: event.message ?? "")
                 session.lastSeekBufferReadyCoveragePercent =
                     Self.percentageValue(for: "coverage", in: tokens) ?? session.lastSeekBufferReadyCoveragePercent
-            } else if !isScrubInteraction {
-                session.seekCount += 1
-            }
+            } else if !isScrubInteraction { session.seekCount += 1 }
             session.seekMessage = Self.appendDiagnosticMessage(session.seekMessage, event.message, maxParts: 16)
         case .seekRecovery:
             session.seekRecoveryCount += 1
@@ -2177,9 +2032,7 @@ enum PlayerPerformanceCopyTextFormatter {
             session.playbackRecoveryCount += 1
             if event.message?.contains("status=failed") == true || event.message?.contains("status=ignored") == true
                 || event.message?.contains("status=exhausted") == true
-            {
-                session.playbackRecoveryFailureCount += 1
-            }
+            { session.playbackRecoveryFailureCount += 1 }
             session.playbackRecoveryMessage = Self.appendDiagnosticMessage(
                 session.playbackRecoveryMessage, event.message, maxParts: 6)
         case .failed: session.failureMessage = event.message
@@ -2644,9 +2497,7 @@ enum PlayerPerformanceCopyTextFormatter {
         } else if value.hasSuffix("s") {
             value.removeLast()
             multiplier = 1_000
-        } else {
-            multiplier = 1
-        }
+        } else { multiplier = 1 }
         guard let number = Double(value) else { return nil }
         return Int((number * multiplier).rounded())
     }
@@ -2700,9 +2551,7 @@ enum PlayerPerformanceCopyTextFormatter {
                 return !pinnedKeys.contains(key)
             }) {
                 parts.remove(at: removableIndex)
-            } else {
-                parts.removeFirst()
-            }
+            } else { parts.removeFirst() }
         }
         return parts.joined(separator: " | ")
     }

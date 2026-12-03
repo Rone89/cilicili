@@ -7,8 +7,7 @@ import UIKit
     static let shared = CommentTranslationStore()
     struct Entry: Equatable {
         var translatedContent: CommentContent?
-        var showsTranslated: Bool
-        var isLoading: Bool
+        var showsTranslated, isLoading: Bool
     }
     @Published private var entries: [Int: Entry] = [:]
     let translationToggledPublisher = PassthroughSubject<Int, Never>()
@@ -87,9 +86,7 @@ struct CommentRichMetadataView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let voteOption = comment.voteOption,
                     !voteOption.desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                {
-                    voteOptionRow(voteOption)
-                }
+                { voteOptionRow(voteOption) }
                 if let vote = embeddedVote, !vote.title.isEmpty || vote.id > 0 { voteCardView(vote) }
                 if hasCardLabels {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -132,9 +129,7 @@ struct CommentRichMetadataView: View {
             } label: {
                 content
             }.buttonStyle(.plain).dynamicCommentHitArea(.control)
-        } else {
-            content
-        }
+        } else { content }
     }
     private func voteCardView(_ vote: CommentVoteRef) -> some View {
         let voteURL =
@@ -170,9 +165,7 @@ struct CommentRichMetadataView: View {
             } label: {
                 chip
             }.buttonStyle(.plain).dynamicCommentHitArea(.control)
-        } else {
-            chip
-        }
+        } else { chip }
     }
 }
 
@@ -231,9 +224,7 @@ struct CommentTranslatableBodyView: View {
             HStack(spacing: 4) {
                 if isLoading {
                     ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "translate").font(.caption2.weight(.semibold))
-                }
+                } else { Image(systemName: "translate").font(.caption2.weight(.semibold)) }
                 Text(isTranslated ? "查看原文" : "翻译").font(.caption.weight(.medium))
             }.foregroundStyle(isTranslated ? appTintColor : CommentPalette.secondaryMeta).padding(.vertical, 2)
         }.buttonStyle(.plain).disabled(isLoading).dynamicCommentHitArea(.control)
@@ -256,9 +247,7 @@ struct CommentEmotePreviewSheet: View {
                     ).frame(width: 112, height: 112)
                     if let loadedImage {
                         Image(uiImage: loadedImage).resizable().scaledToFit().frame(width: 88, height: 88)
-                    } else {
-                        ProgressView()
-                    }
+                    } else { ProgressView() }
                 }.padding(.top, 8)
                 VStack(spacing: 4) {
                     Text(item.token).font(.headline)
@@ -290,9 +279,7 @@ struct CommentEmotePreviewSheet: View {
                 let targetURL = item.animatedURL ?? item.imageURL
                 if let image = await RemoteImageCache.shared.load(url: targetURL, scale: 3, targetPixelSize: 264) {
                     loadedImage = image
-                } else {
-                    loadedImage = BiliEmoteImageStore.shared.cachedImage(for: item.imageURL)
-                }
+                } else { loadedImage = BiliEmoteImageStore.shared.cachedImage(for: item.imageURL) }
             }
         }.presentationDetents([.height(290), .medium]).presentationDragIndicator(.visible)
     }
@@ -428,9 +415,7 @@ struct CommentShareCardSheet: View {
             Group {
                 if let avatarImage {
                     Image(uiImage: avatarImage).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.tertiary)
-                }
+                } else { Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.tertiary) }
             }.frame(width: 34, height: 34).clipShape(Circle())
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
@@ -483,9 +468,7 @@ struct CommentShareCardSheet: View {
                 Haptics.success()
                 onToast("已保存评论卡片到相册")
                 dismiss()
-            } else {
-                onToast("请允许保存图片到相册权限")
-            }
+            } else { onToast("请允许保存图片到相册权限") }
         }
     }
 }

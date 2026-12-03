@@ -18,9 +18,7 @@ struct VideoDetailInfoBlock: View {
                 VideoDetailResolvedInfoContent(
                     store: store, isExpanded: defaultExpanded ? .constant(true) : $isExpanded,
                     allowsCollapse: !defaultExpanded)
-            } else {
-                VideoDetailInfoLoadingPlaceholder(titleText: store.titleText, isExpanded: defaultExpanded)
-            }
+            } else { VideoDetailInfoLoadingPlaceholder(titleText: store.titleText, isExpanded: defaultExpanded) }
         }.onChange(of: store.videoIdentity) { oldValue, newValue in
             guard !oldValue.isEmpty, oldValue != newValue else { return }
             isExpanded = defaultExpanded

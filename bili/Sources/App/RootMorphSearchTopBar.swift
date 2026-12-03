@@ -3,15 +3,8 @@ import UIKit
 
 /// 搜索页与「我的」页共用的根顶栏配置：控制标题、搜索按钮、输入框与取消按钮的文案和标识。
 struct RootMorphSearchTopBarConfiguration {
-    let title: String
-    let titleAccessibilityID: String
-    let searchPrompt: String
-    let searchButtonAccessibilityLabel: String
-    let searchButtonAccessibilityID: String
-    let fieldAccessibilityID: String
-    let clearAccessibilityID: String
-    let cancelAccessibilityID: String
-    let trailingExpandedGlassID: String
+    let title, titleAccessibilityID, searchPrompt, searchButtonAccessibilityLabel, searchButtonAccessibilityID: String
+    let fieldAccessibilityID, clearAccessibilityID, cancelAccessibilityID, trailingExpandedGlassID: String
     let containerWidth: CGFloat
     let dismissesFocusOnNonEmptySubmit: Bool
 }
@@ -48,9 +41,7 @@ struct RootMorphSearchTopBar<CompactAccessory: View, ExpandedAccessory: View>: V
         Group {
             if isRootTabContent {
                 rootMorphBar
-            } else {
-                morphControlsGroup(expandedFieldWidth: pushedExpandedWidth, showsHiddenPageSwitcher: false)
-            }
+            } else { morphControlsGroup(expandedFieldWidth: pushedExpandedWidth, showsHiddenPageSwitcher: false) }
         }.animation(.smooth(duration: 0.4), value: isSearching).onAppear {
             if hasNonEmptySearchText, !isSearching { isSearching = true }
         }.onChange(of: searchText) { _, _ in
@@ -60,9 +51,7 @@ struct RootMorphSearchTopBar<CompactAccessory: View, ExpandedAccessory: View>: V
         ) { wasFocused, isFocused in
             if isFocused {
                 hasAcquiredSearchFocus = true
-            } else if wasFocused, isSearching, hasAcquiredSearchFocus, !hasNonEmptySearchText {
-                collapseEmptySearch()
-            }
+            } else if wasFocused, isSearching, hasAcquiredSearchFocus, !hasNonEmptySearchText { collapseEmptySearch() }
         }
     }
     private var rootMorphBar: some View {
@@ -188,9 +177,7 @@ struct RootMorphSearchTopBar<CompactAccessory: View, ExpandedAccessory: View>: V
 struct RootMorphSearchQueryField: View {
     @Binding var searchText: String
     var isSearchFocused: FocusState<Bool>.Binding
-    let prompt: String
-    let fieldAccessibilityID: String
-    let clearAccessibilityID: String
+    let prompt, fieldAccessibilityID, clearAccessibilityID: String
     let dismissesFocusOnNonEmptySubmit: Bool
     let onSubmit: () -> Void
     var body: some View {

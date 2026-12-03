@@ -4,9 +4,7 @@ extension MinePlaybackSettingsView {
     var activePlaybackCDNProbeSnapshot: PlaybackCDNProbeSnapshot? {
         if let playbackCDNSettingsSnapshot,
             playbackCDNSettingsContextKey == libraryStore.currentPlaybackCDNProbeContextKey
-        {
-            return playbackCDNSettingsSnapshot
-        }
+        { return playbackCDNSettingsSnapshot }
         return libraryStore.playbackCDNProbeSnapshotForCurrentContext
     }
     var playbackCDNProbeRefreshIntervalTitle: String {
@@ -62,9 +60,7 @@ extension MinePlaybackSettingsView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(snapshot.results) { result in playbackCDNProbeResultRow(result) }
                     }.padding(.top, 4)
-                } label: {
-                    Label("CDN 测速排行", systemImage: "list.number").font(.caption)
-                }
+                } label: { Label("CDN 测速排行", systemImage: "list.number").font(.caption) }
             }.padding(.vertical, 2)
         }
     }

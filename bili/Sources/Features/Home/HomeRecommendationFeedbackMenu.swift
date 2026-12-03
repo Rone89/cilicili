@@ -2,9 +2,7 @@ import SwiftUI
 import UIKit
 
 struct HomeRecommendationFeedbackActions {
-    let canSubmit: Bool
-    let canSynchronizeBlock: Bool
-    let isBusy: Bool
+    let canSubmit, canSynchronizeBlock, isBusy: Bool
     let submit: (VideoItem, RecommendationFeedbackKind, RecommendationFeedbackReason) async -> Void
     let block: (VideoOwner, Bool) async -> Void
 }
@@ -50,9 +48,7 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
                     if let feedback = video.recommendationFeedback { reasonButtons(feedback, actions: actions) }
                     Button("取消", role: .cancel) {}
                 }
-        } else {
-            content
-        }
+        } else { content }
     }
     @ViewBuilder private var selectionHighlight: some View {
         switch metrics.mode {
@@ -200,9 +196,7 @@ private struct HomeRecommendationMenuInteraction: UIViewRepresentable {
             parent.onPresentationChange(false)
             if let animator {
                 animator.addCompletion { [weak self] in self?.isPresentingMenu = false }
-            } else {
-                isPresentingMenu = false
-            }
+            } else { isPresentingMenu = false }
         }
     }
 }

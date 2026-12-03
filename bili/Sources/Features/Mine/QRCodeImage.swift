@@ -7,9 +7,7 @@ struct QRCodeImage: View {
     var body: some View {
         if let image = QRCodeRenderer.image(from: value) {
             Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
-        } else {
-            Image(systemName: "qrcode").font(.system(size: 96, weight: .regular)).foregroundStyle(.secondary)
-        }
+        } else { Image(systemName: "qrcode").font(.system(size: 96, weight: .regular)).foregroundStyle(.secondary) }
     }
 }
 

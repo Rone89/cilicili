@@ -9,9 +9,7 @@ struct FavoriteFolderSelectionLoadedSection: View {
                 Toggle(isOn: selectionBinding(for: folder)) { FavoriteFolderSelectionRow(folder: folder) }.toggleStyle(
                     .switch)
             }
-        } footer: {
-            Text("可同时收藏到多个文件夹；关闭所有开关会取消收藏。")
-        }
+        } footer: { Text("可同时收藏到多个文件夹；关闭所有开关会取消收藏。") }
     }
     private func selectionBinding(for folder: FavoriteFolder) -> Binding<Bool> {
         Binding(

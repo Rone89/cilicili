@@ -16,9 +16,7 @@ extension VideoDetailViewModel {
         if applyStableIdentityResumeIfNeeded(
             identity: identity, resumeTimeOverride: resumeTimeOverride, shouldResumePlayback: shouldResumePlayback,
             playbackRateOverride: playbackRateOverride)
-        {
-            return
-        }
+        { return }
         let startupPreparation = stablePlayerStartupPreparation(
             resumeTimeOverride: resumeTimeOverride, shouldResumePlayback: shouldResumePlayback,
             playbackRateOverride: playbackRateOverride, usesSeamlessPlaybackHandoff: usesSeamlessPlaybackHandoff)

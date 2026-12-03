@@ -13,17 +13,10 @@ struct HomeFeedLayoutMetrics: Equatable {
             && lhs.borderedSingleColumnCoverSize == rhs.borderedSingleColumnCoverSize
     }
     let mode: HomeFeedLayout
-    let doubleColumns: [GridItem]
-    let feedColumns: [GridItem]
-    let singleColumnColumns: [GridItem]
-    let singleColumnGridSpacing: CGFloat
-    let feedSpacing: CGFloat
-    let feedHorizontalPadding: CGFloat
-    let singleColumnHorizontalPadding: CGFloat
+    let doubleColumns, feedColumns, singleColumnColumns: [GridItem]
+    let singleColumnGridSpacing, feedSpacing, feedHorizontalPadding, singleColumnHorizontalPadding: CGFloat
     let maxContentWidth: CGFloat?
-    let singleColumnFixedCoverSize: CGSize?
-    let doubleColumnFixedCoverSize: CGSize?
-    let borderedSingleColumnCoverSize: CGSize?
+    let singleColumnFixedCoverSize, doubleColumnFixedCoverSize, borderedSingleColumnCoverSize: CGSize?
     init(
         mode: HomeFeedLayout, containerWidth: CGFloat, viewportHeight: CGFloat = 900,
         horizontalSizeClass: UserInterfaceSizeClass? = nil
@@ -68,9 +61,7 @@ struct HomeFeedLayoutMetrics: Equatable {
             case .singleColumn:
                 maxContentWidth = resolvedSingleColumnsCount > 1 ? 1120 : AdaptiveLayoutPolicy.singleColumnFeedMaxWidth
             }
-        } else {
-            maxContentWidth = nil
-        }
+        } else { maxContentWidth = nil }
         switch mode {
         case .singleColumn, .borderedSingleColumn:
             feedColumns = [GridItem(.flexible(minimum: 0), spacing: 0)]
@@ -91,26 +82,18 @@ struct HomeFeedLayoutMetrics: Equatable {
             singleWidth =
                 (effectiveContainerWidth - singleColumnHorizontalPadding * 2 - singleGridSpacing
                     * CGFloat(resolvedSingleColumnsCount - 1)) / CGFloat(resolvedSingleColumnsCount)
-        } else {
-            singleWidth = effectiveContainerWidth - singleColumnHorizontalPadding * 2
-        }
+        } else { singleWidth = effectiveContainerWidth - singleColumnHorizontalPadding * 2 }
         if singleWidth > 0 {
             singleColumnFixedCoverSize = CGSize(width: singleWidth, height: singleWidth * 9 / 16)
-        } else {
-            singleColumnFixedCoverSize = nil
-        }
+        } else { singleColumnFixedCoverSize = nil }
         let doubleWidth =
             (effectiveContainerWidth - (feedHorizontalPadding * 2) - doubleColumnSpacing
                 * CGFloat(max(doubleColumnCount - 1, 0))) / CGFloat(max(doubleColumnCount, 1))
         if doubleWidth > 0 {
             doubleColumnFixedCoverSize = CGSize(width: doubleWidth, height: doubleWidth * doubleColumnCoverHeightRatio)
-        } else {
-            doubleColumnFixedCoverSize = nil
-        }
+        } else { doubleColumnFixedCoverSize = nil }
         if singleWidth > 0 {
             borderedSingleColumnCoverSize = CGSize(width: 140, height: 88)
-        } else {
-            borderedSingleColumnCoverSize = nil
-        }
+        } else { borderedSingleColumnCoverSize = nil }
     }
 }

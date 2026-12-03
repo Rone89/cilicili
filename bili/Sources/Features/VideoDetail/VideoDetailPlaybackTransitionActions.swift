@@ -12,9 +12,7 @@ extension VideoDetailViewModel {
         }
         if let transitionPlayer = playbackTransitionPlayerViewModel, transitionPlayer !== player {
             clearPlaybackTransitionPlayer()
-        } else {
-            cancelPlaybackTransitionReleaseTask()
-        }
+        } else { cancelPlaybackTransitionReleaseTask() }
         let snapshot = player.makePlaybackTransitionSnapshot()
         let fallbackCoverURL = playbackTransitionCoverURL()
         if !keepsPlaybackActive { player.prepareForVisualPlaybackTransition() }
@@ -40,9 +38,7 @@ extension VideoDetailViewModel {
         guard !isPlaybackInvalidatedForNavigation, let player, !player.isTerminated else { return }
         if let transitionPlayer = playbackTransitionPlayerViewModel, transitionPlayer !== player {
             clearPlaybackTransitionPlayer()
-        } else {
-            cancelPlaybackTransitionReleaseTask()
-        }
+        } else { cancelPlaybackTransitionReleaseTask() }
         guard player.hasPresentedPlayback else { return }
         playbackTransitionPlayerViewModel = player
         playbackTransitionSnapshot = nil

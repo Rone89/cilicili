@@ -41,12 +41,8 @@ nonisolated struct RecoveryWorkTiming: Sendable {
 
 nonisolated struct RecoveryRevealTiming: Sendable {
     private var evaluationTiming = RecoveryWorkTiming()
-    private var previousEvaluationStartedAt: Double?
-    private var maximumEvaluationStartGapMilliseconds: Double?
-    private var currentReadySince: Double?
-    private var currentSettleDeadlineAt: Double?
-    private var settleFirstCheckAfterDeadlineAt: Double?
-    private var settleDeadlineOvershootMilliseconds: Double?
+    private var previousEvaluationStartedAt, maximumEvaluationStartGapMilliseconds, currentReadySince: Double?
+    private var currentSettleDeadlineAt, settleFirstCheckAfterDeadlineAt, settleDeadlineOvershootMilliseconds: Double?
     private var settleReadyEvaluationAt: Double?
     init() {}
     mutating func recordEvaluation(
@@ -69,9 +65,7 @@ nonisolated struct RecoveryRevealTiming: Sendable {
             let deadline = readySince + settleDelay
             guard deadline.isFinite else { return }
             settleDeadlineAt = deadline
-        } else {
-            settleDeadlineAt = nil
-        }
+        } else { settleDeadlineAt = nil }
         var overshootMilliseconds: Double?
         if let settleDeadlineAt, startedAt >= settleDeadlineAt {
             let overshoot = (startedAt - settleDeadlineAt) * 1_000

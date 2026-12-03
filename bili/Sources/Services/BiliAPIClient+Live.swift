@@ -6,8 +6,7 @@ private let liveAPIURL = URL(string: "https://api.live.bilibili.com")!
 
 nonisolated struct LiveDanmakuClientContext: Sendable {
     let uid: Int
-    let buvid: String
-    let cookieHeader: String
+    let buvid, cookieHeader: String
     let headers: [String: String]
 }
 

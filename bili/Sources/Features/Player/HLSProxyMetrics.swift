@@ -60,8 +60,7 @@ actor HLSProxyStartupMetrics {
         }
     }
     private struct Entry: Sendable {
-        let bytes: Int
-        let elapsedMilliseconds: Int
+        let bytes, elapsedMilliseconds: Int
         let source: String
     }
     private enum StartupBucket: Hashable, Sendable {
@@ -160,9 +159,7 @@ actor HLSProxyCacheMetrics {
                 joinedRanges += 1
             } else if source == "stream" {
                 streamedRanges += 1
-            } else {
-                remoteFetches += 1
-            }
+            } else { remoteFetches += 1 }
             totalBytes += max(bytes, 0)
             let roundedElapsed = max(0, Int(elapsedMilliseconds.rounded()))
             if roundedElapsed > 0, bestElapsedMilliseconds.map({ roundedElapsed < $0 }) ?? true {

@@ -259,13 +259,8 @@ extension BiliAPIClient {
     }
     private struct UploaderInitialStats {
         var mid: Int?
-        var name: String?
-        var face: String?
-        var sign: String?
-        var fans: Int?
-        var attention: Int?
-        var likeNum: Int?
-        var archiveCount: Int?
+        var name, face, sign: String?
+        var fans, attention, likeNum, archiveCount: Int?
         var hasAnyValue: Bool {
             mid != nil || name?.isEmpty == false || face?.isEmpty == false || sign?.isEmpty == false || fans != nil
                 || attention != nil || likeNum != nil || archiveCount != nil

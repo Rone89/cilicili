@@ -493,9 +493,7 @@ final class DynamicDetailFlowUITests: XCTestCase {
                 scrollView.swipeUp()
             } else if collectionView.exists {
                 collectionView.swipeUp()
-            } else {
-                app.swipeUp()
-            }
+            } else { app.swipeUp() }
         }
         XCTAssertTrue(element.exists && element.isHittable)
     }

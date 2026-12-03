@@ -40,9 +40,7 @@ struct UploaderVideosSection: View {
             }
             if viewModel.state.isLoading {
                 InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(metrics.feedColumns.count)
-            } else {
-                footer.gridCellColumns(metrics.feedColumns.count)
-            }
+            } else { footer.gridCellColumns(metrics.feedColumns.count) }
         }.frame(maxWidth: .infinity).padding(.horizontal, metrics.feedHorizontalPadding)
     }
     @ViewBuilder private var footer: some View {

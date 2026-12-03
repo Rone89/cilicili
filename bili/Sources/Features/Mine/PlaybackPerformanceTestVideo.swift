@@ -1,8 +1,7 @@
 import Foundation
 
 struct PlaybackPerformanceTestVideo: Identifiable {
-    let bvid: String
-    let title: String
+    let bvid, title: String
     var id: String { bvid }
     var seedVideo: VideoItem {
         VideoItem(

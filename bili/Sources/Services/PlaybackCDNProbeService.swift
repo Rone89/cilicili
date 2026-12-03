@@ -45,11 +45,8 @@ nonisolated struct PlaybackCDNProbeResult: Identifiable, Codable, Equatable, Sen
     let addressFamily: PlaybackNetworkAddressFamily?
     let probeMode: PlaybackCDNProbeMode
     let httpStatusCode: Int?
-    let hostWasRewritten: Bool
-    let isWeakReference: Bool
-    let isCandidateCompatible: Bool
-    let probedHost: String?
-    let probePathDescription: String?
+    let hostWasRewritten, isWeakReference, isCandidateCompatible: Bool
+    let probedHost, probePathDescription: String?
     let measuredBytes: Int?
     let downloadKilobytesPerSecond: Double?
     private enum CodingKeys: String, CodingKey {
@@ -200,9 +197,7 @@ nonisolated struct PlaybackCDNProbeSnapshot: Codable, Equatable, Sendable {
         else { return !currentResult.isCandidateCompatible ? preservingActionableResults(from: previous) : self }
         if currentResult.isThrottledThroughput, !challengerResult.isThrottledThroughput,
             (challengerResult.downloadKilobytesPerSecond ?? 0) >= 1_536
-        {
-            return self
-        }
+        { return self }
         let requiredAdvantage = max(
             Self.minimumSwitchAdvantageMilliseconds,
             Int((Double(currentElapsed) * Self.minimumSwitchAdvantageRatio).rounded(.up)))
@@ -217,9 +212,7 @@ nonisolated struct PlaybackCDNProbeSnapshot: Codable, Equatable, Sendable {
         for previousResult in previous.actionableResults {
             if let index = mergedResults.firstIndex(where: { $0.preference == previousResult.preference }) {
                 if !mergedResults[index].isActionableForPlaybackRecommendation { mergedResults[index] = previousResult }
-            } else {
-                mergedResults.append(previousResult)
-            }
+            } else { mergedResults.append(previousResult) }
         }
         let recommendation = previous.recommendedPreference ?? previous.actionableResults.first?.preference
         return PlaybackCDNProbeSnapshot(
@@ -453,9 +446,7 @@ nonisolated enum PlaybackCDNProbeService {
                 chunkBytes =
                     PlaybackEnvironment.current.shouldPreferConservativePlayback
                     ? manualThroughputCellularByteLength : manualThroughputWiFiByteLength
-            } else {
-                chunkBytes = 1
-            }
+            } else { chunkBytes = 1 }
             let effectiveTimeout = hasRealPlaybackURLs ? throughputTimeout : timeout
             let results = await runBoundedProbes(
                 candidates: candidates,
@@ -509,9 +500,7 @@ nonisolated enum PlaybackCDNProbeService {
                 if lhs.isThrottledThroughput != rhs.isThrottledThroughput { return !lhs.isThrottledThroughput }
                 if let leftScore = throughputAwareRankScore(for: lhs),
                     let rightScore = throughputAwareRankScore(for: rhs), abs(leftScore - rightScore) > 0.5
-                {
-                    return leftScore < rightScore
-                }
+                { return leftScore < rightScore }
             }
             switch (lhs.elapsedMilliseconds, rhs.elapsedMilliseconds) {
             case (let left?, let right?): return left < right
@@ -586,9 +575,7 @@ nonisolated enum PlaybackCDNProbeService {
                 incompatibleReason = "没有可测速 Host"
             } else if preference.requiresIntactSignedHost {
                 incompatibleReason = "当前视频未下发 Akamai 签名地址"
-            } else {
-                incompatibleReason = "当前播放 URL 不能安全改写到该 CDN"
-            }
+            } else { incompatibleReason = "当前播放 URL 不能安全改写到该 CDN" }
             return PlaybackCDNProbeResult(
                 preference: preference, elapsedMilliseconds: nil, didSucceed: false,
                 errorDescription: incompatibleReason, addressFamily: addressFamilyPreference.requiredFamily,
@@ -622,9 +609,7 @@ nonisolated enum PlaybackCDNProbeService {
                 data.count >= minimumBytesForThroughputEstimate
             {
                 throughputKBps = (Double(data.count) / 1024.0) / max(elapsedSeconds, 0.005)
-            } else {
-                throughputKBps = nil
-            }
+            } else { throughputKBps = nil }
             return PlaybackCDNProbeResult(
                 preference: preference, elapsedMilliseconds: elapsed, didSucceed: didSucceed,
                 errorDescription: didSucceed ? nil : httpFailureDescription(statusCode: statusCode, mode: target.mode),
@@ -646,8 +631,7 @@ nonisolated enum PlaybackCDNProbeService {
     private struct ProbeTarget: Sendable {
         let url: URL
         let mode: PlaybackCDNProbeMode
-        let hostWasRewritten: Bool
-        let isWeakReference: Bool
+        let hostWasRewritten, isWeakReference: Bool
     }
     private static func probeTarget(preference: PlaybackCDNPreference, host: String, playbackURLs: [URL])
         -> ProbeTarget?
@@ -663,9 +647,7 @@ nonisolated enum PlaybackCDNProbeService {
             let candidates = ([rewritten.primary].compactMap { $0 } + rewritten.backups).removingDuplicateURLs()
             if let url = candidates.first(where: {
                 $0.host?.localizedCaseInsensitiveCompare(host) == .orderedSame && !playbackURLs.contains($0)
-            }) {
-                return ProbeTarget(url: url, mode: .realPlaybackURL, hostWasRewritten: true, isWeakReference: false)
-            }
+            }) { return ProbeTarget(url: url, mode: .realPlaybackURL, hostWasRewritten: true, isWeakReference: false) }
             return nil
         }
         guard let fallbackURL = URL(string: "https://\(host)\(probePath)") else { return nil }

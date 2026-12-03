@@ -11,10 +11,8 @@ import UIKit
     private let makeHost: HostFactory
     private var host: (any PlayerSurfaceHosting)?
     private var playbackSessionCancellable: AnyCancellable?
-    private var playbackSessionID: ObjectIdentifier?
-    private var activePlayerID: ObjectIdentifier?
-    private var latestLayout: PlayerSurfaceLayout?
-    private var appliedLayout: PlayerSurfaceLayout?
+    private var playbackSessionID, activePlayerID: ObjectIdentifier?
+    private var latestLayout, appliedLayout: PlayerSurfaceLayout?
     private var rotationChromePrewarmCancellable: AnyCancellable?
     private var rotationChromePrewarmedPlayerID: ObjectIdentifier?
     private var isLockedForMiniPlayerTransfer = false
@@ -94,15 +92,11 @@ import UIKit
         if !layout.isTransitioning,
             previousLayout == nil || previousLayout!.usesLandscapeChrome != layout.usesLandscapeChrome
                 || previousLayout!.isTransitioning
-        {
-            host.setLandscape(layout.usesLandscapeChrome)
-        }
+        { host.setLandscape(layout.usesLandscapeChrome) }
         if !layout.isTransitioning,
             previousLayout == nil || previousLayout!.usesPortraitFullscreen != layout.usesPortraitFullscreen
                 || previousLayout!.isTransitioning
-        {
-            host.setPortraitFullscreen(layout.usesPortraitFullscreen)
-        }
+        { host.setPortraitFullscreen(layout.usesPortraitFullscreen) }
         appliedLayout = layout
     }
     func setVideoAspectRatio(_ aspectRatio: CGFloat) {

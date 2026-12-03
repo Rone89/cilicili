@@ -10,8 +10,7 @@ struct DynamicCommentText: View {
     let leadingName: String?
     let leadingNameColor: Color
     let showsLeadingUPBadge: Bool
-    let typographyRole: AppTypography.Role?
-    let leadingNameTypographyRole: AppTypography.Role?
+    let typographyRole, leadingNameTypographyRole: AppTypography.Role?
     let onNonLinkTap: (() -> Void)?
     let onExpand: (() -> Void)?
     init(

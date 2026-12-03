@@ -12,8 +12,6 @@ enum CommentRepliesContentState {
             self = .failed(message)
         } else if snapshot.replies.isEmpty {
             self = .empty
-        } else {
-            self = .loaded
-        }
+        } else { self = .loaded }
     }
 }

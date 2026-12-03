@@ -2,8 +2,7 @@ import SwiftUI
 
 struct MineLoggedInHeaderView: View {
     let avatarURLString: String?
-    let username: String
-    let uidText: String
+    let username, uidText: String
     var body: some View {
         HStack(spacing: 12) {
             AvatarRemoteImage(urlString: avatarURLString, pixelSize: 128) {
@@ -45,10 +44,7 @@ struct MineLoginPanelView: View {
 }
 
 private struct LoginOptionButton: View {
-    let title: String
-    let subtitle: String
-    let badge: String
-    let systemImage: String
+    let title, subtitle, badge, systemImage: String
     let tint: Color
     let isProminent: Bool
     let action: () -> Void

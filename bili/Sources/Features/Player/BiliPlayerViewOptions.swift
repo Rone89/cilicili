@@ -12,34 +12,24 @@ enum BiliPlayerControlLayout: Equatable {
 
 struct BiliPlayerViewOptions {
     let presentation: BiliPlayerPresentation
-    let showsNavigationChrome: Bool
-    let showsPlaybackControls: Bool
-    let allowsDoubleTapPlaybackToggle: Bool
-    let showsStartupLoadingIndicator: Bool
+    let showsNavigationChrome, showsPlaybackControls, allowsDoubleTapPlaybackToggle, showsStartupLoadingIndicator: Bool
     let pausesOnDisappear: Bool
-    let surfaceOverlay: AnyView?
-    let controlsLeadingAccessory: AnyView?
-    let controlsAccessory: AnyView?
-    let controlsCenterAccessory: AnyView?
+    let surfaceOverlay, controlsLeadingAccessory, controlsAccessory, controlsCenterAccessory: AnyView?
     let topLeadingControlsAccessory: AnyView?
     let showsMoreControls: Bool
     let controlLayout: BiliPlayerControlLayout
     let moreControlsContent: AnyView?
     let replacesStandardMoreControls: Bool
-    let controlsBottomLift: CGFloat
-    let controlsHorizontalInset: CGFloat
+    let controlsBottomLift, controlsHorizontalInset: CGFloat
     let isDanmakuEnabled: Bool
     let onToggleDanmaku: (() -> Void)?
     let onShowDanmakuSettings: (() -> Void)?
     let isSecondaryControlsPresented: Bool
     let durationHint: TimeInterval?
     let embeddedAspectRatio: CGFloat
-    let ignoresContainerSafeArea: Bool
-    let keepsPlayerSurfaceStable: Bool
+    let ignoresContainerSafeArea, keepsPlayerSurfaceStable: Bool
     let fullscreenMode: PlayerFullscreenMode?
-    let isLayoutTransitioning: Bool
-    let usesLiveSurfaceDuringLayoutTransition: Bool
-    let disablesSurfaceImplicitLayoutAnimations: Bool
+    let isLayoutTransitioning, usesLiveSurfaceDuringLayoutTransition, disablesSurfaceImplicitLayoutAnimations: Bool
     let showsRotationTransitionSnapshot: Bool
     let onPrepareForUserSeek: ((Double) -> Void)?
     let onRequestFullscreen: (() -> Void)?

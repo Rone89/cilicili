@@ -2,12 +2,9 @@ import SwiftUI
 import UIKit
 
 nonisolated struct PlayerControlsOverlayPresentation: Equatable {
-    let isProgressOnlyScrubbing: Bool
-    let showsAuxiliaryChrome: Bool
+    let isProgressOnlyScrubbing, showsAuxiliaryChrome: Bool
     let auxiliaryChromeOpacity: Double
-    let auxiliaryChromeAllowsHitTesting: Bool
-    let showsPlaybackControlsContainer: Bool
-    let showsControlButtonRow: Bool
+    let auxiliaryChromeAllowsHitTesting, showsPlaybackControlsContainer, showsControlButtonRow: Bool
     let playbackControlsContainerOpacity: Double
     let playbackControlsContainerAllowsHitTesting: Bool
     static func resolve(
@@ -24,9 +21,7 @@ nonisolated struct PlayerControlsOverlayPresentation: Equatable {
         let playbackControlsContainerAllowsHitTesting: Bool
         if let activeScrubSource {
             playbackControlsContainerAllowsHitTesting = activeScrubSource == .nativeProgress
-        } else {
-            playbackControlsContainerAllowsHitTesting = playbackControlsAllowsHitTesting
-        }
+        } else { playbackControlsContainerAllowsHitTesting = playbackControlsAllowsHitTesting }
         return Self(
             isProgressOnlyScrubbing: isProgressOnlyScrubbing, showsAuxiliaryChrome: showsAuxiliaryChrome,
             auxiliaryChromeOpacity: auxiliaryChromeOpacity,
@@ -45,9 +40,7 @@ struct BiliPlayerControlsOverlayLayer: View {
     @ObservedObject private var scrubState: PlayerScrubChromeState
     let state: BiliPlayerSurfaceChromeState
     let playbackControls: AnyView
-    let usesFullscreenSafeArea: Bool
-    let usesEdgeToEdgeBottomProgress: Bool
-    let allowsProgressOnlyOverlay: Bool
+    let usesFullscreenSafeArea, usesEdgeToEdgeBottomProgress, allowsProgressOnlyOverlay: Bool
     private static let idleScrubState = PlayerScrubChromeState()
     init(
         state: BiliPlayerSurfaceChromeState, playbackControls: AnyView, usesFullscreenSafeArea: Bool = false,
@@ -191,10 +184,7 @@ private struct PlayerControlEdgeScrimLayer: View {
 }
 
 private struct PlayerControlsSafeAreaInsets {
-    let top: CGFloat
-    let leading: CGFloat
-    let bottom: CGFloat
-    let trailing: CGFloat
+    let top, leading, bottom, trailing: CGFloat
     static func current(isFullscreenActive: Bool) -> PlayerControlsSafeAreaInsets {
         guard isFullscreenActive, let insets = UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets
         else { return .zero }

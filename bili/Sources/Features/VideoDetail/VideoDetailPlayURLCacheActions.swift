@@ -7,19 +7,13 @@ extension VideoDetailViewModel {
         var deferredPlayableFallback: VideoDetailPlayURLFallback?
         if let resolution = await resolvePendingCachedPlayURLForStartup(
             cid: cid, page: page, mode: mode, deferredFallback: &deferredPlayableFallback)
-        {
-            return resolution
-        }
+        { return resolution }
         if let resolution = await resolvePlayableCachedPlayURLForStartup(
             cid: cid, page: page, mode: mode, deferredFallback: &deferredPlayableFallback)
-        {
-            return resolution
-        }
+        { return resolution }
         if let resolution = await resolveStoredCachedPlayURLForStartup(
             cid: cid, page: page, mode: mode, deferredFallback: &deferredPlayableFallback)
-        {
-            return resolution
-        }
+        { return resolution }
         return .needsNetwork(deferredFallback: deferredPlayableFallback)
     }
 }

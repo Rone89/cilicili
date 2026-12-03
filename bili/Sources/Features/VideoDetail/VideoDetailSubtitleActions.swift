@@ -42,9 +42,7 @@ extension VideoDetailViewModel {
         let isMuted: Bool
         if let player = stablePlayerViewModel {
             isMuted = player.isMuted || player.volume <= 0
-        } else {
-            isMuted = false
-        }
+        } else { isMuted = false }
         let lan = libraryStore.videoSubtitlePreference.preferredTrack(in: subtitleRenderStore.tracks, isMuted: isMuted)?
             .lan
         await selectSubtitleTrack(lan: lan)
@@ -97,9 +95,7 @@ extension VideoDetailViewModel {
             }
             store.storeCues(loaded, for: lan)
             if loaded.isEmpty { store.setLoadErrorMessage("该字幕轨内容为空") }
-        } else {
-            subtitleLogger.info("select lan=\(lan, privacy: .public) cached=true")
-        }
+        } else { subtitleLogger.info("select lan=\(lan, privacy: .public) cached=true") }
         // 暂停时播放时钟不发 tick，选轨后立即按当前时间求值一次 cue，
         // 否则已暂停的画面上字幕毫无反馈，恢复播放前一直是空。
         if let player = stablePlayerViewModel { store.updateCurrentCue(at: player.playbackClock.currentTime) }

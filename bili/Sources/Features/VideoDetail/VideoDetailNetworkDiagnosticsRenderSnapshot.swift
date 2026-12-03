@@ -5,9 +5,7 @@ struct VideoDetailNetworkDiagnosticsRenderSnapshot: Equatable {
     var metricsID = ""
     var selectedPlayVariant: PlayVariant?
     var playerViewModel: PlayerStateViewModel?
-    var detailLoadElapsedMilliseconds: Int?
-    var playURLElapsedMilliseconds: Int?
-    var relatedElapsedMilliseconds: Int?
+    var detailLoadElapsedMilliseconds, playURLElapsedMilliseconds, relatedElapsedMilliseconds: Int?
     var lastPlayURLSource: String?
     var resumeDiagnostics = PlaybackResumeDiagnostics.none
     var playbackFallbackMessage: String?

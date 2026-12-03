@@ -48,9 +48,7 @@ struct PlayerPerformanceLogView: View {
                 }
                 Section {
                     ForEach(store.events.reversed()) { event in PlayerPerformanceEventRow(event: event) }
-                } header: {
-                    Text("最近 \(store.events.count) 条")
-                }
+                } header: { Text("最近 \(store.events.count) 条") }
             }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
             .hiddenInlineNavigationTitle().toolbar {

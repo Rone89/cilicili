@@ -51,9 +51,7 @@ struct MineHomeRecommendDiagnosticsView: View {
                         excludingLaunchStartedAt: baselineMetricsStore.snapshot.launchStartedAt))
             } header: {
                 Text("网络路径稳定")
-            } footer: {
-                Text("历史汇总不包含本次尚未结束的启动；本次数据会在下次启动后计入。")
-            }
+            } footer: { Text("历史汇总不包含本次尚未结束的启动；本次数据会在下次启动后计入。") }
             if snapshot.fallbackFromSource != nil || snapshot.fallbackReason != nil {
                 Section("兜底") {
                     LabeledContent("原来源", value: snapshot.fallbackFromSource?.title ?? "-")

@@ -22,9 +22,7 @@ struct AdaptiveVideoCoverImage: View {
             GeometryReader { proxy in
                 if proxy.size.width > 1, proxy.size.height > 1 {
                     remoteImage(fitting: proxy.size).frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                } else {
-                    BiliMediaPlaceholder(style: .video, iconSize: 18)
-                }
+                } else { BiliMediaPlaceholder(style: .video, iconSize: 18) }
             }
         }
     }

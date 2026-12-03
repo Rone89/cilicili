@@ -99,8 +99,7 @@ nonisolated enum PlayableFallbackDeadlineExperiment {
 }
 
 nonisolated struct HLSStartupPacketWarmupResult: Equatable, Sendable {
-    let videoReady: Bool
-    let audioReady: Bool
+    let videoReady, audioReady: Bool
     var isReady: Bool { videoReady && audioReady }
     var diagnosticState: String { "video=\(videoReady ? "ready" : "skip") audio=\(audioReady ? "ready" : "skip")" }
 }

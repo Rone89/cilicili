@@ -32,8 +32,7 @@ nonisolated enum WatchHistoryAccountPolicy: String, Codable, CaseIterable, Ident
 
 nonisolated struct BiliAccountSummary: Codable, Hashable, Identifiable, Sendable {
     let mid: Int
-    var name: String?
-    var face: String?
+    var name, face: String?
     var credentialKind: LoginCredentialKind
     var isVIP: Bool? = nil
     var id: Int { mid }
@@ -45,8 +44,7 @@ nonisolated struct BiliAccountSummary: Codable, Hashable, Identifiable, Sendable
 
 nonisolated struct BiliAccountCredentialSnapshot: Equatable, Sendable {
     let accountMID: Int?
-    let cookieHeader: String
-    let anonymousCookieHeader: String
+    let cookieHeader, anonymousCookieHeader: String
     let accessKey: String?
     let credentialKind: LoginCredentialKind
     let isLoggedIn: Bool
@@ -72,10 +70,7 @@ nonisolated enum MultiAccountSessionError: LocalizedError {
 
 nonisolated struct StoredBiliAccountRegistry: Codable, Sendable {
     var accounts: [BiliAccountSummary]
-    var mainAccountMID: Int?
-    var playbackAccountMID: Int?
-    var dynamicFeedAccountMID: Int?
-    var interactionAccountMID: Int?
+    var mainAccountMID, playbackAccountMID, dynamicFeedAccountMID, interactionAccountMID: Int?
     var historyPolicy: WatchHistoryAccountPolicy
 }
 

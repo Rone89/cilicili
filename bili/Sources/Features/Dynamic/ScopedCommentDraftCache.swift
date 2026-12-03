@@ -3,11 +3,9 @@ import Foundation
 import SwiftUI
 
 nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
-    let accountMID: Int
-    let commentType: Int
+    let accountMID, commentType: Int
     let oid: String
-    let rootID: Int?
-    let parentID: Int?
+    let rootID, parentID: Int?
 }
 
 /// Rich session recovery with debounced, account-scoped text/emote persistence.
@@ -42,8 +40,7 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
     @Published private(set) var persistenceError: String?
     private var sequence: UInt64 = 0
     private var saveRevision: UInt64 = 0
-    private let maximumEntries: Int
-    private let byteBudget: Int
+    private let maximumEntries, byteBudget: Int
     private let retention: TimeInterval
     private let now: () -> Date
     private let persistence: CommentDraftDiskStore?
@@ -74,9 +71,7 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
         if draft.hasContent {
             sequence &+= 1
             next[key] = entry(draft, date: date)
-        } else {
-            next[key] = nil
-        }
+        } else { next[key] = nil }
         trim(&next, preserving: key)
         entries = next
         scheduleSave()
@@ -117,9 +112,7 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
                 if let location = record.selectionLocation, let length = record.selectionLength, location >= 0,
                     length >= 0, location <= draft.displayText.utf16.count,
                     length <= draft.displayText.utf16.count - location
-                {
-                    draft.selection = RichCommentSelection(NSRange(location: location, length: length))
-                }
+                { draft.selection = RichCommentSelection(NSRange(location: location, length: length)) }
                 guard draft.hasContent else { continue }
                 sequence &+= 1
                 next[record.key] = entry(draft, date: record.updatedAt)

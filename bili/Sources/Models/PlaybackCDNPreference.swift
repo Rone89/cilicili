@@ -107,14 +107,8 @@ enum PlaybackNetworkAddressFamilyPreference: String, CaseIterable, Identifiable,
 }
 
 struct PlaybackURLPreferenceSnapshot: Identifiable, Equatable, Sendable {
-    let id: String
-    let host: String
-    let networkKey: String
-    let networkTitle: String
-    let averageMilliseconds: Int
-    let averageKilobytesPerSecond: Int
-    let successCount: Int
-    let failureCount: Int
+    let id, host, networkKey, networkTitle: String
+    let averageMilliseconds, averageKilobytesPerSecond, successCount, failureCount: Int
     let lastUpdatedAt: Date
     let rankScore: Double
     nonisolated var attemptCount: Int { successCount + failureCount }
@@ -324,9 +318,7 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
         default:
             if let host {
                 ordered = Self.manualHostURLs(host: host, candidates: candidates)
-            } else {
-                ordered = candidates
-            }
+            } else { ordered = candidates }
         }
         let compatibleOrder: [URL]
         if let explicitHost = host?.lowercased(),
@@ -356,9 +348,7 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
         let orderedPCDN = PlaybackURLPreferenceStore.shared.orderedURLs(candidates)
         if let fallbackHost = PlaybackCDNPreference.ali.host,
             let rescued = pcdnRescueURL(from: orderedPCDN, fallbackHost: fallbackHost)
-        {
-            return ([rescued] + orderedPCDN).removingDuplicateURLs()
-        }
+        { return ([rescued] + orderedPCDN).removingDuplicateURLs() }
         return orderedPCDN
     }
     nonisolated private static func cleanBackupURLs(primary: URL?, backups: [URL], candidates: [URL]) -> [URL] {
@@ -374,9 +364,7 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
         if !nonPCDNOrdered.isEmpty { return (nonPCDNOrdered + backupFirst).removingDuplicateURLs() }
         if let fallbackHost = PlaybackCDNPreference.ali.host,
             let rescued = pcdnRescueURL(from: backupFirst, fallbackHost: fallbackHost)
-        {
-            return ([rescued] + backupFirst).removingDuplicateURLs()
-        }
+        { return ([rescued] + backupFirst).removingDuplicateURLs() }
         return backupFirst
     }
     nonisolated private static func intactSignedHostURLs(host: String?, candidates: [URL]) -> [URL] {
@@ -386,9 +374,7 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
         return (matched + candidates).removingDuplicateURLs()
     }
     nonisolated private static func manualHostURLs(host: String, candidates: [URL]) -> [URL] {
-        var akamaiMirrorFallbackURL: URL?
-        var mcdnResourceURL: URL?
-        var upgcxcodeFallbackURL: URL?
+        var akamaiMirrorFallbackURL, mcdnResourceURL, upgcxcodeFallbackURL: URL?
         for url in candidates {
             if url.isRewritableBiliMirrorURL {
                 if url.hasMCDNQuery {
@@ -425,8 +411,7 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
         return candidates
     }
     nonisolated private static func pcdnRescueURL(from candidates: [URL], fallbackHost: String) -> URL? {
-        var upgcxcodeFallbackURL: URL?
-        var mcdnResourceURL: URL?
+        var upgcxcodeFallbackURL, mcdnResourceURL: URL?
         for url in candidates {
             if url.isSZBDYDURL, let rewritten = url.rewritingSZBDYDURL(fallbackHost: fallbackHost) { return rewritten }
             if url.isMCDNResourceURL {
@@ -590,9 +575,7 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
         } else if observedKilobitsPerSecond > 0, transferMilliseconds > 0 {
             syntheticBytes = Int64(
                 (Double(observedKilobitsPerSecond) * 1_000 / 8) * max(Double(transferMilliseconds) / 1_000, 0.001))
-        } else {
-            syntheticBytes = 0
-        }
+        } else { syntheticBytes = 0 }
         guard syntheticBytes > 0 || stallCount > 0 else { return }
         loadStoreIfNeeded()
         lock.withLock {
@@ -682,9 +665,7 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             let decodedScores = try? JSONDecoder().decode([String: HostScore].self, from: data)
         {
             persistedScores = decodedScores
-        } else {
-            persistedScores = [:]
-        }
+        } else { persistedScores = [:] }
         lock.withLock {
             scores = persistedScores
             trimExpiredLocked()
@@ -735,10 +716,8 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
         scores = scores.filter { keptKeys.contains($0.key) }
     }
     private struct HostScore: Codable, Sendable {
-        var averageMilliseconds: Double
-        var averageKilobytesPerSecond: Double
-        var successCount: Int
-        var failureCount: Int
+        var averageMilliseconds, averageKilobytesPerSecond: Double
+        var successCount, failureCount: Int
         var date: Date
         init(
             averageMilliseconds: Double = 900, averageKilobytesPerSecond: Double = 0, successCount: Int = 0,
@@ -779,9 +758,7 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
                     averageKilobytesPerSecond =
                         averageKilobytesPerSecond * (1 - throughputAlpha) + kbps * throughputAlpha
                 }
-            } else {
-                failureCount += 1
-            }
+            } else { failureCount += 1 }
             if successCount + failureCount > 80 {
                 successCount = max(successCount / 2, succeeded ? 1 : 0)
                 failureCount = failureCount / 2

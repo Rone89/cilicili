@@ -31,9 +31,7 @@ private struct SearchInternalMediaRouteRow: View {
             }
         } else if let url = media.destinationURL {
             AppLinkButton(url: url) { SearchMediaResultRow(media: media, kind: kind) }
-        } else {
-            SearchMediaResultRow(media: media, kind: kind)
-        }
+        } else { SearchMediaResultRow(media: media, kind: kind) }
     }
 }
 
@@ -44,9 +42,7 @@ private struct SearchArticleRouteRow: View {
             NavigationLink(value: route) { SearchArticleResultRow(article: article) }.buttonStyle(.plain)
         } else if let url = article.destinationURL {
             AppLinkButton(url: url) { SearchArticleResultRow(article: article) }
-        } else {
-            SearchArticleResultRow(article: article)
-        }
+        } else { SearchArticleResultRow(article: article) }
     }
 }
 

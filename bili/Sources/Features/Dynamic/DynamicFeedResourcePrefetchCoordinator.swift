@@ -3,8 +3,7 @@ import Foundation
 @MainActor final class DynamicFeedResourcePrefetchCoordinator {
     private let api: BiliAPIClient
     private let libraryStore: LibraryStore
-    private var imagePrefetchTask: Task<Void, Never>?
-    private var playbackPreloadTask: Task<Void, Never>?
+    private var imagePrefetchTask, playbackPreloadTask: Task<Void, Never>?
     private let resourcePrefetchDebouncer = TaskDebouncer()
     init(api: BiliAPIClient, libraryStore: LibraryStore) {
         self.api = api
@@ -82,9 +81,7 @@ import Foundation
         for item in items.prefix(itemLimit) {
             if let source = item.author?.face?.normalizedBiliURL(),
                 let avatarURL = URL(string: source.biliAvatarThumbnailURL(size: 96)), seenURLs.insert(source).inserted
-            {
-                avatarSources.append(RemoteImageSource(url: avatarURL, fallbackURL: URL(string: source)))
-            }
+            { avatarSources.append(RemoteImageSource(url: avatarURL, fallbackURL: URL(string: source))) }
             for image in item.imageItems.prefix(imagesPerItemLimit) {
                 guard scheduledImageCount < totalImageLimit, let sourceURL = image.normalizedURL,
                     seenURLs.insert(sourceURL).inserted,
@@ -97,9 +94,7 @@ import Foundation
                         usesExpandedImage: true, usesCompactImages: environment.shouldPreferConservativePlayback)
                 {
                     expandedImageSources.append(request.source)
-                } else {
-                    compactImageSources.append(request.source)
-                }
+                } else { compactImageSources.append(request.source) }
                 scheduledImageCount += 1
             }
             if let video = item.archive?.asVideoItem(author: item.author), let source = video.pic?.normalizedBiliURL(),
@@ -107,17 +102,13 @@ import Foundation
                     string: source.biliCoverThumbnailURL(
                         width: coverTargetPixelSize, height: Int(Double(coverTargetPixelSize) * 9 / 16))),
                 seenURLs.insert(source).inserted
-            {
-                coverSources.append(RemoteImageSource(url: coverURL, fallbackURL: URL(string: source)))
-            }
+            { coverSources.append(RemoteImageSource(url: coverURL, fallbackURL: URL(string: source))) }
             if let source = item.paidContent?.normalizedCoverURL,
                 let coverURL = URL(
                     string: source.biliCoverThumbnailURL(
                         width: coverTargetPixelSize, height: Int(Double(coverTargetPixelSize) * 9 / 16))),
                 seenURLs.insert(source).inserted
-            {
-                coverSources.append(RemoteImageSource(url: coverURL, fallbackURL: URL(string: source)))
-            }
+            { coverSources.append(RemoteImageSource(url: coverURL, fallbackURL: URL(string: source))) }
         }
         return (avatarSources, compactImageSources, expandedImageSources, coverSources)
     }

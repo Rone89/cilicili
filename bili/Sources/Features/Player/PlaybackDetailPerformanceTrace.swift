@@ -11,8 +11,7 @@ enum PlaybackDetailPageKind: String, Sendable {
 
 struct PlaybackDetailPerformanceContext: Equatable, Sendable {
     let kind: PlaybackDetailPageKind
-    let pageID: String
-    let mediaID: String
+    let pageID, mediaID: String
     let title: String?
     var key: String { "\(kind.rawValue)|\(pageID)" }
     static func video(_ video: VideoItem) -> PlaybackDetailPerformanceContext {
@@ -20,9 +19,7 @@ struct PlaybackDetailPerformanceContext: Equatable, Sendable {
         let pageID: String
         if isPGC, let seasonID = video.pgcSeasonID, seasonID > 0 {
             pageID = "season-\(seasonID)"
-        } else {
-            pageID = video.bvid
-        }
+        } else { pageID = video.bvid }
         return PlaybackDetailPerformanceContext(
             kind: isPGC ? .pgc : .video, pageID: pageID, mediaID: video.bvid, title: video.title)
     }
@@ -60,8 +57,7 @@ enum PlaybackDetailPerformanceMilestone: String, Hashable, Sendable {
 
 struct PlaybackDetailPerformanceEventRecord: Equatable, Sendable {
     let milestone: PlaybackDetailPerformanceMilestone
-    let elapsedMilliseconds: Int
-    let deltaMilliseconds: Int
+    let elapsedMilliseconds, deltaMilliseconds: Int
     let detail: String?
 }
 

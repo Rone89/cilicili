@@ -67,8 +67,7 @@ private struct LiveDanmakuDiagnosticsRows: View {
 }
 
 private struct LiveDanmakuDiagnosticsRow: View {
-    let title: String
-    let value: String
+    let title, value: String
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title).font(.caption2).foregroundStyle(.white.opacity(0.58)).frame(width: 44, alignment: .leading)

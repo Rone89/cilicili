@@ -12,9 +12,7 @@ struct PlayerSpeedBoostIndicator: View {
         Group {
             if phase == .locked, let onUnlock {
                 Button(action: onUnlock) { pillContent }.buttonStyle(.plain)
-            } else {
-                pillContent
-            }
+            } else { pillContent }
         }.accessibilityElement(children: .combine).accessibilityLabel(accessibilityLabel).accessibilityAddTraits(
             phase == .locked ? .isButton : .updatesFrequently
         ).accessibilityIdentifier("ui.player.speedBoostIndicator").scaleEffect(

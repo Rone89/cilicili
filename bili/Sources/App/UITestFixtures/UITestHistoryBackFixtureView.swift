@@ -29,9 +29,7 @@ struct UITestHistoryBackFixtureView: View {
         let title: String
         if index == 0, ProcessInfo.processInfo.arguments.contains("--history-long-title") {
             title = longTitle
-        } else {
-            title = duplicate && index < 2 ? "同名视频" : "Video \(String(UnicodeScalar(65 + index)!))"
-        }
+        } else { title = duplicate && index < 2 ? "同名视频" : "Video \(String(UnicodeScalar(65 + index)!))" }
         path.append(Route.video(index, title))
     }
     private enum Route: Hashable {

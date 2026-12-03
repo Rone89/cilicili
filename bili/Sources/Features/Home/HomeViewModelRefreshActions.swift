@@ -19,9 +19,7 @@ extension HomeViewModel {
         defer { if revision == requestRevision { isRefreshing = false } }
         if shouldResetCursor || usesNativeAppRecommend || shouldPreserveExistingRecommendations {
             pageCoordinator.resetCursor(for: mode)
-        } else {
-            pageCoordinator.advanceRefreshCursor(for: mode)
-        }
+        } else { pageCoordinator.advanceRefreshCursor(for: mode) }
         do {
             let userRefreshRecommendationLimit =
                 preservesExistingRecommendations ? Self.userRefreshRecommendationCount : nil

@@ -73,9 +73,7 @@ struct CommentDialogSheet: View {
                         let previousIDs = dialogReplyIDs
                         if let submitReplyWithMetadata {
                             try await submitReplyWithMetadata(target, message, pictures, metadata)
-                        } else {
-                            try await submitReply(target, message, pictures)
-                        }
+                        } else { try await submitReply(target, message, pictures) }
                         if dialogReplyIDs == previousIDs { await reloadDialog(rootComment, focusReply) }
                     }
                 ).allowsHitTesting(false)
@@ -163,9 +161,7 @@ struct CommentDialogPageView: View {
         DispatchQueue.main.async {
             if animated {
                 withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(focusReply.id, anchor: .center) }
-            } else {
-                proxy.scrollTo(focusReply.id, anchor: .center)
-            }
+            } else { proxy.scrollTo(focusReply.id, anchor: .center) }
         }
     }
 }

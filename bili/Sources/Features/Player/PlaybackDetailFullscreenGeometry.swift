@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 
 struct PlaybackDetailFullscreenGeometry: Equatable {
-    let size: CGSize
-    let offset: CGSize
+    let size, offset: CGSize
     static func resolve(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, localFrame: CGRect, window: UIWindow?,
         resolveSize: (_ window: UIWindow, _ rootView: UIView) -> CGSize

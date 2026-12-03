@@ -75,9 +75,7 @@ nonisolated enum AdaptiveLayoutPolicy {
                 containerWidth > containerHeight
             {
                 effectiveCompactWidth = containerHeight
-            } else {
-                effectiveCompactWidth = containerWidth
-            }
+            } else { effectiveCompactWidth = containerWidth }
             return LibraryStore.standardPageHorizontalInset(forWidth: effectiveCompactWidth)
         case .medium: return mediumHorizontalInset
         case .expanded: return expandedHorizontalInset
@@ -200,9 +198,7 @@ nonisolated enum AdaptiveLayoutPolicy {
         if horizontalSizeClass == .compact, containerSize.height < 500 { return .compactStacked }
         if containerSize.width > containerSize.height, containerSize.width >= videoDetailSplitMinWidth,
             containerSize.height >= videoDetailSplitMinHeight
-        {
-            return .twoColumnSplit
-        }
+        { return .twoColumnSplit }
         return .compactStacked
     }
     /// Computes left (player stage) and right (info/comments) column widths for `.twoColumnSplit`.
@@ -268,15 +264,11 @@ nonisolated enum AdaptiveLayoutPolicy {
         if let windowBoundsSize, let windowSafeAreaInsets,
             let windowDuoBounds = duoFoldedContentHorizontalBounds(
                 containerBounds: CGRect(origin: .zero, size: windowBoundsSize), safeAreaInsets: windowSafeAreaInsets)
-        {
-            return min(max(containerSize.width, 0), windowDuoBounds.width)
-        }
+        { return min(max(containerSize.width, 0), windowDuoBounds.width) }
         let containerBounds = CGRect(origin: .zero, size: containerSize)
         if let duoBounds = duoFoldedContentHorizontalBounds(
             containerBounds: containerBounds, safeAreaInsets: safeAreaInsets)
-        {
-            return duoBounds.width
-        }
+        { return duoBounds.width }
         let horizontalInset = max(safeAreaInsets.leading, 0) + max(safeAreaInsets.trailing, 0)
         return max(containerSize.width - horizontalInset, 0)
     }
@@ -342,9 +334,7 @@ nonisolated enum AdaptiveLayoutPolicy {
         let containerBounds = CGRect(origin: .zero, size: containerSize)
         if let duoBounds = duoFoldedContentHorizontalBounds(
             containerBounds: containerBounds, safeAreaInsets: safeAreaInsets)
-        {
-            return max(containerSize.width - (duoBounds.minX + duoBounds.width), 0)
-        }
+        { return max(containerSize.width - (duoBounds.minX + duoBounds.width), 0) }
         return 0
     }
     @MainActor static func duoFoldedContentMarginsTrailingClearance(for geometry: GeometryProxy) -> CGFloat {
@@ -475,14 +465,11 @@ struct AdaptiveReadableWidthModifier: ViewModifier {
 struct AdaptiveCenteredFeedContainerModifier: ViewModifier {
     let maxWidth: CGFloat?
     var fixedWidth: CGFloat? = nil
-    let horizontalInset: CGFloat
-    let trailingChromeClearance: CGFloat
+    let horizontalInset, trailingChromeClearance: CGFloat
     @ViewBuilder private func constrained(_ content: Content) -> some View {
         if let fixedWidth {
             content.frame(width: fixedWidth, alignment: .leading)
-        } else {
-            content.frame(maxWidth: maxWidth ?? .infinity, alignment: .leading)
-        }
+        } else { content.frame(maxWidth: maxWidth ?? .infinity, alignment: .leading) }
     }
     func body(content: Content) -> some View {
         constrained(content).padding(.horizontal, horizontalInset).frame(maxWidth: .infinity, alignment: .center)
@@ -514,9 +501,7 @@ extension View {
         if #available(iOS 27.1, *) {
             self.toolbarVerticalBehavior(isHidden ? .disabled : .automatic).statusBarHidden(isHidden)
                 .persistentSystemOverlays(isHidden ? .hidden : .visible)
-        } else {
-            self.statusBarHidden(isHidden).persistentSystemOverlays(isHidden ? .hidden : .visible)
-        }
+        } else { self.statusBarHidden(isHidden).persistentSystemOverlays(isHidden ? .hidden : .visible) }
     }
     /// Respects iPhone Duo / iOS 27.1 hardware occlusion and hinge division reserved regions
     /// when running on iOS 27.1+, while remaining a clean no-op on iOS 26.1–27.0.
@@ -552,9 +537,7 @@ extension View {
             guard rect.width > 0, rect.height > 0 else { continue }
             if rect.minX <= 8, rect.maxX < width * 0.4 {
                 leading = max(leading, rect.maxX)
-            } else if rect.maxX >= width - 8, rect.minX > width * 0.6 {
-                trailing = max(trailing, width - rect.minX)
-            }
+            } else if rect.maxX >= width - 8, rect.minX > width * 0.6 { trailing = max(trailing, width - rect.minX) }
         }
         if abs(leadingOcclusionInset - leading) > 0.5 { leadingOcclusionInset = leading }
         if abs(trailingOcclusionInset - trailing) > 0.5 { trailingOcclusionInset = trailing }

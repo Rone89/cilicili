@@ -208,9 +208,7 @@ final class VideoRangeSharedFetchTests: XCTestCase {
             onComplete: { result in
                 if case .failure(let receivedError) = result {
                     XCTAssertEqual(receivedError as? TestFetchError, error)
-                } else {
-                    XCTFail("completion should receive the loader error")
-                }
+                } else { XCTFail("completion should receive the loader error") }
                 completionCount.increment()
                 completionCalled.fulfill()
             })
@@ -316,9 +314,7 @@ private final class ThrowingGate: @unchecked Sendable {
                     } else if Task.isCancelled {
                         result = .failure(CancellationError())
                         immediateResult = result
-                    } else {
-                        self.continuation = continuation
-                    }
+                    } else { self.continuation = continuation }
                     lock.unlock()
                     if let immediateResult { continuation.resume(with: immediateResult) }
                 }

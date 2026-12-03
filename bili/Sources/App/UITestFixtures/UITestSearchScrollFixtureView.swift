@@ -36,9 +36,7 @@
                         } else {
                             NavigationStack { Color.clear.navigationTitle(tab.title) }
                         }
-                    } label: {
-                        Label(tab.title, systemImage: tab.systemImage)
-                    }
+                    } label: { Label(tab.title, systemImage: tab.systemImage) }
                 }
             }.tabBarMinimizeBehavior(.onScrollDown).onChange(of: selectedTab) { _, tab in
                 if tab != .search { isSearchFocused = false }

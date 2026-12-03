@@ -19,9 +19,7 @@ private struct BiliPlayerLifecycleHostModifier: ViewModifier {
     @State private var lastDeliveredScenePhase: ScenePhase?
     let isFullscreenActive: Bool
     let presentation: BiliPlayerPresentation
-    let isLayoutTransitioning: Bool
-    let isSecondaryControlsPresented: Bool
-    let isPictureInPictureEnabled: Bool
+    let isLayoutTransitioning, isSecondaryControlsPresented, isPictureInPictureEnabled: Bool
     let actions: BiliPlayerLifecycleActions
     func body(content: Content) -> some View {
         content.onAppear {

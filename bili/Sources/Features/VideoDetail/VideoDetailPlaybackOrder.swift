@@ -78,18 +78,14 @@ enum VideoPlaybackCompletionResolver {
             if let effectiveCID, let episodeCID = episode.cid, episodeCID == effectiveCID { return true }
             if let episodeBVID = episode.bvid?.trimmingCharacters(in: .whitespacesAndNewlines), !episodeBVID.isEmpty,
                 episodeBVID.caseInsensitiveCompare(detail.bvid) == .orderedSame
-            {
-                return true
-            }
+            { return true }
             return false
         })
         guard let currentIndex else { return order == .listCycle ? .replayCurrent : .pause }
         let nextIndex = currentIndex + 1
         if playableEpisodes.indices.contains(nextIndex),
             let nextVideo = playableEpisodes[nextIndex].videoItem(in: season)
-        {
-            return .selectPgcEpisode(nextVideo)
-        }
+        { return .selectPgcEpisode(nextVideo) }
         // PGC 番剧末尾不连播相关推荐，与 PiliPlus 一致；仅列表循环回到首集。
         guard order == .listCycle else { return .pause }
         if playableEpisodes.count == 1 { return .replayCurrent }

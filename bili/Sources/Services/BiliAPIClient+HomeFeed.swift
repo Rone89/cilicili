@@ -2,8 +2,7 @@ import Foundation
 import OSLog
 
 nonisolated struct AppRecommendHydrationPolicy: Equatable, Sendable {
-    let candidateLimit: Int
-    let concurrencyLimit: Int
+    let candidateLimit, concurrencyLimit: Int
     static let normal = AppRecommendHydrationPolicy(candidateLimit: 24, concurrencyLimit: 4)
     static let conservative = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 2)
     static func resolve(isConservativeNetwork: Bool) -> AppRecommendHydrationPolicy {
@@ -100,16 +99,12 @@ extension BiliAPIClient {
             let videos = try await task.value
             if isPrewarm {
                 await state.finishPrewarmRecommendTask(for: taskKey, videos: videos)
-            } else {
-                await clearHomeRecommendTask(for: taskKey)
-            }
+            } else { await clearHomeRecommendTask(for: taskKey) }
             return videos
         } catch {
             if isPrewarm {
                 await state.failPrewarmRecommendTask(for: taskKey)
-            } else {
-                await clearHomeRecommendTask(for: taskKey)
-            }
+            } else { await clearHomeRecommendTask(for: taskKey) }
             throw error
         }
     }
@@ -186,9 +181,7 @@ extension BiliAPIClient {
         if freshIndex <= 0 {
             await setHomeRecommendAppFeedIndex(nil)
             requestedIndex = 0
-        } else {
-            requestedIndex = await homeRecommendAppFeedIndex(defaulting: freshIndex)
-        }
+        } else { requestedIndex = await homeRecommendAppFeedIndex(defaulting: freshIndex) }
         var lastError: Error?
         for (attemptIndex, profile) in Self.appRecommendProfiles.enumerated() {
             do {
@@ -332,12 +325,7 @@ extension BiliAPIClient {
     }
     private struct RecommendAuthDiagnostics {
         let mode: String
-        let isLoggedIn: Bool
-        let hasSESSDATA: Bool
-        let hasAccessKey: Bool
-        let hasDedeUserID: Bool
-        let hasBuvid: Bool
-        let hasBuvidFP: Bool
+        let isLoggedIn, hasSESSDATA, hasAccessKey, hasDedeUserID, hasBuvid, hasBuvidFP: Bool
     }
     private static func appRecommendRequestProfileSummary(
         query: [String: String], headerContext: AppRecommendHeaderContext, profile: BiliAppSigner.Profile,
@@ -372,9 +360,7 @@ extension BiliAPIClient {
             mode = "app-access-key"
         } else if hasSESSDATA {
             mode = "cookie-only"
-        } else {
-            mode = "anon"
-        }
+        } else { mode = "anon" }
         return RecommendAuthDiagnostics(
             mode: mode, isLoggedIn: isLoggedIn, hasSESSDATA: hasSESSDATA, hasAccessKey: hasAccessKey,
             hasDedeUserID: hasDedeUserID, hasBuvid: hasBuvid, hasBuvidFP: hasBuvidFP)

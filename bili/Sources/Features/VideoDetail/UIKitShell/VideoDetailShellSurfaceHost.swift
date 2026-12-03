@@ -60,17 +60,13 @@ import UIKit
     var pausedHeaderFadeCoverForTesting: UIView { playerFadeCoverView }
     private let surfaceHostView: DirectUIKitPlayerSurfaceHostView
     private let playbackTransitionImageView = UIImageView()
-    private var nativeOptionsButton: UIButton?
-    private var nativeSendDanmakuButton: UIButton?
-    private var nativeQualityButton: UIButton?
+    private var nativeOptionsButton, nativeSendDanmakuButton, nativeQualityButton: UIButton?
     private var nativeOptionsContainerView: UIView?
     private var nativeControlsGlassGroup: NativeControlsGlassGroup?
-    private var nativeOptionsBottomConstraint: NSLayoutConstraint?
-    private var nativeOptionsTrailingConstraint: NSLayoutConstraint?
+    private var nativeOptionsBottomConstraint, nativeOptionsTrailingConstraint: NSLayoutConstraint?
     private var nativeInlineExitFullscreenButton: UIButton?
     private var nativeInlineFullscreenButtonShowsExitIcon: Bool?
-    private var nativeInlineExitCenterXConstraint: NSLayoutConstraint?
-    private var nativeInlineExitCenterYConstraint: NSLayoutConstraint?
+    private var nativeInlineExitCenterXConstraint, nativeInlineExitCenterYConstraint: NSLayoutConstraint?
     private weak var suppressedNativeFullscreenButton: UIView?
     private var lastSyncedNativeControlsAlpha: CGFloat = 0
     private var lastSyncedNativeControlsInteractive = false
@@ -342,9 +338,7 @@ import UIKit
             let container = group.containerView
             if container.superview !== overlayParent {
                 attachNativeControlsContainer(container, to: overlayParent)
-            } else {
-                overlayParent.bringSubviewToFront(container)
-            }
+            } else { overlayParent.bringSubviewToFront(container) }
         }
         updateNativeOptionsButtonPosition(for: playerVC)
         nativeControlsVisibilitySynchronizer?.rebind()
@@ -431,9 +425,7 @@ import UIKit
                 && nativeFSButton.bounds.height >= 8
             if nativeFSButton.alpha != 0 { nativeFSButton.alpha = 0 }
             if nativeFSButton.isUserInteractionEnabled { nativeFSButton.isUserInteractionEnabled = false }
-        } else {
-            nativeButtonVisibleInLayout = false
-        }
+        } else { nativeButtonVisibleInLayout = false }
         let showsExitIcon = isInlineFullscreenActive
         updateNativeInlineFullscreenButtonAppearance(exitButton, showsExitIcon: showsExitIcon)
         guard nativeButtonVisibleInLayout || showsExitIcon else {
@@ -446,9 +438,7 @@ import UIKit
         if let nativeFSButton, nativeFSButton.window != nil, !nativeFSButton.bounds.isEmpty {
             targetCenter = nativeFSButton.convert(
                 CGPoint(x: nativeFSButton.bounds.midX, y: nativeFSButton.bounds.midY), to: playerContentContainerView)
-        } else {
-            targetCenter = CGPoint(x: max(28, safeAreaInsets.left + 28), y: max(27.5, safeAreaInsets.top + 27.5))
-        }
+        } else { targetCenter = CGPoint(x: max(28, safeAreaInsets.left + 28), y: max(27.5, safeAreaInsets.top + 27.5)) }
         if let cx = nativeInlineExitCenterXConstraint, abs(cx.constant - targetCenter.x) > 0.5 {
             cx.constant = targetCenter.x
         }
@@ -530,8 +520,7 @@ import UIKit
         let platterHeight: CGFloat = isFullScreenGroup ? 44 : 38
         let progressVerticalGap: CGFloat =
             if isFullScreenGroup { 10 } else { referenceView.bounds.height < 230 ? 6 : 8 }
-        let targetTrailing: CGFloat
-        let targetBottom: CGFloat
+        let targetTrailing, targetBottom: CGFloat
         if let progressFrame = Self.nativeBottomProgressBarFrame(in: playerViewController, relativeTo: referenceView) {
             let rightInset = max(
                 8, min(referenceView.bounds.width - 120, referenceView.bounds.width - progressFrame.maxX))
@@ -578,10 +567,7 @@ import UIKit
             queue.append(contentsOf: view.subviews)
         }
         let searchRoot = transportRoot ?? rootView
-        var bottomRowFrame: CGRect?
-        var timelineFrame: CGRect?
-        var auxiliaryFrame: CGRect?
-        var sliderFrame: CGRect?
+        var bottomRowFrame, timelineFrame, auxiliaryFrame, sliderFrame: CGRect?
         var titlebarTopY: CGFloat?
         var transportQueue: [UIView] = [searchRoot]
         while !transportQueue.isEmpty {
@@ -613,9 +599,7 @@ import UIKit
             combinedFrame = auxiliaryFrame.map { bottomRowFrame.union($0) } ?? bottomRowFrame
         } else if let timelineFrame {
             combinedFrame = auxiliaryFrame.map { timelineFrame.union($0) } ?? timelineFrame
-        } else if let sliderFrame {
-            combinedFrame = sliderFrame.insetBy(dx: -11, dy: -15)
-        }
+        } else if let sliderFrame { combinedFrame = sliderFrame.insetBy(dx: -11, dy: -15) }
         guard var result = combinedFrame else { return nil }
         if let transportFrame {
             let clampedMinX = max(result.minX, transportFrame.minX)
@@ -772,15 +756,11 @@ import UIKit
         let containerView: UIVisualEffectView
         let containerEffect: UIGlassContainerEffect
         let stackView: UIStackView
-        let qualityButton: UIButton
-        let sendDanmakuButton: UIButton
+        let qualityButton, sendDanmakuButton: UIButton
         let sendDanmakuGlassView: UIVisualEffectView
         let optionsButton: UIButton
-        let qualityHeightConstraint: NSLayoutConstraint
-        let sendDanmakuWidthConstraint: NSLayoutConstraint
-        let sendDanmakuHeightConstraint: NSLayoutConstraint
-        let optionsWidthConstraint: NSLayoutConstraint
-        let optionsHeightConstraint: NSLayoutConstraint
+        let qualityHeightConstraint, sendDanmakuWidthConstraint, sendDanmakuHeightConstraint: NSLayoutConstraint
+        let optionsWidthConstraint, optionsHeightConstraint: NSLayoutConstraint
         var isFullScreen = false
         mutating func applyMetrics(isFullScreen: Bool) {
             self.isFullScreen = isFullScreen
@@ -900,9 +880,7 @@ import UIKit
                     foundRoot = view
                 } else if className.contains("DisplayModeControls") || className.contains("TimelineView")
                     || className.contains("AuxiliaryControls") || className.contains("PlaybackControls")
-                {
-                    foundAnimated.append(view)
-                }
+                { foundAnimated.append(view) }
                 if view.accessibilityIdentifier == "Fullscreen Button" {
                     let fsAlphaObs = view.observe(\.alpha, options: [.new]) { [weak self] _, _ in
                         Self.dispatchMainSync { self?.onLayoutSyncNeeded() }
@@ -978,9 +956,7 @@ import UIKit
                     return CGFloat(pres.opacity)
                 }
                 liveAlpha = presentationOpacities.max() ?? container.alpha
-            } else {
-                liveAlpha = targetVisible ? 1 : 0
-            }
+            } else { liveAlpha = targetVisible ? 1 : 0 }
             let clampedAlpha = max(0, min(1, liveAlpha))
             if abs(container.alpha - clampedAlpha) > 0.001 { container.alpha = clampedAlpha }
             let interactive = targetVisible && !rootHidden
@@ -991,9 +967,7 @@ import UIKit
             if isAnimating || abs(clampedAlpha - targetOpacity) > 0.002 || settleFramesRemaining > 0 {
                 if settleFramesRemaining > 0 { settleFramesRemaining -= 1 }
                 displayLink?.isPaused = false
-            } else {
-                displayLink?.isPaused = true
-            }
+            } else { displayLink?.isPaused = true }
         }
     }
     private static func makeQualityMenuActions(
@@ -1102,9 +1076,7 @@ import UIKit
         let style: UIUserInterfaceStyle
         if let pageColorScheme {
             style = pageColorScheme == .dark ? .dark : .light
-        } else {
-            style = traitCollection.userInterfaceStyle
-        }
+        } else { style = traitCollection.userInterfaceStyle }
         playerFadeCoverView.backgroundColor = UIColor(VideoDetailTheme.background).resolvedColor(
             with: UITraitCollection(userInterfaceStyle: style))
     }
@@ -1161,9 +1133,7 @@ import UIKit
         if playerFadeCoverView.isHidden != !shouldShowFadeCover { playerFadeCoverView.isHidden = !shouldShowFadeCover }
         if abs(playerFadeCoverView.alpha - fadeAlpha) > 0.002 || (fadeAlpha == 0 && playerFadeCoverView.alpha != 0)
             || (fadeAlpha >= 1 && playerFadeCoverView.alpha != 1)
-        {
-            playerFadeCoverView.alpha = fadeAlpha
-        }
+        { playerFadeCoverView.alpha = fadeAlpha }
         // 保持裁剪容器与内容/遮罩容器 bounds/center 稳定，120Hz 暂停滑出全程仅改 GPU transform，
         // 彻底避免逐帧触发布局重算 `AVPlayerViewController` 与弹幕/控件浮层树。
         if playerClipContainerView.frame != bounds { playerClipContainerView.frame = bounds }
@@ -1177,14 +1147,10 @@ import UIKit
             targetTy == 0 ? .identity : CGAffineTransform(translationX: 0, y: targetTy)
         if abs(playerContentContainerView.transform.ty - targetTy) > 0.01 || playerContentContainerView.transform.a != 1
             || playerContentContainerView.transform.d != 1
-        {
-            playerContentContainerView.transform = targetTransform
-        }
+        { playerContentContainerView.transform = targetTransform }
         if abs(playerFadeCoverView.transform.ty - targetTy) > 0.01 || playerFadeCoverView.transform.a != 1
             || playerFadeCoverView.transform.d != 1
-        {
-            playerFadeCoverView.transform = targetTransform
-        }
+        { playerFadeCoverView.transform = targetTransform }
     }
     /// 旋转或手动全屏结束后校准宿主边界：除窗口宽高精确互换的残留外，还覆盖横屏全屏态下的
     /// 任意非全窗尺寸或 origin 偏移（例如手动点击全屏前状态栏/底栏隐藏触发的异步竖屏布局覆盖）。
@@ -1417,9 +1383,7 @@ import UIKit
             playbackTransitionImageView.contentMode = .scaleAspectFit
         } else if videoGravity == .resizeAspectFill {
             playbackTransitionImageView.contentMode = .scaleAspectFill
-        } else {
-            playbackTransitionImageView.contentMode = .scaleToFill
-        }
+        } else { playbackTransitionImageView.contentMode = .scaleToFill }
     }
     func setDanmakuCanvasSize(_ size: CGSize?) {
         guard state.danmakuCanvasSize != size else { return }
@@ -1606,10 +1570,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     let dependencies: AppDependencies
     @ObservedObject var rotationCoordinator: PlaybackRotationCoordinator
     let isBareSurfaceTransitionActive: Bool
-    let retainsChromeDuringBareSurfaceTransition: Bool
-    let isCollapsedChromeActive: Bool
-    let playbackControlsHideRequestGeneration: Int
-    let playbackControlsRevealRequestGeneration: Int
+    let retainsChromeDuringBareSurfaceTransition, isCollapsedChromeActive: Bool
+    let playbackControlsHideRequestGeneration, playbackControlsRevealRequestGeneration: Int
     let videoAspectRatio: CGFloat
     let danmakuCanvasSize: CGSize?
     let onShowMoreControls: (@escaping () -> Void) -> Void
@@ -1828,9 +1790,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 onDismissMoreControls()
                 isVideoListenQueuePresented = false
                 detailViewModel.isShowingSubtitleSelection = false
-            } else {
-                isMoreControlsPresented = false
-            }
+            } else { isMoreControlsPresented = false }
         }.onChange(of: overlaySnapshot.playbackContentMode) { _, mode in
             if mode != .audioOnly { isVideoListenQueuePresented = false }
             guard mode == .audioOnly else { return }
@@ -2382,9 +2342,7 @@ private struct VideoListenArtworkLayer: View {
             url: artworkURL, fallbackURL: artworkFallbackURL, targetPixelSize: 240, animatesAppearance: false
         ) { image in
             image.resizable().scaledToFill().scaleEffect(1.12).blur(radius: 24)
-        } placeholder: {
-            Color.black
-        }
+        } placeholder: { Color.black }
     }
     private func compactContent(in size: CGSize) -> some View {
         let horizontalPadding = min(20.0, max(size.width * 0.05, 12.0))
@@ -3034,8 +2992,7 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
 }
 
 struct SurfaceOnlyLandscapeToggleRow: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     let accessory: String?
     @Binding var isOn: Bool
     var body: some View {
@@ -3091,8 +3048,7 @@ struct SurfaceOnlyLandscapeMenuRow: View {
 }
 
 struct SurfaceOnlyLandscapeInfoRow: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     let value: String?
     var body: some View {
         HStack(spacing: 12) {
@@ -3131,9 +3087,7 @@ private struct SurfaceOnlyQualityChoicesPage: View {
                                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                    } icon: {
-                        Image(systemName: item.systemImage)
-                    }
+                    } icon: { Image(systemName: item.systemImage) }
                 }.disabled(item.isDisabled).opacity(item.isDisabled ? 0.45 : 1)
             }
         }.listStyle(.insetGrouped).navigationTitle("清晰度").navigationBarTitleDisplayMode(.inline)
@@ -3180,9 +3134,7 @@ private struct SurfaceOnlyAudioChoicesPage: View {
                 Text(title)
                 if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
             }
-        } icon: {
-            Image(systemName: systemImage)
-        }
+        } icon: { Image(systemName: systemImage) }
     }
     private var automaticSubtitle: String {
         guard let variant = detailViewModel.automaticVideoListenAudioVariant else { return "优先选择兼容性较好的音轨" }
@@ -3225,9 +3177,7 @@ private struct SurfaceOnlyVideoListenQueuePage: View {
                                 Spacer()
                                 if entry.isCurrent { Text("正在播放").font(.caption).foregroundStyle(.secondary) }
                             }
-                        } icon: {
-                            Image(systemName: entry.isCurrent ? "checkmark.circle.fill" : "play.circle")
-                        }
+                        } icon: { Image(systemName: entry.isCurrent ? "checkmark.circle.fill" : "play.circle") }
                     }.task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
                 }
                 if detailViewModel.isLoadingVideoListenQueue {
@@ -3410,9 +3360,7 @@ private struct SurfaceOnlyPictureInPictureAndBackgroundPage: View {
                         .accessibilityIdentifier("ui.player.autoPictureInPictureOnExit")
                     Toggle(isOn: backgroundPlaybackBinding) { Label("后台播放", systemImage: "speaker.wave.2") }
                         .accessibilityIdentifier("ui.player.backgroundPlayback")
-                } footer: {
-                    Text("应用外画中画会在切出 App 时自动开启系统小窗；应用内画中画会在播放中退出视频页时以小窗继续播放。")
-                }
+                } footer: { Text("应用外画中画会在切出 App 时自动开启系统小窗；应用内画中画会在播放中退出视频页时以小窗继续播放。") }
             }.formStyle(.grouped).navigationTitle("画中画&后台播放").navigationBarTitleDisplayMode(.inline)
         }
     }

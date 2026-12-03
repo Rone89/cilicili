@@ -16,12 +16,8 @@ struct DynamicCommentRowDisplayModel: Equatable {
     let authorOwner: VideoOwner?
     let avatarURLString: String?
     let isVIPAuthor: Bool
-    let timeText: String
-    let likeText: String
-    let isLiked: Bool
-    let isPinned: Bool
-    let isUpLiked: Bool
-    let isUpReplied: Bool
+    let timeText, likeText: String
+    let isLiked, isPinned, isUpLiked, isUpReplied: Bool
     let replyPreviews: [Comment]
     let visibleReplyCount: Int
     let pictures: [DynamicImageItem]

@@ -55,9 +55,7 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     splitOverlay.selectionSheet = VideoDetailSplitSelectionSheetPayload(
                         sectionTitle: "全部分集", items: compactItems, selectItem: handleSelectEpisodeItem)
                     isEpisodeSheetPresented = false
-                } else {
-                    isEpisodeSheetPresented = shouldShow
-                }
+                } else { isEpisodeSheetPresented = shouldShow }
             })
     }
     private func handleSelectEpisodeItem(_ item: VideoDetailCompactSelectionItem) {
@@ -120,9 +118,7 @@ extension PgcEpisode {
     fileprivate func matches(detail: VideoItem) -> Bool {
         if let episodeID = detail.pgcEpisodeID ?? detail.bvid.pgcRouteEpisodeID,
             epID == episodeID || idValue == episodeID
-        {
-            return true
-        }
+        { return true }
         if let cid = detail.cid, self.cid == cid { return true }
         if let bvid = bvid?.trimmedNonEmpty, bvid == detail.bvid { return true }
         return false

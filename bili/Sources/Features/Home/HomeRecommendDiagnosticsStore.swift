@@ -102,36 +102,19 @@ nonisolated struct HomeRecommendDiagnosticsSnapshot: Codable, Equatable, Sendabl
     var fallbackReason: String? = nil
     var fallbackErrorMessage: String? = nil
     var fallbackAt: Date? = nil
-    var endpoint: String
-    var profile: String
-    var authMode: String
-    var isLoggedIn: Bool
-    var guestModeEnabled: Bool
-    var hasAccessKey: Bool
-    var hasSESSDATA: Bool
-    var hasDedeUserID: Bool
-    var hasBuvid: Bool
-    var hasBuvidFP: Bool
+    var endpoint, profile, authMode: String
+    var isLoggedIn, guestModeEnabled, hasAccessKey, hasSESSDATA, hasDedeUserID, hasBuvid, hasBuvidFP: Bool
     var identityKey: String
-    var requestedIndex: Int?
-    var nextIndex: Int?
-    var nextIndexSource: String?
-    var fingerprintSource: String?
-    var sessionSource: String?
+    var requestedIndex, nextIndex: Int?
+    var nextIndexSource, fingerprintSource, sessionSource: String?
     var appKeyHeader: String? = nil
     var signedAppKey: String? = nil
     var appVersion: String? = nil
     var build: String? = nil
     var network: String? = nil
     var requestProfile: String? = nil
-    var requestStartedAt: Date?
-    var responseFinishedAt: Date?
-    var rawCount: Int?
-    var videoCardCount: Int?
-    var videoCount: Int?
-    var liveCardCount: Int?
-    var droppedCardCount: Int?
-    var recommendReasonCount: Int?
+    var requestStartedAt, responseFinishedAt: Date?
+    var rawCount, videoCardCount, videoCount, liveCardCount, droppedCardCount, recommendReasonCount: Int?
     var errorMessage: String?
     var keyCounts: [String: Int]? = nil
     var requestID: UUID? = nil

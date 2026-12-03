@@ -22,9 +22,7 @@ struct CommentAvatar: View {
         Group {
             if let owner {
                 VideoOwnerRouteLink(owner: owner) { avatarImage }.accessibilityLabel("查看 \(owner.name) 的个人主页")
-            } else {
-                avatarImage
-            }
+            } else { avatarImage }
         }.dynamicCommentHitArea(.control)
     }
     private var avatarImage: some View {

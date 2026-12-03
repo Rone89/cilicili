@@ -45,9 +45,7 @@ extension View {
         if enabled {
             safeAreaPadding(.top, UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets.top ?? 0)
                 .ignoresSafeArea(.container, edges: .top)
-        } else {
-            self
-        }
+        } else { self }
     }
     func playbackDetailViewChrome(
         navigationBarVisibility: Visibility? = nil, hidesBackButton: Bool = false,

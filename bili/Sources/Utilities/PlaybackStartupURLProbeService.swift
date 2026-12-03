@@ -3,8 +3,7 @@ import Foundation
 enum PlaybackStartupURLProbeService {
     struct Selection: Sendable {
         let variant: PlayVariant
-        let videoElapsedMilliseconds: Int?
-        let audioElapsedMilliseconds: Int?
+        let videoElapsedMilliseconds, audioElapsedMilliseconds: Int?
         let startupValidated: Bool
     }
     private struct ProbeResult: Sendable {

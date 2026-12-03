@@ -126,9 +126,7 @@ struct DynamicImageMediaBadge: View {
             content.videoCoverBadgeBackground(
                 style: .clear, in: RoundedRectangle(cornerRadius: max(outerCornerRadius - 8, 6), style: .continuous)
             ).accessibilityLabel(title)
-        } else {
-            content.videoCoverBadgeBackground(style: .clear, in: Capsule()).accessibilityLabel(title)
-        }
+        } else { content.videoCoverBadgeBackground(style: .clear, in: Capsule()).accessibilityLabel(title) }
     }
 }
 
@@ -141,8 +139,6 @@ private struct DynamicImageLongBadgeContent: View {
             content.videoCoverBadgeBackground(
                 style: .clear, in: RoundedRectangle(cornerRadius: max(outerCornerRadius - 8, 6), style: .continuous)
             ).accessibilityLabel("长图")
-        } else {
-            content.videoCoverBadgeBackground(style: .clear, in: Capsule()).accessibilityLabel("长图")
-        }
+        } else { content.videoCoverBadgeBackground(style: .clear, in: Capsule()).accessibilityLabel("长图") }
     }
 }

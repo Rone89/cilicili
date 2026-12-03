@@ -24,11 +24,8 @@ struct HLSBootstrapFetchPolicy: Sendable {
 
 struct HLSRemoteByteRangeRequestPolicy: Sendable {
     let attempts: Int
-    let smallRangeTimeout: TimeInterval
-    let largeRangeTimeout: TimeInterval
-    let retryDelayNanoseconds: UInt64
-    let firstFallbackDelayNanoseconds: UInt64
-    let additionalFallbackDelayNanoseconds: UInt64
+    let smallRangeTimeout, largeRangeTimeout: TimeInterval
+    let retryDelayNanoseconds, firstFallbackDelayNanoseconds, additionalFallbackDelayNanoseconds: UInt64
     nonisolated static func `default`(for range: HTTPByteRange) -> HLSRemoteByteRangeRequestPolicy {
         HLSRemoteByteRangeRequestPolicy(
             attempts: 2, smallRangeTimeout: 1.6, largeRangeTimeout: 2.4, retryDelayNanoseconds: 90_000_000,

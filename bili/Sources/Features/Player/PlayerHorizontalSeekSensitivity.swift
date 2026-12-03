@@ -18,9 +18,7 @@ enum PlayerHorizontalSeekSensitivity {
         if let duration, duration > 0 {
             let targetSpan = max(360, duration * 0.85)
             maxFastSeconds = min(max(baseSeconds, min(targetSpan, 1_500)), duration)
-        } else {
-            maxFastSeconds = 360
-        }
+        } else { maxFastSeconds = 360 }
         guard maxFastSeconds > baseSeconds else { return baseSeconds }
         // Responsive progressive ramp: slow micro-drags stay precise at 90s/width,
         // normal thumb slides cover minutes smoothly, and brisk flicks span most of the video.

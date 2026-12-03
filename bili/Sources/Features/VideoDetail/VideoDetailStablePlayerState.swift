@@ -3,8 +3,7 @@ import Combine
 struct VideoDetailStablePlayerState {
     var identity: String?
     let playbackSession = PlaybackSession()
-    var errorCancellable: AnyCancellable?
-    var firstFrameCancellable: AnyCancellable?
+    var errorCancellable, firstFrameCancellable: AnyCancellable?
 }
 
 extension VideoDetailViewModel {

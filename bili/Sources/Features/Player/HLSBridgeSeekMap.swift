@@ -29,7 +29,6 @@ struct HLSBridgeSeekMap: Sendable {
 }
 
 struct HLSBridgeSeekSegment: Sendable {
-    let startTime: TimeInterval
-    let duration: TimeInterval
+    let startTime, duration: TimeInterval
     let range: HTTPByteRange
 }

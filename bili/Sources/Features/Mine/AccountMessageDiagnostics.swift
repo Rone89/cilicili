@@ -6,8 +6,7 @@ import UIKit
 nonisolated struct AccountMessageDiagnosticEvent: Identifiable, Equatable, Sendable {
     let id: UUID
     let timestamp: Date
-    let operation: String
-    let outcome: String
+    let operation, outcome: String
     let durationMilliseconds: Int
     let details: [String: String]
 }

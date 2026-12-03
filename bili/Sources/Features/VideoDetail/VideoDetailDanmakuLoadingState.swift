@@ -1,8 +1,7 @@
 import Foundation
 
 struct VideoDetailDanmakuLoadingState {
-    var fullLoadTask: Task<Void, Never>?
-    var startupLoadTask: Task<Void, Never>?
+    var fullLoadTask, startupLoadTask: Task<Void, Never>?
     var startupLoadToken: UUID?
     var generation = 0
     var segmentTasks: [Int: Task<Void, Never>] = [:]

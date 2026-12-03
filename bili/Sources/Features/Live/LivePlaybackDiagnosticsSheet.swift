@@ -219,8 +219,7 @@ private struct LivePlaybackDiagnosticsRotationRows: View {
 }
 
 private struct LivePlaybackDiagnosticsRow: View {
-    let title: String
-    let value: String
+    let title, value: String
     var monospaced = false
     init(_ title: String, value: String, monospaced: Bool = false) {
         self.title = title

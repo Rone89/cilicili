@@ -113,9 +113,7 @@ struct DynamicRuntimeSettingsSnapshot: Equatable {
         if let libraryStore {
             self.snapshot = DynamicRuntimeSettingsSnapshot(libraryStore: libraryStore)
             bind(libraryStore)
-        } else {
-            self.snapshot = DynamicRuntimeSettingsSnapshot()
-        }
+        } else { self.snapshot = DynamicRuntimeSettingsSnapshot() }
     }
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {

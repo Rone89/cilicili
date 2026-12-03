@@ -3,9 +3,7 @@ import SwiftUI
 struct VideoCardTextStack: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let display: VideoCardDisplayModel
-    let showsPublishTimeInAuthorRow: Bool
-    let showsAuthorIdentity: Bool
-    let usesGenericAuthorIcon: Bool
+    let showsPublishTimeInAuthorRow, showsAuthorIdentity, usesGenericAuthorIcon: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             titleLabel

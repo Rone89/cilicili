@@ -181,9 +181,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable {
         if isInitialPage {
             state = .loading
             loadMoreState = .idle
-        } else {
-            loadMoreState = .loading
-        }
+        } else { loadMoreState = .loading }
         while true {
             let previousCount = comments.count
             let previousCursor = cursor
@@ -198,9 +196,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable {
                     if !filteredPageComments.isEmpty || comments.isEmpty {
                         comments = uniqueComments(filteredPageComments)
                     }
-                } else {
-                    appendUniqueComments(filteredPageComments)
-                }
+                } else { appendUniqueComments(filteredPageComments) }
                 if let pageFoldCard = page.foldCard { foldCard = pageFoldCard } else if isInitialPage { foldCard = nil }
                 cursor = page.cursor?.effectiveNext ?? ""
                 commentsEnd = page.cursor?.isEnd ?? ((page.replies ?? []).isEmpty && cursor.isEmpty)

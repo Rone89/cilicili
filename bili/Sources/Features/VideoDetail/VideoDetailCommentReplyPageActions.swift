@@ -26,9 +26,7 @@ extension VideoDetailViewModel {
                     fetchedReplies.isEmpty ? filteredComments(comment.replies ?? []) : uniqueComments(fetchedReplies)
                 if let focusReplyID, !replies.contains(where: { $0.id == focusReplyID }),
                     let preview = filteredComments(comment.replies ?? []).first(where: { $0.id == focusReplyID })
-                {
-                    replies.append(preview)
-                }
+                { replies.append(preview) }
             } else {
                 let existingReplies = filteredComments(replyThreads[comment.id] ?? comment.replies ?? [])
                 existingCount = existingReplies.count
@@ -42,18 +40,14 @@ extension VideoDetailViewModel {
             replyThreadOffsets[comment.id] = hasMore ? page.cursor?.effectiveNext : nil
             if let foldCard = page.foldCard {
                 replyThreadFoldCards[comment.id] = foldCard
-            } else if reset {
-                replyThreadFoldCards[comment.id] = nil
-            }
+            } else if reset { replyThreadFoldCards[comment.id] = nil }
             replyThreadHasMore[comment.id] = hasMore
             replyThreadStates[comment.id] = .loaded
         } catch {
             if Self.isCommentLoadCancellation(error) {
                 if isCurrentReplyThreadLoad(commentID: comment.id, token: token, target: target),
                     replyThreadStates[comment.id]?.isLoading == true
-                {
-                    replyThreadStates[comment.id] = .idle
-                }
+                { replyThreadStates[comment.id] = .idle }
                 return
             }
             guard isCurrentReplyThreadLoad(commentID: comment.id, token: token, target: target) else { return }

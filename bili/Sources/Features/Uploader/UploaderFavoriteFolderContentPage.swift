@@ -30,9 +30,7 @@ private struct UploaderFavoriteFolderList: View {
                     LibraryLoadingRow(title: "正在加载收藏夹")
                 } else if case .failed(let message) = model.state {
                     LibraryErrorRow(title: "收藏夹加载失败", message: message) { Task { await model.refresh() } }
-                } else {
-                    LibraryEmptyRow(title: "这个收藏夹还没有视频", systemImage: "folder")
-                }
+                } else { LibraryEmptyRow(title: "这个收藏夹还没有视频", systemImage: "folder") }
             } else {
                 ForEach(model.entries) { item in
                     VideoRouteLink(item.videoItem) { LibraryVideoRow(item: item, timestampTitle: "收藏时间") }.task {

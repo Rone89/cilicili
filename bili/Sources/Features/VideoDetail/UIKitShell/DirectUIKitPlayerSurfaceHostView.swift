@@ -6,12 +6,8 @@ import UIKit
 /// SwiftUI continues to own playback controls and danmaku in the overlay host.
 @MainActor final class DirectUIKitPlayerSurfaceHostView: UIView {
     private var viewModel: PlayerStateViewModel
-    private var isPictureInPictureEnabled: Bool
-    private var allowsAutomaticPictureInPictureFromInline: Bool
-    private var prefersNativePlaybackSurface: Bool
-    private var showsNativePlaybackControls: Bool
-    private var showsNativePlaybackSpeeds: Bool
-    private var enablesNativeSurfaceGestures: Bool
+    private var isPictureInPictureEnabled, allowsAutomaticPictureInPictureFromInline, prefersNativePlaybackSurface: Bool
+    private var showsNativePlaybackControls, showsNativePlaybackSpeeds, enablesNativeSurfaceGestures: Bool
     private var nativeAllowsPictureInPicturePlayback: Bool?
     private let surfaceView = VideoSurfaceContainerView()
     private var isTornDown = false

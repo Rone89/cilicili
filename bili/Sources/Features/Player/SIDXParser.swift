@@ -3,8 +3,7 @@ import Foundation
 struct SIDXParser {
     struct Reference {
         let range: HTTPByteRange
-        let duration: TimeInterval
-        let startTime: TimeInterval
+        let duration, startTime: TimeInterval
         let startTimeTicks: UInt64
         let timescale: UInt32
     }

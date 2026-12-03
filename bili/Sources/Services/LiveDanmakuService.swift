@@ -77,43 +77,22 @@ nonisolated enum LiveDanmakuDiagnosticEvent: Sendable {
 nonisolated struct LiveDanmakuDiagnosticSnapshot: Equatable, Sendable {
     var roomID: Int
     var phase: LiveDanmakuDiagnosticPhase
-    var startedAt: Date
-    var updatedAt: Date
+    var startedAt, updatedAt: Date
     var uid: Int
-    var hasCookie: Bool
-    var hasBuvid: Bool
+    var hasCookie, hasBuvid: Bool
     var historyMessageCount: Int?
     var historyError: String?
     var hostCount: Int
     var hasToken: Bool
     var selectedEndpoint: String?
-    var endpointAttemptCount: Int
-    var endpointFailureCount: Int
+    var endpointAttemptCount, endpointFailureCount: Int
     var lastEndpointError: String?
-    var heartbeatSentCount: Int
-    var heartbeatReplyCount: Int
-    var rawMessageCount: Int
-    var rawBytesReceived: Int
-    var packetCount: Int
-    var authReplyCount: Int
-    var commandPacketCount: Int
-    var commandCount: Int
-    var danmakuCommandCount: Int
-    var parsedItemCount: Int
-    var deliveredItemCount: Int
-    var overlayItemCount: Int
-    var inflateSuccessCount: Int
-    var inflateFailureCount: Int
-    var jsonParseFailureCount: Int
-    var reconnectCount: Int
-    var isDanmakuEnabled: Bool
-    var hasPresentedPlayback: Bool
-    var lastCommandName: String?
-    var lastDanmakuText: String?
-    var lastError: String?
-    var lastPacketAt: Date?
-    var lastHeartbeatReplyAt: Date?
-    var lastDeliveredAt: Date?
+    var heartbeatSentCount, heartbeatReplyCount, rawMessageCount, rawBytesReceived, packetCount, authReplyCount: Int
+    var commandPacketCount, commandCount, danmakuCommandCount, parsedItemCount, deliveredItemCount: Int
+    var overlayItemCount, inflateSuccessCount, inflateFailureCount, jsonParseFailureCount, reconnectCount: Int
+    var isDanmakuEnabled, hasPresentedPlayback: Bool
+    var lastCommandName, lastDanmakuText, lastError: String?
+    var lastPacketAt, lastHeartbeatReplyAt, lastDeliveredAt: Date?
     init(roomID: Int) {
         let now = Date()
         self.roomID = roomID
@@ -396,9 +375,7 @@ private nonisolated final class LiveDanmakuNetworkWebSocket: @unchecked Sendable
                         continuation.resume(throwing: error)
                     } else if let data, !data.isEmpty {
                         continuation.resume(returning: data)
-                    } else {
-                        continuation.resume(throwing: LiveDanmakuWebSocketOpenError.failed("系统网络连接未返回可读取的数据"))
-                    }
+                    } else { continuation.resume(throwing: LiveDanmakuWebSocketOpenError.failed("系统网络连接未返回可读取的数据")) }
                 }
             }
         } onCancel: { [connection] in
@@ -483,9 +460,7 @@ private actor LiveDanmakuRawWebSocketReceiveBuffer {
             guard bytes.count >= offset + 4 else { return nil }
             maskingKey = Array(bytes[offset..<(offset + 4)])
             offset += 4
-        } else {
-            maskingKey = []
-        }
+        } else { maskingKey = [] }
         guard payloadLength <= 2 * 1024 * 1024, bytes.count >= offset + payloadLength else { return nil }
         var payload = Data(bytes[offset..<(offset + payloadLength)])
         if !maskingKey.isEmpty {
@@ -628,9 +603,7 @@ nonisolated final class LiveDanmakuRawWebSocket: @unchecked Sendable {
                         continuation.resume(returning: content)
                     } else if isComplete {
                         continuation.resume(throwing: LiveDanmakuRawWebSocketError.transportClosed)
-                    } else {
-                        continuation.resume(throwing: LiveDanmakuRawWebSocketError.protocolViolation("传输层返回空数据"))
-                    }
+                    } else { continuation.resume(throwing: LiveDanmakuRawWebSocketError.protocolViolation("传输层返回空数据")) }
                 }
             }
         } onCancel: { [connection] in
@@ -655,9 +628,7 @@ nonisolated final class LiveDanmakuRawWebSocket: @unchecked Sendable {
         if let query = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)?.percentEncodedQuery, !query.isEmpty
         {
             target = "\(path)?\(query)"
-        } else {
-            target = path
-        }
+        } else { target = path }
         let reservedHeaderNames: Set<String> = [
             "host", "connection", "upgrade", "sec-websocket-key", "sec-websocket-version",
         ]
@@ -743,9 +714,7 @@ private actor LiveDanmakuWebSocketOpenGate {
         didOpenTaskIDs.insert(taskID)
         if let continuation = continuations.removeValue(forKey: taskID) {
             continuation.resume()
-        } else {
-            openedTaskIDs.insert(taskID)
-        }
+        } else { openedTaskIDs.insert(taskID) }
     }
     func failed(taskID: Int, reason: String) {
         guard !cancelledTaskIDs.contains(taskID) else { return }
@@ -753,9 +722,7 @@ private actor LiveDanmakuWebSocketOpenGate {
         terminalFailures[taskID] = reason
         if let continuation = continuations.removeValue(forKey: taskID) {
             continuation.resume(throwing: LiveDanmakuWebSocketOpenError.failed(reason))
-        } else {
-            failures[taskID] = reason
-        }
+        } else { failures[taskID] = reason }
     }
     func cancel(taskID: Int) {
         openedTaskIDs.remove(taskID)
@@ -764,9 +731,7 @@ private actor LiveDanmakuWebSocketOpenGate {
         terminalFailures.removeValue(forKey: taskID)
         if let continuation = continuations.removeValue(forKey: taskID) {
             continuation.resume(throwing: CancellationError())
-        } else {
-            cancelledTaskIDs.insert(taskID)
-        }
+        } else { cancelledTaskIDs.insert(taskID) }
     }
     func terminalFailure(taskID: Int) -> String? { terminalFailures[taskID] }
     func didOpen(taskID: Int) -> Bool { didOpenTaskIDs.contains(taskID) }
@@ -821,8 +786,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         static let authReply = 8
     }
     private struct Packet {
-        let version: Int
-        let operation: Int
+        let version, operation: Int
         let body: Data
     }
     private enum ConnectionError: LocalizedError, Sendable {
@@ -920,9 +884,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
     private var task: URLSessionWebSocketTask?
     private var networkWebSocket: LiveDanmakuNetworkWebSocket?
     private var rawWebSocket: LiveDanmakuRawWebSocket?
-    private var heartbeatTask: Task<Void, Never>?
-    private var receiveTask: Task<Void, Never>?
-    private var reconnectTask: Task<Void, Never>?
+    private var heartbeatTask, receiveTask, reconnectTask: Task<Void, Never>?
     private var isStopped = false
     private var reconnectAttempt = 0
     private let startDate = Date()
@@ -1503,9 +1465,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                     await startHeartbeat(on: webSocketTask)
                 case .rejected(let code): throw ConnectionError.authenticationRejected(code: code)
                 }
-            } else if !awaitsAuthentication {
-                markConnectionHealthy()
-            }
+            } else if !awaitsAuthentication { markConnectionHealthy() }
             emitDiagnostic(.messageReceived(byteCount: data.count))
             let result = Self.parseItems(from: data, roomID: roomID, startDate: startDate)
             result.events.forEach(emitDiagnostic)
@@ -1535,9 +1495,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                     await startHeartbeat(on: webSocket)
                 case .rejected(let code): throw ConnectionError.authenticationRejected(code: code)
                 }
-            } else if !awaitsAuthentication {
-                markConnectionHealthy()
-            }
+            } else if !awaitsAuthentication { markConnectionHealthy() }
             emitDiagnostic(.messageReceived(byteCount: data.count))
             let result = Self.parseItems(from: data, roomID: roomID, startDate: startDate)
             result.events.forEach(emitDiagnostic)
@@ -1567,9 +1525,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                     await startHeartbeat(on: webSocket)
                 case .rejected(let code): throw ConnectionError.authenticationRejected(code: code)
                 }
-            } else if !awaitsAuthentication {
-                markConnectionHealthy()
-            }
+            } else if !awaitsAuthentication { markConnectionHealthy() }
             emitDiagnostic(.messageReceived(byteCount: data.count))
             let result = Self.parseItems(from: data, roomID: roomID, startDate: startDate)
             result.events.forEach(emitDiagnostic)
@@ -1845,9 +1801,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         var emotes = [String: BiliInlineEmote]()
         if metadata.indices.contains(13), let rawEmote = jsonDictionary(from: metadata[13]),
             let emote = liveInlineEmote(from: rawEmote, fallbackToken: text)
-        {
-            insert(emote, token: text, into: &emotes)
-        }
+        { insert(emote, token: text, into: &emotes) }
         guard metadata.indices.contains(15), let descriptor = jsonDictionary(from: metadata[15]) else { return emotes }
         let extra = jsonDictionary(from: descriptor["extra"]) ?? descriptor
         guard let rawEmotes = extra["emots"] as? [String: Any] else { return emotes }

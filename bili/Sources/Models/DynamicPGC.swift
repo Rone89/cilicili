@@ -4,13 +4,9 @@ import Foundation
 nonisolated struct DynamicPGC: Decodable, Hashable, Sendable {
     let title: String
     let cover: String?
-    let episodeID: Int?
-    let seasonID: Int?
+    let episodeID, seasonID: Int?
     let jumpURL: URL?
-    let badgeText: String?
-    let durationText: String?
-    let playText: String?
-    let danmakuText: String?
+    let badgeText, durationText, playText, danmakuText: String?
     init(from decoder: Decoder) throws {
         let raw = try DynamicJSONValue(from: decoder)
         guard let object = raw.objectValueForDynamicParsing, !object.isEmpty else {

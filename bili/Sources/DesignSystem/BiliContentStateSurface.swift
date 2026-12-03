@@ -1,9 +1,7 @@
 import SwiftUI
 
 struct BiliContentStateSurface<Actions: View>: View {
-    let title: String
-    let message: String
-    let systemImage: String
+    let title, message, systemImage: String
     let tint: Color
     let actions: Actions
     init(

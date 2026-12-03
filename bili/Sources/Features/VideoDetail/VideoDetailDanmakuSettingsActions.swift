@@ -6,9 +6,7 @@ extension VideoDetailViewModel {
         libraryStore.setDanmakuEnabled(isDanmakuEnabled)
         if isDanmakuEnabled, danmakuItems.isEmpty {
             scheduleDanmakuLoadIfNeeded()
-        } else if !isDanmakuEnabled {
-            resetDanmakuLoad(clearItems: false)
-        }
+        } else if !isDanmakuEnabled { resetDanmakuLoad(clearItems: false) }
     }
     func updateDanmakuSettings(_ settings: DanmakuSettings) {
         let normalizedSettings = settings.normalized

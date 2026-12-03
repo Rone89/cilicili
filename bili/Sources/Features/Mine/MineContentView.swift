@@ -18,9 +18,7 @@ struct MineContentView: View {
             inlineSearchSection
             if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 normalSections
-            } else {
-                MineSearchResultsSection(query: searchText, onOpenRoute: onOpenRoute)
-            }
+            } else { MineSearchResultsSection(query: searchText, onOpenRoute: onOpenRoute) }
         }.tint(appTintColor).formStyle(.grouped).contentMargins(.top, 0, for: .scrollContent)
             .standardPageHorizontalContentMargins().formScrollsToTopOnRootTabReselection().onScrollGeometryChange(
                 for: MineTitleScrollSample.self
@@ -133,6 +131,5 @@ struct MineKeyboardSearchAccessory: View {
 }
 
 private struct MineTitleScrollSample: Equatable {
-    let sum: CGFloat
-    let insetsTop: CGFloat
+    let sum, insetsTop: CGFloat
 }

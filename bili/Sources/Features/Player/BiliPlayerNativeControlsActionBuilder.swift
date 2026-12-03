@@ -60,9 +60,7 @@ struct BiliPlayerNativeControlsActionBuilder {
                 visibilityActions.markInteraction()
                 if isFullscreenActiveOverride ?? configuration.isFullscreenActive {
                     configuration.onExitFullscreen?()
-                } else {
-                    configuration.onRequestFullscreen?()
-                }
+                } else { configuration.onRequestFullscreen?() }
             })
     }
     private var resolvedDuration: TimeInterval { viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0 }

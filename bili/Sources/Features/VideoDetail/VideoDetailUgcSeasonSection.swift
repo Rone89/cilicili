@@ -34,9 +34,7 @@ struct VideoDetailUgcSeasonSection: View {
                     splitOverlay.selectionSheet = VideoDetailSplitSelectionSheetPayload(
                         sectionTitle: "全部合集", items: compactItems, selectItem: handleSelectItem)
                     isSeasonSheetPresented = false
-                } else {
-                    isSeasonSheetPresented = shouldShow
-                }
+                } else { isSeasonSheetPresented = shouldShow }
             })
     }
     private func handleSelectItem(_ item: VideoDetailCompactSelectionItem) {

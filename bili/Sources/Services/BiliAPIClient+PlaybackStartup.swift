@@ -120,9 +120,7 @@ extension BiliAPIClient {
                     return bestStartupData
                 }
                 data = completedData
-            } else {
-                data = try await fullFallbackOperation()
-            }
+            } else { data = try await fullFallbackOperation() }
             fullFallbackStatus = "success"
             if data.hasPlayableMediaQuality(requestedQuality) {
                 recordStartupPlayURLPipeline(

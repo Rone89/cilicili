@@ -47,9 +47,7 @@ extension VideoDetailViewModel {
             parts.append("layer=\(reason.layer.rawValue)")
             if let statusCode = reason.statusCode { parts.append("http=\(statusCode)") }
             if let host = reason.urlHost, !host.isEmpty { parts.append("host=\(diagnosticToken(host))") }
-        } else {
-            parts.append("reason=message")
-        }
+        } else { parts.append("reason=message") }
         return parts
     }
     private func playbackRecoveryStage(for action: VideoDetailPlaybackRecoveryAction) -> String {

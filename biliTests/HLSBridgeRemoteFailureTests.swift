@@ -941,9 +941,7 @@ final class HLSProxyHTTPResponseBuilderTests: XCTestCase {
                         continuation.resume(throwing: error)
                     } else if let data, !data.isEmpty {
                         continuation.resume(returning: data)
-                    } else {
-                        continuation.resume(returning: Data())
-                    }
+                    } else { continuation.resume(returning: Data()) }
                 }
             }
         }
@@ -953,8 +951,7 @@ final class HLSProxyHTTPResponseBuilderTests: XCTestCase {
         struct Route: Sendable {
             let data: Data?
             let statusCode: Int
-            let reason: String
-            let contentType: String
+            let reason, contentType: String
             let responseDelayNanoseconds: UInt64
             static func data(_ data: Data, contentType: String, responseDelayNanoseconds: UInt64 = 0) -> Route {
                 Route(
@@ -995,9 +992,7 @@ final class HLSProxyHTTPResponseBuilderTests: XCTestCase {
                             {
                                 self.baseURL = url
                                 continuation.resume()
-                            } else {
-                                continuation.resume(throwing: TestHTTPRangeServerError.missingPort)
-                            }
+                            } else { continuation.resume(throwing: TestHTTPRangeServerError.missingPort) }
                         case .failed(let error):
                             guard continuationGate.claim() else { return }
                             continuation.resume(throwing: error)
@@ -1055,9 +1050,7 @@ final class HLSProxyHTTPResponseBuilderTests: XCTestCase {
                 } else if isComplete || requestData.count > 64 * 1024 {
                     self.send(
                         statusCode: 400, reason: "Bad Request", body: Data(), contentType: "text/plain", to: connection)
-                } else {
-                    self.receiveRequest(from: connection, accumulated: requestData)
-                }
+                } else { self.receiveRequest(from: connection, accumulated: requestData) }
             }
         }
         private func respond(to connection: NWConnection, requestData: Data) {
@@ -1114,9 +1107,7 @@ final class HLSProxyHTTPResponseBuilderTests: XCTestCase {
             }
             if responseDelayNanoseconds > 0 {
                 queue.asyncAfter(deadline: .now() + .nanoseconds(Int(responseDelayNanoseconds)), execute: sendResponse)
-            } else {
-                sendResponse()
-            }
+            } else { sendResponse() }
         }
         private enum TestHTTPRangeServerError: Error { case missingPort }
         private final class ContinuationGate: @unchecked Sendable {

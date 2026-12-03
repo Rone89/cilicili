@@ -72,9 +72,7 @@ extension VideoDetailViewModel {
             if Self.isCommentLoadCancellation(error) {
                 if isCurrentDialogThreadLoad(key: key, rootID: root.id, token: token, target: target),
                     dialogThreadStates[key]?.isLoading == true
-                {
-                    dialogThreadStates[key] = .idle
-                }
+                { dialogThreadStates[key] = .idle }
                 return
             }
             guard isCurrentDialogThreadLoad(key: key, rootID: root.id, token: token, target: target) else { return }

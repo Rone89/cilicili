@@ -78,8 +78,7 @@ private struct QRCodeLoginActiveState: View {
 private struct QRCodeLoginRetryState: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let systemImage: String
-    let title: String
-    let message: String
+    let title, message: String
     let refresh: () -> Void
     var body: some View {
         VStack(spacing: 14) {

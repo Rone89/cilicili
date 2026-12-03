@@ -7,8 +7,7 @@ nonisolated enum CommentInlineReplyExpandPolicy {
     static let defaultThreshold = 2
     struct Resolution: Equatable {
         let visibleReplies: [Comment]
-        let isFullyExpandedInline: Bool
-        let showsReplyCountAction: Bool
+        let isFullyExpandedInline, showsReplyCountAction: Bool
     }
     static func normalizedThreshold(_ value: Int?) -> Int {
         guard let value, supportedThresholds.contains(value) else { return defaultThreshold }
@@ -76,9 +75,7 @@ nonisolated enum CommentInlineReplyExpandPolicy {
             if let lastLaunchInstant {
                 let earliestNext = lastLaunchInstant + minRequestInterval
                 delay = earliestNext > now ? (earliestNext - now) : .zero
-            } else {
-                delay = .zero
-            }
+            } else { delay = .zero }
             lastLaunchInstant = now + delay
             activeTasks[entry.id] = Task { @MainActor [weak self] in
                 defer {
@@ -108,9 +105,7 @@ extension EnvironmentValues {
 
 struct CommentReplyPreviewContainer<Content: View>: View {
     let replyCount: Int
-    let isUpReplied: Bool
-    let showsPreview: Bool
-    let showsReplyCountAction: Bool
+    let isUpReplied, showsPreview, showsReplyCountAction: Bool
     let showReplies: (() -> Void)?
     let content: Content
     init(
@@ -139,9 +134,7 @@ struct CommentReplyPreviewContainer<Content: View>: View {
         let label = CommentInlineActionLabel(title: replyCountTitle, systemImage: "bubble.left.and.bubble.right")
         if let showReplies {
             Button(action: showReplies) { label.foregroundStyle(CommentPalette.replyAction) }.buttonStyle(.plain)
-        } else {
-            label.foregroundStyle(CommentPalette.replyAction)
-        }
+        } else { label.foregroundStyle(CommentPalette.replyAction) }
     }
     private var replyCountTitle: String { Self.replyCountTitle(replyCount: replyCount, isUpReplied: isUpReplied) }
     nonisolated static func replyCountTitle(replyCount: Int, isUpReplied: Bool) -> String {
@@ -151,8 +144,7 @@ struct CommentReplyPreviewContainer<Content: View>: View {
 }
 
 struct CommentInlineActionLabel: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     var body: some View {
         Label(title, systemImage: systemImage).font(.footnote.weight(.medium)).labelStyle(.titleAndIcon).lineLimit(1)
             .minimumScaleFactor(0.82).frame(minHeight: 22, alignment: .leading)

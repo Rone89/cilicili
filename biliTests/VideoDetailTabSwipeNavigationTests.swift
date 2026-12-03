@@ -223,8 +223,7 @@ final class VideoDetailTabSwipeNavigationTests: XCTestCase {
         let detailHosting = UIView(frame: detailSlide.bounds)
         let commentsSlide = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         let commentsTable = UIScrollView(frame: commentsSlide.bounds)
-        var alignedDetailOffset: CGFloat?
-        var alignedCommentsOffset: CGFloat?
+        var alignedDetailOffset, alignedCommentsOffset: CGFloat?
         driver.registerDetailViews(
             slideView: detailSlide, scrollView: detailScroll, hostingView: detailHosting, isActive: true,
             alignScrollOffset: { alignedDetailOffset = $0 })

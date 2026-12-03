@@ -306,9 +306,7 @@ import XCTest
                     predicate: NSPredicate { _, _ in (Int(requestCount.label) ?? 0) > (Int(requests) ?? 0) },
                     object: nil)
                 XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 5), .completed, tab)
-            } else {
-                XCTAssertEqual(requestCount.label, requests)
-            }
+            } else { XCTAssertEqual(requestCount.label, requests) }
             assertOffset(top, in: app, message: "Already at top: \(tab)")
             XCTAssertFalse(app.keyboards.firstMatch.exists)
             XCTAssertTrue(app.tabBars.firstMatch.exists)

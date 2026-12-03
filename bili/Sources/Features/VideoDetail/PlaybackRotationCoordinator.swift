@@ -113,9 +113,7 @@ import UIKit
         if isPortraitVideo {
             AppOrientationLock.update(to: .portrait, in: scene)
             if isCurrentlyLandscape { requestGeometryUpdate(to: .portrait, in: scene) }
-        } else {
-            AppOrientationLock.update(to: .allButUpsideDown, in: scene)
-        }
+        } else { AppOrientationLock.update(to: .allButUpsideDown, in: scene) }
     }
     func allowLandscape(in scene: UIWindowScene?) { AppOrientationLock.update(to: .allButUpsideDown, in: scene) }
     func restorePortrait(in scene: UIWindowScene?) {
@@ -138,8 +136,6 @@ import UIKit
             phase = .portraitFullscreen
         } else if isLandscape {
             phase = .landscape
-        } else {
-            phase = .embedded
-        }
+        } else { phase = .embedded }
     }
 }

@@ -443,9 +443,7 @@ enum UploaderVideoOrder: String, CaseIterable, Identifiable, Sendable {
         if appending {
             let existing = Set(dynamicItems.map(\.id))
             dynamicItems.append(contentsOf: incoming.filter { !existing.contains($0.id) })
-        } else {
-            dynamicItems = incoming
-        }
+        } else { dynamicItems = incoming }
     }
     private func applyProfile(_ profile: UploaderProfile, preservesUnknownFollowing: Bool = true) {
         var mergedProfile = self.profile?.merged(with: profile) ?? profile

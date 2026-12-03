@@ -153,11 +153,7 @@ nonisolated enum DashStreamDispatcher {
 }
 
 nonisolated private struct StreamRankingTuple: Comparable {
-    let codecIndex: Int
-    let dolbyPenalty: Int
-    let hardwarePenalty: Int
-    let negativeBandwidth: Int
-    let originalIndex: Int
+    let codecIndex, dolbyPenalty, hardwarePenalty, negativeBandwidth, originalIndex: Int
     static func < (lhs: StreamRankingTuple, rhs: StreamRankingTuple) -> Bool {
         if lhs.codecIndex != rhs.codecIndex { return lhs.codecIndex < rhs.codecIndex }
         if lhs.dolbyPenalty != rhs.dolbyPenalty { return lhs.dolbyPenalty < rhs.dolbyPenalty }

@@ -5,16 +5,9 @@ struct VideoDetailActionStripModel: Equatable {
     var aid: Int? = nil
     let canFavorite: Bool
     let shareURL: URL?
-    let shareSubject: String
-    let shareMessage: String
+    let shareSubject, shareMessage: String
     let contentWidth: CGFloat
-    let isFollowing: Bool
-    let isLiked: Bool
-    let isCoined: Bool
-    let isFavorited: Bool
+    let isFollowing, isLiked, isCoined, isFavorited: Bool
     let coinCount: Int
-    let isMutatingLike: Bool
-    let isMutatingCoin: Bool
-    let isMutatingFavorite: Bool
-    let isMutatingFollow: Bool
+    let isMutatingLike, isMutatingCoin, isMutatingFavorite, isMutatingFollow: Bool
 }

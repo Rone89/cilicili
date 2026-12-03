@@ -80,8 +80,7 @@ struct LiveFeedView: View {
 }
 
 private struct LiveTitleScrollSample: Equatable {
-    let offset: CGFloat
-    let topInset: CGFloat
+    let offset, topInset: CGFloat
 }
 
 private struct LiveFeedFollowedSection: View {
@@ -102,12 +101,8 @@ private struct LiveFeedFollowedSection: View {
         } else if viewModel.rooms.isEmpty, viewModel.state == .loaded {
             if viewModel.hasMore {
                 Button("继续查找关注直播", action: loadMore).disabled(viewModel.isLoadingMore).frame(minHeight: 44)
-            } else {
-                Text(viewModel.emptyTitle).foregroundStyle(.secondary).padding(.vertical, 12)
-            }
-        } else {
-            avatarStrip
-        }
+            } else { Text(viewModel.emptyTitle).foregroundStyle(.secondary).padding(.vertical, 12) }
+        } else { avatarStrip }
     }
     private var avatarStrip: some View {
         let items = viewModel.rooms.map { room in
@@ -148,9 +143,7 @@ private struct LiveCategoryToolbarButton: View {
             if viewModel.categories.isEmpty {
                 if viewModel.categoryLoadFailed {
                     Button("重试加载分区") { Task { await viewModel.loadCategories() } }
-                } else {
-                    Text("正在加载分区…")
-                }
+                } else { Text("正在加载分区…") }
             } else {
                 Section("直播分区") { ForEach(viewModel.categories) { group in groupMenu(group) } }
             }
@@ -178,9 +171,7 @@ private struct LiveCategoryToolbarButton: View {
             } label: {
                 if viewModel.selectedCategory?.parentID == group.id {
                     Label(group.name, systemImage: "checkmark")
-                } else {
-                    Text(group.name)
-                }
+                } else { Text(group.name) }
             }
         }
     }
@@ -209,9 +200,7 @@ private struct LiveFeedContent: View {
                     title: viewModel.hasMore ? "本页暂无直播" : viewModel.emptyTitle, systemImage: "play.tv",
                     message: viewModel.hasMore ? "继续加载以查看后续直播间。" : "下拉刷新或稍后再来看看。"
                 ).frame(maxWidth: .infinity).padding(.top, 76)
-            } else {
-                LiveFeedRoomList(rooms: viewModel.rooms, columnCount: columnCount)
-            }
+            } else { LiveFeedRoomList(rooms: viewModel.rooms, columnCount: columnCount) }
         }
     }
 }
@@ -255,9 +244,7 @@ private struct LiveRefreshToolbarButton: View {
         Button(action: onRefresh) {
             if isLoading {
                 ProgressView().controlSize(.small)
-            } else {
-                Label("刷新直播", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-            }
+            } else { Label("刷新直播", systemImage: "arrow.clockwise").labelStyle(.iconOnly) }
         }.tint(.primary).disabled(isLoading).accessibilityLabel("刷新直播").accessibilityIdentifier("live.feed.refresh")
     }
 }

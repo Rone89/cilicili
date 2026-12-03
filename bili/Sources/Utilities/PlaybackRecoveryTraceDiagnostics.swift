@@ -89,8 +89,7 @@ private nonisolated func recoveryTraceNormalized(_ value: String?) -> String? {
 
 nonisolated enum RecoveryTraceDiagnostics {
     struct LoadedRange: Equatable, Sendable {
-        let start: Double
-        let duration: Double
+        let start, duration: Double
     }
     static func bufferCoverage(currentTime: Double, ranges: [LoadedRange]) -> (ahead: Double, covered: Bool) {
         guard currentTime.isFinite else { return (0, false) }
@@ -149,8 +148,7 @@ nonisolated enum RecoveryTraceDiagnostics {
 nonisolated struct RecoveryVideoObservation {
     enum Origin: String, CaseIterable, Sendable { case snapshot, renderedTime, frameImage, debugPoll }
     struct Sample: Equatable, Sendable {
-        let at: Double
-        let mediaTime: Double
+        let at, mediaTime: Double
         let origin: Origin
     }
     private struct Counts {
@@ -158,9 +156,7 @@ nonisolated struct RecoveryVideoObservation {
         var missing = 0
         var rejected = 0
         var repeated = 0
-        var lastAt: Double?
-        var lastMediaTime: Double?
-        var maxGap: Double?
+        var lastAt, lastMediaTime, maxGap: Double?
     }
     private var counts: [Origin: Counts] = [:]
     private var comparisonSample: Sample?
@@ -238,8 +234,7 @@ nonisolated struct RecoveryTraceRecord: Equatable, Sendable {
             self.fields = recoveryTraceSanitizedFields(fields)
         }
     }
-    let id: String
-    let type: String
+    let id, type: String
     let metricsID: String?
     let startedAt: Double
     let fields: [String: String]
@@ -260,9 +255,7 @@ nonisolated struct RecoveryTraceRecord: Equatable, Sendable {
         let event = Event(name: name, at: at, fields: fields)
         if ["waiting", "waitingReason", "playing"].contains(event.name), let last = events.last,
             last.name == event.name, last.fields == event.fields
-        {
-            return
-        }
+        { return }
         events.append(event)
         events.sort { $0.at < $1.at }
         if events.count > recoveryTraceMaximumEventCount {
@@ -523,9 +516,7 @@ nonisolated struct RecoveryTraceRecord: Equatable, Sendable {
         for event in events.reversed() {
             if let value = recoveryTraceBoolean(event.fields["oldRangeStillActive"])
                 ?? recoveryTraceBoolean(event.fields["active"])
-            {
-                return value
-            }
+            { return value }
             if event.name == "oldRangeStillActive", let value = recoveryTraceBoolean(event.fields["value"]) {
                 return value
             }
@@ -590,8 +581,7 @@ private nonisolated func recoveryTraceEventLine(id: String, type: String, event:
         }
         func event(_ id: String?, _ name: String, at: Double = CACurrentMediaTime(), fields: [String: String] = [:]) {
             guard let id else { return }
-            var eventLine: String?
-            var summaryLine: String?
+            var eventLine, summaryLine: String?
             lock.lock()
             if var record = records[id] {
                 record.record(name: name, at: at, fields: fields)

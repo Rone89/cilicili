@@ -14,9 +14,7 @@ import UIKit
     let rotationCoordinator: PlaybackRotationCoordinator
     let videoAspectRatio: CGFloat
     let danmakuCanvasSize: CGSize?
-    let isBareSurfaceTransitionActive: Bool
-    let retainsChromeDuringBareSurfaceTransition: Bool
-    let isCollapsedChromeActive: Bool
+    let isBareSurfaceTransitionActive, retainsChromeDuringBareSurfaceTransition, isCollapsedChromeActive: Bool
     var pageColorScheme: ColorScheme = .dark
     var sheetDriver: VideoDetailContentSheetDriver? = nil
     let onShowMoreControls: (@escaping () -> Void) -> Void
@@ -75,9 +73,7 @@ import UIKit
         private weak var configuredPlayer: PlayerStateViewModel?
         private var configuredAspectRatio: CGFloat?
         private var configuredDanmakuCanvasSize: CGSize?
-        private var configuredCollapsedChrome: Bool?
-        private var configuredBareSurface: Bool?
-        private var configuredRetainsChrome: Bool?
+        private var configuredCollapsedChrome, configuredBareSurface, configuredRetainsChrome: Bool?
         private var playerCancellable: AnyCancellable?
         private var attachmentRetry: Task<Void, Never>?
         private var prewarmWorkItem: DispatchWorkItem?

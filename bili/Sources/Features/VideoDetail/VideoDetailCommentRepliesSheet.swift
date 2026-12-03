@@ -121,9 +121,7 @@ struct CommentRepliesSheet: View {
                         let previousIDs = store.dialogSnapshot(for: rootComment, reply: activeReply).items.map(\.id)
                         if let submitReplyWithMetadata {
                             try await submitReplyWithMetadata(target, message, pictures, metadata)
-                        } else {
-                            try await submitReply(target, message, pictures)
-                        }
+                        } else { try await submitReply(target, message, pictures) }
                         if store.dialogSnapshot(for: rootComment, reply: activeReply).items.map(\.id) == previousIDs {
                             await reloadDialog(rootComment, activeReply)
                         }
@@ -131,9 +129,7 @@ struct CommentRepliesSheet: View {
                         let previousIDs = store.replies(for: rootComment).map(\.id)
                         if let submitReplyWithMetadata {
                             try await submitReplyWithMetadata(target, message, pictures, metadata)
-                        } else {
-                            try await submitReply(target, message, pictures)
-                        }
+                        } else { try await submitReply(target, message, pictures) }
                         if store.replies(for: rootComment).map(\.id) == previousIDs { await reloadReplies(rootComment) }
                     }
                 }

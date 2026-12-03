@@ -84,9 +84,7 @@ struct UploaderSpaceContentView: View {
     @ViewBuilder private var scrollContent: some View {
         if allowsPullToRefresh {
             baseScrollContent.refreshable { await refreshSelectedSection() }
-        } else {
-            baseScrollContent
-        }
+        } else { baseScrollContent }
     }
     private var baseScrollContent: some View {
         ScrollView {
@@ -110,9 +108,7 @@ struct UploaderSpaceContentView: View {
             let roundedSize = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
             if abs(roundedSize.width - containerSize.width) > 0.5
                 || abs(roundedSize.height - containerSize.height) > 0.5
-            {
-                containerSize = roundedSize
-            }
+            { containerSize = roundedSize }
             if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
                 trailingChromeClearance = geometry.trailingChromeClearance
             }
@@ -229,9 +225,7 @@ private struct UploaderSpaceOverviewContent: View {
                     EmptyStateView(title: "暂无内容概览", systemImage: "person.crop.rectangle", message: "可切换到动态或投稿查看公开内容。")
                         .frame(maxWidth: .infinity)
                 }
-            } else if viewModel.spaceOverviewState.isLoading {
-                HomeFeedSkeletonSection(metrics: metrics)
-            }
+            } else if viewModel.spaceOverviewState.isLoading { HomeFeedSkeletonSection(metrics: metrics) }
         }
     }
     @ViewBuilder private func videoSection(
@@ -332,9 +326,7 @@ private struct UploaderSpaceOverviewContent: View {
                     heading(title, count: 0)
                     Text("暂无\(title)").font(.subheadline).foregroundStyle(.secondary)
                 }.padding(.horizontal, metrics.feedHorizontalPadding)
-            } else if !hasItems, state.isLoading {
-                ProgressView("正在加载\(title)").frame(maxWidth: .infinity)
-            }
+            } else if !hasItems, state.isLoading { ProgressView("正在加载\(title)").frame(maxWidth: .infinity) }
         } else if decodingFailed {
             Text("\(title)数据暂时无法解析，请刷新重试。").font(.subheadline).foregroundStyle(.secondary).padding(
                 .horizontal, metrics.feedHorizontalPadding)

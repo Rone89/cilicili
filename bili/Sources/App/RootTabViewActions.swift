@@ -77,9 +77,7 @@ extension RootTabView {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction, push)
-        } else {
-            withAnimation(.smooth(duration: 0.30), push)
-        }
+        } else { withAnimation(.smooth(duration: 0.30), push) }
     }
     func openVideoComment(_ route: VideoCommentRoute) {
         AppOrientationLock.restorePortrait()
@@ -101,9 +99,7 @@ extension RootTabView {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction, push)
-        } else {
-            withAnimation(.smooth(duration: 0.30), push)
-        }
+        } else { withAnimation(.smooth(duration: 0.30), push) }
     }
     func beginPlaybackPreload(for video: VideoItem) {
         guard !video.bvid.isEmpty, !video.bvid.hasPrefix("av") else { return }
@@ -144,9 +140,7 @@ extension RootTabView {
             await Task.yield()
             if activeRootNavigationPathCount >= targetCount,
                 !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
-            {
-                return true
-            }
+            { return true }
             try? await Task.sleep(nanoseconds: 12_000_000)
         }
         return !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
@@ -166,9 +160,7 @@ extension RootTabView {
             await Task.yield()
             if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video),
                 activeRootNavigationPathCount >= targetCount
-            {
-                break
-            }
+            { break }
             try? await Task.sleep(nanoseconds: 12_000_000)
         }
         return activeRootNavigationPathCount >= targetCount

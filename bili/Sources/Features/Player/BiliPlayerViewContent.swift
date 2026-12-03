@@ -128,9 +128,7 @@ private struct BiliPlayerMoreControlsSheet: View {
                         Button {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showDanmakuSettings() }
-                        } label: {
-                            Label("弹幕设置", systemImage: "text.bubble")
-                        }
+                        } label: { Label("弹幕设置", systemImage: "text.bubble") }
                     }
                     Button {
                         showsRateChoices = true
@@ -166,9 +164,7 @@ private struct BiliPlayerMoreControlsSheet: View {
     private func showDanmakuSettings() {
         if let onShowDanmakuSettings = configuration.onShowDanmakuSettings {
             onShowDanmakuSettings()
-        } else {
-            configuration.onToggleDanmaku?()
-        }
+        } else { configuration.onToggleDanmaku?() }
     }
     private var decodeTitle: String {
         let diagnostics = viewModel.engineDiagnostics

@@ -32,10 +32,8 @@ nonisolated enum VideoListenPlaylistSortOrder: String, CaseIterable, Identifiabl
 nonisolated struct BiliListenerPlaylistPage: Equatable, Sendable {
     let videos: [VideoItem]
     let totalCount: Int?
-    let previousToken: String?
-    let nextToken: String?
-    let reachedStart: Bool
-    let reachedEnd: Bool
+    let previousToken, nextToken: String?
+    let reachedStart, reachedEnd: Bool
 }
 
 nonisolated enum BiliListenerPlaylistError: LocalizedError, Equatable {
@@ -424,8 +422,7 @@ nonisolated private struct BiliListenerOwner {
 }
 
 nonisolated private struct BiliListenerPaginationReply {
-    var next: String?
-    var previous: String?
+    var next, previous: String?
 }
 
 nonisolated enum BiliProtoWire: Int {

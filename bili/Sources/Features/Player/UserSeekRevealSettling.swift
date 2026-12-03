@@ -5,9 +5,7 @@ import Foundation
 nonisolated struct UserSeekRevealSettling {
     private(set) var readySince: TimeInterval?
     private var hasVerifiedRenderedFrame = false
-    private var firstRenderedVideoTime: TimeInterval?
-    private var firstRenderedAt: TimeInterval?
-    private var lastRenderedVideoTime: TimeInterval?
+    private var firstRenderedVideoTime, firstRenderedAt, lastRenderedVideoTime: TimeInterval?
     private(set) var hasAdvancingRenderedFrames = false
     mutating func reset() {
         readySince = nil
@@ -60,9 +58,7 @@ nonisolated struct UserSeekRevealSettling {
                     hasAdvancingRenderedFrames = false
                     firstRenderedVideoTime = time
                     firstRenderedAt = now
-                } else if time > first + 0.001 {
-                    hasAdvancingRenderedFrames = true
-                }
+                } else if time > first + 0.001 { hasAdvancingRenderedFrames = true }
             } else {
                 firstRenderedVideoTime = time
                 firstRenderedAt = now

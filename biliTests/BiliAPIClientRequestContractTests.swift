@@ -168,9 +168,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousKeys {
                 defaults.set(previousKeys, forKey: persistedKeysKey)
-            } else {
-                defaults.removeObject(forKey: persistedKeysKey)
-            }
+            } else { defaults.removeObject(forKey: persistedKeysKey) }
             RequestContractURLProtocol.reset()
         }
         let recorder = RequestContractRecorder()
@@ -217,9 +215,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousKeys {
                 defaults.set(previousKeys, forKey: persistedKeysKey)
-            } else {
-                defaults.removeObject(forKey: persistedKeysKey)
-            }
+            } else { defaults.removeObject(forKey: persistedKeysKey) }
             RequestContractURLProtocol.reset()
         }
         let recorder = RequestContractRecorder()
@@ -2669,9 +2665,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousPreference {
                 defaults.set(previousPreference, forKey: VideoCodecPreference.storageKey)
-            } else {
-                defaults.removeObject(forKey: VideoCodecPreference.storageKey)
-            }
+            } else { defaults.removeObject(forKey: VideoCodecPreference.storageKey) }
             RequestContractURLProtocol.reset()
         }
         let requestExpectation = expectation(description: "PGC signed play URL request captured")
@@ -2721,9 +2715,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousPreference {
                 defaults.set(previousPreference, forKey: VideoCodecPreference.storageKey)
-            } else {
-                defaults.removeObject(forKey: VideoCodecPreference.storageKey)
-            }
+            } else { defaults.removeObject(forKey: VideoCodecPreference.storageKey) }
             RequestContractURLProtocol.reset()
         }
         let requestExpectation = expectation(description: "PGC missing payload request captured")
@@ -2759,9 +2751,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousPreference {
                 defaults.set(previousPreference, forKey: VideoCodecPreference.storageKey)
-            } else {
-                defaults.removeObject(forKey: VideoCodecPreference.storageKey)
-            }
+            } else { defaults.removeObject(forKey: VideoCodecPreference.storageKey) }
             RequestContractURLProtocol.reset()
         }
         let requestExpectation = expectation(description: "video play URL request captured")
@@ -2802,9 +2792,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousPreference {
                 defaults.set(previousPreference, forKey: VideoCodecPreference.storageKey)
-            } else {
-                defaults.removeObject(forKey: VideoCodecPreference.storageKey)
-            }
+            } else { defaults.removeObject(forKey: VideoCodecPreference.storageKey) }
             RequestContractURLProtocol.reset()
         }
         let recorder = RequestContractRecorder()
@@ -2832,9 +2820,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousPreference {
                 defaults.set(previousPreference, forKey: VideoCodecPreference.storageKey)
-            } else {
-                defaults.removeObject(forKey: VideoCodecPreference.storageKey)
-            }
+            } else { defaults.removeObject(forKey: VideoCodecPreference.storageKey) }
             RequestContractURLProtocol.reset()
         }
         let recorder = RequestContractRecorder()
@@ -2865,9 +2851,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer {
             if let previousPreference {
                 defaults.set(previousPreference, forKey: VideoCodecPreference.storageKey)
-            } else {
-                defaults.removeObject(forKey: VideoCodecPreference.storageKey)
-            }
+            } else { defaults.removeObject(forKey: VideoCodecPreference.storageKey) }
             RequestContractURLProtocol.reset()
         }
         let recorder = RequestContractRecorder()
@@ -4179,9 +4163,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertTrue(model.videos.isEmpty)
         if case .failed = model.state {
             // Expected failure state when initial cold-start fetch fails without flashing stale snapshot.
-        } else {
-            XCTFail("Expected failed state, got \(model.state)")
-        }
+        } else { XCTFail("Expected failed state, got \(model.state)") }
         XCTAssertEqual(recorder.requests.count, BiliNetworkRetryPolicy.api.attempts)
     }
     @MainActor func testHomeColdStartKeepsSkeletonWhenNoSnapshotExists() async throws {
@@ -5399,9 +5381,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             onShowCoinPicker: {}, showsRecommendations: false
         ).fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self) {
             $0.size.height
-        } action: {
-            onHeight($0)
-        }
+        } action: { onHeight($0) }
     }
 }
 
@@ -5452,9 +5432,7 @@ private actor RequestContractAsyncGate {
             if isReleased {
                 isWaiting = false
                 continuation.resume()
-            } else {
-                self.continuation = continuation
-            }
+            } else { self.continuation = continuation }
         }
     }
     func release() {

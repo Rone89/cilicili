@@ -14,9 +14,7 @@ extension VideoDetailViewModel {
             for item in segmentsByIndex[segment] ?? [] where seen.insert(item.id).inserted {
                 if let previousItem,
                     item.time < previousItem.time || (item.time == previousItem.time && item.id < previousItem.id)
-                {
-                    isAlreadySorted = false
-                }
+                { isAlreadySorted = false }
                 merged.append(item)
                 previousItem = item
             }
@@ -97,9 +95,7 @@ extension VideoDetailViewModel {
                 merged.append(item)
                 updateDanmakuItems(sortedDanmakuItems(merged))
             }
-        } else {
-            refreshDanmakuItemsFromSegments()
-        }
+        } else { refreshDanmakuItemsFromSegments() }
         if danmakuState == .idle { danmakuState = .loaded }
         let fallbackCache = didFallbackToFullDanmakuLoad
         Task(priority: .utility) {

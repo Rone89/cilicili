@@ -280,9 +280,7 @@ final class DynamicTextKitAttributedLabel: UIView {
             lineCount += 1
             if lineCount <= self.numberOfLines {
                 visibleBottom = max(visibleBottom, rect.maxY)
-            } else {
-                stop.pointee = true
-            }
+            } else { stop.pointee = true }
         }
         guard lineCount > numberOfLines else { return usedRect.height }
         return max(visibleBottom - usedRect.minY, 0)
@@ -305,9 +303,7 @@ final class DynamicTextKitAttributedLabel: UIView {
             url = directURL
         } else if let string = attribute as? String {
             url = URL(string: string)
-        } else {
-            url = nil
-        }
+        } else { url = nil }
         if let url, let onLinkTap { onLinkTap(url) } else { onNonLinkTap?() }
     }
     private func characterIndex(at point: CGPoint) -> Int? {

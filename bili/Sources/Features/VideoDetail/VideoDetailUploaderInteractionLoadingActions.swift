@@ -19,9 +19,7 @@ extension VideoDetailViewModel {
                 identity: identity, bvid: bvid, aid: aid, ownerMID: ownerMID, generation: generation)
             if !didLoad, self.uploaderInteractionLoadIdentity == identity,
                 self.uploaderInteractionLoadGeneration == generation
-            {
-                self.uploaderInteractionLoadIdentity = nil
-            }
+            { self.uploaderInteractionLoadIdentity = nil }
         }
     }
     func loadUploaderAndInteraction(bvid: String? = nil, aid: Int? = nil, ownerMID: Int? = nil) async {

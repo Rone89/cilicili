@@ -438,9 +438,7 @@ private struct ArticleBlockView: View {
                 } else {
                     NavigationLink(value: targetRoute) { cardContent }.buttonStyle(.plain)
                 }
-            } else {
-                cardContent
-            }
+            } else { cardContent }
         }
     }
     private func headingFont(level: Int) -> Font {
@@ -495,9 +493,7 @@ private struct ArticleRunsText: View {
 private struct ArticleRemoteImageBlockView: View {
     let url: URL
     let caption: String?
-    let width: CGFloat?
-    let height: CGFloat?
-    let aspectRatio: CGFloat?
+    let width, height, aspectRatio: CGFloat?
     let previewItems: [ZoomyImagePreviewItem]
     @State private var isViewerPresented = false
     private var resolvedAspectRatio: CGFloat {
@@ -533,8 +529,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
     let shareURL: URL?
     let shareTitle: String
     let initialIsLiked: Bool
-    let initialLikeCount: Int
-    let commentCount: Int
+    let initialLikeCount, commentCount: Int
     let canComment: Bool
     let openComment: () -> Void
     @State private var likeState: DynamicLikeDisplayState
@@ -586,9 +581,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
             "article.detail.composer.like"
         ).alert("操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "请稍后重试")
-        }
+        } message: { Text(errorMessage ?? "请稍后重试") }
     }
     private var commentButton: some View {
         Button(action: openComment) {
@@ -631,9 +624,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
             do {
                 if let dynamicID, !dynamicID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     try await api.setDynamicLike(dynamicID: dynamicID, liked: targetState.isLiked)
-                } else if let cvID, cvID > 0 {
-                    try await api.setArticleLike(cvID: cvID, liked: targetState.isLiked)
-                }
+                } else if let cvID, cvID > 0 { try await api.setArticleLike(cvID: cvID, liked: targetState.isLiked) }
                 Haptics.success()
             } catch {
                 likeState = previousState

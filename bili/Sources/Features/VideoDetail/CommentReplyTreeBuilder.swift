@@ -44,9 +44,7 @@ nonisolated enum CommentReplyTreeBuilder {
             childrenByParent[directParent, default: []].append(reply)
             if let dialogID = reply.dialogID, dialogID > 0, dialogID != reply.rpid, dialogID != rootID,
                 byID[dialogID] == nil, placeholders[dialogID] == nil
-            {
-                placeholders[dialogID] = .deleted
-            }
+            { placeholders[dialogID] = .deleted }
             if directParent != rootID, byID[directParent] == nil, placeholders[directParent] == nil {
                 placeholders[directParent] = .deleted
             }
@@ -61,9 +59,7 @@ nonisolated enum CommentReplyTreeBuilder {
             childrenByParent[attachParent, default: []].append(synthesized)
             if let rawMID = synthesized.member?.mid, let mid = Int(rawMID), blockedMIDs.contains(mid) {
                 placeholders[missingID] = .blocked
-            } else {
-                placeholders[missingID] = reason
-            }
+            } else { placeholders[missingID] = reason }
         }
         for key in childrenByParent.keys {
             childrenByParent[key]?.sort { lhs, rhs in
@@ -93,9 +89,7 @@ nonisolated enum CommentReplyTreeBuilder {
                 var descendantVisited = visited
                 collapsedCount = countDescendants(of: comment.rpid, visited: &descendantVisited)
                 hiddenByCollapse.formUnion(descendantVisited)
-            } else {
-                collapsedCount = 0
-            }
+            } else { collapsedCount = 0 }
             result.append(
                 CommentReplyTreeNode(
                     id: comment.rpid, comment: comment, depth: depth, parentID: parentID,
@@ -134,8 +128,7 @@ nonisolated enum CommentReplyTreeBuilder {
     {
         let minTime = children.compactMap(\.ctime).min() ?? 0
         var targetName: String?
-        var targetMID: Int?
-        var anchorID: Int?
+        var targetMID, anchorID: Int?
         for child in children {
             if let mention = child.content?.mentions.first {
                 targetName = mention.name
@@ -198,9 +191,7 @@ nonisolated enum CommentReplyTreeBuilder {
         if remainingPages <= 4 {
             startLoadingAllAndEnableTree(
                 totalCount: totalCount, stateProvider: stateProvider, loadMore: loadMore, loadFolded: loadFolded)
-        } else {
-            showLoadAllConfirmation = true
-        }
+        } else { showLoadAllConfirmation = true }
     }
     func enableTreeWithLoadedReplies() {
         loadTask?.cancel()
@@ -240,9 +231,7 @@ nonisolated enum CommentReplyTreeBuilder {
                 {
                     stagnantRounds += 1
                     if stagnantRounds >= 2 { break }
-                } else {
-                    stagnantRounds = 0
-                }
+                } else { stagnantRounds = 0 }
                 rounds += 1
                 try? await Task.sleep(for: .milliseconds(180))
             }
@@ -252,9 +241,7 @@ nonisolated enum CommentReplyTreeBuilder {
     func toggleCollapse(nodeID: Int) {
         if collapsedNodeIDs.contains(nodeID) {
             collapsedNodeIDs.remove(nodeID)
-        } else {
-            collapsedNodeIDs.insert(nodeID)
-        }
+        } else { collapsedNodeIDs.insert(nodeID) }
     }
     func focusParent(of node: CommentReplyTreeNode) {
         guard let parentID = node.parentID, parentID > 0 else { return }
@@ -277,8 +264,7 @@ nonisolated enum CommentThreadedLayout {
 struct CommentThreadedNodeRow<RowContent: View>: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let node: CommentReplyTreeNode
-    let isCollapsed: Bool
-    let isHighlighted: Bool
+    let isCollapsed, isHighlighted: Bool
     let onToggleCollapse: (() -> Void)?
     let onFocusParent: (() -> Void)?
     @ViewBuilder let content: () -> RowContent
@@ -353,8 +339,6 @@ extension View {
             Button("加载全部并建树", action: onConfirm)
             Button("先看已加载回复") { coordinator.enableTreeWithLoadedReplies() }
             Button("取消", role: .cancel) { coordinator.showLoadAllConfirmation = false }
-        } message: {
-            Text("当前楼中楼页数较多，也可以先按已加载回复立即切换为树状视图。")
-        }
+        } message: { Text("当前楼中楼页数较多，也可以先按已加载回复立即切换为树状视图。") }
     }
 }

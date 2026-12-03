@@ -1,8 +1,7 @@
 import Combine
 
 struct VideoDetailLifecycleSubscriptionState {
-    var filterCancellable: AnyCancellable?
-    var sponsorBlockCancellable: AnyCancellable?
+    var filterCancellable, sponsorBlockCancellable: AnyCancellable?
 }
 
 extension VideoDetailViewModel {

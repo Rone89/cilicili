@@ -13,8 +13,7 @@ import UIKit
         let playVariants: [PlayVariant]
         let selectedPlayVariant: PlayVariant?
         let currentPlayURLData: PlayURLData?
-        let isDanmakuEnabled: Bool
-        let hasResolvedDetailMetadata: Bool
+        let isDanmakuEnabled, hasResolvedDetailMetadata: Bool
         let stablePlayerIdentity: String?
         let playerViewModel: PlayerStateViewModel
         let recordsPlaybackHistory: Bool
@@ -247,9 +246,7 @@ import UIKit
             if stagingHostView.superview !== hostParent {
                 stagingHostView.removeFromSuperview()
                 hostParent.addSubview(stagingHostView)
-            } else {
-                hostParent.bringSubviewToFront(stagingHostView)
-            }
+            } else { hostParent.bringSubviewToFront(stagingHostView) }
             let targetFrame: CGRect
             if let preferredFrameInWindow, preferredFrameInWindow.width > 16, preferredFrameInWindow.height > 16 {
                 targetFrame = targetWindow.convert(preferredFrameInWindow, to: hostParent)
@@ -338,9 +335,7 @@ import UIKit
             guard targetVideo.bvid == session.video.bvid else { return false }
         } else if let targetAID = targetVideo.aid, let sessionAID = session.video.aid {
             guard targetAID == sessionAID else { return false }
-        } else {
-            return targetVideo.id == session.video.id
-        }
+        } else { return targetVideo.id == session.video.id }
         if let targetCID = targetVideo.cid, let sessionCID = session.selectedCID { return targetCID == sessionCID }
         return true
     }

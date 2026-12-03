@@ -9,15 +9,12 @@ enum HomeNativeRefreshLayout {
 }
 
 private struct HomeTitleScrollSample: Equatable {
-    let sum: CGFloat
-    let insetsTop: CGFloat
+    let sum, insetsTop: CGFloat
     let isAtTop: Bool
 }
 
 nonisolated private struct HomeFeedViewportGeometry: Equatable, Sendable {
-    let safeWidth: CGFloat
-    let viewportHeight: CGFloat
-    let trailingChromeClearance: CGFloat
+    let safeWidth, viewportHeight, trailingChromeClearance: CGFloat
 }
 
 struct HomeFeedScrollView<FeedContent: View>: View {
@@ -78,9 +75,7 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                     if !viewModel.isRefreshing, !viewModel.isUserRefreshing {
                         scrollActions.requestProgrammaticRefresh()
                     }
-                } else {
-                    scrollActions.requestScrollToTop()
-                }
+                } else { scrollActions.requestScrollToTop() }
             }.scrollBounceBehavior(.always, axes: .vertical).defersRemoteImageLoadsDuringFastScroll().background(
                 layout.homeFeedBackground
             ).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).animation(

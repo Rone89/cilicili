@@ -237,9 +237,7 @@ import UIKit
         if isPortraitLiveVideo {
             AppOrientationLock.update(to: .portrait, in: scene)
             if isLandscape { AppOrientationLock.requestGeometryUpdate(to: .portrait, in: scene) }
-        } else {
-            AppOrientationLock.update(to: .allButUpsideDown, in: scene)
-        }
+        } else { AppOrientationLock.update(to: .allButUpsideDown, in: scene) }
     }
     private func updatePlaybackSystemChrome() {
         setNeedsStatusBarAppearanceUpdate()
@@ -393,9 +391,7 @@ import UIKit
             let shouldCollapse: Bool
             if abs(velocityY) > 250 {
                 shouldCollapse = velocityY < 0
-            } else {
-                shouldCollapse = verticalPlayerCollapseDelta >= maxCollapse * 0.5
-            }
+            } else { shouldCollapse = verticalPlayerCollapseDelta >= maxCollapse * 0.5 }
             let targetDelta = shouldCollapse ? maxCollapse : 0
             UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
                 self.verticalPlayerCollapseDelta = targetDelta
@@ -632,9 +628,7 @@ import UIKit
         }
         if let contentPopGesture = navigationController.interactiveContentPopGestureRecognizer,
             gestureRecognizer === contentPopGesture
-        {
-            return true
-        }
+        { return true }
         return false
     }
     private func restoreSystemBackGesturesSoon() {
@@ -655,9 +649,7 @@ import UIKit
         while let current = responder {
             if let viewController = current as? UIViewController,
                 let navigationController = viewController.navigationController
-            {
-                return navigationController
-            }
+            { return navigationController }
             responder = current.next
         }
         return nil
@@ -730,9 +722,7 @@ private struct LiveRoomShellLoadingOverlay: View {
                             subtitle: viewModel.currentQualityTitle ?? viewModel.currentStreamTitle ?? "正在拉取直播流")
                     }
                 }
-            } else {
-                Color.clear.allowsHitTesting(false)
-            }
+            } else { Color.clear.allowsHitTesting(false) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -55,9 +55,7 @@ enum DanmakuRenderPolicy {
             thermalFactor = min(settings.loadFactor, isUnlimited ? 0.85 : 0.72)
         } else if environment.shouldPreferConservativePlayback {
             thermalFactor = min(settings.loadFactor, isUnlimited ? 0.90 : 0.80)
-        } else {
-            thermalFactor = isUnlimited ? 1.0 : settings.loadFactor
-        }
+        } else { thermalFactor = isUnlimited ? 1.0 : settings.loadFactor }
         let resolved = Int((baseCap * widthFactor * thermalFactor * sheddingFactor * rateFactor).rounded())
         return max(loadShedding ? 8 : 12, resolved)
     }

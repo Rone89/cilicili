@@ -162,12 +162,8 @@ extension BiliAPIClient {
                 let merged = existing.mergingPlayableStreams(from: playableFallback)
                 if merged.highestPlayableQuality > existing.highestPlayableQuality
                     || playableFallback.durl?.isEmpty == false
-                {
-                    bestPlayableData = merged
-                }
-            } else if playableFallback.highestPlayableQuality > 0 {
-                bestPlayableData = playableFallback
-            }
+                { bestPlayableData = merged }
+            } else if playableFallback.highestPlayableQuality > 0 { bestPlayableData = playableFallback }
         } catch { lastError = error }
         let webpageStageStart = CACurrentMediaTime()
         do {

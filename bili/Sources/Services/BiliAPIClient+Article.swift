@@ -51,9 +51,7 @@ extension BiliAPIClient {
                 ], cookieHeader: cookieHeader, cachePolicy: .reloadIgnoringLocalCacheData)
             if response.code == 0, let itemValue = response.payload?["item"],
                 let detail = parseOpusDetailItem(itemValue, opusID: opusID, seedRoute: seedRoute)
-            {
-                return detail
-            }
+            { return detail }
             if let fallback = try? await fetchDynamicFallbackDetail(id: opusID, seedRoute: seedRoute) {
                 return fallback
             }
@@ -133,9 +131,7 @@ extension BiliAPIClient {
         var blocks: [ArticleBlock] = []
         if articleType == 3, let opusParagraphs = data["opus"]?["content"]?["paragraphs"]?.arrayValue,
             !opusParagraphs.isEmpty
-        {
-            blocks = ArticleContentParser.parseOpusParagraphs(opusParagraphs)
-        }
+        { blocks = ArticleContentParser.parseOpusParagraphs(opusParagraphs) }
         if blocks.isEmpty, let htmlContent = data["content"]?.textValueForDynamicParsing {
             blocks = ArticleContentParser.parseHTML(htmlContent)
         }
@@ -165,35 +161,26 @@ extension BiliAPIClient {
         var authorAvatarURL = seedRoute.authorAvatarURL
         var publishTime: Int?
         var blocks: [ArticleBlock] = []
-        var likeCount: Int?
-        var favoriteCount: Int?
-        var replyCount: Int?
-        var coinCount: Int?
+        var likeCount, favoriteCount, replyCount, coinCount: Int?
         for module in modules {
             let moduleType = module["module_type"]?.stringValue ?? ""
             switch moduleType {
             case "MODULE_TYPE_TITLE":
                 if let text = module["module_title"]?["text"]?.textValueForDynamicParsing,
                     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                {
-                    title = text
-                }
+                { title = text }
             case "MODULE_TYPE_TOP":
                 if let firstPic = module["module_top"]?["display"]?["album"]?["pics"]?.arrayValue?.first,
                     let picURL = firstPic["url"]?.textValueForDynamicParsing.map({ $0.normalizedBiliURL() }),
                     let url = URL(string: picURL)
-                {
-                    coverURL = url
-                }
+                { coverURL = url }
             case "MODULE_TYPE_AUTHOR":
                 let author = module["module_author"]
                 authorName = author?["name"]?.textValueForDynamicParsing ?? authorName
                 authorMID = author?["mid"]?.intValueForDynamicParsing ?? authorMID
                 if let face = author?["face"]?.textValueForDynamicParsing.map({ $0.normalizedBiliURL() }),
                     let faceURL = URL(string: face)
-                {
-                    authorAvatarURL = faceURL
-                }
+                { authorAvatarURL = faceURL }
                 publishTime = author?["pub_ts"]?.intValueForDynamicParsing ?? publishTime
             case "MODULE_TYPE_CONTENT":
                 if let rawParagraphs = module["module_content"]?["paragraphs"]?.arrayValue {

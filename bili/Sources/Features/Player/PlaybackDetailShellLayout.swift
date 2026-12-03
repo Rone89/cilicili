@@ -11,8 +11,7 @@ enum PlaybackDetailRotationTiming {
 /// 视频详情会在此基础上叠加滚动收缩和竖屏视频全屏；直播则使用标准的
 /// 16:9 顶部播放器。两者的普通竖屏与横屏全屏结构保持一致。
 struct PlaybackDetailShellLayout {
-    let playerFrame: CGRect
-    let contentFrame: CGRect
+    let playerFrame, contentFrame: CGRect
     let contentTopInset: CGFloat?
     init(
         bounds: CGRect, safeAreaTop: CGFloat, playerHeight: CGFloat, contentTopInset: CGFloat,

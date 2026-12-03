@@ -1,10 +1,7 @@
 import Foundation
 
 struct VideoDetailRelatedTaskState {
-    var loadingTask: Task<Void, Never>?
-    var refreshTask: Task<Void, Never>?
-    var preloadTask: Task<Void, Never>?
-    var artworkPrefetchTask: Task<Void, Never>?
+    var loadingTask, refreshTask, preloadTask, artworkPrefetchTask: Task<Void, Never>?
     var loadingGeneration = 0
     var refreshGeneration = 0
     var preloadGeneration = 0

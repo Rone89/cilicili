@@ -84,9 +84,7 @@ struct PrivateMessageScrollGesturePriority: UIViewRepresentable {
                 #if DEBUG
                     if !isNavigatingBack, configuredScrollView?.refreshControl != nil,
                         ProcessInfo.processInfo.arguments.contains("--private-message-navigation-chain")
-                    {
-                        Self.recordRefreshSuspension()
-                    }
+                    { Self.recordRefreshSuspension() }
                 #endif
                 isNavigatingBack = true
                 refreshPresentation.suspend(configuredScrollView?.refreshControl)

@@ -39,9 +39,7 @@ struct DynamicFeedTabSettingsView: View {
                         Toggle(kind.title, isOn: visibilityBinding(kind)).accessibilityIdentifier(
                             "settings.dynamicFeedTabs.toggle.\(kind.rawValue)")
                     }
-                } header: {
-                    MineSettingsSectionHeader("已隐藏", info: "重新开启后，该选项会按默认顺序回到顶部段中。")
-                }
+                } header: { MineSettingsSectionHeader("已隐藏", info: "重新开启后，该选项会按默认顺序回到顶部段中。") }
             }
             Section {
                 Button("恢复默认") { libraryStore.resetDynamicFeedTabs() }.accessibilityIdentifier(

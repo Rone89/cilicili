@@ -17,9 +17,7 @@ struct PgcSeasonPlaybackRouteView: View {
         Group {
             if let video = route.episodeSeedVideo ?? selectedVideo {
                 VideoDetailView(seedVideo: video, onRequestClose: onRequestClose, onPopOne: onPopOne).id(video.id)
-            } else {
-                PgcSeasonPlaybackRouteLoadingView(route: route, state: state, retry: reload)
-            }
+            } else { PgcSeasonPlaybackRouteLoadingView(route: route, state: state, retry: reload) }
         }.navigationTitle("").toolbarTitleDisplayMode(.inline).toolbar(.hidden, for: .navigationBar).task(
             id: "\(route.id):\(reloadRevision)"
         ) { await load() }

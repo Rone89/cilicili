@@ -168,8 +168,7 @@ struct DynamicContentRoot: View {
 }
 
 private struct DynamicFeedAccountContext: Equatable {
-    let mainCredentialVersion: Int
-    let dynamicFeedCredentialVersion: Int
+    let mainCredentialVersion, dynamicFeedCredentialVersion: Int
     let multiAccountEnabled: Bool
 }
 

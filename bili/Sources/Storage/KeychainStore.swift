@@ -45,9 +45,7 @@ final class KeychainStore {
             addQuery.merge(attributes) { _, new in new }
             let addStatus = operations.add(addQuery)
             guard addStatus == errSecSuccess else { throw failure(addStatus) }
-        } else if status != errSecSuccess {
-            throw failure(status)
-        }
+        } else if status != errSecSuccess { throw failure(status) }
         // Delete a legacy plaintext copy only after secure persistence succeeds.
         defaults.removeObject(forKey: fallbackKey(key))
     }

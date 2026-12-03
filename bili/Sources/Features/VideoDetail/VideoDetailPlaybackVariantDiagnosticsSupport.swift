@@ -10,9 +10,7 @@ extension VideoDetailViewModel {
         let highestPlayableQuality = playableVariants.map(\.quality).max() ?? 0
         if preferredQuality > highestPlayableQuality, !playableVariants.isEmpty,
             playableVariants.allSatisfy(\.isProgressiveFastStart)
-        {
-            return true
-        }
+        { return true }
         return data.shouldRefetchForPreferredQuality(preferredQuality)
     }
     func shouldRefetchForStartupQuality(_ data: PlayURLData) -> Bool {

@@ -5,13 +5,9 @@ struct DynamicImageGridRow: Identifiable {
 
 struct DynamicImageGridLayout {
     let primaryTile: DynamicImageDisplayItem?
-    let topTiles: [DynamicImageDisplayItem]
-    let trailingTiles: [DynamicImageDisplayItem]
-    let middleTiles: [DynamicImageDisplayItem]
-    let bottomTiles: [DynamicImageDisplayItem]
+    let topTiles, trailingTiles, middleTiles, bottomTiles: [DynamicImageDisplayItem]
     let eightImageRows: [DynamicImageGridRow]
-    private let twoColumnRows: [DynamicImageGridRow]
-    private let threeColumnRows: [DynamicImageGridRow]
+    private let twoColumnRows, threeColumnRows: [DynamicImageGridRow]
     init(displayedImages: [DynamicImageDisplayItem]) {
         primaryTile = displayedImages.first
         topTiles = Self.slice(displayedImages, from: 0, count: 2)

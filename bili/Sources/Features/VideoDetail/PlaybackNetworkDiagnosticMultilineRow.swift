@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct PlaybackNetworkDiagnosticMultilineRow: View {
-    let title: String
-    let value: String
+    let title, value: String
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.subheadline)

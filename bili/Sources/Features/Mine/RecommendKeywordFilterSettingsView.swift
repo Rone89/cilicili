@@ -15,9 +15,7 @@ struct RecommendKeywordFilterSettingsView: View {
                 } label: {
                     MineSettingsLabel("添加关键词", systemImage: "plus.circle")
                 }.disabled(normalizedDraftKeyword == nil)
-            } header: {
-                MineSettingsSectionHeader("添加关键词", info: "命中标题关键词的推荐视频会自动隐藏。")
-            }
+            } header: { MineSettingsSectionHeader("添加关键词", info: "命中标题关键词的推荐视频会自动隐藏。") }
             Section {
                 if libraryStore.blockedRecommendKeywords.isEmpty {
                     Text("还没有添加关键词").foregroundStyle(.secondary)
@@ -35,13 +33,9 @@ struct RecommendKeywordFilterSettingsView: View {
                     }
                     Button(role: .destructive) {
                         libraryStore.clearBlockedRecommendKeywords()
-                    } label: {
-                        MineSettingsLabel("清空全部", systemImage: "trash")
-                    }
+                    } label: { MineSettingsLabel("清空全部", systemImage: "trash") }
                 }
-            } header: {
-                Text("已屏蔽关键词")
-            }
+            } header: { Text("已屏蔽关键词") }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
             .hiddenInlineNavigationTitle().toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }

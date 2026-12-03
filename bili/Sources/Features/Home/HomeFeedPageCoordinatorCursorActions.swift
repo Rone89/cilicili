@@ -19,9 +19,7 @@ extension HomeFeedPageCoordinator {
                 freshIndex = 0
             } else if usesGuestRecommendDiversity(for: mode) {
                 freshIndex = max(freshIndex + 1, HomeGuestRecommendState.nextFreshIndex())
-            } else {
-                freshIndex += 1
-            }
+            } else { freshIndex += 1 }
         case .popular: popularPage = 1
         }
     }
@@ -32,9 +30,7 @@ extension HomeFeedPageCoordinator {
                 freshIndex += 1
             } else if usesGuestRecommendDiversity(for: mode) {
                 freshIndex = max(freshIndex + 1, HomeGuestRecommendState.nextFreshIndex())
-            } else {
-                freshIndex += 1
-            }
+            } else { freshIndex += 1 }
         case .popular: popularPage += 1
         }
     }

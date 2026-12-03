@@ -144,9 +144,7 @@ extension VideoDetailViewModel {
             if isExitingVideoDetailRoute {
                 if !isPlaybackInvalidatedForNavigation {
                     stopPlaybackForNavigation()
-                } else if stablePlayerViewModel != nil {
-                    stopStablePlaybackForNavigation()
-                }
+                } else if stablePlayerViewModel != nil { stopStablePlaybackForNavigation() }
             }
             return
         }

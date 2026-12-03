@@ -429,9 +429,7 @@ final class ResourceLoadingExperimentTests: XCTestCase {
                 drawJSON = """
                     "major":{"type":"MAJOR_TYPE_DRAW","draw":{"id":1,"items":[{"src":"https://i0.hdslb.com/bfs/new_dyn/\(id).jpg","width":\(width),"height":\(height)}]}}
                     """
-            } else {
-                drawJSON = "\"major\":null"
-            }
+            } else { drawJSON = "\"major\":null" }
             let json = """
                 {
                   "id_str": "\(id)",

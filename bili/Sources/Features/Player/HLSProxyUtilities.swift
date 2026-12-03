@@ -36,8 +36,7 @@ extension Array where Element == URL {
 extension Array { nonisolated subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil } }
 
 struct HLSProxyRequest: Sendable {
-    let method: String
-    let path: String
+    let method, path: String
     let range: HTTPByteRange?
     let shouldCloseConnection: Bool
     nonisolated init?(data: Data) {
@@ -68,9 +67,7 @@ struct HLSProxyRequest: Sendable {
             shouldCloseConnection = true
         } else if httpVersion == "http/1.1" {
             shouldCloseConnection = false
-        } else {
-            shouldCloseConnection = connectionValue?.contains("keep-alive") != true
-        }
+        } else { shouldCloseConnection = connectionValue?.contains("keep-alive") != true }
     }
 }
 
@@ -98,9 +95,7 @@ enum HLSProxyHTTPResponseBuilder {
         if let servedRange, let totalLength {
             statusLine = "HTTP/1.1 206 Partial Content"
             headers["Content-Range"] = "bytes \(servedRange.start)-\(servedRange.endInclusive)/\(totalLength)"
-        } else {
-            statusLine = "HTTP/1.1 200 OK"
-        }
+        } else { statusLine = "HTTP/1.1 200 OK" }
         return HLSProxyHTTPResponse(statusLine: statusLine, headers: headers)
     }
     nonisolated static func errorResponse(statusCode: Int, reason: String) -> (

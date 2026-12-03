@@ -4,11 +4,9 @@ import Foundation
 /// reuse, CDN availability, or that a target frame has reached the display.
 nonisolated struct PlaybackRecoveryBaseline: Equatable, Sendable {
     enum BufferState: String, Sendable { case covered, uncovered, unknown }
-    let sampleID: String
-    let build: String
+    let sampleID, build: String
     let requestedTargetTime: Double?
-    let mode: String
-    let networkClass: String
+    let mode, networkClass: String
     let bufferState: BufferState
     let bufferAheadSeconds: Double?
     init(

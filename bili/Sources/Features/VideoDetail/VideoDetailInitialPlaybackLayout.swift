@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 
 struct VideoDetailInitialPlaybackLayout {
-    let width: CGFloat
-    let playerHeight: CGFloat
+    let width, playerHeight: CGFloat
     init(proxy: GeometryProxy, videoAspectRatio: CGFloat) {
         let fullscreenSize = proxy.fullscreenContainerGeometry.size
         width = PlaybackDetailStableLayout.portraitWidth(
@@ -16,8 +15,6 @@ struct VideoDetailInitialPlaybackLayout {
             let proposedHeight = max(proxy.size.height * 0.65, width)
             let maximumHeight = max(standardHeight, proxy.size.height * 0.72)
             playerHeight = max(standardHeight, min(proposedHeight, maximumHeight))
-        } else {
-            playerHeight = standardHeight
-        }
+        } else { playerHeight = standardHeight }
     }
 }

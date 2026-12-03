@@ -79,9 +79,7 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                     }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("发弹幕")
                         .accessibilityIdentifier("video.detail.toolbar-danmaku").glassEffect(
                             .regular.interactive(), in: .circle)
-                } else {
-                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
-                }
+                } else { Color.clear.frame(width: 44, height: 44).accessibilityHidden(true) }
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
         }
     }

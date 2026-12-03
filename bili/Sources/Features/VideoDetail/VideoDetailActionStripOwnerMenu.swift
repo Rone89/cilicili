@@ -5,8 +5,7 @@ struct VideoDetailActionStripOwnerMenu: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let owner: VideoOwner
     let side: CGFloat
-    let isFollowing: Bool
-    let isMutatingFollow: Bool
+    let isFollowing, isMutatingFollow: Bool
     let onFollow: () -> Void
     var body: some View {
         Menu {

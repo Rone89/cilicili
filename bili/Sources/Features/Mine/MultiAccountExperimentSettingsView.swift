@@ -27,9 +27,7 @@ struct MineAccountManagementView: View {
             }.confirmationDialog("确定退出所有账号？", isPresented: $isConfirmingLogoutAll, titleVisibility: .visible) {
                 Button("退出所有账号", role: .destructive) { logoutAllAccounts() }
                 Button("取消", role: .cancel) {}
-            } message: {
-                Text("将清除所有已保存账号的本地登录凭据。")
-            }
+            } message: { Text("将清除所有已保存账号的本地登录凭据。") }
     }
     private var purposeSection: some View {
         Section {
@@ -114,9 +112,7 @@ struct MineAccountManagementView: View {
                     Text("正在验证账号").foregroundStyle(.secondary)
                 }
             }
-        } footer: {
-            Text("新增账号使用独立的临时网页登录环境，不会自动带入当前主账号的 Cookie。首版暂不提供第二账号的短信和扫码登录。")
-        }
+        } footer: { Text("新增账号使用独立的临时网页登录环境，不会自动带入当前主账号的 Cookie。首版暂不提供第二账号的短信和扫码登录。") }
     }
     private var logoutAllSection: some View {
         Section {

@@ -22,8 +22,6 @@ enum CommentsSectionContentState: Equatable {
             self = .reloadPrompt
         } else if store.comments.isEmpty {
             self = .spacer
-        } else {
-            self = .loaded
-        }
+        } else { self = .loaded }
     }
 }

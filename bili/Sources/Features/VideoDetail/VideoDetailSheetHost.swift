@@ -74,13 +74,9 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                                     splitColumnOverlay.utilitySheet = nil
                                 }
                             ).commentSheetPresentation()), onDismiss: { viewModel.isShowingSubtitleSelection = false })
-                } else if splitColumnOverlay.utilitySheet != nil {
-                    splitColumnOverlay.utilitySheet = nil
-                }
+                } else if splitColumnOverlay.utilitySheet != nil { splitColumnOverlay.utilitySheet = nil }
                 isShowingSubtitleSelection = false
-            } else {
-                isShowingSubtitleSelection = isShowing
-            }
+            } else { isShowingSubtitleSelection = isShowing }
         }.sheet(isPresented: $isShowingSubtitleSelection, onDismiss: { viewModel.isShowingSubtitleSelection = false }) {
             VideoDetailSubtitleSelectionSheet(
                 store: viewModel.subtitleRenderStore,
@@ -101,13 +97,9 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                                     viewModel.isShowingQualitySelection = false
                                     splitColumnOverlay.utilitySheet = nil
                                 })), onDismiss: { viewModel.isShowingQualitySelection = false })
-                } else if splitColumnOverlay.utilitySheet != nil {
-                    splitColumnOverlay.utilitySheet = nil
-                }
+                } else if splitColumnOverlay.utilitySheet != nil { splitColumnOverlay.utilitySheet = nil }
                 isShowingQualitySelection = false
-            } else {
-                isShowingQualitySelection = isShowing
-            }
+            } else { isShowingQualitySelection = isShowing }
         }.sheet(isPresented: $isShowingQualitySelection, onDismiss: { viewModel.isShowingQualitySelection = false }) {
             VideoDetailQuickQualitySelectionSheet(
                 store: viewModel.playbackRenderStore.qualityControlStore,

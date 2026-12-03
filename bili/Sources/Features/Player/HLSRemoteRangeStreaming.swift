@@ -77,12 +77,8 @@ enum HLSRemoteRangeStreamer {
                         if transformResult.didNormalizeTiming {
                             outboundChunk = transformResult.data
                             didApplyTransform = true
-                        } else {
-                            outboundChunk = nil
-                        }
-                    } else {
-                        outboundChunk = chunk
-                    }
+                        } else { outboundChunk = nil }
+                    } else { outboundChunk = chunk }
                     if let outboundChunk {
                         if !didStartResponse {
                             try await send(responseHeader, to: connection)
@@ -104,9 +100,7 @@ enum HLSRemoteRangeStreamer {
                     let transformResult = transform.applyResult(to: chunk)
                     outboundChunk = transformResult.data
                     didApplyTransform = true
-                } else {
-                    outboundChunk = chunk
-                }
+                } else { outboundChunk = chunk }
                 if !didStartResponse {
                     try await send(responseHeader, to: connection)
                     didStartResponse = true
@@ -241,9 +235,7 @@ enum HLSRemoteRangeStreamer {
             do {
                 response = try await withTaskCancellationHandler {
                     try await stream.handler.response()
-                } onCancel: {
-                    stream.task.cancel()
-                }
+                } onCancel: { stream.task.cancel() }
             } catch let error as URLError { throw HLSBridgeRemoteFailure.urlSession(error, url: url, range: range) }
             try HLSRemoteRangeResponseValidator.validate(response, requestedRange: range, url: url)
             let candidate = HLSRemoteRangePreparedCandidate(
@@ -284,12 +276,8 @@ enum HLSRemoteRangeStreamer {
                         if transformResult.didNormalizeTiming {
                             outboundChunk = transformResult.data
                             candidate.didApplyTransform = true
-                        } else {
-                            outboundChunk = nil
-                        }
-                    } else {
-                        outboundChunk = chunk
-                    }
+                        } else { outboundChunk = nil }
+                    } else { outboundChunk = chunk }
                     if let outboundChunk {
                         try await send(outboundChunk, to: connection)
                         totalBodyBytesSent += Int64(outboundChunk.count)
@@ -302,9 +290,7 @@ enum HLSRemoteRangeStreamer {
                 if let transform = candidate.transform, !candidate.didApplyTransform {
                     outboundChunk = transform.applyResult(to: chunk).data
                     candidate.didApplyTransform = true
-                } else {
-                    outboundChunk = chunk
-                }
+                } else { outboundChunk = chunk }
                 try await send(outboundChunk, to: connection)
                 totalBodyBytesSent += Int64(outboundChunk.count)
             }
@@ -409,9 +395,7 @@ nonisolated private final class HLSRemoteRangePreparedCandidate: @unchecked Send
                 guard transformResult.didNormalizeTiming else { continue }
                 firstOutboundChunk = transformResult.data
                 didApplyTransform = true
-            } else {
-                firstOutboundChunk = chunk
-            }
+            } else { firstOutboundChunk = chunk }
             firstChunkElapsedMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: startedAt)
             return
         }
@@ -419,9 +403,7 @@ nonisolated private final class HLSRemoteRangePreparedCandidate: @unchecked Send
         if let transform, !didApplyTransform {
             firstOutboundChunk = transform.applyResult(to: chunk).data
             didApplyTransform = true
-        } else {
-            firstOutboundChunk = chunk
-        }
+        } else { firstOutboundChunk = chunk }
         firstChunkElapsedMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: startedAt)
     }
     func nextChunk() async throws -> Data? {

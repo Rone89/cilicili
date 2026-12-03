@@ -7,18 +7,12 @@ struct StoredVideo: Identifiable, Codable, Hashable {
     let bvid: String
     let aid: Int?
     let title: String
-    let pic: String?
-    let desc: String?
-    let duration: Int?
-    let pubdate: Int?
-    let ownerMID: Int?
-    let ownerName: String?
-    let ownerFace: String?
-    let viewCount: Int?
-    let cid: Int?
+    let pic, desc: String?
+    let duration, pubdate, ownerMID: Int?
+    let ownerName, ownerFace: String?
+    let viewCount, cid: Int?
     let savedAt: Date
-    let playbackTime: TimeInterval?
-    let playbackDuration: TimeInterval?
+    let playbackTime, playbackDuration: TimeInterval?
     init(
         video: VideoItem, savedAt: Date, cid: Int? = nil, playbackTime: TimeInterval? = nil,
         playbackDuration: TimeInterval? = nil
@@ -576,9 +570,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         {
             self.appTintColorHex = Self.defaultAppTintColorHex
             userDefaults.set(Self.defaultAppTintColorHex, forKey: Self.appTintColorHexKey)
-        } else {
-            self.appTintColorHex = storedAppTintColorHex ?? Self.defaultAppTintColorHex
-        }
+        } else { self.appTintColorHex = storedAppTintColorHex ?? Self.defaultAppTintColorHex }
         if !hasMigratedLegacyAppTintDefaults {
             userDefaults.set(true, forKey: Self.appTintColorDefaultToneMigrationKey)
         }
@@ -595,15 +587,11 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
                 ?? Self.defaultPlaybackHistorySyncThresholdSeconds)
         if let storedVideoQuality = userDefaults.object(forKey: Self.preferredVideoQualityKey) as? Int {
             self.preferredVideoQuality = storedVideoQuality == 0 ? nil : Self.normalizedVideoQuality(storedVideoQuality)
-        } else {
-            self.preferredVideoQuality = Self.defaultPreferredVideoQuality
-        }
+        } else { self.preferredVideoQuality = Self.defaultPreferredVideoQuality }
         if let storedCellularVideoQuality = userDefaults.object(forKey: Self.cellularPreferredVideoQualityKey) as? Int {
             self.cellularPreferredVideoQuality =
                 storedCellularVideoQuality == 0 ? nil : Self.normalizedVideoQuality(storedCellularVideoQuality)
-        } else {
-            self.cellularPreferredVideoQuality = Self.defaultCellularPreferredVideoQuality
-        }
+        } else { self.cellularPreferredVideoQuality = Self.defaultCellularPreferredVideoQuality }
         self.playbackStreamSourcePreference =
             PlaybackStreamSourcePreference(
                 rawValue: userDefaults.string(forKey: Self.playbackStreamSourcePreferenceKey) ?? "")
@@ -642,9 +630,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         {
             self.playbackCDNProbeSnapshotsByContext = [currentProbeContextKey: probeSnapshot]
             self.playbackCDNProbeSnapshot = probeSnapshot
-        } else {
-            self.playbackCDNProbeSnapshot = nil
-        }
+        } else { self.playbackCDNProbeSnapshot = nil }
         self.blocksAdDynamics = userDefaults.object(forKey: Self.blocksAdDynamicsKey) as? Bool ?? true
         self.blocksGoodsDynamics = userDefaults.object(forKey: Self.blocksGoodsDynamicsKey) as? Bool ?? true
         self.blocksGoodsComments = userDefaults.object(forKey: Self.blocksGoodsCommentsKey) as? Bool ?? true
@@ -690,16 +676,12 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             let settings = try? JSONDecoder().decode(DanmakuSettings.self, from: settingsData)
         {
             self.danmakuSettings = settings.normalized
-        } else {
-            self.danmakuSettings = .default
-        }
+        } else { self.danmakuSettings = .default }
         if let sendStyleData = userDefaults.data(forKey: Self.danmakuSendStyleKey),
             let sendStyle = try? JSONDecoder().decode(DanmakuSendStylePreference.self, from: sendStyleData)
         {
             self.danmakuSendStyle = sendStyle.normalized
-        } else {
-            self.danmakuSendStyle = .default
-        }
+        } else { self.danmakuSendStyle = .default }
         self.sponsorBlockEnabled =
             userDefaults.object(forKey: Self.sponsorBlockEnabledKey) as? Bool ?? Self.defaultSponsorBlockEnabled
         let initialPictureInPictureEnabled =
@@ -835,15 +817,11 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
                 ?? Self.defaultPlaybackHistorySyncThresholdSeconds)
         if let storedVideoQuality = userDefaults.object(forKey: Self.preferredVideoQualityKey) as? Int {
             preferredVideoQuality = storedVideoQuality == 0 ? nil : Self.normalizedVideoQuality(storedVideoQuality)
-        } else {
-            preferredVideoQuality = Self.defaultPreferredVideoQuality
-        }
+        } else { preferredVideoQuality = Self.defaultPreferredVideoQuality }
         if let storedCellularVideoQuality = userDefaults.object(forKey: Self.cellularPreferredVideoQualityKey) as? Int {
             cellularPreferredVideoQuality =
                 storedCellularVideoQuality == 0 ? nil : Self.normalizedVideoQuality(storedCellularVideoQuality)
-        } else {
-            cellularPreferredVideoQuality = Self.defaultCellularPreferredVideoQuality
-        }
+        } else { cellularPreferredVideoQuality = Self.defaultCellularPreferredVideoQuality }
         playbackStreamSourcePreference =
             PlaybackStreamSourcePreference(
                 rawValue: userDefaults.string(forKey: Self.playbackStreamSourcePreferenceKey) ?? "")
@@ -913,16 +891,12 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             let settings = try? JSONDecoder().decode(DanmakuSettings.self, from: settingsData)
         {
             danmakuSettings = settings.normalized
-        } else {
-            danmakuSettings = .default
-        }
+        } else { danmakuSettings = .default }
         if let sendStyleData = userDefaults.data(forKey: Self.danmakuSendStyleKey),
             let sendStyle = try? JSONDecoder().decode(DanmakuSendStylePreference.self, from: sendStyleData)
         {
             danmakuSendStyle = sendStyle.normalized
-        } else {
-            danmakuSendStyle = .default
-        }
+        } else { danmakuSendStyle = .default }
         sponsorBlockEnabled =
             userDefaults.object(forKey: Self.sponsorBlockEnabledKey) as? Bool ?? Self.defaultSponsorBlockEnabled
         pictureInPictureEnabled = userDefaults.object(forKey: Self.pictureInPictureEnabledKey) as? Bool ?? false
@@ -1060,9 +1034,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         hasLoadedPlaybackProgress = true
         if let progressData = userDefaults.data(forKey: Self.playbackProgressByBVIDKey),
             let progress = try? JSONDecoder().decode([String: StoredPlaybackProgress].self, from: progressData)
-        {
-            playbackProgressByBVID = progress
-        }
+        { playbackProgressByBVID = progress }
     }
     func recordPlaybackProgress(video: VideoItem, cid: Int?, progress: TimeInterval, duration: TimeInterval?) {
         let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1117,18 +1089,14 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         preferredVideoQuality = normalizedQuality
         if let normalizedQuality {
             userDefaults.set(normalizedQuality, forKey: Self.preferredVideoQualityKey)
-        } else {
-            userDefaults.set(0, forKey: Self.preferredVideoQualityKey)
-        }
+        } else { userDefaults.set(0, forKey: Self.preferredVideoQualityKey) }
     }
     func setCellularPreferredVideoQuality(_ quality: Int?) {
         let normalizedQuality = Self.normalizedVideoQuality(quality)
         cellularPreferredVideoQuality = normalizedQuality
         if let normalizedQuality {
             userDefaults.set(normalizedQuality, forKey: Self.cellularPreferredVideoQualityKey)
-        } else {
-            userDefaults.set(0, forKey: Self.cellularPreferredVideoQualityKey)
-        }
+        } else { userDefaults.set(0, forKey: Self.cellularPreferredVideoQualityKey) }
     }
     func setPlaybackStreamSourcePreference(_ preference: PlaybackStreamSourcePreference) {
         playbackStreamSourcePreference = preference
@@ -1170,9 +1138,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         clearPlaybackCDNProbeSnapshots()
         if let normalizedHost {
             userDefaults.set(normalizedHost, forKey: Self.playbackCustomCDNHostKey)
-        } else {
-            userDefaults.removeObject(forKey: Self.playbackCustomCDNHostKey)
-        }
+        } else { userDefaults.removeObject(forKey: Self.playbackCustomCDNHostKey) }
     }
     func setPlaybackCDNProbeRefreshPolicy(_ policy: PlaybackCDNProbeRefreshPolicy) {
         playbackCDNProbeRefreshPolicy = policy
@@ -1609,9 +1575,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         accountLibraryChangeRevision &+= 1
         if purpose == .historyRead {
             accountWatchLaterChangeRevision &+= 1
-        } else {
-            accountFavoriteChangeRevision &+= 1
-        }
+        } else { accountFavoriteChangeRevision &+= 1 }
     }
     func accountLibraryRevision(for purpose: BiliAccountPurpose) -> Int {
         purpose == .historyRead ? accountWatchLaterChangeRevision : accountFavoriteChangeRevision
@@ -1638,9 +1602,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             if let aid = entry.aid, aid > 0 {
                 aids.insert(aid)
                 if !normalizedBVID.isEmpty { bvidsByAID[aid] = normalizedBVID }
-            } else if !normalizedBVID.isEmpty {
-                aidlessBVIDs.insert(normalizedBVID)
-            }
+            } else if !normalizedBVID.isEmpty { aidlessBVIDs.insert(normalizedBVID) }
         }
         watchLaterMembershipCache = WatchLaterMembershipCache(
             accountMID: accountMID, credentialVersion: credentialVersion, cookieHeader: cookieHeader, aids: aids,

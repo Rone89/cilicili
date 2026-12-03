@@ -1299,9 +1299,7 @@ final class VideoDetailFlowUITests: XCTestCase {
             let element = query()
             if element.exists, element.frame.width > 1, element.frame.height > 1, element.isEnabled,
                 app.windows.firstMatch.frame.contains(element.frame)
-            {
-                return true
-            }
+            { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
         let element = query()
@@ -1362,9 +1360,7 @@ final class VideoDetailFlowUITests: XCTestCase {
             if exitToggle.waitForExistence(timeout: 3) {
                 exitToggle.tap()
                 exited = true
-            } else {
-                surface.tap()
-            }
+            } else { surface.tap() }
         }
         XCTAssertTrue(exited, "fullscreen exit control must be reachable in landscape")
         Thread.sleep(forTimeInterval: 2.0)

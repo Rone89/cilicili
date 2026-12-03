@@ -1,14 +1,12 @@
 import Foundation
 
 nonisolated struct DanmakuRequestContext: Sendable {
-    let commentURL: URL
-    let apiURL: URL
+    let commentURL, apiURL: URL
     let guestModeCookieHeader: String?
 }
 
 nonisolated struct DanmakuXMLParseContext: Sendable {
-    let cid: Int
-    let maxItems: Int
+    let cid, maxItems: Int
     init(cid: Int, maxItems: Int = 6_000) {
         self.cid = cid
         self.maxItems = maxItems
@@ -16,9 +14,7 @@ nonisolated struct DanmakuXMLParseContext: Sendable {
 }
 
 nonisolated struct DanmakuSegmentParseContext: Sendable {
-    let cid: Int
-    let segmentIndex: Int
-    let maxItems: Int
+    let cid, segmentIndex, maxItems: Int
     init(cid: Int, segmentIndex: Int, maxItems: Int = 6_000) {
         self.cid = cid
         self.segmentIndex = segmentIndex
@@ -33,14 +29,12 @@ nonisolated struct DanmakuSegmentFetchResult: Sendable {
 
 nonisolated struct DanmakuPostRequest: Equatable, Sendable {
     let cid: Int
-    let bvid: String
-    let message: String
+    let bvid, message: String
     let progressMilliseconds: Int
     let mode: DanmakuSendMode
     let fontSize: DanmakuSendFontSize
     let colorRGB: UInt32
-    let isVIPColorful: Bool
-    let isUploaderBadge: Bool
+    let isVIPColorful, isUploaderBadge: Bool
     init(
         cid: Int, bvid: String, message: String, progressMilliseconds: Int, mode: DanmakuSendMode = .scroll,
         fontSize: DanmakuSendFontSize = .standard, colorRGB: UInt32 = DanmakuSendStylePreference.defaultColorRGB,
@@ -87,9 +81,7 @@ nonisolated struct DanmakuPostResponse: Decodable, Equatable, Sendable {
             dmid = intVal
         } else if let strVal = try? container.decodeIfPresent(String.self, forKey: .dmid), let parsed = Int64(strVal) {
             dmid = parsed
-        } else {
-            dmid = nil
-        }
+        } else { dmid = nil }
         dmidStr = try? container.decodeIfPresent(String.self, forKey: .dmidStr)
     }
     var resolvedIdentifier: String {

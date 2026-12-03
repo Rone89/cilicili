@@ -46,8 +46,7 @@ private struct NavigationAudioSuspension {
 
 private struct PlayerNowPlayingMetadataFingerprint: Equatable {
     let playerID: ObjectIdentifier
-    let title: String
-    let artist: String
+    let title, artist: String
     let artworkURL: URL?
     let durationSeconds: Int?
     let playbackRatePercent: Int
@@ -87,8 +86,7 @@ enum PlayerNowPlayingPublicationPolicy {
     private var artworkTask: Task<Void, Never>?
     private var lastMetadataFingerprint: PlayerNowPlayingMetadataFingerprint?
     private var isReceivingRemoteControlEvents = false
-    private var lastNextTrackEnabled: Bool?
-    private var lastPreviousTrackEnabled: Bool?
+    private var lastNextTrackEnabled, lastPreviousTrackEnabled: Bool?
     private init() {}
     func activate(for player: PlayerStateViewModel, forceNowPlayingTimeUpdate: Bool = false) {
         guard ActivePlaybackCoordinator.shared.isActive(player) else { return }
@@ -286,9 +284,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         let durationChanged: Bool
         if let currentDuration = self.duration, let nextDuration {
             durationChanged = abs(currentDuration - nextDuration) >= 0.5
-        } else {
-            durationChanged = self.duration != nil || nextDuration != nil
-        }
+        } else { durationChanged = self.duration != nil || nextDuration != nil }
         if force || durationChanged { self.duration = nextDuration }
         if force || abs(currentTime - nextTime) >= 0.2 || (currentTime <= 0 && nextTime > 0) { currentTime = nextTime }
     }
@@ -401,17 +397,14 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private var didApplyResumeTime = false
     private var mediaPreparationTask: Task<Void, Never>?
     private var mediaPreparationGeneration = 0
-    private var startupMediaWarmupTask: Task<Void, Never>?
-    private var scrubSeekTask: Task<Void, Never>?
+    private var startupMediaWarmupTask, scrubSeekTask: Task<Void, Never>?
     private var scrubSeekGeneration = 0
     private var liveScrubPreviewTask: Task<Void, Never>?
     private var liveScrubPreviewGeneration = 0
     private var lastLiveScrubDispatchedAt: CFTimeInterval = 0
-    private var deferredStartupResumeTask: Task<Void, Never>?
-    private var startupResumeRetryTask: Task<Void, Never>?
+    private var deferredStartupResumeTask, startupResumeRetryTask: Task<Void, Never>?
     private var startupResumeRetryGeneration = 0
-    private var resumeRecoveryWatchdogTask: Task<Void, Never>?
-    private var manualResumeFrameObservationTask: Task<Void, Never>?
+    private var resumeRecoveryWatchdogTask, manualResumeFrameObservationTask: Task<Void, Never>?
     private var recoveryTestRunnerStorage: PlaybackRecoveryTestRunner?
     private var manualResumeRecoveryTiming: ManualResumeRecoveryTiming? {
         didSet {
@@ -421,23 +414,19 @@ enum PlayerScrubInteractionSource: String, Sendable {
             }
         }
     }
-    private var deferredBufferingIndicatorTask: Task<Void, Never>?
-    private var playbackRecoveryWatchdogTask: Task<Void, Never>?
+    private var deferredBufferingIndicatorTask, playbackRecoveryWatchdogTask: Task<Void, Never>?
     private var appBackgroundResumeRecoveryTask: Task<Void, Never>?
     private var appBackgroundResumeRecoveryGeneration = 0
-    private var seekRecoveryWatchdogTask: Task<Void, Never>?
-    private var surfaceReadinessResetTask: Task<Void, Never>?
+    private var seekRecoveryWatchdogTask, surfaceReadinessResetTask: Task<Void, Never>?
     private var shouldResumeAfterTransientSystemOverlay = false
     private var shouldResumePlaybackAfterAppBackground = false
     private var isPlaybackStoppedForAppBackground = false
     private var didPrepareStoppedAppBackgroundPlayback = false
-    private var appBackgroundPlaybackRestoreTime: TimeInterval?
-    private var appBackgroundSurfaceRecoveryBaselineTime: TimeInterval?
+    private var appBackgroundPlaybackRestoreTime, appBackgroundSurfaceRecoveryBaselineTime: TimeInterval?
     private var appBackgroundSurfaceRecoveryLastRenderedTime: TimeInterval?
     private var appBackgroundSurfaceRecoveryStableSampleCount = 0
     private var shouldResumePlaybackAfterUserScrub = false
-    private var surfaceReadinessConfirmationTask: Task<Void, Never>?
-    private var surfaceLayoutStabilizationTask: Task<Void, Never>?
+    private var surfaceReadinessConfirmationTask, surfaceLayoutStabilizationTask: Task<Void, Never>?
     private var surfaceMigrationTask: Task<Void, Never>?
     private var isSurfaceMigrating = false
     private var currentPlaybackSurfaceReadyGeneration: Int?
@@ -445,8 +434,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     @Published private(set) var isNativeFullScreenPresented = false
     private var allowsAutomaticPictureInPictureFromInline = true
     private var shouldPausePlaybackAfterPictureInPictureStops = false
-    private var pictureInPictureStartRetryTask: Task<Void, Never>?
-    private var pictureInPictureInlineRecoveryTask: Task<Void, Never>?
+    private var pictureInPictureStartRetryTask, pictureInPictureInlineRecoveryTask: Task<Void, Never>?
     private var pictureInPictureStartRetryGeneration = 0
     private var pictureInPicturePossibleObservation: NSKeyValueObservation?
     private var pictureInPictureMiniPlayerStartTimeoutTask: Task<Void, Never>?
@@ -471,10 +459,8 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private var forcedPlaybackTimeGuard: ForcedPlaybackTimeGuard?
     private var pendingStartupResume: PendingStartupResume?
     private var pendingResumeRecoveryMetric: PendingStartupResumeRecoveryMetric?
-    private var pendingSeekRecoveryMetric: PendingSeekRecoveryMetric?
-    private var pendingPausedSeekRecoveryMetric: PendingSeekRecoveryMetric?
-    private var lastRecoveredSeekMetricID: UUID?
-    private var lastSeekBufferReadyMetricID: UUID?
+    private var pendingSeekRecoveryMetric, pendingPausedSeekRecoveryMetric: PendingSeekRecoveryMetric?
+    private var lastRecoveredSeekMetricID, lastSeekBufferReadyMetricID: UUID?
     private var activeUserScrubSource: PlayerScrubInteractionSource?
     private var activeUserScrubStartedAt: CFTimeInterval?
     private var pendingUserSeekRevealTargetTime: TimeInterval?
@@ -1193,9 +1179,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             PlayerMetricsLog.diagnostic(
                 "surface ready trustedWithoutSnapshot generation=\(generation) hasPresented=\(hasPresentedPlayback) ready=\(isPlaybackSurfaceReady) phase=\(playbackPhase)"
             )
-        } else {
-            return false
-        }
+        } else { return false }
         currentPlaybackSurfaceReadyGeneration = generation
         isCurrentPlaybackSurfaceReadyForDisplay = true
         return true
@@ -1858,9 +1842,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private func hasPlaybackAdvancedAfterStoppedBackgroundResume(from baselineTime: TimeInterval) -> Bool {
         if let renderedTime = engine.currentRenderedVideoTime(), renderedTime.isFinite,
             renderedTime > baselineTime + 0.008
-        {
-            return true
-        }
+        { return true }
         let playbackTime = engine.snapshot(durationHint: durationHint).currentTime ?? currentTime
         return playbackTime.isFinite && playbackTime > baselineTime + 0.2
     }
@@ -2231,9 +2213,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             issue = "仅支持普通视频播放测试"
         } else if errorMessage != nil {
             issue = "播放器报告播放失败"
-        } else {
-            issue = nil
-        }
+        } else { issue = nil }
         let identity = [
             streamSource.videoURL?.absoluteString ?? "-", streamSource.audioURL?.absoluteString ?? "-",
             String(playbackRate.rawValue), engineDiagnostics.codec ?? "-", engineDiagnostics.resolution ?? "-",
@@ -2346,9 +2326,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 pausedAt: pausedAt, baselineRenderedVideoTime: baselineFrameTime)
             let baseline = baselineFrameTime.map { String(format: "%.3f", $0) } ?? "-"
             recordManualResumeRecovery("stage=paused baselineFrame=\(baseline)")
-        } else {
-            manualResumeRecoveryTiming = nil
-        }
+        } else { manualResumeRecoveryTiming = nil }
         #if DEBUG
             if !isTerminated, hasPresentedPlayback, engine.hasMedia, !isUserSeeking, wantsAutoplay || isPlaying {
                 debugManualPauseStartedAt = CACurrentMediaTime()
@@ -2393,9 +2371,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         playbackRecoveryWatchdogTask = nil
         if retainingAppBackgroundResumeIntent || usesAppBackgroundPause {
             engine.pauseForAppBackground()
-        } else {
-            engine.pause()
-        }
+        } else { engine.pause() }
         isPlaying = false
         isBuffering = false
         playbackPhase = .paused
@@ -2751,9 +2727,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 engineElapsedMilliseconds: nil, baselineContext: recoveryBaselineContext)
             signpostMessage =
                 "mode=tap target=\(String(format: "%.3f", progress)) applied=\(String(format: "%.2f", time))"
-        } else {
-            signpostMessage = "mode=tap target=\(String(format: "%.3f", progress)) skipped"
-        }
+        } else { signpostMessage = "mode=tap target=\(String(format: "%.3f", progress)) skipped" }
         invalidatePictureInPicturePlaybackState()
     }
     func seekAfterSliderCommit(to progress: Double) {
@@ -3114,9 +3088,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 engineElapsedMilliseconds: nil, baselineContext: recoveryBaselineContext)
             signpostMessage =
                 "mode=step delta=\(String(format: "%.2f", interval)) applied=\(String(format: "%.2f", time))"
-        } else {
-            signpostMessage = "mode=step delta=\(String(format: "%.2f", interval)) skipped"
-        }
+        } else { signpostMessage = "mode=step delta=\(String(format: "%.2f", interval)) skipped" }
         invalidatePictureInPicturePlaybackState()
     }
     func setPlaybackRate(_ rate: BiliPlaybackRate) {
@@ -3384,9 +3356,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             let wasCustomPictureInPictureActive = pictureInPictureController?.isPictureInPictureActive == true
             stopPictureInPictureIfNeeded()
             if !wasCustomPictureInPictureActive { releasePictureInPictureControllerIfDisabled() }
-        } else {
-            configurePictureInPictureIfNeeded()
-        }
+        } else { configurePictureInPictureIfNeeded() }
         invalidatePictureInPicturePlaybackState()
     }
     func stopPictureInPictureIfNeeded() {
@@ -3426,9 +3396,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         }
         if !isNativeController, !isPictureInPictureActive, let view = surfaceView, engine.usesNativePlaybackControls,
             prefersNativePlaybackControls, nativePlaybackController == nil
-        {
-            attachSurface(view, prefersNativePlaybackControls: true, preservesReadinessDuringSurfaceHandoff: true)
-        }
+        { attachSurface(view, prefersNativePlaybackControls: true, preservesReadinessDuringSurfaceHandoff: true) }
         schedulePictureInPictureInlineRecovery()
     }
     private func restoreUserInterfaceAfterPictureInPictureStopIfNeeded() async -> Bool {
@@ -3540,9 +3508,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 let didApplyPendingResume = self.applyPendingStartupResumeIfPossible()
                 if didApplyPendingResume {
                     // A cloud/local resume arrived while the engine was preparing.
-                } else if self.startupResumePolicy == .immediate {
-                    self.applyImmediateResumeTimeIfNeeded()
-                }
+                } else if self.startupResumePolicy == .immediate { self.applyImmediateResumeTimeIfNeeded() }
                 if self.wantsAutoplay {
                     if !didApplyPendingResume { self.startPreparedPlayback() }
                 } else {
@@ -3620,9 +3586,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             resumeTarget = currentResumeTime
         } else if pendingResumeTime > 0.25 {
             resumeTarget = pendingResumeTime
-        } else {
-            resumeTarget = streamSource.resumeTime
-        }
+        } else { resumeTarget = streamSource.resumeTime }
         guard resumeTarget.isFinite, resumeTarget > 0.25 else { return streamSource }
         return streamSource.withResumeTime(resumeTarget)
     }
@@ -3657,9 +3621,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         engine.setPlaybackRate(playbackRate.rawValue)
         if startupResumePolicy == .deferred {
             applyResumeTimeIfNeeded()
-        } else {
-            scheduleImmediateResumeCorrectionIfNeeded()
-        }
+        } else { scheduleImmediateResumeCorrectionIfNeeded() }
         refreshPlaybackState()
         invalidatePictureInPicturePlaybackState()
         schedulePlaybackRecoveryWatchdog(reason: hasPresentedPlayback ? .stall : .firstFrame)
@@ -3739,9 +3701,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         invalidatePictureInPicturePlaybackState()
         if !hasPresentedPlayback {
             schedulePlaybackRecoveryWatchdog(reason: .firstFrame)
-        } else if isBuffering {
-            schedulePlaybackRecoveryWatchdog(reason: .stall)
-        }
+        } else if isBuffering { schedulePlaybackRecoveryWatchdog(reason: .stall) }
     }
     private func cancelStartupResumeCorrectionAfterUserSeek() {
         deferredStartupResumeTask?.cancel()
@@ -3884,9 +3844,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         if isUserSeeking { return 0.04 }
         if isPreparing || isBuffering || playbackPhase == .waitingForFirstFrame || playbackPhase == .recovering
             || playbackPhase == .seeking
-        {
-            return 0.35
-        }
+        { return 0.35 }
         if sponsorBlockEnabled, !sponsorBlockSegments.isEmpty, wantsAutoplay, engine.hasMedia { return 0.5 }
         if wantsAutoplay || isPlaying { return playbackRate.rawValue > 1.15 ? 0.9 : 1.2 }
         return 2.4
@@ -3921,9 +3879,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         if let snapshotDuration = snapshot.duration { updateDuration(snapshotDuration) }
         if !hasPresentedPlayback, snapshot.isPlaying, hasCurrentSurface(generation: baselineSurfaceGeneration),
             acceptFirstFramePresentationFallback(currentTime: snapshot.currentTime, source: "snapshot")
-        {
-            acceptedSnapshotTime = snapshot.currentTime ?? currentTime
-        }
+        { acceptedSnapshotTime = snapshot.currentTime ?? currentTime }
         if wantsAutoplay, engine.hasMedia, !snapshot.isPlaying, errorMessage == nil,
             hasCurrentSurface(generation: baselineSurfaceGeneration)
         {
@@ -3964,9 +3920,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             nextPhase = hasPresentedPlayback ? .playing : .waitingForFirstFrame
         } else if engine.hasMedia {
             nextPhase = wantsAutoplay ? .ready : .paused
-        } else {
-            nextPhase = .idle
-        }
+        } else { nextPhase = .idle }
         if playbackPhase != nextPhase { playbackPhase = nextPhase }
     }
     private func applyResumeTimeIfNeeded() {
@@ -4011,9 +3965,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 )
                 signpostMessage =
                     "reason=deferredStartup applied=\(String(format: "%.2f", time)) engine=\(String(format: "%.1f", seekElapsed))ms"
-            } else {
-                signpostMessage = "reason=deferredStartup failed no-seek"
-            }
+            } else { signpostMessage = "reason=deferredStartup failed no-seek" }
             if self.wantsAutoplay, self.canActivatePlayback(generation: baselineSurfaceGeneration) {
                 self.engine.play()
                 self.engine.setPlaybackRate(self.playbackRate.rawValue)
@@ -4129,9 +4081,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         }
         if force {
             installForcedPlaybackTimeGuard(for: normalizedTime)
-        } else {
-            clearForcedPlaybackTimeGuardIfSatisfied(by: normalizedTime)
-        }
+        } else { clearForcedPlaybackTimeGuardIfSatisfied(by: normalizedTime) }
         return true
     }
     private func handleEngineFirstFrame(_ time: TimeInterval) {
@@ -4275,9 +4225,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private func clearForcedPlaybackTimeGuardIfSatisfied(by time: TimeInterval) {
         guard let guardState = forcedPlaybackTimeGuard else { return }
         if isForcedPlaybackTimeSettled(time, for: guardState.targetTime) || CACurrentMediaTime() > guardState.expiresAt
-        {
-            forcedPlaybackTimeGuard = nil
-        }
+        { forcedPlaybackTimeGuard = nil }
     }
     private func isForcedPlaybackTimeSettled(_ time: TimeInterval, for targetTime: TimeInterval) -> Bool {
         let lowerBound = forcedPlaybackGuardLowerBound(for: targetTime)
@@ -4604,14 +4552,10 @@ enum PlayerScrubInteractionSource: String, Sendable {
             }
             if self.retryStalledSeekIfNeeded(
                 pending: pending, snapshot: snapshot, baselineSurfaceGeneration: baselineSurfaceGeneration)
-            {
-                return
-            }
+            { return }
             if self.rebuildStalledSeekIfNeeded(
                 pending: pending, snapshot: snapshot, baselineSurfaceGeneration: baselineSurfaceGeneration)
-            {
-                return
-            }
+            { return }
             self.finishSeekRecoveryMetric(
                 pending, recovered: false, currentTime: snapshot.currentTime ?? self.currentTime, source: "watchdog")
         }
@@ -4646,9 +4590,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         if currentTime > targetTime + 0.15 { return true }
         if let resolvedDuration = snapshot.duration ?? duration ?? durationHint,
             targetTime >= max(resolvedDuration - 0.35, 0), currentTime >= max(targetTime - 0.08, 0)
-        {
-            return true
-        }
+        { return true }
         return false
     }
     private func finishSeekRecoveryMetric(
@@ -4847,9 +4789,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         private func debugRecordSeekRevealDecision(_ decision: String, reason: String) {
             if let fields = debugSeekRevealState.transition(
                 decision: decision, reason: reason, at: CACurrentMediaTime(), fields: debugSeekRevealFields)
-            {
-                engine.debugRecoveryEvent("uiRevealDecision", fields: fields)
-            }
+            { engine.debugRecoveryEvent("uiRevealDecision", fields: fields) }
         }
     #endif
     private func clearPendingUserSeekRevealTarget() {
@@ -4970,9 +4910,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             settleDelay: userSeekRevealSettleDelay)
         if settled {
             cancelUserSeekRevealDeadline(reason: "windowSettled")
-        } else {
-            scheduleUserSeekRevealDeadlineIfNeeded()
-        }
+        } else { scheduleUserSeekRevealDeadlineIfNeeded() }
         #if DEBUG
             diagnosticSettled = settled
             debugSeekRevealFields["hasAdvancingRenderedFrames"] = String(
@@ -5293,8 +5231,7 @@ private struct PendingStartupResume {
 private struct PendingStartupResumeRecoveryMetric {
     let id = UUID()
     let reason: String
-    let targetTime: TimeInterval
-    let appliedTime: TimeInterval
+    let targetTime, appliedTime: TimeInterval
     let startedAt: CFTimeInterval
     let engineElapsedMilliseconds: Double?
 }

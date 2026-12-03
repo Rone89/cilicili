@@ -26,9 +26,7 @@ struct HomeFeedSingleColumnContent: View {
                             singleColumnGrid(cells: afterCells, includesLoadingMore: isLoadingMore)
                         }
                     }
-                } else {
-                    singleColumnGrid(cells: cells, includesLoadingMore: isLoadingMore)
-                }
+                } else { singleColumnGrid(cells: cells, includesLoadingMore: isLoadingMore) }
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(cells) { cell in

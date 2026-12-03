@@ -172,8 +172,7 @@ struct PlayerNativeProgressSlider: View {
 }
 
 private struct TelegramProgressTrackGlassModifier: ViewModifier {
-    let isEnabled: Bool
-    let isInteractive: Bool
+    let isEnabled, isInteractive: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled { content.biliPlayerClearGlass(interactive: isInteractive, in: Capsule()) } else { content }
     }

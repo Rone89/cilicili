@@ -39,8 +39,7 @@ struct DynamicActionPill: View {
 }
 
 struct DynamicActionPillLabel: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     var body: some View {
         Label(title, systemImage: systemImage).font(.caption.weight(.semibold)).labelStyle(.titleAndIcon).lineLimit(1)
             .minimumScaleFactor(0.78).allowsTightening(true).frame(maxWidth: .infinity, minHeight: 28).padding(
@@ -53,9 +52,7 @@ extension View {
     @ViewBuilder func dynamicActionButtonAppearance(usesPlainStyle: Bool, prominent: Bool) -> some View {
         if usesPlainStyle {
             self.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.regular)
-        } else {
-            self.biliGlassButtonStyle(prominent: prominent).controlSize(.small)
-        }
+        } else { self.biliGlassButtonStyle(prominent: prominent).controlSize(.small) }
     }
     /// Preserve the compact visual pill while giving the underlying control
     /// the 44pt minimum touch target used by the system.

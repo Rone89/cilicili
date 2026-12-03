@@ -7,8 +7,7 @@ struct VideoDetailMoreMenu: View {
     let api: BiliAPIClient
     let aid: Int?
     let shareURL: URL?
-    let shareSubject: String
-    let shareMessage: String
+    let shareSubject, shareMessage: String
     var usesPlainStyle = false
     @State private var isAdded: Bool?
     @State private var isBusy = false
@@ -45,9 +44,7 @@ struct VideoDetailMoreMenu: View {
                 completedMessage = nil
             }.alert("稍后再看", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("好") { error = nil }
-            } message: {
-                Text(error ?? "")
-            }
+            } message: { Text(error ?? "") }
     }
     private var linkActions: some View {
         Group {

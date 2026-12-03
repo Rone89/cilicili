@@ -15,9 +15,7 @@ enum FastScrollImageLoadSuppressionPolicy {
 }
 
 nonisolated struct RemoteImageScrollLoadSuppressionStatistics: Sendable, Equatable {
-    let visibleBypassCount: Int
-    let deferredPrefetchCount: Int
-    let activeScopeCount: Int
+    let visibleBypassCount, deferredPrefetchCount, activeScopeCount: Int
     static let empty = RemoteImageScrollLoadSuppressionStatistics(
         visibleBypassCount: 0, deferredPrefetchCount: 0, activeScopeCount: 0)
 }

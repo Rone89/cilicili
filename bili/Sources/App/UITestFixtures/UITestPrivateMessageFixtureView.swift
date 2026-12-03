@@ -8,8 +8,7 @@
         @StateObject private var model: AccountMessageCenterViewModel
         @StateObject private var holder: MineViewModelHolder
         private let api: BiliAPIClient
-        private let accessibilitySize: Bool
-        private let dark: Bool
+        private let accessibilitySize, dark: Bool
         @State private var completedMessageRequests = 0
         @State private var completedRefreshSuspensions = 0
         @State private var completedRefreshActions = 0
@@ -142,9 +141,7 @@
                 if let content = fields.first(where: { $0.name == "msg[content]" })?.value,
                     let json = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: String],
                     let text = json["content"]
-                {
-                    sent.append(text)
-                }
+                { sent.append(text) }
             default: break
             }
             return try! JSONSerialization.data(withJSONObject: ["code": 0, "data": data])

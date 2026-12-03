@@ -26,9 +26,7 @@ struct CommentKeywordFilterSettingsView: View {
 
 private struct KeywordFilterSettingsView: View {
     let tintColor: Color
-    let placeholder: String
-    let footer: String
-    let emptyText: String
+    let placeholder, footer, emptyText: String
     let keywords: [String]
     let onAdd: (String) -> Void
     let onRemove: (String) -> Void
@@ -46,9 +44,7 @@ private struct KeywordFilterSettingsView: View {
                 } label: {
                     MineSettingsLabel("添加关键词", systemImage: "plus.circle")
                 }.disabled(normalizedDraftKeyword == nil)
-            } header: {
-                MineSettingsSectionHeader("添加关键词", info: footer)
-            }
+            } header: { MineSettingsSectionHeader("添加关键词", info: footer) }
             Section {
                 if keywords.isEmpty {
                     Text(emptyText).foregroundStyle(.secondary)
@@ -66,13 +62,9 @@ private struct KeywordFilterSettingsView: View {
                     }
                     Button(role: .destructive) {
                         onClear()
-                    } label: {
-                        MineSettingsLabel("清空全部", systemImage: "trash")
-                    }
+                    } label: { MineSettingsLabel("清空全部", systemImage: "trash") }
                 }
-            } header: {
-                Text("已屏蔽关键词")
-            }
+            } header: { Text("已屏蔽关键词") }
         }.tint(tintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().toolbar {
             ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
         }

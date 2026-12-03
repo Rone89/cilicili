@@ -34,9 +34,7 @@ extension VideoDetailViewModel {
                     await self.loadFullDanmakuFallback(cid: cid, generation: generation)
                 } else if self.loadedDanmakuSegments.isEmpty, self.danmakuItems.isEmpty,
                     self.danmakuSegmentTasks.count <= 1
-                {
-                    self.danmakuState = .failed(error.localizedDescription)
-                }
+                { self.danmakuState = .failed(error.localizedDescription) }
             }
         }
         danmakuSegmentTasks[segmentIndex] = task

@@ -123,9 +123,7 @@ import UIKit
         if let window {
             let inWindow = window.screen.coordinateSpace.convert(inlineFrameInScreen, to: window.coordinateSpace)
             target = convert(inWindow, from: window)
-        } else {
-            target = inlineFrameInScreen
-        }
+        } else { target = inlineFrameInScreen }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         container.transform = .identity

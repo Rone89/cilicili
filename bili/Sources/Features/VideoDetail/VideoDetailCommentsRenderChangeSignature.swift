@@ -4,11 +4,9 @@ nonisolated struct VideoDetailCommentsRenderChangeSignature: Equatable {
     let detailBVID: String?
     let detailReplyCount: Int?
     let commentsSignature: VideoDetailCommentListSignature
-    let state: LoadingState
-    let loadMoreState: LoadingState
+    let state, loadMoreState: LoadingState
     let selectedSort: CommentSort
-    let didCompleteInitialLoad: Bool
-    let hasMoreComments: Bool
+    let didCompleteInitialLoad, hasMoreComments: Bool
     let foldCard: CommentFoldCard?
     let isLoadingFoldedComments: Bool
     let replyCountText: String?

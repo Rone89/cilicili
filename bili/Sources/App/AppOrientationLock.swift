@@ -167,13 +167,8 @@ extension UIWindow {
         ActivePlaybackCoordinator.shared.restoreActivePlaybackForAppForeground()
     }
     struct SceneLifecycleEvaluationContext {
-        let hasNotificationObject: Bool
-        let isWindowScene: Bool
-        let isApplicationWindowScene: Bool
-        let hasPrimaryAppWindow: Bool
-        let matchesActivePlayerWindowScene: Bool
-        let hasActivePlayerWindowScene: Bool
-        let hasOtherForegroundApplicationScene: Bool
+        let hasNotificationObject, isWindowScene, isApplicationWindowScene, hasPrimaryAppWindow: Bool
+        let matchesActivePlayerWindowScene, hasActivePlayerWindowScene, hasOtherForegroundApplicationScene: Bool
         let applicationState: UIApplication.State
     }
     static func makeSceneLifecycleEvaluationContext(

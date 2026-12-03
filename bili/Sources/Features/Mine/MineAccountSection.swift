@@ -68,9 +68,7 @@ private struct MineAccountSwitcherMenu: View {
             Divider()
             Button {
                 onOpenRoute(.accountManagement)
-            } label: {
-                Label("账号管理", systemImage: "person.2")
-            }
+            } label: { Label("账号管理", systemImage: "person.2") }
             Button(role: .destructive) {
                 onLogoutAll()
             } label: {
@@ -92,9 +90,7 @@ private struct MineAccountSwitcherMenu: View {
             "账号操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
         ) {
             Button("好", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "请稍后重试")
-        }
+        } message: { Text(errorMessage ?? "请稍后重试") }
     }
     private func selectMainAccount(_ mid: Int) {
         do { try sessionStore.selectMainAccount(mid: mid) } catch { errorMessage = error.localizedDescription }

@@ -69,9 +69,7 @@ extension BiliAPIClient {
         let orderedPreferences: [PlayURLCodecPreference]
         if let codecPreferences, !codecPreferences.isEmpty {
             orderedPreferences = codecPreferences
-        } else {
-            orderedPreferences = PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality)
-        }
+        } else { orderedPreferences = PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality) }
         var lastError: Error?
         var bestFallbackData: PlayURLData?
         for codecPreference in orderedPreferences {
@@ -117,9 +115,7 @@ extension BiliAPIClient {
         let orderedPreferences: [PlayURLCodecPreference]
         if let codecPreferences, !codecPreferences.isEmpty {
             orderedPreferences = codecPreferences
-        } else {
-            orderedPreferences = PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality)
-        }
+        } else { orderedPreferences = PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality) }
         for codecPreference in orderedPreferences {
             let stage = "\(stagePrefix)\(codecPreference.stageSuffix)"
             do {

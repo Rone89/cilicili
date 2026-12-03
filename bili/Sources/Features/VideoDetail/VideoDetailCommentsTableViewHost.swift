@@ -8,8 +8,7 @@ import UIKit
     let dependencies: AppDependencies
     let libraryStore: LibraryStore
     let appTintColor: Color
-    let commentBodyCollapseLineLimit: Int
-    let commentInlineReplyExpandThreshold: Int
+    let commentBodyCollapseLineLimit, commentInlineReplyExpandThreshold: Int
     let commentLikeTarget: CommentLikeTarget?
     let commentTimestampJumpContext: CommentTimestampJumpContext?
     let commentModerationContext: CommentModerationContext?
@@ -132,9 +131,7 @@ import UIKit
             !VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
                 velocity: panGestureRecognizer.velocity(in: self),
                 translation: panGestureRecognizer.translation(in: self))
-        {
-            return false
-        }
+        { return false }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
     private func updateBottomEdgeBinding() {
@@ -294,9 +291,7 @@ private struct VideoDetailCommentRowHostView: View {
             let diagnosticsMetricsID: String
             let cellEnvironment: VideoDetailCommentsCellEnvironment
             let tab: VideoDetailContentTab
-            let topInset: CGFloat
-            let bottomInset: CGFloat
-            let minimumPlayerHeight: CGFloat
+            let topInset, bottomInset, minimumPlayerHeight: CGFloat
             let isActive: Bool
             let tabSwipeDriver: VideoDetailTabSwipeDriver?
             let sheetDriver: VideoDetailContentSheetDriver?
@@ -326,8 +321,7 @@ private struct VideoDetailCommentRowHostView: View {
         private weak var containerView: VideoDetailCommentsTableContainerView?
         private weak var tableView: VideoDetailCommentsTableView?
         private var dataSource: UITableViewDiffableDataSource<Int, Item>?
-        private var storeCancellable: AnyCancellable?
-        private var translationCancellable: AnyCancellable?
+        private var storeCancellable, translationCancellable: AnyCancellable?
         private var deferredSeedTask: Task<Void, Never>?
         private var pendingDeferredSeedItems: [Item] = []
         private var pendingDeferredSeedWidth: CGFloat = 0
@@ -435,9 +429,7 @@ private struct VideoDetailCommentRowHostView: View {
                 tabSwipeDriver.registerCommentsViews(
                     slideView: container.slideView, tableView: view, isActive: props.isActive,
                     alignScrollOffset: { [weak self] offset in self?.alignVirtualScrollOffsetForSwipe(offset) })
-            } else {
-                updateAccessibility()
-            }
+            } else { updateAccessibility() }
             subscribeToStore()
             refreshSnapshot(reloadData: true)
             lastSelectedSort = props.store.selectedSort
@@ -561,9 +553,7 @@ private struct VideoDetailCommentRowHostView: View {
                 if Self.logsHeightDebug {
                     NSLog("CILICILI-HEIGHT loadMore failed streak=%d", consecutiveLoadMoreFailures)
                 }
-            } else if state == .loaded, previous.isLoading {
-                consecutiveLoadMoreFailures = 0
-            }
+            } else if state == .loaded, previous.isLoading { consecutiveLoadMoreFailures = 0 }
             requestedLoadMoreToken = nil
         }
         private func resubscribeToStore() {
@@ -782,9 +772,7 @@ private struct VideoDetailCommentRowHostView: View {
                         Divider().padding(.leading, props.horizontalPadding + CommentRowMetrics.contentLeadingOffset)
                             .padding(.trailing, props.horizontalPadding)
                     }
-                } else {
-                    Color.clear.frame(height: 1)
-                }
+                } else { Color.clear.frame(height: 1) }
             case .footer:
                 CommentsTableFooterContent(
                     loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
@@ -944,9 +932,7 @@ private struct VideoDetailCommentRowHostView: View {
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { props.onScrollOffsetChange?(props.tab, virtualOffset) }
-            } else {
-                props.onScrollOffsetChange?(props.tab, virtualOffset)
-            }
+            } else { props.onScrollOffsetChange?(props.tab, virtualOffset) }
         }
         private func reportPhase(_ phase: ScrollPhase) {
             guard phase != lastPhase || phase == .tracking else { return }
@@ -994,9 +980,7 @@ private struct VideoDetailCommentRowHostView: View {
                         embeddedReplyCount: displayItem.display.replyPreviews.count,
                         visibleReplyCount: displayItem.display.visibleReplyCount,
                         threshold: props.cellEnvironment.commentInlineReplyExpandThreshold)
-                {
-                    props.actions.hydrateReplyPreviews?(displayItem.comment)
-                }
+                { props.actions.hydrateReplyPreviews?(displayItem.comment) }
             } else {
                 // 结构行(头/尾/骨架等)每次快照都重新自适配,真机排查错位时
                 // 需要知道它们的实际显示高度。
@@ -1026,9 +1010,7 @@ private struct VideoDetailCommentRowHostView: View {
             // 之类的表几何操作——willDisplay 处于布局过程中，重入会崩溃并抖动。
             if let previousHeight = cachedRowHeights[item], Self.logsHeightDebug, case .comment(let id) = item,
                 abs(previousHeight - height) > 0.5
-            {
-                NSLog("CILICILI-HEIGHT changed id=%d cached=%.1f now=%.1f", id, previousHeight, height)
-            }
+            { NSLog("CILICILI-HEIGHT changed id=%d cached=%.1f now=%.1f", id, previousHeight, height) }
             cachedRowHeights[item] = height
         }
         private func makeCommentRowHostView(
@@ -1217,9 +1199,7 @@ nonisolated enum VideoDetailCommentHeightSeedPlanner {
         for entry in missingWithIndex {
             if targetRange.contains(entry.offset), immediate.count < immediateBudget {
                 immediate.append(entry.item)
-            } else {
-                deferred.append(entry.item)
-            }
+            } else { deferred.append(entry.item) }
         }
         return (immediate, deferred)
     }

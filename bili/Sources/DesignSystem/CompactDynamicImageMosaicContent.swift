@@ -16,9 +16,7 @@ struct CompactDynamicImageMosaicContent: View {
                 previewGroup: previewGroup, width: adaptiveWidth,
                 outerCornerRadius: CompactDynamicImageMosaicMetrics.groupCornerRadius,
                 accessibilityName: accessibilityName)
-        } else {
-            content
-        }
+        } else { content }
     }
     private var adaptiveDisplayedImages: [DynamicImageDisplayItem] {
         displayedImages.map {

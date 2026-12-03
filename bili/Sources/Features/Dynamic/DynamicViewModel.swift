@@ -25,8 +25,7 @@ import Foundation
     private let lifecycleCoordinator: DynamicFeedLifecycleCoordinator
     private var filterCancellable: AnyCancellable?
     private var loadRequestRevision = 0
-    private var cachedInitialRefreshTask: Task<Void, Never>?
-    private var activeRefreshTask: Task<Void, Never>?
+    private var cachedInitialRefreshTask, activeRefreshTask: Task<Void, Never>?
     var hasMoreItems: Bool { lifecycleCoordinator.hasMoreItems }
     init(
         api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore, feedKind: DynamicFeedKind = .all,

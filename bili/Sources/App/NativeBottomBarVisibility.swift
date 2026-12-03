@@ -18,18 +18,14 @@ extension View {
                 NativeRootTabBarTransitionSource(
                     isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar, onRootTabTap: onRootTabTap,
                     capturesSelectedTabTap: capturesSelectedTabTap, isSearchTab: isSearchTab))
-        } else {
-            self
-        }
+        } else { self }
     }
 }
 
 private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
-    let isDetailPresented: Bool
-    let hidesRootTabBar: Bool
+    let isDetailPresented, hidesRootTabBar: Bool
     let onRootTabTap: (() -> Void)?
-    let capturesSelectedTabTap: Bool
-    let isSearchTab: Bool
+    let capturesSelectedTabTap, isSearchTab: Bool
     func makeUIViewController(context _: Context) -> Controller {
         Controller(
             isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar, onRootTabTap: onRootTabTap,
@@ -45,8 +41,7 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.removeRootTabTap() }
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var onRootTabTap: (() -> Void)?
-        var capturesSelectedTabTap: Bool
-        var isSearchTab: Bool
+        var capturesSelectedTabTap, isSearchTab: Bool
         private lazy var rootTabTap: UITapGestureRecognizer = {
             let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleRootTabTap))
             recognizer.cancelsTouchesInView = false
@@ -55,8 +50,7 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             recognizer.delegate = self
             return recognizer
         }()
-        private var hidesRootTabBar: Bool
-        private var isDetailPresented: Bool
+        private var hidesRootTabBar, isDetailPresented: Bool
         private var isRevealingForPopTransition = false
         private var reconcileTask: Task<Void, Never>?
         init(
@@ -104,9 +98,7 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
                     self.isRevealingForPopTransition = false
                     if context.isCancelled {
                         self.setRootTabBarHidden(self.isDetailPresented || self.hidesRootTabBar, animated: false)
-                    } else {
-                        self.reconcile(animated: false)
-                    }
+                    } else { self.reconcile(animated: false) }
                 })
         }
         override func viewDidAppear(_ animated: Bool) {

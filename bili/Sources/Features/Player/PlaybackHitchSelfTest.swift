@@ -70,9 +70,7 @@ import UIKit
         mark("\(name)_measuring")
         if scroll {
             await DetailScrollDriver.scroll(duration: phaseDuration)
-        } else {
-            try? await Task.sleep(nanoseconds: UInt64(phaseDuration * 1_000_000_000))
-        }
+        } else { try? await Task.sleep(nanoseconds: UInt64(phaseDuration * 1_000_000_000)) }
         mark("\(name)_end")
         PlaybackHitchMonitor.shared.setSelfTestPhase("-")
     }

@@ -66,9 +66,7 @@ import UIKit
         if let sourceFrame, sourceFrame.isUsable {
             overlay.frame = window.bounds
             image.frame = sourceFrame
-        } else if !overlay.frame.isUsable {
-            overlay.frame = window.bounds
-        }
+        } else if !overlay.frame.isUsable { overlay.frame = window.bounds }
         overlay.backgroundColor = .black
         overlay.isOpaque = true
         overlay.alpha = 1

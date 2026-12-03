@@ -7,9 +7,7 @@ struct VideoCardView: View, Equatable {
         case bordered
     }
     let display: VideoCardDisplayModel
-    private let showsPublishTimeInAuthorRow: Bool
-    private let showsAuthorIdentity: Bool
-    private let usesGenericAuthorIcon: Bool
+    private let showsPublishTimeInAuthorRow, showsAuthorIdentity, usesGenericAuthorIcon: Bool
     private let surfaceStyle: SurfaceStyle
     private let coverAspectRatio: CGFloat
     private let fixedCoverSize: CGSize?

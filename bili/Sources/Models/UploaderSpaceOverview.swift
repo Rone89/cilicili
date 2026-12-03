@@ -17,9 +17,7 @@ nonisolated enum UploaderSpaceSection: String, CaseIterable, Identifiable {
 nonisolated struct UploaderSpaceRequestIdentity: Hashable, Sendable {
     let accountMID: Int?
     let credentialVersion: Int
-    let isLoggedIn: Bool
-    let isPurposeEnabled: Bool
-    let guestModeEnabled: Bool
+    let isLoggedIn, isPurposeEnabled, guestModeEnabled: Bool
     init(_ snapshot: BiliAPIClient.RequestSnapshot) {
         accountMID = snapshot.currentUserMID
         credentialVersion = snapshot.playbackCredentialVersion
@@ -35,20 +33,14 @@ nonisolated struct UploaderSpaceRequestIdentity: Hashable, Sendable {
 // Decode the existing APP space response separately from the legacy profile model.
 nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
     let profile: UploaderProfile
-    let backgroundURL: String?
-    let nightBackgroundURL: String?
+    let backgroundURL, nightBackgroundURL: String?
     let level: Int?
-    let vipLabel: String?
-    let verification: String?
-    let location: String?
+    let vipLabel, verification, location: String?
     let availableTabIDs: [String]
-    let archive: UploaderSpaceVideoGroup?
-    let likes: UploaderSpaceVideoGroup?
-    let coins: UploaderSpaceVideoGroup?
+    let archive, likes, coins: UploaderSpaceVideoGroup?
     let favorites: UploaderSpaceFavoriteGroup?
     let bangumi: UploaderSpaceVideoGroup?
-    let favoritesDecodingFailed: Bool
-    let bangumiDecodingFailed: Bool
+    let favoritesDecodingFailed, bangumiDecodingFailed: Bool
     let privacy: UploaderSpacePrivacy?
     enum CodingKeys: String, CodingKey {
         case archive, season, setting, card
@@ -76,9 +68,7 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
             following = isFollow == 1
         } else if let rootRelation, [0, 1, 2, 4, 6].contains(rootRelation) {
             following = rootRelation != 0
-        } else {
-            following = nil
-        }
+        } else { following = nil }
         profile = UploaderProfile(
             card: decodedProfile.card, follower: decodedProfile.follower, following: following,
             likeNum: decodedProfile.likeNum, archiveCount: decodedProfile.archiveCount)
@@ -99,14 +89,10 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
                 tags.compactMap(\.objectValueForDynamicParsing).first {
                     $0["type"]?.textValueForDynamicParsing == "location"
                 }?["title"]?.textValueForDynamicParsing
-        } else {
-            location = nil
-        }
+        } else { location = nil }
         if case .array(let tabs) = root["tab2"] {
             availableTabIDs = tabs.compactMap { $0.objectValueForDynamicParsing?["param"]?.textValueForDynamicParsing }
-        } else {
-            availableTabIDs = []
-        }
+        } else { availableTabIDs = [] }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // A malformed optional module must not discard the other space content.
         archive = try? container.decodeIfPresent(UploaderSpaceVideoGroup.self, forKey: .archive)
@@ -254,10 +240,7 @@ nonisolated struct UploaderSpaceFavoriteList: Decodable {
 }
 
 nonisolated struct UploaderSpacePrivacy: Decodable, Hashable, Sendable {
-    let favoritesVisible: Bool?
-    let likesVisible: Bool?
-    let coinsVisible: Bool?
-    let bangumiVisible: Bool?
+    let favoritesVisible, likesVisible, coinsVisible, bangumiVisible: Bool?
     enum CodingKeys: String, CodingKey {
         case favoritesVisible = "fav_video"
         case likesVisible = "likes_video"

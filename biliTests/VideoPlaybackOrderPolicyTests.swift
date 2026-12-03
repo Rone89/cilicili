@@ -123,18 +123,14 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             order: .listOrder, detail: ep1, selectedCID: 5012, pgcSeasonInfo: nil, relatedVideos: [related])
         if case .selectUgcSeasonEpisode(let target) = crossAction {
             XCTAssertEqual(target.bvid, "BV1EP2")
-        } else {
-            XCTFail("Expected next UGC season episode BV1EP2, got \(crossAction)")
-        }
+        } else { XCTFail("Expected next UGC season episode BV1EP2, got \(crossAction)") }
         // 跨章节：EP2 -> EP3
         let ep2 = makeVideo(bvid: "BV1EP2", aid: 502, cid: 5021, ugcSeason: season)
         let nextSectionAction = VideoPlaybackCompletionResolver.resolve(
             order: .listOrder, detail: ep2, selectedCID: 5021, pgcSeasonInfo: nil, relatedVideos: [related])
         if case .selectUgcSeasonEpisode(let target) = nextSectionAction {
             XCTAssertEqual(target.bvid, "BV1EP3")
-        } else {
-            XCTFail("Expected next section episode BV1EP3, got \(nextSectionAction)")
-        }
+        } else { XCTFail("Expected next section episode BV1EP3, got \(nextSectionAction)") }
         // 合集最后一集 EP3：listOrder 停止、listCycle 回到 EP1、autoPlayRelated 进推荐
         XCTAssertEqual(
             VideoPlaybackCompletionResolver.resolve(
@@ -144,9 +140,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             order: .listCycle, detail: ep3, selectedCID: 5031, pgcSeasonInfo: nil, relatedVideos: [related])
         if case .selectUgcSeasonEpisode(let target) = cycleAction {
             XCTAssertEqual(target.bvid, "BV1EP1")
-        } else {
-            XCTFail("Expected cycle back to BV1EP1, got \(cycleAction)")
-        }
+        } else { XCTFail("Expected cycle back to BV1EP1, got \(cycleAction)") }
         XCTAssertEqual(
             VideoPlaybackCompletionResolver.resolve(
                 order: .autoPlayRelated, detail: ep3, selectedCID: 5031, pgcSeasonInfo: nil, relatedVideos: [related]),
@@ -173,9 +167,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             order: .listOrder, detail: ep1, selectedCID: ep1.cid, pgcSeasonInfo: season, relatedVideos: [related])
         if case .selectPgcEpisode(let target) = nextAction {
             XCTAssertEqual(target.pgcEpisodeID, 103)
-        } else {
-            XCTFail("Expected next playable PGC episode 103, got \(nextAction)")
-        }
+        } else { XCTFail("Expected next playable PGC episode 103, got \(nextAction)") }
         // PGC 末尾：autoPlayRelated 不切相关推荐，停止；listCycle 回到首集 101
         XCTAssertEqual(
             VideoPlaybackCompletionResolver.resolve(
@@ -185,9 +177,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             order: .listCycle, detail: ep3, selectedCID: ep3.cid, pgcSeasonInfo: season, relatedVideos: [related])
         if case .selectPgcEpisode(let target) = loopAction {
             XCTAssertEqual(target.pgcEpisodeID, 101)
-        } else {
-            XCTFail("Expected PGC loop back to 101, got \(loopAction)")
-        }
+        } else { XCTFail("Expected PGC loop back to 101, got \(loopAction)") }
     }
     @MainActor func testMineSearchCatalogFindsPlaybackOrderKeywords() {
         for query in ["播放顺序", "播完暂停", "顺序播放", "单个循环", "列表循环", "自动连播"] {

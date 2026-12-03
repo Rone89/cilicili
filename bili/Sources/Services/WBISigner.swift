@@ -2,8 +2,7 @@ import CryptoKit
 import Foundation
 
 nonisolated struct WBIKeys: Codable, Sendable {
-    let imgKey: String
-    let subKey: String
+    let imgKey, subKey: String
 }
 
 nonisolated enum WBISigner {

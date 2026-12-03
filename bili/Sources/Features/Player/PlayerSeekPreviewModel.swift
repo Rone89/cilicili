@@ -17,18 +17,12 @@ nonisolated struct PlayerSeekPreviewContext: Hashable, Sendable {
 
 nonisolated struct VideoShotTile: Hashable, Sendable {
     let sourceURL: URL
-    let frameIndex: Int
-    let column: Int
-    let row: Int
-    let columnCount: Int
-    let rowCount: Int
+    let frameIndex, column, row, columnCount, rowCount: Int
 }
 
 nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
-    let imageColumnCount: Int
-    let imageRowCount: Int
-    let imageColumnSize: Double
-    let imageRowSize: Double
+    let imageColumnCount, imageRowCount: Int
+    let imageColumnSize, imageRowSize: Double
     let imageURLs: [String]
     let index: [Int]
     private let isIndexSortedAscending: Bool
@@ -109,8 +103,7 @@ struct PlayerSeekPreviewPresentation {
     let duration: TimeInterval
     let image: UIImage?
     let imageAspectRatio: CGFloat?
-    let isLoading: Bool
-    let isCancelPending: Bool
+    let isLoading, isCancelPending: Bool
     var currentTime: TimeInterval { min(max(progress, 0), 1) * duration }
 }
 
@@ -138,15 +131,13 @@ struct PlayerSeekPreviewPresentation {
     private let metadataDelayNanoseconds: UInt64 = 120_000_000
     private let maximumCachedFrames = 16
     private var metadataState: MetadataState = .idle
-    private var metadataContext: PlayerSeekPreviewContext?
-    private var activeContext: PlayerSeekPreviewContext?
+    private var metadataContext, activeContext: PlayerSeekPreviewContext?
     private var activeSource: PlayerScrubInteractionSource?
     private var activeTile: VideoShotTile?
     private var activeImage: UIImage?
     private var frameCache = [VideoShotTile: UIImage]()
     private var frameCacheOrder = [VideoShotTile]()
-    private var metadataLoadTask: Task<Void, Never>?
-    private var imageLoadTask: Task<Void, Never>?
+    private var metadataLoadTask, imageLoadTask: Task<Void, Never>?
     private var metadataLoadGeneration = 0
     private var imageLoadGeneration = 0
     deinit {
@@ -178,9 +169,7 @@ struct PlayerSeekPreviewPresentation {
         let nextTile: VideoShotTile?
         if case .ready(let metadata) = metadataState {
             nextTile = metadata.tile(for: clampedProgress * duration)
-        } else {
-            nextTile = nil
-        }
+        } else { nextTile = nil }
         guard nextRoundedSecond != currentRoundedSecond || nextTile != activeTile else { return }
         publish(progress: clampedProgress, duration: duration, isCancelPending: presentation.isCancelPending)
         updateFrameIfPossible()

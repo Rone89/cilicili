@@ -19,18 +19,14 @@ struct MineAccountLibrarySection: View {
             }
             MineOverlayNavigationButton {
                 onOpenRoute(.favorites)
-            } label: {
-                AccountLibraryButtonRow(title: "账号收藏", systemImage: "star.fill", iconBackgroundColor: .orange)
-            }
+            } label: { AccountLibraryButtonRow(title: "账号收藏", systemImage: "star.fill", iconBackgroundColor: .orange) }
             MineOverlayNavigationButton {
                 onOpenRoute(.watchLater)
             } label: {
                 AccountLibraryButtonRow(
                     title: "稍后再看", systemImage: "clock.badge.checkmark", iconBackgroundColor: .indigo)
             }
-        } header: {
-            Text("账号内容")
-        }
+        } header: { Text("账号内容") }
     }
 }
 

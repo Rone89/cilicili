@@ -6,8 +6,7 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let display: DynamicFeedCardDisplayModel
     let initialIsLiked: Bool
-    let initialLikeCount: Int
-    let commentCount: Int
+    let initialLikeCount, commentCount: Int
     let canComment: Bool
     let openComment: () -> Void
     let onLikeStateChange: ((DynamicLikeDisplayState) -> Void)?
@@ -58,9 +57,7 @@ struct DynamicDetailBottomInteractionBar: ToolbarContent {
                 "操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
             ) {
                 Button("好", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "请稍后重试")
-            }
+            } message: { Text(errorMessage ?? "请稍后重试") }
     }
     private var commentButton: some View {
         Button(action: openComment) {

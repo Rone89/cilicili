@@ -17,8 +17,7 @@ nonisolated struct PlaybackEnvironment: Sendable {
         case critical
     }
     let networkClass: NetworkClass
-    let isLowPowerModeEnabled: Bool
-    let isThermallyConstrained: Bool
+    let isLowPowerModeEnabled, isThermallyConstrained: Bool
     let thermalPressure: ThermalPressure
     nonisolated static var current: PlaybackEnvironment {
         let thermalState = ProcessInfo.processInfo.thermalState
@@ -272,9 +271,7 @@ final class NetworkPathSnapshot: @unchecked Sendable {
             value = .wifi
         } else if usesCellular {
             value = .cellular
-        } else {
-            value = .unknown
-        }
+        } else { value = .unknown }
         let unavailable = path.status == .unsatisfied
         let pathStatus: String
         switch path.status {

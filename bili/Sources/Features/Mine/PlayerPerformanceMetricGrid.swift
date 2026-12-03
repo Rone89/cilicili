@@ -74,8 +74,7 @@ private struct PlayerPerformanceBitrateMetric: View {
 }
 
 private struct PlayerPerformanceMetricCell: View {
-    let title: String
-    let value: String
+    let title, value: String
     let color: Color
     let icon: String
     var body: some View {

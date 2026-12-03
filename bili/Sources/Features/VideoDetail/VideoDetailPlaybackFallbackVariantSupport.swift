@@ -9,8 +9,7 @@ enum VideoDetailPlaybackFallbackKind: String, Sendable {
 }
 
 struct VideoDetailPlaybackFallbackContext: Equatable, Sendable {
-    let failedVariant: PlayVariant
-    let fallbackVariant: PlayVariant
+    let failedVariant, fallbackVariant: PlayVariant
     var kind: VideoDetailPlaybackFallbackKind {
         if fallbackVariant.isProgressiveFastStart { return .progressiveStream }
         if isSameQualityCodecFallback { return .sameQualityCodec }

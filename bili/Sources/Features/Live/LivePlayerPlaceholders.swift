@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct LivePlayerLoadingPlaceholder: View {
-    let title: String
-    let subtitle: String
+    let title, subtitle: String
     var body: some View {
         ZStack {
             Color.black
@@ -12,8 +11,7 @@ struct LivePlayerLoadingPlaceholder: View {
 }
 
 private struct LivePlayerLoadingContent: View {
-    let title: String
-    let subtitle: String
+    let title, subtitle: String
     var body: some View {
         DelayedLoadingContent {
             VStack(spacing: 10) {

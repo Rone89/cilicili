@@ -58,9 +58,7 @@ actor PlaybackRecoveryTestReportDisk: PlaybackRecoveryTestReportPersistence {
                     }
                     self.report = loaded
                     self.persist(loaded)
-                } else {
-                    self.report = loaded
-                }
+                } else { self.report = loaded }
             } catch {
                 guard let self, self.revision == 0 else { return }
                 self.persistenceError = "上次报告读取失败；新测试仍可开始。"

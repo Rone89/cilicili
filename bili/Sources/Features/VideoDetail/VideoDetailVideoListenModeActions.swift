@@ -291,9 +291,7 @@ extension VideoDetailViewModel {
             guard let season = await videoListenSeasonInfoIfNeeded() else {
                 if Task.isCancelled {
                     videoListenQueueSession.cancelLoading(generation: generation)
-                } else {
-                    videoListenQueueSession.failInitialLoad("剧集列表载入失败", generation: generation)
-                }
+                } else { videoListenQueueSession.failInitialLoad("剧集列表载入失败", generation: generation) }
                 return
             }
             let videos = season.allPlayableEpisodes.compactMap { $0.videoItem(in: season) }
@@ -456,9 +454,7 @@ extension VideoDetailViewModel {
         } catch {
             if Task.isCancelled {
                 videoListenQueueSession.cancelLoading(generation: generation)
-            } else {
-                videoListenQueueSession.failLoadMore(error.localizedDescription, generation: generation)
-            }
+            } else { videoListenQueueSession.failLoadMore(error.localizedDescription, generation: generation) }
         }
     }
     private func loadMoreOfficialVideoListenQueueIfNeeded(
@@ -524,9 +520,7 @@ extension VideoDetailViewModel {
         } catch {
             if Task.isCancelled {
                 videoListenQueueSession.cancelLoading(generation: generation)
-            } else {
-                videoListenQueueSession.failLoadMore(error.localizedDescription, generation: generation)
-            }
+            } else { videoListenQueueSession.failLoadMore(error.localizedDescription, generation: generation) }
         }
     }
     var videoListenQueueIsReadyForCurrentContext: Bool {
@@ -598,9 +592,7 @@ extension VideoDetailViewModel {
         } catch {
             if Task.isCancelled {
                 videoListenQueueSession.cancelLoading(generation: generation)
-            } else {
-                videoListenQueueSession.failInitialLoad(error.localizedDescription, generation: generation)
-            }
+            } else { videoListenQueueSession.failInitialLoad(error.localizedDescription, generation: generation) }
             updateVideoListenRemoteNavigationAvailability()
         }
     }

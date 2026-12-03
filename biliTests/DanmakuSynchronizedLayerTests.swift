@@ -670,9 +670,7 @@ import XCTest
                 if v == 0 {
                     out.append(byte)
                     break
-                } else {
-                    out.append(byte | 0x80)
-                }
+                } else { out.append(byte | 0x80) }
             }
             return out
         }

@@ -14,18 +14,11 @@ struct HomeVideoCellModel: Identifiable, Equatable {
 }
 
 nonisolated struct HomeVideoCellSignature: Equatable {
-    let bvid: String
-    let title: String
+    let bvid, title: String
     let pic: String?
-    let duration: Int?
-    let pubdate: Int?
-    let ownerID: Int?
-    let ownerName: String?
-    let ownerFace: String?
-    let view: Int?
-    let width: Int?
-    let height: Int?
-    let rotate: Int?
+    let duration, pubdate, ownerID: Int?
+    let ownerName, ownerFace: String?
+    let view, width, height, rotate: Int?
     let recommendReason: String?
     let recommendationFeedback: HomeRecommendationFeedbackMetadata?
     init(video: VideoItem) {

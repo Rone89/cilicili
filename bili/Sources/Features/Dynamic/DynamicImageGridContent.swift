@@ -14,9 +14,7 @@ struct DynamicImageGridContent: View {
                 imagesCount: images.count, displayedImages: displayedImages, previewItems: previewItems,
                 previewGroup: previewGroup, width: width, outerCornerRadius: DynamicFeedMediaMetrics.coverCornerRadius,
                 accessibilityName: nil)
-        } else {
-            existingLayout(width: width)
-        }
+        } else { existingLayout(width: width) }
     }
     @ViewBuilder private func existingLayout(width: CGFloat) -> some View {
         switch displayedImages.count {

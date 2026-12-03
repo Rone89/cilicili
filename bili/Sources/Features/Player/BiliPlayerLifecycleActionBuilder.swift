@@ -5,8 +5,7 @@ struct BiliPlayerLifecycleActionBuilder {
     let viewModel: PlayerStateViewModel
     let surfaceState: PlayerSurfaceStateModel
     let playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
-    let rotationTransitionSnapshotModel: PlayerRotationTransitionSnapshotModel
-    let seekTransitionSnapshotModel: PlayerRotationTransitionSnapshotModel
+    let rotationTransitionSnapshotModel, seekTransitionSnapshotModel: PlayerRotationTransitionSnapshotModel
     let appBackgroundRecoverySnapshotModel: PlayerRotationTransitionSnapshotModel
     let speedBoostModel: PlayerSpeedBoostModel
     let seekPreviewModel: PlayerSeekPreviewModel
@@ -49,9 +48,7 @@ struct BiliPlayerLifecycleActionBuilder {
         }
         if configuration.isLayoutTransitioning {
             handleLayoutTransitionChange(true)
-        } else {
-            visibilityActions.scheduleAutoHide()
-        }
+        } else { visibilityActions.scheduleAutoHide() }
     }
     private func handlePlayerChange() {
         speedBoostActions.end(reason: .playerChanged)
@@ -138,9 +135,7 @@ struct BiliPlayerLifecycleActionBuilder {
                         viewModel.makeCurrentVideoFrameTransitionSnapshot()
                             ?? viewModel.makePlaybackTransitionSnapshot()
                     })
-            } else {
-                rotationTransitionSnapshotModel.release(immediate: true)
-            }
+            } else { rotationTransitionSnapshotModel.release(immediate: true) }
             viewModel.stabilizeSurfaceLayoutAfterGeometryChange()
             playbackControlsVisibility.hide(animated: false)
         } else {
@@ -230,9 +225,7 @@ struct BiliPlayerLifecycleActionBuilder {
                     appBackgroundRecoverySnapshotModel.releaseForStableSurfaceTransition(isReadyForReveal: {
                         viewModel.validateCurrentPlaybackSurfaceReadyForReveal()
                     })
-                } else {
-                    appBackgroundRecoverySnapshotModel.release(immediate: true)
-                }
+                } else { appBackgroundRecoverySnapshotModel.release(immediate: true) }
                 return
             }
             appBackgroundRecoverySnapshotModel.releaseForAppBackgroundPlaybackRecovery(

@@ -3,9 +3,7 @@ import QuartzCore
 
 struct DynamicCommentImage: Encodable, Equatable, Sendable {
     let imageURL: String
-    let width: Int
-    let height: Int
-    let size: Int
+    let width, height, size: Int
     enum CodingKeys: String, CodingKey {
         case imageURL = "img_src"
         case width = "img_width"
@@ -16,9 +14,7 @@ struct DynamicCommentImage: Encodable, Equatable, Sendable {
 
 private nonisolated struct DynamicCommentImageUploadPayload: Decodable, Sendable {
     let imageURL: String?
-    let width: Int?
-    let height: Int?
-    let size: Int?
+    let width, height, size: Int?
     enum CodingKeys: String, CodingKey {
         case imageURL = "image_url"
         case width = "image_width"
@@ -38,8 +34,7 @@ nonisolated struct CommentEmotePackageModel: Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
     let iconURL: String?
-    let type: Int
-    let emoteSizeTier: Int
+    let type, emoteSizeTier: Int
     let emotes: [BiliInlineEmote]
     var isTextEmotePackage: Bool { type == 4 }
     var isLargeEmotePackage: Bool { !isTextEmotePackage && emoteSizeTier >= 2 }
@@ -69,8 +64,7 @@ private nonisolated struct CommentEmotePanelPayload: Decodable, Sendable { let p
 
 private nonisolated struct CommentEmotePackage: Decodable, Sendable {
     let id: Int?
-    let text: String?
-    let url: String?
+    let text, url: String?
     let type: Int?
     let meta: CommentEmoteMetaPayload?
     let emotes: [DynamicCommentPanelEmote]?
@@ -90,10 +84,8 @@ private nonisolated struct CommentEmotePackage: Decodable, Sendable {
 }
 
 private nonisolated struct DynamicCommentPanelEmote: Decodable, Sendable {
-    let text: String?
-    let url: String?
-    let width: Double?
-    let height: Double?
+    let text, url: String?
+    let width, height: Double?
     let meta: CommentEmoteMetaPayload?
     enum CodingKeys: String, CodingKey { case text, url, width, height, meta }
     init(from decoder: Decoder) throws {

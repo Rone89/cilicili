@@ -31,8 +31,6 @@ private struct PlayerProgressBoundsReporterModifier: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled {
             content.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
-        } else {
-            content
-        }
+        } else { content }
     }
 }

@@ -128,8 +128,7 @@ nonisolated enum HLSVideoRenditionPlanner {
 }
 
 nonisolated private struct StreamRank {
-    let codecIndex: Int
-    let negativeBandwidth: Int
+    let codecIndex, negativeBandwidth: Int
     func isHigherPriority(than other: StreamRank) -> Bool {
         if codecIndex != other.codecIndex { return codecIndex < other.codecIndex }
         return negativeBandwidth < other.negativeBandwidth

@@ -8,19 +8,13 @@ extension VideoDetailViewModel {
         if mode.allowsNetworkFailureCacheFallback {
             if let signpostMessage = await applyDeferredPlayURLFallbackIfAvailable(
                 deferredPlayableFallback, error: error, cid: cid, page: page)
-            {
-                return signpostMessage
-            }
+            { return signpostMessage }
             if let signpostMessage = await applyStalePlayablePlayURLFallbackIfAvailable(
                 error: error, cid: cid, page: page)
-            {
-                return signpostMessage
-            }
+            { return signpostMessage }
             if let signpostMessage = await applyMemoryPlayablePlayURLFallbackIfAvailable(
                 error: error, cid: cid, page: page)
-            {
-                return signpostMessage
-            }
+            { return signpostMessage }
         }
         if await recoverPlayURLAfterFailure(error, cid: cid, page: page) {
             return "bvid=\(detail.bvid) recovered after failure"

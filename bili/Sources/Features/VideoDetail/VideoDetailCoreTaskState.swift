@@ -6,8 +6,7 @@ struct VideoDetailCoreTaskState {
     var pageLoadingToken: UUID?
     var detailLoadingTask: Task<Void, Never>?
     var detailLoadingToken: UUID?
-    var playVariantSwitchTask: Task<Void, Never>?
-    var commentsLoadingTask: Task<Void, Never>?
+    var playVariantSwitchTask, commentsLoadingTask: Task<Void, Never>?
     var commentsLoadingToken: UUID?
     var startupPlayURLTask: Task<PlayURLData, Error>?
     var startupPlayURLTaskKey: String?

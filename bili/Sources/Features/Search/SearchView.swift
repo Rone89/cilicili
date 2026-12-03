@@ -96,9 +96,7 @@ private struct SearchViewSearchableModifier: ViewModifier {
                     isSearchFocused.wrappedValue = false
                     if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         isSearching = false
-                    } else {
-                        onSubmit()
-                    }
+                    } else { onSubmit() }
                 }
         }
     }

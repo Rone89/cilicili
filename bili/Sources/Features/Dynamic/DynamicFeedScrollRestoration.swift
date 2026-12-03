@@ -58,6 +58,5 @@ struct DynamicFeedScrollRestoration: ViewModifier {
 }
 
 private struct DynamicTitleScrollSample: Equatable {
-    let sum: CGFloat
-    let insetsTop: CGFloat
+    let sum, insetsTop: CGFloat
 }

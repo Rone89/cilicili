@@ -71,9 +71,7 @@ import SwiftUI
                     let sourceText = resolved.isFallbackSample ? "公开样本" : "最近观看视频"
                     self.probeMessage =
                         "已完成（\(sourceText)）：最快 \(recommended.title)（\(recommendedResult.formattedMetricsSummary)）"
-                } else {
-                    self.probeMessage = "测速完成，未发现可用线路，已保留当前设置。"
-                }
+                } else { self.probeMessage = "测速完成，未发现可用线路，已保留当前设置。" }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.probeMessage = "测速未完成：\(error.localizedDescription)"
@@ -164,9 +162,7 @@ struct PlaybackCDNSelectionSettingsView: View {
             Button {
                 if viewModel.isProbing {
                     viewModel.stopProbe()
-                } else {
-                    viewModel.startProbe(libraryStore: libraryStore, api: api)
-                }
+                } else { viewModel.startProbe(libraryStore: libraryStore, api: api) }
             } label: {
                 HStack(spacing: 8) {
                     MineSettingsLabel(
@@ -200,9 +196,7 @@ struct PlaybackCDNSelectionSettingsView: View {
     private func groupSection(_ group: PlaybackCDNGroup) -> some View {
         Section {
             ForEach(PlaybackCDNPreference.preferences(in: group)) { preference in cdnRow(for: preference) }
-        } header: {
-            MineSettingsSectionHeader(group.title, info: group.footer)
-        }
+        } header: { MineSettingsSectionHeader(group.title, info: group.footer) }
     }
     private var customSection: some View {
         Section {
@@ -224,9 +218,7 @@ struct PlaybackCDNSelectionSettingsView: View {
                 MineSettingsLabel(
                     trimmedCustomHostDraft.isEmpty ? "清除自定义 CDN" : "保存并启用自定义 CDN", systemImage: "checkmark.circle")
             }.disabled(isCustomHostDraftInvalid)
-        } header: {
-            MineSettingsSectionHeader(PlaybackCDNGroup.custom.title, info: PlaybackCDNGroup.custom.footer)
-        }
+        } header: { MineSettingsSectionHeader(PlaybackCDNGroup.custom.title, info: PlaybackCDNGroup.custom.footer) }
     }
     private var audioCDNSection: some View {
         Section {
@@ -236,9 +228,7 @@ struct PlaybackCDNSelectionSettingsView: View {
             ) {
                 MineSettingsLabel("音频不跟随手动 CDN", systemImage: "speaker.wave.2", info: "音频改用接口下发的纯净备用镜像，可减少部分视频无声或 403。")
             }
-        } header: {
-            Text("音频线路")
-        }
+        } header: { Text("音频线路") }
     }
     private func cdnRow(for preference: PlaybackCDNPreference) -> some View {
         let isSelected = libraryStore.playbackCDNPreference == preference

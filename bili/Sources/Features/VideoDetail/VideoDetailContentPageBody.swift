@@ -27,9 +27,7 @@ struct VideoDetailContentPageBody: View {
                 VideoDetailLoadedCommentsContentPage(
                     viewModel: viewModel, onReply: onReply, onReplyInThread: onReplyInThread,
                     onComposeReply: onComposeReply, onOpenCommentComposer: onOpenCommentComposer)
-            } else {
-                Color.clear.frame(minHeight: 320).accessibilityHidden(true)
-            }
+            } else { Color.clear.frame(minHeight: 320).accessibilityHidden(true) }
         }
     }
 }

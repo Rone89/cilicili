@@ -54,9 +54,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                 VideoDetailRecommendationsSection(
                     detail: detail, relatedStore: renderPack.relatedStore, layoutWidth: layoutWidth,
                     runtimeSettings: runtimeSettings, retryRelated: renderPack.actions.retryRelated)
-            } else if !detail.isPGCEpisode {
-                InitialRelatedSection(layoutWidth: layoutWidth)
-            }
+            } else if !detail.isPGCEpisode { InitialRelatedSection(layoutWidth: layoutWidth) }
         }
     }
     private var renderPack: VideoDetailLoadedDetailContentPageRenderPack {

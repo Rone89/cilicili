@@ -12,9 +12,7 @@ struct VideoCodecSelectionSettingsView: View {
             Section {
                 ForEach(codecOrder) { codec in MineSettingsLabel(codec.title, systemImage: codec.systemImage) }.onMove(
                     perform: moveCodecs)
-            } header: {
-                MineSettingsSectionHeader("自动选择顺序", info: "从上到下尝试；视频没有前一种编码时，自动使用下一种。长按右侧拖动排序。")
-            }
+            } header: { MineSettingsSectionHeader("自动选择顺序", info: "从上到下尝试；视频没有前一种编码时，自动使用下一种。长按右侧拖动排序。") }
             Section {
                 ForEach(VideoCodecFamily.configurableCases) { codec in
                     Toggle(isOn: binding(for: codec)) {
@@ -22,9 +20,7 @@ struct VideoCodecSelectionSettingsView: View {
                     }.disabled(
                         !codec.isAvailableOnCurrentDevice || (codecOrder.count == 1 && codecOrder.contains(codec)))
                 }
-            } header: {
-                MineSettingsSectionHeader("启用编码", info: "关闭后不会请求或选择该编码。为保证视频可以播放，至少需要保留一种。")
-            }
+            } header: { MineSettingsSectionHeader("启用编码", info: "关闭后不会请求或选择该编码。为保证视频可以播放，至少需要保留一种。") }
         }.environment(\.editMode, .constant(.active)).tint(libraryStore.appTintColor).listStyle(.insetGrouped)
             .nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().onChange(of: libraryStore.videoCodecPreference) {
                 _, preference in if preference.codecOrder != codecOrder { codecOrder = preference.codecOrder }

@@ -92,8 +92,7 @@ private struct VideoCoverSurfaceModifier<CoverShape: InsettableShape>: ViewModif
     let shape: CoverShape
     let shadowLevel: MediaShadowLevel?
     let emphasizesBorder: Bool
-    let shadowOpacityScale: Double
-    let borderOpacityScale: Double
+    let shadowOpacityScale, borderOpacityScale: Double
     let appliesUnifiedBorder: Bool
     @ViewBuilder func body(content: Content) -> some View {
         let baseSurface = content.background(Color(.secondarySystemGroupedBackground)).clipShape(shape)
@@ -108,9 +107,7 @@ private struct VideoCoverSurfaceModifier<CoverShape: InsettableShape>: ViewModif
     @ViewBuilder private func styledSurface<Surface: View>(_ surface: Surface) -> some View {
         if let shadowLevel {
             surface.mediaContentShadow(shadowLevel, opacityScale: shadowOpacityScale)
-        } else {
-            surface
-        }
+        } else { surface }
     }
     private var outerStrokeColor: Color {
         let opacity = emphasizesBorder ? 1.18 : 1

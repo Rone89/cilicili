@@ -9,8 +9,7 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
     @ObservedObject var viewModel: LiveRoomViewModel
     let playbackSession: PlaybackSession
     let dependencies: AppDependencies
-    let usesLandscapeChrome: Bool
-    let usesPortraitFullscreen: Bool
+    let usesLandscapeChrome, usesPortraitFullscreen: Bool
     let onRequestFullscreen: (PlayerStateViewModel?) -> Void
     let onExitFullscreen: (PlayerStateViewModel?) -> Void
     func makeUIViewController(context _: Context) -> LiveRoomSurfaceCoordinatorViewController {
@@ -33,8 +32,7 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
     private let onExitFullscreen: (PlayerStateViewModel?) -> Void
     private let playerContainer = UIView()
     private var playbackSession: PlaybackSession
-    private var usesLandscapeChrome: Bool
-    private var usesPortraitFullscreen: Bool
+    private var usesLandscapeChrome, usesPortraitFullscreen: Bool
     private lazy var surfaceController: PlayerSurfaceController = {
         PlayerSurfaceController(
             parentViewController: self, containerView: playerContainer,
@@ -514,9 +512,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                             playbackControlsVisibility.cancelAutoHide()
                             if fullscreenMode?.isLandscape == true {
                                 isLandscapeMoreControlsPresented = true
-                            } else {
-                                viewModel.isShowingPortraitPlaybackSettings = true
-                            }
+                            } else { viewModel.isShowingPortraitPlaybackSettings = true }
                         })) : nil, controlsCenterAccessory: nil, showsMoreControls: false, controlLayout: .livePiliPod,
             moreControlsContent: AnyView(LivePlayerMoreControlsContent(viewModel: viewModel)),
             replacesStandardMoreControls: true, controlsBottomLift: 0, controlsHorizontalInset: 0,
@@ -527,9 +523,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                     playbackControlsVisibility.cancelAutoHide()
                     if fullscreenMode?.isLandscape == true {
                         isLandscapeMoreControlsPresented = true
-                    } else {
-                        viewModel.isShowingPortraitPlaybackSettings = true
-                    }
+                    } else { viewModel.isShowingPortraitPlaybackSettings = true }
                 },
             isSecondaryControlsPresented: viewModel.isShowingPortraitPlaybackSettings
                 || isLandscapeMoreControlsPresented, keepsPlayerSurfaceStable: true, fullscreenMode: fullscreenMode,

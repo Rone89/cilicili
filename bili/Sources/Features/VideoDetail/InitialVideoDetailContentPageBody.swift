@@ -11,9 +11,7 @@ struct InitialVideoDetailContentPageBody: View {
         case .comments:
             if mountsSecondaryContent {
                 InitialVideoDetailCommentsContentPage()
-            } else {
-                Color.clear.frame(minHeight: 320).accessibilityHidden(true)
-            }
+            } else { Color.clear.frame(minHeight: 320).accessibilityHidden(true) }
         }
     }
 }

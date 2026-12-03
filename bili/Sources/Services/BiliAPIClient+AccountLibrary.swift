@@ -1,8 +1,7 @@
 import Foundation
 
 nonisolated struct AccountHistoryCursor: Equatable {
-    let max: Int
-    let viewAt: Int
+    let max, viewAt: Int
 }
 
 nonisolated struct AccountVideoEntryPage {
@@ -83,9 +82,7 @@ extension BiliAPIClient {
         let folders: [FavoriteFolder]
         if let knownFolders {
             folders = knownFolders
-        } else {
-            folders = try await fetchAccountLibraryFavoriteFolders(context: context)
-        }
+        } else { folders = try await fetchAccountLibraryFavoriteFolders(context: context) }
         var entries = [AccountVideoEntry]()
         var seen = Set<String>()
         var lastError: Error?

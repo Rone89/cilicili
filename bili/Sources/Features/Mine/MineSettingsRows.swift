@@ -4,8 +4,7 @@ import UIKit
 struct SettingsNavigationRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let title: String
-    let subtitle: String
-    let systemImage: String
+    let subtitle, systemImage: String
     var iconBackgroundColor: Color? = nil
     var body: some View {
         HStack(spacing: 13) {
@@ -100,9 +99,7 @@ struct MineSettingsLabel: View {
                 Text(title)
                 MineSettingsInfoTip(text: info, subject: title)
             }
-        } else {
-            Text(title)
-        }
+        } else { Text(title) }
     }
 }
 
@@ -119,15 +116,12 @@ struct MineSettingsSectionHeader: View {
                 Text(title)
                 MineSettingsInfoTip(text: info, subject: title).textCase(nil)
             }
-        } else {
-            Text(title)
-        }
+        } else { Text(title) }
     }
 }
 
 struct PlainSettingsNavigationRow: View {
-    let title: String
-    let subtitle: String
+    let title, subtitle: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).appTypography(.settingsRow, fallback: .subheadline.weight(.semibold)).foregroundStyle(.primary)

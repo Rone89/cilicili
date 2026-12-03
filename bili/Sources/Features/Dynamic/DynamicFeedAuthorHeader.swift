@@ -3,15 +3,12 @@ import SwiftUI
 struct DynamicFeedAuthorHeader: View {
     let authorOwner: VideoOwner?
     let avatarURLString: String?
-    let authorName: String
-    let publishTimeText: String
+    let authorName, publishTimeText: String
     var body: some View {
         HStack(spacing: 9) {
             if let authorOwner, authorOwner.mid > 0 {
                 VideoOwnerRouteLink(owner: authorOwner) { authorIdentity }
-            } else {
-                authorIdentity
-            }
+            } else { authorIdentity }
             Spacer(minLength: 10)
             if !publishTimeText.isEmpty {
                 Text(publishTimeText).appTypography(.homeCardMeta, fallback: .caption).monospacedDigit()

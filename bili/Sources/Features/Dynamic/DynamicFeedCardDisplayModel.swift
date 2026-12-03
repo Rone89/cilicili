@@ -54,19 +54,14 @@ struct DynamicFeedCardDisplayModel {
     let authorName: String
     let imageItems: [DynamicImageItem]
     let textSegments: [DynamicTextSegment]
-    let collapsedTextInput: DynamicAttributedTextInput
-    let expandedTextInput: DynamicAttributedTextInput
+    let collapsedTextInput, expandedTextInput: DynamicAttributedTextInput
     let topLevelDisplayText: String?
     let publishTimeText: String
-    let usesHomeVideoCardStyle: Bool
-    let usesSeparatedDynamicLayout: Bool
-    let supportsDetailNavigation: Bool
+    let usesHomeVideoCardStyle, usesSeparatedDynamicLayout, supportsDetailNavigation: Bool
     let initialLikeCount: Int
-    let commentTitle: String
-    let repostTitle: String
+    let commentTitle, repostTitle: String
     let shareURL: URL?
-    let shareTitle: String
-    let shareMessage: String
+    let shareTitle, shareMessage: String
     init(item: DynamicFeedItem) {
         let pgc = item.pgc
         let video = pgc == nil ? item.archive?.asVideoItem(author: item.author) : nil

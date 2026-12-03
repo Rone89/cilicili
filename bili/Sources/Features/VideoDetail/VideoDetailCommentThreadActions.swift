@@ -68,9 +68,7 @@ extension VideoDetailViewModel {
         replyThreadPages[rootComment.id] = lastLoadedPage
         if let offset = cursor?.effectiveNext {
             replyThreadOffsets[rootComment.id] = offset
-        } else {
-            replyThreadOffsets[rootComment.id] = nil
-        }
+        } else { replyThreadOffsets[rootComment.id] = nil }
         replyThreadFoldCards[rootComment.id] = foldCard
         if let isEnd = cursor?.isEnd {
             replyThreadHasMore[rootComment.id] = !isEnd && !(cursor?.effectiveNext ?? "").isEmpty
@@ -96,9 +94,7 @@ extension VideoDetailViewModel {
         if let existing = replyThreads[comment.id], replyThreadStates[comment.id] == .loaded {
             if let focusReplyID, !existing.contains(where: { $0.id == focusReplyID }) {
                 // 重新以 focusReplyID 锚定拉取第一页
-            } else {
-                return
-            }
+            } else { return }
         }
         replyThreadPages[comment.id] = 0
         replyThreadOffsets[comment.id] = nil

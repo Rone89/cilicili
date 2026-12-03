@@ -99,9 +99,7 @@ import Foundation
                         try await deactivatedImmediatePauseTrial(token: token)
                     } else if scenario.isRapidToggle {
                         try await rapidToggleTrial(scenario: scenario, token: token)
-                    } else {
-                        try await seekTrial(scenario: scenario, repetition: repetition, token: token)
-                    }
+                    } else { try await seekTrial(scenario: scenario, repetition: repetition, token: token) }
                     try check(token)
                     trialStartedAt = nil
                     checkpoint()
@@ -151,9 +149,7 @@ import Foundation
         }
         if hasResumeFrame {
             completeTrial("observed")
-        } else {
-            completeTrial(found ? "missingEvidence" : "timeout", reason: "未采集到本次恢复后的前进视频时间戳；不能记为0毫秒或成功")
-        }
+        } else { completeTrial(found ? "missingEvidence" : "timeout", reason: "未采集到本次恢复后的前进视频时间戳；不能记为0毫秒或成功") }
         try await delay(timing.settleSeconds, token: token)
     }
     private func seekTrial(scenario: PlaybackRecoveryTestScenario, repetition: Int, token: Int) async throws {

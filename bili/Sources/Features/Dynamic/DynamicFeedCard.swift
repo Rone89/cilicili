@@ -7,10 +7,7 @@ struct DynamicFeedCard: View {
     let item: DynamicFeedItem
     let api: BiliAPIClient
     let contentWidth: CGFloat?
-    let usesExternalHorizontalInsets: Bool
-    let allowsDetailNavigation: Bool
-    let allowsOriginalDetailNavigation: Bool
-    let showsActionBar: Bool
+    let usesExternalHorizontalInsets, allowsDetailNavigation, allowsOriginalDetailNavigation, showsActionBar: Bool
     private let display: DynamicFeedCardDisplayModel
     @State private var commentsTarget: DynamicFeedItem?
     @State private var isTextExpanded: Bool
@@ -85,9 +82,7 @@ struct DynamicFeedCard: View {
             }
             if let preloadedItem = preloadedOriginalDynamicDetails[original.idStr] {
                 detailNavigationPath.wrappedValue.append(DynamicDetailTarget.loaded(preloadedItem))
-            } else {
-                detailNavigationPath.wrappedValue.append(DynamicDetailTarget.remote(id: original.idStr))
-            }
+            } else { detailNavigationPath.wrappedValue.append(DynamicDetailTarget.remote(id: original.idStr)) }
         }
     }
 }
@@ -200,9 +195,7 @@ private struct DynamicDetailDestination: View {
         }.accessibilityLabel(display.authorName)
         if let owner = display.authorOwner, owner.mid > 0 {
             VideoOwnerRouteLink(owner: owner) { content }.buttonStyle(.plain)
-        } else {
-            content
-        }
+        } else { content }
     }
     private func refreshLoadedDetail(id: String) async {
         do { loadedDetailItem = try await api.fetchDynamicDetail(id: id) } catch is CancellationError { return } catch {

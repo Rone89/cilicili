@@ -3,9 +3,7 @@ import Foundation
 extension BiliAPIClient {
     struct AppRecommendHeaderContext {
         let headers: [String: String]
-        let fingerprintSource: String
-        let sessionSource: String
-        let appKeyHeader: String
+        let fingerprintSource, sessionSource, appKeyHeader: String
     }
     static func piliPodStyleAppRecommendHeaders(cookieHeader: String, profile: BiliAppSigner.Profile)
         -> AppRecommendHeaderContext

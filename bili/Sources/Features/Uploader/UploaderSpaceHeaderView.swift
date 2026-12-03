@@ -23,9 +23,7 @@ struct UploaderSpaceHeaderView: View {
                             } label: {
                                 if viewModel.viewerRelationState.isLoading {
                                     ProgressView()
-                                } else {
-                                    Text("重新获取关注状态").font(.caption)
-                                }
+                                } else { Text("重新获取关注状态").font(.caption) }
                             }.disabled(viewModel.viewerRelationState.isLoading)
                         } else {
                             UploaderFollowButton(owner: owner, viewModel: viewModel).disabled(

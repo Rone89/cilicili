@@ -65,8 +65,7 @@ nonisolated struct SettingsBackupArchive: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
     let schemaVersion: Int
     let exportedAt: Date
-    let appVersion: String
-    let buildNumber: String
+    let appVersion, buildNumber: String
     let entries: [String: SettingsBackupValue]
 }
 

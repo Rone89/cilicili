@@ -28,9 +28,7 @@ private struct FavoriteFolderCover: View {
                 FavoriteFolderPlaceholder()
             }.frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .mediaShadow(.subtle)
-        } else {
-            FavoriteFolderPlaceholder()
-        }
+        } else { FavoriteFolderPlaceholder() }
     }
 }
 

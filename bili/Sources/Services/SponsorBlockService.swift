@@ -2,11 +2,8 @@ import Foundation
 
 struct SponsorBlockSegment: Identifiable, Codable, Equatable, Sendable {
     var id: String { uuid }
-    let uuid: String
-    let category: String
-    let actionType: String
-    let startTime: TimeInterval
-    let endTime: TimeInterval
+    let uuid, category, actionType: String
+    let startTime, endTime: TimeInterval
     let videoDuration: TimeInterval?
     let votes: Int?
     var isSkippable: Bool { actionType.lowercased() == "skip" && endTime > startTime }
@@ -54,9 +51,7 @@ final class SponsorBlockService: @unchecked Sendable {
                     retryable = error.code != .cancelled
                 } else if let apiError = error as? BiliAPIError, case .api(let code, _) = apiError {
                     retryable = (500...599).contains(code)
-                } else {
-                    retryable = false
-                }
+                } else { retryable = false }
                 guard retryable, attempt < 2 else { throw error }
                 try await Task.sleep(for: retryDelay)
             }

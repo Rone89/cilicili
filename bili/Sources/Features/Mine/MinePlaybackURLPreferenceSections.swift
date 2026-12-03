@@ -17,9 +17,7 @@ extension MinePlaybackSettingsView {
                         ForEach(playbackURLPreferenceSnapshots) { snapshot in playbackURLPreferenceSnapshotRow(snapshot)
                         }
                     }.padding(.top, 4)
-                } label: {
-                    MineSettingsLabel("真实播放排行", systemImage: "list.bullet.rectangle").font(.caption)
-                }
+                } label: { MineSettingsLabel("真实播放排行", systemImage: "list.bullet.rectangle").font(.caption) }
             }.padding(.vertical, 2)
         }
     }

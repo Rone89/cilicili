@@ -14,9 +14,7 @@ struct DynamicPaidContentRouteLink<Label: View>: View {
             } label: {
                 label()
             }.buttonStyle(.plain).contentShape(Rectangle())
-        } else {
-            label().opacity(0.78)
-        }
+        } else { label().opacity(0.78) }
     }
 }
 
@@ -32,8 +30,6 @@ struct DynamicPaidArticleTextRouteLink<Label: View>: View {
             } label: {
                 label()
             }.buttonStyle(.plain).contentShape(Rectangle())
-        } else {
-            label()
-        }
+        } else { label() }
     }
 }

@@ -63,9 +63,7 @@ import XCTest
         screenshot(app, "Native block submenu")
         if app.buttons["取消"].exists {
             app.buttons["取消"].tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
-        }
+        } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap() }
         XCTAssertTrue(card(1, app).exists)
         XCTAssertEqual(card(1, app).value as? String, "")
         card(1, app).tap()

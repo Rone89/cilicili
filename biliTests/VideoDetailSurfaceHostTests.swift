@@ -461,8 +461,7 @@ import XCTest
         let nineSixteenMinY = (portraitSize.height - nineSixteenHeight) / 2
         let nineSixteenMaxY = portraitSize.height - nineSixteenMinY
         let deadline = ContinuousClock.now + .seconds(3)
-        var moreButtonFrameInWindow: CGRect?
-        var danmakuContentFrameInWindow: CGRect?
+        var moreButtonFrameInWindow, danmakuContentFrameInWindow: CGRect?
         while ContinuousClock.now < deadline {
             host.setNeedsLayout()
             host.layoutIfNeeded()

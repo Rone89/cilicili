@@ -31,7 +31,5 @@ struct PlayerSurfaceLayout {
     var frame: CGRect
     var videoAspectRatio: CGFloat
     var videoGravity: AVLayerVideoGravity
-    var usesLandscapeChrome: Bool
-    var usesPortraitFullscreen: Bool
-    var isTransitioning: Bool
+    var usesLandscapeChrome, usesPortraitFullscreen, isTransitioning: Bool
 }

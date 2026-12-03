@@ -90,9 +90,7 @@ enum InlineTextExpansion {
             if let candidate = candidateIfFits(end: end) {
                 winningCandidate = candidate
                 low = mid + 1
-            } else {
-                high = mid - 1
-            }
+            } else { high = mid - 1 }
         }
         let resolved = winningCandidate ?? suffix
         if let cacheKey { previewCache.setObject(PreviewCacheEntry(resolved), forKey: cacheKey as NSString) }

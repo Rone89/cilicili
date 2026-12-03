@@ -29,9 +29,7 @@ nonisolated struct HLSBridgeFailureReason: Sendable, Equatable {
     let layer: Layer
     let category: HLSBridgeRemoteFailureCategory
     let statusCode: Int?
-    let urlHost: String?
-    let rangeDescription: String?
-    let underlyingDescription: String?
+    let urlHost, rangeDescription, underlyingDescription: String?
     var playbackMessage: String { HLSBridgeRemoteFailure.userMessage(for: category) }
     var allowsSameSourceRecovery: Bool {
         switch category {
@@ -90,9 +88,7 @@ typealias HLSRemoteFailureHandler = @MainActor @Sendable (HLSBridgeFailureReason
 nonisolated struct HLSBridgeRemoteFailure: LocalizedError, Sendable {
     let category: HLSBridgeRemoteFailureCategory
     let statusCode: Int?
-    let urlHost: String?
-    let rangeDescription: String?
-    let underlyingDescription: String?
+    let urlHost, rangeDescription, underlyingDescription: String?
     var reason: HLSBridgeFailureReason {
         HLSBridgeFailureReason(
             layer: .remoteRange, category: category, statusCode: statusCode, urlHost: urlHost,

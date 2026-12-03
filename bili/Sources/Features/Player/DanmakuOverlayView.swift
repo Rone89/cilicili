@@ -7,16 +7,12 @@ struct DanmakuOverlayView: UIViewRepresentable {
     fileprivate struct ConfigurationSignature: Equatable {
         let itemsRevision: Int
         let clockMode: DanmakuTimelineClockMode
-        let videoAspectRatioMilli: Int?
-        let currentTimeBucket: Int?
+        let videoAspectRatioMilli, currentTimeBucket: Int?
         let isPlaying: Bool
         let playbackRateTenths: Int
-        let isEnabled: Bool
-        let hasPresentedPlayback: Bool
-        let isLoadShedding: Bool
+        let isEnabled, hasPresentedPlayback, isLoadShedding: Bool
         let settings: DanmakuSettings
-        let topInsetTenths: Int
-        let bottomInsetTenths: Int
+        let topInsetTenths, bottomInsetTenths: Int
         init(
             itemsRevision: Int, clockMode: DanmakuTimelineClockMode, videoAspectRatio: CGFloat?,
             currentTime: TimeInterval, usesExternalClock: Bool, isPlaying: Bool, playbackRate: Double, isEnabled: Bool,
@@ -48,12 +44,9 @@ struct DanmakuOverlayView: UIViewRepresentable {
     let currentTime: TimeInterval
     let isPlaying: Bool
     let playbackRate: Double
-    let isEnabled: Bool
-    let hasPresentedPlayback: Bool
-    let isLoadShedding: Bool
+    let isEnabled, hasPresentedPlayback, isLoadShedding: Bool
     let settings: DanmakuSettings
-    let topInset: CGFloat
-    let bottomInset: CGFloat
+    let topInset, bottomInset: CGFloat
     let isLayoutTransitioning: Bool
     let playbackClock: PlayerPlaybackClock?
     let onPlaybackTime: ((TimeInterval, Bool) -> Void)?

@@ -1,14 +1,11 @@
 import SwiftUI
 
 struct VideoDetailActionStripIconButton: View {
-    let accessibilityTitle: String
-    let systemImage: String
+    let accessibilityTitle, systemImage: String
     let foregroundStyle: Color
     let isDisabled: Bool
     let action: () -> Void
-    let usesPlainStyle: Bool
-    let dimsWhenDisabled: Bool
-    let blocksTouches: Bool
+    let usesPlainStyle, dimsWhenDisabled, blocksTouches: Bool
     init(
         accessibilityTitle: String, systemImage: String, foregroundStyle: Color, isDisabled: Bool,
         action: @escaping () -> Void, usesPlainStyle: Bool = false, dimsWhenDisabled: Bool = true,
@@ -43,9 +40,7 @@ private struct VideoDetailActionStripButtonAppearanceModifier: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if usesPlainStyle {
             content.buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.regular).tint(tint ?? .secondary)
-        } else {
-            content.buttonBorderShape(.circle).controlSize(.regular).biliGlassButtonStyle()
-        }
+        } else { content.buttonBorderShape(.circle).controlSize(.regular).biliGlassButtonStyle() }
     }
 }
 

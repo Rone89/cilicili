@@ -28,9 +28,7 @@ extension View {
         let vertical = max((44 - metrics.controlHeight) / 2, 0)
         if horizontal == 0 && vertical == 0 {
             self
-        } else {
-            biliPlayerExpandedHitTarget(horizontal: horizontal, vertical: vertical)
-        }
+        } else { biliPlayerExpandedHitTarget(horizontal: horizontal, vertical: vertical) }
     }
 }
 
@@ -49,8 +47,6 @@ private struct BiliPlayerClearGlassModifier<GlassShape: Shape>: ViewModifier {
             }
         } else if #available(iOS 26, *) {
             content.glassEffect(.clear.interactive(interactive), in: shape)
-        } else {
-            content.background(.ultraThinMaterial, in: shape)
-        }
+        } else { content.background(.ultraThinMaterial, in: shape) }
     }
 }

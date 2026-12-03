@@ -122,8 +122,7 @@ struct LiveRotationSurfaceAlignmentSnapshot: Equatable {
     var rotationTransitionCount = 0
     var lastBareSurfaceDurationMilliseconds = 0
     var totalBareSurfaceDurationMilliseconds = 0
-    var presentationWidth: Int?
-    var presentationHeight: Int?
+    var presentationWidth, presentationHeight: Int?
     var videoAspectRatio: CGFloat?
     var lastEvent = "运行中"
     var presentationSizeText: String {
@@ -208,8 +207,7 @@ struct LiveRotationSurfaceAlignmentSnapshot: Equatable {
 
 /// A bounded fallback plan using equivalent routes from the same playurl response.
 nonisolated struct LiveSlowStartupRouteSwitchPlan: Equatable {
-    let primaryIndex: Int
-    let fallbackIndex: Int
+    let primaryIndex, fallbackIndex: Int
     let requiresNoMediaProgress: Bool
     var delayMilliseconds: Int {
         requiresNoMediaProgress
@@ -243,8 +241,7 @@ nonisolated struct LiveSlowStartupRouteSwitchPlan: Equatable {
 
 nonisolated struct LiveStreamStartupHealthSnapshot: Equatable {
     let recentFirstFrameMilliseconds: Int?
-    let slowStartCount: Int
-    let failureCount: Int
+    let slowStartCount, failureCount: Int
     var diagnosticsTitle: String {
         var values = [String]()
         if let recentFirstFrameMilliseconds { values.append("最近首帧 \(recentFirstFrameMilliseconds)ms") }
@@ -256,9 +253,7 @@ nonisolated struct LiveStreamStartupHealthSnapshot: Equatable {
 
 nonisolated struct LiveStreamStartupProfile: Hashable {
     let source: String
-    let protocolName: String?
-    let formatName: String?
-    let codecName: String?
+    let protocolName, formatName, codecName: String?
     let quality: Int?
     init(_ candidate: LiveStreamURLCandidate) {
         source = candidate.source
@@ -279,8 +274,7 @@ nonisolated struct LiveStreamStartupProfile: Hashable {
         let profile: LiveStreamStartupProfile
     }
     private struct HostHealth {
-        var consecutiveFailures: Int
-        var slowStartCount: Int
+        var consecutiveFailures, slowStartCount: Int
         var lastFailure: Date
         var lastSlowStart: Date?
         var lastFirstFrameMilliseconds: Int?
@@ -345,9 +339,7 @@ nonisolated struct LiveStreamStartupProfile: Hashable {
         }
         if health.consecutiveFailures == 0, health.slowStartCount == 0 {
             healthByRoute[key] = nil
-        } else {
-            healthByRoute[key] = health
-        }
+        } else { healthByRoute[key] = health }
     }
     func snapshot(for candidate: LiveStreamURLCandidate) -> LiveStreamStartupHealthSnapshot? {
         let now = Date()

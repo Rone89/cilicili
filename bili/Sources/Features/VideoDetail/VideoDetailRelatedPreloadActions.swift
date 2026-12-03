@@ -12,9 +12,7 @@ import SwiftUI
                 traceID = PlayerMetricsLog.ensureRelatedCandidateTrace(
                     bvid: video.bvid, cid: cid, source: "relatedRow",
                     requestedQuality: runtimeSettings.preferredVideoQuality, requestedCodec: codecPolicy, visible: true)
-            } else {
-                traceID = String(UUID().uuidString.prefix(8)).lowercased()
-            }
+            } else { traceID = String(UUID().uuidString.prefix(8)).lowercased() }
         #else
             let traceID = ""
         #endif

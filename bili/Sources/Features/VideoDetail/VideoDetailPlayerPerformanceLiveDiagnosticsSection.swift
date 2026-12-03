@@ -1,9 +1,7 @@
 import SwiftUI
 
 private struct PlayerPerformanceOverlayDiagnosticRow: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let value: String
+    let id, title, value: String
     let style: Style
     enum Style: Equatable {
         case normal
@@ -21,9 +19,7 @@ struct PlayerPerformanceOverlayLiveDiagnosticsSection: View {
             if let playerViewModel {
                 PlayerPerformanceOverlayObservedLiveDiagnosticsSection(
                     diagnosticsStore: diagnosticsStore, playerViewModel: playerViewModel)
-            } else {
-                PlayerPerformanceOverlayStaticLiveDiagnosticsSection(diagnosticsStore: diagnosticsStore)
-            }
+            } else { PlayerPerformanceOverlayStaticLiveDiagnosticsSection(diagnosticsStore: diagnosticsStore) }
         }
     }
 }

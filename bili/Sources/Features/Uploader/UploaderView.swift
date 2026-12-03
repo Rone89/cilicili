@@ -19,9 +19,7 @@ struct UploaderView: View {
                 UploaderSpaceContentView(
                     owner: owner, viewModel: viewModel, allowsPullToRefresh: allowsPullToRefresh,
                     horizontalInset: horizontalInset ?? LibraryStore.standardPageHorizontalInset)
-            } else {
-                UploaderInitialLoadingView()
-            }
+            } else { UploaderInitialLoadingView() }
         }.id(configurationID).task(id: configurationID) { holder.configure(owner: owner, api: dependencies.api) }
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
     }

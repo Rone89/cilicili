@@ -81,9 +81,7 @@ extension BiliAPIClient {
                             platform: Self.playURLCachePlatform(
                                 cachePlatform, requestedQuality: actualQuality, isStartup: isStartup))
                     }
-                } else {
-                    storageKey = cacheKey
-                }
+                } else { storageKey = cacheKey }
                 await self.playURLCache.store(data, for: storageKey, scope: scope)
                 await self.state.clearPendingPlayURLRequest(for: pendingKey, id: requestID)
                 return data
@@ -167,9 +165,7 @@ extension BiliAPIClient {
         let selectionStrategy: String
         if isStartup && PiliPlusStylePlayURLSelectionExperiment.stored() {
             selectionStrategy = PiliPlusStylePlayURLSelectionExperiment.currentStrategyKey
-        } else {
-            selectionStrategy = "strictTargetQualityV1"
-        }
+        } else { selectionStrategy = "strictTargetQualityV1" }
         return "\(base)-\(selectionStrategy)-\(playURLCodecCachePolicyToken(requestedQuality: requestedQuality))"
     }
     nonisolated static func playURLCodecCachePolicyToken(requestedQuality: Int?) -> String {
@@ -179,9 +175,7 @@ extension BiliAPIClient {
             policy = "hdrAutoStrictV2"
         } else if preference.codecOrder.first == .av1, PlaybackCodecPolicy.canDecodeAV1 {
             policy = "av1FirstHardwareV1"
-        } else {
-            policy = "hevcFirstV2"
-        }
+        } else { policy = "hevcFirstV2" }
         return "codec-\(preference.rawValue)-\(policy)"
     }
     func runCachedPlayURLStage(

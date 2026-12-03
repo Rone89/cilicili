@@ -3,9 +3,7 @@ import SwiftUI
 struct VideoCardElevatedBody<Cover: View>: View {
     let display: VideoCardDisplayModel
     let cover: Cover
-    let showsPublishTimeInAuthorRow: Bool
-    let showsAuthorIdentity: Bool
-    let usesGenericAuthorIcon: Bool
+    let showsPublishTimeInAuthorRow, showsAuthorIdentity, usesGenericAuthorIcon: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             cover
@@ -23,9 +21,7 @@ struct VideoCardElevatedBody<Cover: View>: View {
 struct VideoCardBlendedBody<Cover: View>: View {
     let display: VideoCardDisplayModel
     let cover: Cover
-    let showsPublishTimeInAuthorRow: Bool
-    let showsAuthorIdentity: Bool
-    let usesGenericAuthorIcon: Bool
+    let showsPublishTimeInAuthorRow, showsAuthorIdentity, usesGenericAuthorIcon: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             cover.videoCoverSurface(cornerRadius: 15, shadowLevel: .control)
@@ -40,9 +36,7 @@ struct VideoCardBlendedBody<Cover: View>: View {
 struct VideoCardBorderedBody<Cover: View>: View {
     let display: VideoCardDisplayModel
     let cover: Cover
-    let showsPublishTimeInAuthorRow: Bool
-    let showsAuthorIdentity: Bool
-    let usesGenericAuthorIcon: Bool
+    let showsPublishTimeInAuthorRow, showsAuthorIdentity, usesGenericAuthorIcon: Bool
     private let cornerRadius: CGFloat = 16
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -186,16 +180,13 @@ private struct CompactVideoResultSurfaceModifier: ViewModifier {
 private struct VideoCardBorderedSurfaceModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     let cornerRadius: CGFloat
-    let showsShadow: Bool
-    let usesGroupedSurface: Bool
+    let showsShadow, usesGroupedSurface: Bool
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content.background {
             if usesGroupedSurface {
                 shape.fill(Color(.secondarySystemGroupedBackground))
-            } else {
-                shape.fill(.ultraThinMaterial)
-            }
+            } else { shape.fill(.ultraThinMaterial) }
         }.clipShape(shape).overlay { shape.strokeBorder(borderColor, lineWidth: usesGroupedSurface ? 0.5 : 1) }
     }
     private var borderColor: Color {

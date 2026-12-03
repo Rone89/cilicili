@@ -14,8 +14,6 @@ extension HomeViewModel {
         defer { isUserRefreshing = false }
         if isModeSwitchRefresh {
             await refresh(resetCursor: true)
-        } else {
-            await refresh(preservingExistingRecommendations: true)
-        }
+        } else { await refresh(preservingExistingRecommendations: true) }
     }
 }

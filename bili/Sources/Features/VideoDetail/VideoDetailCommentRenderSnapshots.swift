@@ -4,11 +4,9 @@ struct VideoDetailCommentsRenderSnapshot: Equatable {
     var detail: VideoItem?
     var comments: [Comment]
     var commentItems: [VideoDetailCommentDisplayItem]
-    var state: LoadingState
-    var loadMoreState: LoadingState
+    var state, loadMoreState: LoadingState
     var selectedSort: CommentSort
-    var didCompleteInitialLoad: Bool
-    var hasMoreComments: Bool
+    var didCompleteInitialLoad, hasMoreComments: Bool
     var foldCard: CommentFoldCard?
     var isLoadingFoldedComments: Bool
     var replyCountText: String?

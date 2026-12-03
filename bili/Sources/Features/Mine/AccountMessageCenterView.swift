@@ -47,9 +47,7 @@ struct AccountMessageCenterView: View {
                     } label: {
                         if viewModel.isMarkingAllRead {
                             ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "checkmark.circle")
-                        }
+                        } else { Image(systemName: "checkmark.circle") }
                     }.disabled(
                         !sessionStore.isLoggedIn || viewModel.unreadSummary.total == 0 || viewModel.isMarkingAllRead
                     ).accessibilityLabel("通知全部已读")
@@ -75,9 +73,7 @@ struct AccountMessageCenterView: View {
                     get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
             ) {
                 Button("好") { viewModel.clearActionError() }
-            } message: {
-                Text(viewModel.actionErrorMessage ?? "请稍后重试")
-            }
+            } message: { Text(viewModel.actionErrorMessage ?? "请稍后重试") }
     }
 }
 
@@ -119,9 +115,7 @@ private struct AccountMessageInboxView: View {
                 get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
         ) {
             Button("好") { viewModel.clearActionError() }
-        } message: {
-            Text(viewModel.actionErrorMessage ?? "请稍后重试")
-        }
+        } message: { Text(viewModel.actionErrorMessage ?? "请稍后重试") }
     }
     @ViewBuilder private var content: some View {
         if !sessionStore.isLoggedIn {
@@ -181,9 +175,7 @@ private struct AccountMessageInboxView: View {
                 if item.canDelete {
                     Button(role: .destructive) {
                         pendingDeletion = item
-                    } label: {
-                        Label("删除通知", systemImage: "trash")
-                    }
+                    } label: { Label("删除通知", systemImage: "trash") }
                 }
             }
         }
@@ -226,9 +218,7 @@ struct AccountMessageFeedView: View {
                     get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
             ) {
                 Button("好") { viewModel.clearActionError() }
-            } message: {
-                Text(viewModel.actionErrorMessage ?? "请稍后重试")
-            }
+            } message: { Text(viewModel.actionErrorMessage ?? "请稍后重试") }
     }
     @ViewBuilder private var content: some View {
         if !sessionStore.isLoggedIn {
@@ -293,9 +283,7 @@ struct AccountMessageFeedView: View {
                 if item.canDelete {
                     Button(role: .destructive) {
                         pendingDeletion = item
-                    } label: {
-                        Label("删除通知", systemImage: "trash")
-                    }
+                    } label: { Label("删除通知", systemImage: "trash") }
                 }
             }.task { await viewModel.loadMoreIfNeeded(category, current: item) }
         }
@@ -353,9 +341,7 @@ private struct AccountMessageFeedRow: View {
             }.buttonStyle(.plain)
         } else if item.routeURL != nil || item.commentTarget != nil {
             AccountMessageRouteButton(item: item, viewModel: viewModel) { messageContent }
-        } else {
-            messageContent
-        }
+        } else { messageContent }
     }
     private var messageContent: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -564,9 +550,7 @@ private struct AccountMessageAvatar: View {
             } else {
                 NavigationLink(value: owner) { avatar }.buttonStyle(.plain).accessibilityLabel("打开\(owner.name)的主页")
             }
-        } else {
-            avatar
-        }
+        } else { avatar }
     }
     private var avatar: some View {
         AvatarRemoteImage(urlString: item.avatarURLString, pixelSize: 112) {
@@ -665,9 +649,7 @@ private struct AccountMessageLikeDetailView: View {
         } catch is CancellationError { return } catch {
             if reset {
                 state = .failed(error.localizedDescription)
-            } else {
-                loadMoreState = .failed(error.localizedDescription)
-            }
+            } else { loadMoreState = .failed(error.localizedDescription) }
         }
     }
 }
@@ -764,9 +746,7 @@ private struct AccountMessageFollowersView: View {
         } catch is CancellationError { return } catch {
             if reset {
                 state = .failed(error.localizedDescription)
-            } else {
-                loadMoreState = .failed(error.localizedDescription)
-            }
+            } else { loadMoreState = .failed(error.localizedDescription) }
         }
     }
 }

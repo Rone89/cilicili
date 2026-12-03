@@ -1,14 +1,12 @@
 import Foundation
 
 struct PlaybackNetworkPlayerDiagnosticRowItem: Identifiable {
-    let title: String
-    let value: String
+    let title, value: String
     var id: String { title }
 }
 
 struct PlaybackNetworkPlayerDiagnosticMultilineItem: Identifiable {
-    let title: String
-    let value: String
+    let title, value: String
     var id: String { title }
 }
 

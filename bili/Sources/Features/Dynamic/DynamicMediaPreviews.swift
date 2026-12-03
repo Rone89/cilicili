@@ -69,9 +69,7 @@ struct DynamicOriginalPreview: View {
                 if let author = item.author {
                     if let authorOwner, authorOwner.mid > 0 {
                         VideoOwnerRouteLink(owner: authorOwner) { DynamicOriginalAuthorIdentity(author: author) }
-                    } else {
-                        DynamicOriginalAuthorIdentity(author: author)
-                    }
+                    } else { DynamicOriginalAuthorIdentity(author: author) }
                 }
                 if bodyText?.isEmpty == false {
                     DynamicRichTextView(

@@ -1,8 +1,7 @@
 import Foundation
 
 nonisolated struct PgcSeasonRoute: Hashable, Identifiable {
-    let seasonID: Int?
-    let episodeID: Int?
+    let seasonID, episodeID: Int?
     let title: String
     let cover: String?
     var id: String { "season:\(seasonID ?? 0):episode:\(episodeID ?? 0)" }
@@ -47,13 +46,8 @@ enum PgcEpisodePlaybackError: LocalizedError {
 }
 
 nonisolated struct PgcSeasonInfo: Decodable, Hashable, Sendable {
-    let seasonID: Int?
-    let mediaID: Int?
-    let title: String?
-    let seasonTitle: String?
-    let subtitle: String?
-    let cover: String?
-    let evaluate: String?
+    let seasonID, mediaID: Int?
+    let title, seasonTitle, subtitle, cover, evaluate: String?
     let episodes: [PgcEpisode]
     let sections: [PgcEpisodeSection]
     let rating: PgcRating?
@@ -143,9 +137,7 @@ nonisolated struct PgcSeasonInfo: Decodable, Hashable, Sendable {
             if let currentCID, episode.cid == currentCID { return false }
             if let bvid = episode.bvid?.trimmingCharacters(in: .whitespacesAndNewlines), !bvid.isEmpty,
                 bvid == currentBVID
-            {
-                return false
-            }
+            { return false }
             return true
         }.compactMap { episode in episode.videoItem(in: self, recommendReason: "同番剧") }.prefix(limit).map { $0 }
     }
@@ -161,18 +153,11 @@ nonisolated struct PgcEpisodeSection: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct PgcEpisode: Decodable, Hashable, Identifiable, Sendable {
-    let idValue: Int?
-    let epID: Int?
-    let aid: Int?
+    let idValue, epID, aid: Int?
     let bvid: String?
     let cid: Int?
-    let title: String?
-    let longTitle: String?
-    let showTitle: String?
-    let cover: String?
-    let badge: String?
-    let duration: Int?
-    let pubTime: Int?
+    let title, longTitle, showTitle, cover, badge: String?
+    let duration, pubTime: Int?
     let dimension: VideoDimension?
     enum CodingKeys: String, CodingKey {
         case aid, bvid, cid, title, cover, badge, duration, dimension
@@ -235,19 +220,14 @@ nonisolated struct PgcRating: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct PgcSeasonStat: Decodable, Hashable, Sendable {
-    let views: Int?
-    let reply: Int?
-    let likes: Int?
-    let coins: Int?
-    let favorite: Int?
+    let views, reply, likes, coins, favorite: Int?
     enum CodingKeys: String, CodingKey { case views, reply, likes, coins, favorite }
     var videoStat: VideoStat { VideoStat(view: views, reply: reply, like: likes, coin: coins, favorite: favorite) }
 }
 
 nonisolated struct PgcUpInfo: Decodable, Hashable, Sendable {
     let mid: Int?
-    let name: String?
-    let avatar: String?
+    let name, avatar: String?
     enum CodingKeys: String, CodingKey {
         case mid, avatar
         case name = "uname"

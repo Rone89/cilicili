@@ -2,15 +2,12 @@ import Foundation
 
 extension BiliAPIClient {
     struct RequestSnapshot: Sendable {
-        let cookieHeader: String
-        let anonymousCookieHeader: String
+        let cookieHeader, anonymousCookieHeader: String
         let appAccessKey: String?
         let homeRecommendIdentityKey: String
         let isLoggedIn: Bool
         let csrfToken: String?
-        let currentUserMID: Int?
-        let preferredVideoQuality: Int?
-        let cellularPreferredVideoQuality: Int?
+        let currentUserMID, preferredVideoQuality, cellularPreferredVideoQuality: Int?
         let playbackStreamSourcePreference: PlaybackStreamSourcePreference
         let homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference
         let guestModeEnabled: Bool
@@ -58,12 +55,10 @@ nonisolated struct AccountLibraryRequestContext: Sendable {
 }
 
 nonisolated struct HomeRecommendRequestContext: Sendable {
-    let cookieHeader: String
-    let anonymousCookieHeader: String
+    let cookieHeader, anonymousCookieHeader: String
     let appAccessKey: String?
     let identityKey: String
-    let isLoggedIn: Bool
-    let guestModeEnabled: Bool
+    let isLoggedIn, guestModeEnabled: Bool
     let feedSource: HomeRecommendFeedSourcePreference
 }
 
@@ -76,15 +71,13 @@ nonisolated struct PlaybackHistoryRequestContext: Sendable {
 }
 
 nonisolated struct VideoListenPlaylistRequestContext: Sendable {
-    let cookieHeader: String
-    let anonymousCookieHeader: String
+    let cookieHeader, anonymousCookieHeader: String
     let appAccessKey: String?
     let guestModeEnabled: Bool
 }
 
 nonisolated struct BiliAPITransportRequestContext: Sendable {
-    let cookieHeader: String
-    let anonymousCookieHeader: String
+    let cookieHeader, anonymousCookieHeader: String
     let isLoggedIn: Bool
     let csrfToken: String?
     let guestModeEnabled: Bool

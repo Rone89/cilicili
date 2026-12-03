@@ -24,8 +24,7 @@ nonisolated struct AccountMessageFeedState: Equatable {
     private let sessionStore: SessionStore
     let diagnosticsStore: AccountMessageDiagnosticsStore
     private var sessionCancellable: AnyCancellable?
-    private var privateUnreadTask: Task<Void, Never>?
-    private var inlineEmoteTask: Task<Void, Never>?
+    private var privateUnreadTask, inlineEmoteTask: Task<Void, Never>?
     private var hasLoadedInlineEmotes = false
     private var lastUnreadRefreshAt: Date?
     private var privateMessageUnreadGeneration = 0
@@ -319,9 +318,7 @@ nonisolated struct AccountMessageFeedState: Equatable {
         let key = privateMessageDraftKey(talkerID: talkerID)
         if draft.isEmpty {
             UserDefaults.standard.removeObject(forKey: key)
-        } else {
-            UserDefaults.standard.set(draft, forKey: key)
-        }
+        } else { UserDefaults.standard.set(draft, forKey: key) }
     }
     func isMutating(_ item: AccountMessageItem) -> Bool { mutatingItemIDs.contains(item.id) }
     func clearActionError() { actionErrorMessage = nil }

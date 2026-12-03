@@ -115,9 +115,7 @@ struct DynamicAttributedTextInput: Equatable {
             case .link(let title, let rawURL):
                 if let normalized = AppLinkRouter.normalizedHTTPURLString(rawURL), let url = URL(string: normalized) {
                     result.append(BiliMentionTextRenderer.linkAttributedString(title: title, url: url, font: baseFont))
-                } else {
-                    result.append(attributedText(title))
-                }
+                } else { result.append(attributedText(title)) }
             case .mention(let text, let mid, let url):
                 let mention = BiliMention(text: text, mid: mid, url: url)
                 result.append(

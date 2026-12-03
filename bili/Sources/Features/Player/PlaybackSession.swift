@@ -13,9 +13,7 @@ enum PlaybackSessionPhase: Equatable {
 struct PlaybackSessionSnapshot: Equatable {
     var playerID: ObjectIdentifier?
     var phase: PlaybackSessionPhase
-    var isSeekable: Bool
-    var hasPresentedPlayback: Bool
-    var isPictureInPictureActive: Bool
+    var isSeekable, hasPresentedPlayback, isPictureInPictureActive: Bool
     static let idle = PlaybackSessionSnapshot(
         playerID: nil, phase: .idle, isSeekable: false, hasPresentedPlayback: false, isPictureInPictureActive: false)
 }

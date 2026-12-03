@@ -2,8 +2,7 @@ import SwiftUI
 
 nonisolated enum DynamicFeedLayoutGeometry {
     nonisolated struct Metrics: Equatable, Sendable {
-        let horizontalInset: CGFloat
-        let contentWidth: CGFloat
+        let horizontalInset, contentWidth: CGFloat
         let columnCount: Int
     }
     static func resolve(

@@ -3,8 +3,7 @@ import SwiftUI
 nonisolated enum NativePrivateMessageTimeline {
     struct Entry: Identifiable {
         let message: AccountPrivateMessage
-        let showsTimestamp: Bool
-        let startsSenderGroup: Bool
+        let showsTimestamp, startsSenderGroup: Bool
         var id: Int { message.id }
     }
     static func entries(_ messages: [AccountPrivateMessage], calendar: Calendar = .current) -> [Entry] {
@@ -16,12 +15,8 @@ nonisolated enum NativePrivateMessageTimeline {
                     showsTimestamp =
                         !calendar.isDate(timestamp, inSameDayAs: previousTimestamp)
                         || timestamp.timeIntervalSince(previousTimestamp) >= 300
-                } else {
-                    showsTimestamp = true
-                }
-            } else {
-                showsTimestamp = false
-            }
+                } else { showsTimestamp = true }
+            } else { showsTimestamp = false }
             return Entry(
                 message: message, showsTimestamp: showsTimestamp,
                 startsSenderGroup: previous?.senderID != message.senderID || showsTimestamp)
@@ -49,9 +44,7 @@ struct NativePrivateMessageHeader: View {
 struct NativePrivateMessageComposer: View {
     @Binding var text: String
     let focus: FocusState<Bool>.Binding
-    let isSending: Bool
-    let isSendingImage: Bool
-    let hasEmotes: Bool
+    let isSending, isSendingImage, hasEmotes: Bool
     let showPhotos: () -> Void
     let showEmotes: () -> Void
     let send: () -> Void
@@ -70,9 +63,7 @@ struct NativePrivateMessageComposer: View {
                 Group {
                     if isSendingImage {
                         ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "plus").font(.title3.weight(.medium))
-                    }
+                    } else { Image(systemName: "plus").font(.title3.weight(.medium)) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }.buttonStyle(.plain).frame(width: baseControlHeight, height: baseControlHeight).foregroundStyle(tint)
                 .glassEffect(.regular.interactive(), in: Circle()).disabled(isBusy).accessibilityLabel("添加附件")
@@ -88,9 +79,7 @@ struct NativePrivateMessageComposer: View {
                     Group {
                         if isSending {
                             ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
-                        }
+                        } else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
                     }.frame(width: 44, height: baseControlHeight)
                 }.buttonStyle(.plain).foregroundStyle(tint).disabled(
                     isBusy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

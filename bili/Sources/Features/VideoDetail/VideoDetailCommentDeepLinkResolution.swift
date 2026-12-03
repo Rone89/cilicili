@@ -8,9 +8,7 @@ nonisolated enum VideoDetailCommentDeepLinkResolution {
         let totalPages: Int
         if let replyCount, replyCount > 0 {
             totalPages = max(1, Int(ceil(Double(replyCount) / Double(repliesPerPage))))
-        } else {
-            totalPages = maximumTargetSearchPages
-        }
+        } else { totalPages = maximumTargetSearchPages }
         let lastPage = min(totalPages, maximumTargetSearchPages)
         guard lastPage >= 2 else { return [] }
         return Array(2...lastPage)

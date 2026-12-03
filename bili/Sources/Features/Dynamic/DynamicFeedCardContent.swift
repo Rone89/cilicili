@@ -4,8 +4,7 @@ struct DynamicStandardFeedCardContent: View {
     let item: DynamicFeedItem
     let display: DynamicFeedCardDisplayModel
     let contentWidth: CGFloat?
-    let usesExternalHorizontalInsets: Bool
-    let allowsTextCollapsing: Bool
+    let usesExternalHorizontalInsets, allowsTextCollapsing: Bool
     @Binding var isTextExpanded: Bool
     let onShowComments: () -> Void
     let onOpenDetail: (() -> Void)?
@@ -79,8 +78,6 @@ extension View {
                     accessibilityLabel
                 ).accessibilityIdentifier(identifier)
             }.accessibilityAction(named: Text(accessibilityLabel), action)
-        } else {
-            self
-        }
+        } else { self }
     }
 }

@@ -7,12 +7,9 @@ struct CompactDynamicImageMosaicRow: Identifiable {
 
 struct CompactDynamicImageMosaicLayout {
     let primaryTile: CompactDynamicImageDisplayItem?
-    let topTiles: [CompactDynamicImageDisplayItem]
-    let trailingTiles: [CompactDynamicImageDisplayItem]
-    let bottomTiles: [CompactDynamicImageDisplayItem]
+    let topTiles, trailingTiles, bottomTiles: [CompactDynamicImageDisplayItem]
     let rows: [CompactDynamicImageMosaicRow]
-    private let twoColumnRows: [CompactDynamicImageMosaicRow]
-    private let threeColumnRows: [CompactDynamicImageMosaicRow]
+    private let twoColumnRows, threeColumnRows: [CompactDynamicImageMosaicRow]
     init(displayedImages: [CompactDynamicImageDisplayItem]) {
         primaryTile = displayedImages.first
         topTiles = Array(displayedImages.prefix(2))

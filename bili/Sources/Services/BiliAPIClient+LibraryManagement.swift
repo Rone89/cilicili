@@ -75,9 +75,7 @@ extension BiliAPIClient {
                     addedAIDs: [aid], removedAIDs: [], accountMID: snapshot.currentUserMID,
                     credentialVersion: snapshot.playbackCredentialVersion, cookieHeader: snapshot.cookieHeader)
             }
-        } else {
-            try await removeWatchLater(aids: [aid], context: context)
-        }
+        } else { try await removeWatchLater(aids: [aid], context: context) }
     }
     nonisolated func clearWatchLater(context: LibraryManagementContext) async throws {
         let snapshot = context.snapshot

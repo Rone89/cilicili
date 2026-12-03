@@ -3,13 +3,9 @@ import Foundation
 
 nonisolated struct StageOneBaselineSnapshot: Codable, Equatable, Sendable {
     let launchStartedAt: Date
-    var homeFirstInteractiveMilliseconds: Int?
-    var homeFirstDataMilliseconds: Int?
-    var dynamicFirstDataMilliseconds: Int?
-    var startupWarmupStartedMilliseconds: Int?
-    var startupWarmupFinishedMilliseconds: Int?
-    var networkRawChangeCount: Int
-    var networkRefreshBatchCount: Int
+    var homeFirstInteractiveMilliseconds, homeFirstDataMilliseconds, dynamicFirstDataMilliseconds: Int?
+    var startupWarmupStartedMilliseconds, startupWarmupFinishedMilliseconds: Int?
+    var networkRawChangeCount, networkRefreshBatchCount: Int
     init(launchStartedAt: Date) {
         self.launchStartedAt = launchStartedAt
         homeFirstInteractiveMilliseconds = nil
@@ -85,9 +81,7 @@ nonisolated struct StageOneBaselineHistory: Codable, Equatable, Sendable {
     mutating func upsert(_ snapshot: StageOneBaselineSnapshot) {
         if let index = snapshots.firstIndex(where: { $0.launchStartedAt == snapshot.launchStartedAt }) {
             snapshots[index] = snapshot
-        } else {
-            snapshots.append(snapshot)
-        }
+        } else { snapshots.append(snapshot) }
         snapshots = Array(snapshots.suffix(Self.capacity))
     }
     func networkSummary(excludingLaunchStartedAt: Date? = nil) -> StageOneNetworkSummary {
@@ -101,17 +95,13 @@ nonisolated struct StageOneBaselineHistory: Codable, Equatable, Sendable {
         }
         if let legacyLatestData,
             let snapshot = try? decoder.decode(StageOneBaselineSnapshot.self, from: legacyLatestData)
-        {
-            return Self(snapshots: [snapshot])
-        }
+        { return Self(snapshots: [snapshot]) }
         return Self()
     }
 }
 
 nonisolated struct StageOneNetworkSummary: Equatable, Sendable {
-    let sessionCount: Int
-    let rawChangeCount: Int
-    let refreshBatchCount: Int
+    let sessionCount, rawChangeCount, refreshBatchCount: Int
     init(snapshots: [StageOneBaselineSnapshot]) {
         sessionCount = snapshots.count
         rawChangeCount = snapshots.reduce(0) { $0 + $1.networkRawChangeCount }
@@ -238,9 +228,7 @@ nonisolated private final class StageOneBaselineDiskHistoryBox: @unchecked Senda
                     var merged = loadedHistory
                     if self.hasRecordedCurrentLaunch {
                         merged.upsert(self.snapshot)
-                    } else if let last = loadedHistory.snapshots.last {
-                        self.snapshot = last
-                    }
+                    } else if let last = loadedHistory.snapshots.last { self.snapshot = last }
                     self.history = merged
                 }
             })

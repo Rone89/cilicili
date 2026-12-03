@@ -171,9 +171,7 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
         if let maxHeight = belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight, maxHeight > 0 {
             content.softTopScrollEdgeContainer().presentationDetents([.height(maxHeight)])
                 .presentationContentInteraction(.scrolls)
-        } else {
-            content.softTopScrollEdgeContainer().presentationDetents(fallback)
-        }
+        } else { content.softTopScrollEdgeContainer().presentationDetents(fallback) }
     }
 }
 

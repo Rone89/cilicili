@@ -13,9 +13,7 @@ import UIKit
     private var sessionCancellables = Set<AnyCancellable>()
     private var hasScheduledStartupWork = false
     private var hasCompletedStartupMaintenance = false
-    private var earlyHomeRecommendPrefetchTask: Task<Void, Never>?
-    private var startupWarmupTask: Task<Void, Never>?
-    private var startupMaintenanceTask: Task<Void, Never>?
+    private var earlyHomeRecommendPrefetchTask, startupWarmupTask, startupMaintenanceTask: Task<Void, Never>?
     private let playbackNetworkRefreshCoordinator = PlaybackNetworkRefreshCoordinator()
     init() {
         let sessionStore = SessionStore()
@@ -31,9 +29,7 @@ import UIKit
         #if DEBUG
             if UITestVideoDetailNetworkFixture.isEnabled {
                 apiSession = UITestVideoDetailNetworkFixture.makeSession()
-            } else {
-                apiSession = BiliURLSessionFactory.makeAPISession(delegate: networkMetricsRecorder)
-            }
+            } else { apiSession = BiliURLSessionFactory.makeAPISession(delegate: networkMetricsRecorder) }
         #else
             apiSession = BiliURLSessionFactory.makeAPISession(delegate: networkMetricsRecorder)
         #endif
@@ -98,9 +94,7 @@ import UIKit
         if environment["XCTestConfigurationFilePath"] != nil { return false }
         if arguments.contains("--start-detail") || arguments.contains("--start-live-room")
             || arguments.contains("--start-uploader-mid") || arguments.contains("--ui-test-fixture")
-        {
-            return false
-        }
+        { return false }
         if let tabIndex = arguments.firstIndex(of: "--start-tab"),
             arguments.indices.contains(arguments.index(after: tabIndex))
         {

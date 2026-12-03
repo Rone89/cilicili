@@ -10,9 +10,7 @@ struct ResourceCacheSummarySection: View {
                 ResourceCacheSummaryRows(
                     summary: summary, cacheLimitSubtitle: cacheLimitSubtitle,
                     showsDetailedStatistics: showsDetailedStatistics)
-            } else {
-                ProgressView()
-            }
+            } else { ProgressView() }
         }
     }
 }
@@ -59,9 +57,7 @@ private struct ResourceCacheSummaryRows: View {
 }
 
 struct ResourceCacheRow: View {
-    let title: String
-    let value: String
-    let subtitle: String
+    let title, value, subtitle: String
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {

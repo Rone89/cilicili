@@ -18,9 +18,7 @@ struct DynamicArticlePreview: View {
                 NavigationLink(value: route) { content }.buttonStyle(.plain).accessibilityHint("打开专栏全文")
             } else if let url = article.url {
                 AppLinkButton(url: url) { content }.accessibilityHint("打开专栏全文")
-            } else {
-                content
-            }
+            } else { content }
         }
     }
     private var content: some View {

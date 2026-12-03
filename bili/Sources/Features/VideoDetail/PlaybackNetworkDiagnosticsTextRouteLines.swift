@@ -16,9 +16,7 @@ import Foundation
         if compatibilityState.isActive,
             CellularBiliTrafficCompatibility.hasExternalMediaHost(
                 videoHost: sourceDiagnostics?.sourceVideoHost, audioHost: sourceDiagnostics?.sourceAudioHost)
-        {
-            lines.append("外部媒体线路：当前使用，可能是没有 B站候选或播放兜底；请以运营商账单为准。")
-        }
+        { lines.append("外部媒体线路：当前使用，可能是没有 B站候选或播放兜底；请以运营商账单为准。") }
         if let currentHostSnapshot {
             lines.append(
                 "当前 Host 历史：\(PlaybackNetworkDiagnosticFormat.playbackURLPreferenceSummary(currentHostSnapshot))")

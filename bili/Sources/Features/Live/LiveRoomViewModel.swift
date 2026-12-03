@@ -36,23 +36,16 @@ import UIKit
     var availableQualities: [LiveStreamQuality] = []
     var currentCandidateIndex = 0
     var selectedQualityQN: Int? = LiveStreamQuality.defaultPreferredQN
-    private var loadingTask: Task<Void, Never>?
-    private var metadataTask: Task<Void, Never>?
-    private var metadataFallbackTask: Task<Void, Never>?
+    private var loadingTask, metadataTask, metadataFallbackTask: Task<Void, Never>?
     var streamHTTPHeaders: [String: String] = [:]
-    var qualitySwitchTask: Task<Void, Never>?
-    var liveEdgeRefreshTask: Task<Void, Never>?
-    var startupWatchdogTask: Task<Void, Never>?
-    var slowStartupRouteSwitchTask: Task<Void, Never>?
-    var playbackStallWatchdogTask: Task<Void, Never>?
-    var liveListenModeSwitchTask: Task<Void, Never>?
+    var qualitySwitchTask, liveEdgeRefreshTask, startupWatchdogTask, slowStartupRouteSwitchTask: Task<Void, Never>?
+    var playbackStallWatchdogTask, liveListenModeSwitchTask: Task<Void, Never>?
     var cachedVideoStreamCandidates: [LiveStreamURLCandidate] = []
     var needsAdoptedSessionRefresh = false
     var didTransferToSystemMiniPlayer = false
     var pendingInAppMiniPlayerAfterSettingsDismiss = false
     var liveDanmakuService: LiveDanmakuService?
-    var liveDanmakuClockTask: Task<Void, Never>?
-    var liveDanmakuHistoryTask: Task<Void, Never>?
+    var liveDanmakuClockTask, liveDanmakuHistoryTask: Task<Void, Never>?
     var liveDanmakuStartDate: Date?
     var liveDanmakuDiagnosticsDraft = LiveDanmakuDiagnosticSnapshot(roomID: 0)
     var liveDanmakuHistoryLoadedRoomID: Int?
@@ -336,9 +329,7 @@ import UIKit
             guard !Task.isCancelled, isCurrentLoad(generation) else { return }
             if roomInfo?.isLive == false || seedRoom.isLive == false {
                 state = .failed("这个直播间当前未开播")
-            } else {
-                state = .failed("没有获取到可播放的直播流：\(error.localizedDescription)")
-            }
+            } else { state = .failed("没有获取到可播放的直播流：\(error.localizedDescription)") }
         }
     }
     private func scheduleRoomMetadataLoad(

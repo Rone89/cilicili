@@ -20,14 +20,11 @@ nonisolated enum PerformanceAcceptanceCheckStatus: String, Sendable {
 }
 
 nonisolated struct PerformanceAcceptanceMetric: Equatable, Sendable {
-    let key: String
-    let value: String
+    let key, value: String
 }
 
 nonisolated struct PerformanceAcceptanceCheckResult: Identifiable, Equatable, Sendable {
-    let id: String
-    let category: String
-    let title: String
+    let id, category, title: String
     let status: PerformanceAcceptanceCheckStatus
     let elapsedMilliseconds: Double
     let summary: String
@@ -37,38 +34,22 @@ nonisolated struct PerformanceAcceptanceCheckResult: Identifiable, Equatable, Se
 nonisolated struct PerformanceAcceptanceScrollSample: Equatable, Sendable {
     let durationSeconds: Double
     let frameCount: Int
-    let averageFPS: Double
-    let averageFrameMilliseconds: Double
-    let p95FrameMilliseconds: Double
-    let maxFrameMilliseconds: Double
-    let hitchCount: Int
-    let maxScreenFPS: Int
+    let averageFPS, averageFrameMilliseconds, p95FrameMilliseconds, maxFrameMilliseconds: Double
+    let hitchCount, maxScreenFPS: Int
 }
 
 nonisolated struct PerformanceAcceptanceLogSummary: Equatable, Sendable {
     let fileExists: Bool
     let fileSizeKilobytes: Double
-    let inspectedLineCount: Int
-    let hitchEventCount: Int
-    let api400Count: Int
-    let webpageHedgeTotalCount: Int
+    let inspectedLineCount, hitchEventCount, api400Count, webpageHedgeTotalCount: Int
     let webpageHedgeBeforeStartCancelCount: Int
     let recentFirstFrameLines: [String]
 }
 
 nonisolated struct PerformanceAcceptanceReport: Equatable, Sendable {
     let generatedAt: Date
-    let appVersion: String
-    let buildNumber: String
-    let deviceModel: String
-    let osVersion: String
-    let networkClass: String
-    let thermalState: String
-    let isLowPowerMode: Bool
-    let force120HzEnabled: Bool
-    let performanceOverlayEnabled: Bool
-    let remoteImageDiagnosticsEnabled: Bool
-    let isLoggedIn: Bool
+    let appVersion, buildNumber, deviceModel, osVersion, networkClass, thermalState: String
+    let isLowPowerMode, force120HzEnabled, performanceOverlayEnabled, remoteImageDiagnosticsEnabled, isLoggedIn: Bool
     let totalElapsedMilliseconds: Double
     let checks: [PerformanceAcceptanceCheckResult]
     let startupBaselineLines: [String]
@@ -125,9 +106,7 @@ nonisolated struct PerformanceAcceptanceReport: Equatable, Sendable {
             } else {
                 for sample in playerLogSummary.recentFirstFrameLines { lines.append("- 首帧样本：\(sample)") }
             }
-        } else {
-            lines.append("- 尚未生成 player-diagnostics.log")
-        }
+        } else { lines.append("- 尚未生成 player-diagnostics.log") }
         return lines.joined(separator: "\n")
     }
     static func formatMs(_ ms: Double) -> String {
@@ -632,9 +611,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
                     for _ in 0..<50 {
                         if BiliFormatters.publishDate(baseTimestamp).isEmpty
                             || BiliFormatters.accountMessageDateTime(sampleDate) == nil
-                        {
-                            return false
-                        }
+                        { return false }
                     }
                     return true
                 }
@@ -730,9 +707,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
                 dynamicError = error.localizedDescription
                 metrics.append(.init(key: "dynamicError", value: error.localizedDescription))
             }
-        } else {
-            metrics.append(.init(key: "dynamic", value: "游客态跳过"))
-        }
+        } else { metrics.append(.init(key: "dynamic", value: "游客态跳过")) }
         let status: PerformanceAcceptanceCheckStatus
         let summary: String
         if homeError != nil {
@@ -808,9 +783,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
             status = .warn
         } else if sample.hitchCount <= 3 {
             status = .warn
-        } else {
-            status = .fail
-        }
+        } else { status = .fail }
         return PerformanceAcceptanceCheckResult(
             id: "scroll_frame_rate", category: "真机帧率", title: "2 秒高刷滚动帧率采样", status: status,
             elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
@@ -1050,9 +1023,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
             summary = "首页冷启防跳动胶囊逻辑校验失败"
         } else if diskHit {
             summary = "本地首页快照读取仅 \(PerformanceAcceptanceReport.formatMs(diskReadMs))（\(diskCount) 条），二次冷启可秒开且滑动防跳动策略正常"
-        } else {
-            summary = "冷启防跳动胶囊逻辑正常；当前账号暂无磁盘快照（返回首页加载一次后二次冷启即秒开）"
-        }
+        } else { summary = "冷启防跳动胶囊逻辑正常；当前账号暂无磁盘快照（返回首页加载一次后二次冷启即秒开）" }
         return PerformanceAcceptanceCheckResult(
             id: "home_cold_start_snapshot", category: "首页冷启", title: "首页冷启快照秒开与防跳动胶囊",
             status: bannerGuardPassed ? .pass : .fail, elapsedMilliseconds: (CACurrentMediaTime() - started) * 1_000,
@@ -1237,9 +1208,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
             drawJSON = """
                 "major":{"type":"MAJOR_TYPE_DRAW","draw":{"id":1,"items":[{"src":"https://i0.hdslb.com/bfs/new_dyn/\(id).jpg","width":\(width),"height":\(height)}]}}
                 """
-        } else {
-            drawJSON = "\"major\":null"
-        }
+        } else { drawJSON = "\"major\":null" }
         let json = """
             {
               "id_str": "\(id)",

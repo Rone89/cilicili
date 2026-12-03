@@ -36,9 +36,7 @@ struct SMSLoginView: View {
                     Button(action: login) {
                         if isLoggingIn {
                             ProgressView().frame(maxWidth: .infinity)
-                        } else {
-                            Label("登录", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
-                        }
+                        } else { Label("登录", systemImage: "checkmark.circle").frame(maxWidth: .infinity) }
                     }.disabled(!canLogin)
                 }
             }.navigationTitle("短信验证码登录").toolbarTitleDisplayMode(.inline).toolbar {

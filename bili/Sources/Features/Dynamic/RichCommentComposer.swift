@@ -20,8 +20,7 @@ enum RichCommentDraftElement: Equatable, Sendable {
 }
 
 struct RichCommentSelection: Equatable, Sendable {
-    let location: Int
-    let length: Int
+    let location, length: Int
     init(_ range: NSRange) {
         location = range.location
         length = range.length
@@ -43,8 +42,7 @@ struct RichCommentImageDraft: Identifiable, Equatable, Sendable {
 struct RichCommentMentionSuggestion: Identifiable, Equatable, Sendable {
     let mid: Int
     let name: String
-    let face: String?
-    let roleLabel: String?
+    let face, roleLabel: String?
     var id: Int { mid }
 }
 
@@ -576,9 +574,7 @@ struct RichCommentTextView: UIViewRepresentable {
             let range: NSRange
             if selection.length > 0 {
                 range = selection
-            } else {
-                range = (textView.text as NSString).rangeOfComposedCharacterSequence(at: selection.location - 1)
-            }
+            } else { range = (textView.text as NSString).rangeOfComposedCharacterSequence(at: selection.location - 1) }
             applyReplacement(range, with: [], selectionLocation: range.location, to: textView)
             textView.becomeFirstResponder()
         }
@@ -663,9 +659,7 @@ struct RichCommentTextView: UIViewRepresentable {
                         let image = BiliEmoteImageStore.shared.cachedImage(for: url)
                     {
                         attachment.image = image
-                    } else {
-                        attachment.image = BiliEmoteImageStore.shared.placeholderImage(size: size)
-                    }
+                    } else { attachment.image = BiliEmoteImageStore.shared.placeholderImage(size: size) }
                     attachment.bounds = CGRect(
                         x: 0, y: (font.capHeight - size) / 2, width: max(size * ratio, size), height: size)
                     let attachmentLocation = result.length
@@ -754,9 +748,7 @@ final class RichCommentUIKitTextView: UITextView {
         guard window != nil else { return }
         if isFocused, !isFirstResponder {
             becomeFirstResponder()
-        } else if !isFocused, isFirstResponder {
-            resignFirstResponder()
-        }
+        } else if !isFocused, isFirstResponder { resignFirstResponder() }
     }
     func configureInputView(
         mode: RichCommentInputMode, height: CGFloat, emotes: [BiliInlineEmote],
@@ -780,9 +772,7 @@ final class RichCommentUIKitTextView: UITextView {
                         id: 0, title: "默认", iconURL: emotes.first?.displayURL, type: 1, emoteSizeTier: 1, emotes: emotes
                     )
                 ]
-            } else {
-                resolvedPackages = []
-            }
+            } else { resolvedPackages = [] }
             inputView.configure(
                 height: resolvedHeight, packages: resolvedPackages,
                 deleteButtonTrailingInset: deleteButtonTrailingInset,
@@ -790,9 +780,7 @@ final class RichCommentUIKitTextView: UITextView {
                     guard let self, let coordinator = self.delegate as? RichCommentTextView.Coordinator else { return }
                     if isTextOnly || emote.displayURL == nil {
                         coordinator.insertPlainText(emote.token, into: self)
-                    } else {
-                        coordinator.insertEmote(emote.token, into: self)
-                    }
+                    } else { coordinator.insertEmote(emote.token, into: self) }
                 },
                 deleteBackward: { [weak self] in
                     guard let self, let coordinator = self.delegate as? RichCommentTextView.Coordinator else { return }
@@ -802,9 +790,7 @@ final class RichCommentUIKitTextView: UITextView {
             self.inputView = inputView
             shouldReload = shouldReload || abs(lastInputViewHeight - resolvedHeight) > 0.5
             lastInputViewHeight = resolvedHeight
-        } else {
-            inputView = nil
-        }
+        } else { inputView = nil }
         inputMode = mode
         if shouldReload, isFirstResponder { reloadInputViews() }
     }
@@ -865,9 +851,7 @@ final class RichCommentEmoteInputView: UIInputView {
         currentPackages = packages
         if let selectedPackageID, !packages.contains(where: { $0.id == selectedPackageID }) {
             self.selectedPackageID = packages.first?.id
-        } else if selectedPackageID == nil {
-            selectedPackageID = packages.first?.id
-        }
+        } else if selectedPackageID == nil { selectedPackageID = packages.first?.id }
         self.deleteButtonTrailingInset = deleteButtonTrailingInset
         self.insertEmote = insertEmote
         self.deleteBackward = deleteBackward
@@ -1137,9 +1121,7 @@ struct RichCommentComposerView: View {
                 "评论发送失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
             ) {
                 Button("好", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "请稍后重试")
-            }
+            } message: { Text(errorMessage ?? "请稍后重试") }
     }
     private func focusEditor() {
         guard !isSubmitting else { return }
@@ -1160,9 +1142,7 @@ struct RichCommentComposerView: View {
         var seenMIDs = Set<Int>()
         if let replyName = target.authorName?.trimmingCharacters(in: .whitespacesAndNewlines), !replyName.isEmpty,
             let replyMID = target.authorMID, replyMID > 0, seenMIDs.insert(replyMID).inserted
-        {
-            result.append(RichCommentMentionSuggestion(mid: replyMID, name: replyName, face: nil, roleLabel: "回复对象"))
-        }
+        { result.append(RichCommentMentionSuggestion(mid: replyMID, name: replyName, face: nil, roleLabel: "回复对象")) }
         for suggestion in extras?.suggestedMentions ?? [] where suggestion.mid > 0 {
             if seenMIDs.insert(suggestion.mid).inserted { result.append(suggestion) }
         }
@@ -1273,9 +1253,7 @@ struct RichCommentComposerView: View {
                     syncToDynamic: submittedDraft.syncToDynamic)
                 if let submitWithMetadata {
                     try await submitWithMetadata(submissionTarget, message, pictures.isEmpty ? nil : pictures, metadata)
-                } else {
-                    try await submit(submissionTarget, message, pictures.isEmpty ? nil : pictures)
-                }
+                } else { try await submit(submissionTarget, message, pictures.isEmpty ? nil : pictures) }
                 try Task.checkCancellation()
                 var currentDraft = draft
                 Haptics.success()
@@ -1283,9 +1261,7 @@ struct RichCommentComposerView: View {
                     draft = currentDraft
                     isEditorFocused = false
                     if let onDismiss { onDismiss() } else { dismiss() }
-                } else {
-                    keepsNewerDraftAfterSending = true
-                }
+                } else { keepsNewerDraftAfterSending = true }
             } catch is CancellationError { return } catch {
                 guard !Task.isCancelled else { return }
                 errorMessage = error.localizedDescription
@@ -1398,8 +1374,6 @@ private struct RichCommentSendButtonAppearance: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled {
             content.buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(tint).foregroundStyle(.white)
-        } else {
-            content.buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(.primary)
-        }
+        } else { content.buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(.primary) }
     }
 }

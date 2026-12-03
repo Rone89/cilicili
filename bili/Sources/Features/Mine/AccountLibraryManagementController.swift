@@ -20,8 +20,7 @@ nonisolated struct LibraryBatchResult: Equatable {
 }
 
 nonisolated struct LibraryBatchProgress {
-    let completed: Int
-    let total: Int
+    let completed, total: Int
     let stage: String
 }
 
@@ -49,9 +48,7 @@ nonisolated struct LibraryBatchProgress {
             retry.context.snapshot.currentUserMID != snapshot.currentUserMID
                 || retry.context.snapshot.cookieHeader != snapshot.cookieHeader
                 || retry.context.snapshot.playbackCredentialVersion != snapshot.playbackCredentialVersion
-        {
-            pendingRetry = nil
-        }
+        { pendingRetry = nil }
         displayedContexts[purpose] = LibraryManagementContext(purpose: purpose, snapshot: snapshot)
     }
     func clearDisplayedContext(purpose: BiliAccountPurpose) {
@@ -113,9 +110,7 @@ nonisolated struct LibraryBatchProgress {
                     if let source {
                         try await api.changeFavoriteResources(
                             aids: step.aids, removeFolderID: source.id, context: context)
-                    } else {
-                        try await api.removeWatchLater(aids: step.aids, context: context)
-                    }
+                    } else { try await api.removeWatchLater(aids: step.aids, context: context) }
                 case .copy(let target), .move(let target):
                     guard let source, target != source.id else { throw BiliAPIError.missingPayload }
                     try await api.changeFavoriteResources(aids: step.aids, addFolderID: target, context: context)

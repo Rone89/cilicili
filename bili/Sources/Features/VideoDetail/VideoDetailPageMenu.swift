@@ -32,9 +32,7 @@ struct VideoDetailPageMenu: View {
                     splitOverlay.selectionSheet = VideoDetailSplitSelectionSheetPayload(
                         sectionTitle: "全部分P", items: compactItems, selectItem: handleSelectItem)
                     isPageSheetPresented = false
-                } else {
-                    isPageSheetPresented = shouldShow
-                }
+                } else { isPageSheetPresented = shouldShow }
             })
     }
     private func handleSelectItem(_ item: VideoDetailCompactSelectionItem) {

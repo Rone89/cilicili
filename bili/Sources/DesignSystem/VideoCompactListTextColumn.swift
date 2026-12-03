@@ -55,7 +55,6 @@ private struct VideoCompactMetadataRow: View {
 }
 
 private struct VideoCompactMetadataLabel: View {
-    let text: String
-    let systemImage: String
+    let text, systemImage: String
     var body: some View { if !text.isEmpty { Label(text, systemImage: systemImage).labelStyle(.titleAndIcon) } }
 }

@@ -3,8 +3,7 @@ import SwiftUI
 struct VideoDetailActionStripIconLabel: View {
     let systemImage: String
     let foregroundStyle: Color
-    let side: CGFloat
-    let iconSize: CGFloat
+    let side, iconSize: CGFloat
     init(
         systemImage: String, foregroundStyle: Color, side: CGFloat = VideoDetailActionStrip.Metrics.actionLabelSide,
         iconSize: CGFloat = VideoDetailActionStrip.Metrics.iconSize

@@ -78,8 +78,7 @@ import UIKit
     private weak var collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge?
     private var cancellables = Set<AnyCancellable>()
     private var isViewActive = false
-    private var rotationCompletionTask: Task<Void, Never>?
-    private var rotationWatchdogTask: Task<Void, Never>?
+    private var rotationCompletionTask, rotationWatchdogTask: Task<Void, Never>?
     private var rotationGeneration = 0
     private var didPrepareForDismantle = false
     private var didRegisterNavigationStopCompletion = false
@@ -223,9 +222,7 @@ import UIKit
         if isImmersivePlayback
             || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
                 containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
-        {
-            return .disabled
-        }
+        { return .disabled }
         return .automatic
     }
     override func viewDidLoad() {
@@ -275,9 +272,7 @@ import UIKit
                     to: navigationController?.navigationBar,
                     driver: contentController.contentModel.contentState.sheetDriver)
                 contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: false)
-            } else if usesTransparentNavigationBar {
-                navigationBarTouchPassthrough.reapplyIfNeeded()
-            }
+            } else if usesTransparentNavigationBar { navigationBarTouchPassthrough.reapplyIfNeeded() }
             contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: false)
         }
         if isViewActive, !rotationCoordinator.isTransitioning {
@@ -307,9 +302,7 @@ import UIKit
         contentController.setSecondaryContentMounted(true)
         if rotationCoordinator.isTransitioning {
             recoverInterruptedRotationIfNeeded(reason: "viewDidAppear")
-        } else {
-            contentController.recoverStableLayout()
-        }
+        } else { contentController.recoverStableLayout() }
         updateOrientationLock()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
         awaitsSystemBackTransitionCompletion = false
@@ -321,9 +314,7 @@ import UIKit
                 to: navigationController?.navigationBar, driver: contentController.contentModel.contentState.sheetDriver
             )
             contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
-        } else if usesTransparentNavigationBar {
-            navigationBarTouchPassthrough.begin(in: navigationController)
-        }
+        } else if usesTransparentNavigationBar { navigationBarTouchPassthrough.begin(in: navigationController) }
         contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: true)
         contentController.setBackgroundRenderFreezeActive(false)
     }
@@ -372,9 +363,7 @@ import UIKit
         isViewActive = false
         let isLeavingHierarchy = isRemovedOrLeavingNavigationHierarchy
         if NativePlaybackControlsExperiment.stored(), !isLeavingHierarchy, isCoveredByNativePlayerFullscreenPresentation
-        {
-            return
-        }
+        { return }
         if isLeavingHierarchy {
             NativeFullscreenOrientationLease.shared.cancel()
             contentController.viewModel.markExitingVideoDetailRoute()
@@ -472,9 +461,7 @@ import UIKit
                 }
                 _ = attemptHandoff()
             }
-        } else {
-            _ = attemptHandoff()
-        }
+        } else { _ = attemptHandoff() }
         transitionCoordinator.animate(alongsideTransition: nil) { [weak self] context in
             guard !context.isCancelled else {
                 self?.contentController.viewModel.clearExitingVideoDetailRoute()
@@ -504,9 +491,7 @@ import UIKit
         releaseSystemBackGestureOwnership()
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
             contentController.setBackgroundRenderFreezeActive(false)
-        } else {
-            contentController.setBackgroundRenderFreezeActive(true)
-        }
+        } else { contentController.setBackgroundRenderFreezeActive(true) }
     }
     func prepareForDismantle() {
         guard !didPrepareForDismantle else { return }
@@ -544,9 +529,7 @@ import UIKit
         let toLandscape: Bool
         if targetTreatsLandscapeAsSplitDetail {
             toLandscape = rotationCoordinator.isLandscape
-        } else {
-            toLandscape = size.width > size.height
-        }
+        } else { toLandscape = size.width > size.height }
         let splitRotationAction = AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
             from: view.bounds.size, to: size, isCurrentlyInPlaceFullscreen: rotationCoordinator.isInPlaceFullscreen,
             isCurrentlyPortraitFullscreen: rotationCoordinator.isPortraitFullscreen,
@@ -707,9 +690,7 @@ import UIKit
     }
     private func shouldUseImmersiveChrome(for containerSize: CGSize, isLandscapeFullscreen: Bool) -> Bool {
         if isLandscapeFullscreen || rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen
-        {
-            return true
-        }
+        { return true }
         let resolvedHorizontalSizeClass: UserInterfaceSizeClass? =
             traitCollection.horizontalSizeClass == .compact ? .compact : .regular
         return AdaptiveLayoutPolicy.videoDetailMode(
@@ -766,9 +747,7 @@ import UIKit
                 ?? (toLandscape ? .landscapeRight : .portrait)
             if let pending = self.rotationCoordinator.finishSystemTransition(
                 toLandscape: toLandscape, currentOrientation: currentOrientation)
-            {
-                self.rotationCoordinator.requestGeometryUpdate(to: pending, in: self.view.window?.windowScene)
-            }
+            { self.rotationCoordinator.requestGeometryUpdate(to: pending, in: self.view.window?.windowScene) }
             self.contentController.finishSystemRotation()
             self.setImmersivePlayback(
                 self.shouldUseImmersiveChrome(
@@ -808,9 +787,7 @@ import UIKit
     private var resolvedLandscapeForRecovery: Bool {
         if AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
             containerSize: view.bounds.size, traitCollection: traitCollection, adaptiveEnabled: true)
-        {
-            return rotationCoordinator.isLandscape
-        }
+        { return rotationCoordinator.isLandscape }
         return VideoDetailRotationRecoveryPolicy().resolvesLandscape(
             interfaceOrientation: view.window?.windowScene?.effectiveGeometry.interfaceOrientation,
             fallbackBounds: view.bounds.size)
@@ -858,9 +835,7 @@ import UIKit
                     self.awaitsSystemBackTransitionCompletion = false
                     self.contentController.setSystemBackGestureActive(false)
                 }
-            } else if !awaitsSystemBackTransitionCompletion {
-                contentController.setSystemBackGestureActive(false)
-            }
+            } else if !awaitsSystemBackTransitionCompletion { contentController.setSystemBackGestureActive(false) }
         default: break
         }
     }

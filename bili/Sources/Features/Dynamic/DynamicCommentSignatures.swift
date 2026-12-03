@@ -5,15 +5,9 @@ nonisolated struct DynamicCommentListSignature: Equatable {
 
 nonisolated struct DynamicCommentSignature: Equatable {
     let id: Int
-    let parentID: Int?
-    let dialogID: Int?
-    let authorName: String?
-    let avatar: String?
-    let message: String?
-    let like: Int?
-    let ctime: Int?
-    let replyCount: Int?
-    let likeState: Int?
+    let parentID, dialogID: Int?
+    let authorName, avatar, message: String?
+    let like, ctime, replyCount, likeState: Int?
     let pictureURLs: [String]
     let replyPreviews: [DynamicCommentReplyPreviewSignature]
     init(_ comment: Comment) {
@@ -35,8 +29,7 @@ nonisolated struct DynamicCommentSignature: Equatable {
 
 nonisolated struct DynamicCommentReplyPreviewSignature: Equatable {
     let id: Int
-    let authorName: String?
-    let message: String?
+    let authorName, message: String?
     init(_ comment: Comment) {
         id = comment.id
         authorName = comment.member?.uname

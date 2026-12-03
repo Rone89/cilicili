@@ -5,9 +5,7 @@ extension VideoDetailViewModel {
         guard !isPlaybackInvalidatedForNavigation, !isPlaybackTerminatedForNavigation else { return }
         if playbackContentMode == .audioOnly {
             handleVideoListenPlaybackEnded()
-        } else {
-            handleStandardVideoPlaybackEnded()
-        }
+        } else { handleStandardVideoPlaybackEnded() }
     }
     func handleStandardVideoPlaybackEnded() {
         guard playbackContentMode == .video, !isPlaybackInvalidatedForNavigation, !isPlaybackTerminatedForNavigation
@@ -57,9 +55,7 @@ extension VideoDetailViewModel {
             let pgcSeason: PgcSeasonInfo?
             if needsPgcSeasonLoad {
                 pgcSeason = await self.resolvedPgcSeasonInfoIfNeeded()
-            } else {
-                pgcSeason = self.cachedPgcSeasonInfoForCurrentVideo
-            }
+            } else { pgcSeason = self.cachedPgcSeasonInfoForCurrentVideo }
             if needsRelatedLoad { await self.loadRelated(forceRefresh: false) }
             guard !Task.isCancelled, self.playbackCompletionTaskToken == token, self.playbackContentMode == .video,
                 !self.isPlaybackInvalidatedForNavigation, !self.isPlaybackTerminatedForNavigation,

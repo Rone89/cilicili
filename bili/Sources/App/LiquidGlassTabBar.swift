@@ -111,9 +111,7 @@ private struct BiliGlassEffectModifier<GlassShape: Shape>: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26, *) {
             content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
-        } else {
-            content.background(.ultraThinMaterial, in: shape)
-        }
+        } else { content.background(.ultraThinMaterial, in: shape) }
     }
 }
 
@@ -124,9 +122,7 @@ private struct BiliRegularGlassEffectModifier<GlassShape: Shape>: ViewModifier {
         if #available(iOS 26, *) {
             content.glassEffect(
                 .regular.tint(Color(.systemBackground).opacity(0.18)).interactive(interactive), in: shape)
-        } else {
-            content.background(.ultraThinMaterial, in: shape)
-        }
+        } else { content.background(.ultraThinMaterial, in: shape) }
     }
 }
 
@@ -190,9 +186,7 @@ struct TopScrollEdgeEffect: ViewModifier {
                 scrollState.contentOffsetY = contentOffsetY
                 updateNavigationTitleVisibility()
             }.onChange(of: navigationTitleHideDistance) { _, _ in updateNavigationTitleVisibility() }
-        } else {
-            nativeStyledContent(content)
-        }
+        } else { nativeStyledContent(content) }
     }
     private func updateNavigationTitleVisibility() {
         guard !isPresented else { return }
@@ -231,8 +225,7 @@ private struct RootFloatingNavigationTitleModifier<Accessory: View>: ViewModifie
 
 private struct RootFloatingNavigationTitle<Accessory: View>: View {
     let title: String
-    let isTitleHidden: Bool
-    let accessoryUsesFullWidth: Bool
+    let isTitleHidden, accessoryUsesFullWidth: Bool
     let accessory: () -> Accessory
     @ViewBuilder var body: some View {
         Group {

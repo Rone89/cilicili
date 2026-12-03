@@ -45,11 +45,9 @@ nonisolated enum StartupWBIHealthUpdate: Equatable, Sendable {
 
 actor StartupWBIHealthStore {
     private let failureThreshold: Int
-    private let failureWindow: TimeInterval
-    private let suppressionDuration: TimeInterval
+    private let failureWindow, suppressionDuration: TimeInterval
     private var consecutiveFailures = 0
-    private var lastFailureAt: TimeInterval?
-    private var suppressionUntil: TimeInterval?
+    private var lastFailureAt, suppressionUntil: TimeInterval?
     private var suppressionReason: String?
     init(
         failureThreshold: Int = PlaybackStartupRequestSchedulingPolicy.wbiFailureThreshold,
@@ -98,8 +96,7 @@ actor StartupWBIHealthStore {
 
 nonisolated struct StartupWBIRouteHintKey: Hashable, Sendable {
     let bvid: String
-    let cid: Int
-    let requestedQuality: Int
+    let cid, requestedQuality: Int
     let accountMID: Int?
     let credentialVersion: Int
 }
@@ -152,8 +149,7 @@ nonisolated enum StartupPlayURLRoute: String, CaseIterable, Hashable, Sendable {
 }
 
 nonisolated struct StartupPlayURLSchedulingDecision: Equatable, Sendable {
-    let primaryRoute: StartupPlayURLRoute?
-    let fallbackRoute: StartupPlayURLRoute?
+    let primaryRoute, fallbackRoute: StartupPlayURLRoute?
     static let race = StartupPlayURLSchedulingDecision(primaryRoute: nil, fallbackRoute: nil)
     var usesStaggeredFallback: Bool { primaryRoute != nil && fallbackRoute != nil }
     func preferringWBIForPiliPlus(piliPlusStyleEnabled: Bool, wbiAvailable: Bool) -> StartupPlayURLSchedulingDecision {
@@ -186,8 +182,7 @@ nonisolated struct StartupPlayURLSchedulingDecision: Equatable, Sendable {
 /// the caller and tests make the same route decision deterministically.
 nonisolated struct StartupPlayURLRoutingPlan: Equatable, Sendable {
     let schedulingDecision: StartupPlayURLSchedulingDecision
-    let shouldRaceWBI: Bool
-    let defersWebpageFallbackUntilWBIFailure: Bool
+    let shouldRaceWBI, defersWebpageFallbackUntilWBIFailure: Bool
     init(schedulingDecision: StartupPlayURLSchedulingDecision, shouldRaceWBI: Bool, piliPlusStyleEnabled: Bool) {
         self.schedulingDecision = schedulingDecision
         self.shouldRaceWBI = shouldRaceWBI
@@ -246,9 +241,7 @@ actor StartupPlayURLRoutePerformanceStore {
                 if acceptedSamples.count > sampleLimit {
                     acceptedSamples.removeFirst(acceptedSamples.count - sampleLimit)
                 }
-            } else {
-                rejectedCount = min(rejectedCount + 1, sampleLimit)
-            }
+            } else { rejectedCount = min(rejectedCount + 1, sampleLimit) }
         }
         func medianElapsedMilliseconds() -> Int? {
             guard !acceptedSamples.isEmpty else { return nil }
@@ -256,9 +249,7 @@ actor StartupPlayURLRoutePerformanceStore {
             return sorted[sorted.count / 2]
         }
     }
-    private let sampleLimit: Int
-    private let minimumAcceptedSamples: Int
-    private let minimumMedianAdvantageMilliseconds: Int
+    private let sampleLimit, minimumAcceptedSamples, minimumMedianAdvantageMilliseconds: Int
     private var statisticsByNetwork = [String: [StartupPlayURLRoute: RouteStatistics]]()
     init(sampleLimit: Int = 8, minimumAcceptedSamples: Int = 3, minimumMedianAdvantageMilliseconds: Int = 35) {
         self.sampleLimit = max(sampleLimit, 1)

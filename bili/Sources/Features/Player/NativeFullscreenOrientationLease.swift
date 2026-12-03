@@ -19,8 +19,7 @@ import UIKit
     private weak var orientationController: UIViewController?
     private var geometryObservation: NSKeyValueObservation?
     private var pendingRequestMask: UIInterfaceOrientationMask?
-    private var retryTask: Task<Void, Never>?
-    private var timeoutTask: Task<Void, Never>?
+    private var retryTask, timeoutTask: Task<Void, Never>?
     /// 租约正常释放（全屏退出回正到位）后的回调；`cancel()` 静默取消时不调用。
     var onRelease: (@MainActor () -> Void)?
     func beginEntry(

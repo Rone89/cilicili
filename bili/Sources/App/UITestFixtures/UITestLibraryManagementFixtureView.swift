@@ -14,8 +14,7 @@
         @State private var draftContentID = "fixture-A"
         @State private var composerGeneration = 0
         private let favorites: Bool
-        private let showsDetailMenu: Bool
-        private let showsCommentComposer: Bool
+        private let showsDetailMenu, showsCommentComposer: Bool
         init() {
             let args = ProcessInfo.processInfo.arguments
             favorites = args.contains("--library-favorites")
@@ -187,9 +186,7 @@
                 if paginated {
                     let pageVideos = page == 1 ? Array(videos.prefix(20)) : Array(videos.dropFirst(20))
                     data = ["medias": pageVideos.map(video), "has_more": page == 1 && videos.count > 20]
-                } else {
-                    data = ["medias": videos.map(video), "has_more": false]
-                }
+                } else { data = ["medias": videos.map(video), "has_more": false] }
             case "/x/v3/fav/resource/batch-deal":
                 let retryFixture = ProcessInfo.processInfo.arguments.contains("--library-move-retry")
                 if let add = Int(body["add_media_ids"] ?? "") {

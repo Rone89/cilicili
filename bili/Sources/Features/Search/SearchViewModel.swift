@@ -141,8 +141,7 @@ extension BiliAPIClient: SearchAPIProviding {}
     private let api: any SearchAPIProviding
     private let historyDefaults: UserDefaults
     private let debouncer = TaskDebouncer()
-    private var activeSearchTask: Task<Void, Never>?
-    private var coverPrefetchTask: Task<Void, Never>?
+    private var activeSearchTask, coverPrefetchTask: Task<Void, Never>?
     private var page = 1
     private var lastKeyword = ""
     private var hasMore = false
@@ -247,9 +246,7 @@ extension BiliAPIClient: SearchAPIProviding {}
         activeSearchTask = task
         await withTaskCancellationHandler {
             await task.value
-        } onCancel: {
-            task.cancel()
-        }
+        } onCancel: { task.cancel() }
     }
     func searchHotSearch(_ item: HotSearchItem) async {
         selectedScope = .video

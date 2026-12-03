@@ -9,8 +9,7 @@ nonisolated struct VideoDetailCommentReplyDisplaySignature: Equatable {
     }
     struct Reply: Equatable {
         let id: Int
-        let parentID: Int?
-        let dialogID: Int?
+        let parentID, dialogID: Int?
         let message: String?
         init(_ reply: Comment) {
             id = reply.id

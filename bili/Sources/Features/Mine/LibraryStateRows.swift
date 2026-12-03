@@ -23,8 +23,7 @@ struct LibraryLoadMoreTriggerRow: View {
 }
 
 struct LibraryErrorRow: View {
-    let title: String
-    let message: String
+    let title, message: String
     let retry: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

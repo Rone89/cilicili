@@ -50,8 +50,7 @@ final class DynamicRichTextInteractionTests: XCTestCase {
             for index in baselines.indices {
                 XCTAssertEqual(baselines[index] - offBaselines[index], CGFloat(index + 1) * 3, accuracy: 0.01)
             }
-            var offBounds: CGRect?
-            var onBounds: CGRect?
+            var offBounds, onBounds: CGRect?
             offRender.enumerateAttribute(.attachment, in: fullRange(in: offRender)) { value, _, _ in
                 if let attachment = value as? NSTextAttachment { offBounds = attachment.bounds }
             }
@@ -84,9 +83,7 @@ final class DynamicRichTextInteractionTests: XCTestCase {
                         accuracy: 1)
                     if count > 6 {
                         XCTAssertGreaterThan(expandedLabel.bounds.height, collapsedLabel.bounds.height)
-                    } else {
-                        XCTAssertEqual(expandedLabel.bounds.height, collapsedLabel.bounds.height)
-                    }
+                    } else { XCTAssertEqual(expandedLabel.bounds.height, collapsedLabel.bounds.height) }
                 }
                 let wrapped = DynamicAttributedTextInput.dynamicFeedBody(
                     segments: [.text(String(repeating: "长正文自动换行。", count: 40))], emoteSize: 23, maxLines: 6

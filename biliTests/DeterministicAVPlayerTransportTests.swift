@@ -816,9 +816,7 @@ private struct DeterministicDASHPlaybackFixture {
                 size = exact
             } else if size32 == 0 {
                 size = data.count - offset
-            } else {
-                size = size32
-            }
+            } else { size = size32 }
             guard size >= 8, offset + size <= data.count else {
                 throw PlaybackFixtureError.writer(
                     "invalid MP4 box type=\(type) size=\(size) offset=\(offset) length=\(data.count)")
@@ -893,14 +891,12 @@ private struct FixtureFragmentedTrack {
 }
 
 private struct FixtureSegmentBase {
-    let initialization: String
-    let index: String
+    let initialization, index: String
 }
 
 private struct FixtureMP4Box {
     let type: String
-    let offset: Int
-    let size: Int
+    let offset, size: Int
 }
 
 extension Data {
@@ -1008,9 +1004,7 @@ private final class DeterministicRangeFixtureServer: @unchecked Sendable {
                 self.send(
                     Data("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8),
                     to: connection)
-            } else {
-                self.receiveRequest(from: connection, accumulated: requestData)
-            }
+            } else { self.receiveRequest(from: connection, accumulated: requestData) }
         }
     }
     private func respond(to connection: NWConnection, requestData: Data) {

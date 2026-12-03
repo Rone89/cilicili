@@ -15,9 +15,7 @@ struct DynamicPGCRouteLink: View {
                 }.buttonStyle(.plain).accessibilityHint("打开对应番剧分集")
             } else if let url = pgc.jumpURL {
                 AppLinkButton(url: url) { DynamicPGCPreview(pgc: pgc, compact: compact) }.accessibilityHint("打开番剧链接")
-            } else {
-                DynamicPGCPreview(pgc: pgc, compact: compact)
-            }
+            } else { DynamicPGCPreview(pgc: pgc, compact: compact) }
         }.accessibilityIdentifier("dynamic.pgc.card.\(pgc.episodeID ?? pgc.seasonID ?? 0)").navigationDestination(
             item: $selectedRoute
         ) { route in PgcSeasonPlaybackRouteView(route: route) }

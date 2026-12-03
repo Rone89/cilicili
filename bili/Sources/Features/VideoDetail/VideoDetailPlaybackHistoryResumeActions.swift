@@ -11,9 +11,7 @@ extension VideoDetailViewModel {
             if pendingPlaybackHistoryResumeTime == nil,
                 let resumeTime = libraryStore.localPlaybackResumeTime(
                     for: detail, cid: cid, duration: resumeDurationHint(for: cid))
-            {
-                setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            }
+            { setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid) }
             return false
         }
         if redirectToHistoryCIDIfNeeded(data.lastPlayCID, currentCID: cid) { return true }
@@ -23,9 +21,7 @@ extension VideoDetailViewModel {
         let minimumProgress = playbackHistoryResumeMinimumProgress
         if let localProgress = libraryStore.localPlaybackProgress(for: detail, duration: historyResumeDurationHint),
             redirectToHistoryCIDIfNeeded(localProgress.cid, currentCID: cid)
-        {
-            return true
-        }
+        { return true }
         if let resumeTime = libraryStore.localPlaybackResumeTime(
             for: detail, cid: cid, duration: historyResumeDurationHint)
         {
@@ -102,9 +98,7 @@ extension VideoDetailViewModel {
         let targetCID = matchingHistoryCID(history.lastPlayCid) ?? currentCID
         if let resumeTime = history.resumeTime(
             duration: historyResumeDurationHint, minimumProgress: playbackHistoryResumeMinimumProgress)
-        {
-            setPendingPlaybackHistoryResumeTime(resumeTime, cid: targetCID)
-        }
+        { setPendingPlaybackHistoryResumeTime(resumeTime, cid: targetCID) }
         if targetCID != currentCID { selectedCID = targetCID }
     }
     /// 历史晚到校正：播放器已创建时只校正同一分 P，且用户未手动 seek、

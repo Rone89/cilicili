@@ -18,8 +18,7 @@ struct PlayerPerformanceOverlay: View {
     @ObservedObject var diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore
     let playerViewModel: PlayerStateViewModel?
     let experimentSnapshot: VideoDetailPerformanceExperimentSnapshot
-    let panelWidth: CGFloat
-    let maximumHeight: CGFloat
+    let panelWidth, maximumHeight: CGFloat
     init(
         diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore, playerViewModel: PlayerStateViewModel?,
         experimentSnapshot: VideoDetailPerformanceExperimentSnapshot = VideoDetailPerformanceExperimentSnapshot(),

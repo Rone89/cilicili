@@ -6,8 +6,7 @@ struct PlaybackDetailScrollAdjustment: Equatable {
 }
 
 struct PlaybackDetailScrollPage<Content: View>: View {
-    let layoutWidth: CGFloat
-    let topInset: CGFloat
+    let layoutWidth, topInset: CGFloat
     let background: Color
     var scrollAdjustment: PlaybackDetailScrollAdjustment?
     let onScrollOffsetChange: ((CGFloat) -> Void)?
@@ -56,9 +55,7 @@ private struct PlaybackDetailScrollOffsetObserver: ViewModifier {
             } action: { _, offset in
                 onChange(offset)
             }
-        } else {
-            content
-        }
+        } else { content }
     }
 }
 
@@ -66,8 +63,7 @@ struct PlaybackDetailPlayerStage<Content: View, Player: View>: View {
     let screenSize: CGSize
     let showsContent: Bool
     let contentOpacity: Double
-    let allowsContentHitTesting: Bool
-    let showsFullscreenBackdrop: Bool
+    let allowsContentHitTesting, showsFullscreenBackdrop: Bool
     let background: Color
     let content: () -> Content
     let player: () -> Player

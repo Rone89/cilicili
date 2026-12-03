@@ -83,9 +83,7 @@ import UIKit
                 surfaceView.configureBoundsRefresh(for: viewModel)
                 surfaceView.invalidateVideoLayout()
                 viewModel.refreshSurfaceLayout()
-            } else {
-                viewModel.refreshSurfaceLayout()
-            }
+            } else { viewModel.refreshSurfaceLayout() }
         }
     }
     private static func makeSurfaceRoot(viewModel: PlayerStateViewModel, isPictureInPictureEnabled: Bool) -> AnyView {

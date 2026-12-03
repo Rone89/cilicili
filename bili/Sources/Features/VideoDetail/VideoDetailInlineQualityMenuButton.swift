@@ -21,9 +21,7 @@ struct VideoDetailInlineQualityMenuControl: View {
                     button.fixedSize(horizontal: true, vertical: false).frame(height: metrics.controlHeight)
                         .biliPlayerClearGlass(interactive: true, in: Capsule()).biliPlayerExpandedHitTarget(
                             metrics: metrics)
-                } else {
-                    button.fixedSize(horizontal: true, vertical: false).frame(height: metrics.controlHeight)
-                }
+                } else { button.fixedSize(horizontal: true, vertical: false).frame(height: metrics.controlHeight) }
             }
         }
     }

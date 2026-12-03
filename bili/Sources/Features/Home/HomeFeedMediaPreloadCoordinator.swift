@@ -9,9 +9,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
 @MainActor final class HomeFeedMediaPreloadCoordinator {
     let api: BiliAPIClient
     let libraryStore: LibraryStore
-    var imagePrefetchTask: Task<Void, Never>?
-    var imageLookaheadTask: Task<Void, Never>?
-    var playbackPreloadTask: Task<Void, Never>?
+    var imagePrefetchTask, imageLookaheadTask, playbackPreloadTask: Task<Void, Never>?
     var imagePrefetchProfile: HomeFeedCoverPrefetchProfile?
     var imageLookaheadRequest: HomeFeedImageLookaheadRequest?
     var imageLookaheadFeedRootBVID = ""

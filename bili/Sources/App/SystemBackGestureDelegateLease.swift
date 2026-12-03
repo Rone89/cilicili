@@ -3,8 +3,7 @@ import UIKit
 @MainActor final class SystemBackGestureDelegateLease {
     private weak var navigationController: UINavigationController?
     private weak var ownerObject: AnyObject?
-    private var inheritedEdgePopDelegate: UIGestureRecognizerDelegate?
-    private var inheritedContentPopDelegate: UIGestureRecognizerDelegate?
+    private var inheritedEdgePopDelegate, inheritedContentPopDelegate: UIGestureRecognizerDelegate?
     func acquire(in navigationController: UINavigationController, owner: UIGestureRecognizerDelegate) {
         let ownerObject = owner as AnyObject
         if self.navigationController !== navigationController || self.ownerObject !== ownerObject {
@@ -30,14 +29,10 @@ import UIKit
         }
         if let edgePopGesture = navigationController.interactivePopGestureRecognizer,
             Self.isOwned(edgePopGesture.delegate, by: ownerObject)
-        {
-            edgePopGesture.delegate = inheritedEdgePopDelegate
-        }
+        { edgePopGesture.delegate = inheritedEdgePopDelegate }
         if let contentPopGesture = navigationController.interactiveContentPopGestureRecognizer,
             Self.isOwned(contentPopGesture.delegate, by: ownerObject)
-        {
-            contentPopGesture.delegate = inheritedContentPopDelegate
-        }
+        { contentPopGesture.delegate = inheritedContentPopDelegate }
         reset()
     }
     private func reset() {

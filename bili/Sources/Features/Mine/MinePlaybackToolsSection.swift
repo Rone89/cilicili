@@ -48,19 +48,13 @@ struct MinePlaybackToolsSection: View {
                 }
             }.alert("AV1 硬解检测", isPresented: $isShowingAV1HardwareDecodeResult) {
                 Button("好", role: .cancel) {}
-            } message: {
-                Text(av1HardwareDecodeProbe.detail)
-            }
+            } message: { Text(av1HardwareDecodeProbe.detail) }
             NavigationLink {
                 PlayerPerformanceLogView()
-            } label: {
-                PlainSettingsNavigationRow(title: "启动链路性能日志", subtitle: "首帧、准备和缓冲", )
-            }
+            } label: { PlainSettingsNavigationRow(title: "启动链路性能日志", subtitle: "首帧、准备和缓冲", ) }
             NavigationLink {
                 PlaybackRecoveryTestSavedReportView()
-            } label: {
-                PlainSettingsNavigationRow(title: "自动恢复测试报告", subtitle: "查看并复制最近一轮自动测试结果")
-            }
+            } label: { PlainSettingsNavigationRow(title: "自动恢复测试报告", subtitle: "查看并复制最近一轮自动测试结果") }
             ForEach(Array(PlaybackPerformanceTestVideo.fixedSamples.enumerated()), id: \.element.id) { index, video in
                 NavigationLink {
                     PlaybackPerformanceTestVideoView(testVideo: video)

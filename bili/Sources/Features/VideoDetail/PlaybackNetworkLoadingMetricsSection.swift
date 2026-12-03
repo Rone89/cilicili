@@ -1,9 +1,7 @@
 import SwiftUI
 
 struct PlaybackNetworkLoadingMetricsSection: View {
-    let detailLoadElapsedMilliseconds: Int?
-    let playURLElapsedMilliseconds: Int?
-    let relatedElapsedMilliseconds: Int?
+    let detailLoadElapsedMilliseconds, playURLElapsedMilliseconds, relatedElapsedMilliseconds: Int?
     let playURLSource: String?
     let didRelatedLoadTimeOut: Bool
     var body: some View {

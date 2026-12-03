@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct VideoDetailRelatedListLayout {
-    let layoutWidth: CGFloat
-    let horizontalPadding: CGFloat
+    let layoutWidth, horizontalPadding: CGFloat
     init(layoutWidth: CGFloat, horizontalPadding: CGFloat = VideoDetailRelatedStyle.horizontalPadding) {
         self.layoutWidth = layoutWidth
         self.horizontalPadding = horizontalPadding

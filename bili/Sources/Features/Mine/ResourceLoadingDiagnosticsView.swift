@@ -38,9 +38,7 @@ struct ResourceLoadingDiagnosticsView: View {
             LabeledContent("已开启小功能", value: enabledFeatureCount.formatted() + " / 5")
         } header: {
             Text("功能状态")
-        } footer: {
-            Text("前四项为正式功能；断点续播预热仍可独立调整。")
-        }
+        } footer: { Text("前四项为正式功能；断点续播预热仍可独立调整。") }
     }
     private var firstScreenSection: some View {
         Section("首屏资源优先") {
@@ -54,9 +52,7 @@ struct ResourceLoadingDiagnosticsView: View {
             LabeledContent("进行中预取提权", value: snapshot.visibleImagePromotionCount.formatted())
         } header: {
             Text("屏幕图片提权")
-        } footer: {
-            Text("指原本在后台加载的图片，被屏幕中的图片请求接管优先级。")
-        }
+        } footer: { Text("指原本在后台加载的图片，被屏幕中的图片请求接管优先级。") }
     }
     private var requestSection: some View {
         Section("重复接口合并") {
@@ -111,12 +107,8 @@ struct ResourceLoadingDiagnosticsView: View {
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
                     didCopy = false
                 }
-            } label: {
-                Label(didCopy ? "已复制" : "复制测试数据", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-            }
-        } footer: {
-            Text("仅包含次数、耗时、缓存大小和功能状态，不包含链接、图片内容、账号、Cookie 或视频标题。")
-        }
+            } label: { Label(didCopy ? "已复制" : "复制测试数据", systemImage: didCopy ? "checkmark" : "doc.on.doc") }
+        } footer: { Text("仅包含次数、耗时、缓存大小和功能状态，不包含链接、图片内容、账号、Cookie 或视频标题。") }
     }
     private var featureStates: [(String, Bool)] {
         [

@@ -12,9 +12,7 @@ class H264PlaybackTestCase: XCTestCase {
     override func tearDown() {
         if let previousCodecPreference {
             UserDefaults.standard.set(previousCodecPreference, forKey: VideoCodecPreference.storageKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: VideoCodecPreference.storageKey)
-        }
+        } else { UserDefaults.standard.removeObject(forKey: VideoCodecPreference.storageKey) }
         super.tearDown()
     }
 }

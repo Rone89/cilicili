@@ -12,8 +12,7 @@ struct BiliPlayerViewRuntimeContextBuilder {
     let viewModel: PlayerStateViewModel
     let surfaceState: PlayerSurfaceStateModel
     let playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
-    let rotationTransitionSnapshotModel: PlayerRotationTransitionSnapshotModel
-    let seekTransitionSnapshotModel: PlayerRotationTransitionSnapshotModel
+    let rotationTransitionSnapshotModel, seekTransitionSnapshotModel: PlayerRotationTransitionSnapshotModel
     let appBackgroundRecoverySnapshotModel: PlayerRotationTransitionSnapshotModel
     let speedBoostModel: PlayerSpeedBoostModel
     let seekPreviewModel: PlayerSeekPreviewModel

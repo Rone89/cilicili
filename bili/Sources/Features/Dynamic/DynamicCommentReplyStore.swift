@@ -129,9 +129,7 @@ import Foundation
         if let existing = snapshot.replyThreads[comment.id] {
             if let focusReplyID, !existing.contains(where: { $0.id == focusReplyID }) {
                 // 需要按指定回复重新锚定加载第一页
-            } else {
-                return
-            }
+            } else { return }
         }
         let generation = nextReplyLoadGeneration(for: comment.id)
         updateSnapshot {
@@ -238,9 +236,7 @@ import Foundation
                 if let parentID, parentID != rootID, let parentIndex = existing.firstIndex(where: { $0.id == parentID })
                 {
                     existing.insert(submitted, at: parentIndex + 1)
-                } else {
-                    existing.insert(submitted, at: 0)
-                }
+                } else { existing.insert(submitted, at: 0) }
             }
             state.replyThreads[rootID] = existing
             if state.replyStates[rootID] == nil || state.replyStates[rootID] == .idle {
@@ -296,9 +292,7 @@ import Foundation
                     fetchedReplies.isEmpty ? filteredComments(comment.replies ?? []) : uniqueComments(fetchedReplies)
                 if let focusReplyID, !replies.contains(where: { $0.id == focusReplyID }),
                     let preview = filteredComments(comment.replies ?? []).first(where: { $0.id == focusReplyID })
-                {
-                    replies.append(preview)
-                }
+                { replies.append(preview) }
             } else {
                 let existingReplies = filteredComments(snapshot.replyThreads[comment.id] ?? comment.replies ?? [])
                 existingCount = existingReplies.count
@@ -312,14 +306,10 @@ import Foundation
                 $0.replyPages[comment.id] = nextPage
                 if hasMore, let nextOffset = page.cursor?.effectiveNext {
                     $0.replyOffsets[comment.id] = nextOffset
-                } else {
-                    $0.replyOffsets[comment.id] = nil
-                }
+                } else { $0.replyOffsets[comment.id] = nil }
                 if let foldCard = page.foldCard {
                     $0.replyFoldCards[comment.id] = foldCard
-                } else if reset {
-                    $0.replyFoldCards[comment.id] = nil
-                }
+                } else if reset { $0.replyFoldCards[comment.id] = nil }
                 $0.replyHasMore[comment.id] = hasMore
                 $0.replyStates[comment.id] = .loaded
             }

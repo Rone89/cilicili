@@ -83,9 +83,7 @@ struct LiveRoomDetailView: View {
                 if !holder.transferredToMiniPlayer,
                     !holder.transferToMiniPlayerIfPossible(
                         room: seedRoom, api: dependencies.api, libraryStore: dependencies.libraryStore)
-                {
-                    holder.viewModel?.stopPlaybackForNavigation()
-                }
+                { holder.viewModel?.stopPlaybackForNavigation() }
             })
     }
     private func configureAndStartPlaybackIfNeeded() {
@@ -137,9 +135,7 @@ private struct LiveRoomNavigationExitObserver: UIViewControllerRepresentable {
                     guard !context.isCancelled else { return }
                     Task { @MainActor [weak self] in self?.onConfirmedNavigationExit() }
                 }
-            } else {
-                onConfirmedNavigationExit()
-            }
+            } else { onConfirmedNavigationExit() }
         }
         private var isRemovedOrLeavingNavigationHierarchy: Bool {
             if navigationController?.isBeingDismissed == true { return true }

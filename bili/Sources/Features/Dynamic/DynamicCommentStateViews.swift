@@ -1,9 +1,7 @@
 import SwiftUI
 
 struct DynamicCommentPlainEmptyStateView: View {
-    let title: String
-    let systemImage: String
-    let message: String
+    let title, systemImage, message: String
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: systemImage).font(.system(size: 28, weight: .semibold)).foregroundStyle(.secondary)

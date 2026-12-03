@@ -13,9 +13,7 @@ extension VideoDetailViewModel {
         }
         if let fallbackSignpostMessage = await applyPlayURLFailureFallbackIfNeeded(
             error, cid: cid, page: page, mode: mode, deferredPlayableFallback: deferredPlayableFallback)
-        {
-            return .handled(signpostMessage: fallbackSignpostMessage)
-        }
+        { return .handled(signpostMessage: fallbackSignpostMessage) }
         handlePlayURLFailure(error)
         return .handled(signpostMessage: "bvid=\(detail.bvid) failed \(error.localizedDescription)")
     }

@@ -32,9 +32,7 @@ struct VideoDetailTransientToast: Equatable {
             scheduleRenderStoreSync(.playback)
             if playURLState.isLoading {
                 beginPlaybackStartupAttempt()
-            } else if case .failed = playURLState {
-                finishPlaybackStartupWaiters(with: .failed)
-            }
+            } else if case .failed = playURLState { finishPlaybackStartupWaiters(with: .failed) }
         }
     }
     @Published var isSwitchingPlayQuality = false { didSet { scheduleRenderStoreSync(.playback) } }
@@ -51,8 +49,7 @@ struct VideoDetailTransientToast: Equatable {
     @Published var selectedVideoListenAudioPreferenceKey: String?
     var automaticVideoListenAudioVariantID: String?
     var failedVideoListenAudioVariantIDs = Set<String>()
-    var pendingVideoListenPlaybackIntent: Bool?
-    var pendingAutomaticPlaybackIntent: Bool?
+    var pendingVideoListenPlaybackIntent, pendingAutomaticPlaybackIntent: Bool?
     var autoPlayRelatedVisitedKeys = Set<String>()
     var playbackCompletionTask: Task<Void, Never>?
     var playbackCompletionTaskToken: UUID?

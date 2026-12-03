@@ -32,8 +32,7 @@ struct VideoRotationFrameReport: Identifiable, Equatable {
 
 @MainActor final class VideoRotationFrameProbe: NSObject {
     private struct Sample {
-        let elapsedMilliseconds: Double
-        let frameMilliseconds: Double
+        let elapsedMilliseconds, frameMilliseconds: Double
     }
     private struct ProbeEvent {
         let elapsedMilliseconds: Double
@@ -41,8 +40,7 @@ struct VideoRotationFrameReport: Identifiable, Equatable {
     }
     private var displayLink: CADisplayLink?
     private var finishTask: Task<Void, Never>?
-    private var metricsID: String?
-    private var title: String?
+    private var metricsID, title: String?
     private var startTimestamp: CFTimeInterval = 0
     private var previousFrameTimestamp: CFTimeInterval?
     private var samples = [Sample]()

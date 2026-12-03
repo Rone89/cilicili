@@ -91,10 +91,7 @@ nonisolated enum ArticleTextAlignment: Hashable, Sendable {
 
 nonisolated struct ArticleTextRun: Hashable, Sendable {
     let text: String
-    let isBold: Bool
-    let isItalic: Bool
-    let isStrikethrough: Bool
-    let isCode: Bool
+    let isBold, isItalic, isStrikethrough, isCode: Bool
     let linkURL: URL?
     init(
         text: String, isBold: Bool = false, isItalic: Bool = false, isStrikethrough: Bool = false, isCode: Bool = false,
@@ -128,11 +125,7 @@ nonisolated enum ArticleBlock: Identifiable, Hashable, Sendable {
 }
 
 nonisolated struct ArticleStats: Hashable, Sendable {
-    let viewCount: Int?
-    let likeCount: Int?
-    let favoriteCount: Int?
-    let replyCount: Int?
-    let coinCount: Int?
+    let viewCount, likeCount, favoriteCount, replyCount, coinCount: Int?
 }
 
 nonisolated struct ArticleDetail: Hashable, Sendable {

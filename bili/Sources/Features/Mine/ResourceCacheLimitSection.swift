@@ -16,8 +16,6 @@ struct ResourceCacheLimitSection: View {
             }.pickerStyle(.menu).disabled(!isCacheLimitEnabled)
             Button(action: applyLimit) { MineSettingsLabel("立即应用上限", systemImage: "gauge.with.dots.needle.50percent") }
                 .disabled(!isCacheLimitEnabled)
-        } header: {
-            MineSettingsSectionHeader("缓存上限", info: "超过上限时会自动优先清理视频分片和图片磁盘缓存，再清理 API、字幕/弹幕等可重新获取的缓存。")
-        }
+        } header: { MineSettingsSectionHeader("缓存上限", info: "超过上限时会自动优先清理视频分片和图片磁盘缓存，再清理 API、字幕/弹幕等可重新获取的缓存。") }
     }
 }

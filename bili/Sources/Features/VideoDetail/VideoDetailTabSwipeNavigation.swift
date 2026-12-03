@@ -43,8 +43,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         guard allowsSystemBackGesture(swipeTabSwitchEnabled: swipeTabSwitchEnabled, selectedTab: selectedTab) else {
             return false
         }
-        let dx: CGFloat
-        let dy: CGFloat
+        let dx, dy: CGFloat
         if let velocity, abs(velocity.x) >= 40 || abs(velocity.y) >= 40 {
             dx = velocity.x
             dy = velocity.y
@@ -119,9 +118,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
             baseOffset = 0
         } else if tab == .detail {
             baseOffset = -width
-        } else {
-            baseOffset = width
-        }
+        } else { baseOffset = width }
         return baseOffset + dragOffset
     }
 }
@@ -389,8 +386,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
     private let contentFrame: () -> CGRect
     private let onPrepareTargetScrollOffset: (VideoDetailContentTab) -> CGFloat?
     private let onCommitTab: (VideoDetailContentTab) -> Void
-    private var activeDragStartTab: VideoDetailContentTab?
-    private var activeDragTargetTab: VideoDetailContentTab?
+    private var activeDragStartTab, activeDragTargetTab: VideoDetailContentTab?
     private var activeDragCurrentOffset: CGFloat = 0
     init(
         driver: VideoDetailTabSwipeDriver, isEnabled: @escaping () -> Bool,
@@ -533,9 +529,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         while let current = cursor, current !== hostView {
             if current is UISlider || current is UISegmentedControl || current is UIToolbar
                 || current is UINavigationBar
-            {
-                return true
-            }
+            { return true }
             if let scrollView = current as? UIScrollView, isHorizontallyScrollable(scrollView) { return true }
             cursor = current.superview
         }
@@ -555,8 +549,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
     private(set) var isSystemBackGestureActive = false
     private var isTouchActive = false
     private var didCurrentTouchExceedTapSlop = false
-    private var lastSuppressedTouchEndTimestamp: TimeInterval?
-    private var lastSystemBackGestureEndTimestamp: TimeInterval?
+    private var lastSuppressedTouchEndTimestamp, lastSystemBackGestureEndTimestamp: TimeInterval?
     init(now: @escaping () -> TimeInterval = { CACurrentMediaTime() }) { self.now = now }
     func attach(tabSwipeDriver: VideoDetailTabSwipeDriver) { self.tabSwipeDriver = tabSwipeDriver }
     func beginTouch() {
@@ -568,9 +561,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
     func recordTouchMovement(maxHorizontalTravel: CGFloat, maxTotalTravel: CGFloat) {
         if maxHorizontalTravel > VideoDetailTabSwipeNavigationPolicy.tapCancelHorizontalTravelThreshold
             || maxTotalTravel > VideoDetailTabSwipeNavigationPolicy.tapCancelTotalTravelThreshold
-        {
-            didCurrentTouchExceedTapSlop = true
-        }
+        { didCurrentTouchExceedTapSlop = true }
     }
     func endTouch() {
         isTouchActive = false

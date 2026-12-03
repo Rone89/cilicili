@@ -1,17 +1,8 @@
 import SwiftUI
 
 nonisolated struct VideoCardDisplayModel: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let authorName: String
-    let viewText: String
-    let durationText: String
-    let publishTimeText: String
-    let recommendReasonText: String
-    let metadataSummaryText: String
-    let coverURL: URL?
-    let largeCoverURL: URL?
-    let sourceCoverURL: URL?
+    let id, title, authorName, viewText, durationText, publishTimeText, recommendReasonText, metadataSummaryText: String
+    let coverURL, largeCoverURL, sourceCoverURL: URL?
     let avatarURLString: String?
     let coverAspectRatio: CGFloat
     init(video: VideoItem) {

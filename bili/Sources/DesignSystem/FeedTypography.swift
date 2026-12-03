@@ -218,9 +218,7 @@ private struct AppTypographyModifier: ViewModifier {
     func body(content: Content) -> some View {
         if role.usesScaledCustomBase {
             content.font(Font(role.uiFont(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)))
-        } else {
-            content.font(role.nativeFont())
-        }
+        } else { content.font(role.nativeFont()) }
     }
 }
 
@@ -263,8 +261,7 @@ enum FeedTypography {
 
 private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
     nonisolated private struct Metrics: Equatable, Sendable {
-        let leadingMargin: CGFloat
-        let trailingChromeClearance: CGFloat
+        let leadingMargin, trailingChromeClearance: CGFloat
     }
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var metrics: Metrics?

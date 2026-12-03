@@ -137,8 +137,7 @@ nonisolated struct HomeRecommendFeedbackEvent: Codable, Equatable, Identifiable,
     let title: String
     let index: Int?
     let occurredAt: Date
-    let progress: TimeInterval?
-    let duration: TimeInterval?
+    let progress, duration: TimeInterval?
     init(
         kind: HomeRecommendFeedbackKind, source: HomeRecommendFeedSourcePreference?, video: VideoItem, index: Int?,
         occurredAt: Date, progress: TimeInterval? = nil, duration: TimeInterval? = nil

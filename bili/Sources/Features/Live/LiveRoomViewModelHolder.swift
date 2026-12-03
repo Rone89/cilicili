@@ -87,9 +87,7 @@ private struct LiveRoomToolbarSnapshot: Equatable {
     let title: String
     let anchorOwner: VideoOwner
     let liveTimeText: String?
-    let isLive: Bool
-    let isFollowingAnchor: Bool
-    let isMutatingAnchorFollow: Bool
+    let isLive, isFollowingAnchor, isMutatingAnchorFollow: Bool
     let anchorUIDForFollow: Int?
     let isShowingPortraitPlaybackSettings: Bool
     init(_ viewModel: LiveRoomViewModel) {

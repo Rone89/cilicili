@@ -33,10 +33,7 @@ nonisolated enum AccountMessageCategory: String, CaseIterable, Identifiable, Cod
 }
 
 nonisolated struct AccountMessageUnreadSummary: Equatable, Sendable {
-    let reply: Int
-    let mention: Int
-    let like: Int
-    let system: Int
+    let reply, mention, like, system: Int
     init(reply: Int = 0, mention: Int = 0, like: Int = 0, system: Int = 0) {
         self.reply = max(0, reply)
         self.mention = max(0, mention)
@@ -69,8 +66,7 @@ nonisolated struct AccountMessageUnreadSummary: Equatable, Sendable {
 }
 
 nonisolated struct AccountMessageCursor: Equatable, Sendable {
-    let id: Int?
-    let timestamp: Int?
+    let id, timestamp: Int?
     let isEnd: Bool
     init(id: Int?, timestamp: Int?, isEnd: Bool) {
         self.id = id
@@ -81,8 +77,7 @@ nonisolated struct AccountMessageCursor: Equatable, Sendable {
 }
 
 nonisolated struct AccountMessageLink: Equatable, Sendable {
-    let nativeURI: String?
-    let webURLString: String?
+    let nativeURI, webURLString: String?
     init(nativeURI: String? = nil, webURLString: String? = nil) {
         self.nativeURI = nativeURI?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyAccountMessageText
         self.webURLString = webURLString?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyAccountMessageText
@@ -95,8 +90,7 @@ nonisolated struct AccountMessageLink: Equatable, Sendable {
 
 nonisolated struct AccountMessageCommentTarget: Identifiable, Hashable, Sendable {
     let oid: String
-    let type: Int
-    let rootID: Int
+    let type, rootID: Int
     let secondaryID: Int?
     let originalURL: URL?
     var id: String { "\(type)-\(oid)-\(rootID)-\(secondaryID ?? 0)" }
@@ -119,9 +113,7 @@ nonisolated struct AccountMessageCommentThread: Equatable {
 }
 
 nonisolated struct AccountMessageUnavailableTarget: Identifiable, Equatable, Sendable {
-    let id: String
-    let title: String
-    let message: String
+    let id, title, message: String
     let originalURL: URL?
 }
 
@@ -196,12 +188,10 @@ nonisolated struct AccountMessageItem: Identifiable, Equatable, Sendable {
     let category: AccountMessageCategory
     let actors: [AccountMessageActor]
     let count: Int
-    let title: String
-    let body: String
+    let title, body: String
     let contextLines: [String]
     let timestamp: Date?
-    let timestampText: String?
-    let coverURLString: String?
+    let timestampText, coverURLString: String?
     let link: AccountMessageLink
     let isLatest: Bool
     var noticeState: Int?
@@ -272,8 +262,7 @@ nonisolated struct AccountPrivateMessageSession: Identifiable, Equatable, Sendab
     let timestamp: Date?
     var unreadCount: Int
     let lastMessageSequence: Int?
-    var isPinned: Bool
-    var isMuted: Bool
+    var isPinned, isMuted: Bool
     var id: Int { talkerID }
     var displayTime: String? { BiliFormatters.accountMessageDateTime(timestamp) }
 }
@@ -281,8 +270,7 @@ nonisolated struct AccountPrivateMessageSession: Identifiable, Equatable, Sendab
 nonisolated struct AccountPrivateMessage: Identifiable, Equatable, Sendable {
     let sequence: Int
     let messageKey: Int?
-    let messageType: Int
-    let senderID: Int
+    let messageType, senderID: Int
     let text: String
     let imageURLString: String?
     let routeURL: URL?
@@ -303,8 +291,7 @@ nonisolated struct AccountPrivateMessagePage: Equatable, Sendable {
 
 nonisolated struct AccountPrivateMessageImageUpload: Equatable, Sendable {
     let url: String
-    let width: Int
-    let height: Int
+    let width, height: Int
     let size: Double
 }
 
@@ -344,9 +331,7 @@ nonisolated enum AccountMessageRichTextParser {
                 append("查看动态", url: url, to: &segments)
             } else if let url = resolvedURL(raw) {
                 append("网页链接", url: url, to: &segments)
-            } else {
-                append(raw, url: nil, to: &segments)
-            }
+            } else { append(raw, url: nil, to: &segments) }
             location = NSMaxRange(match.range)
         }
         if location < source.length { append(source.substring(from: location), url: nil, to: &segments) }
@@ -382,9 +367,7 @@ nonisolated enum AccountMessageRichTextParser {
         if url == nil, !segments.isEmpty, segments.last?.url == nil {
             let previous = segments.removeLast()
             segments.append(AccountMessageTextSegment(text: previous.text + text, url: nil))
-        } else {
-            segments.append(AccountMessageTextSegment(text: text, url: url))
-        }
+        } else { segments.append(AccountMessageTextSegment(text: text, url: url)) }
     }
 }
 
@@ -424,9 +407,7 @@ nonisolated enum AccountMessageLinkResolver {
             }
             if let aid = queryValue(named: "aid", in: queryItems) ?? queryValue(named: "avid", in: queryItems)
                 ?? firstAVID(in: pathComponents) ?? firstNumericPathComponent(in: pathComponents)
-            {
-                return videoURL(path: "av\(aid)", queryItems: queryItems)
-            }
+            { return videoURL(path: "av\(aid)", queryItems: queryItems) }
         case "live":
             if let roomID = queryValue(named: "room_id", in: queryItems) ?? queryValue(named: "roomid", in: queryItems)
                 ?? firstNumericPathComponent(in: pathComponents)
@@ -487,9 +468,7 @@ nonisolated enum AccountMessageLinkResolver {
             if let enterURI = queryValue(named: "enterUri", in: queryItems)
                 ?? queryValue(named: "enter_uri", in: queryItems), let enterURL = URL(string: enterURI),
                 let destination = httpURL(forBiliNativeURL: enterURL)
-            {
-                return addingCommentAnchor(rootID: rootID, secondaryID: secondaryID, to: destination)
-            }
+            { return addingCommentAnchor(rootID: rootID, secondaryID: secondaryID, to: destination) }
             if type == 1 {
                 return videoURL(
                     path: "av\(subjectID)", queryItems: commentQueryItems(rootID: rootID, secondaryID: secondaryID))
@@ -596,9 +575,7 @@ nonisolated enum AccountMessageLinkResolver {
         let normalized: URL?
         if let url = URL(string: rawValue), let url = AppLinkRouter.normalizedHTTPURL(url) {
             normalized = url
-        } else {
-            normalized = AppLinkRouter.normalizedHTTPURLString(rawValue).flatMap(URL.init(string:))
-        }
+        } else { normalized = AppLinkRouter.normalizedHTTPURLString(rawValue).flatMap(URL.init(string:)) }
         return normalized.map(normalizedMessageURL)
     }
     private static func normalizedMessageURL(_ url: URL) -> URL {

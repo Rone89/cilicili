@@ -1,9 +1,6 @@
 nonisolated struct UserSeekRevealDeadline: Equatable, Sendable {
-    let targetTime: Double
-    let readySince: Double
-    let settleDelay: Double
-    let seekGeneration: Int
-    let surfaceGeneration: Int
+    let targetTime, readySince, settleDelay: Double
+    let seekGeneration, surfaceGeneration: Int
     var deadline: Double { readySince + settleDelay }
     init?(targetTime: Double, readySince: Double, settleDelay: Double, seekGeneration: Int, surfaceGeneration: Int) {
         let deadline = readySince + settleDelay

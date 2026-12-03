@@ -110,8 +110,7 @@ extension VideoDetailViewModel {
 }
 
 private struct StartupPlaybackQualityFeedbackDecision {
-    let status: String
-    let reason: String
+    let status, reason: String
     let shouldAvoidCDN: Bool
     let urlFeedbackStallPenalty: Int
 }

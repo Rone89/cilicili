@@ -14,9 +14,7 @@ struct PlaybackNetworkProbeSection: View {
                     title: "测速模式", value: snapshot.isWeakReferenceOnly ? "Host 裸探测弱参考" : "真实播放 URL 优先")
                 if let recommendation = snapshot.recommendedPreference,
                     let result = snapshot.result(for: recommendation)
-                {
-                    PlaybackNetworkDiagnosticRow(title: "测速指标", value: result.formattedMetricsSummary)
-                }
+                { PlaybackNetworkDiagnosticRow(title: "测速指标", value: result.formattedMetricsSummary) }
                 if snapshot.isWeakReferenceOnly {
                     Label(
                         "本次没有真实播放地址，只能判断 Host 是否有响应；403/959 是 CDN 拒绝裸探测，不代表真实播放失败。",
@@ -26,9 +24,7 @@ struct PlaybackNetworkProbeSection: View {
                 if !snapshot.results.isEmpty {
                     DisclosureGroup {
                         ForEach(snapshot.results.prefix(8)) { result in PlaybackNetworkProbeResultRow(result: result) }
-                    } label: {
-                        Label("测速排行", systemImage: "list.number")
-                    }
+                    } label: { Label("测速排行", systemImage: "list.number") }
                 }
                 if isPlaybackCDNProbeSnapshotExpired(snapshot) {
                     Label(

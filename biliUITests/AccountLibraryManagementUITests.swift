@@ -140,9 +140,7 @@ import XCTest
                 NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "已完成 20 项", "测试批次失败")
             ).firstMatch
             XCTAssertTrue(result.exists)
-        } else {
-            XCTAssertTrue(app.alerts.staticTexts["已完成 25 项"].exists)
-        }
+        } else { XCTAssertTrue(app.alerts.staticTexts["已完成 25 项"].exists) }
         if retry {
             let retryButton = app.alerts.buttons["library.manage.retry"].firstMatch
             XCTAssertTrue(retryButton.waitForExistence(timeout: 5))
@@ -161,9 +159,7 @@ import XCTest
             XCTAssertTrue(app.staticTexts["测试视频 21"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["测试视频 25"].exists)
             XCTAssertFalse(app.staticTexts["测试视频 1"].exists)
-        } else {
-            XCTAssertTrue(app.staticTexts["稍后再看里还没有视频"].waitForExistence(timeout: 5))
-        }
+        } else { XCTAssertTrue(app.staticTexts["稍后再看里还没有视频"].waitForExistence(timeout: 5)) }
     }
     func testLoggedOutHasNoManagementActions() {
         let app = launch(["--library-logged-out"])

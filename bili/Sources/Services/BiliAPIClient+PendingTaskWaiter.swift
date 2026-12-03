@@ -38,8 +38,6 @@ extension BiliAPIClient {
         Task(priority: .utility) { do { waiter.succeed(try await task.value) } catch { waiter.fail(error) } }
         return try await withTaskCancellationHandler {
             try await waiter.value()
-        } onCancel: {
-            waiter.fail(CancellationError())
-        }
+        } onCancel: { waiter.fail(CancellationError()) }
     }
 }

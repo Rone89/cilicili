@@ -1,14 +1,11 @@
 import Foundation
 
 nonisolated struct VideoDetailRelatedItemSignature: Equatable {
-    let id: String
-    let title: String
+    let id, title: String
     let coverURL: String?
-    let duration: Int?
-    let ownerID: Int?
+    let duration, ownerID: Int?
     let ownerName: String?
-    let viewCount: Int?
-    let pubdate: Int?
+    let viewCount, pubdate: Int?
     init(_ video: VideoItem) {
         id = video.id
         title = video.title

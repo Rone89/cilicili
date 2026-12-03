@@ -24,8 +24,6 @@ struct PlaybackNetworkBaselineCacheRows: View {
                 value:
                     "\(cacheSummary.image.memoryEntryCount) 张 · \(PlaybackNetworkDiagnosticFormat.formattedBytes(cacheSummary.image.diskUsage))"
             )
-        } else {
-            Text("正在读取缓存基线...").font(.caption).foregroundStyle(.secondary)
-        }
+        } else { Text("正在读取缓存基线...").font(.caption).foregroundStyle(.secondary) }
     }
 }

@@ -48,9 +48,7 @@ import Foundation
         let page: DynamicFeedData
         if feedKind == .all {
             page = try await DynamicFeedWarmCache.shared.page(api: api, identityKey: cacheIdentityKey)
-        } else {
-            page = try await api.fetchDynamicFeed(kind: feedKind, hostMID: hostMID)
-        }
+        } else { page = try await api.fetchDynamicFeed(kind: feedKind, hostMID: hostMID) }
         try validate(generation)
         return try await applyBatch(first: page, appending: false, generation: generation)
     }

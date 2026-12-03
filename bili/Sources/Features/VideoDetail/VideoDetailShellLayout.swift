@@ -12,14 +12,12 @@ import SwiftUI
     /// 暂停态播放器向上滑出屏幕后顶部系统导航栏收起态的默认高度（与 iOS 26/27 紧凑竖屏 `UINavigationBar` 一致，运行时优先采用实际导航栏高度）。
     static let pausedCollapsedBarHeight: CGFloat = 54
     let adaptiveMode: VideoDetailAdaptiveMode
-    let playerStageFrame: CGRect
-    let playerFrame: CGRect
+    let playerStageFrame, playerFrame: CGRect
     /// Scheduling canvas stays expanded while only the visible player window collapses.
     let danmakuCanvasSize: CGSize
     let contentFrame: CGRect
     let contentTopInset: CGFloat?
-    let usesFullscreenLayout: Bool
-    let usesDuoFoldedHorizontalBounds: Bool
+    let usesFullscreenLayout, usesDuoFoldedHorizontalBounds: Bool
     static func standardPlayerHeight(forWidth width: CGFloat) -> CGFloat { (max(width, 0) * 9 / 16).rounded() }
     static func supportsInteractiveCollapse(videoAspectRatio: CGFloat, isPlaybackActive: Bool = false) -> Bool {
         videoAspectRatio > 0 && isPlaybackActive
@@ -129,9 +127,7 @@ import SwiftUI
 
 @MainActor struct VideoDetailInteractiveScrollMetrics: Equatable {
     let scrollOffset: CGFloat
-    let collapseOffset: CGFloat
-    let contentOffset: CGFloat
-    let collapseDistance: CGFloat
+    let collapseOffset, contentOffset, collapseDistance: CGFloat
     init(scrollOffset: CGFloat, expandedPlayerHeight: CGFloat, minimumPlayerHeight: CGFloat) {
         let normalizedScrollOffset = max(scrollOffset, 0)
         let expandedHeight = max(expandedPlayerHeight, 0)

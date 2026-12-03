@@ -242,9 +242,7 @@ nonisolated struct LiveFeedCategory: Hashable {
             if let selectedCategory {
                 rooms = try await api.fetchLiveRooms(
                     parentAreaID: selectedCategory.parentID, areaID: selectedCategory.areaID, page: page)
-            } else {
-                rooms = try await api.fetchLiveRooms(page: page, refreshIndex: refreshIndex)
-            }
+            } else { rooms = try await api.fetchLiveRooms(page: page, refreshIndex: refreshIndex) }
             return (rooms, !rooms.isEmpty, nil)
         case .followed:
             let result = try await api.fetchFollowedLiveRooms(page: page, pageSize: pageSize)
@@ -296,9 +294,7 @@ nonisolated struct LiveFeedCategory: Hashable {
                 fallbackURL = URL(string: coverCandidates[1].biliCoverThumbnailURL(width: 420, height: 236))
             } else if let face = room.face?.normalizedBiliURL() {
                 fallbackURL = URL(string: face.biliAvatarThumbnailURL(size: 240))
-            } else {
-                fallbackURL = nil
-            }
+            } else { fallbackURL = nil }
             return (coverCandidates.joined(separator: "|"), RemoteImageSource(url: url, fallbackURL: fallbackURL))
         }
         guard let face = room.face?.normalizedBiliURL(), let url = URL(string: face.biliImageThumbnailURL(maxSide: 420))
@@ -309,14 +305,11 @@ nonisolated struct LiveFeedCategory: Hashable {
 
 private struct LiveRenderSnapshot: Equatable {
     let state: LoadingState
-    let isLoadingMore: Bool
-    let isRefreshing: Bool
+    let isLoadingMore, isRefreshing: Bool
     let loadMoreMessage: String?
     let roomCount: Int
-    let firstRoomID: Int?
-    let lastRoomID: Int?
-    let roomsRevision: Int
-    let accountRevision: Int
+    let firstRoomID, lastRoomID: Int?
+    let roomsRevision, accountRevision: Int
     init(_ viewModel: LiveViewModel) {
         state = viewModel.state
         isLoadingMore = viewModel.isLoadingMore

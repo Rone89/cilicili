@@ -65,9 +65,7 @@ nonisolated enum PlayerSurfaceVerticalAdjustmentPolicy {
             return .brightness
         } else if startLocationX < thirdWidth * 2 {
             return .fullscreenToggle
-        } else {
-            return .volume
-        }
+        } else { return .volume }
     }
     static func fullscreenSwipeDirection(
         verticalTranslation: CGFloat, isFullscreenActive: Bool, threshold: CGFloat = 36

@@ -32,9 +32,7 @@ import Foundation
             }
             if isEnabled {
                 await switchToLiveListenAudioStream(generation: switchGeneration)
-            } else {
-                await switchToLiveVideoStream(generation: switchGeneration)
-            }
+            } else { await switchToLiveVideoStream(generation: switchGeneration) }
         }
     }
     func refreshMetadataAndStreamsForAdoptedSession() {
@@ -56,15 +54,11 @@ import Foundation
             availableQualities = fetched.playableQualities
             if let matchedQuality = fetched.candidates.first(where: { $0.currentQN != nil })?.currentQN {
                 selectedQualityQN = matchedQuality
-            } else if let highestQuality = fetched.playableQualities.first?.qn {
-                selectedQualityQN = highestQuality
-            }
+            } else if let highestQuality = fetched.playableQualities.first?.qn { selectedQualityQN = highestQuality }
             let currentURL = playerViewModel?.videoStreamURL ?? playerViewModel?.audioStreamURL
             if let currentURL, let matchedIndex = streamCandidates.firstIndex(where: { $0.url == currentURL }) {
                 currentCandidateIndex = matchedIndex
-            } else {
-                currentCandidateIndex = 0
-            }
+            } else { currentCandidateIndex = 0 }
             updateStreamMenuItems()
             updateQualityMenuItems()
         }
@@ -73,9 +67,7 @@ import Foundation
         let roomID = roomID
         let wantsAudioPlayback = playerViewModel?.wantsAutoplay != false
         if cachedVideoStreamCandidates.isEmpty, streamCandidates.contains(where: { !$0.source.contains("only_audio") })
-        {
-            cachedVideoStreamCandidates = streamCandidates
-        }
+        { cachedVideoStreamCandidates = streamCandidates }
         let currentFallbackCandidate = resolvedFallbackLiveCandidate(preferringHLS: true)
         var targetCandidate: LiveStreamURLCandidate?
         let qualityRequest = selectedQualityQN == LiveStreamQuality.defaultPreferredQN ? nil : selectedQualityQN
@@ -147,9 +139,7 @@ import Foundation
             if let hls = streamCandidates.first(where: \.isLikelyHLS) { return hls }
             if streamCandidates.indices.contains(currentCandidateIndex),
                 streamCandidates[currentCandidateIndex].isLikelyHLS
-            {
-                return streamCandidates[currentCandidateIndex]
-            }
+            { return streamCandidates[currentCandidateIndex] }
         }
         if streamCandidates.indices.contains(currentCandidateIndex) { return streamCandidates[currentCandidateIndex] }
         if let first = streamCandidates.first { return first }

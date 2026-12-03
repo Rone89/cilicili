@@ -12,8 +12,7 @@ extension BiliAPIClient {
         let queryQuality = Self.piliPlusPrimaryProbeQuality(requestedQuality: requestedQuality)
         let stageStart = CACurrentMediaTime()
         var keysElapsed: Double?
-        var baseAttempt: PiliPlusWBIQualityAttempt?
-        var rescueAttempt: PiliPlusWBIQualityAttempt?
+        var baseAttempt, rescueAttempt: PiliPlusWBIQualityAttempt?
         do {
             let keysStart = CACurrentMediaTime()
             let keys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)

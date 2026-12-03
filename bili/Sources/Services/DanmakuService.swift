@@ -90,14 +90,8 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
     var allowsDanmakuOverlap: Bool
     var fontScale: Double
     var fontWeight: DanmakuFontWeightOption
-    var opacity: Double
-    var trackHeight: Double
-    var topPadding: Double
-    var bottomPadding: Double
-    var enablesFloating: Bool
-    var enablesTop: Bool
-    var enablesBottom: Bool
-    var blocksColorful: Bool
+    var opacity, trackHeight, topPadding, bottomPadding: Double
+    var enablesFloating, enablesTop, enablesBottom, blocksColorful: Bool
     var maxVisibleCount: Int
     nonisolated init(
         displayArea: DanmakuDisplayArea = .topHalf, allowsDanmakuOverlap: Bool = false, fontScale: Double = 1.0,
@@ -180,13 +174,10 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
 }
 
 nonisolated struct BiliInlineEmote: Hashable, Sendable {
-    let token: String
-    let url: String
-    let width: Double?
-    let height: Double?
+    let token, url: String
+    let width, height: Double?
     let size: Int?
-    let jumpURL: String?
-    let jumpTitle: String?
+    let jumpURL, jumpTitle: String?
     init(
         token: String, url: String, width: Double? = nil, height: Double? = nil, size: Int? = nil,
         jumpURL: String? = nil, jumpTitle: String? = nil
@@ -359,8 +350,7 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
 }
 
 nonisolated final class DanmakuXMLParser: NSObject, XMLParserDelegate {
-    private let cid: Int
-    private let maxItems: Int
+    private let cid, maxItems: Int
     private var items: [DanmakuItem] = []
     private var currentAttributes: [String: String]?
     private var currentText = ""
@@ -419,9 +409,7 @@ nonisolated final class DanmakuXMLParser: NSObject, XMLParserDelegate {
         let id: String
         if parts.count > 7, !parts[7].isEmpty {
             id = "\(cid)-\(parts[7])-\(elementIndex)"
-        } else {
-            id = "\(cid)-\(elementIndex)"
-        }
+        } else { id = "\(cid)-\(elementIndex)" }
         return DanmakuItem(id: id, time: max(0, time), mode: mode, fontSize: fontSize, color: color, text: trimmedText)
     }
 }
@@ -434,9 +422,7 @@ nonisolated struct DanmakuSegmentParseResult: Sendable {
 }
 
 nonisolated struct DanmakuSegmentProtobufParser {
-    private let cid: Int
-    private let segmentIndex: Int
-    private let maxItems: Int
+    private let cid, segmentIndex, maxItems: Int
     init(cid: Int, segmentIndex: Int, maxItems: Int = 6_000) {
         self.cid = cid
         self.segmentIndex = segmentIndex
@@ -459,18 +445,12 @@ nonisolated struct DanmakuSegmentProtobufParser {
                     let payloadRange = try reader.readLengthDelimitedRange()
                     if let item = try parseElement(
                         bytes: reader.storage, range: payloadRange, elementIndex: elementIndex)
-                    {
-                        items.append(item)
-                    }
+                    { items.append(item) }
                     elementIndex += 1
-                } else {
-                    try reader.skipField(wireType: wireType)
-                }
+                } else { try reader.skipField(wireType: wireType) }
             } else if fieldNumber == 2, wireType == ProtobufWireType.varint {
                 state = Int(try reader.readVarint())
-            } else {
-                try reader.skipField(wireType: wireType)
-            }
+            } else { try reader.skipField(wireType: wireType) }
         }
         return DanmakuSegmentParseResult(items: items, state: state)
     }
@@ -507,9 +487,7 @@ nonisolated struct DanmakuSegmentProtobufParser {
             itemID = "\(cid)-seg\(segmentIndex)-\(idString)"
         } else if let numericID {
             itemID = "\(cid)-seg\(segmentIndex)-\(numericID)"
-        } else {
-            itemID = "\(cid)-seg\(segmentIndex)-\(elementIndex)"
-        }
+        } else { itemID = "\(cid)-seg\(segmentIndex)-\(elementIndex)" }
         let item = DanmakuItem(
             id: itemID, time: TimeInterval(progressMilliseconds) / 1000, mode: mode, fontSize: fontSize, color: color,
             colorful: colorful, text: text)

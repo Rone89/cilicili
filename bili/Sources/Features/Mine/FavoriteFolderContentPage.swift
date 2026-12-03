@@ -27,9 +27,7 @@ struct FavoriteFolderContentPage: View {
                     Text("仅排序已加载的 \(items.count) 个内容").accessibilityIdentifier("library.favorite.sort.scope")
                 } else if let count = viewModel.favoriteFolders.first(where: { $0.id == folder.id })?.mediaCount
                     ?? folder.mediaCount
-                {
-                    Text("\(count) 个内容")
-                }
+                { Text("\(count) 个内容") }
             }
         }.modifier(
             AccountLibraryVideoManagementModifier(

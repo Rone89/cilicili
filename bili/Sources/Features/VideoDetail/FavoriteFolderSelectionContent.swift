@@ -12,8 +12,6 @@ struct FavoriteFolderSelectionContent: View {
             FavoriteFolderSelectionFailureSection(message: message, retry: retry)
         } else if folders.isEmpty {
             FavoriteFolderSelectionEmptySection()
-        } else {
-            FavoriteFolderSelectionLoadedSection(folders: folders, selectedFolderIDs: $selectedFolderIDs)
-        }
+        } else { FavoriteFolderSelectionLoadedSection(folders: folders, selectedFolderIDs: $selectedFolderIDs) }
     }
 }

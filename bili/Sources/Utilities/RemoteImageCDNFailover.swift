@@ -56,12 +56,7 @@ nonisolated enum RemoteImageCDNFailoverPolicy {
 
 nonisolated struct RemoteImageCDNHostDiagnostics: Sendable, Equatable, Identifiable {
     let host: String
-    let requestCount: Int
-    let successCount: Int
-    let transientFailureCount: Int
-    let httpFailureCount: Int
-    let decodeFailureCount: Int
-    let otherFailureCount: Int
+    let requestCount, successCount, transientFailureCount, httpFailureCount, decodeFailureCount, otherFailureCount: Int
     let cancellationCount: Int
     var id: String { host }
 }
@@ -73,14 +68,8 @@ nonisolated struct RemoteImageCDNDegradedHost: Sendable, Equatable, Identifiable
 }
 
 nonisolated struct RemoteImageCDNDiagnosticsSnapshot: Sendable, Equatable {
-    let requestCount: Int
-    let successCount: Int
-    let transientFailureCount: Int
-    let httpFailureCount: Int
-    let decodeFailureCount: Int
-    let otherFailureCount: Int
-    let cancellationCount: Int
-    let automaticSwitchCount: Int
+    let requestCount, successCount, transientFailureCount, httpFailureCount, decodeFailureCount, otherFailureCount: Int
+    let cancellationCount, automaticSwitchCount: Int
     let hosts: [RemoteImageCDNHostDiagnostics]
     let degradedHosts: [RemoteImageCDNDegradedHost]
 }
@@ -158,9 +147,7 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
             if nextCount >= failureThreshold {
                 unhealthyUntilByHost[host] = now.addingTimeInterval(failureTTL)
                 consecutiveFailuresByHost[host] = nil
-            } else {
-                consecutiveFailuresByHost[host] = (count: nextCount, lastAt: now)
-            }
+            } else { consecutiveFailuresByHost[host] = (count: nextCount, lastAt: now) }
         }
     }
     func recordHTTPFailure(for url: URL) {

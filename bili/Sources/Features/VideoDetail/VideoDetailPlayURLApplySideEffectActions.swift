@@ -100,9 +100,7 @@ extension VideoDetailViewModel {
         let normalBudget: TimeInterval
         if lastPlayURLSource?.localizedCaseInsensitiveContains("cache") == true {
             normalBudget = Self.cachedPlayURLStartupPackageWarmupPlayerCreationWait
-        } else {
-            normalBudget = Self.coldStartPackageWarmupPlayerCreationWait
-        }
+        } else { normalBudget = Self.coldStartPackageWarmupPlayerCreationWait }
         return AVPlayerStartupPathOptimizationExperiment.playerCreationWarmupWait(normalBudget: normalBudget)
     }
 }

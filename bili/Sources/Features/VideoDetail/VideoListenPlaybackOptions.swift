@@ -194,11 +194,8 @@ struct VideoListenQueueSession: Equatable {
     var videos: [VideoItem]
     var nextPage: Int
     var nextCursor: UploaderVideoPageCursor?
-    var listenerPreviousToken: String?
-    var listenerNextToken: String?
-    var hasMore: Bool
-    var isLoadingInitial: Bool
-    var isLoadingMore: Bool
+    var listenerPreviousToken, listenerNextToken: String?
+    var hasMore, isLoadingInitial, isLoadingMore: Bool
     var errorMessage: String?
     var generation: UUID
     init(seedVideo: VideoItem) {
@@ -277,9 +274,7 @@ struct VideoListenQueueSession: Equatable {
                 !self.videos.contains(where: { VideoListenQueueBuilder.representsSameVideo($0, video) })
             }
             self.videos = newVideos + self.videos
-        } else {
-            self.videos = Self.uniqueVideos(self.videos + videos, anchor: nil)
-        }
+        } else { self.videos = Self.uniqueVideos(self.videos + videos, anchor: nil) }
         self.nextPage = nextPage
         self.nextCursor = nextCursor
         switch listenerDirection {
@@ -308,9 +303,7 @@ struct VideoListenQueueSession: Equatable {
     mutating func replaceVideo(with video: VideoItem) {
         if let index = videos.firstIndex(where: { VideoListenQueueBuilder.representsSameVideo($0, video) }) {
             videos[index] = video
-        } else {
-            videos.append(video)
-        }
+        } else { videos.append(video) }
     }
     func video(relativeTo current: VideoItem, direction: VideoListenAdvanceDirection) -> VideoItem? {
         guard let index = videos.firstIndex(where: { VideoListenQueueBuilder.representsSameVideo($0, current) }) else {
@@ -327,9 +320,7 @@ struct VideoListenQueueSession: Equatable {
             guard !result.contains(where: { VideoListenQueueBuilder.representsSameVideo($0, video) }) else { continue }
             if let anchor, VideoListenQueueBuilder.representsSameVideo(video, anchor) {
                 result.append(anchor)
-            } else {
-                result.append(video)
-            }
+            } else { result.append(video) }
         }
         return result
     }
@@ -342,8 +333,7 @@ enum VideoListenQueueTarget: Hashable {
 }
 
 struct VideoListenQueueEntry: Identifiable, Hashable {
-    let id: String
-    let title: String
+    let id, title: String
     let subtitle: String?
     let isCurrent: Bool
     let target: VideoListenQueueTarget
@@ -354,9 +344,7 @@ enum VideoListenQueueBuilder {
         let queueVideos: [VideoItem]
         if videos.contains(where: { representsSameVideo($0, detail) }) {
             queueVideos = videos
-        } else {
-            queueVideos = [detail] + videos
-        }
+        } else { queueVideos = [detail] + videos }
         return queueVideos.flatMap { video in
             let isCurrentVideo = representsSameVideo(video, detail)
             let resolvedVideo = isCurrentVideo ? detail : video
@@ -394,9 +382,7 @@ enum VideoListenQueueBuilder {
     }
     static func representsSameVideo(_ lhs: VideoItem, _ rhs: VideoItem) -> Bool {
         if let lhsEpisodeID = lhs.pgcEpisodeID, lhsEpisodeID > 0, let rhsEpisodeID = rhs.pgcEpisodeID, rhsEpisodeID > 0
-        {
-            return lhsEpisodeID == rhsEpisodeID
-        }
+        { return lhsEpisodeID == rhsEpisodeID }
         if let lhsAID = lhs.aid, lhsAID > 0, let rhsAID = rhs.aid, rhsAID > 0 { return lhsAID == rhsAID }
         let lhsBVID = normalizedBVID(lhs.bvid)
         let rhsBVID = normalizedBVID(rhs.bvid)

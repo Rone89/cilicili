@@ -38,15 +38,9 @@ private struct SearchRenderSnapshot: Equatable {
     let showsDiscovery: Bool
     let selectedScope: SearchScope
     let selectedOrder: SearchSortOrder
-    let state: LoadingState
-    let hotSearchState: LoadingState
-    let hotSearchCount: Int
-    let hotSearchRevision: Int
-    let suggestionCount: Int
-    let suggestionRevision: Int
-    let resultCount: Int
-    let firstResultID: String?
-    let lastResultID: String?
+    let state, hotSearchState: LoadingState
+    let hotSearchCount, hotSearchRevision, suggestionCount, suggestionRevision, resultCount: Int
+    let firstResultID, lastResultID: String?
     let resultRevision: Int
     let searchHistory: [String]
     init(_ viewModel: SearchViewModel) {

@@ -14,8 +14,7 @@ struct CommentTimestampJumpContext {
 nonisolated struct BiliEmotePreviewItem: Identifiable, Hashable, Sendable {
     let token: String
     let imageURL: URL
-    let animatedURL: URL?
-    let jumpURL: URL?
+    let animatedURL, jumpURL: URL?
     let jumpTitle: String?
     let sizeScale: Int
     var id: String { "\(token)|\(imageURL.absoluteString)" }
@@ -68,9 +67,7 @@ nonisolated enum BiliCommentTimestampExtractor {
             let hours: Int?
             if match.range(at: 1).location != NSNotFound {
                 hours = Int(nsText.substring(with: match.range(at: 1)))
-            } else {
-                hours = nil
-            }
+            } else { hours = nil }
             guard let minutes = Int(nsText.substring(with: match.range(at: 2))),
                 let seconds = Int(nsText.substring(with: match.range(at: 3))), seconds >= 0, seconds < 60, minutes >= 0
             else { return nil }
@@ -78,9 +75,7 @@ nonisolated enum BiliCommentTimestampExtractor {
             if let hours {
                 guard hours >= 0, minutes < 60 else { return nil }
                 totalSeconds = hours * 3600 + minutes * 60 + seconds
-            } else {
-                totalSeconds = minutes * 60 + seconds
-            }
+            } else { totalSeconds = minutes * 60 + seconds }
             guard totalSeconds >= 0, totalSeconds <= maxDurationSeconds else { return nil }
             let raw = nsText.substring(with: match.range)
             let normalizedLabel = raw.replacingOccurrences(of: "：", with: ":")
@@ -128,10 +123,8 @@ struct BiliEmoteText: View {
     let linkColor: Color?
     let showsLeadingUPBadge: Bool
     let lineSpacing: CGFloat
-    let showsLinkButtons: Bool
-    let fillsAvailableWidth: Bool
-    let typographyRole: AppTypography.Role?
-    let leadingNameTypographyRole: AppTypography.Role?
+    let showsLinkButtons, fillsAvailableWidth: Bool
+    let typographyRole, leadingNameTypographyRole: AppTypography.Role?
     let onEmoteTap: ((BiliEmotePreviewItem) -> Void)?
     let onNonLinkTap: (() -> Void)?
     let onExpand: (() -> Void)?
@@ -183,9 +176,7 @@ struct BiliEmoteText: View {
             onURLTap: { url in
                 if let jump = BiliCommentTimestampExtractor.parseLinkURL(url), let timestampJumpContext {
                     timestampJumpContext.onSeek(TimeInterval(jump.seconds), jump.label)
-                } else {
-                    openAppURL?(Self.normalizedActionURL(url))
-                }
+                } else { openAppURL?(Self.normalizedActionURL(url)) }
             }, onEmoteTap: onEmoteTap ?? commentEmoteTapHandler, onNonLinkTap: onNonLinkTap, onExpand: onExpand
         ).frame(maxWidth: fillsAvailableWidth ? .infinity : nil, alignment: .leading)
     }
@@ -195,9 +186,7 @@ struct BiliEmoteText: View {
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let cvid = components.queryItems?.first(where: { $0.name == "cvid" })?.value, !cvid.isEmpty,
             let normalized = URL(string: "https://www.bilibili.com/read/cv\(cvid)")
-        {
-            return normalized
-        }
+        { return normalized }
         return url
     }
     private var resolvedLineLimit: Int? {
@@ -441,9 +430,7 @@ final class BiliInteractiveAttributedLabel: UILabel {
             url = directURL
         } else if let string = attribute as? String {
             url = URL(string: string)
-        } else {
-            url = nil
-        }
+        } else { url = nil }
         if let url { onLinkTap?(url) } else { onNonLinkTap?() }
     }
     private func characterIndex(at point: CGPoint) -> Int? {
@@ -608,9 +595,7 @@ enum BiliMentionTextRenderer {
                 } else if match.range(at: 3).location != NSNotFound {
                     let cvid = nsText.substring(with: match.range(at: 3))
                     urlString = "https://www.bilibili.com/read/cv\(cvid)"
-                } else {
-                    urlString = nil
-                }
+                } else { urlString = nil }
                 if let urlString, let url = URL(string: urlString) {
                     runs.append(BiliInlineTextRun(range: match.range, kind: .directTokenLink(url, rawToken)))
                 }
@@ -716,10 +701,7 @@ struct BiliEmoteRenderInput {
     let inlineEmotes: [String: BiliInlineEmote]
     let plainText: String?
     let baseFont: UIFont
-    let textColor: UIColor
-    let accentColor: UIColor
-    let linkColor: UIColor
-    let expandTintColor: UIColor
+    let textColor, accentColor, linkColor, expandTintColor: UIColor
     let leadingName: String?
     let leadingNameColor: UIColor
     let leadingNameFont: UIFont?
@@ -797,9 +779,7 @@ struct BiliEmoteRenderInput {
                 result.append(attributedText(" ", color: leadingNameColor, font: nameFont))
                 result.append(leadingUPBadgeAttachment(font: nameFont))
                 result.append(attributedText("：", color: leadingNameColor, font: nameFont))
-            } else {
-                result.append(attributedText("\(leadingName)：", color: leadingNameColor, font: nameFont))
-            }
+            } else { result.append(attributedText("\(leadingName)：", color: leadingNameColor, font: nameFont)) }
         }
         let message = message.isEmpty ? " " : message
         if let emote = inlineEmotes[message] {
@@ -899,9 +879,7 @@ struct BiliEmoteRenderInput {
                     emoteAttachment(
                         for: token, emote: resolved.inline, previewItem: resolved.preview,
                         missingImageURLs: &missingImageURLs, containsBigEmote: &containsBigEmote))
-            } else {
-                result.append(attributedText(token, role: role))
-            }
+            } else { result.append(attributedText(token, role: role)) }
             cursor = tokenRange.upperBound
         }
     }
@@ -955,9 +933,7 @@ struct BiliEmoteRenderInput {
         if isBigEmote {
             containsBigEmote = true
             resolvedEmoteSize = min(max(round(emoteSize * 1.9), fontEnvelopeHeight * 1.4), 44)
-        } else {
-            resolvedEmoteSize = min(emoteSize, baseFont.lineHeight, fontEnvelopeHeight)
-        }
+        } else { resolvedEmoteSize = min(emoteSize, baseFont.lineHeight, fontEnvelopeHeight) }
         let verticalOffset: CGFloat =
             isBigEmote
             ? round((baseFont.capHeight - resolvedEmoteSize) / 2)

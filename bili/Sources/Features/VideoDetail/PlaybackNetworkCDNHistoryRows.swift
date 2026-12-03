@@ -14,9 +14,7 @@ struct PlaybackNetworkCDNHistoryRows: View {
                 ForEach(playbackURLPreferenceSnapshots.prefix(6)) { snapshot in
                     PlaybackNetworkURLPreferenceRow(snapshot: snapshot)
                 }
-            } label: {
-                Label("真实播放排行", systemImage: "list.bullet.rectangle")
-            }
+            } label: { Label("真实播放排行", systemImage: "list.bullet.rectangle") }
         }
     }
 }

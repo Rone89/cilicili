@@ -3,8 +3,7 @@ import UIKit
 
 struct VideoDetailSystemBackGestureBridge: UIViewControllerRepresentable {
     let onNavigationGestureBegan: (() -> Void)?
-    let allowsSingleControllerNavigation: Bool
-    let preservesSystemGestureDelegates: Bool
+    let allowsSingleControllerNavigation, preservesSystemGestureDelegates: Bool
     init(
         onNavigationGestureBegan: (() -> Void)?, allowsSingleControllerNavigation: Bool = false,
         preservesSystemGestureDelegates: Bool = false
@@ -25,17 +24,14 @@ struct VideoDetailSystemBackGestureBridge: UIViewControllerRepresentable {
         uiViewController.preservesSystemGestureDelegates = preservesSystemGestureDelegates
         if onNavigationGestureBegan == nil {
             uiViewController.detachFromSystemBackGestures()
-        } else {
-            uiViewController.restoreSystemBackGestures()
-        }
+        } else { uiViewController.restoreSystemBackGestures() }
     }
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var configuredContentPopID: ObjectIdentifier?
         var configuredScrollPanIDs = Set<ObjectIdentifier>()
         weak var attachedNavigationController: UINavigationController?
         var onNavigationGestureBegan: (() -> Void)?
-        var allowsSingleControllerNavigation: Bool
-        var preservesSystemGestureDelegates: Bool
+        var allowsSingleControllerNavigation, preservesSystemGestureDelegates: Bool
         init(
             onNavigationGestureBegan: (() -> Void)?, allowsSingleControllerNavigation: Bool,
             preservesSystemGestureDelegates: Bool
@@ -52,9 +48,7 @@ struct VideoDetailSystemBackGestureBridge: UIViewControllerRepresentable {
             if parent == nil {
                 detachFromSystemBackGestures()
                 onNavigationGestureBegan = nil
-            } else {
-                restoreSoon()
-            }
+            } else { restoreSoon() }
         }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)

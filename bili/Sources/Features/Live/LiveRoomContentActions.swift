@@ -47,9 +47,7 @@ extension LiveRoomContentView {
         if let windowScene = UIApplication.shared.playbackDetailForegroundWindowScene {
             AppOrientationLock.update(to: .allButUpsideDown, in: windowScene)
             AppOrientationLock.requestGeometryUpdate(to: .portrait, in: windowScene)
-        } else {
-            AppOrientationLock.update(to: .allButUpsideDown, in: nil)
-        }
+        } else { AppOrientationLock.update(to: .allButUpsideDown, in: nil) }
     }
     func allowLiveAutoRotation() {
         AppOrientationLock.update(to: .allButUpsideDown, in: UIApplication.shared.playbackDetailForegroundWindowScene)

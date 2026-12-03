@@ -13,9 +13,7 @@ nonisolated struct HomeFeedImagePrefetchPlan {
         for video in videos.dropFirst(safeStartIndex).prefix(limit) {
             if let source = video.pic?.normalizedBiliURL(), let coverSource = profile.source(for: source),
                 seenCovers.insert(source).inserted
-            {
-                coverSources.append(coverSource)
-            }
+            { coverSources.append(coverSource) }
         }
         return HomeFeedImagePrefetchPlan(coverSources: coverSources, coverTargetPixelSize: coverTargetPixelSize)
     }

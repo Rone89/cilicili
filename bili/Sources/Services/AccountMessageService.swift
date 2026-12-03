@@ -132,9 +132,7 @@ import Foundation
                 if let userData = try? await request(
                     base: privateMessageBaseURL, path: "/account/v1/user/cards", query: userQuery,
                     referer: "https://message.bilibili.com/")
-                {
-                    actors = (try? AccountMessagePayloadDecoder.privateMessageActors(from: userData)) ?? [:]
-                }
+                { actors = (try? AccountMessagePayloadDecoder.privateMessageActors(from: userData)) ?? [:] }
             }
             return try AccountMessagePayloadDecoder.privateMessageSessions(
                 from: data, actors: actors, currentUserMID: currentUserMID())
@@ -835,9 +833,7 @@ nonisolated enum AccountMessagePayloadDecoder {
                     return value
                 }
             }
-        } else {
-            throw BiliAPIError.missingPayload
-        }
+        } else { throw BiliAPIError.missingPayload }
         return values.reduce(into: [Int: AccountMessageActor]()) { result, value in
             guard let mid = integer(value["mid"]), mid > 0 else { return }
             let name = string(value["name"]) ?? string(value["uname"]) ?? "用户 \(mid)"
@@ -960,9 +956,7 @@ nonisolated enum AccountMessagePayloadDecoder {
             title = "\(leadingName) 等 \(count) 人赞了你"
         } else if names.count > 1 {
             title = "\(names.joined(separator: "、")) 赞了你"
-        } else {
-            title = "\(leadingName) 赞了你"
-        }
+        } else { title = "\(leadingName) 赞了你" }
         let business = businessTitle(payload.item?.business)
         let body = business.isEmpty ? "赞了你的内容" : "赞了你的\(business)"
         let identifier = payload.id?.value ?? payload.likeTime?.value ?? 0
@@ -1071,8 +1065,7 @@ nonisolated enum AccountMessagePayloadDecoder {
     }
     private struct CursorPayload: Decodable {
         let isEnd: Bool?
-        let id: FlexibleInt?
-        let time: FlexibleInt?
+        let id, time: FlexibleInt?
         enum CodingKeys: String, CodingKey {
             case isEnd = "is_end"
             case id, time
@@ -1082,10 +1075,7 @@ nonisolated enum AccountMessagePayloadDecoder {
         }
     }
     private struct UnreadPayload: Decodable {
-        let at: FlexibleInt?
-        let like: FlexibleInt?
-        let reply: FlexibleInt?
-        let system: FlexibleInt?
+        let at, like, reply, system: FlexibleInt?
         enum CodingKeys: String, CodingKey {
             case at, like, reply
             case system = "sys_msg"
@@ -1093,15 +1083,10 @@ nonisolated enum AccountMessagePayloadDecoder {
     }
     private struct ActorPayload: Decodable {
         let mid: FlexibleInt?
-        let nickname: String?
-        let avatar: String?
+        let nickname, avatar: String?
     }
     private struct ReplyContentPayload: Decodable {
-        let business: String?
-        let nativeURI: String?
-        let rootReplyContent: String?
-        let sourceContent: String?
-        let targetReplyContent: String?
+        let business, nativeURI, rootReplyContent, sourceContent, targetReplyContent: String?
         enum CodingKeys: String, CodingKey {
             case business
             case nativeURI = "native_uri"
@@ -1114,9 +1099,7 @@ nonisolated enum AccountMessagePayloadDecoder {
         let id: FlexibleInt?
         let user: ActorPayload?
         let item: ReplyContentPayload?
-        let counts: FlexibleInt?
-        let isMulti: FlexibleInt?
-        let replyTime: FlexibleInt?
+        let counts, isMulti, replyTime: FlexibleInt?
         enum CodingKeys: String, CodingKey {
             case id, user, item, counts
             case isMulti = "is_multi"
@@ -1133,10 +1116,7 @@ nonisolated enum AccountMessagePayloadDecoder {
         }
     }
     private struct MentionContentPayload: Decodable {
-        let business: String?
-        let image: String?
-        let sourceContent: String?
-        let nativeURI: String?
+        let business, image, sourceContent, nativeURI: String?
         enum CodingKeys: String, CodingKey {
             case business, image
             case sourceContent = "source_content"
@@ -1163,10 +1143,7 @@ nonisolated enum AccountMessagePayloadDecoder {
         }
     }
     private struct LikeContentPayload: Decodable {
-        let business: String?
-        let title: String?
-        let image: String?
-        let nativeURI: String?
+        let business, title, image, nativeURI: String?
         enum CodingKeys: String, CodingKey {
             case business, title, image
             case nativeURI = "native_uri"
@@ -1176,9 +1153,7 @@ nonisolated enum AccountMessagePayloadDecoder {
         let id: FlexibleInt?
         let users: [ActorPayload]?
         let item: LikeContentPayload?
-        let counts: FlexibleInt?
-        let likeTime: FlexibleInt?
-        let noticeState: FlexibleInt?
+        let counts, likeTime, noticeState: FlexibleInt?
         enum CodingKeys: String, CodingKey {
             case id, users, item, counts
             case likeTime = "like_time"
@@ -1195,8 +1170,7 @@ nonisolated enum AccountMessagePayloadDecoder {
         }
     }
     private struct LikePayload: Decodable {
-        let latest: LikeBucketPayload?
-        let total: LikeBucketPayload?
+        let latest, total: LikeBucketPayload?
     }
     private struct LikeDetailPayload: Decodable {
         let page: LikeDetailPagePayload?
@@ -1222,9 +1196,7 @@ nonisolated enum AccountMessagePayloadDecoder {
     }
     private struct FollowerPayload: Decodable {
         let mid: FlexibleInt?
-        let uname: String?
-        let face: String?
-        let sign: String?
+        let uname, face, sign: String?
         let mtime: FlexibleInt?
     }
     private struct PrivateSessionListPayload: Decodable {
@@ -1237,15 +1209,10 @@ nonisolated enum AccountMessagePayloadDecoder {
         enum CodingKeys: String, CodingKey { case emotes = "emote" }
     }
     private struct AccountMessageEmotePayload: Decodable {
-        let text: String?
-        let url: String?
+        let text, url: String?
     }
     private struct PrivateSessionPayload: Decodable {
-        let talkerID: FlexibleInt?
-        let topTimestamp: FlexibleInt?
-        let isDND: FlexibleInt?
-        let sessionTimestamp: FlexibleInt?
-        let unreadCount: FlexibleInt?
+        let talkerID, topTimestamp, isDND, sessionTimestamp, unreadCount: FlexibleInt?
         let lastMessage: PrivateMessagePayload?
         let accountInfo: PrivateSessionAccountPayload?
         enum CodingKeys: String, CodingKey {
@@ -1259,8 +1226,7 @@ nonisolated enum AccountMessagePayloadDecoder {
         }
     }
     private struct PrivateSessionAccountPayload: Decodable {
-        let name: String?
-        let picURL: String?
+        let name, picURL: String?
         enum CodingKeys: String, CodingKey {
             case name
             case picURL = "pic_url"
@@ -1275,14 +1241,9 @@ nonisolated enum AccountMessagePayloadDecoder {
         }
     }
     private struct PrivateMessagePayload: Decodable {
-        let senderUID: FlexibleInt?
-        let receiverID: FlexibleInt?
-        let msgType: FlexibleInt?
-        let msgStatus: FlexibleInt?
-        let messageKey: FlexibleInt?
+        let senderUID, receiverID, msgType, msgStatus, messageKey: FlexibleInt?
         let content: String?
-        let sequence: FlexibleInt?
-        let timestamp: FlexibleInt?
+        let sequence, timestamp: FlexibleInt?
         enum CodingKeys: String, CodingKey {
             case senderUID = "sender_uid"
             case receiverID = "receiver_id"
@@ -1296,8 +1257,7 @@ nonisolated enum AccountMessagePayloadDecoder {
     }
     private struct PrivateImageUploadPayload: Decodable {
         let imageURL: String?
-        let imageWidth: Int?
-        let imageHeight: Int?
+        let imageWidth, imageHeight: Int?
         let imageSize: Double?
         enum CodingKeys: String, CodingKey {
             case imageURL = "image_url"
@@ -1316,9 +1276,7 @@ nonisolated enum AccountMessagePayloadDecoder {
                 imageSize = Double(value)
             } else if let value = try? container.decode(String.self, forKey: .imageSize) {
                 imageSize = Double(value)
-            } else {
-                imageSize = nil
-            }
+            } else { imageSize = nil }
         }
         private static func decodeInt(in container: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) -> Int?
         {
@@ -1329,10 +1287,8 @@ nonisolated enum AccountMessagePayloadDecoder {
         }
     }
     private struct SystemPayload: Decodable {
-        let id: FlexibleInt?
-        let cursor: FlexibleInt?
-        let title: String?
-        let content: String?
+        let id, cursor: FlexibleInt?
+        let title, content: String?
         let timeAt: FlexibleString?
         enum CodingKeys: String, CodingKey {
             case id, cursor, title, content
@@ -1341,10 +1297,7 @@ nonisolated enum AccountMessagePayloadDecoder {
     }
     private struct AcknowledgementPayload: Decodable {}
     private struct SystemContent {
-        let text: String?
-        let webURLString: String?
-        let nativeURI: String?
-        let imageURLString: String?
+        let text, webURLString, nativeURI, imageURLString: String?
         init(rawValue: String?) {
             let rawText = rawValue.nonEmptyAccountMessageText
             guard let rawText, let data = rawText.data(using: .utf8),
@@ -1523,9 +1476,7 @@ nonisolated enum AccountMessagePayloadDecoder {
                 content = values
             } else if let rawValue = object["content"] as? String, let data = rawValue.data(using: .utf8) {
                 content = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
-            } else {
-                content = nil
-            }
+            } else { content = nil }
             guard let content else { return nil }
             let values = content.compactMap { ($0["text"] as? String)?.nonEmptyAccountMessageText }
             return values.isEmpty ? nil : values.joined(separator: "\n")

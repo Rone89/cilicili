@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct DanmakuSettingsSlider: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     @Binding var value: Double
     let range: ClosedRange<Double>
     let step: Double

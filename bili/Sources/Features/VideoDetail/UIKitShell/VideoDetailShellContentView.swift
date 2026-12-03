@@ -178,9 +178,7 @@ import SwiftUI
         isAnimating = true
         if configuration.isPausedCoverMode,
             !configuration.usesCollapsedToolbar(forOuterOffset: clampedTarget, currentlyVisible: true)
-        {
-            onOuterOffsetChange?(clampedTarget, configuration)
-        }
+        { onOuterOffsetChange?(clampedTarget, configuration) }
         for chrome in chromes.values { chrome.setSheetHeightPinnedToMaxTravel(true) }
         pendingPostAnimationConfiguration = nextConfiguration.map { ($0, nextConfigurationOffset ?? clampedTarget) }
         let finish: () -> Void = { [weak self] in
@@ -245,9 +243,7 @@ import SwiftUI
             }
             if animatedStep {
                 observer.animatePausedHeaderStep(outerOffset: outerOffset, configuration: configuration)
-            } else {
-                observer.applyPausedHeaderState(outerOffset: outerOffset, configuration: configuration)
-            }
+            } else { observer.applyPausedHeaderState(outerOffset: outerOffset, configuration: configuration) }
         }
         for id in staleIDs { headerObservers.removeValue(forKey: id) }
     }
@@ -359,9 +355,7 @@ import SwiftUI
         let style: UIUserInterfaceStyle
         if let pageColorScheme {
             style = pageColorScheme == .dark ? .dark : .light
-        } else {
-            style = traitCollection.userInterfaceStyle
-        }
+        } else { style = traitCollection.userInterfaceStyle }
         statusBarBackgroundView.backgroundColor = UIColor(VideoDetailTheme.background).resolvedColor(
             with: UITraitCollection(userInterfaceStyle: style))
     }
@@ -407,9 +401,7 @@ import SwiftUI
         if abs(blackOverlayView.alpha - targetBlackAlpha) > 0.002
             || (targetBlackAlpha == 0 && blackOverlayView.alpha != 0)
             || (targetBlackAlpha == 1 && blackOverlayView.alpha != 1)
-        {
-            blackOverlayView.alpha = targetBlackAlpha
-        }
+        { blackOverlayView.alpha = targetBlackAlpha }
     }
 }
 
@@ -656,9 +648,7 @@ import SwiftUI
                 cachedNavigationBar = resolved
                 navBar = resolved
             }
-        } else {
-            navBar = nil
-        }
+        } else { navBar = nil }
         topEdgeBinding.update(
             scrollView: outerScrollView, navigationBar: navBar, enabled: shouldEnable, isActiveContent: isActiveTab)
     }
@@ -928,8 +918,7 @@ struct VideoDetailShellContentView: View {
     @ObservedObject var state: State
     let layoutWidth: CGFloat
     let placesTopInsetInScrollContent: Bool
-    let standardHorizontalInset: CGFloat
-    let interactiveMinimumPlayerHeight: CGFloat
+    let standardHorizontalInset, interactiveMinimumPlayerHeight: CGFloat
     @Binding var selectedContentTab: VideoDetailContentTab
     let onShowNetworkDiagnostics: () -> Void
     let onShowFavoriteFolders: () -> Void
@@ -964,8 +953,7 @@ private struct VideoDetailShellContentBody: View {
     @ObservedObject var state: VideoDetailShellContentView.State
     let layoutWidth: CGFloat
     let placesTopInsetInScrollContent: Bool
-    let standardHorizontalInset: CGFloat
-    let interactiveMinimumPlayerHeight: CGFloat
+    let standardHorizontalInset, interactiveMinimumPlayerHeight: CGFloat
     let contentRevision: Int
     @Binding var selectedContentTab: VideoDetailContentTab
     let onShowNetworkDiagnostics: () -> Void
@@ -1018,9 +1006,7 @@ private struct VideoDetailShellContentBody: View {
                             else { return }
                             if let onReplyInThread {
                                 onReplyInThread(rootComment, targetReply)
-                            } else {
-                                onReply(rootComment)
-                            }
+                            } else { onReply(rootComment) }
                         }, onComposeReply: { comment in onOpenCommentComposer(comment) },
                         onOpenCommentComposer: {
                             guard !state.suppressesInteractiveContentActions,
@@ -1054,9 +1040,7 @@ private struct VideoDetailShellContentBody: View {
                         else { return }
                         if let onReplyInThread {
                             onReplyInThread(rootComment, targetReply)
-                        } else {
-                            onReply(rootComment)
-                        }
+                        } else { onReply(rootComment) }
                     }, showsSummary: false, onComposeReply: { onOpenCommentComposer($0) },
                     onOpenCommentComposer: {
                         guard !state.suppressesInteractiveContentActions, state.contentTapGuard.shouldAllowContentTap()

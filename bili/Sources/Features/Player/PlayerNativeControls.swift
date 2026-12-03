@@ -30,15 +30,9 @@ struct PlayerNativePlaybackControls: View {
     let clock: PlayerPlaybackClock
     let metrics: PlayerNativeControlMetrics
     let layout: BiliPlayerControlLayout
-    let canSeek: Bool
-    let isPlaying: Bool
-    let isDanmakuEnabled: Bool
-    let showsDanmakuButton: Bool
-    let canToggleFullscreen: Bool
-    let isFullscreenActive: Bool
+    let canSeek, isPlaying, isDanmakuEnabled, showsDanmakuButton, canToggleFullscreen, isFullscreenActive: Bool
     var controlsLeadingAccessory: AnyView? = nil
-    let controlsAccessory: AnyView?
-    let controlsCenterAccessory: AnyView?
+    let controlsAccessory, controlsCenterAccessory: AnyView?
     let progressStyle: PlayerNativeProgressStyle
     let actions: PlayerNativePlaybackControlsActions
     private var showsControlButtonRow: Bool { showsControlButtonRowEnvironment && !isScrubProgressOnlyActive }
@@ -116,8 +110,6 @@ private struct PlayerProgressBoundsFallbackModifier: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled {
             content.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
-        } else {
-            content
-        }
+        } else { content }
     }
 }

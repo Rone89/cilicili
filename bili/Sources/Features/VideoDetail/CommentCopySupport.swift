@@ -20,13 +20,9 @@ private struct CommentCopyContextMenu: ViewModifier {
             content.contextMenu {
                 Button {
                     CommentCopyAction.copy(copyText)
-                } label: {
-                    Label(title, systemImage: "doc.on.doc")
-                }
+                } label: { Label(title, systemImage: "doc.on.doc") }
             }
-        } else {
-            content
-        }
+        } else { content }
     }
 }
 
@@ -61,22 +57,16 @@ private struct CommentActionsMenu: ViewModifier {
                 if let replyAction {
                     Button {
                         replyAction()
-                    } label: {
-                        Label("回复", systemImage: "arrowshape.turn.up.left")
-                    }
+                    } label: { Label("回复", systemImage: "arrowshape.turn.up.left") }
                 }
                 if let copyText {
                     Button {
                         CommentCopyAction.copy(copyText)
-                    } label: {
-                        Label(copyTitle, systemImage: "doc.on.doc")
-                    }
+                    } label: { Label(copyTitle, systemImage: "doc.on.doc") }
                     if let coordinator {
                         Button {
                             coordinator.presentFreeCopy(text: copyText)
-                        } label: {
-                            Label("自由选择与过滤", systemImage: "text.viewfinder")
-                        }
+                        } label: { Label("自由选择与过滤", systemImage: "text.viewfinder") }
                     }
                 }
                 if let comment, let coordinator {
@@ -85,9 +75,7 @@ private struct CommentActionsMenu: ViewModifier {
                             CommentShareCardPayload(
                                 comments: [comment], target: moderationContext?.target,
                                 contentOwnerMID: moderationContext?.contentOwnerMID))
-                    } label: {
-                        Label("保存评论图片", systemImage: "photo.on.rectangle")
-                    }
+                    } label: { Label("保存评论图片", systemImage: "photo.on.rectangle") }
                     if let replyChainProvider, (comment.rootID ?? 0) > 0, comment.rootID != comment.rpid {
                         Button {
                             let chain = replyChainProvider(comment)
@@ -95,9 +83,7 @@ private struct CommentActionsMenu: ViewModifier {
                                 CommentShareCardPayload(
                                     comments: chain.isEmpty ? [comment] : chain, target: moderationContext?.target,
                                     contentOwnerMID: moderationContext?.contentOwnerMID))
-                        } label: {
-                            Label("保存对话链图片", systemImage: "rectangle.stack")
-                        }
+                        } label: { Label("保存对话链图片", systemImage: "rectangle.stack") }
                     }
                 }
                 if let comment, let moderationContext {
@@ -124,16 +110,12 @@ private struct CommentActionsMenu: ViewModifier {
                             } else {
                                 Task { await moderationContext.deleteComment(comment) }
                             }
-                        } label: {
-                            Label("删除评论", systemImage: "trash")
-                        }
+                        } label: { Label("删除评论", systemImage: "trash") }
                     } else if comment.rpid > 0 {
                         if let coordinator {
                             Button {
                                 coordinator.requestReport(comment, context: moderationContext)
-                            } label: {
-                                Label("举报评论", systemImage: "exclamationmark.bubble")
-                            }
+                            } label: { Label("举报评论", systemImage: "exclamationmark.bubble") }
                         }
                         if moderationContext.canBlockAuthor(comment) {
                             Button(role: .destructive) {
@@ -142,16 +124,12 @@ private struct CommentActionsMenu: ViewModifier {
                                 } else {
                                     Task { await moderationContext.blockAuthor(of: comment) }
                                 }
-                            } label: {
-                                Label("屏蔽该用户", systemImage: "person.slash")
-                            }
+                            } label: { Label("屏蔽该用户", systemImage: "person.slash") }
                         }
                     }
                 }
             }
-        } else {
-            content
-        }
+        } else { content }
     }
 }
 

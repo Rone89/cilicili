@@ -7,8 +7,7 @@ import UIKit
     @Published private(set) var opacity = 1.0
     @Published private(set) var acceptsHitTesting = true
     private var isAutoHideSuspended = false
-    private var autoHideTask: Task<Void, Never>?
-    private var hideCompletionTask: Task<Void, Never>?
+    private var autoHideTask, hideCompletionTask: Task<Void, Never>?
     private let hideAnimationDuration: UInt64 = 350_000_000
     func syncSecondaryControlsPresentation(
         _ isPresented: Bool, showsPlaybackControls: Bool, isLayoutTransitioning: Bool
@@ -97,9 +96,7 @@ import UIKit
             let arguments = ProcessInfo.processInfo.arguments
             if arguments.contains("--ui-test-video-detail-network"),
                 arguments.contains("--ui-test-player-controls-persistent")
-            {
-                return
-            }
+            { return }
             // 字幕夹具（真实网络）同样需要控制条常显：XCUI 快照与点击排队
             // 常超过 3 秒，会与控制条自动隐藏竞态，造成按钮点击落空。
             if arguments.contains("--subtitle-fixture") { return }

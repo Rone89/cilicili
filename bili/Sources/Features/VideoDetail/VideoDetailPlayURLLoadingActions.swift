@@ -93,9 +93,7 @@ extension VideoDetailViewModel {
         } catch {
             switch await handlePlayURLLoadingError(
                 error, cid: cid, page: pageNumber, mode: mode, deferredPlayableFallback: deferredPlayableFallback)
-            {
-            case .handled(let message), .aborted(let message): signpostMessage = message
-            }
+            { case .handled(let message), .aborted(let message): signpostMessage = message }
         }
     }
     #if DEBUG

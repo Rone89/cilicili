@@ -52,9 +52,7 @@ extension BiliAPIClient {
                 let responseCacheKey,
                 let staleData = await BiliAPIResponseMemoryCache.shared.staleData(for: responseCacheKey),
                 let decoded: T = try? await Self.decode(staleData, priority: priority)
-            {
-                return decoded
-            }
+            { return decoded }
             throw error
         }
     }
@@ -132,9 +130,7 @@ extension BiliAPIClient {
         let resolvedCookieHeader: String
         if let cookieHeader {
             resolvedCookieHeader = cookieHeader
-        } else {
-            resolvedCookieHeader = await transportRequestContext().cookieHeader
-        }
+        } else { resolvedCookieHeader = await transportRequestContext().cookieHeader }
         applyCommonHeaders(to: &request, referer: referer, userAgent: userAgent, cookieHeader: resolvedCookieHeader)
         for (key, value) in additionalHeaders { request.setValue(value, forHTTPHeaderField: key) }
         if cachePolicy != .useProtocolCachePolicy {
@@ -186,9 +182,7 @@ extension BiliAPIClient {
             taskPriority = .userInitiated
         } else if priority <= URLSessionTask.lowPriority {
             taskPriority = .background
-        } else {
-            taskPriority = .utility
-        }
+        } else { taskPriority = .utility }
         return try await Task.detached(priority: taskPriority) { try JSONDecoder.bili.decode(T.self, from: data) }.value
     }
     nonisolated static func decode<T: Decodable & Sendable>(_ data: Data, priority: Float) async throws -> T {

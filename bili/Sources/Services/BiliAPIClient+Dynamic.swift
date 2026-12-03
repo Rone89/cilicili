@@ -117,9 +117,7 @@ extension BiliAPIClient {
                     await DynamicFeedDiskSnapshotStore.shared.store(data, for: diskSnapshotIdentity)
                 }
             }
-        } else {
-            responseDataObserver = nil
-        }
+        } else { responseDataObserver = nil }
         let response: BiliResponse<DynamicFeedData> = try await get(
             base: baseURL, path: "/x/polymer/web-dynamic/v1/feed/all", query: query, cookieHeader: cookieHeader,
             cachePolicy: bypassCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,

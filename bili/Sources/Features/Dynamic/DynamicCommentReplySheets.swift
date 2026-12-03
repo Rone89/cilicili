@@ -178,9 +178,7 @@ struct DynamicCommentRepliesSheet: View {
                             let previousIDs = replyStore.dialogItems(for: rootComment, reply: activeReply).map(\.id)
                             if let submitReplyWithMetadata {
                                 try await submitReplyWithMetadata(submissionTarget, message, pictures, metadata)
-                            } else {
-                                try await submitReply(submissionTarget, message, pictures)
-                            }
+                            } else { try await submitReply(submissionTarget, message, pictures) }
                             if replyStore.dialogItems(for: rootComment, reply: activeReply).map(\.id) == previousIDs {
                                 await replyStore.reloadDialog(for: rootComment, reply: activeReply)
                             }
@@ -188,9 +186,7 @@ struct DynamicCommentRepliesSheet: View {
                             let previousIDs = replyStore.replies(for: rootComment).map(\.id)
                             if let submitReplyWithMetadata {
                                 try await submitReplyWithMetadata(submissionTarget, message, pictures, metadata)
-                            } else {
-                                try await submitReply(submissionTarget, message, pictures)
-                            }
+                            } else { try await submitReply(submissionTarget, message, pictures) }
                             if replyStore.replies(for: rootComment).map(\.id) == previousIDs {
                                 await replyStore.reloadReplies(for: rootComment)
                             }
@@ -205,8 +201,7 @@ struct DynamicCommentRepliesSheet: View {
 }
 
 private struct DynamicCommentDialogPageView: View {
-    let rootComment: Comment
-    let focusReply: Comment
+    let rootComment, focusReply: Comment
     @ObservedObject var replyStore: DynamicCommentReplyStore
     let replyToComment: (Comment) -> Void
     @State private var didScrollOnLoad = false
@@ -245,9 +240,7 @@ private struct DynamicCommentDialogPageView: View {
         DispatchQueue.main.async {
             if animated {
                 withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(focusReply.id, anchor: .center) }
-            } else {
-                proxy.scrollTo(focusReply.id, anchor: .center)
-            }
+            } else { proxy.scrollTo(focusReply.id, anchor: .center) }
         }
     }
 }

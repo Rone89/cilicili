@@ -1,11 +1,9 @@
 import Foundation
 
 nonisolated struct VideoSubtitleTrack: Decodable, Sendable, Equatable, Identifiable {
-    let lan: String
-    let lanDoc: String
+    let lan, lanDoc: String
     let isAI: Bool
-    let subtitleURL: String?
-    let subtitleURLV2: String?
+    let subtitleURL, subtitleURLV2: String?
     var id: String { lan }
     enum CodingKeys: String, CodingKey {
         case lan
@@ -35,8 +33,7 @@ nonisolated struct VideoSubtitleTrack: Decodable, Sendable, Equatable, Identifia
 }
 
 nonisolated struct VideoSubtitleCue: Decodable, Sendable, Equatable {
-    let from: Double
-    let to: Double
+    let from, to: Double
     let content: String
 }
 

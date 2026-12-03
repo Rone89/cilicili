@@ -1,8 +1,7 @@
 import Foundation
 
 nonisolated struct QRCodeLoginInfo: Decodable, Hashable {
-    let url: String
-    let qrcodeKey: String
+    let url, qrcodeKey: String
     enum CodingKeys: String, CodingKey {
         case url
         case qrcodeKey = "qrcode_key"
@@ -19,8 +18,7 @@ nonisolated struct QRCodeLoginInfo: Decodable, Hashable {
 }
 
 nonisolated struct QRCodeLoginPollData: Decodable, Hashable {
-    let url: String?
-    let refreshToken: String?
+    let url, refreshToken: String?
     let timestamp: Int?
     let code: Int
     let message: String?
@@ -54,8 +52,7 @@ struct QRCodeLoginPollResult {
 }
 
 nonisolated struct AppQRCodeLoginAuthInfo: Decodable, Hashable, Sendable {
-    let authCode: String
-    let url: String
+    let authCode, url: String
     enum CodingKeys: String, CodingKey {
         case authCode = "auth_code"
         case url
@@ -64,8 +61,7 @@ nonisolated struct AppQRCodeLoginAuthInfo: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct AppQRCodeLoginPollData: Decodable, Hashable, Sendable {
-    let accessToken: String?
-    let refreshToken: String?
+    let accessToken, refreshToken: String?
     let tokenInfo: AppLoginTokenInfo?
     let cookieInfo: AppLoginCookieInfo?
     enum CodingKeys: String, CodingKey {
@@ -86,8 +82,7 @@ nonisolated struct AppQRCodeLoginPollData: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct AppLoginTokenInfo: Decodable, Hashable, Sendable {
-    let accessToken: String?
-    let refreshToken: String?
+    let accessToken, refreshToken: String?
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token"
         case refreshToken = "refresh_token"
@@ -105,8 +100,7 @@ nonisolated struct AppLoginCookieInfo: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct AppLoginCookie: Decodable, Hashable, Sendable {
-    let name: String
-    let value: String
+    let name, value: String
 }
 
 nonisolated struct AppQRCodeLoginPollResult: Sendable {
@@ -116,8 +110,7 @@ nonisolated struct AppQRCodeLoginPollResult: Sendable {
 }
 
 nonisolated struct AppSMSCodeInfo: Decodable, Hashable, Sendable {
-    let captchaKey: String?
-    let recaptchaURL: String?
+    let captchaKey, recaptchaURL: String?
     enum CodingKeys: String, CodingKey {
         case captchaKey = "captcha_key"
         case recaptchaURL = "recaptcha_url"
@@ -139,8 +132,7 @@ enum QRCodeLoginPollStatus: Equatable {
 
 nonisolated struct NavUserInfo: Decodable, Sendable {
     let isLogin: Bool?
-    let face: String?
-    let uname: String?
+    let face, uname: String?
     let mid: Int?
     let wbiImg: WBIImage?
     let vipStatus: Int?
@@ -162,8 +154,7 @@ nonisolated struct NavUserInfo: Decodable, Sendable {
 }
 
 nonisolated struct WBIImage: Decodable, Sendable {
-    let imgURL: String
-    let subURL: String
+    let imgURL, subURL: String
     enum CodingKeys: String, CodingKey {
         case imgURL = "img_url"
         case subURL = "sub_url"

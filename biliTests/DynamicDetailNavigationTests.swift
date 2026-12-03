@@ -690,17 +690,13 @@ private final class DynamicCommentsResponseSequence: @unchecked Sendable {
             let page = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
                 $0.name == "pn"
             })?.value.flatMap(Int.init)
-        {
-            pages.append(page)
-        }
+        { pages.append(page) }
         if let url = request.url,
             let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
                 $0.name == "pagination_str"
             })?.value, let data = raw.data(using: .utf8),
             let pagination = try? JSONDecoder().decode([String: String].self, from: data)
-        {
-            offsets.append(pagination["offset"] ?? "")
-        }
+        { offsets.append(pagination["offset"] ?? "") }
         let response = responses.isEmpty ? nil : responses.removeFirst()
         lock.unlock()
         switch response {

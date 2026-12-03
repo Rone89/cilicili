@@ -102,9 +102,7 @@ struct MineView: View {
 }
 
 private struct MineAccountRefreshTaskID: Hashable {
-    let mainCredentialVersion: Int
-    let historyCredentialVersion: Int
-    let interactionCredentialVersion: Int
+    let mainCredentialVersion, historyCredentialVersion, interactionCredentialVersion: Int
 }
 
 private enum LoginSheet: Identifiable, Hashable {
@@ -145,9 +143,7 @@ private struct MineRenderSnapshot: Equatable {
     let state: LoadingState
     let loginMessage: String
     let qrLoginState: QRCodeLoginState
-    let historyState: LoadingState
-    let favoriteState: LoadingState
-    let watchLaterState: LoadingState
+    let historyState, favoriteState, watchLaterState: LoadingState
     let accountLibraryRevision: Int
     init(_ viewModel: MineViewModel) {
         state = viewModel.state

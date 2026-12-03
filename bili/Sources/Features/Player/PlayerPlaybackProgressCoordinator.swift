@@ -8,16 +8,13 @@ struct PlayerPlaybackProgressContext {
     let libraryStore: LibraryStore
     let historyVideo: VideoItem?
     let historyCID: Int?
-    let historyDuration: TimeInterval?
-    let durationHint: TimeInterval?
-    let playerDuration: TimeInterval?
+    let historyDuration, durationHint, playerDuration: TimeInterval?
 }
 
 @MainActor final class PlayerPlaybackProgressCoordinator: ObservableObject {
     private let logger = Logger(subsystem: "cc.bili", category: "PlaybackProgress")
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    private var progressSaveTask: Task<Void, Never>?
-    private var backgroundTaskEndTask: Task<Void, Never>?
+    private var progressSaveTask, backgroundTaskEndTask: Task<Void, Never>?
     private var backgroundTaskGeneration = 0
     func saveProgress(_ time: TimeInterval, context: PlayerPlaybackProgressContext) {
         guard !context.libraryStore.incognitoModeEnabled else { return }

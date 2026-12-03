@@ -11,8 +11,7 @@ struct VideoDetailSplitSelectionSheetPayload: Identifiable {
 
 struct VideoDetailSplitCommentDialogPayload: Identifiable {
     let id = UUID()
-    let rootComment: Comment
-    let focusReply: Comment
+    let rootComment, focusReply: Comment
     let store: VideoDetailCommentThreadRenderStore
     let loadDialog: (Comment, Comment) async -> Void
     let reloadDialog: (Comment, Comment) async -> Void
@@ -107,15 +106,10 @@ extension EnvironmentValues {
     private let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
     private let onDismissCommentThreadRoute: () -> Void
     private var cancellables = Set<AnyCancellable>()
-    private var selectionSheetPresenter: SplitLiquidGlassSheetPresenter?
-    private var commentThreadPresenter: SplitLiquidGlassSheetPresenter?
-    private var commentDialogPresenter: SplitLiquidGlassSheetPresenter?
+    private var selectionSheetPresenter, commentThreadPresenter, commentDialogPresenter: SplitLiquidGlassSheetPresenter?
     private var utilitySheetPresenter: SplitLiquidGlassSheetPresenter?
     private var inlineComposerHost: UIHostingController<AnyView>?
-    private var activeSelectionID: UUID?
-    private var activeCommentThreadID: UUID?
-    private var activeCommentDialogID: UUID?
-    private var activeUtilitySheetID: UUID?
+    private var activeSelectionID, activeCommentThreadID, activeCommentDialogID, activeUtilitySheetID: UUID?
     private var activeInlineComposerTargetID: String?
     private var currentCommentThreadPresentation: VideoDetailCommentThreadSheetPresentation?
     private var currentSheetHeightFraction: CGFloat = 0.94

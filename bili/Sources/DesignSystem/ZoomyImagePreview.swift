@@ -4,9 +4,7 @@ import UIKit
 
 struct ZoomyImagePreviewItem: Identifiable, Equatable {
     let id: String
-    let thumbnailURL: URL?
-    let fallbackURL: URL?
-    let viewerURL: URL?
+    let thumbnailURL, fallbackURL, viewerURL: URL?
     let mediaBadgeText: String?
     let liveVideoURL: URL?
     let aspectRatio: CGFloat?
@@ -111,9 +109,7 @@ nonisolated enum ZoomyImagePreviewQuality: Int, Sendable {
             if current.quality == quality,
                 ZoomyViewerImageQuality.shouldKeepCurrent(
                     currentPixelSize: Self.pixelSize(of: currentImage), candidatePixelSize: Self.pixelSize(of: image))
-            {
-                return
-            }
+            { return }
         }
         images[itemID] = ImageEntry(image: image, quality: quality)
     }
@@ -138,9 +134,7 @@ nonisolated enum ZoomyImagePreviewQuality: Int, Sendable {
 
 /// Minimal in-app image viewer with optional enhanced full-screen interactions.
 struct ZoomyRemoteImage<Placeholder: View>: View {
-    let url: URL?
-    let fallbackURL: URL?
-    let viewerURL: URL?
+    let url, fallbackURL, viewerURL: URL?
     let viewerItems: [ZoomyImagePreviewItem]
     let viewerItemID: String?
     let viewerGroup: ZoomyImagePreviewGroup?
@@ -485,8 +479,7 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
     private let image: UIImage?
     private let imageAspectRatio: CGFloat?
     private let initialDismissTranslation: CGSize
-    private let initialDismissScale: CGFloat
-    private let initialDismissBackgroundOpacity: CGFloat
+    private let initialDismissScale, initialDismissBackgroundOpacity: CGFloat
     init(
         mode: Mode, sourceAnchor: ZoomySourceAnchor, sourceCornerRadius: CGFloat, sourceContentMode: UIView.ContentMode,
         image: UIImage?, imageAspectRatio: CGFloat?, initialDismissTranslation: CGSize = .zero,
@@ -589,9 +582,7 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
             imageView.frame = endFrame
             if resolvedEndFrame != nil {
                 imageView.layer.cornerRadius = self.sourceCornerRadius
-            } else {
-                imageView.alpha = 0
-            }
+            } else { imageView.alpha = 0 }
         }
         animator.addCompletion { position in
             let completed = position == .end && !transitionContext.transitionWasCancelled

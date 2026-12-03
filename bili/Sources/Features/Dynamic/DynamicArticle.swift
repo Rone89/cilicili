@@ -2,8 +2,7 @@ import Foundation
 
 nonisolated struct DynamicArticle: Hashable {
     let title: String
-    let summary: String?
-    let cover: String?
+    let summary, cover: String?
     let url: URL?
     let articleID: Int?
     let opusID: String?
@@ -23,9 +22,7 @@ nonisolated struct DynamicArticle: Hashable {
             url = normalizedURL
         } else if let id = parsedID, id > 0 {
             url = URL(string: "https://www.bilibili.com/read/cv\(id)")
-        } else {
-            url = nil
-        }
+        } else { url = nil }
     }
     init(opus: DynamicOpus, dynamicID: String) {
         title = opus.title ?? "专栏"
@@ -49,9 +46,7 @@ nonisolated struct DynamicArticle: Hashable {
             source = .opus(id: opusID)
         } else if let item, !item.id.isEmpty {
             source = .opus(id: item.id)
-        } else {
-            return nil
-        }
+        } else { return nil }
         let coverURL = cover.flatMap(URL.init(string:))
         let avatarURL = item?.author?.face.map { $0.normalizedBiliURL() }.flatMap(URL.init(string:))
         return ArticleRoute(

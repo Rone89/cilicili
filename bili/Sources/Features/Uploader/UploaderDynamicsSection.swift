@@ -36,9 +36,7 @@ struct UploaderDynamicsSection: View {
     @ViewBuilder private var emptyOrErrorState: some View {
         if case .failed(let message) = viewModel.dynamicState {
             ErrorStateView(title: "动态加载失败", message: message) { Task { await viewModel.refreshDynamics() } }
-        } else {
-            EmptyStateView(title: "暂无动态", systemImage: "sparkles", message: "这个 UP 主还没有可展示的动态。")
-        }
+        } else { EmptyStateView(title: "暂无动态", systemImage: "sparkles", message: "这个 UP 主还没有可展示的动态。") }
     }
     @ViewBuilder private var footer: some View {
         if viewModel.dynamicState.isLoading {

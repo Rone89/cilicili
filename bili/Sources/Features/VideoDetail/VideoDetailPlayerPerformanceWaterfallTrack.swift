@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct PlayerPerformanceOverlayStartupWaterfallTrack: View {
-    let milliseconds: Int
-    let maxMilliseconds: Int
+    let milliseconds, maxMilliseconds: Int
     var body: some View {
         ZStack(alignment: .leading) {
             Capsule().fill(Color.secondary.opacity(0.13)).frame(width: 70, height: 5)

@@ -3,8 +3,7 @@ import SwiftUI
 struct PlayerNativeProgressGestureCaptureLayer: View {
     private struct FineScrubSession {
         var anchorProgress: Double
-        var anchorX: CGFloat
-        var startY: CGFloat
+        var anchorX, startY: CGFloat
         var scale: Double
     }
     let isEnabled: Bool
@@ -22,9 +21,7 @@ struct PlayerNativeProgressGestureCaptureLayer: View {
                 }.onEnded { value in
                     if isEnabled {
                         onScrubEnded(resolvedScrubEndedProgress(for: value, width: proxy.size.width))
-                    } else {
-                        activeFineScrubSession = nil
-                    }
+                    } else { activeFineScrubSession = nil }
                 }
             ).allowsHitTesting(isEnabled)
         }.padding(.vertical, verticalHitPadding).onChange(of: isEnabled) { _, enabled in

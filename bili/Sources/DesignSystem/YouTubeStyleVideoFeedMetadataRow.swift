@@ -3,9 +3,7 @@ import SwiftUI
 struct YouTubeStyleVideoFeedMetadataRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let display: VideoCardDisplayModel
-    let showsMetadataSummary: Bool
-    let usesGenericAuthorIcon: Bool
-    let placesViewAndPublishTimeTrailing: Bool
+    let showsMetadataSummary, usesGenericAuthorIcon, placesViewAndPublishTimeTrailing: Bool
     var usesHomeTypography: Bool = false
     var titleLineLimit: Int? = nil
     private static let avatarSide: CGFloat = 34
@@ -80,9 +78,7 @@ struct YouTubeStyleVideoFeedMetadataRow: View {
                     .foregroundStyle(CommentPalette.authorName).lineLimit(1).truncationMode(.tail).frame(
                         maxWidth: .infinity, alignment: .leading)
             }
-        } else {
-            metadataLabel
-        }
+        } else { metadataLabel }
     }
     private var metadataLabel: some View {
         Text(metadataText).appTypography(.metadata, fallback: .caption.weight(.medium)).foregroundStyle(.secondary)

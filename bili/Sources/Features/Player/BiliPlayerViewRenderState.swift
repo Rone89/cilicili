@@ -4,9 +4,7 @@ struct BiliPlayerViewRenderState {
     let controlMetrics: PlayerNativeControlMetrics
     let visibilityActions: BiliPlayerPlaybackControlsVisibilityActions
     let speedBoostActions: BiliPlayerSpeedBoostActions
-    let showsActivePlaybackControls: Bool
-    let showsPlayerLoadingChrome: Bool
-    let showsInlineLoadingProgress: Bool
+    let showsActivePlaybackControls, showsPlayerLoadingChrome, showsInlineLoadingProgress: Bool
     init(
         context: BiliPlayerViewRenderContext, verticalSizeClass: UserInterfaceSizeClass?, containerSize: CGSize = .zero,
         horizontalSizeClass: UserInterfaceSizeClass? = nil

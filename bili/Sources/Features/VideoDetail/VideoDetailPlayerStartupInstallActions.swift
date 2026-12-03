@@ -32,9 +32,7 @@ extension VideoDetailViewModel {
         if shouldAutoplay {
             if let playbackHandoffSource {
                 playerViewModel.startSeamlessPlaybackHandoff(from: playbackHandoffSource)
-            } else {
-                playerViewModel.play()
-            }
+            } else { playerViewModel.play() }
         }
     }
     func adoptRetainedMiniPlayerSession(_ session: SystemMiniPlayerCoordinator.RetainedSession) {

@@ -3,9 +3,7 @@ import SwiftUI
 struct VideoDetailSummaryCard: View {
     let viewModel: VideoDetailViewModel
     let contentWidth: CGFloat
-    let showsNetworkDiagnosticsButton: Bool
-    let showsVideoInfo: Bool
-    let defaultExpandDescription: Bool
+    let showsNetworkDiagnosticsButton, showsVideoInfo, defaultExpandDescription: Bool
     let onShowNetworkDiagnostics: () -> Void
     let onShowCoinPicker: () -> Void
     let renderPack: VideoDetailSummaryCardRenderPack

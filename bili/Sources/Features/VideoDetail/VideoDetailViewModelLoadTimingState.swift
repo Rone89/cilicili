@@ -1,9 +1,7 @@
 import Foundation
 
 struct VideoDetailViewModelLoadTimingState {
-    var detailLoadStartTime: CFTimeInterval?
-    var playURLLoadStartTime: CFTimeInterval?
-    var relatedLoadStartTime: CFTimeInterval?
+    var detailLoadStartTime, playURLLoadStartTime, relatedLoadStartTime: CFTimeInterval?
 }
 
 extension VideoDetailViewModel {

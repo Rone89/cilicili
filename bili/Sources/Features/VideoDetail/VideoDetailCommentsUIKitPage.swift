@@ -11,8 +11,7 @@ import SwiftUI
     /// 底部留白（工具栏 + 分段控件）。
     let bottomInset: CGFloat
     /// 播放器可收缩到的最小高度，用于保证内容不足一屏时仍能滚动收起播放器。
-    let minimumPlayerHeight: CGFloat
-    let standardHorizontalInset: CGFloat
+    let minimumPlayerHeight, standardHorizontalInset: CGFloat
     let isActive: Bool
     let tabSwipeDriver: VideoDetailTabSwipeDriver?
     let sheetDriver: VideoDetailContentSheetDriver?

@@ -33,9 +33,7 @@ private struct MainInterfaceHost: View {
             } else {
                 UITestFixtureRootView(scenario: fixture).transaction { $0.disablesAnimations = true }
             }
-        } else {
-            ProductionMainInterfaceHost()
-        }
+        } else { ProductionMainInterfaceHost() }
     }
 }
 

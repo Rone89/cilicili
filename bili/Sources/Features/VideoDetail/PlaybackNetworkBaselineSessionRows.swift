@@ -8,9 +8,7 @@ struct PlaybackNetworkBaselineSessionRows: View {
             PlaybackNetworkBaselineResumeSessionRows(session: session)
             PlaybackNetworkBaselineRuntimeSessionRows(session: session)
             PlaybackNetworkBaselineSessionMessageRows(session: session)
-        } else {
-            Text("等待播放性能事件").font(.caption).foregroundStyle(.secondary)
-        }
+        } else { Text("等待播放性能事件").font(.caption).foregroundStyle(.secondary) }
     }
 }
 

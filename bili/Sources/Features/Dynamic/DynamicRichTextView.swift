@@ -72,9 +72,7 @@ struct DynamicRichTextView: View {
         let spacedText = Group { if appliesNativeLineSpacing { text.lineSpacing(input.lineSpacing) } else { text } }
         if let onNonLinkTap {
             spacedText.contentShape(Rectangle()).onTapGesture(perform: onNonLinkTap)
-        } else {
-            spacedText
-        }
+        } else { spacedText }
     }
     private var resolvedTextInput: DynamicAttributedTextInput {
         textInput.resolvingTypography(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)

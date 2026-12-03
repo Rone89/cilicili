@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct CommentDialogContent: View {
-    let rootComment: Comment
-    let focusReply: Comment
+    let rootComment, focusReply: Comment
     @ObservedObject var store: VideoDetailCommentThreadRenderStore
     let reloadDialog: (Comment, Comment) async -> Void
     let loadMoreDialog: (Comment, Comment) async -> Void

@@ -20,9 +20,7 @@ enum VideoDetailPlaybackQualityMenuBuilder {
                 systemImage = "arrow.triangle.2.circlepath"
             } else if selectedPlayVariant?.quality == variant.quality {
                 systemImage = "largecircle.fill.circle"
-            } else {
-                systemImage = "circle"
-            }
+            } else { systemImage = "circle" }
             return VideoDetailPlaybackQualityMenuItem(
                 variant: variant, title: variant.qualityMenuTitle,
                 subtitle: routeSubtitle(for: variant, selectedPlayVariant: selectedPlayVariant),

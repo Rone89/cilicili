@@ -5,8 +5,7 @@ struct DynamicAdaptiveImageGrid: View {
     let displayedImages: [DynamicImageDisplayItem]
     let previewItems: [ZoomyImagePreviewItem]
     let previewGroup: ZoomyImagePreviewGroup
-    let width: CGFloat
-    let outerCornerRadius: CGFloat
+    let width, outerCornerRadius: CGFloat
     let accessibilityName: String?
     private let spacing: CGFloat = DynamicImageGridMetrics.spacing
     var body: some View {
@@ -88,9 +87,7 @@ struct DynamicAdaptiveImageGrid: View {
         return Group {
             if let accessibilityName {
                 tile.accessibilityLabel("查看第 \(item.index + 1) 张\(accessibilityName)，共 \(imagesCount) 张")
-            } else {
-                tile
-            }
+            } else { tile }
         }.frame(width: tileWidth, height: tileHeight)
     }
 }

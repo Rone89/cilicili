@@ -30,8 +30,7 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
     @Binding var target: VideoDetailDanmakuComposerTarget?
     @Binding var style: DanmakuSendStylePreference
     let initialDraft: String
-    let isVIPAccount: Bool
-    let isLoggedIn: Bool
+    let isVIPAccount, isLoggedIn: Bool
     let horizontalPadding: CGFloat
     let onDraftChange: (String) -> Void
     let onSubmit: (String, DanmakuSendStylePreference) async throws -> Void
@@ -69,9 +68,7 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
             pendingPresentationTask = nil
             if let presentedController,
                 presentedController.presentingViewController != nil || presentedController.isBeingPresented
-            {
-                presentedController.dismiss(animated: false)
-            }
+            { presentedController.dismiss(animated: false) }
             presentedController = nil
             activeTarget = nil
         }
@@ -528,8 +525,7 @@ struct DanmakuAutoGrowingTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     let placeholder: String
-    let maxLines: Int
-    let maxLength: Int
+    let maxLines, maxLength: Int
     let isEditable: Bool
     let onSubmit: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -554,9 +550,7 @@ struct DanmakuAutoGrowingTextView: UIViewRepresentable {
             if text.isEmpty {
                 uiView.isScrollEnabled = false
                 uiView.contentOffset = .zero
-            } else {
-                uiView.syncScrollEnabled(forWidth: uiView.bounds.width, maxLines: maxLines)
-            }
+            } else { uiView.syncScrollEnabled(forWidth: uiView.bounds.width, maxLines: maxLines) }
             uiView.invalidateIntrinsicContentSize()
         } else {
             uiView.updatePlaceholderVisibility()

@@ -20,9 +20,7 @@ struct RootMineNavigationDestination: View {
         case .accountMessages:
             if let viewModel = holder.accountMessageViewModel {
                 AccountMessageCenterView(viewModel: viewModel)
-            } else {
-                ProgressView()
-            }
+            } else { ProgressView() }
         case .accountManagement:
             MineAccountManagementView(sessionStore: sessionStore, libraryStore: libraryStore, api: api)
         case .history: accountLibraryPage(kind: .history)
@@ -43,8 +41,6 @@ struct RootMineNavigationDestination: View {
     @ViewBuilder private func accountLibraryPage(kind: AccountLibraryKind) -> some View {
         if let viewModel = holder.viewModel {
             AccountLibraryListPage(kind: kind, viewModel: viewModel)
-        } else {
-            ProgressView()
-        }
+        } else { ProgressView() }
     }
 }

@@ -206,9 +206,7 @@ import XCTest
                 _ = engine.seek(toTime: 4)
             } else if index == 4 {
                 playerVM.pause()
-            } else if index == 6 {
-                playerVM.play()
-            }
+            } else if index == 6 { playerVM.play() }
             window.frame = CGRect(origin: .zero, size: entry.0)
             coordinator.setInPlaceFullscreen(entry.1)
             controller.view.setNeedsLayout()
@@ -370,9 +368,7 @@ import XCTest
                 drawJSON = """
                     "major":{"type":"MAJOR_TYPE_DRAW","draw":{"id":1,"items":[{"src":"https://i0.hdslb.com/bfs/new_dyn/\(id).jpg","width":\(width),"height":\(height)}]}}
                     """
-            } else {
-                drawJSON = "\"major\":null"
-            }
+            } else { drawJSON = "\"major\":null" }
             let json = """
                 {
                   "id_str": "\(id)",

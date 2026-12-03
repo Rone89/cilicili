@@ -82,8 +82,7 @@ private struct DynamicRenderSnapshot: Equatable {
     let topUploaderStripRevision: Int
     let isTopUploaderStripLoading: Bool
     let itemCount: Int
-    let firstItemID: String?
-    let lastItemID: String?
+    let firstItemID, lastItemID: String?
     let itemsRevision: Int
     init(_ viewModel: DynamicViewModel) {
         state = viewModel.state

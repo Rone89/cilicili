@@ -6,8 +6,7 @@ struct PlayerPerformanceOverlayContent: View {
     let session: PlayerPerformanceSession?
     let playerViewModel: PlayerStateViewModel?
     let experimentSnapshot: VideoDetailPerformanceExperimentSnapshot
-    let panelWidth: CGFloat
-    let maximumHeight: CGFloat
+    let panelWidth, maximumHeight: CGFloat
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Capsule().fill(.secondary.opacity(0.45)).frame(width: 36, height: 4).frame(maxWidth: .infinity)

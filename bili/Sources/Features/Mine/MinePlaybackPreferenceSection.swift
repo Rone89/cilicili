@@ -4,8 +4,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var showsLargeScreenRotationSettings
     @ObservedObject var libraryStore: LibraryStore
     let api: BiliAPIClient
-    let showsBasicPreferences: Bool
-    let showsAdvancedPreferences: Bool
+    let showsBasicPreferences, showsAdvancedPreferences: Bool
     let playbackPreferenceSummary: AnyView
     let playbackCDNProbeRefreshIntervalTitle: String
     let isProbingPlaybackCDN: Bool
@@ -54,9 +53,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
                     playbackCDNProbeButton
                     playbackCDNProbeMessageText
                     probeSummary()
-                } else {
-                    advancedPlaybackSummary
-                }
+                } else { advancedPlaybackSummary }
             } header: {
                 MineSettingsSectionHeader(
                     "高级播放设置",
@@ -169,9 +166,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             LabeledContent {
                 Text(libraryStore.videoCodecPreference.title).foregroundStyle(.secondary).multilineTextAlignment(
                     .trailing)
-            } label: {
-                MineSettingsLabel("视频编码", systemImage: "film.stack")
-            }
+            } label: { MineSettingsLabel("视频编码", systemImage: "film.stack") }
         }
     }
     private var forceHardwareDecodeToggle: some View {
@@ -216,9 +211,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
         } label: {
             LabeledContent {
                 Text(playbackCDNLinkValue).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(1)
-            } label: {
-                MineSettingsLabel("CDN 线路", systemImage: "network")
-            }
+            } label: { MineSettingsLabel("CDN 线路", systemImage: "network") }
         }.accessibilityIdentifier("mine.settings.playback.cdnSelection")
     }
     private var playbackCDNLinkValue: String {
@@ -226,9 +219,7 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             if let recommended = libraryStore.automaticPlaybackCDNRecommendation {
                 if let metrics = libraryStore.playbackCDNProbeSnapshotForCurrentContext?.result(for: recommended)?
                     .formattedMetricsSummary
-                {
-                    return "自动 · \(recommended.title) · \(metrics)"
-                }
+                { return "自动 · \(recommended.title) · \(metrics)" }
                 return "自动 · \(recommended.title)"
             }
             return "自动选择"

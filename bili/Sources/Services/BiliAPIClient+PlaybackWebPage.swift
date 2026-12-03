@@ -34,9 +34,7 @@ extension BiliAPIClient {
         let resolvedCookieHeader: String
         if let cookieHeader {
             resolvedCookieHeader = cookieHeader
-        } else {
-            resolvedCookieHeader = await transportRequestContext().cookieHeader
-        }
+        } else { resolvedCookieHeader = await transportRequestContext().cookieHeader }
         let headers = BiliURLSessionFactory.apiHeaders(
             referer: referer, userAgent: Self.webUserAgent, cookieHeader: resolvedCookieHeader)
         for header in headers { request.setValue(header.value, forHTTPHeaderField: header.key) }
@@ -63,9 +61,7 @@ extension BiliAPIClient {
                             elapsedMilliseconds: Double(result.elapsedMilliseconds)), bvid: bvid)
                 } else if result.receivedByteCount == 0 {
                     throw BiliAPIError.emptyData
-                } else {
-                    throw BiliAPIError.missingPayload
-                }
+                } else { throw BiliAPIError.missingPayload }
             } catch {
                 let isCancellation =
                     Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
@@ -75,9 +71,7 @@ extension BiliAPIClient {
                     fallbackReason = "network.\(urlError.code.rawValue)"
                 } else if let reason = Self.startupWBIHealthFailureReason(for: error) {
                     fallbackReason = reason
-                } else {
-                    fallbackReason = String(describing: type(of: error))
-                }
+                } else { fallbackReason = String(describing: type(of: error)) }
                 let (data, response) = try await data(for: request, priority: URLSessionTask.highPriority)
                 guard !data.isEmpty else { throw BiliAPIError.emptyData }
                 guard let html = String(data: data, encoding: .utf8),
@@ -135,9 +129,7 @@ extension BiliAPIClient {
                     isEscaped = false
                 } else if character == "\\" {
                     isEscaped = true
-                } else if character == "\"" {
-                    isInsideString = false
-                }
+                } else if character == "\"" { isInsideString = false }
             } else {
                 if character == "\"" {
                     isInsideString = true

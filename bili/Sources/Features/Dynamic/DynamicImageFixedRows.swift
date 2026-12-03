@@ -5,8 +5,7 @@ struct DynamicImageFixedRows: View {
     let rows: [DynamicImageGridRow]
     let previewItems: [ZoomyImagePreviewItem]
     let previewGroup: ZoomyImagePreviewGroup
-    let width: CGFloat
-    let tileSide: CGFloat
+    let width, tileSide: CGFloat
     var body: some View {
         VStack(spacing: DynamicImageGridMetrics.spacing) {
             ForEach(rows) { row in

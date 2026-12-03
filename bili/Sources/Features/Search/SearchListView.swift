@@ -61,9 +61,7 @@ struct SearchListView: View {
                     SearchLoadingContent(scope: viewModel.selectedScope, columnCount: resultColumnCount)
                 } else if viewModel.showsEmptyResults {
                     emptyResultsView
-                } else {
-                    resultsContent
-                }
+                } else { resultsContent }
             }.adaptiveCenteredFeedContainer(
                 maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,
                 trailingChromeClearance: trailingChromeClearance
@@ -347,8 +345,7 @@ private struct SearchSuggestionRow: View {
 }
 
 private struct SearchContentSection<Content: View>: View {
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     let content: Content
     init(title: String, systemImage: String, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -397,8 +394,7 @@ private struct SearchDiscoveryLoadingCard: View {
 }
 
 private struct SearchDiscoveryEmptyCard: View {
-    let title: String
-    let message: String
+    let title, message: String
     var body: some View {
         EmptyStateView(title: title, systemImage: "magnifyingglass", message: message).padding(.top, 10)
     }
@@ -541,6 +537,5 @@ private struct SearchScopeBar: View {
 }
 
 private struct SearchTitleScrollSample: Equatable {
-    let sum: CGFloat
-    let insetsTop: CGFloat
+    let sum, insetsTop: CGFloat
 }

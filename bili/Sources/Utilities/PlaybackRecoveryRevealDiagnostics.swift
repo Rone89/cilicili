@@ -1,6 +1,5 @@
 nonisolated struct RecoveryRevealDiagnosticState: Sendable {
-    private var lastDecision: String?
-    private var lastReason: String?
+    private var lastDecision, lastReason: String?
     private var lastAt: Double?
     private var checkCount = 0
     private var resetCount = 0
