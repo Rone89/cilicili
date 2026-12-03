@@ -55,6 +55,7 @@ private struct SearchRenderSnapshot: Equatable {
     let firstResultID: String?
     let lastResultID: String?
     let resultRevision: Int
+    let searchHistory: [String]
 
     init(_ viewModel: SearchViewModel) {
         query = viewModel.query
@@ -71,5 +72,6 @@ private struct SearchRenderSnapshot: Equatable {
         firstResultID = viewModel.results.first?.id
         lastResultID = viewModel.results.last?.id
         resultRevision = viewModel.resultsRevision
+        searchHistory = viewModel.searchHistory
     }
 }

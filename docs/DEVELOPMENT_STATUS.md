@@ -6531,3 +6531,15 @@
   - Build 324（最后一次编辑后复验，`** TEST SUCCEEDED **`）：`LiveDanmakuRenderStoreTests` 16/16 通过、`LiveRoomPlaybackLifecycleTests` 7/7 通过（含新增 `testLiveListenModeToggleRequestsOnlyAudioSwitchesModeAndResetsOnExit`）、`PlaybackDetailSharedLayoutTests` 55/55 通过、`SystemMiniPlayerCoordinatorTests` 24/24 通过（含新增 `testPlayingLiveRoomExitWithSettingEnabledTransfersAndDetachesWithoutStopping`、`testLiveRoomForceImmediateMiniPlayerWorksEvenWhenAutoExitDisabled`、`testLiveAudioOnlyListenModeDoesNotTriggerMiniPlayer`、`testPrepareForOpeningLiveRoomKeepsSameRoomAndClaimRestoresState`），合计 102/102 通过、0 失败；本次按 `onlyAudio`、小窗开关及播放生命周期做针对性筛选，未全量重跑全仓其它无关 UI 测试且未使用 Mock 绕过断言。
 - **待真机验收（本轮未要求真机安装，尚未实机验证）**：
   - 实机验证真实 `AVPictureInPictureController` 在以下场景的系统画中画行为：① 点击直播设置「立即小窗」退出直播间并拉起系统小窗；② 开启「应用内小窗」后点返回或侧滑退栈自动启用系统小窗，以及从小窗点击还原按钮回到直播间并正常显示弹幕/清晰度/线路；③ 直播设置与全屏菜单中的「听直播」切换 `only_audio=1`、封面卡样式、切回看视频及后台/锁屏连续听播表现（注：真机当前仍安装着上一轮 Build 318，如需真机验收可执行 `make device-install`）。
+
+## 2026-12-03 搜索历史快照同步补全与真机安装（Build 326）
+
+- **分支与基线**：`main`（基线 `8b2a9c71`），版本 `2.0.1 (326)`（6 个配置同步）。本轮代码、安装核验与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  - 在 [SearchViewModelHolder.swift](bili/Sources/Features/Search/SearchViewModelHolder.swift) 的 `SearchRenderSnapshot` 新增 `searchHistory: [String]` 比较字段，确保搜索历史新增、单条删除或清空时 `SearchViewModelHolder` 同步广播视图刷新。
+- **模拟器单元测试结论（Build 325，iPhone 18 Pro Max / iOS 27.0）**：
+  - `LiveRoomPlaybackLifecycleTests` 7/7 通过、`SystemMiniPlayerCoordinatorTests` 24/24 通过；`SearchFeatureTests` 中 `testRecentPlaybackPreloadGateSuppressesImmediateDuplicates` 与 `testSearchControlsFollowNativeSearchFieldFocus` 通过，仅 `testArticleSearchScopeMetadata` 因 `SearchScope.allCases` 已包含 `.live` 存在既有基线失败（与本次改动无关）。
+- **已验证真机安装（Build 326）**：
+  - `make device-install` 完成 Release `2.0.1 (326)` 编译与签名校验（构建日志 `build/logs/device-install-Release-20261203-143746.log`），首次传输阶段因 CoreDevice XPC 连接断开失败；随后通过 `make device-resign`（`SKIP_BUILD=1`，SHA-256 `6c3d09905b1ebecf71e5319699a7963badf650880430e05a31e3bc212789fd18`）成功安装至真机 `00008160-001C311028434036`，`xcrun devicectl device info apps` 已核验 `app.bamboo2779.brussels691` 为 `2.0.1 (326)`，暂存安装包二进制已核实包含 `bili.search.recentHistory` 与 `search.history.clear`；自动拉起阶段因设备锁屏返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`。
+- **待真机验收**：
+  - 解锁真机后打开 `cilicili` 实测：① 直播间「立即小窗」、开启「应用内小窗」后退出自动系统画中画及小窗还原后的房间信息与弹幕显示；② 直播设置「听直播」切换音频流与封面层展示、切回视频模式及后台连续听播；③ 搜索页提交一次搜索并清空搜索框回到发现页后，「搜索历史」胶囊展示、点击直搜、长按删除与清空交互。
