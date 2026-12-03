@@ -379,6 +379,14 @@ nonisolated enum AdaptiveLayoutPolicy {
         windowBoundsSize: CGSize? = nil,
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
+        if let windowBoundsSize,
+           let windowSafeAreaInsets,
+           let windowDuoBounds = duoFoldedContentHorizontalBounds(
+               containerBounds: CGRect(origin: .zero, size: windowBoundsSize),
+               safeAreaInsets: windowSafeAreaInsets
+           ) {
+            return min(max(containerSize.width, 0), windowDuoBounds.width)
+        }
         let containerBounds = CGRect(origin: .zero, size: containerSize)
         if let duoBounds = duoFoldedContentHorizontalBounds(
             containerBounds: containerBounds,
@@ -387,21 +395,7 @@ nonisolated enum AdaptiveLayoutPolicy {
             return duoBounds.width
         }
         let horizontalInset = max(safeAreaInsets.leading, 0) + max(safeAreaInsets.trailing, 0)
-        var resolvedWidth = max(containerSize.width - horizontalInset, 0)
-        if let windowBoundsSize,
-           let windowSafeAreaInsets,
-           let windowDuoBounds = duoFoldedContentHorizontalBounds(
-               containerBounds: CGRect(origin: .zero, size: windowBoundsSize),
-               safeAreaInsets: windowSafeAreaInsets
-           ) {
-            // If `containerSize.width` spans the full window (e.g. a ScrollView
-            // extending under the right chrome rail without propagating horizontal
-            // safeAreaInsets into its GeometryProxy), clamp directly to the left
-            // 9:16 Duo folded content width. Even when already safe-area-inset
-            // (e.g. 382pt vs 381pt), `min` keeps content within the 16:9 strip.
-            resolvedWidth = min(resolvedWidth, windowDuoBounds.width)
-        }
-        return resolvedWidth
+        return max(containerSize.width - horizontalInset, 0)
     }
 
     @MainActor
@@ -432,31 +426,46 @@ nonisolated enum AdaptiveLayoutPolicy {
         )
     }
 
-    /// Returns the trailing clearance reserved for iPhone Duo's folded right-hand
-    /// vertical chrome rail (e.g. `466 - 381 = 85pt`), or `0` outside folded Duo.
-    /// Needed when `.contentMargins(.horizontal, ..., for: .scrollContent)` would
-    /// otherwise override the automatic safe-area trailing margin on `Form`/`List`.
+    /// Returns only the additional trailing clearance needed beyond `safeAreaInsets.trailing`
+    /// already respected by SwiftUI `ScrollView`/`Form`/`List`, preventing double-subtraction
+    /// of the ~84pt right vertical chrome rail on folded Duo.
     static func duoFoldedTrailingChromeClearance(
         containerSize: CGSize,
         safeAreaInsets: EdgeInsets,
         windowBoundsSize: CGSize? = nil,
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
-        let containerBounds = CGRect(origin: .zero, size: containerSize)
-        if let duoBounds = duoFoldedContentHorizontalBounds(
-            containerBounds: containerBounds,
-            safeAreaInsets: safeAreaInsets
-        ) {
-            return max(containerSize.width - (duoBounds.minX + duoBounds.width), 0)
-        }
         if let windowBoundsSize,
            let windowSafeAreaInsets,
            let windowDuoBounds = duoFoldedContentHorizontalBounds(
                containerBounds: CGRect(origin: .zero, size: windowBoundsSize),
                safeAreaInsets: windowSafeAreaInsets
-           ),
-           containerSize.width > windowDuoBounds.width {
-            return max(containerSize.width - (windowDuoBounds.minX + windowDuoBounds.width), 0)
+           ) {
+            let windowSafeWidth = max(
+                windowBoundsSize.width
+                    - max(windowSafeAreaInsets.leading, 0)
+                    - max(windowSafeAreaInsets.trailing, 0),
+                0
+            )
+            if containerSize.width <= windowSafeWidth + 1 {
+                return max(containerSize.width - windowDuoBounds.width, 0)
+            }
+            let totalClearance = max(
+                containerSize.width - (windowDuoBounds.minX + windowDuoBounds.width),
+                0
+            )
+            return max(totalClearance - max(safeAreaInsets.trailing, 0), 0)
+        }
+        let containerBounds = CGRect(origin: .zero, size: containerSize)
+        if let duoBounds = duoFoldedContentHorizontalBounds(
+            containerBounds: containerBounds,
+            safeAreaInsets: safeAreaInsets
+        ) {
+            let totalClearance = max(
+                containerSize.width - (duoBounds.minX + duoBounds.width),
+                0
+            )
+            return max(totalClearance - max(safeAreaInsets.trailing, 0), 0)
         }
         return 0
     }

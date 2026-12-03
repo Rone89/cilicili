@@ -6742,3 +6742,12 @@
 
 - **分支与基线**：`main`，版本 `2.0.1 (349)`（6 个配置同步）。
 - **模拟器安装**：应用户明确要求编译 Debug 包并安装至 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`），已成功安装并拉起 `cc.bili`（PID `23971`）。
+
+## 2026-12-04 修复 iPhone Duo 折叠外屏重复扣除右侧安全区导致内容过窄（Build 350）
+
+- **分支与基线**：`main`，版本 `2.0.1 (350)`（6 个配置同步）。
+- **已修复**：
+  - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 修复 `safeContentWidth` 与 `duoFoldedTrailingChromeClearance`：先依据窗口尺寸与安全区判定 Duo 折叠外屏 `381pt` 左侧内容区，仅返回超出容器自身 `safeAreaInsets.trailing` 的额外差值（`1pt`），不再在系统已扣除约 `84pt` 右侧竖向栏安全区后二次扣除 `85pt`。
+- **验证结论（Build 350）**：
+  - **单元测试**（iPhone 18 Pro Max / iOS 27.0）：`AdaptiveLayoutAndPlayerIdentityTests` 中 `testDuoFoldedContentHorizontalBoundsConstrainsDisplayToLeft16By9Strip` 通过（同组另有 1 项与布局无关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 异步时序用例失败）。
+  - **iPhone Duo 模拟器实测**（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `26357`）：外屏 `1398×2034`（`466×678pt`）下首页双列卡片已由原先 `297.7pt`（单卡 `125.7pt`）恢复至完整铺满左侧可用区（单卡 `~168pt`），且与右侧系统竖向栏保持安全间距无重叠。

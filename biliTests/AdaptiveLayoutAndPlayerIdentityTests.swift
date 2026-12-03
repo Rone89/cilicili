@@ -1441,16 +1441,43 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             ),
             381
         )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.safeContentWidth(
+                containerSize: CGSize(width: 382, height: 678),
+                safeAreaInsets: duoFoldedInsets,
+                windowBoundsSize: duoFoldedBounds.size,
+                windowSafeAreaInsets: duoFoldedInsets
+            ),
+            381
+        )
 
-        // Form/List horizontal contentMargins must reserve 85pt trailing clearance on
-        // folded Duo (466 - 381) so grouped sections never enter the right chrome rail,
-        // while staying 0 on standard iPhone.
+        // Form/List horizontal contentMargins must only add the delta beyond `safeAreaInsets.trailing`
+        // so the ~84pt right chrome rail is never double-subtracted, while reserving full clearance
+        // when `safeAreaInsets.trailing` is 0.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
                 containerSize: duoFoldedBounds.size,
                 safeAreaInsets: duoFoldedInsets
             ),
+            1
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
+                containerSize: duoFoldedBounds.size,
+                safeAreaInsets: EdgeInsets(),
+                windowBoundsSize: duoFoldedBounds.size,
+                windowSafeAreaInsets: duoFoldedInsets
+            ),
             85
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
+                containerSize: CGSize(width: 382, height: 678),
+                safeAreaInsets: duoFoldedInsets,
+                windowBoundsSize: duoFoldedBounds.size,
+                windowSafeAreaInsets: duoFoldedInsets
+            ),
+            1
         )
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
