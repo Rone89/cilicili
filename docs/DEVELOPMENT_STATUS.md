@@ -6629,3 +6629,11 @@
   - `ZoomyLongImageViewerTests` **27/27 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_19-59-19-+0800.xcresult`）。
 - **待真机验收**：
   - 在真机实测动态九宫格点开大图、左右翻页时底层单图隐藏、二维跟手下拉退场、长按菜单保存/分享，以及 Live Photo 与超长图的完整交互。
+
+## 2026-12-03 真机安装（Build 339）
+
+- **分支与基线**：`main`，版本 `2.0.1 (339)`（6 个配置同步）。本轮构建号更新与状态文档随本提交本地保存（不推送远端）。
+- **已验证真机安装（Build 339）**：
+  - `make device-install` 完成 Release `2.0.1 (339)` 编译（`** BUILD SUCCEEDED **`）、签名校验通过（SHA-256 `2966fdd8dfe8bc722fa12b603d30898c8c51628812bbf48096bff5e3a2813e02`），成功安装到真机 `00008160-001C311028434036`（`app.bamboo2779.brussels691`）并成功拉起应用。
+- **待真机验收**：
+  - 实测 `Zoomy` 升级后的查看大图体验（九宫格单图隐藏、二维跟手下拉与背景全透淡出、UIKit `UIPageViewController` 翻页、70% 可见性退场、长按保存/分享/查看原图菜单）。
