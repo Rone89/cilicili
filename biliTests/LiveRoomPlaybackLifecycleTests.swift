@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import bili
 
@@ -137,6 +138,57 @@ final class LiveRoomPlaybackLifecycleTests: XCTestCase {
 
         XCTAssertTrue(chat.snapshot.isEnabled)
         XCTAssertTrue(makeViewModel(defaults: defaults, keychainService: defaultsName).isDanmakuEnabled)
+    }
+
+    func testLiveRoomViewModelHolderPublishesPortraitPlaybackSettingsPresentationChanges() async {
+        let defaultsName = "LiveRoomHolderSettingsSheetTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral),
+            sessionStore: sessionStore,
+            libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared
+        )
+        let room = LiveRoom(
+            roomID: 99,
+            title: "直播未全屏设置弹窗测试",
+            uname: "测试主播",
+            uid: 1,
+            face: nil,
+            cover: nil,
+            keyframe: nil,
+            online: nil,
+            areaName: nil,
+            parentAreaName: nil,
+            liveStatus: 1
+        )
+        let holder = LiveRoomViewModelHolder()
+        holder.configure(room: room, api: api, libraryStore: libraryStore)
+        let viewModel = try? XCTUnwrap(holder.viewModel)
+        XCTAssertNotNil(viewModel)
+        guard let viewModel else { return }
+
+        var changeCount = 0
+        let cancellable = holder.objectWillChange.sink { _ in
+            changeCount += 1
+        }
+        defer { cancellable.cancel() }
+
+        viewModel.isShowingPortraitPlaybackSettings = true
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(changeCount, 1)
+        XCTAssertTrue(holder.viewModel?.isShowingPortraitPlaybackSettings == true)
+
+        viewModel.isShowingPortraitPlaybackSettings = false
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(changeCount, 2)
+        XCTAssertTrue(holder.viewModel?.isShowingPortraitPlaybackSettings == false)
     }
 
     private func makeViewModel(defaults: UserDefaults, keychainService: String) -> LiveRoomViewModel {

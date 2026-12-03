@@ -61,7 +61,7 @@ struct PlayerNativeControlButtonRow: View {
                 if showsDanmakuButton {
                     PlayerNativeGlassIconButton(
                         systemName: danmakuControlSymbol,
-                        accessibilityLabel: "弹幕设置",
+                        accessibilityLabel: layout.isLive ? "直播播放设置" : "弹幕设置",
                         accessibilityIdentifier: "ui.player.danmaku.toggle",
                         metrics: metrics,
                         action: actions.onToggleDanmaku
@@ -90,7 +90,7 @@ struct PlayerNativeControlButtonRow: View {
 
     private var danmakuControlSymbol: String {
         layout.isLive
-            ? "slider.horizontal.3"
+            ? "gear"
             : (isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
     }
 }

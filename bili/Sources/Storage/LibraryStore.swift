@@ -245,6 +245,16 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference
     @Published private(set) var showsHotSearches: Bool
 
+    private struct WatchLaterMembershipCache {
+        let accountMID: Int?
+        let credentialVersion: Int
+        let cookieHeader: String
+        var aids: Set<Int>
+        var bvidsByAID: [Int: String]
+        var aidlessBVIDs: Set<String>
+    }
+
+    private var watchLaterMembershipCache: WatchLaterMembershipCache?
     private let userDefaults: UserDefaults
     let playbackProgressStorage: PlaybackProgressStorage
     private static let appearanceModeKey = "cc.bili.appearance.mode.v1"
@@ -1753,6 +1763,100 @@ final class LibraryStore: ObservableObject {
 
     func accountLibraryRevision(for purpose: BiliAccountPurpose) -> Int {
         purpose == .historyRead ? accountWatchLaterChangeRevision : accountFavoriteChangeRevision
+    }
+
+    func cachedWatchLaterContains(
+        aid: Int?,
+        bvid: String?,
+        accountMID: Int?,
+        credentialVersion: Int,
+        cookieHeader: String
+    ) -> Bool? {
+        guard let cache = watchLaterMembershipCache,
+              cache.accountMID == accountMID,
+              cache.credentialVersion == credentialVersion,
+              cache.cookieHeader == cookieHeader
+        else { return nil }
+
+        if let aid, aid > 0 {
+            return cache.aids.contains(aid)
+        }
+        let normalizedBVID = Self.normalizedWatchLaterBVID(bvid)
+        guard !normalizedBVID.isEmpty else { return nil }
+        return cache.aidlessBVIDs.contains(normalizedBVID)
+            || cache.bvidsByAID.values.contains(normalizedBVID)
+    }
+
+    func updateWatchLaterMembership(
+        entries: [AccountVideoEntry],
+        accountMID: Int?,
+        credentialVersion: Int,
+        cookieHeader: String
+    ) {
+        var aids = Set<Int>()
+        var bvidsByAID = [Int: String]()
+        var aidlessBVIDs = Set<String>()
+        for entry in entries {
+            let normalizedBVID = Self.normalizedWatchLaterBVID(entry.bvid)
+            if let aid = entry.aid, aid > 0 {
+                aids.insert(aid)
+                if !normalizedBVID.isEmpty {
+                    bvidsByAID[aid] = normalizedBVID
+                }
+            } else if !normalizedBVID.isEmpty {
+                aidlessBVIDs.insert(normalizedBVID)
+            }
+        }
+        watchLaterMembershipCache = WatchLaterMembershipCache(
+            accountMID: accountMID,
+            credentialVersion: credentialVersion,
+            cookieHeader: cookieHeader,
+            aids: aids,
+            bvidsByAID: bvidsByAID,
+            aidlessBVIDs: aidlessBVIDs
+        )
+    }
+
+    func applyWatchLaterMutation(
+        addedAIDs: [Int],
+        removedAIDs: [Int],
+        accountMID: Int?,
+        credentialVersion: Int,
+        cookieHeader: String
+    ) {
+        guard var cache = watchLaterMembershipCache,
+              cache.accountMID == accountMID,
+              cache.credentialVersion == credentialVersion,
+              cache.cookieHeader == cookieHeader
+        else { return }
+
+        for aid in addedAIDs where aid > 0 {
+            cache.aids.insert(aid)
+        }
+        for aid in removedAIDs where aid > 0 {
+            cache.aids.remove(aid)
+            cache.bvidsByAID.removeValue(forKey: aid)
+        }
+        watchLaterMembershipCache = cache
+    }
+
+    func clearWatchLaterMembership(
+        accountMID: Int?,
+        credentialVersion: Int,
+        cookieHeader: String
+    ) {
+        watchLaterMembershipCache = WatchLaterMembershipCache(
+            accountMID: accountMID,
+            credentialVersion: credentialVersion,
+            cookieHeader: cookieHeader,
+            aids: [],
+            bvidsByAID: [:],
+            aidlessBVIDs: []
+        )
+    }
+
+    private static func normalizedWatchLaterBVID(_ bvid: String?) -> String {
+        (bvid ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     func setDynamicCommentHitAreaVisualizationExperimentEnabled(_ isEnabled: Bool) {

@@ -507,6 +507,113 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(store.accountLibraryChangeRevision, 2)
     }
 
+    @MainActor
+    func testWatchLaterFetchIgnoresLocalCacheAndSynchronizesMembershipCache() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path == "/x/v2/history/toview" {
+                return Self.response(
+                    for: request,
+                    body: #"{"code":0,"data":{"count":1,"list":[{"aid":11,"bvid":"BV11","title":"watch later"}]}}"#
+                )
+            }
+            return Self.response(for: request, body: #"{"code":0}"#)
+        }
+        let api = try makeAPI(cookieHeader: "SESSDATA=test; DedeUserID=1001; bili_jct=csrf")
+        let snapshot = api.requestSnapshot(purpose: .historyRead)
+        XCTAssertNil(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: 11,
+                bvid: "BV11",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            )
+        )
+
+        let entries = try await api.fetchAccountWatchLater()
+        XCTAssertEqual(entries.map(\.aid), [11])
+        XCTAssertEqual(recorder.requests.first?.cachePolicy, .reloadIgnoringLocalCacheData)
+        XCTAssertEqual(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: 11,
+                bvid: "BV11",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            ),
+            true
+        )
+        XCTAssertEqual(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: nil,
+                bvid: "bv11",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            ),
+            true
+        )
+        XCTAssertEqual(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: 22,
+                bvid: "BV22",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            ),
+            false
+        )
+
+        let context = try await api.libraryManagementContext(purpose: .historyRead)
+        try await api.setWatchLater(aid: 22, added: true, context: context)
+        XCTAssertEqual(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: 22,
+                bvid: "BV22",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            ),
+            true
+        )
+
+        try await api.removeWatchLater(aids: [11], context: context)
+        XCTAssertEqual(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: 11,
+                bvid: "BV11",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            ),
+            false
+        )
+        XCTAssertEqual(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: nil,
+                bvid: "BV11",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            ),
+            false
+        )
+
+        try await api.clearWatchLater(context: context)
+        XCTAssertEqual(
+            api.libraryStore.cachedWatchLaterContains(
+                aid: 22,
+                bvid: "BV22",
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            ),
+            false
+        )
+    }
+
     override func tearDown() {
         RequestContractURLProtocol.reset()
         super.tearDown()

@@ -132,7 +132,7 @@ private struct BiliPlayerMoreControlsButton: View {
 
     var body: some View {
         Button(action: open) {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "gear")
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: metrics.controlHeight, height: metrics.controlHeight)

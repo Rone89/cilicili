@@ -102,6 +102,7 @@ private struct LiveRoomToolbarSnapshot: Equatable {
     let isFollowingAnchor: Bool
     let isMutatingAnchorFollow: Bool
     let anchorUIDForFollow: Int?
+    let isShowingPortraitPlaybackSettings: Bool
 
     init(_ viewModel: LiveRoomViewModel) {
         roomID = viewModel.roomID
@@ -112,5 +113,6 @@ private struct LiveRoomToolbarSnapshot: Equatable {
         isFollowingAnchor = viewModel.isFollowingAnchor
         isMutatingAnchorFollow = viewModel.isMutatingAnchorFollow
         anchorUIDForFollow = viewModel.anchorUIDForFollow
+        isShowingPortraitPlaybackSettings = viewModel.isShowingPortraitPlaybackSettings
     }
 }

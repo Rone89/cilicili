@@ -860,7 +860,7 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
         let sendDanmakuGlassView = wrapInNativeMediaGlass(sendDanmakuButton)
 
         let optionsButton = makeNativeGlassControl(
-            systemImage: "slider.horizontal.3",
+            systemImage: "gear",
             accessibilityLabel: "播放设置与清晰度",
             accessibilityIdentifier: "ui.player.nativeOptionsButton"
         )
@@ -1080,7 +1080,7 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
 
             var optConfig = optionsButton.configuration ?? UIButton.Configuration.plain()
             optConfig.image = UIImage(
-                systemName: "slider.horizontal.3",
+                systemName: "gear",
                 withConfiguration: symbolConfiguration
             )
             optionsButton.configuration = optConfig
@@ -1437,7 +1437,7 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
         items.append(
             UIAction(
                 title: "更多播放设置",
-                image: UIImage(systemName: "gearshape")
+                image: UIImage(systemName: "gear")
             ) { _ in
                 onShowMoreControls {}
             }
@@ -2895,7 +2895,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     private var moreControlsInlineButton: some View {
         SurfaceOnlyUIKitMoreControlsButton(
             metrics: controlMetrics,
-            systemImageName: usesFullscreenStatusChrome ? "gearshape.fill" : "ellipsis.circle",
+            systemImageName: "gear",
             onPressBegan: {
                 isMoreControlsButtonPressed = true
                 playbackControlsVisibility.cancelAutoHide()
@@ -5287,7 +5287,7 @@ private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
 
                 SurfaceOnlyUIKitMoreControlsButton(
                     metrics: metrics,
-                    systemImageName: "gearshape.fill",
+                    systemImageName: "gear",
                     onPressBegan: onMorePressBegan,
                     onPressEnded: onMorePressEnded,
                     action: onMoreAction

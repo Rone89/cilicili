@@ -6490,3 +6490,24 @@
 - **分支与基线**：`main`（功能提交 `46bff3cf`）。本节随 Build 313 版本递增提交。
 - **已验证真机安装**：通过 `make device-install` 完成 Release `2.0.1 (313)` 编译、深度签名校验（`app.bamboo2779.brussels691`，SHA-256 `b8815112f2fa1e34deace364fb99c4493e749794d2a3acb89dbce0696729fa4f`，构建日志 `build/logs/device-install-Release-20261203-132618.log`）、安装到真机 `00008160-001C311028434036` 并成功拉起应用。
 - **待真机验收**：实机上搜索历史、播放/弹幕设置面板以及全端页面边距切换的实际视觉与交互体验。
+
+## 2026-12-03 稍后再看选中态、直播非全屏设置菜单与设置图标统一（Build 318）
+
+- **分支与基线**：`main`（基线 `76efb0a1`），版本 `2.0.1 (318)`（6 个配置同步）。本轮代码、测试与版本文档随本提交本地保存（不推送远端）。
+- **已完成改动**：
+  1. **播放设置弹窗「稍后再看」选中与移除状态同步**：
+     - `BiliAPIClient+AccountLibrary.swift` 中 `fetchAccountWatchLater()` 改为 `cachePolicy: .reloadIgnoringLocalCacheData`，避免 `apiURLCache` 返回陈旧稍后再看列表。
+     - `LibraryStore.swift` 新增 `WatchLaterMembershipCache` 及同步/变更/清空方法，`BiliAPIClient+AccountLibrary` 与 `BiliAPIClient+LibraryManagement`（`setWatchLater` / `removeWatchLater` / `clearWatchLater`）在读取与写入成功时原子更新内存态，确保各入口状态实时同步。
+     - `VideoDetailPlaybackSettingsMenu.swift` 的 `PlaybackSettingsWatchLaterTile`（及 `VideoDetailMoreMenu.swift`）改为直接观察 `SessionStore`、优先读取已缓存成员态、刷新时不清空当前 `isAdded` 选中态（避免点击后闪回未选态），并在未完成初读或初读失败时点击补读并给出明确 Toast 提示；已加入时高亮选中并显示「已加稍后再看」，再次点击可正常移出。
+  2. **直播间未全屏无法唤醒设置菜单**：
+     - 修复 `LiveRoomViewModelHolder.swift` 中 `LiveRoomToolbarSnapshot` 遗漏 `isShowingPortraitPlaybackSettings` 导致 `LiveRoomDetailView` 收不到变更通知的问题；
+     - `LiveRoomDetailView.swift` 改用本地 `@State isShowingPortraitPlaybackSettings` 与 `holder.viewModel?.isShowingPortraitPlaybackSettings` 双向同步驱动 `.sheet`，并在 `LivePlayerAccessory.swift` 的 `LiveRoomTrailingControlsGroup` 补充 `.buttonStyle(.plain)` 与 `.contentShape(Rectangle())`。
+  3. **视频/直播设置按钮图标统一为 `gear`**：
+     - 将 `VideoDetailShellSurfaceHost.swift`（`VideoDetailTrailingDanmakuAndMoreControlsGroup`、音频模式 `moreControlsInlineButton`、原生模式 `optionsButton` 及菜单项）、`BiliPlayerViewContent.swift`（`BiliPlayerMoreControlsButton`）、`LivePlayerAccessory.swift`（`LiveRoomTrailingControlsGroup`、`LiveRoomMoreMenu`、`LiveCompactSettingsMenu`）以及 `PlayerNativeControlButtonRow.swift`（直播全屏设置按钮）的图标统一改为 SF Symbol `"gear"`。
+- **模拟器回归结论（iPhone 18 Pro Max / iOS 27.0）**：
+  - Build 316：`AccountWatchLaterEntryTests` 3/3 通过、`LiveRoomPlaybackLifecycleTests` 6/6 通过（含新增 `testLiveRoomViewModelHolderPublishesPortraitPlaybackSettingsPresentationChanges`）、`LiveDanmakuRenderStoreTests` 16/16 通过、`PlaybackDetailSharedLayoutTests` 55/55 通过、`BiliAPIClientRequestContractTests` 稍后再看 3/3 通过（含新增 `testWatchLaterFetchIgnoresLocalCacheAndSynchronizesMembershipCache`）；`VideoDetailSurfaceHostTests` 9/12 通过（`testPortraitFullscreenConstrainsControlsAndDanmakuToCenteredNineSixteenArea`、`testQualityTransitionFrameCoversRebindAndTracksGeometry`、`testQualityTransitionReleaseIgnoresStaleFirstFrameDuringRapidReplacement` 为既有基线失败，与本次改动无关）。
+  - Build 317：`NativeFullscreenOrientationLeaseTests` 9/9 通过；`AccountLibraryManagementUITests/testDetailMoreMenuWatchLaterRoundTrip` 稍后再看移除→重新添加→恢复移除流程已执行通过，第 37 行因 iOS 27 `Menu` 项 `video.detail.more.copyLink` 未暴露标识符失败（既有 UI 树匹配差异，未改动无关测试）。
+- **已验证真机安装（Build 318）**：
+  - `make device-install` 完成 Release `2.0.1 (318)` 编译与签名校验（构建日志 `build/logs/device-install-Release-20261203-134845.log`），首次安装因 CoreDevice XPC 连接中断未落盘，随后通过 `make device-resign`（`SKIP_BUILD=1`，SHA-256 `539a92715e7c066a06a83e8d8916add007781b931899d567e9ea7747ffd11331`）成功安装到真机 `00008160-001C311028434036`（`xcrun devicectl device info apps` 核验 `app.bamboo2779.brussels691` 为 `2.0.1 / 318`）；拉起阶段因真机锁屏返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`。
+- **待真机验收**：
+  - 解锁真机后打开 `cilicili` 实测：① 已在稍后再看列表的视频打开播放设置弹窗直接呈选中态、点击移出及再加入正常；② 直播间未全屏与竖屏全屏点击 `gear` 设置按钮及底栏更多菜单「播放设置」可正常弹出设置弹窗；③ 视频/直播各状态设置按钮均显示为 `"gear"` 图标。

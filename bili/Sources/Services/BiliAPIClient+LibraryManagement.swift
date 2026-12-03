@@ -20,7 +20,12 @@ extension BiliAPIClient {
             && current.cookieHeader == context.snapshot.cookieHeader
     }
 
-    nonisolated func libraryManagementPost(path: String, fields: [String: String], context: LibraryManagementContext) async throws {
+    nonisolated func libraryManagementPost(
+        path: String,
+        fields: [String: String],
+        context: LibraryManagementContext,
+        onApplied: (@MainActor () -> Void)? = nil
+    ) async throws {
         guard await isCurrentLibraryContext(context) else { throw CancellationError() }
         var body = fields
         body["csrf"] = context.snapshot.csrfToken
@@ -29,7 +34,10 @@ extension BiliAPIClient {
         )
         guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
         guard await isCurrentLibraryContext(context) else { throw CancellationError() }
-        await MainActor.run { libraryStore.recordAccountLibraryChange(purpose: context.purpose) }
+        await MainActor.run {
+            onApplied?()
+            libraryStore.recordAccountLibraryChange(purpose: context.purpose)
+        }
     }
 
     nonisolated func changeFavoriteResources(aids: [Int], addFolderID: Int? = nil, removeFolderID: Int? = nil,
@@ -46,21 +54,60 @@ extension BiliAPIClient {
 
     nonisolated func removeWatchLater(aids: [Int], context: LibraryManagementContext) async throws {
         guard context.purpose == .historyRead, !aids.isEmpty, aids.allSatisfy({ $0 > 0 }) else { throw BiliAPIError.missingPayload }
-        try await libraryManagementPost(path: "/x/v2/history/toview/v2/dels",
-            fields: ["resources": aids.map(String.init).joined(separator: ",")], context: context)
+        let snapshot = context.snapshot
+        let libraryStore = self.libraryStore
+        try await libraryManagementPost(
+            path: "/x/v2/history/toview/v2/dels",
+            fields: ["resources": aids.map(String.init).joined(separator: ",")],
+            context: context
+        ) {
+            libraryStore.applyWatchLaterMutation(
+                addedAIDs: [],
+                removedAIDs: aids,
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            )
+        }
     }
 
     nonisolated func setWatchLater(aid: Int, added: Bool, context: LibraryManagementContext) async throws {
         guard aid > 0 else { throw BiliAPIError.missingPayload }
         if added {
-            try await libraryManagementPost(path: "/x/v2/history/toview/add", fields: ["aid": String(aid)], context: context)
+            let snapshot = context.snapshot
+            let libraryStore = self.libraryStore
+            try await libraryManagementPost(
+                path: "/x/v2/history/toview/add",
+                fields: ["aid": String(aid)],
+                context: context
+            ) {
+                libraryStore.applyWatchLaterMutation(
+                    addedAIDs: [aid],
+                    removedAIDs: [],
+                    accountMID: snapshot.currentUserMID,
+                    credentialVersion: snapshot.playbackCredentialVersion,
+                    cookieHeader: snapshot.cookieHeader
+                )
+            }
         } else {
             try await removeWatchLater(aids: [aid], context: context)
         }
     }
 
     nonisolated func clearWatchLater(context: LibraryManagementContext) async throws {
-        try await libraryManagementPost(path: "/x/v2/history/toview/clear", fields: [:], context: context)
+        let snapshot = context.snapshot
+        let libraryStore = self.libraryStore
+        try await libraryManagementPost(
+            path: "/x/v2/history/toview/clear",
+            fields: [:],
+            context: context
+        ) {
+            libraryStore.clearWatchLaterMembership(
+                accountMID: snapshot.currentUserMID,
+                credentialVersion: snapshot.playbackCredentialVersion,
+                cookieHeader: snapshot.cookieHeader
+            )
+        }
     }
 
     nonisolated func fetchManagedFavoriteFolder(id: Int, context: LibraryManagementContext) async throws -> FavoriteFolder {

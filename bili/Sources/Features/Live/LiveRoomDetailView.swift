@@ -7,6 +7,7 @@ struct LiveRoomDetailView: View {
     var usesTransparentNavigationBar = false
     @StateObject private var holder = LiveRoomViewModelHolder()
     @State private var hidesSystemChrome = false
+    @State private var isShowingPortraitPlaybackSettings = false
 
     var body: some View {
         PlaybackDetailPageHost(
@@ -58,12 +59,17 @@ struct LiveRoomDetailView: View {
         .task(id: seedRoom.id) {
             configureAndStartPlaybackIfNeeded()
         }
-        .sheet(
-            isPresented: Binding(
-                get: { holder.viewModel?.isShowingPortraitPlaybackSettings ?? false },
-                set: { holder.viewModel?.isShowingPortraitPlaybackSettings = $0 }
-            )
-        ) {
+        .onChange(of: holder.viewModel?.isShowingPortraitPlaybackSettings ?? false, initial: true) { _, isShowing in
+            if isShowingPortraitPlaybackSettings != isShowing {
+                isShowingPortraitPlaybackSettings = isShowing
+            }
+        }
+        .onChange(of: isShowingPortraitPlaybackSettings) { _, isShowing in
+            if let viewModel = holder.viewModel, viewModel.isShowingPortraitPlaybackSettings != isShowing {
+                viewModel.isShowingPortraitPlaybackSettings = isShowing
+            }
+        }
+        .sheet(isPresented: $isShowingPortraitPlaybackSettings) {
             if let viewModel = holder.viewModel {
                 LiveRoomPortraitPlaybackSettings(viewModel: viewModel)
                     .softTopScrollEdgeContainer()

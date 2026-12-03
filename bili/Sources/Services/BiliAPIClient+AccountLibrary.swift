@@ -82,18 +82,35 @@ extension BiliAPIClient {
     }
 
     func fetchAccountWatchLater() async throws -> [AccountVideoEntry] {
-        let context = await accountLibraryRequestContext(purpose: .historyRead)
-        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
+        let snapshot = await requestSnapshot(purpose: .historyRead)
+        guard snapshot.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
         let response: BiliResponse<DynamicJSONValue> = try await get(
             base: baseURL,
             path: "/x/v2/history/toview",
             query: [:],
-            cookieHeader: context.cookieHeader
+            cookieHeader: snapshot.cookieHeader,
+            cachePolicy: .reloadIgnoringLocalCacheData
         )
         guard response.code == 0 else {
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)
         }
-        return response.payload?.accountVideoEntries ?? []
+        let entries = response.payload?.accountVideoEntries ?? []
+        let latest = await requestSnapshot(purpose: .historyRead)
+        if latest.isLoggedIn,
+           latest.currentUserMID == snapshot.currentUserMID,
+           latest.playbackCredentialVersion == snapshot.playbackCredentialVersion,
+           latest.cookieHeader == snapshot.cookieHeader
+        {
+            await MainActor.run {
+                libraryStore.updateWatchLaterMembership(
+                    entries: entries,
+                    accountMID: snapshot.currentUserMID,
+                    credentialVersion: snapshot.playbackCredentialVersion,
+                    cookieHeader: snapshot.cookieHeader
+                )
+            }
+        }
+        return entries
     }
 
     func fetchAccountFavorites(page: Int = 1, pageSize: Int = 20, knownFolders: [FavoriteFolder]? = nil) async throws -> [AccountVideoEntry] {

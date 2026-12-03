@@ -38,7 +38,7 @@ struct LiveRoomMoreMenu: View {
 
     var body: some View {
         Menu {
-            Button("播放设置", systemImage: "slider.horizontal.3") {
+            Button("播放设置", systemImage: "gear") {
                 viewModel.isShowingPortraitPlaybackSettings = true
             }
 
@@ -520,7 +520,7 @@ private struct LiveCompactSettingsMenu: View {
                 )
             }
         } label: {
-            Image(systemName: "slider.horizontal.3")
+            Image(systemName: "gear")
                 .font(.system(size: 14, weight: .semibold))
                 .frame(width: 32, height: 32)
         }
@@ -761,9 +761,11 @@ struct LiveRoomTrailingControlsGroup: View {
                         .font(.system(size: metrics.iconSize, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .tint(.primary)
-            .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
+                .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
 
                 Color.white.opacity(0.28)
                     .frame(width: 0.5, height: metrics.controlHeight * 0.44)
@@ -783,7 +785,9 @@ struct LiveRoomTrailingControlsGroup: View {
                     }
                 }
                 .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("刷新到直播最新进度")
 
             if !isFullscreen {
@@ -791,12 +795,15 @@ struct LiveRoomTrailingControlsGroup: View {
                     .frame(width: 0.5, height: metrics.controlHeight * 0.44)
 
                 Button(action: onOpenMoreControls) {
-                    Image(systemName: "gearshape.fill")
+                    Image(systemName: "gear")
                         .font(.system(size: metrics.iconSize, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("直播播放设置")
+                .accessibilityIdentifier("ui.live.playbackSettings.button")
             }
         }
         .padding(.horizontal, 2)

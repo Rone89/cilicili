@@ -116,9 +116,13 @@ struct VideoDetailMoreMenu: View {
     }
 
     private func load(reportError: Bool) async {
-        context = nil; isAdded = nil; loadedIdentity = nil
-        guard sessionStore.isLoggedIn, aid != nil, !isLoading else { return }
         let readIdentity = identity
+        if loadedIdentity != readIdentity {
+            context = nil
+            isAdded = nil
+            loadedIdentity = nil
+        }
+        guard sessionStore.isLoggedIn, aid != nil, !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         do {

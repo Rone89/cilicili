@@ -490,6 +490,7 @@ struct PlaybackSettingsQuickActionsGrid: View {
 private struct PlaybackSettingsWatchLaterTile: View {
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var libraryStore: LibraryStore
+    @ObservedObject private var sessionStore: SessionStore
     let style: PlaybackSettingsSurfaceStyle
     let onShowToast: (String) -> Void
 
@@ -499,36 +500,64 @@ private struct PlaybackSettingsWatchLaterTile: View {
     @State private var context: LibraryManagementContext?
     @State private var loadedIdentity: String?
 
+    init(
+        detailViewModel: VideoDetailViewModel,
+        libraryStore: LibraryStore,
+        style: PlaybackSettingsSurfaceStyle,
+        onShowToast: @escaping (String) -> Void
+    ) {
+        self.detailViewModel = detailViewModel
+        self.libraryStore = libraryStore
+        self._sessionStore = ObservedObject(wrappedValue: detailViewModel.sessionStore)
+        self.style = style
+        self.onShowToast = onShowToast
+    }
+
     private var aid: Int? {
         detailViewModel.detail.aid
     }
 
-    private var sessionStore: SessionStore {
-        detailViewModel.sessionStore
+    private var bvid: String {
+        detailViewModel.detail.bvid
     }
 
     private var identity: String {
         "\(aid ?? 0)-\(sessionStore.accountConfigurationVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)"
     }
 
+    private var effectiveAdded: Bool? {
+        if let isAdded {
+            return isAdded
+        }
+        guard sessionStore.isLoggedIn else { return nil }
+        let snapshot = detailViewModel.api.requestSnapshot(purpose: .historyRead)
+        return libraryStore.cachedWatchLaterContains(
+            aid: aid,
+            bvid: bvid,
+            accountMID: snapshot.currentUserMID,
+            credentialVersion: snapshot.playbackCredentialVersion,
+            cookieHeader: snapshot.cookieHeader
+        )
+    }
+
     private var title: String {
         if isBusy { return "更新中" }
-        return isAdded == true ? "已加稍后再看" : "稍后再看"
+        return effectiveAdded == true ? "已加稍后再看" : "稍后再看"
     }
 
     private var systemImage: String {
-        isAdded == true ? "clock.badge.checkmark" : "clock"
+        effectiveAdded == true ? "clock.badge.checkmark" : "clock"
     }
 
     private var isActive: Bool {
-        isAdded == true
+        effectiveAdded == true
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Button(action: performWatchLaterAction) {
             VStack(spacing: 6) {
-                if isBusy {
+                if isBusy || (isLoading && effectiveAdded == nil) {
                     ProgressView()
                         .controlSize(.small)
                         .frame(height: 18)
@@ -556,13 +585,16 @@ private struct PlaybackSettingsWatchLaterTile: View {
         .buttonStyle(.plain)
         .disabled(isBusy || aid == nil)
         .opacity(aid == nil ? 0.45 : 1)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityValue(isActive ? "已加入" : "未加入")
         .accessibilityIdentifier("ui.player.watchLater")
         .task(id: "\(identity)-\(libraryStore.accountWatchLaterChangeRevision)") {
             while isBusy || isLoading {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
             guard !Task.isCancelled else { return }
-            await load()
+            let preservesVisibleState = loadedIdentity == identity && isAdded != nil
+            await load(preservingVisibleState: preservesVisibleState, reportError: false)
         }
     }
 
@@ -571,36 +603,80 @@ private struct PlaybackSettingsWatchLaterTile: View {
             onShowToast("登录后可使用稍后再看")
             return
         }
-        guard let aid, !isBusy, !isLoading else { return }
-        guard loadedIdentity == identity, let context, let isAdded else {
-            Task { await load() }
+        guard let aid, !isBusy else { return }
+        if loadedIdentity == identity, let context, let currentAdded = isAdded {
+            let operationIdentity = identity
+            isBusy = true
+            Task {
+                defer { isBusy = false }
+                await toggleWatchLater(aid: aid, currentAdded: currentAdded, context: context, operationIdentity: operationIdentity)
+            }
             return
         }
+
+        let wasVisiblySelected = effectiveAdded == true
         let operationIdentity = identity
         isBusy = true
         Task {
             defer { isBusy = false }
-            do {
-                try await detailViewModel.api.setWatchLater(aid: aid, added: !isAdded, context: context)
-                guard operationIdentity == identity,
-                      await detailViewModel.api.isCurrentLibraryContext(context) else { return }
-                let nextAdded = !isAdded
-                self.isAdded = nextAdded
-                Haptics.success()
-                onShowToast(nextAdded ? "已添加到稍后再看" : "已从稍后再看移除")
-            } catch {
-                guard operationIdentity == identity else { return }
-                onShowToast(error.localizedDescription)
+            while isLoading {
+                do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
             }
+            if loadedIdentity != operationIdentity || context == nil || isAdded == nil {
+                await load(preservingVisibleState: effectiveAdded != nil, reportError: true)
+            }
+            guard operationIdentity == identity,
+                  loadedIdentity == operationIdentity,
+                  let resolvedContext = context,
+                  let resolvedAdded = isAdded
+            else { return }
+
+            if resolvedAdded && !wasVisiblySelected {
+                Haptics.light()
+                onShowToast("已在稍后再看中")
+                return
+            }
+            await toggleWatchLater(
+                aid: aid,
+                currentAdded: resolvedAdded,
+                context: resolvedContext,
+                operationIdentity: operationIdentity
+            )
         }
     }
 
-    private func load() async {
-        context = nil
-        isAdded = nil
-        loadedIdentity = nil
-        guard sessionStore.isLoggedIn, let aid, !isLoading else { return }
+    private func toggleWatchLater(
+        aid: Int,
+        currentAdded: Bool,
+        context: LibraryManagementContext,
+        operationIdentity: String
+    ) async {
+        do {
+            let nextAdded = !currentAdded
+            try await detailViewModel.api.setWatchLater(aid: aid, added: nextAdded, context: context)
+            guard operationIdentity == identity,
+                  await detailViewModel.api.isCurrentLibraryContext(context) else { return }
+            self.isAdded = nextAdded
+            self.context = context
+            self.loadedIdentity = operationIdentity
+            Haptics.success()
+            onShowToast(nextAdded ? "已添加到稍后再看" : "已从稍后再看移除")
+        } catch {
+            guard operationIdentity == identity else { return }
+            onShowToast(error.localizedDescription)
+        }
+    }
+
+    private func load(preservingVisibleState: Bool, reportError: Bool) async {
         let readIdentity = identity
+        if !preservingVisibleState || loadedIdentity != readIdentity {
+            context = nil
+            loadedIdentity = nil
+            if !preservingVisibleState {
+                isAdded = effectiveAdded
+            }
+        }
+        guard sessionStore.isLoggedIn, let aid, !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -610,11 +686,24 @@ private struct PlaybackSettingsWatchLaterTile: View {
                   readIdentity == identity,
                   await detailViewModel.api.isCurrentLibraryContext(context) else { return }
             self.context = context
-            isAdded = entries.contains { $0.aid == aid }
-            loadedIdentity = readIdentity
+            self.isAdded = entries.contains { Self.matchesWatchLaterEntry($0, aid: aid, bvid: bvid) }
+            self.loadedIdentity = readIdentity
         } catch {
-            // 静默失败，点击时再重试读取
+            if reportError, readIdentity == identity {
+                onShowToast(error.localizedDescription)
+            }
         }
+    }
+
+    private static func matchesWatchLaterEntry(_ entry: AccountVideoEntry, aid: Int, bvid: String) -> Bool {
+        if let entryAID = entry.aid, entryAID == aid {
+            return true
+        }
+        let normalizedTarget = bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedEntry = entry.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !normalizedTarget.isEmpty
+            && !normalizedEntry.isEmpty
+            && normalizedEntry.caseInsensitiveCompare(normalizedTarget) == .orderedSame
     }
 }
 
