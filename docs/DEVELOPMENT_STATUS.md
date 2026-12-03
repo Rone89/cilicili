@@ -6430,3 +6430,4 @@
   - 在 `DynamicFeedCard.swift` 将动态详情页上滑吸顶作者信息改为仅显示 `36×36pt` 圆形头像，与左右 Toolbar 按钮视觉尺寸一致。
   - 在 `AccountLibraryListPage.swift` 为观看记录页（`.history`）顶部新增参考「我的」页样式的内联搜索栏，支持实时过滤、清除与取消及交互收起键盘。
   - 模拟器回归（Build 304）：`DynamicInteractionAndDetailTests`（15/15）+ `LibraryVideoOrderingTests`（3/3）共 18/18 通过。
+- **Build 305 真机安装（2026-12-03）**：已通过 `make device-install` 构建 Release `2.0.1 (305)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
