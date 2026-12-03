@@ -45,5 +45,9 @@ struct VideoDetailViewCloseActions {
         holder.viewModel?.markExitingVideoDetailRoute()
         holder.viewModel?.stopPlaybackForNavigation()
         navigate()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            presentationState.wrappedValue.isClosingDetail = false
+        }
     }
 }

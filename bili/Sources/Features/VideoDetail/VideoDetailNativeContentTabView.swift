@@ -714,6 +714,7 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
 /// Declared by the navigation page for the UIKit shell, rather than its child host.
 struct VideoDetailBottomToolbarModifier: ViewModifier {
     @Environment(\.navigationHistoryContext) private var navigationHistory
+    @Environment(\.navigationHistoryBackAction) private var navigationHistoryBackAction
     @Environment(\.appThemeTintColor) private var appTintColor
     @State private var usesVerticalRightRail = false
     var isEnabled = true
@@ -783,6 +784,18 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                         if let navigationHistory {
                             ToolbarItem(placement: .bottomBar) {
                                 VideoDetailHistoryBackMenu(history: navigationHistory)
+                            }
+                        } else if let navigationHistoryBackAction {
+                            ToolbarItem(placement: .bottomBar) {
+                                Button(action: navigationHistoryBackAction) {
+                                    Image(systemName: "chevron.backward")
+                                        .frame(width: 38, height: 38)
+                                        .contentShape(Circle())
+                                }
+                                .tint(.primary)
+                                .foregroundStyle(.primary)
+                                .accessibilityLabel("返回")
+                                .accessibilityIdentifier("video.detail.history-back")
                             }
                         }
                         if usesVerticalRightRail {

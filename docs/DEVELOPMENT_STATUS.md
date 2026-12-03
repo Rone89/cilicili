@@ -6596,3 +6596,15 @@
   - `NativeFullscreenOrientationLeaseTests` **12/12 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_19-15-00-+0800.xcresult`）。
 - **待真机验收**：
   - 在真机（含普通安装与 LiveContainer 环境）实测横屏视频自动旋转/点击全屏按钮（含原生全屏）及直播间全屏按钮在左右两侧横握下的进入与全屏后自由翻转表现。
+
+## 2026-12-03 修复视频详情页底部返回按钮无反应问题（Build 336）
+
+- **分支与基线**：`main`，版本 `2.0.1 (336)`（6 个配置同步）。本轮代码、UI 测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  - 在 [VideoDetailHistoryBackMenu.swift](bili/Sources/Features/VideoDetail/VideoDetailHistoryBackMenu.swift) 将 `.buttonStyle(.plain)` 限制为仅在 `circularControlSize != nil`（分栏悬浮玻璃圆钮）时应用，避免覆盖系统 `.bottomBar` 工具栏按钮样式并吞掉轻点响应；同时为默认工具栏模式补齐 `.frame(width: 38, height: 38).contentShape(Circle())` 点击热区。
+  - 在 [VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift) 的 `VideoDetailBottomToolbarModifier` 补齐 `navigationHistory == nil` 但存在 `navigationHistoryBackAction` 时的底部返回按钮兜底（如评论弹窗/消息中心跳转进入视频详情页的场景）。
+  - 在 [VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift) 与 [VideoDetailViewCloseActions.swift](bili/Sources/Features/VideoDetail/VideoDetailViewCloseActions.swift) 让 `popOneVideoLevel` 在 `navigationHistory` 非空时优先走 `navigationHistory.popOne()`，并为 `isClosingDetail` 增加 0.8s 兜底复位，防止偶发转场竞态导致返回按钮永久锁死。
+- **模拟器 UI 回归结论（Build 336，iPhone 18 Pro Max / iOS 27.0）**：
+  - `VideoHistoryBackUITests` **5/5 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_19-29-03-+0800.xcresult`）。
+- **待真机验收**：
+  - 在真机实测视频详情页竖屏底栏返回按钮（轻点退栈、长按历史菜单）及评论弹窗/消息中心跳转进入视频详情页的底部返回按钮表现。

@@ -105,7 +105,6 @@ struct VideoDetailView: View {
     }
 
     private var historyBackAction: (() -> Void)? {
-        guard navigationHistory != nil else { return nil }
         return { popOneVideoLevel() }
     }
 
@@ -162,6 +161,22 @@ struct VideoDetailView: View {
         }
     }
 
+    private var resolvedPopOne: (() -> Void)? {
+        if let onPopOne {
+            return onPopOne
+        }
+        if let navigationHistory {
+            return {
+                if !navigationHistory.path.wrappedValue.isEmpty {
+                    navigationHistory.popOne()
+                } else {
+                    dismiss()
+                }
+            }
+        }
+        return nil
+    }
+
     private var viewActions: VideoDetailViewActions {
         VideoDetailViewActionsBuilder(
             seedVideo: seedVideo,
@@ -170,7 +185,7 @@ struct VideoDetailView: View {
             holder: holder,
             dismiss: dismiss,
             onRequestClose: onRequestClose,
-            onPopOne: onPopOne
+            onPopOne: resolvedPopOne
         )
         .actions
     }

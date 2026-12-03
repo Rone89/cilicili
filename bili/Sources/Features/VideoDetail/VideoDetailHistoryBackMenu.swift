@@ -37,6 +37,8 @@ struct VideoDetailHistoryBackMenu: View {
                 .contentShape(Circle())
         } else {
             Image(systemName: "chevron.backward")
+                .frame(width: 38, height: 38)
+                .contentShape(Circle())
         }
     }
 
@@ -46,7 +48,7 @@ struct VideoDetailHistoryBackMenu: View {
                 Button(action: performBack) {
                     iconLabel
                 }
-                .buttonStyle(.plain)
+                .applyPlainButtonStyle(if: circularControlSize != nil)
             } else {
                 Menu {
                     ForEach(controller.entries) { entry in
@@ -58,7 +60,7 @@ struct VideoDetailHistoryBackMenu: View {
                 } primaryAction: {
                     performBack()
                 }
-                .buttonStyle(.plain)
+                .applyPlainButtonStyle(if: circularControlSize != nil)
             }
         }
         .tint(.primary)
@@ -67,5 +69,16 @@ struct VideoDetailHistoryBackMenu: View {
         .accessibilityHint("长按查看导航历史")
         .accessibilityIdentifier("video.detail.history-back")
         .onAppear { history.refresh() }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func applyPlainButtonStyle(if condition: Bool) -> some View {
+        if condition {
+            self.buttonStyle(.plain)
+        } else {
+            self
+        }
     }
 }
