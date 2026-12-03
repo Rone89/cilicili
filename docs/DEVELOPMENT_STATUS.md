@@ -147,6 +147,13 @@
 - 另有 `AccountLibraryManagementUITests/testCommentDraftReturnsAfterHostRecreationWithoutCrossingContentTargets` 首轮 AX focused-app 属性查询超时、重试通过；RootTabScroll 的 minimized／Reduce Motion 两项首轮超时后重试通过。三份其他 UI 分片分别 36/35/35 全通过。
 - 已请求仅重跑 ui-4（CI #153 attempt 2，job `125318440221`），其余成功结果保留，源码仍为 `317f89b`。同一回复用例本地独立复测 1/1 通过（`build/logs/build50-reply-launch-check.*`），Xcode 27.1／规定 iOS 27.0 模拟器／共享缓存，未改代码或放宽断言。首次失败日志保留 `build/ci-build50/verification/ui4-attempt1-log/bili-tests.log`，远端完整收尾仍待重跑结果。
 
+## 2026-12-03 v2.0.1 发布轮（Build 334）
+
+- 完成内容：
+  1. 将 `CURRENT_PROJECT_VERSION` 从 `333` 递增至 `334`（`MARKETING_VERSION = 2.0.1`）。
+  2. 执行 `zsh Scripts/build-release-unsigned-ipa.sh` 构建未签名 Release IPA（Bundle ID：`com.rayc.cilicili`，版本 `2.0.1 (334)`，SHA-256：`583b3275eaf9754ba0421cdef6ebc36eb93608c4d781c340ff1399a1e780d1ae`，已核验无 `_CodeSignature` 与 `embedded.mobileprovision`）。
+  3. 同步推送本地 `main` 至 `origin/main`，并创建 `v2.0.1` GitHub Release 上传未签名 IPA 及 `.sha256` 校验文件与详尽中文更新说明。
+
 ## 2026-12-03 搜索页联想词实现轮（本地 Build 332）
 
 - 完成内容：
