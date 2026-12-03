@@ -6425,3 +6425,8 @@
 - **Build 301 清晰度与线路胶囊按字数自适应宽度（2026-12-03）**：移除 `VideoDetailInlineQualityMenuButton.swift` 与 `LivePlayerAccessory.swift` 中限制/撑满 `maxWidth` 的外层约束，改为通过 `sizeThatFits` 与 `invalidateIntrinsicContentSize()` 紧贴文本实际宽度动态伸缩（仅保留 `minWidth: metrics.controlHeight` 保底圆润胶囊）。模拟器 `NativeFullscreenOrientationLeaseTests` 9/9 通过。
 - **Build 302 直播设置弹窗 1:1 对齐视频页（2026-12-03）**：将 `LiveRoomPortraitPlaybackSettings` 重写为与视频页 `SurfaceOnlyMoreControlsNavigationContent` 完全一致的原生 `List(.insetGrouped)` + `listSectionSpacing(12)` + `videoDetailBelowPlayerSheetDetents` + `xmark` 关闭按钮 + `NavigationLink` 站内推页（含 `64pt` 快捷磁贴、画质/线路流式胶囊卡、同款「弹幕设置」与「画中画&后台播放」二级页）。模拟器 `PlaybackDetailSharedLayoutTests`（55/55）+ `LiveDanmakuRenderStoreTests`（16/16）共 71/71 通过。
 - **Build 303 真机安装（2026-12-03）**：已通过 `make device-install` 构建 Release `2.0.1 (303)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
+- **Build 304 直播横屏设置、动态详情页顶部头像与观看记录搜索（2026-12-03）**：
+  - 修复 `LiveRoomSurfaceCoordinatorView.swift` 中横屏 `onShowDanmakuSettings` 回调直接打开弹幕设置的问题，改为打开完整横屏设置抽屉（`isLandscapeMoreControlsPresented = true`）。
+  - 在 `DynamicFeedCard.swift` 将动态详情页上滑吸顶作者信息改为仅显示 `36×36pt` 圆形头像，与左右 Toolbar 按钮视觉尺寸一致。
+  - 在 `AccountLibraryListPage.swift` 为观看记录页（`.history`）顶部新增参考「我的」页样式的内联搜索栏，支持实时过滤、清除与取消及交互收起键盘。
+  - 模拟器回归（Build 304）：`DynamicInteractionAndDetailTests`（15/15）+ `LibraryVideoOrderingTests`（3/3）共 18/18 通过。

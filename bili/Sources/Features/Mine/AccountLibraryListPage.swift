@@ -12,9 +12,57 @@ struct AccountLibraryListPage: View {
     @State private var searchText = ""
     @State private var sortOrder: LibraryVideoOrder = .original
     @State private var viewingFilter: WatchLaterViewingFilter = .all
+    @FocusState private var isHistorySearchFocused: Bool
 
     var body: some View {
         List(selection: managementEnabled ? $selectedIDs : nil) {
+            if kind == .history && sessionStore.isLoggedIn {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+
+                        TextField("搜索观看记录", text: $searchText)
+                            .focused($isHistorySearchFocused)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .onSubmit {
+                                isHistorySearchFocused = false
+                            }
+                            .accessibilityIdentifier("library.history.search.field")
+
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("清除搜索")
+                            .accessibilityIdentifier("library.history.search.clear")
+                        }
+
+                        if isHistorySearchFocused || !searchText.isEmpty {
+                            Button("取消") {
+                                searchText = ""
+                                isHistorySearchFocused = false
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("library.history.search.cancel")
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                    .listRowBackground(Color(.tertiarySystemFill))
+                    .listRowSeparator(.hidden)
+                }
+            }
+
             Section {
                 if kind == .watchLater && sessionStore.isLoggedIn {
                     HStack {
@@ -26,7 +74,11 @@ struct AccountLibraryListPage: View {
             } header: {
                 if isSearching {
                     Text("仅搜索已加载的 \(items.count) 个内容")
-                        .accessibilityIdentifier("library.watchLater.search.scope")
+                        .accessibilityIdentifier(
+                            kind == .history
+                                ? "library.history.search.scope"
+                                : "library.watchLater.search.scope"
+                        )
                 }
                 if kind == .watchLater, viewingFilter != .all {
                     Text("\(viewingFilter.title) · 已加载 \(items.count) 项，显示 \(visibleItems.count) 项")
@@ -50,6 +102,7 @@ struct AccountLibraryListPage: View {
         .onChange(of: sortOrder) { _, _ in selectedIDs = [] }
         .onChange(of: viewingFilter) { _, _ in selectedIDs = [] }
         .nativeTopScrollEdgeEffect()
+        .scrollDismissesKeyboard(.interactively)
         .standardPageHorizontalContentMargins()
         .hiddenInlineNavigationTitle()
         .confirmationDialog("清空稍后再看？", isPresented: $confirmsClear, titleVisibility: .visible) {
@@ -183,10 +236,17 @@ struct AccountLibraryListPage: View {
     }
 
     private var normalizedSearch: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var isSearching: Bool { kind == .watchLater && !normalizedSearch.isEmpty }
+    private var isSearching: Bool { (kind == .watchLater || kind == .history) && !normalizedSearch.isEmpty }
     private var visibleItems: [AccountVideoEntry] {
-        guard kind == .watchLater else { return items }
-        return sortOrder.arrange(items.filter { viewingFilter.includes($0) }, query: normalizedSearch)
+        switch kind {
+        case .watchLater:
+            return sortOrder.arrange(items.filter { viewingFilter.includes($0) }, query: normalizedSearch)
+        case .history:
+            guard !normalizedSearch.isEmpty else { return items }
+            return LibraryVideoOrder.original.arrange(items, query: normalizedSearch)
+        case .favorites:
+            return items
+        }
     }
 
     private var state: LoadingState {

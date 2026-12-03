@@ -286,19 +286,19 @@ private struct DynamicDetailDestination: View {
 
     @ViewBuilder
     private func stickyAuthorContext(for display: DynamicFeedCardDisplayModel) -> some View {
-        let content = HStack(spacing: 6) {
-            AvatarRemoteImage(urlString: display.authorAvatarURLString, pixelSize: 64) {
-                Image(systemName: "person.crop.circle.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 22, height: 22)
-            .clipShape(Circle())
-
-            Text(display.authorName)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+        let content = AvatarRemoteImage(urlString: display.authorAvatarURLString, pixelSize: 108) {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .foregroundStyle(.secondary)
         }
+        .frame(width: 36, height: 36)
+        .clipShape(Circle())
+        .overlay {
+            Circle()
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+        }
+        .accessibilityLabel(display.authorName)
+
         if let owner = display.authorOwner, owner.mid > 0 {
             VideoOwnerRouteLink(owner: owner) {
                 content

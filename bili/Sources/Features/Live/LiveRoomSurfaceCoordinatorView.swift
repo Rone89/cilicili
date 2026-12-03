@@ -664,7 +664,8 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             controlsHorizontalInset: 0,
             isDanmakuEnabled: viewModel.isDanmakuEnabled,
             onShowDanmakuSettings: usesPortraitRoomControls ? nil : {
-                viewModel.showLiveDanmakuSettings()
+                playbackControlsVisibility.cancelAutoHide()
+                isLandscapeMoreControlsPresented = true
             },
             isSecondaryControlsPresented: viewModel.isShowingPortraitPlaybackSettings || isLandscapeMoreControlsPresented,
             keepsPlayerSurfaceStable: true,
