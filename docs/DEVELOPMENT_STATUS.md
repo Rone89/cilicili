@@ -6751,3 +6751,11 @@
 - **验证结论（Build 350）**：
   - **单元测试**（iPhone 18 Pro Max / iOS 27.0）：`AdaptiveLayoutAndPlayerIdentityTests` 中 `testDuoFoldedContentHorizontalBoundsConstrainsDisplayToLeft16By9Strip` 通过（同组另有 1 项与布局无关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 异步时序用例失败）。
   - **iPhone Duo 模拟器实测**（`04780036-FD65-4893-BEC1-1401DD821C06`，PID `26357`）：外屏 `1398×2034`（`466×678pt`）下首页双列卡片已由原先 `297.7pt`（单卡 `125.7pt`）恢复至完整铺满左侧可用区（单卡 `~168pt`），且与右侧系统竖向栏保持安全间距无重叠。
+
+## 2026-12-04 动态页顶部「全部」按钮改为纯图标（Build 351）
+
+- **分支与基线**：`main`，版本 `2.0.1 (351)`（6 个配置同步）。
+- **已实现**：
+  - 在 [BiliAPIClient+Dynamic.swift](bili/Sources/Services/BiliAPIClient+Dynamic.swift) 为 `DynamicFeedKind` 新增 `systemImage`（全部 `line.3.horizontal.decrease`、投稿 `play.rectangle`、番剧 `tv`、专栏 `doc.richtext`、UP `person.crop.circle`）。
+  - 在 [DynamicTopBar.swift](bili/Sources/Features/Dynamic/DynamicTopBar.swift) 将 `DynamicFeedKindMenu` / `DynamicFeedKindMenuButton` 改为 44pt 圆形纯图标按钮（`.label` 主色，与相邻布局切换按钮一致），弹出菜单同步显示各分类图标。
+- **构建验证**：模拟器 Debug 编译通过（`** BUILD SUCCEEDED **`）；真机/Duo 实机视觉待验收。

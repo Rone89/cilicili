@@ -84,8 +84,8 @@ private struct DynamicFeedKindMenu: View {
 
     var body: some View {
         DynamicFeedKindMenuButton(kinds: kinds, current: current, onSelect: onSelect)
-            .frame(height: DynamicTopBarLayout.controlHeight)
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .frame(width: DynamicTopBarLayout.controlHeight, height: DynamicTopBarLayout.controlHeight)
+            .glassEffect(.regular.interactive(), in: Circle())
     }
 }
 
@@ -112,24 +112,18 @@ struct DynamicFeedKindMenuButton: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        // Size the capsule to its text + chevron rather than stretching to the
-        // proposed width, so the control hugs the current option's label.
-        let fitting = uiView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        return CGSize(width: ceil(fitting.width), height: DynamicTopBarLayout.controlHeight)
+        CGSize(width: DynamicTopBarLayout.controlHeight, height: DynamicTopBarLayout.controlHeight)
     }
 
     private func applyConfiguration(to button: UIButton) {
         var configuration = UIButton.Configuration.plain()
-        configuration.title = current.title
-        configuration.image = UIImage(systemName: "chevron.down")
+        configuration.image = UIImage(systemName: current.systemImage)
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-            pointSize: 11,
-            weight: .semibold
+            pointSize: 16,
+            weight: .medium
         )
-        configuration.imagePlacement = .trailing
-        configuration.imagePadding = 5
         configuration.baseForegroundColor = .label
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 12)
+        configuration.contentInsets = .zero
         button.configuration = configuration
     }
 
@@ -137,6 +131,7 @@ struct DynamicFeedKindMenuButton: UIViewRepresentable {
         let actions = kinds.map { kind in
             UIAction(
                 title: kind.title,
+                image: UIImage(systemName: kind.systemImage),
                 state: kind == current ? .on : .off
             ) { _ in
                 guard kind != current else { return }

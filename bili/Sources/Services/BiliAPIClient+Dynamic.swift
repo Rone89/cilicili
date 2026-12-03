@@ -22,6 +22,16 @@ nonisolated enum DynamicFeedKind: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    var systemImage: String {
+        switch self {
+        case .all: "line.3.horizontal.decrease"
+        case .video: "play.rectangle"
+        case .pgc: "tv"
+        case .article: "doc.richtext"
+        case .up: "person.crop.circle"
+        }
+    }
+
     /// Product default tab order, also used as the fallback when a stored
     /// configuration omits entries.
     static let defaultOrder: [DynamicFeedKind] = allCases
