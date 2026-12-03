@@ -7260,3 +7260,10 @@ extension PlayerStateViewModel: AVPlayerViewControllerDelegate {
         }
     }
 }
+
+extension PlayerStateViewModel {
+    @MainActor
+    func captureCurrentFrameImage() -> UIImage? {
+        surfaceView?.makePlaybackTransitionSnapshotImage()
+    }
+}

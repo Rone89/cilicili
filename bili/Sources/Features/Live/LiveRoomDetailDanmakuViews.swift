@@ -173,29 +173,14 @@ struct LiveDanmakuSettingsSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    DanmakuSettingsHeaderSectionContent(
-                        isDanmakuEnabled: viewModel.isDanmakuEnabled,
-                        settings: viewModel.danmakuSettings,
-                        summary: settingsSummary,
-                        toggleDanmaku: viewModel.toggleDanmaku
-                    )
-
-                    Text("竖屏播放")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    DanmakuSettingsPortraitVisibilityContent(
-                        hidesDanmakuInPortrait: hidesInPortraitBinding
-                    )
-
-                    Text("DanmakuKit 渲染设置")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    DanmakuKitSettingsContent(
-                        settings: viewModel.danmakuSettings,
-                        updateSettings: viewModel.updateDanmakuSettings
-                    )
-                }
+                DanmakuSettingsUnifiedContent(
+                    isDanmakuEnabled: viewModel.isDanmakuEnabled,
+                    settings: viewModel.danmakuSettings,
+                    hidesDanmakuInPortrait: hidesInPortraitBinding,
+                    style: .sheet,
+                    toggleDanmaku: viewModel.toggleDanmaku,
+                    updateSettings: viewModel.updateDanmakuSettings
+                )
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }

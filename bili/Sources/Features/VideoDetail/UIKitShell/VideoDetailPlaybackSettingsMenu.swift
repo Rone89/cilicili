@@ -1,4 +1,83 @@
+import Photos
 import SwiftUI
+import UIKit
+
+enum PlaybackScreenshotSaveResult {
+    case saved
+    case noFrame
+    case permissionDenied
+    case failed
+
+    var toastMessage: String {
+        switch self {
+        case .saved:
+            return "已保存截图到相册"
+        case .noFrame:
+            return "当前暂无可截取画面"
+        case .permissionDenied:
+            return "请在系统设置中允许保存图片到相册"
+        case .failed:
+            return "保存截图失败，请稍后重试"
+        }
+    }
+}
+
+enum PlaybackScreenshotSaver {
+    @MainActor
+    static func captureAndSave(from player: PlayerStateViewModel?) async -> PlaybackScreenshotSaveResult {
+        guard let image = player?.captureCurrentFrameImage() else {
+            return .noFrame
+        }
+        return await save(image)
+    }
+
+    static func save(_ image: UIImage) async -> PlaybackScreenshotSaveResult {
+        let authorized = await requestAddAuthorization()
+        guard authorized else { return .permissionDenied }
+        let saved = await withCheckedContinuation { continuation in
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        return saved ? .saved : .failed
+    }
+
+    private static func requestAddAuthorization() async -> Bool {
+        switch PHPhotoLibrary.authorizationStatus(for: .addOnly) {
+        case .authorized, .limited:
+            return true
+        case .notDetermined:
+            let status = await withCheckedContinuation { continuation in
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                    continuation.resume(returning: status)
+                }
+            }
+            return status == .authorized || status == .limited
+        case .denied, .restricted:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+}
+
+struct PlaybackSettingsToastBanner: View {
+    let message: String
+
+    var body: some View {
+        Text(message)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.black.opacity(0.82), in: Capsule())
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .allowsHitTesting(false)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
 
 enum PlaybackSettingsSurfaceStyle {
     case sheet
@@ -196,14 +275,17 @@ enum PlaybackSettingsSummaryFormatter {
 
 struct PlaybackSettingsQuickActionsGrid: View {
     @ObservedObject var detailViewModel: VideoDetailViewModel
+    @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
     let danmakuEnabled: Bool
     let onToggleDanmaku: () -> Void
-    let onOpenPiP: () -> Void
     let onOpenSleepTimer: () -> Void
     let onOpenQueue: () -> Void
     let onOpenAudio: () -> Void
+    let onShowToast: (String) -> Void
+
+    @State private var isCapturingScreenshot = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
@@ -258,16 +340,71 @@ struct PlaybackSettingsQuickActionsGrid: View {
                     onToggleDanmaku()
                 }
 
+                PlaybackSettingsWatchLaterTile(
+                    detailViewModel: detailViewModel,
+                    libraryStore: libraryStore,
+                    style: style,
+                    onShowToast: onShowToast
+                )
+
                 quickTile(
-                    title: "画中画",
-                    systemImage: "pip",
-                    isActive: libraryStore.pictureInPictureEnabled || libraryStore.autoPictureInPictureOnExitEnabled
+                    title: isCapturingScreenshot ? "保存中" : "截图",
+                    systemImage: "camera",
+                    isActive: false,
+                    isLoading: isCapturingScreenshot,
+                    isDisabled: isCapturingScreenshot
                 ) {
-                    onOpenPiP()
+                    captureScreenshot()
                 }
+                .accessibilityIdentifier("ui.player.screenshot")
+
+                quickTile(
+                    title: "应用外画中画",
+                    systemImage: libraryStore.pictureInPictureEnabled ? "pip.fill" : "pip",
+                    isActive: libraryStore.pictureInPictureEnabled
+                ) {
+                    libraryStore.setPictureInPictureEnabled(!libraryStore.pictureInPictureEnabled)
+                }
+                .sensoryFeedback(.selection, trigger: libraryStore.pictureInPictureEnabled)
+                .accessibilityIdentifier("ui.player.pictureInPicture")
+
+                quickTile(
+                    title: "应用内小窗",
+                    systemImage: libraryStore.autoPictureInPictureOnExitEnabled ? "pip.enter" : "rectangle.inset.bottomright",
+                    isActive: libraryStore.autoPictureInPictureOnExitEnabled
+                ) {
+                    libraryStore.setAutoPictureInPictureOnExitEnabled(!libraryStore.autoPictureInPictureOnExitEnabled)
+                }
+                .sensoryFeedback(.selection, trigger: libraryStore.autoPictureInPictureOnExitEnabled)
+                .accessibilityIdentifier("ui.player.autoPictureInPictureOnExit")
+
+                quickTile(
+                    title: "后台播放",
+                    systemImage: libraryStore.backgroundPlaybackEnabled ? "speaker.wave.2.fill" : "speaker.wave.2",
+                    isActive: libraryStore.backgroundPlaybackEnabled
+                ) {
+                    let next = !libraryStore.backgroundPlaybackEnabled
+                    libraryStore.setBackgroundPlaybackEnabled(next)
+                    viewModel.setBackgroundPlaybackEnabled(next)
+                }
+                .sensoryFeedback(.selection, trigger: libraryStore.backgroundPlaybackEnabled)
+                .accessibilityIdentifier("ui.player.backgroundPlayback")
 
                 sleepTimerTile
             }
+        }
+    }
+
+    private func captureScreenshot() {
+        guard !isCapturingScreenshot else { return }
+        isCapturingScreenshot = true
+        Task { @MainActor in
+            defer { isCapturingScreenshot = false }
+            let result = await PlaybackScreenshotSaver.captureAndSave(from: viewModel)
+            if result == .saved {
+                Haptics.success()
+            }
+            onShowToast(result.toastMessage)
         }
     }
 
@@ -347,6 +484,137 @@ struct PlaybackSettingsQuickActionsGrid: View {
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.45 : 1)
+    }
+}
+
+private struct PlaybackSettingsWatchLaterTile: View {
+    @ObservedObject var detailViewModel: VideoDetailViewModel
+    @ObservedObject var libraryStore: LibraryStore
+    let style: PlaybackSettingsSurfaceStyle
+    let onShowToast: (String) -> Void
+
+    @State private var isAdded: Bool?
+    @State private var isBusy = false
+    @State private var isLoading = false
+    @State private var context: LibraryManagementContext?
+    @State private var loadedIdentity: String?
+
+    private var aid: Int? {
+        detailViewModel.detail.aid
+    }
+
+    private var sessionStore: SessionStore {
+        detailViewModel.sessionStore
+    }
+
+    private var identity: String {
+        "\(aid ?? 0)-\(sessionStore.accountConfigurationVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)"
+    }
+
+    private var title: String {
+        if isBusy { return "更新中" }
+        return isAdded == true ? "已加稍后再看" : "稍后再看"
+    }
+
+    private var systemImage: String {
+        isAdded == true ? "clock.badge.checkmark" : "clock"
+    }
+
+    private var isActive: Bool {
+        isAdded == true
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        Button(action: performWatchLaterAction) {
+            VStack(spacing: 6) {
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(height: 18)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(height: 18)
+                }
+
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+            .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape)
+            .overlay {
+                shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.7)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy || aid == nil)
+        .opacity(aid == nil ? 0.45 : 1)
+        .accessibilityIdentifier("ui.player.watchLater")
+        .task(id: "\(identity)-\(libraryStore.accountWatchLaterChangeRevision)") {
+            while isBusy || isLoading {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            await load()
+        }
+    }
+
+    private func performWatchLaterAction() {
+        guard sessionStore.isLoggedIn else {
+            onShowToast("登录后可使用稍后再看")
+            return
+        }
+        guard let aid, !isBusy, !isLoading else { return }
+        guard loadedIdentity == identity, let context, let isAdded else {
+            Task { await load() }
+            return
+        }
+        let operationIdentity = identity
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            do {
+                try await detailViewModel.api.setWatchLater(aid: aid, added: !isAdded, context: context)
+                guard operationIdentity == identity,
+                      await detailViewModel.api.isCurrentLibraryContext(context) else { return }
+                let nextAdded = !isAdded
+                self.isAdded = nextAdded
+                Haptics.success()
+                onShowToast(nextAdded ? "已添加到稍后再看" : "已从稍后再看移除")
+            } catch {
+                guard operationIdentity == identity else { return }
+                onShowToast(error.localizedDescription)
+            }
+        }
+    }
+
+    private func load() async {
+        context = nil
+        isAdded = nil
+        loadedIdentity = nil
+        guard sessionStore.isLoggedIn, let aid, !isLoading else { return }
+        let readIdentity = identity
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let context = try await detailViewModel.api.libraryManagementContext(purpose: .historyRead)
+            let entries = try await detailViewModel.api.fetchAccountWatchLater()
+            guard !Task.isCancelled,
+                  readIdentity == identity,
+                  await detailViewModel.api.isCurrentLibraryContext(context) else { return }
+            self.context = context
+            isAdded = entries.contains { $0.aid == aid }
+            loadedIdentity = readIdentity
+        } catch {
+            // 静默失败，点击时再重试读取
+        }
     }
 }
 

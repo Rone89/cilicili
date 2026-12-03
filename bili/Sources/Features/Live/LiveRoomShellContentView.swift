@@ -769,7 +769,6 @@ private struct LiveRoomInfoSheet: View {
 
 private enum LiveRoomPortraitMoreDestination: Hashable {
     case danmaku
-    case pipAndBackground
 }
 
 struct LiveRoomPortraitPlaybackSettings: View {
@@ -777,6 +776,7 @@ struct LiveRoomPortraitPlaybackSettings: View {
     @ObservedObject var viewModel: LiveRoomViewModel
     @State private var destination: LiveRoomPortraitMoreDestination?
     @State private var showsDiagnostics = false
+    @State private var toastMessage: String?
 
     private var libraryStore: LibraryStore {
         viewModel.libraryStore
@@ -790,7 +790,12 @@ struct LiveRoomPortraitPlaybackSettings: View {
                         viewModel: viewModel,
                         libraryStore: libraryStore,
                         style: .sheet,
-                        onOpenPiP: { destination = .pipAndBackground }
+                        onDismiss: { dismiss() },
+                        onShowToast: { message in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                toastMessage = message
+                            }
+                        }
                     )
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                     .listRowBackground(Color.clear)
@@ -809,16 +814,6 @@ struct LiveRoomPortraitPlaybackSettings: View {
                             Label("弹幕设置", systemImage: "text.bubble")
                             Spacer()
                             Text(danmakuSummary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    NavigationLink(value: LiveRoomPortraitMoreDestination.pipAndBackground) {
-                        HStack {
-                            Label("画中画&后台播放", systemImage: "pip")
-                            Spacer()
-                            Text(pipSummary)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -861,6 +856,19 @@ struct LiveRoomPortraitPlaybackSettings: View {
             }
         }
         .nativeTopNavigationChrome()
+        .overlay(alignment: .top) {
+            if let toastMessage {
+                PlaybackSettingsToastBanner(message: toastMessage)
+                    .padding(.top, 56)
+            }
+        }
+        .task(id: toastMessage) {
+            guard toastMessage != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                toastMessage = nil
+            }
+        }
         .sheet(isPresented: $showsDiagnostics) {
             LivePlaybackDiagnosticsSheet(viewModel: viewModel)
                 .softTopScrollEdgeContainer()
@@ -872,45 +880,22 @@ struct LiveRoomPortraitPlaybackSettings: View {
         switch target {
         case .danmaku:
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    DanmakuSettingsHeaderSectionContent(
-                        isDanmakuEnabled: viewModel.isDanmakuEnabled,
-                        settings: viewModel.danmakuSettings,
-                        summary: viewModel.isDanmakuEnabled
-                            ? viewModel.danmakuSettings.danmakuKit.summaryDescription
-                            : "弹幕已关闭，直播画面不会显示滚动评论。",
-                        toggleDanmaku: viewModel.toggleDanmaku
-                    )
-
-                    Text("竖屏播放")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    DanmakuSettingsPortraitVisibilityContent(
-                        hidesDanmakuInPortrait: Binding(
-                            get: { viewModel.danmakuSettings.hidesInPortrait },
-                            set: viewModel.setDanmakuHidesInPortrait
-                        )
-                    )
-
-                    Text("DanmakuKit 渲染设置")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    DanmakuKitSettingsContent(
-                        settings: viewModel.danmakuSettings,
-                        updateSettings: viewModel.updateDanmakuSettings
-                    )
-                }
+                DanmakuSettingsUnifiedContent(
+                    isDanmakuEnabled: viewModel.isDanmakuEnabled,
+                    settings: viewModel.danmakuSettings,
+                    hidesDanmakuInPortrait: Binding(
+                        get: { viewModel.danmakuSettings.hidesInPortrait },
+                        set: viewModel.setDanmakuHidesInPortrait
+                    ),
+                    style: .sheet,
+                    toggleDanmaku: viewModel.toggleDanmaku,
+                    updateSettings: viewModel.updateDanmakuSettings
+                )
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
             .navigationTitle("弹幕设置")
             .navigationBarTitleDisplayMode(.inline)
-        case .pipAndBackground:
-            LiveRoomPictureInPictureAndBackgroundPage(
-                viewModel: viewModel,
-                libraryStore: libraryStore,
-                closeSheet: { dismiss() }
-            )
         }
     }
 
@@ -919,17 +904,16 @@ struct LiveRoomPortraitPlaybackSettings: View {
             ? "\(viewModel.danmakuSettings.danmakuKit.displayArea.title) 区域"
             : "已关闭"
     }
-
-    private var pipSummary: String {
-        PlaybackSettingsSummaryFormatter.pipAndBackgroundSummary(libraryStore: libraryStore)
-    }
 }
 
 private struct LiveRoomQuickActionsGrid: View {
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
-    let onOpenPiP: () -> Void
+    let onDismiss: () -> Void
+    let onShowToast: (String) -> Void
+
+    @State private var isCapturingScreenshot = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
@@ -944,19 +928,21 @@ private struct LiveRoomQuickActionsGrid: View {
             }
 
             quickTile(
-                title: "画中画",
-                systemImage: "pip",
-                isActive: libraryStore.pictureInPictureEnabled || libraryStore.autoPictureInPictureOnExitEnabled
+                title: isCapturingScreenshot ? "保存中" : "截图",
+                systemImage: "camera",
+                isActive: false,
+                isDisabled: isCapturingScreenshot
             ) {
-                onOpenPiP()
-            }
-
-            quickTile(
-                title: "后台播放",
-                systemImage: "headphones",
-                isActive: viewModel.isBackgroundPlaybackEnabled
-            ) {
-                viewModel.setBackgroundPlaybackEnabled(!viewModel.isBackgroundPlaybackEnabled)
+                guard !isCapturingScreenshot else { return }
+                isCapturingScreenshot = true
+                Task { @MainActor in
+                    defer { isCapturingScreenshot = false }
+                    let result = await PlaybackScreenshotSaver.captureAndSave(from: viewModel.playerViewModel)
+                    if result == .saved {
+                        Haptics.success()
+                    }
+                    onShowToast(result.toastMessage)
+                }
             }
 
             quickTile(
@@ -966,6 +952,57 @@ private struct LiveRoomQuickActionsGrid: View {
             ) {
                 viewModel.refreshLiveToLatest()
             }
+
+            quickTile(
+                title: "立即小窗",
+                systemImage: "rectangle.inset.bottomright.filled",
+                isActive: false,
+                isDisabled: viewModel.playerViewModel == nil
+            ) {
+                onDismiss()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(180))
+                    viewModel.requestInAppMiniPlayer()
+                }
+            }
+
+            quickTile(
+                title: "应用外画中画",
+                systemImage: libraryStore.pictureInPictureEnabled ? "pip.fill" : "pip",
+                isActive: libraryStore.pictureInPictureEnabled
+            ) {
+                libraryStore.setPictureInPictureEnabled(!libraryStore.pictureInPictureEnabled)
+            }
+
+            quickTile(
+                title: "应用内小窗",
+                systemImage: libraryStore.autoPictureInPictureOnExitEnabled ? "pip.enter" : "rectangle.inset.bottomright",
+                isActive: libraryStore.autoPictureInPictureOnExitEnabled
+            ) {
+                libraryStore.setAutoPictureInPictureOnExitEnabled(!libraryStore.autoPictureInPictureOnExitEnabled)
+            }
+
+            quickTile(
+                title: "后台播放",
+                systemImage: viewModel.isBackgroundPlaybackEnabled ? "speaker.wave.2.fill" : "speaker.wave.2",
+                isActive: viewModel.isBackgroundPlaybackEnabled
+            ) {
+                viewModel.setBackgroundPlaybackEnabled(!viewModel.isBackgroundPlaybackEnabled)
+            }
+
+            quickTile(
+                title: "系统画中画",
+                systemImage: "pip.enter",
+                isActive: false,
+                isDisabled: viewModel.playerViewModel == nil
+            ) {
+                guard let player = viewModel.playerViewModel else { return }
+                onDismiss()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(180))
+                    player.togglePictureInPicture()
+                }
+            }
         }
     }
 
@@ -973,6 +1010,7 @@ private struct LiveRoomQuickActionsGrid: View {
         title: String,
         systemImage: String,
         isActive: Bool,
+        isDisabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -998,6 +1036,8 @@ private struct LiveRoomQuickActionsGrid: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
     }
 }
 
@@ -1144,6 +1184,7 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
     let close: () -> Void
     @State private var showsDanmakuStyle = false
     @State private var showsDiagnostics = false
+    @State private var toastMessage: String?
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -1176,10 +1217,28 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
                         viewModel: viewModel,
                         onDismiss: close,
                         onOpenDanmakuStyle: { showsDanmakuStyle = true },
-                        onOpenDiagnostics: { showsDiagnostics = true }
+                        onOpenDiagnostics: { showsDiagnostics = true },
+                        onShowToast: { message in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                toastMessage = message
+                            }
+                        }
                     )
                     .padding(.horizontal, 14)
                     .padding(.bottom, 16)
+                }
+            }
+            .overlay(alignment: .top) {
+                if let toastMessage {
+                    PlaybackSettingsToastBanner(message: toastMessage)
+                        .padding(.top, 52)
+                }
+            }
+            .task(id: toastMessage) {
+                guard toastMessage != nil else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    toastMessage = nil
                 }
             }
             .frame(width: drawerWidth)
@@ -1210,50 +1269,17 @@ struct LiveRoomPlaybackSettingsPanel: View {
     let onDismiss: () -> Void
     let onOpenDanmakuStyle: () -> Void
     let onOpenDiagnostics: () -> Void
-
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    var onShowToast: (String) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: columns, spacing: 8) {
-                quickTile(
-                    title: viewModel.isDanmakuEnabled ? "弹幕已开" : "弹幕已关",
-                    systemImage: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble",
-                    isActive: viewModel.isDanmakuEnabled
-                ) {
-                    viewModel.toggleDanmaku()
-                }
-
-                quickTile(
-                    title: "画中画",
-                    systemImage: "pip.enter",
-                    isActive: false,
-                    isDisabled: viewModel.playerViewModel == nil
-                ) {
-                    guard let player = viewModel.playerViewModel else { return }
-                    onDismiss()
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(180))
-                        player.togglePictureInPicture()
-                    }
-                }
-
-                quickTile(
-                    title: "后台播放",
-                    systemImage: "headphones",
-                    isActive: viewModel.isBackgroundPlaybackEnabled
-                ) {
-                    viewModel.setBackgroundPlaybackEnabled(!viewModel.isBackgroundPlaybackEnabled)
-                }
-
-                quickTile(
-                    title: "刷新最新",
-                    systemImage: "arrow.clockwise",
-                    isActive: false
-                ) {
-                    viewModel.refreshLiveToLatest()
-                }
-            }
+            LiveRoomQuickActionsGrid(
+                viewModel: viewModel,
+                libraryStore: viewModel.libraryStore,
+                style: style,
+                onDismiss: onDismiss,
+                onShowToast: onShowToast
+            )
 
             if !viewModel.qualityMenuItems.isEmpty {
                 pillCard(title: "画质") {

@@ -3459,7 +3459,6 @@ private enum SurfaceOnlyPortraitMoreDestination: Hashable, Identifiable {
     case queue
     case sleepTimer
     case danmaku
-    case pipAndBackground
     case diagnosticsAndInfo
     case recoveryTest
 
@@ -3476,6 +3475,7 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
     let onToggleDanmaku: () -> Void
     let close: () -> Void
     @State private var destination: SurfaceOnlyPortraitMoreDestination?
+    @State private var toastMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -3483,14 +3483,19 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
                 Section {
                     PlaybackSettingsQuickActionsGrid(
                         detailViewModel: detailViewModel,
+                        viewModel: viewModel,
                         libraryStore: libraryStore,
                         style: .sheet,
                         danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
                         onToggleDanmaku: onToggleDanmaku,
-                        onOpenPiP: { destination = .pipAndBackground },
                         onOpenSleepTimer: { destination = .sleepTimer },
                         onOpenQueue: { destination = .queue },
-                        onOpenAudio: { destination = .audio }
+                        onOpenAudio: { destination = .audio },
+                        onShowToast: { message in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                toastMessage = message
+                            }
+                        }
                     )
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                     .listRowBackground(Color.clear)
@@ -3560,19 +3565,6 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
                         }
                         .accessibilityLabel("弹幕设置")
                         .accessibilityValue(danmakuSummary)
-
-                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.pipAndBackground) {
-                            HStack {
-                                Label("画中画&后台播放", systemImage: "pip")
-                                Spacer()
-                                Text(pipSummary)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityIdentifier("ui.player.pipAndBackgroundMenu")
-                        .accessibilityLabel("画中画&后台播放")
-                        .accessibilityValue(pipSummary)
                     }
                 }
 
@@ -3617,6 +3609,19 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
             }
         }
         .nativeTopNavigationChrome()
+        .overlay(alignment: .top) {
+            if let toastMessage {
+                PlaybackSettingsToastBanner(message: toastMessage)
+                    .padding(.top, 56)
+            }
+        }
+        .task(id: toastMessage) {
+            guard toastMessage != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                toastMessage = nil
+            }
+        }
     }
 
     @ViewBuilder
@@ -3647,12 +3652,6 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
             SurfaceOnlyDanmakuSettingsPage(
                 detailViewModel: detailViewModel,
                 toggleDanmaku: onToggleDanmaku,
-                usesLandscapePanel: false
-            )
-        case .pipAndBackground:
-            SurfaceOnlyPictureInPictureAndBackgroundPage(
-                libraryStore: libraryStore,
-                viewModel: viewModel,
                 usesLandscapePanel: false
             )
         case .diagnosticsAndInfo:
@@ -3925,6 +3924,7 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
     let selectPlayVariant: (PlayVariant) -> Void
     let onToggleDanmaku: () -> Void
     let close: () -> Void
+    @State private var toastMessage: String?
 
     var body: some View {
         Group {
@@ -3947,11 +3947,7 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
                 )
                 .scrollContentBackground(.hidden)
             case .pictureInPictureAndBackground:
-                SurfaceOnlyPictureInPictureAndBackgroundPage(
-                    libraryStore: libraryStore,
-                    viewModel: viewModel,
-                    usesLandscapePanel: true
-                )
+                EmptyView()
             case .diagnosticsAndInfo:
                 SurfaceOnlyPlaybackDiagnosticsAndInfoPage(
                     detailViewModel: detailViewModel,
@@ -3961,6 +3957,19 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
                 )
             }
         }
+        .overlay(alignment: .top) {
+            if let toastMessage {
+                PlaybackSettingsToastBanner(message: toastMessage)
+                    .padding(.top, 8)
+            }
+        }
+        .task(id: toastMessage) {
+            guard toastMessage != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                toastMessage = nil
+            }
+        }
     }
 
     private var rootPage: some View {
@@ -3968,14 +3977,19 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
             VStack(spacing: 12) {
                 PlaybackSettingsQuickActionsGrid(
                     detailViewModel: detailViewModel,
+                    viewModel: viewModel,
                     libraryStore: libraryStore,
                     style: .landscapeGlass,
                     danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
                     onToggleDanmaku: onToggleDanmaku,
-                    onOpenPiP: { page = .pictureInPictureAndBackground },
                     onOpenSleepTimer: { page = .sleepTimer },
                     onOpenQueue: { page = .queue },
-                    onOpenAudio: { page = .audio }
+                    onOpenAudio: { page = .audio },
+                    onShowToast: { message in
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            toastMessage = message
+                        }
+                    }
                 )
 
                 PlaybackSettingsInlineSelectorsCard(
@@ -4045,20 +4059,6 @@ private struct SurfaceOnlyLandscapeMoreContent: View {
                         ) {
                             page = .danmaku
                         }
-
-                        Divider().padding(.leading, 44)
-
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "画中画&后台播放",
-                            systemImage: "pip",
-                            accessory: PlaybackSettingsSummaryFormatter.pipAndBackgroundSummary(
-                                libraryStore: libraryStore
-                            ),
-                            showsChevron: true
-                        ) {
-                            page = .pictureInPictureAndBackground
-                        }
-                        .accessibilityIdentifier("ui.player.pipAndBackgroundMenu")
                     }
                 }
                 .surfaceOnlyLandscapeGlassGroup()

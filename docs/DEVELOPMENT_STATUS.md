@@ -6436,3 +6436,15 @@
   - 在 `LivePlayerAccessory.swift` 的 `LiveRoomLeadingMediaControlsGroup` 中新增 `shortRouteTitle`，控件胶囊仅展示 `线路 1` / `线路 2` 简称，展开菜单后展示完整线路与编码信息。
   - 为直播间底部 Toolbar 的返回、弹幕、刷新与更多按钮统一设置 `.tint(.primary)`，去除主题色着色。
   - 模拟器回归（Build 306）：`PlaybackDetailSharedLayoutTests`（55/55）+ `LiveDanmakuRenderStoreTests`（16/16）共 71/71 通过。
+
+
+## 2026-12-03 播放设置弹窗 & 弹幕设置 iOS HIG 优化（Build 307）
+
+- **已完成**：
+  - 视频页播放设置（竖屏 Sheet + 横屏玻璃抽屉）：新增「稍后再看」独立切换磁贴与「截图」磁贴（截取当前帧并保存至相册，带 Toast 反馈）；将「应用外画中画」「应用内小窗」「后台播放」拆分为 3 个独立开关磁贴，移除冗余二级入口。
+  - 直播间播放设置：同步采用 2×4 快捷磁贴布局（含截图保存、3 个独立画中画/后台开关、立即小窗、系统画中画、刷新最新）。
+  - 弹幕设置 iOS HIG 重设计：新增实时预览卡片、原生分组圆角卡片、`1/4 / 半屏 / 3/4 / 全屏` 分段显示区域、横向胶囊字体粗细选择器、2×2 类型屏蔽网格、默认折叠的高级轨道布局，并在视频页与直播间统一复用。
+- **验证结论**：
+  - `CURRENT_PROJECT_VERSION` 递增至 307（6 个配置同步）。
+  - `xcodebuild`（iPhone 18 Pro Max / iOS 27.0 模拟器）编译通过（`** BUILD SUCCEEDED **`）。
+  - 真机交互与相册保存待用户安装后验收。
