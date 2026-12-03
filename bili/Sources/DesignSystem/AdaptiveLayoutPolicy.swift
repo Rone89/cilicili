@@ -470,6 +470,67 @@ nonisolated enum AdaptiveLayoutPolicy {
         return 0
     }
 
+    /// Returns the absolute trailing clearance needed by SwiftUI `.contentMargins(.trailing, ..., for: .scrollContent)`,
+    /// which *replaces* the automatic `safeAreaInsets.trailing` on `Form`/`List` when `safeAreaInsets.trailing > 0`.
+    static func duoFoldedContentMarginsTrailingClearance(
+        containerSize: CGSize,
+        safeAreaInsets: EdgeInsets,
+        windowBoundsSize: CGSize? = nil,
+        windowSafeAreaInsets: EdgeInsets? = nil
+    ) -> CGFloat {
+        if let windowBoundsSize,
+           let windowSafeAreaInsets,
+           let windowDuoBounds = duoFoldedContentHorizontalBounds(
+               containerBounds: CGRect(origin: .zero, size: windowBoundsSize),
+               safeAreaInsets: windowSafeAreaInsets
+           ) {
+            let totalClearance = max(
+                windowBoundsSize.width - (windowDuoBounds.minX + windowDuoBounds.width),
+                0
+            )
+            // If this ScrollView/Form itself receives trailing safeAreaInsets, `.contentMargins`
+            // overrides it completely, so return the full clearance (~85pt). Otherwise fall back
+            // to the incremental clearance beyond container width.
+            if safeAreaInsets.trailing > 0 {
+                return totalClearance
+            }
+            return duoFoldedTrailingChromeClearance(
+                containerSize: containerSize,
+                safeAreaInsets: safeAreaInsets,
+                windowBoundsSize: windowBoundsSize,
+                windowSafeAreaInsets: windowSafeAreaInsets
+            )
+        }
+        let containerBounds = CGRect(origin: .zero, size: containerSize)
+        if let duoBounds = duoFoldedContentHorizontalBounds(
+            containerBounds: containerBounds,
+            safeAreaInsets: safeAreaInsets
+        ) {
+            return max(containerSize.width - (duoBounds.minX + duoBounds.width), 0)
+        }
+        return 0
+    }
+
+    @MainActor
+    static func duoFoldedContentMarginsTrailingClearance(for geometry: GeometryProxy) -> CGFloat {
+        let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+        let windowSafeAreaInsets = window.map {
+            let insets = $0.safeAreaInsets
+            return EdgeInsets(
+                top: insets.top,
+                leading: insets.left,
+                bottom: insets.bottom,
+                trailing: insets.right
+            )
+        }
+        return duoFoldedContentMarginsTrailingClearance(
+            containerSize: geometry.size,
+            safeAreaInsets: geometry.safeAreaInsets,
+            windowBoundsSize: window?.bounds.size,
+            windowSafeAreaInsets: windowSafeAreaInsets
+        )
+    }
+
     @MainActor
     static func duoFoldedTrailingChromeClearance(for geometry: GeometryProxy) -> CGFloat {
         let window = UIApplication.shared.playbackDetailForegroundKeyWindow

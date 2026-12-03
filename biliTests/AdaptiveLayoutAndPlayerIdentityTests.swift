@@ -1486,6 +1486,24 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             ),
             0
         )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
+                containerSize: duoFoldedBounds.size,
+                safeAreaInsets: duoFoldedInsets,
+                windowBoundsSize: duoFoldedBounds.size,
+                windowSafeAreaInsets: duoFoldedInsets
+            ),
+            85
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
+                containerSize: CGSize(width: 382, height: 678),
+                safeAreaInsets: EdgeInsets(),
+                windowBoundsSize: duoFoldedBounds.size,
+                windowSafeAreaInsets: duoFoldedInsets
+            ),
+            1
+        )
     }
 
     func testSplitColumnSheetDismissRemovesOverlayContainerAndNotifiesVisibilityChange() async throws {

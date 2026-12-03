@@ -6767,3 +6767,10 @@
   - 在 [BiliAPIClient+Dynamic.swift](bili/Sources/Services/BiliAPIClient+Dynamic.swift) 为 `DynamicFeedKind` 新增 `pageTitle`（全部为 `动态`，其余分别为 `投稿` / `番剧` / `专栏` / `UP`）。
   - 在 [DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift) 与 [DynamicTopBar.swift](bili/Sources/Features/Dynamic/DynamicTopBar.swift) 中将动态主标题联动绑定到 `selectedFeed.pageTitle` / `currentKind.pageTitle`，并将分类切换按钮统一为原生 SwiftUI `Menu` + `Picker` 圆形图标按钮。
 - **模拟器安装**：已编译 Debug 包并安装拉起至 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，PID `29221`）。
+
+## 2026-12-04 修复 Duo 外屏 `Form`/`List` `.contentMargins` 覆盖系统右侧安全区（Build 353）
+
+- **分支与基线**：`main`，版本 `2.0.1 (353)`（6 个配置同步）。
+- **已修复**：
+  - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增 `duoFoldedContentMarginsTrailingClearance`，供使用 `.contentMargins(.trailing, ..., for: .scrollContent)` 的 [StandardPageHorizontalContentMarginsModifier](bili/Sources/DesignSystem/FeedTypography.swift) 调用：由于 `.contentMargins` 会覆盖 `Form`/`List` 自身的 `safeAreaInsets.trailing`，在 `safeAreaInsets.trailing > 0` 时返回完整右侧栏宽（`85pt`），避免「我的」与设置分组卡片侵入右侧竖向工具栏下方；普通 `ScrollView` 继续使用增量的 `duoFoldedTrailingChromeClearance`（`1pt`），保持首页与信息流铺满左侧可用区。
+- **模拟器安装**：已编译安装并拉起至 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，PID `40268`）。

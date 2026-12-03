@@ -356,7 +356,7 @@ private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
                         maxContentWidth: maxContentWidth,
                         adaptiveEnabled: true
                     ),
-                    trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+                    trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(for: proxy)
                 )
             } action: { newMetrics in
                 if metrics != newMetrics {
