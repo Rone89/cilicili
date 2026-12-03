@@ -6484,3 +6484,9 @@
   - `PlaybackDetailSharedLayoutTests`：55/55 通过；`DynamicInteractionAndDetailTests`：15/15 通过。
   - `AdaptiveLayoutAndPlayerIdentityTests`：24/25 用例通过（全部边距与自适应布局断言均通过；仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 触发 2 条失败，原因仍为 `fetchCommentReplies` 启用 gRPC 首试后回退 REST 触发第二次响应）。
 - **真机待验收**：搜索骨架屏与 iPad/Duo/iPhone 实机全链路切换边距观感待安装后验收。
+
+## 2026-12-03（Release 313 真机安装 · Build 313）
+
+- **分支与基线**：`main`（功能提交 `46bff3cf`）。本节随 Build 313 版本递增提交。
+- **已验证真机安装**：通过 `make device-install` 完成 Release `2.0.1 (313)` 编译、深度签名校验（`app.bamboo2779.brussels691`，SHA-256 `b8815112f2fa1e34deace364fb99c4493e749794d2a3acb89dbce0696729fa4f`，构建日志 `build/logs/device-install-Release-20261203-132618.log`）、安装到真机 `00008160-001C311028434036` 并成功拉起应用。
+- **待真机验收**：实机上搜索历史、播放/弹幕设置面板以及全端页面边距切换的实际视觉与交互体验。
