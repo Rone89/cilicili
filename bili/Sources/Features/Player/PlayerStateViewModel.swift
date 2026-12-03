@@ -949,6 +949,18 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
         streamSource.isLiveStream
     }
 
+    var videoStreamURL: URL? {
+        streamSource.videoURL
+    }
+
+    var audioStreamURL: URL? {
+        streamSource.audioURL
+    }
+
+    var liveHLSStreamFormat: String? {
+        streamSource.liveHLSFormat
+    }
+
     var playbackContentMode: PlayerPlaybackContentMode {
         streamSource.playbackContentMode
     }
@@ -4223,8 +4235,7 @@ final class PlayerStateViewModel: NSObject, ObservableObject {
 
     var isEligibleForExitPictureInPicture: Bool {
         guard !isTerminated,
-              playbackContentMode == .video,
-              !streamSource.isLiveStream
+              playbackContentMode == .video
         else { return false }
         return isPlaying || (wantsAutoplay && (hasPresentedPlayback || isBuffering))
     }

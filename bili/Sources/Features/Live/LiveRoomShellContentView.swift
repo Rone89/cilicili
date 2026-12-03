@@ -958,8 +958,9 @@ private struct LiveRoomQuickActionsGrid: View {
                 title: "立即小窗",
                 systemImage: "rectangle.inset.bottomright.filled",
                 isActive: false,
-                isDisabled: viewModel.playerViewModel == nil
+                isDisabled: viewModel.playerViewModel == nil || viewModel.isLiveListenModeEnabled
             ) {
+                guard !viewModel.isLiveListenModeEnabled else { return }
                 onDismiss()
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(180))
@@ -992,17 +993,14 @@ private struct LiveRoomQuickActionsGrid: View {
             }
 
             quickTile(
-                title: "系统画中画",
-                systemImage: "pip.enter",
-                isActive: false,
-                isDisabled: viewModel.playerViewModel == nil
+                title: viewModel.isSwitchingLiveListenMode
+                    ? "切换中"
+                    : (viewModel.isLiveListenModeEnabled ? "听直播中" : "听直播"),
+                systemImage: "headphones",
+                isActive: viewModel.isLiveListenModeEnabled,
+                isDisabled: viewModel.isSwitchingLiveListenMode
             ) {
-                guard let player = viewModel.playerViewModel else { return }
-                onDismiss()
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(180))
-                    player.togglePictureInPicture()
-                }
+                viewModel.toggleLiveListenMode()
             }
         }
     }
@@ -1125,18 +1123,20 @@ private struct LiveRoomPictureInPictureAndBackgroundPage: View {
 
     var body: some View {
         Form {
-            if let player = viewModel.playerViewModel {
-                Section("快捷操作") {
-                    Button {
-                        closeSheet()
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(180))
-                            player.togglePictureInPicture()
-                        }
-                    } label: {
-                        Label("立即开启系统画中画", systemImage: "pip.enter")
-                    }
+            Section("快捷操作") {
+                Button {
+                    viewModel.toggleLiveListenMode()
+                } label: {
+                    Label(
+                        viewModel.isSwitchingLiveListenMode
+                            ? "切换中..."
+                            : (viewModel.isLiveListenModeEnabled ? "退出听直播模式" : "开启听直播模式"),
+                        systemImage: "headphones"
+                    )
+                }
+                .disabled(viewModel.isSwitchingLiveListenMode)
 
+                if viewModel.playerViewModel != nil, !viewModel.isLiveListenModeEnabled {
                     Button {
                         closeSheet()
                         Task { @MainActor in
@@ -1307,7 +1307,7 @@ struct LiveRoomPlaybackSettingsPanel: View {
             }
 
             VStack(spacing: 0) {
-                if viewModel.playerViewModel != nil {
+                if viewModel.playerViewModel != nil, !viewModel.isLiveListenModeEnabled {
                     actionRow(
                         title: "应用内小窗",
                         systemImage: "rectangle.inset.bottomright.filled",

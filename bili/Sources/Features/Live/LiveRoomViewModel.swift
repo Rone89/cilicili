@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 
 @MainActor
 final class LiveRoomViewModel: ObservableObject {
@@ -24,6 +25,8 @@ final class LiveRoomViewModel: ObservableObject {
     @Published var isShowingLiveDanmakuSettings = false
     @Published var isShowingPortraitPlaybackSettings = false
     @Published var isRefreshingLiveEdge = false
+    @Published var isLiveListenModeEnabled = false
+    @Published var isSwitchingLiveListenMode = false
     @Published var slowStartupRouteSwitchStatus = "未运行"
     @Published private(set) var isMutatingAnchorFollow = false
     @Published private(set) var interactionMessage: String?
@@ -46,6 +49,9 @@ final class LiveRoomViewModel: ObservableObject {
     var startupWatchdogTask: Task<Void, Never>?
     var slowStartupRouteSwitchTask: Task<Void, Never>?
     var playbackStallWatchdogTask: Task<Void, Never>?
+    var liveListenModeSwitchTask: Task<Void, Never>?
+    var cachedVideoStreamCandidates: [LiveStreamURLCandidate] = []
+    var needsAdoptedSessionRefresh = false
     var liveDanmakuService: LiveDanmakuService?
     var liveDanmakuClockTask: Task<Void, Never>?
     var liveDanmakuHistoryTask: Task<Void, Never>?
@@ -145,6 +151,9 @@ final class LiveRoomViewModel: ObservableObject {
     }
 
     var onRequestInAppMiniPlayer: (() -> Void)?
+    var onRequestExitFullscreenForListenMode: (() -> Void)?
+    var surfaceWindowPlacementProvider: (() -> (frameInWindow: CGRect?, window: UIWindow?))?
+    var onPrepareSurfaceForMiniPlayerTransfer: (() -> Void)?
 
     var isBackgroundPlaybackEnabled: Bool {
         libraryStore.backgroundPlaybackEnabled
@@ -160,11 +169,79 @@ final class LiveRoomViewModel: ObservableObject {
     }
 
     func adoptRetainedPlayerViewModel(_ player: PlayerStateViewModel) {
+        let adoptionGeneration = loadGeneration
+        player.onPlaybackFailure = { [weak self] message in
+            self?.handlePlaybackFailure(message: message, generation: adoptionGeneration)
+        }
+        player.onFirstFramePresented = { [weak self, weak player] in
+            guard let self,
+                  let player,
+                  self.isCurrentLoad(adoptionGeneration),
+                  self.playerViewModel === player
+            else { return }
+            self.refreshLiveDanmakuDiagnosticsRenderState()
+        }
+        player.setBackgroundPlaybackEnabled(isBackgroundPlaybackEnabled || player.isAudioOnlyPlayback)
         playerViewModel = player
+        isLiveListenModeEnabled = player.isAudioOnlyPlayback
+        isSwitchingLiveListenMode = false
+        needsAdoptedSessionRefresh = true
         state = .loaded
+        refreshMetadataAndStreamsForAdoptedSession()
+    }
+
+    func detachPlaybackForMiniPlayerTransfer() {
+        _ = nextLoadGeneration()
+        cancelBackgroundTasksAndResetTransientUI(clearDanmakuItems: false)
+        surfaceWindowPlacementProvider = nil
+        onPrepareSurfaceForMiniPlayerTransfer = nil
+        onRequestExitFullscreenForListenMode = nil
+        playerViewModel = nil
+    }
+
+    func advanceLoadGenerationForListenMode() -> Int {
+        nextLoadGeneration()
+    }
+
+    func startAdoptedSessionMetadataRefresh(roomID: Int, generation: Int) {
+        metadataTask?.cancel()
+        metadataFallbackTask?.cancel()
+        metadataTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.loadRoomMetadata(roomID: roomID, generation: generation)
+        }
+    }
+
+    private func cancelBackgroundTasksAndResetTransientUI(clearDanmakuItems: Bool) {
+        loadingTask?.cancel()
+        loadingTask = nil
+        metadataTask?.cancel()
+        metadataTask = nil
+        metadataFallbackTask?.cancel()
+        metadataFallbackTask = nil
+        qualitySwitchTask?.cancel()
+        qualitySwitchTask = nil
+        liveEdgeRefreshTask?.cancel()
+        liveEdgeRefreshTask = nil
+        startupWatchdogTask?.cancel()
+        startupWatchdogTask = nil
+        slowStartupRouteSwitchTask?.cancel()
+        slowStartupRouteSwitchTask = nil
+        playbackStallWatchdogTask?.cancel()
+        playbackStallWatchdogTask = nil
+        liveListenModeSwitchTask?.cancel()
+        liveListenModeSwitchTask = nil
+        isRefreshingLiveEdge = false
+        isSwitchingLiveListenMode = false
+        isShowingLivePlaybackDiagnostics = false
+        isShowingLiveDanmakuSettings = false
+        isShowingPortraitPlaybackSettings = false
+        needsAdoptedSessionRefresh = false
+        stopLiveDanmaku(clearItems: clearDanmakuItems)
     }
 
     func stopPlaybackForNavigation() {
+        cancelLiveListenModeResetOnNavigation()
         stopCurrentLoadAndPlayback()
         streamCandidates = []
         availableQualities = []

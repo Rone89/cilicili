@@ -88,7 +88,7 @@ extension RootTabView {
 
     func openLiveRoom(_ room: LiveRoom) {
         AppOrientationLock.restorePortrait()
-        SystemMiniPlayerCoordinator.shared.stopActiveMiniPlayer()
+        SystemMiniPlayerCoordinator.shared.prepareForOpeningLiveRoom(room)
         if !activeRootNavigationPathIsEmpty {
             ActivePlaybackCoordinator.shared.stopActivePlayback()
         }

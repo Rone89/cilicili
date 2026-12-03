@@ -3660,13 +3660,15 @@ final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
                 )
             }
 
+            let isDirectLiveHLS = source.durationHint == nil
+                && (audioURL.isLikelyHLSManifest || (source.isLiveStream && source.isLiveHLS))
             let asset = AVURLAsset(url: audioURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
             let item = AVPlayerItem(asset: asset)
             #if DEBUG
-            PlayerMetricsLog.recordStartupTraceEvent(metricsID: source.metricsID, event: "playerItemCreated", fields: ["asset": "direct", "track": "audio"])
+            PlayerMetricsLog.recordStartupTraceEvent(metricsID: source.metricsID, event: "playerItemCreated", fields: ["asset": isDirectLiveHLS ? "directLiveHLS" : "direct", "track": "audio"])
             #endif
-            item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
-            return PreparedPlayerItem(item: item, bridge: nil, liveProxy: nil, assets: [asset], isDirectLiveHLS: false)
+            item.preferredForwardBufferDuration = isDirectLiveHLS ? 0.5 : PlaybackEnvironment.current.startupForwardBufferDuration
+            return PreparedPlayerItem(item: item, bridge: nil, liveProxy: nil, assets: [asset], isDirectLiveHLS: isDirectLiveHLS)
         }
 
         guard let videoURL = source.videoURL else {

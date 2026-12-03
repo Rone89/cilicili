@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 
 @MainActor
 final class LiveRoomViewModelHolder: ObservableObject {
@@ -9,8 +10,10 @@ final class LiveRoomViewModelHolder: ObservableObject {
     private var cleanupPlayback: (@Sendable () -> Void)?
     private var lastSnapshot: LiveRoomToolbarSnapshot?
 
-    private var transferredToMiniPlayer = false
+    private(set) var transferredToMiniPlayer = false
     var requestInAppMiniPlayerOnExit = false
+    var surfacePlacementProvider: (() -> (frameInWindow: CGRect?, window: UIWindow?))?
+    var surfaceTransferPrepareHandler: (() -> Void)?
 
     func configure(room: LiveRoom, api: BiliAPIClient, libraryStore: LibraryStore) {
         guard viewModel == nil else { return }
@@ -42,14 +45,25 @@ final class LiveRoomViewModelHolder: ObservableObject {
         room: LiveRoom,
         api: BiliAPIClient,
         libraryStore: LibraryStore,
-        force: Bool = false
+        force: Bool = false,
+        preferredFrameInWindow: CGRect? = nil,
+        preferredWindow: UIWindow? = nil
     ) -> Bool {
         guard !transferredToMiniPlayer,
               (force || requestInAppMiniPlayerOnExit || libraryStore.autoPictureInPictureOnExitEnabled),
               let viewModel,
-              let playerViewModel = viewModel.playerViewModel,
-              SystemMiniPlayerCoordinator.shared.canStartMiniPlayer(for: playerViewModel)
+              let playerViewModel = viewModel.playerViewModel
         else { return false }
+
+        if force,
+           playerViewModel.playbackContentMode == .video,
+           !playerViewModel.isPlaying {
+            playerViewModel.play()
+        }
+
+        guard SystemMiniPlayerCoordinator.shared.canStartMiniPlayer(for: playerViewModel) else {
+            return false
+        }
 
         let placeholderVideo = VideoItem(
             bvid: "LIVE-\(room.roomID)",
@@ -81,10 +95,30 @@ final class LiveRoomViewModelHolder: ObservableObject {
             libraryStore: libraryStore,
             liveRoom: room
         )
-        guard SystemMiniPlayerCoordinator.shared.beginMiniPlayer(with: session) else {
+        let placement = (preferredFrameInWindow == nil && preferredWindow == nil)
+            ? (surfacePlacementProvider?() ?? viewModel.surfaceWindowPlacementProvider?())
+            : nil
+        let resolvedFrame = preferredFrameInWindow ?? placement?.frameInWindow
+        let resolvedWindow = preferredWindow ?? placement?.window
+
+        guard SystemMiniPlayerCoordinator.shared.beginMiniPlayer(
+            with: session,
+            preferredFrameInWindow: resolvedFrame,
+            preferredWindow: resolvedWindow
+        ) else {
             return false
         }
+        if force,
+           playerViewModel.playbackContentMode == .video,
+           !playerViewModel.isPlaying {
+            playerViewModel.play()
+        }
         transferredToMiniPlayer = true
+        surfaceTransferPrepareHandler?()
+        viewModel.onPrepareSurfaceForMiniPlayerTransfer?()
+        surfacePlacementProvider = nil
+        surfaceTransferPrepareHandler = nil
+        viewModel.detachPlaybackForMiniPlayerTransfer()
         return true
     }
 

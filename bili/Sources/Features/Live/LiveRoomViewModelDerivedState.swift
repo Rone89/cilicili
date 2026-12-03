@@ -15,6 +15,13 @@ extension LiveRoomViewModel {
         (roomInfo?.displayCover ?? roomSummary?.cover ?? seedRoom.displayCover)?.normalizedBiliURL()
     }
 
+    var displayCoverImageURL: URL? {
+        [coverURL, anchorFace]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { URL(string: $0) }
+            .first
+    }
+
     var areaText: String? {
         let parentAreaName: String? = roomInfo?.parentAreaName ?? seedRoom.parentAreaName
         let areaName: String? = roomInfo?.areaName ?? seedRoom.areaName

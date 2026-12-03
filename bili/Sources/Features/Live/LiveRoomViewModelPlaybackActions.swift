@@ -101,18 +101,22 @@ extension LiveRoomViewModel {
 
         let startupStartedAt = Date()
 
+        let playbackContentMode: PlayerPlaybackContentMode = isLiveListenModeEnabled ? .audioOnly : .video
         let viewModel = PlayerStateViewModel(
-            videoURL: candidate.url,
-            audioURL: nil,
+            videoURL: playbackContentMode == .video ? candidate.url : nil,
+            audioURL: playbackContentMode == .audioOnly ? candidate.url : nil,
             videoStream: nil,
             audioStream: nil,
             title: title,
+            authorName: anchorName,
             referer: "https://live.bilibili.com/\(roomID)",
             isLiveStream: true,
             isLiveHLS: candidate.isLikelyHLS,
             liveHLSFormat: candidate.formatName,
             metricsID: "live-\(roomID)",
             httpHeaders: streamHTTPHeaders.isEmpty ? nil : streamHTTPHeaders,
+            artworkURL: displayCoverImageURL,
+            playbackContentMode: playbackContentMode,
             engine: DefaultPlayerRenderingEngine.make()
         )
         viewModel.onPlaybackFailure = { [weak self] message in

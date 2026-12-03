@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct LiveRoomDetailView: View {
     @EnvironmentObject private var dependencies: AppDependencies
@@ -37,6 +38,7 @@ struct LiveRoomDetailView: View {
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
                 Button {
+                    _ = performMiniPlayerHandoffIfNeeded(force: false)
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.backward")
@@ -77,6 +79,15 @@ struct LiveRoomDetailView: View {
                     .presentationDragIndicator(.visible)
             }
         }
+        .background {
+            LiveRoomNavigationExitObserver(
+                onConfirmedNavigationExit: {
+                    _ = performMiniPlayerHandoffIfNeeded(force: false)
+                }
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        }
     }
 
     private var pageLifecycleActions: PlaybackDetailPageLifecycleActions {
@@ -96,11 +107,12 @@ struct LiveRoomDetailView: View {
                 }
             },
             onDisappear: {
-                if !holder.transferToMiniPlayerIfPossible(
-                    room: seedRoom,
-                    api: dependencies.api,
-                    libraryStore: dependencies.libraryStore
-                ) {
+                if !holder.transferredToMiniPlayer,
+                   !holder.transferToMiniPlayerIfPossible(
+                       room: seedRoom,
+                       api: dependencies.api,
+                       libraryStore: dependencies.libraryStore
+                   ) {
                     holder.viewModel?.stopPlaybackForNavigation()
                 }
             }
@@ -115,10 +127,89 @@ struct LiveRoomDetailView: View {
         )
         holder.viewModel?.onRequestInAppMiniPlayer = {
             holder.requestInAppMiniPlayerOnExit = true
+            _ = performMiniPlayerHandoffIfNeeded(force: true)
+            holder.viewModel?.onRequestExitFullscreenForListenMode?()
             AppOrientationLock.restorePortrait()
             dismiss()
         }
         holder.viewModel?.resumePlaybackAfterCoveredNavigationIfNeeded()
     }
 
+    @discardableResult
+    private func performMiniPlayerHandoffIfNeeded(force: Bool) -> Bool {
+        if holder.transferredToMiniPlayer {
+            return true
+        }
+        return holder.transferToMiniPlayerIfPossible(
+            room: seedRoom,
+            api: dependencies.api,
+            libraryStore: dependencies.libraryStore,
+            force: force
+        )
+    }
+}
+
+private struct LiveRoomNavigationExitObserver: UIViewControllerRepresentable {
+    let onConfirmedNavigationExit: () -> Void
+
+    func makeUIViewController(context: Context) -> ObserverViewController {
+        ObserverViewController(onConfirmedNavigationExit: onConfirmedNavigationExit)
+    }
+
+    func updateUIViewController(_ uiViewController: ObserverViewController, context: Context) {
+        uiViewController.onConfirmedNavigationExit = onConfirmedNavigationExit
+    }
+
+    final class ObserverViewController: UIViewController {
+        var onConfirmedNavigationExit: () -> Void
+
+        init(onConfirmedNavigationExit: @escaping () -> Void) {
+            self.onConfirmedNavigationExit = onConfirmedNavigationExit
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func loadView() {
+            view = UIView()
+            view.isHidden = true
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            guard isRemovedOrLeavingNavigationHierarchy else { return }
+
+            if let transitionCoordinator, transitionCoordinator.isInteractive {
+                transitionCoordinator.notifyWhenInteractionChanges { [weak self] context in
+                    guard !context.isCancelled else { return }
+                    Task { @MainActor [weak self] in
+                        self?.onConfirmedNavigationExit()
+                    }
+                }
+            } else {
+                onConfirmedNavigationExit()
+            }
+        }
+
+        private var isRemovedOrLeavingNavigationHierarchy: Bool {
+            if navigationController?.isBeingDismissed == true {
+                return true
+            }
+            var cursor: UIViewController? = self
+            while let controller = cursor {
+                if controller.isMovingFromParent || controller.isBeingDismissed {
+                    return true
+                }
+                if controller.parent is UINavigationController || controller.parent is UITabBarController {
+                    break
+                }
+                cursor = controller.parent
+            }
+            return false
+        }
+    }
 }

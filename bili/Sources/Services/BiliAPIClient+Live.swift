@@ -177,9 +177,14 @@ extension BiliAPIClient {
         return headers
     }
 
-    func fetchLiveStreamInfo(roomID: Int, quality: Int? = nil) async throws -> LiveStreamFetchResult {
+    func fetchLiveStreamInfo(
+        roomID: Int,
+        quality: Int? = nil,
+        onlyAudio: Bool = false
+    ) async throws -> LiveStreamFetchResult {
         var lastError: Error?
         let requestedQuality = quality ?? 10000
+        let audioQuery = onlyAudio ? ["only_audio": "1"] : [:]
         let attempts: [(stageName: String, query: [String: String])] = [
             (
                 "web",
@@ -190,7 +195,7 @@ extension BiliAPIClient {
                     "codec": "0,1",
                     "qn": String(requestedQuality),
                     "platform": "web",
-                ]
+                ].merging(audioQuery) { _, new in new }
             ),
             (
                 "android",
@@ -201,7 +206,7 @@ extension BiliAPIClient {
                     "codec": "0",
                     "qn": String(requestedQuality),
                     "platform": "android",
-                ]
+                ].merging(audioQuery) { _, new in new }
             ),
         ]
 

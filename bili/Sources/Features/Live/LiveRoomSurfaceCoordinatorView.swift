@@ -166,6 +166,7 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
     private var rotationChromePrewarmGeneration = 0
     private var isRotationChromePrewarming = false
     private var rotationChromePrewarmOriginalLandscape: Bool?
+    private var allowsAutomaticInlinePictureInPicture = false
 
     init(
         playerViewModel: PlayerStateViewModel,
@@ -186,7 +187,7 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
         self.danmakuOverlayState = danmakuOverlayState
         self.surfaceHostView = UIKitPlayerSurfaceHostView(
             viewModel: playerViewModel,
-            isPictureInPictureEnabled: dependencies.libraryStore.pictureInPictureEnabled
+            isPictureInPictureEnabled: dependencies.libraryStore.allowsPictureInPictureController && !viewModel.isLiveListenModeEnabled
         )
         self.overlayHostingController = UIHostingController(
             rootView: LiveRoomSurfaceRoot(
@@ -223,13 +224,37 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
             overlayHostingController.view.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        dependencies.libraryStore.$pictureInPictureEnabled
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] isEnabled in
-                self?.surfaceHostView.setPictureInPictureEnabled(isEnabled)
-            }
-            .store(in: &cancellables)
+        Publishers.CombineLatest3(
+            dependencies.libraryStore.$pictureInPictureEnabled,
+            dependencies.libraryStore.$autoPictureInPictureOnExitEnabled,
+            viewModel.$isLiveListenModeEnabled
+        )
+        .map { ($0 || $1, $0, $2) }
+        .removeDuplicates { $0 == $1 }
+        .receive(on: RunLoop.main)
+        .sink { [weak self] allowsPiPController, allowsAutomaticInline, isListenMode in
+            guard let self else { return }
+            let effectiveInline = allowsAutomaticInline && !isListenMode
+            self.allowsAutomaticInlinePictureInPicture = effectiveInline
+            self.surfaceHostView.setPictureInPictureEnabled(allowsPiPController && !isListenMode)
+            self.state.playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(effectiveInline)
+        }
+        .store(in: &cancellables)
+
+        viewModel.surfaceWindowPlacementProvider = { [weak surfaceHostView = self.surfaceHostView] in
+            guard let surfaceHostView,
+                  let window = surfaceHostView.window,
+                  surfaceHostView.bounds.width > 16
+            else { return (nil, nil) }
+            return (surfaceHostView.convert(surfaceHostView.bounds, to: window), window)
+        }
+        viewModel.onPrepareSurfaceForMiniPlayerTransfer = { [weak surfaceHostView = self.surfaceHostView] in
+            surfaceHostView?.prepareForMiniPlayerTransfer()
+        }
+        viewModel.onRequestExitFullscreenForListenMode = { [weak state = self.state] in
+            guard let state, state.isPortraitFullscreen || state.usesLandscapeChrome else { return }
+            onExitFullscreen(state.playerViewModel)
+        }
 
     }
 
@@ -251,6 +276,7 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
         state.playerViewModel = playerViewModel
         surfaceHostView.setPlayerViewModel(playerViewModel)
         playerViewModel.setVideoGravity(videoGravity)
+        playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticInlinePictureInPicture)
     }
 
     func setVideoGravity(_ gravity: AVLayerVideoGravity) {
@@ -497,6 +523,12 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             )
 
             ZStack {
+                if viewModel.isLiveListenModeEnabled {
+                    LiveListenArtworkLayer(viewModel: viewModel)
+                        .allowsHitTesting(false)
+                        .zIndex(0.5)
+                }
+
                 if keepsChromeMounted {
                     Group {
                         BiliPlayerSurfaceGestureLayerHost(
@@ -549,15 +581,17 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                     .allowsHitTesting(!state.isBareSurfaceTransitionActive)
                 }
 
-                LiveDanmakuOverlay(
-                    state: danmakuOverlayState,
-                    playerViewModel: playerViewModel,
-                    usesLandscapeChrome: state.usesLandscapeChrome,
-                    isLayoutTransitioning: state.isBareSurfaceTransitionActive,
-                    videoAspectRatio: state.videoAspectRatio
-                )
-                .allowsHitTesting(false)
-                .zIndex(2.5)
+                if !viewModel.isLiveListenModeEnabled {
+                    LiveDanmakuOverlay(
+                        state: danmakuOverlayState,
+                        playerViewModel: playerViewModel,
+                        usesLandscapeChrome: state.usesLandscapeChrome,
+                        isLayoutTransitioning: state.isBareSurfaceTransitionActive,
+                        videoAspectRatio: state.videoAspectRatio
+                    )
+                    .allowsHitTesting(false)
+                    .zIndex(2.5)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -577,7 +611,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             presentation: configuration.presentation,
             isLayoutTransitioning: configuration.isLayoutTransitioning,
             isSecondaryControlsPresented: configuration.isSecondaryControlsPresented,
-            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController,
+            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController && !viewModel.isLiveListenModeEnabled,
             actions: context.lifecycleActions
         )
         .onChange(of: state.isBareSurfaceTransitionActive) { _, isActive in
@@ -678,7 +712,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             usesLiveSurfaceDuringLayoutTransition: true,
             disablesSurfaceImplicitLayoutAnimations: true,
             showsRotationTransitionSnapshot: false,
-            onRequestFullscreen: supportsFullscreen ? {
+            onRequestFullscreen: (supportsFullscreen && !viewModel.isLiveListenModeEnabled) ? {
                 onRequestFullscreen(playerViewModel)
             } : nil,
             onExitFullscreen: {
@@ -722,7 +756,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             historyCID: nil,
             historyDuration: nil,
             configuration: configuration,
-            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController,
+            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController && !viewModel.isLiveListenModeEnabled,
             videoGravity: .resizeAspect,
             holdCurrentFrameForSeek: holdCurrentFrameForSeek,
             prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
@@ -793,6 +827,104 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                     playerViewModel.finishUserSeekVisualReveal()
                 }
             )
+        }
+    }
+}
+
+private struct LiveListenArtworkLayer: View {
+    @ObservedObject var viewModel: LiveRoomViewModel
+
+    var body: some View {
+        GeometryReader { proxy in
+            let isCompactHeight = proxy.size.height < 260
+            let coverSide = min(max(proxy.size.height * (isCompactHeight ? 0.56 : 0.44), 76), 148)
+
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.08, green: 0.09, blue: 0.13),
+                        Color(red: 0.04, green: 0.05, blue: 0.08),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                if let coverURL = viewModel.displayCoverImageURL {
+                    CachedRemoteImage(
+                        url: coverURL,
+                        targetPixelSize: 320,
+                        animatesAppearance: false
+                    ) { image in
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    } placeholder: {
+                        Color.clear
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+                    .blur(radius: 26)
+                    .opacity(0.45)
+                }
+
+                Color.black.opacity(0.42)
+
+                VStack(spacing: isCompactHeight ? 8 : 12) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: coverSide, height: coverSide)
+                        .overlay {
+                            CachedRemoteImage(
+                                url: viewModel.displayCoverImageURL,
+                                fallbackURL: viewModel.anchorFace.flatMap { URL(string: $0) },
+                                targetPixelSize: 420,
+                                animatesAppearance: false
+                            ) { image in
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            } placeholder: {
+                                Image(systemName: "headphones")
+                                    .font(.system(size: coverSide * 0.34, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.8))
+                            }
+                            .frame(width: coverSide, height: coverSide)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                        }
+                        .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+
+                    Label(
+                        viewModel.isSwitchingLiveListenMode ? "切换音频流中..." : "听直播中",
+                        systemImage: "headphones"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.16), in: Capsule())
+
+                    if !isCompactHeight {
+                        VStack(spacing: 3) {
+                            Text(viewModel.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(viewModel.anchorName)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 28)
+                    }
+                }
+                .padding(.vertical, 12)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
     }
 }

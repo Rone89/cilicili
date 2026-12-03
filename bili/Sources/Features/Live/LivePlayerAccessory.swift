@@ -332,16 +332,18 @@ struct LivePlayerMoreControlsContent: View {
                         value: nil
                     )
                 }
+                .disabled(viewModel.playerViewModel == nil || viewModel.isLiveListenModeEnabled)
 
                 Button {
-                    viewModel.playerViewModel?.togglePictureInPicture()
+                    viewModel.toggleLiveListenMode()
                 } label: {
                     LivePlayerMoreControlsRow(
-                        title: "画中画",
-                        systemImage: "pip.enter",
-                        value: nil
+                        title: viewModel.isSwitchingLiveListenMode ? "切换中" : "听直播",
+                        systemImage: "headphones",
+                        value: viewModel.isLiveListenModeEnabled ? "已开启" : nil
                     )
                 }
+                .disabled(viewModel.isSwitchingLiveListenMode)
             }
 
             Button {
@@ -474,16 +476,18 @@ private struct LiveCompactSettingsMenu: View {
                         value: nil
                     )
                 }
+                .disabled(viewModel.playerViewModel == nil || viewModel.isLiveListenModeEnabled)
 
                 Button {
-                    viewModel.playerViewModel?.togglePictureInPicture()
+                    viewModel.toggleLiveListenMode()
                 } label: {
                     LivePlayerMoreControlsRow(
-                        title: "画中画",
-                        systemImage: "pip.enter",
-                        value: nil
+                        title: viewModel.isSwitchingLiveListenMode ? "切换中" : "听直播",
+                        systemImage: "headphones",
+                        value: viewModel.isLiveListenModeEnabled ? "已开启" : nil
                     )
                 }
+                .disabled(viewModel.isSwitchingLiveListenMode)
             }
 
             Button {

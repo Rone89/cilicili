@@ -140,6 +140,114 @@ final class LiveRoomPlaybackLifecycleTests: XCTestCase {
         XCTAssertTrue(makeViewModel(defaults: defaults, keychainService: defaultsName).isDanmakuEnabled)
     }
 
+    func testLiveListenModeToggleRequestsOnlyAudioSwitchesModeAndResetsOnExit() async throws {
+        let defaultsName = "LiveRoomListenModeTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+
+        let lock = NSLock()
+        var capturedQueries: [[String: String]] = []
+        LiveRoomListenModeStubURLProtocol.requestHandler = { request in
+            let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+            let query = Dictionary(
+                (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                uniquingKeysWith: { _, new in new }
+            )
+            lock.withLock { capturedQueries.append(query) }
+
+            let isAudioOnly = query["only_audio"] == "1"
+            let streamURL = isAudioOnly
+                ? "https://example.com/live-audio-only.m3u8"
+                : "https://example.com/live-video.m3u8"
+            let body = """
+            {"code":0,"data":{"playurl_info":{"playurl":{"g_qn_desc":[{"qn":400,"desc":"蓝光"}],"stream":[{"protocol_name":"http_hls","format":[{"format_name":"ts","codec":[{"codec_name":"avc","current_qn":400,"accept_qn":[400],"base_url":"/live.m3u8","url_info":[{"host":"https://example.com","extra":"?mode=\(isAudioOnly ? "audio" : "video")"}]}]}]}]}}}}
+            """
+            let url = URL(string: streamURL)!
+            let response = HTTPURLResponse(url: request.url ?? url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(body.utf8))
+        }
+        defer { LiveRoomListenModeStubURLProtocol.requestHandler = nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LiveRoomListenModeStubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
+        let api = BiliAPIClient(
+            session: session,
+            sessionStore: sessionStore,
+            libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared
+        )
+        let room = LiveRoom(
+            roomID: 7788,
+            title: "听直播测试间",
+            uname: "主播甲",
+            uid: 88,
+            face: nil,
+            cover: "https://example.com/cover.jpg",
+            keyframe: nil,
+            online: 500,
+            areaName: "电台",
+            parentAreaName: "娱乐",
+            liveStatus: 1
+        )
+        let viewModel = LiveRoomViewModel(seedRoom: room, api: api, libraryStore: libraryStore)
+        let initialPlayer = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/initial.m3u8"),
+            audioURL: nil,
+            title: room.title,
+            referer: "https://live.bilibili.com/7788",
+            isLiveStream: true,
+            isLiveHLS: true
+        )
+        viewModel.playerViewModel = initialPlayer
+        var exitFullscreenCallCount = 0
+        viewModel.onRequestExitFullscreenForListenMode = {
+            exitFullscreenCallCount += 1
+        }
+
+        viewModel.toggleLiveListenMode()
+        XCTAssertTrue(viewModel.isLiveListenModeEnabled)
+        XCTAssertEqual(exitFullscreenCallCount, 1)
+
+        let audioDeadline = Date().addingTimeInterval(3)
+        while (viewModel.isSwitchingLiveListenMode || viewModel.playerViewModel === initialPlayer) && Date() < audioDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertTrue(initialPlayer.isTerminated)
+        let audioPlayer = try XCTUnwrap(viewModel.playerViewModel)
+        XCTAssertEqual(audioPlayer.playbackContentMode, .audioOnly)
+        XCTAssertTrue(audioPlayer.isAudioOnlyPlayback)
+        XCTAssertNil(audioPlayer.videoStreamURL)
+        XCTAssertNotNil(audioPlayer.audioStreamURL)
+        XCTAssertTrue(audioPlayer.audioStreamURL?.absoluteString.contains("mode=audio") == true)
+        XCTAssertTrue(audioPlayer.shouldContinuePlaybackInBackgroundForLifecycle)
+        XCTAssertFalse(audioPlayer.isEligibleForExitPictureInPicture)
+        XCTAssertTrue(lock.withLock { capturedQueries.contains(where: { $0["only_audio"] == "1" }) })
+
+        viewModel.toggleLiveListenMode()
+        XCTAssertFalse(viewModel.isLiveListenModeEnabled)
+
+        let videoDeadline = Date().addingTimeInterval(3)
+        while (viewModel.isSwitchingLiveListenMode || viewModel.playerViewModel === audioPlayer) && Date() < videoDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertTrue(audioPlayer.isTerminated)
+        let videoPlayer = try XCTUnwrap(viewModel.playerViewModel)
+        XCTAssertEqual(videoPlayer.playbackContentMode, .video)
+        XCTAssertFalse(videoPlayer.isAudioOnlyPlayback)
+        XCTAssertNotNil(videoPlayer.videoStreamURL)
+        XCTAssertNil(videoPlayer.audioStreamURL)
+        XCTAssertTrue(videoPlayer.videoStreamURL?.absoluteString.contains("mode=video") == true)
+
+        viewModel.stopPlaybackForNavigation()
+        XCTAssertFalse(viewModel.isLiveListenModeEnabled)
+        XCTAssertFalse(viewModel.isSwitchingLiveListenMode)
+    }
+
     func testLiveRoomViewModelHolderPublishesPortraitPlaybackSettingsPresentationChanges() async {
         let defaultsName = "LiveRoomHolderSettingsSheetTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
@@ -218,4 +326,28 @@ final class LiveRoomPlaybackLifecycleTests: XCTestCase {
             libraryStore: libraryStore
         )
     }
+}
+
+private final class LiveRoomListenModeStubURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.requestHandler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

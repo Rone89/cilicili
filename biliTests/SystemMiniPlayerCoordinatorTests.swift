@@ -1150,6 +1150,188 @@ final class SystemMiniPlayerCoordinatorTests: XCTestCase {
         XCTAssertTrue(player.wantsAutoplay)
     }
 
+    func testPlayingLiveRoomExitWithSettingEnabledTransfersAndDetachesWithoutStopping() {
+        let coordinator = SystemMiniPlayerCoordinator.shared
+        coordinator.supportsPictureInPicture = { true }
+        let room = makeLiveRoom(roomID: 7701)
+        let (holder, viewModel, engine, player, surface) = makePlayingLiveRoomHolder(room: room)
+        _ = surface
+        libraryStore.setAutoPictureInPictureOnExitEnabled(true)
+
+        XCTAssertTrue(player.isEligibleForExitPictureInPicture)
+        XCTAssertTrue(
+            holder.transferToMiniPlayerIfPossible(
+                room: room,
+                api: viewModel.api,
+                libraryStore: libraryStore
+            )
+        )
+        XCTAssertTrue(holder.transferredToMiniPlayer)
+        XCTAssertEqual(coordinator.activeSession?.liveRoom?.roomID, room.roomID)
+        XCTAssertTrue(coordinator.hasRetainedLiveSession(for: room.roomID))
+        XCTAssertNil(viewModel.playerViewModel)
+        XCTAssertEqual(engine.stopCallCount, 0)
+
+        // Subsequent navigation stop cleanup must not interrupt transferred mini-player.
+        viewModel.stopPlaybackForNavigation()
+        XCTAssertEqual(engine.stopCallCount, 0)
+        XCTAssertFalse(player.isTerminated)
+    }
+
+    func testLiveRoomForceImmediateMiniPlayerWorksEvenWhenAutoExitDisabled() {
+        let coordinator = SystemMiniPlayerCoordinator.shared
+        coordinator.supportsPictureInPicture = { true }
+        let room = makeLiveRoom(roomID: 7702)
+        let (holder, viewModel, engine, player, surface) = makePlayingLiveRoomHolder(room: room)
+        _ = surface
+        libraryStore.setAutoPictureInPictureOnExitEnabled(false)
+        player.pause()
+        XCTAssertFalse(player.isPlaying)
+
+        XCTAssertFalse(
+            holder.transferToMiniPlayerIfPossible(
+                room: room,
+                api: viewModel.api,
+                libraryStore: libraryStore,
+                force: false
+            )
+        )
+        XCTAssertTrue(
+            holder.transferToMiniPlayerIfPossible(
+                room: room,
+                api: viewModel.api,
+                libraryStore: libraryStore,
+                force: true
+            )
+        )
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(coordinator.activeSession?.liveRoom?.roomID, room.roomID)
+        XCTAssertNil(viewModel.playerViewModel)
+        XCTAssertEqual(engine.stopCallCount, 0)
+    }
+
+    func testLiveAudioOnlyListenModeDoesNotTriggerMiniPlayer() {
+        let coordinator = SystemMiniPlayerCoordinator.shared
+        coordinator.supportsPictureInPicture = { true }
+        let room = makeLiveRoom(roomID: 7703)
+        let (holder, viewModel, engine, player, surface) = makePlayingLiveRoomHolder(
+            room: room,
+            contentMode: .audioOnly
+        )
+        _ = surface
+        libraryStore.setAutoPictureInPictureOnExitEnabled(true)
+
+        XCTAssertFalse(player.isEligibleForExitPictureInPicture)
+        XCTAssertFalse(
+            holder.transferToMiniPlayerIfPossible(
+                room: room,
+                api: viewModel.api,
+                libraryStore: libraryStore,
+                force: true
+            )
+        )
+        XCTAssertNil(coordinator.activeSession)
+
+        viewModel.stopPlaybackForNavigation()
+        XCTAssertEqual(engine.stopCallCount, 1)
+    }
+
+    func testPrepareForOpeningLiveRoomKeepsSameRoomAndClaimRestoresState() {
+        let coordinator = SystemMiniPlayerCoordinator.shared
+        coordinator.supportsPictureInPicture = { true }
+        let roomA = makeLiveRoom(roomID: 8801)
+        let roomB = makeLiveRoom(roomID: 8802)
+        let (holderA, viewModelA, engineA, playerA, surfaceA) = makePlayingLiveRoomHolder(room: roomA)
+        _ = surfaceA
+        libraryStore.setAutoPictureInPictureOnExitEnabled(true)
+
+        XCTAssertTrue(
+            holderA.transferToMiniPlayerIfPossible(
+                room: roomA,
+                api: viewModelA.api,
+                libraryStore: libraryStore,
+                force: true
+            )
+        )
+
+        coordinator.prepareForOpeningLiveRoom(roomA)
+        XCTAssertTrue(coordinator.hasRetainedLiveSession(for: roomA.roomID))
+
+        let restoredHolder = LiveRoomViewModelHolder()
+        restoredHolder.configure(room: roomA, api: viewModelA.api, libraryStore: libraryStore)
+        XCTAssertFalse(coordinator.hasRetainedLiveSession(for: roomA.roomID))
+        XCTAssertTrue(restoredHolder.viewModel?.playerViewModel === playerA)
+        XCTAssertEqual(restoredHolder.viewModel?.state, .loaded)
+        XCTAssertEqual(restoredHolder.viewModel?.isLiveListenModeEnabled, false)
+        restoredHolder.viewModel?.resumePlaybackAfterCoveredNavigationIfNeeded()
+        XCTAssertTrue(restoredHolder.viewModel?.playerViewModel === playerA)
+        XCTAssertEqual(engineA.stopCallCount, 0)
+
+        XCTAssertTrue(
+            restoredHolder.transferToMiniPlayerIfPossible(
+                room: roomA,
+                api: viewModelA.api,
+                libraryStore: libraryStore,
+                force: true
+            )
+        )
+        coordinator.prepareForOpeningLiveRoom(roomB)
+        XCTAssertFalse(coordinator.hasRetainedLiveSession(for: roomA.roomID))
+        XCTAssertEqual(engineA.stopCallCount, 1)
+    }
+
+    private func makeLiveRoom(roomID: Int) -> LiveRoom {
+        LiveRoom(
+            roomID: roomID,
+            title: "小窗测试直播间 \(roomID)",
+            uname: "主播\(roomID)",
+            uid: roomID,
+            face: nil,
+            cover: "https://example.com/live-\(roomID).jpg",
+            keyframe: nil,
+            online: 1000,
+            areaName: "游戏",
+            parentAreaName: "网游",
+            liveStatus: 1
+        )
+    }
+
+    private func makePlayingLiveRoomHolder(
+        room: LiveRoom,
+        contentMode: PlayerPlaybackContentMode = .video
+    ) -> (LiveRoomViewModelHolder, LiveRoomViewModel, StubMiniPlayerRenderingEngine, PlayerStateViewModel, VideoSurfaceContainerView) {
+        let engine = StubMiniPlayerRenderingEngine()
+        let streamURL = URL(string: "https://example.com/live-\(room.roomID).m3u8")
+        let player = PlayerStateViewModel(
+            videoURL: contentMode == .video ? streamURL : nil,
+            audioURL: contentMode == .audioOnly ? streamURL : nil,
+            title: room.title,
+            authorName: room.uname,
+            referer: "https://live.bilibili.com/\(room.roomID)",
+            isLiveStream: true,
+            isLiveHLS: true,
+            liveHLSFormat: "ts",
+            playbackContentMode: contentMode,
+            engine: engine
+        )
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: "cc.bili.tests.liveMini.\(UUID().uuidString)"))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral),
+            sessionStore: sessionStore,
+            libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared
+        )
+        let holder = LiveRoomViewModelHolder()
+        holder.configure(room: room, api: api, libraryStore: libraryStore)
+        let viewModel = holder.viewModel!
+        viewModel.playerViewModel = player
+        viewModel.state = .loaded
+        let surface = VideoSurfaceContainerView()
+        player.attachSurface(surface, prefersNativePlaybackControls: false)
+        player.play()
+        return (holder, viewModel, engine, player, surface)
+    }
+
     private func makeVideo(bvid: String, cid: Int) -> VideoItem {
         VideoItem(
             bvid: bvid,

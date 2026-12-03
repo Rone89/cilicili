@@ -146,6 +146,13 @@ final class SystemMiniPlayerCoordinator {
         }
     }
 
+    func prepareForOpeningLiveRoom(_ targetRoom: LiveRoom) {
+        guard let session = activeSession else { return }
+        if session.liveRoom?.roomID != targetRoom.roomID {
+            stopActiveMiniPlayer()
+        }
+    }
+
     func stopActiveMiniPlayer() {
         finalizeRetiringSessionImmediately()
         guard let session = activeSession else {

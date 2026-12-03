@@ -80,6 +80,14 @@ final class UIKitPlayerSurfaceHostView: UIView {
         )
     }
 
+    func prepareForMiniPlayerTransfer() {
+        surfaceRebindTask?.cancel()
+        surfaceRebindTask = nil
+        if let surfaceView = hostingController.view.firstVideoSurfaceContainerView {
+            surfaceView.setNativePlaybackControllerEnabled(false)
+        }
+    }
+
     func setPictureInPictureEnabled(_ isEnabled: Bool) {
         guard isPictureInPictureEnabled != isEnabled else {
             viewModel.setPictureInPictureEnabled(isEnabled)
