@@ -44,6 +44,14 @@ final class LiveRoomShellViewController: UIViewController {
     private var reportedSystemChromeHidden = false
     /// 竖向直播的全屏态：播放器覆盖直播详情，但设备保持竖屏。
     private var isPortraitFullscreen = false
+    private var verticalPlayerCollapseDelta: CGFloat = 0
+    private var panStartCollapseDelta: CGFloat = 0
+    private lazy var verticalCollapsePanGesture: UIPanGestureRecognizer = {
+        let gesture = UIPanGestureRecognizer(target: self, action: #selector(handleVerticalCollapsePan(_:)))
+        gesture.delegate = self
+        gesture.cancelsTouchesInView = false
+        return gesture
+    }()
 
     private lazy var playerSurfaceController: PlayerSurfaceController = {
         PlayerSurfaceController(
@@ -132,6 +140,7 @@ final class LiveRoomShellViewController: UIViewController {
         super.viewDidLoad()
         applyAppearanceMode(dependencies.libraryStore.appearanceMode)
         view.backgroundColor = .systemGroupedBackground
+        view.addGestureRecognizer(verticalCollapsePanGesture)
         playerContainer.backgroundColor = .black
 
         backdropHost.view.backgroundColor = .systemGroupedBackground
@@ -505,18 +514,75 @@ final class LiveRoomShellViewController: UIViewController {
         safeAreaTop: CGFloat,
         safeAreaBottom: CGFloat
     ) -> CGRect {
-        let height = LiveRoomSimpleLiveLayoutPolicy.playerHeight(
-            containerSize: bounds.size,
-            safeAreaTop: safeAreaTop,
-            safeAreaBottom: safeAreaBottom,
-            videoAspectRatio: actualVideoAspectRatio
+        let aspectRatio = actualVideoAspectRatio ?? (16.0 / 9.0)
+        let minimumHeight = VideoDetailShellLayout.minimumPlayerHeight(
+            forWidth: bounds.width,
+            isPlaybackActive: true,
+            videoAspectRatio: aspectRatio
         )
+        let rawExpanded = VideoDetailShellLayout.expandedPlayerHeight(
+            bounds: bounds.size,
+            videoAspectRatio: aspectRatio
+        )
+        let maxAllowedHeight = max(minimumHeight, bounds.height - safeAreaTop - safeAreaBottom - 160)
+        let expandedHeight = min(max(rawExpanded, minimumHeight), maxAllowedHeight)
+        let maxCollapse = max(expandedHeight - minimumHeight, 0)
+        verticalPlayerCollapseDelta = min(max(verticalPlayerCollapseDelta, 0), maxCollapse)
+        let height = max(minimumHeight, expandedHeight - verticalPlayerCollapseDelta)
         return CGRect(
             x: bounds.minX,
             y: bounds.minY + safeAreaTop,
             width: bounds.width,
             height: height
         )
+    }
+
+    @objc
+    private func handleVerticalCollapsePan(_ gesture: UIPanGestureRecognizer) {
+        guard !(isPortraitFullscreen || usesLandscapeLiveFullscreen) else { return }
+        let bounds = view.bounds
+        let aspectRatio = actualVideoAspectRatio ?? (16.0 / 9.0)
+        let minimumHeight = VideoDetailShellLayout.minimumPlayerHeight(
+            forWidth: bounds.width,
+            isPlaybackActive: true,
+            videoAspectRatio: aspectRatio
+        )
+        let safeTop = view.safeAreaInsets.top
+        let safeBottom = view.safeAreaInsets.bottom
+        let rawExpanded = VideoDetailShellLayout.expandedPlayerHeight(
+            bounds: bounds.size,
+            videoAspectRatio: aspectRatio
+        )
+        let maxAllowedHeight = max(minimumHeight, bounds.height - safeTop - safeBottom - 160)
+        let expandedHeight = min(max(rawExpanded, minimumHeight), maxAllowedHeight)
+        let maxCollapse = max(expandedHeight - minimumHeight, 0)
+        guard maxCollapse > 1 else { return }
+
+        let translationY = gesture.translation(in: view).y
+        let velocityY = gesture.velocity(in: view).y
+
+        switch gesture.state {
+        case .began:
+            panStartCollapseDelta = verticalPlayerCollapseDelta
+        case .changed:
+            verticalPlayerCollapseDelta = min(max(panStartCollapseDelta - translationY, 0), maxCollapse)
+            applyLayout(forBoundsSize: view.bounds.size, publishesContentLayout: true)
+        case .ended, .cancelled:
+            let shouldCollapse: Bool
+            if abs(velocityY) > 250 {
+                shouldCollapse = velocityY < 0
+            } else {
+                shouldCollapse = verticalPlayerCollapseDelta >= maxCollapse * 0.5
+            }
+            let targetDelta = shouldCollapse ? maxCollapse : 0
+            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                self.verticalPlayerCollapseDelta = targetDelta
+                self.applyLayout(forBoundsSize: self.view.bounds.size, publishesContentLayout: true)
+                self.view.layoutIfNeeded()
+            }
+        default:
+            break
+        }
     }
 
     private func bindPlayerSurface() {
@@ -864,6 +930,11 @@ final class LiveRoomShellViewController: UIViewController {
 
 extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === verticalCollapsePanGesture {
+            guard !isLiveFullscreenActive else { return false }
+            let velocity = verticalCollapsePanGesture.velocity(in: view)
+            return abs(velocity.y) > abs(velocity.x)
+        }
         guard isSystemBackGesture(gestureRecognizer) else { return true }
         guard !isLiveFullscreenActive,
               let navigationController = attachedNavigationController ?? enclosingNavigationController(),
@@ -928,3 +999,4 @@ private struct LiveRoomShellLoadingOverlay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+

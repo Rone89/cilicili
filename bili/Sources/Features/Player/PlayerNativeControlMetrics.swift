@@ -59,7 +59,7 @@ struct PlayerNativeControlMetrics: Equatable {
         groupSpacing: 12,
         controlSpacing: 8,
         timeLabelWidth: 108,
-        qualityButtonMaxWidth: 74,
+        qualityButtonMaxWidth: 112,
         qualityHorizontalPadding: 9,
         horizontalEdgeInset: 20,
         maxChromeWidth: nil
@@ -75,7 +75,7 @@ struct PlayerNativeControlMetrics: Equatable {
         groupSpacing: 12,
         controlSpacing: 8,
         timeLabelWidth: 104,
-        qualityButtonMaxWidth: 74,
+        qualityButtonMaxWidth: 112,
         qualityHorizontalPadding: 9,
         horizontalEdgeInset: 20,
         maxChromeWidth: nil
@@ -91,7 +91,7 @@ struct PlayerNativeControlMetrics: Equatable {
         groupSpacing: 14,
         controlSpacing: 10,
         timeLabelWidth: 96,
-        qualityButtonMaxWidth: 96,
+        qualityButtonMaxWidth: 112,
         qualityHorizontalPadding: 11,
         horizontalEdgeInset: 28,
         maxChromeWidth: 960
@@ -107,7 +107,7 @@ struct PlayerNativeControlMetrics: Equatable {
         groupSpacing: 14,
         controlSpacing: 8,
         timeLabelWidth: 112,
-        qualityButtonMaxWidth: 84,
+        qualityButtonMaxWidth: 104,
         qualityHorizontalPadding: 10,
         horizontalEdgeInset: 20,
         maxChromeWidth: nil
@@ -170,7 +170,7 @@ struct PlayerNativeControlMetrics: Equatable {
                 groupSpacing: 14,
                 controlSpacing: 10,
                 timeLabelWidth: 96,
-                qualityButtonMaxWidth: 96,
+                qualityButtonMaxWidth: 112,
                 qualityHorizontalPadding: 11,
                 horizontalEdgeInset: width >= 840 ? 28 : max(adaptiveInset, 20),
                 maxChromeWidth: 960
@@ -188,7 +188,7 @@ struct PlayerNativeControlMetrics: Equatable {
                 groupSpacing: 14,
                 controlSpacing: 8,
                 timeLabelWidth: 112,
-                qualityButtonMaxWidth: 84,
+                qualityButtonMaxWidth: 104,
                 qualityHorizontalPadding: 10,
                 horizontalEdgeInset: adaptiveInset,
                 maxChromeWidth: width >= 720 ? 880 : nil
@@ -206,7 +206,7 @@ struct PlayerNativeControlMetrics: Equatable {
                 groupSpacing: 12,
                 controlSpacing: 8,
                 timeLabelWidth: 108,
-                qualityButtonMaxWidth: 74,
+                qualityButtonMaxWidth: 112,
                 qualityHorizontalPadding: 9,
                 horizontalEdgeInset: 20,
                 maxChromeWidth: nil

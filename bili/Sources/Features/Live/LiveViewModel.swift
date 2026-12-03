@@ -66,6 +66,7 @@ final class LiveViewModel: ObservableObject {
     private var refreshIndex = 0
     private let pageSize = 20
     private var imagePrefetchTask: Task<Void, Never>?
+    private var recommendedRefreshPage = 1
     private var cachedInitialRefreshTask: Task<Void, Never>?
     private var isLoadingCategories = false
 
@@ -126,6 +127,7 @@ final class LiveViewModel: ObservableObject {
         imagePrefetchTask?.cancel()
         rooms = []
         page = 1
+        recommendedRefreshPage = 1
         hasMore = false
         isLoadingMore = false
         isRefreshing = false
@@ -168,8 +170,16 @@ final class LiveViewModel: ObservableObject {
         isLoadingMore = false
         loadMoreMessage = nil
         state = .loading
+        let startPage: Int
+        if isUserInitiated && source == .recommended {
+            recommendedRefreshPage = (recommendedRefreshPage % 5) + 1
+            startPage = recommendedRefreshPage
+        } else {
+            recommendedRefreshPage = 1
+            startPage = 1
+        }
         await loadPage(
-            1,
+            startPage,
             reset: true,
             generation: currentGeneration,
             refreshIndex: currentRefreshIndex,
@@ -225,8 +235,19 @@ final class LiveViewModel: ObservableObject {
                 guard targetGeneration == generation else { return }
                 updatedRooms = Self.appendingUnique(result.rooms, to: updatedRooms)
                 nextPage += 1
-                canContinue = result.hasMore && (result.liveCount.map { updatedRooms.count < $0 } ?? true)
+                canContinue = result.hasMore
+                    && !result.rooms.isEmpty
+                    && (result.liveCount.map { updatedRooms.count < $0 } ?? true)
                 if !canContinue || updatedRooms.count > startingCount { break }
+            }
+
+            if reset, updatedRooms.isEmpty, targetPage > 1, source == .recommended {
+                let fallback = try await fetchPage(1, refreshIndex: targetRefreshIndex)
+                try Task.checkCancellation()
+                guard targetGeneration == generation else { return }
+                updatedRooms = fallback.rooms
+                nextPage = 2
+                canContinue = fallback.hasMore
             }
 
             if rooms != updatedRooms {
@@ -282,7 +303,10 @@ final class LiveViewModel: ObservableObject {
         case .followed:
             let result = try await api.fetchFollowedLiveRooms(page: page, pageSize: pageSize)
             let rooms = result.roomList.filter { $0.roomID > 0 && $0.isLive }
-            let hasMore = result.totalPages.map { page < $0 } ?? !result.roomList.isEmpty
+            let reachedOfflineTail = rooms.count < result.roomList.count || rooms.isEmpty
+            let hasMoreByPage = result.totalPages.map { page < $0 } ?? (result.roomList.count >= pageSize)
+            let hasMoreByCount = result.liveCount.map { (page * pageSize) < $0 } ?? true
+            let hasMore = !reachedOfflineTail && hasMoreByPage && hasMoreByCount
             return (rooms, hasMore, result.liveCount)
         }
     }

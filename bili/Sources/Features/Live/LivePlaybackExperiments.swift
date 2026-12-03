@@ -131,7 +131,7 @@ nonisolated struct LiveRoomInitialFullscreenPolicy {
         else { return false }
 
         hasResolvedInitialMode = true
-        return LiveRoomVideoDetailLayoutPolicy.supportsPortraitFullscreen(videoAspectRatio: videoAspectRatio)
+        return false
     }
 }
 

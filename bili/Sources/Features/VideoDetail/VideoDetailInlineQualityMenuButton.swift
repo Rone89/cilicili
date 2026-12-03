@@ -84,7 +84,7 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
         let intrinsic = uiView.intrinsicContentSize
         let intrinsicWidth = intrinsic.width == UIView.noIntrinsicMetric
             ? metrics.qualityButtonMaxWidth
-            : ceil(intrinsic.width)
+            : ceil(intrinsic.width) + 4
         let minWidth: CGFloat = 48
         let resolvedWidth = min(max(intrinsicWidth, minWidth), metrics.qualityButtonMaxWidth)
         return CGSize(width: resolvedWidth, height: metrics.controlHeight)
@@ -118,9 +118,10 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
         title: String,
         metrics: PlayerNativeControlMetrics
     ) -> UIButton.Configuration {
-        let fontSize = metrics.iconSize
+        let fontSize = max(metrics.iconSize - 2, 12)
         var configuration = UIButton.Configuration.plain()
         configuration.baseForegroundColor = .white
+        configuration.titleLineBreakMode = .byClipping
         configuration.contentInsets = NSDirectionalEdgeInsets(
             top: 0,
             leading: metrics.qualityHorizontalPadding,
@@ -131,7 +132,7 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
             [fontSize] attributes in
             var updated = attributes
-            updated.font = .systemFont(ofSize: fontSize)
+            updated.font = .systemFont(ofSize: fontSize, weight: .semibold)
             return updated
         }
         return configuration

@@ -6413,3 +6413,11 @@
   - **统一设置面板（裁剪点播专属项）**：在 `LiveRoomShellContentView` 复用 `PlaybackSettingsSurfaceStyle` 与 `PlaybackSettingsWrappingFlowLayout` 实现 `LiveRoomPlaybackSettingsPanel`（4 列快捷磁贴：弹幕/画中画/后台播放/刷新最新 + 画质/线路流式胶囊 + 应用内小窗/竖屏隐藏弹幕/弹幕显示设置/播放诊断），同时用于竖屏 Sheet 与横屏右侧液态玻璃抽屉（`LiveRoomLandscapeSettingsDrawerOverlay`）。
   - **模拟器回归（Build 297，iPhone 18 Pro Max / iOS 27.0）**：`PlaybackDetailSharedLayoutTests`（55/55）、`SystemMiniPlayerCoordinatorTests`（20/20）、`LiveDanmakuRenderStoreTests`（16/16）及 `testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad` 全部通过（`testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying` 为既有 `isActive == false` 音频模式旧断言失败，与本次直播改版无关）。
 - **Build 298 真机安装（2026-12-03）**：已通过 `SKIP_BUILD=1 ./scripts/install_device.sh` 将 Release `2.0.1 (298)` 安装并拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
+- **Build 299 直播与播放器 6 项细节修复（2026-12-03）**：
+  - 修复直播页「我关注的直播」在末尾已出现未开播主播时仍显示「更多」按钮的问题（`LiveViewModel.swift`）。
+  - 修复直播页下拉刷新推荐总是返回第 1 页重复内容的问题：用户下拉刷新时轮换推荐页码（2→3→4→5→1）并在空结果时回退第 1 页。
+  - 修复 `1080P60` 分辨率胶囊换行：`VideoDetailInlineQualityMenuButton.swift` 设置 `titleLineBreakMode = .byClipping` 并调优字号，`PlayerNativeControlMetrics.swift` 放宽各档 `qualityButtonMaxWidth`（`96–120pt`）。
+  - 删除直播全屏时播放器右下角的设置按钮（`LiveRoomTrailingControlsGroup` 仅在竖屏小窗保留设置按钮）。
+  - 关闭竖屏直播自动全屏（`LiveRoomInitialFullscreenPolicy`），并在 `LiveRoomShellViewController.swift` 接入与竖屏视频一致的拖拽收缩手势与 `VideoDetailShellLayout.minimumPlayerHeight` 最小尺寸。
+  - 将直播弹幕设置弹窗（`LiveDanmakuSettingsSheet`）改为与视频页 `DanmakuSettingsSheetContent` 一致的平铺 `ScrollView` 排版。
+  - 模拟器回归（Build 299，iPhone 18 Pro Max / iOS 27.0）：`PlaybackDetailSharedLayoutTests`（55/55）、`LiveDanmakuRenderStoreTests`（16/16）、`testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad` 共 72/72 通过。

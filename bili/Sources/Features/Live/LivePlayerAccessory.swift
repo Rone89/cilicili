@@ -774,16 +774,18 @@ struct LiveRoomTrailingControlsGroup: View {
             }
             .accessibilityLabel("刷新到直播最新进度")
 
-            Color.white.opacity(0.28)
-                .frame(width: 0.5, height: metrics.controlHeight * 0.44)
+            if !isFullscreen {
+                Color.white.opacity(0.28)
+                    .frame(width: 0.5, height: metrics.controlHeight * 0.44)
 
-            Button(action: onOpenMoreControls) {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: metrics.iconSize, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                Button(action: onOpenMoreControls) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: metrics.iconSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                }
+                .accessibilityLabel("直播播放设置")
             }
-            .accessibilityLabel("直播播放设置")
         }
         .padding(.horizontal, 2)
         .biliPlayerClearGlass(interactive: true, in: Capsule())
