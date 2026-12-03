@@ -1528,11 +1528,13 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
         let nextRatio: CGFloat = isPausedCompact
             ? configuration.collapsedHeaderRatio(forOuterOffset: outerOffset)
             : 0
+        let expectedHidden = !(sheetDriver?.isActivelyTransitioning == true) && nextRatio >= 0.99
         guard abs(pausedHeaderSlideOffset - nextSlide) > 0.01
             || abs(pausedCollapsedHeaderRatio - nextRatio) > 0.002
             || (nextSlide == 0 && pausedHeaderSlideOffset != 0)
             || (nextRatio == 0 && pausedCollapsedHeaderRatio != 0)
             || (nextRatio >= 1 && pausedCollapsedHeaderRatio < 1)
+            || playerClipContainerView.isHidden != expectedHidden
         else { return }
         pausedHeaderSlideOffset = nextSlide
         pausedCollapsedHeaderRatio = nextRatio

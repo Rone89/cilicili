@@ -6659,3 +6659,13 @@
   - `make device-install` 完成 Release `2.0.1 (341)` 编译（`** BUILD SUCCEEDED **`）、签名校验通过（SHA-256 `da20288fc961a3f05ff7572e07378c803896995dce29e5093474eede7f6374cb`），成功安装到真机 `00008160-001C311028434036`（`app.bamboo2779.brussels691`）并成功拉起应用。
 - **待真机验收**：
   - 实测专栏详情页底部 toolbar 样式、点赞数与弹跳动效，以及视频详情页暂停状态下上滑收缩与下拉展开的 120Hz 顺滑度。
+
+## 2026-12-03 修复视频详情页暂停收起后顶部黑条遮挡原生 .hard 边缘效果（Build 342）
+
+- **分支与基线**：`main`，版本 `2.0.1 (342)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  - 在 [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 的 `applyPausedHeaderState` 防抖 `guard` 中新增 `playerClipContainerView.isHidden != expectedHidden` 判断，确保滑动/动画停稳后 `setScrollInteracting(false)` 触发的同步回调不再早退，正确隐藏已完全移出视口的 `playerClipContainerView`，露出下方系统原生 `.hard` 顶部边缘效果。
+- **模拟器单元测试结论（Build 342，iPhone 18 Pro Max / iOS 27.0）**：
+  - `PlaybackDetailSharedLayoutTests` **55/55 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-24-11-+0800.xcresult`）。
+- **待真机验收**：
+  - 真机验证暂停上滑收起抵顶后，顶部导航栏下方恢复原生 `.hard` 边缘效果，不再出现实心黑条。
