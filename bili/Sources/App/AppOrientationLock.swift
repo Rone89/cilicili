@@ -166,6 +166,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         PlayerSystemMediaControls.clear()
         LaunchAppearance.applyToConnectedWindows()
         registerEarlySceneBackgroundLifecycleObservers()
+        AppMemoryPressureMonitor.shared.start()
         return true
     }
 

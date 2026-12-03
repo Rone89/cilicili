@@ -358,6 +358,7 @@ final class PlayerPlaybackClock: ObservableObject {
     @Published private(set) var currentTime: TimeInterval = 0
     @Published private(set) var duration: TimeInterval?
     @Published private(set) var seekPreviewProgress: Double?
+    @Published var highEnergyValues: [Double] = []
 
     var progress: Double {
         guard let duration, duration > 0 else { return 0 }

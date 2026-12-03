@@ -6682,3 +6682,14 @@
   - `PlaybackDetailSharedLayoutTests` **55/55 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-30-16-+0800.xcresult`）。
 - **待真机验收**：
   - ① 专栏详情页顶部 `.soft` 边缘效果、滚动切中间圆形头像按钮、右侧更多菜单；② 全仓各页面顶/底栏 toolbar 按钮图标均使用 `.primary` 而非主题色。
+
+## 2026-12-03 系统内存压力缓存回收与高能进度条（Build 344）
+
+- **分支与基线**：`main`，版本 `2.0.1 (344)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  1. **系统内存压力监听与分级缓存回收**：新增 [AppMemoryPressureMonitor.swift](bili/Sources/Utilities/AppMemoryPressureMonitor.swift)（含 `AppMemoryPressureCooldownPolicy` 2s 节流保护与 `.critical` 立即放行），在 [AppOrientationLock.swift](bili/Sources/App/AppOrientationLock.swift) 启动时注册监听；收到 `.warning`/`.critical` 时主动清理 `RemoteImageCache`、`PlayURLCache` 与 `ZoomyTemporaryMediaMaintenance` 临时文件，`.critical` 额外清空 `URLCache.shared`。
+  2. **视频高能进度条（`pbp` 曲线）**：新增 [PlayerHighEnergyCurve.swift](bili/Sources/Features/Player/PlayerHighEnergyCurve.swift)（`PlayerHighEnergyData` 解码、`PlayerHighEnergyCurveSampler` 后台采样归一化、`PlayerHighEnergyService` 64 条上限缓存、`PlayerHighEnergyCurveView` `Canvas` 渲染已播/未播双段曲线），接入 [PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[PlayerNativeProgressSlider.swift](bili/Sources/Features/Player/PlayerNativeProgressSlider.swift) 与 [VideoDetailPlayURLLoadingActions.swift](bili/Sources/Features/VideoDetail/VideoDetailPlayURLLoadingActions.swift)（低优先级异步拉取，不阻塞起播）。
+- **模拟器单元测试结论（Build 344，iPhone 18 Pro Max / iOS 27.0）**：
+  - `AppMemoryPressureAndHighEnergyTests`（3/3）+ `PlaybackDetailSharedLayoutTests`（55/55）合计 **58/58 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-41-06-+0800.xcresult`）。
+- **待真机验收**：
+  - 真机播放有高能曲线的点播视频，确认进度条上方高能曲线展示、拖动同步与样式质感。
