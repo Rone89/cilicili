@@ -6714,3 +6714,18 @@
   2. 专栏详情页顶部对齐动态详情页（`.soft` 边缘、滚动切换中间圆形头像、右侧更多菜单）与全仓 Toolbar 按钮图标使用 `.primary`（Build 343）。
   3. 系统内存压力监听回收 + 视频高能进度条（`pbp` 曲线）与“高能进度条”偏好开关（Build 344–345）。
   4. 我的 → 设置 → 存储与高级 → “设置备份与恢复” JSON 脱敏导出/导入与即时生效（Build 345）。
+
+## 2026-12-04 暂停态顶部 `.hard` 边缘跟手优化与移除高能进度条（Build 347）
+
+- **分支与基线**：`main`，版本 `2.0.1 (347)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  1. **视频详情页暂停态收起/唤醒 `.hard` 边缘效果实时跟手**：
+     - 在 [VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift) 移除 `handleSheetOuterOffsetChange` 中对 `isActivelyTransitioning` 的延后限制，使 `isPausedCollapsedToolbarVisible` 与 `isStatusBarCoveredBySheet` 在跨阈值时即时切换（未跨阈值时 early-return，无额外重建）。
+     - 在 [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 将 `playerClipContainerView.isHidden` 与 `0.98` 抵顶交接对齐且仅在 `isAnimatedStep` 动画期间保持可见。
+     - 在 [VideoDetailShellLayout.swift](bili/Sources/Features/VideoDetail/VideoDetailShellLayout.swift) 将 `usesCollapsedToolbar` 下拉退出滞回阈值从 `0.85` 收紧至 `0.94`，并在 [VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift) `animateOuterOffset` 唤醒动画起步首帧立即通知退出收起态。
+  2. **彻底移除高能进度条功能**：
+     - 删除 `PlayerHighEnergyCurve.swift` 与 `AppMemoryPressureAndHighEnergyTests.swift`（保留内存压力单测至 [AppMemoryPressureTests.swift](biliTests/AppMemoryPressureTests.swift)），并移除 [PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[PlayerNativeProgressSlider.swift](bili/Sources/Features/Player/PlayerNativeProgressSlider.swift)、[VideoDetailPlayURLLoadingActions.swift](bili/Sources/Features/VideoDetail/VideoDetailPlayURLLoadingActions.swift)、[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[MinePlaybackPreferenceSection.swift](bili/Sources/Features/Mine/MinePlaybackPreferenceSection.swift)、[MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift) 与 [SettingsBackupTests.swift](biliTests/SettingsBackupTests.swift) 中的全部相关代码与配置。
+- **模拟器单元测试结论（Build 347，iPhone 18 Pro Max / iOS 27.0）**：
+  - `PlaybackDetailSharedLayoutTests`（55/55）+ `SettingsBackupTests`（4/4）+ `AppMemoryPressureTests`（1/1）合计 **60/60 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.04_00-22-54-+0800.xcresult`）。
+- **待真机验收**：
+  - 真机验证视频详情页暂停态上滑收起与下拉/点击唤醒时顶部 `.hard` 边缘效果的跟手度；确认播放设置与进度条已无高能进度条。

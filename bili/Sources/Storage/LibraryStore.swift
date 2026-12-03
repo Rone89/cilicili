@@ -166,7 +166,6 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var forceHardwareDecodeEnabled: Bool
     @Published private(set) var playerThreeZoneVerticalGestureEnabled: Bool
     @Published private(set) var playerPinchFullscreenGestureEnabled: Bool
-    @Published private(set) var playerHighEnergyCurveEnabled: Bool
     @Published private(set) var playbackCDNPreference: PlaybackCDNPreference
     @Published private(set) var playbackCustomCDNHost: String?
     @Published private(set) var playbackCDNProbeRefreshPolicy: PlaybackCDNProbeRefreshPolicy
@@ -276,7 +275,6 @@ final class LibraryStore: ObservableObject {
     private static let forceHardwareDecodeKey = PlaybackHardwareDecodePolicy.storageKey
     private static let playerThreeZoneVerticalGestureKey = "cc.bili.playback.threeZoneVerticalGesture.v1"
     private static let playerPinchFullscreenGestureKey = "cc.bili.player.pinchFullscreenGesture.v1"
-    private static let playerHighEnergyCurveEnabledKey = "cc.bili.playback.highEnergyCurveEnabled.v1"
     private static let playbackCDNPreferenceKey = "cc.bili.playback.cdnPreference.v1"
     private static let playbackCustomCDNHostKey = PlaybackCDNPreference.customHostStorageKey
     private static let playbackCDNProbeRefreshPolicyKey = "cc.bili.playback.cdnProbeRefreshPolicy.v1"
@@ -745,9 +743,6 @@ final class LibraryStore: ObservableObject {
         self.forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.stored(in: userDefaults)
         self.playerThreeZoneVerticalGestureEnabled = userDefaults.bool(forKey: Self.playerThreeZoneVerticalGestureKey)
         self.playerPinchFullscreenGestureEnabled = userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey)
-        self.playerHighEnergyCurveEnabled = userDefaults.object(
-            forKey: Self.playerHighEnergyCurveEnabledKey
-        ) as? Bool ?? true
         self.playbackCDNPreference =
             PlaybackCDNPreference(
                 rawValue: userDefaults.string(forKey: Self.playbackCDNPreferenceKey) ?? ""
@@ -1029,9 +1024,6 @@ final class LibraryStore: ObservableObject {
         forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.stored(in: userDefaults)
         playerThreeZoneVerticalGestureEnabled = userDefaults.bool(forKey: Self.playerThreeZoneVerticalGestureKey)
         playerPinchFullscreenGestureEnabled = userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey)
-        playerHighEnergyCurveEnabled = userDefaults.object(
-            forKey: Self.playerHighEnergyCurveEnabledKey
-        ) as? Bool ?? true
         playbackCDNPreference =
             PlaybackCDNPreference(
                 rawValue: userDefaults.string(forKey: Self.playbackCDNPreferenceKey) ?? ""
@@ -1422,11 +1414,6 @@ final class LibraryStore: ObservableObject {
     func setPlayerPinchFullscreenGestureEnabled(_ isEnabled: Bool) {
         playerPinchFullscreenGestureEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.playerPinchFullscreenGestureKey)
-    }
-
-    func setPlayerHighEnergyCurveEnabled(_ isEnabled: Bool) {
-        playerHighEnergyCurveEnabled = isEnabled
-        userDefaults.set(isEnabled, forKey: Self.playerHighEnergyCurveEnabledKey)
     }
 
     func setHomeRecommendFeedSourcePreference(_ preference: HomeRecommendFeedSourcePreference) {

@@ -11,7 +11,7 @@ final class SettingsBackupTests: XCTestCase {
 
     func testKeyFilterIncludesPreferencesAndBlocksCredentialsAndCaches() {
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.appearance.mode.v1"))
-        XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.playback.highEnergyCurveEnabled.v1"))
+        XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.playback.sponsorBlockEnabled.v1"))
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.playback.historySyncThresholdSeconds.v1"))
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.playback.cdnProbeRefreshPolicy.v1"))
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.home.blockedUPNames.v1"))
@@ -39,7 +39,7 @@ final class SettingsBackupTests: XCTestCase {
         }
 
         let payloadData = Data([0x01, 0x02, 0xAB])
-        sourceDefaults.set(true, forKey: "cc.bili.playback.highEnergyCurveEnabled.v1")
+        sourceDefaults.set(true, forKey: "cc.bili.playback.sponsorBlockEnabled.v1")
         sourceDefaults.set(false, forKey: "cc.bili.privacy.incognitoModeEnabled.v1")
         sourceDefaults.set(1, forKey: "cc.bili.playback.preferredVideoQuality.v1")
         sourceDefaults.set(1.25, forKey: "cc.bili.playback.defaultPlaybackRate.v1")
@@ -54,7 +54,7 @@ final class SettingsBackupTests: XCTestCase {
             appVersion: "2.0",
             buildNumber: "345"
         )
-        XCTAssertEqual(archive.entries["cc.bili.playback.highEnergyCurveEnabled.v1"], .bool(true))
+        XCTAssertEqual(archive.entries["cc.bili.playback.sponsorBlockEnabled.v1"], .bool(true))
         XCTAssertEqual(archive.entries["cc.bili.privacy.incognitoModeEnabled.v1"], .bool(false))
         XCTAssertEqual(archive.entries["cc.bili.playback.preferredVideoQuality.v1"], .int(1))
         XCTAssertEqual(archive.entries["cc.bili.playback.defaultPlaybackRate.v1"], .double(1.25))
@@ -65,7 +65,7 @@ final class SettingsBackupTests: XCTestCase {
         let appliedCount = try SettingsBackupService.importArchive(decoded, into: destDefaults)
 
         XCTAssertEqual(appliedCount, 9)
-        XCTAssertEqual(destDefaults.object(forKey: "cc.bili.playback.highEnergyCurveEnabled.v1") as? Bool, true)
+        XCTAssertEqual(destDefaults.object(forKey: "cc.bili.playback.sponsorBlockEnabled.v1") as? Bool, true)
         XCTAssertEqual(destDefaults.object(forKey: "cc.bili.privacy.incognitoModeEnabled.v1") as? Bool, false)
         XCTAssertEqual(destDefaults.object(forKey: "cc.bili.playback.preferredVideoQuality.v1") as? Int, 1)
         XCTAssertEqual(destDefaults.object(forKey: "cc.bili.playback.defaultPlaybackRate.v1") as? Double, 1.25)
@@ -108,7 +108,7 @@ final class SettingsBackupTests: XCTestCase {
     }
 
     @MainActor
-    func testHighEnergyCurveToggleAndReloadPreferencesFromUserDefaults() throws {
+    func testSponsorBlockToggleAndReloadPreferencesFromUserDefaults() throws {
         let (sourceDefaults, sourceSuite) = makeIsolatedDefaults()
         let (destDefaults, destSuite) = makeIsolatedDefaults()
         defer {
@@ -117,23 +117,23 @@ final class SettingsBackupTests: XCTestCase {
         }
 
         let sourceStore = LibraryStore(userDefaults: sourceDefaults)
-        XCTAssertTrue(sourceStore.playerHighEnergyCurveEnabled)
+        XCTAssertTrue(sourceStore.sponsorBlockEnabled)
 
-        sourceStore.setPlayerHighEnergyCurveEnabled(false)
+        sourceStore.setSponsorBlockEnabled(false)
         sourceStore.setDefaultPlaybackRate(1.5)
         sourceStore.setIncognitoModeEnabled(true)
         sourceStore.addBlockedCommentKeyword("剧透")
 
         let archive = SettingsBackupService.exportArchive(from: sourceDefaults)
         let destStore = LibraryStore(userDefaults: destDefaults)
-        XCTAssertTrue(destStore.playerHighEnergyCurveEnabled)
+        XCTAssertTrue(destStore.sponsorBlockEnabled)
         XCTAssertEqual(destStore.defaultPlaybackRate, 1.0)
         XCTAssertFalse(destStore.incognitoModeEnabled)
 
         try SettingsBackupService.importArchive(archive, into: destDefaults)
         destStore.reloadPreferencesFromUserDefaults()
 
-        XCTAssertFalse(destStore.playerHighEnergyCurveEnabled)
+        XCTAssertFalse(destStore.sponsorBlockEnabled)
         XCTAssertEqual(destStore.defaultPlaybackRate, 1.5)
         XCTAssertTrue(destStore.incognitoModeEnabled)
         XCTAssertEqual(destStore.blockedCommentKeywords, ["剧透"])

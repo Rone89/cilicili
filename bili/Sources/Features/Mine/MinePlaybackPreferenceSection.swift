@@ -40,7 +40,6 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             Section("手势与播放参数") {
                 threeZoneVerticalGestureToggle
                 pinchFullscreenGestureToggle
-                highEnergyCurveToggle
                 defaultPlaybackRatePicker
                 subtitlePreferencePicker
             }
@@ -248,20 +247,6 @@ struct MinePlaybackPreferenceSection<ProbeSummary: View>: View {
             )
         }
         .accessibilityIdentifier("mine.settings.playback.pinchFullscreenGesture")
-    }
-
-    private var highEnergyCurveToggle: some View {
-        Toggle(isOn: Binding(
-            get: { libraryStore.playerHighEnergyCurveEnabled },
-            set: { libraryStore.setPlayerHighEnergyCurveEnabled($0) }
-        )) {
-            MineSettingsLabel(
-                "高能进度条",
-                systemImage: "waveform.path.ecg",
-                info: "在视频播放进度条上方叠加高能弹幕热度曲线，便于快速定位精彩片段。"
-            )
-        }
-        .accessibilityIdentifier("mine.settings.playback.highEnergyCurve")
     }
 
     private var playbackStreamSourcePicker: some View {

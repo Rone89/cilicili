@@ -1528,7 +1528,7 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
         let nextRatio: CGFloat = isPausedCompact
             ? configuration.collapsedHeaderRatio(forOuterOffset: outerOffset)
             : 0
-        let expectedHidden = !(sheetDriver?.isActivelyTransitioning == true) && nextRatio >= 0.99
+        let expectedHidden = nextRatio >= 0.98
         guard abs(pausedHeaderSlideOffset - nextSlide) > 0.01
             || abs(pausedCollapsedHeaderRatio - nextRatio) > 0.002
             || (nextSlide == 0 && pausedHeaderSlideOffset != 0)
@@ -1579,7 +1579,7 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
         // 同步平移的纯色页面底色遮罩平滑溶出剩余视频条，绝不覆盖下方简介/评论内容。
         let rawFade = min(max((effectiveHeaderRatio - 0.68) / 0.30, 0), 1)
         let fadeAlpha = rawFade * rawFade * (3 - 2 * rawFade)
-        let hidesFullyObscuredPlayer = !isInteracting && effectiveHeaderRatio >= 0.99
+        let hidesFullyObscuredPlayer = !isAnimatedStep && effectiveHeaderRatio >= 0.98
         if playerClipContainerView.isHidden != hidesFullyObscuredPlayer {
             playerClipContainerView.isHidden = hidesFullyObscuredPlayer
         }

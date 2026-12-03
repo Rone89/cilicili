@@ -39,16 +39,6 @@ struct PlayerNativeProgressSlider: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                if !clock.highEnergyValues.isEmpty {
-                    PlayerHighEnergyCurveView(
-                        values: clock.highEnergyValues,
-                        progress: displayProgress
-                    )
-                    .frame(width: proxy.size.width, height: 18)
-                    .offset(y: style.usesEdgeToEdgeBottomAlignment ? -9 : -10)
-                    .opacity(scrubbingState.isEditing || isExternallyScrubbing ? 0.95 : 0.65)
-                }
-
                 progressTrack(width: proxy.size.width)
 
                 if style == .standard {

@@ -759,8 +759,8 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertFalse(config.usesCollapsedToolbar(forOuterOffset: 155))
         XCTAssertTrue(config.usesCollapsedToolbar(forOuterOffset: 183))
         XCTAssertTrue(config.usesCollapsedToolbar(forOuterOffset: 186))
-        XCTAssertTrue(config.usesCollapsedToolbar(forOuterOffset: 160, currentlyVisible: true))
-        XCTAssertFalse(config.usesCollapsedToolbar(forOuterOffset: 150, currentlyVisible: true))
+        XCTAssertTrue(config.usesCollapsedToolbar(forOuterOffset: 176, currentlyVisible: true))
+        XCTAssertFalse(config.usesCollapsedToolbar(forOuterOffset: 170, currentlyVisible: true))
 
         // Vertical video: collapsed toolbar stays hidden until visible player passes standard 16:9 height.
         let verticalConfig = VideoDetailContentSheetConfiguration(

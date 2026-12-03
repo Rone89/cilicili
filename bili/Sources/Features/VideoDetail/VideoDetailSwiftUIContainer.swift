@@ -981,14 +981,12 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
                 coverOffset,
                 maxCoverDistance: configuration.maxTravel
             )
-            if !contentState.sheetDriver.isActivelyTransitioning {
-                let nextCollapsed = configuration.usesCollapsedToolbar(
-                    forOuterOffset: outerOffset,
-                    currentlyVisible: isPausedCollapsedToolbarVisible
-                )
-                updateStatusBarCoveredBySheet(nextCollapsed)
-                updatePausedCollapsedToolbarVisible(nextCollapsed)
-            }
+            let nextCollapsed = configuration.usesCollapsedToolbar(
+                forOuterOffset: outerOffset,
+                currentlyVisible: isPausedCollapsedToolbarVisible
+            )
+            updateStatusBarCoveredBySheet(nextCollapsed)
+            updatePausedCollapsedToolbarVisible(nextCollapsed)
             #if DEBUG
                 let logicalVisibleTopY = configuration.sheetTopY(forOuterOffset: outerOffset)
                 publishContentCoverUpdate(

@@ -45,17 +45,6 @@ extension VideoDetailViewModel {
             signpostMessage = "bvid=\(detail.bvid) missing cid"
             return
         }
-        playbackSession.activePlayer?.playbackClock.highEnergyValues = []
-        if serviceDependencies.libraryStore.playerHighEnergyCurveEnabled {
-            Task(priority: .utility) { [weak self] in
-                let values = await PlayerHighEnergyService.shared.fetchValues(forCID: cid)
-                guard let self,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.selectedCID == cid,
-                      self.serviceDependencies.libraryStore.playerHighEnergyCurveEnabled else { return }
-                self.playbackSession.activePlayer?.playbackClock.highEnergyValues = values
-            }
-        }
         let pageNumber = selectedPageNumber
         #if DEBUG
         var relatedPrefetchState: String?

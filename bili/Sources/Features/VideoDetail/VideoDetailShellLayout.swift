@@ -316,7 +316,7 @@ struct VideoDetailContentSheetConfiguration: Equatable {
         return min(max((fadeStartHeight - visibleHeight) / span, 0), 1)
     }
 
-    /// 当顶部抵顶（进入 `>= 0.98`、退出 `< 0.85` 带滞回）时统一切换自适应状态栏文字色与系统导航栏，
+    /// 当顶部抵顶（进入 `>= 0.98`、退出 `< 0.94` 带滞回）时统一切换自适应状态栏文字色与系统导航栏，
     /// 保证 120Hz 上滑运动全程零 SwiftUI / `RootTabView` / `UINavigationBar` 同步重建。
     func usesAdaptiveStatusBarStyle(
         forOuterOffset outerOffset: CGFloat,
@@ -325,14 +325,14 @@ struct VideoDetailContentSheetConfiguration: Equatable {
         usesCollapsedToolbar(forOuterOffset: outerOffset, currentlyVisible: currentlyActive)
     }
 
-    /// 当顶部抵顶收起（进入 `>= 0.98`、下拉退出 `< 0.85`）时展示系统导航栏 `.toolbar` 按钮并放开导航栏触摸命中，
+    /// 当顶部抵顶收起（进入 `>= 0.98`、下拉退出 `< 0.94`）时展示系统导航栏 `.toolbar` 按钮并放开导航栏触摸命中，
     /// 避免上滑途中在高速减速阶段同步挂载液态玻璃按钮与 `.hard` 管线造成掉帧。
     func usesCollapsedToolbar(
         forOuterOffset outerOffset: CGFloat,
         currentlyVisible: Bool = false
     ) -> Bool {
         let ratio = collapsedHeaderRatio(forOuterOffset: outerOffset)
-        return currentlyVisible ? ratio >= 0.85 : ratio >= 0.98
+        return currentlyVisible ? ratio >= 0.94 : ratio >= 0.98
     }
 }
 

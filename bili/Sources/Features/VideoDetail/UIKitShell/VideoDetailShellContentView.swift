@@ -249,6 +249,11 @@ final class VideoDetailContentSheetDriver {
         }
 
         isAnimating = true
+        if configuration.isPausedCoverMode,
+           !configuration.usesCollapsedToolbar(forOuterOffset: clampedTarget, currentlyVisible: true)
+        {
+            onOuterOffsetChange?(clampedTarget, configuration)
+        }
         for chrome in chromes.values {
             chrome.setSheetHeightPinnedToMaxTravel(true)
         }
