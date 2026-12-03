@@ -1564,11 +1564,12 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
             ? 0
             : min(max(pausedHeaderSlideOffset, 0), bounds.height)
         let effectiveHeaderRatio: CGFloat = isFullscreenOrRotating ? 0 : pausedCollapsedHeaderRatio
+        let isInteracting = isAnimatedStep || (sheetDriver?.isActivelyTransitioning == true)
         let suppressesCollapsedAccessibility = effectiveHeaderRatio >= 0.85
-        if accessibilityElementsHidden != suppressesCollapsedAccessibility {
+        if !isInteracting, accessibilityElementsHidden != suppressesCollapsedAccessibility {
             accessibilityElementsHidden = suppressesCollapsedAccessibility
         }
-        if playerClipContainerView.accessibilityElementsHidden != suppressesCollapsedAccessibility {
+        if !isInteracting, playerClipContainerView.accessibilityElementsHidden != suppressesCollapsedAccessibility {
             playerClipContainerView.accessibilityElementsHidden = suppressesCollapsedAccessibility
         }
         // 保持 `playerContentContainerView.alpha == 1`（彻底避免对 `AVPlayerViewController` + `UIGlassEffect`
@@ -1576,14 +1577,14 @@ final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing 
         // 同步平移的纯色页面底色遮罩平滑溶出剩余视频条，绝不覆盖下方简介/评论内容。
         let rawFade = min(max((effectiveHeaderRatio - 0.68) / 0.30, 0), 1)
         let fadeAlpha = rawFade * rawFade * (3 - 2 * rawFade)
-        let hidesFullyObscuredPlayer = !isAnimatedStep && effectiveHeaderRatio >= 0.99
+        let hidesFullyObscuredPlayer = !isInteracting && effectiveHeaderRatio >= 0.99
         if playerClipContainerView.isHidden != hidesFullyObscuredPlayer {
             playerClipContainerView.isHidden = hidesFullyObscuredPlayer
         }
         // 在 `effectiveHeaderRatio >= 0.99` 隐藏整个裁剪容器时仍保持 `playerFadeCoverView` 为非隐藏且 `alpha == 1`，
         // 确保下拉展开或动画起步首帧直接从精准页面底色无缝淡出，零闪黑/闪画面。
         let shouldShowFadeCover = fadeAlpha > 0.002
-            || (isAnimatedStep && !playerFadeCoverView.isHidden)
+            || (isInteracting && !playerFadeCoverView.isHidden)
         if playerFadeCoverView.isHidden != !shouldShowFadeCover {
             playerFadeCoverView.isHidden = !shouldShowFadeCover
         }

@@ -6637,3 +6637,17 @@
   - `make device-install` 完成 Release `2.0.1 (339)` 编译（`** BUILD SUCCEEDED **`）、签名校验通过（SHA-256 `2966fdd8dfe8bc722fa12b603d30898c8c51628812bbf48096bff5e3a2813e02`），成功安装到真机 `00008160-001C311028434036`（`app.bamboo2779.brussels691`）并成功拉起应用。
 - **待真机验收**：
   - 实测 `Zoomy` 升级后的查看大图体验（九宫格单图隐藏、二维跟手下拉与背景全透淡出、UIKit `UIPageViewController` 翻页、70% 可见性退场、长按保存/分享/查看原图菜单）。
+
+## 2026-12-03 专栏底栏对齐动态详情页与视频暂停收缩/展开流畅度优化（Build 340）
+
+- **分支与基线**：`main`，版本 `2.0.1 (340)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  1. **专栏详情页底栏对齐动态详情页**：在 [ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift) 将 `ArticleDetailBottomInteractionBar` 调整为与 `DynamicDetailBottomInteractionBar` 一致的布局（左侧「发一条友善的电波…」胶囊评论按钮、中间弹性留白、右侧 `ToolbarItemGroup` 点赞 + 分享），并补齐点赞数紧凑数字展示、`.contentTransition(.numericText(...))` 与 `.symbolEffect(.bounce)` 动效。
+  2. **视频详情页暂停上滑收缩 / 下滑展开掉帧优化**：
+     - 在 [VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift) 为 `VideoDetailContentSheetDriver` 增加 `isScrollInteracting` / `isActivelyTransitioning` 与 `onInteractionSettled`，并在 `scrollViewDidScroll` 与 `animateOuterOffsetStep` 逐帧路径移除同步 `refreshTopEdgeEffectBinding` 调用，改为在滑动停稳或动画结束后统一提交。
+     - 在 [VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift) 延后滑动/减速/动画过程中的 `updateStatusBarCoveredBySheet` 与 `updatePausedCollapsedToolbarVisible` 状态切换，避免高速滑动途中同步重建 `VideoDetailView`、`UINavigationBar` 与 `ToolbarItem`；在 [VideoDetailRotationBridgeViewController.swift](bili/Sources/Features/VideoDetail/VideoDetailRotationBridgeViewController.swift) 移除 `updatePausedCollapsedToolbarVisible` 中的重复同步 `refreshTopEdgeBindings(force: true)`。
+     - 在 [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 交互期间保持 `playerClipContainerView.isHidden = false` 与无障碍属性稳定，避免 CA 图层树中途重编译。
+- **模拟器单元测试结论（Build 340，iPhone 18 Pro Max / iOS 27.0）**：
+  - `PlaybackDetailSharedLayoutTests` **55/55 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-14-38-+0800.xcresult`）。
+- **待真机验收**：
+  - ① 专栏详情页底部 toolbar 样式、点赞数与弹跳动效、评论与分享按钮；② 视频详情页暂停状态下上滑收缩与下拉展开的 120Hz 顺滑度。

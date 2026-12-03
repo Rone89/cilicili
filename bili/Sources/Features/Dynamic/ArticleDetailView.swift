@@ -824,6 +824,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
     @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let api: BiliAPIClient
     let dynamicID: String?
@@ -873,14 +874,11 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
     @ToolbarContentBuilder
     var body: some ToolbarContent {
         ToolbarItem(placement: .bottomBar) {
-            likeButton
-        }
-        ToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItem(placement: .bottomBar) {
             commentButton
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItem(placement: .bottomBar) {
+        ToolbarItemGroup(placement: .bottomBar) {
+            likeButton
             shareButton
         }
     }
@@ -892,8 +890,18 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
 
     private var likeButton: some View {
         Button(action: toggleLike) {
-            Image(systemName: "hand.thumbsup")
-                .font(.body)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .font(.body)
+                    .symbolEffect(.bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
+                if likeState.likeCount > 0 {
+                    Text(BiliFormatters.compactCount(likeState.likeCount))
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(likeState.likeCount)))
+                }
+            }
+            .padding(.horizontal, 4)
         }
         .controlSize(.small)
         .imageScale(.medium)
@@ -902,6 +910,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
         .accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞")
         .accessibilityValue("\(likeState.isLiked ? "已点赞" : "未点赞")，\(likeState.likeCount) 个赞")
         .accessibilityAddTraits(likeState.isLiked ? .isSelected : [])
+        .accessibilityIdentifier("article.detail.composer.like")
         .alert("操作失败", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -914,13 +923,15 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
 
     private var commentButton: some View {
         Button(action: openComment) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: "square.and.pencil")
                     .font(.body)
-                Text("点击发送电波")
-                    .font(.body)
+                Text("发一条友善的电波…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
         }
         .controlSize(.small)
         .imageScale(.medium)
@@ -928,6 +939,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
         .buttonBorderShape(.capsule)
         .accessibilityLabel("评论")
         .accessibilityValue("共 \(commentCount) 条")
+        .accessibilityIdentifier("article.detail.composer.comment")
         .disabled(!canComment)
     }
 
@@ -942,6 +954,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
             .imageScale(.medium)
             .foregroundStyle(.primary)
             .accessibilityLabel("分享专栏")
+            .accessibilityIdentifier("article.detail.composer.share")
         } else {
             Button {} label: {
                 Image(systemName: "square.and.arrow.up")
@@ -952,6 +965,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
             .foregroundStyle(.primary)
             .disabled(true)
             .accessibilityLabel("分享专栏")
+            .accessibilityIdentifier("article.detail.composer.share")
         }
     }
 

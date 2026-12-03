@@ -944,6 +944,9 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
         contentState.sheetDriver.onOuterOffsetChange = { [weak self] outerOffset, config in
             self?.handleSheetOuterOffsetChange(outerOffset, configuration: config)
         }
+        contentState.sheetDriver.onInteractionSettled = { [weak self] outerOffset, config in
+            self?.commitPausedToolbarStateIfNeeded(outerOffset: outerOffset, configuration: config)
+        }
     }
 
     private func updateStatusBarCoveredBySheet(_ isCovered: Bool) {
@@ -978,12 +981,14 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
                 coverOffset,
                 maxCoverDistance: configuration.maxTravel
             )
-            let nextCollapsed = configuration.usesCollapsedToolbar(
-                forOuterOffset: outerOffset,
-                currentlyVisible: isPausedCollapsedToolbarVisible
-            )
-            updateStatusBarCoveredBySheet(nextCollapsed)
-            updatePausedCollapsedToolbarVisible(nextCollapsed)
+            if !contentState.sheetDriver.isActivelyTransitioning {
+                let nextCollapsed = configuration.usesCollapsedToolbar(
+                    forOuterOffset: outerOffset,
+                    currentlyVisible: isPausedCollapsedToolbarVisible
+                )
+                updateStatusBarCoveredBySheet(nextCollapsed)
+                updatePausedCollapsedToolbarVisible(nextCollapsed)
+            }
             #if DEBUG
                 let logicalVisibleTopY = configuration.sheetTopY(forOuterOffset: outerOffset)
                 publishContentCoverUpdate(
@@ -1009,6 +1014,24 @@ final class VideoDetailSwiftUIContainerModel: ObservableObject {
             )
             updateCollapsedChrome(bounds: bounds)
         }
+    }
+
+    private func commitPausedToolbarStateIfNeeded(
+        outerOffset: CGFloat,
+        configuration: VideoDetailContentSheetConfiguration
+    ) {
+        guard configuration.isCompactStacked,
+              configuration.isPausedCoverMode,
+              !rotationCoordinator.isTransitioning,
+              !rotationCoordinator.layoutLandscape,
+              !rotationCoordinator.isPortraitFullscreen
+        else { return }
+        let nextCollapsed = configuration.usesCollapsedToolbar(
+            forOuterOffset: outerOffset,
+            currentlyVisible: isPausedCollapsedToolbarVisible
+        )
+        updateStatusBarCoveredBySheet(nextCollapsed)
+        updatePausedCollapsedToolbarVisible(nextCollapsed)
     }
 
     private func sheetConfiguration(for layout: VideoDetailShellLayout) -> VideoDetailContentSheetConfiguration {

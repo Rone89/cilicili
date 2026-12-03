@@ -238,6 +238,7 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
         guard isPausedCollapsedToolbarVisible != isVisible else { return }
         isPausedCollapsedToolbarVisible = isVisible
         view.backgroundColor = isVisible ? UIColor(VideoDetailTheme.background) : .black
+        navigationController?.navigationBar.alpha = 1
         let sheetDriver = contentController.contentModel.contentState.sheetDriver
         if isVisible {
             navigationBarTouchPassthrough.end()
@@ -254,7 +255,6 @@ final class VideoDetailRotationBridgeViewController: UIViewController {
             }
         }
         onPausedCollapsedToolbarVisibilityChange(isVisible)
-        sheetDriver.refreshTopEdgeBindings(force: true)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.reconcileTransparentNavigationBarSafeAreaIfNeeded()

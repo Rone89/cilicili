@@ -41,6 +41,11 @@ final class VideoDetailContentSheetDriver {
     private(set) var outerOffset: CGFloat = 0
     private(set) var hasConfiguredLayout = false
     private(set) var isAnimating = false
+    private(set) var isScrollInteracting = false
+
+    var isActivelyTransitioning: Bool {
+        isScrollInteracting || isAnimating
+    }
 
     private var chromes: [ObjectIdentifier: VideoDetailNestedSheetChrome] = [:]
     private var headerObservers: [ObjectIdentifier: WeakHeaderObserver] = [:]
@@ -51,6 +56,17 @@ final class VideoDetailContentSheetDriver {
 
     /// 外层滚动偏移变化回调：`(outerOffset, configuration)`。
     var onOuterOffsetChange: ((CGFloat, VideoDetailContentSheetConfiguration) -> Void)?
+    /// 手势拖拽/减速/动画完全停稳后的回调，用于延后提交 SwiftUI 工具栏与状态栏样式切换。
+    var onInteractionSettled: ((CGFloat, VideoDetailContentSheetConfiguration) -> Void)?
+
+    func setScrollInteracting(_ interacting: Bool) {
+        guard isScrollInteracting != interacting else { return }
+        isScrollInteracting = interacting
+        if !interacting, !isAnimating {
+            notifyHeaderObservers(outerOffset: outerOffset, configuration: configuration, animatedStep: false)
+            onInteractionSettled?(outerOffset, configuration)
+        }
+    }
 
     var sheetTopY: CGFloat {
         configuration.sheetTopY(forOuterOffset: outerOffset)
@@ -140,6 +156,7 @@ final class VideoDetailContentSheetDriver {
     /// 供顶部收起栏的下拉手势直接驱动外层联动（即使评论已深滚动至第 50 条，也可直接把播放器丝滑拉回）。
     func beginHeaderDrag() {
         cancelActiveAnimation()
+        setScrollInteracting(true)
         headerDragStartOffset = outerOffset
         for chrome in chromes.values {
             chrome.setSheetHeightPinnedToMaxTravel(true)
@@ -167,6 +184,7 @@ final class VideoDetailContentSheetDriver {
                 chrome.setSheetHeightPinnedToMaxTravel(false)
             }
             flushPendingInactiveChromes()
+            setScrollInteracting(false)
             return
         }
         let current = min(max(headerDragStartOffset - translationY, 0), configuration.maxTravel)
@@ -245,6 +263,7 @@ final class VideoDetailContentSheetDriver {
             let pendingConfig = self.pendingPostAnimationConfiguration
             self.pendingPostAnimationConfiguration = nil
             self.isAnimating = false
+            self.isScrollInteracting = false
             self.outerOffset = clampedTarget
             if let pendingConfig {
                 self.configuration = pendingConfig.config
@@ -275,6 +294,7 @@ final class VideoDetailContentSheetDriver {
                 )
                 self.onOuterOffsetChange?(clampedTarget, self.configuration)
             }
+            self.onInteractionSettled?(self.outerOffset, self.configuration)
             onCompletion?()
         }
         activeAnimationCompletion = finish
@@ -811,7 +831,6 @@ final class VideoDetailNestedSheetChrome: NSObject, UIScrollViewDelegate {
         if !isSheetHeightPinnedToMaxTravel {
             updateSheetGeometry(forOuterOffset: clamped)
         }
-        refreshTopEdgeEffectBinding(force: false)
     }
 
     func refreshTopEdgeEffectBinding(force: Bool = false) {
@@ -960,6 +979,7 @@ final class VideoDetailNestedSheetChrome: NSObject, UIScrollViewDelegate {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         driver?.cancelActiveAnimation()
+        driver?.setScrollInteracting(true)
         let maxTravel = configuration.maxTravel
         guard maxTravel > 0.5 else {
             resetGestureTracking()
@@ -1019,7 +1039,6 @@ final class VideoDetailNestedSheetChrome: NSObject, UIScrollViewDelegate {
         if !isSheetHeightPinnedToMaxTravel {
             updateSheetGeometry(forOuterOffset: clampedO)
         }
-        refreshTopEdgeEffectBinding(force: false)
         driver?.outerDidScroll(from: self, offset: clampedO)
         CATransaction.commit()
     }
@@ -1048,13 +1067,17 @@ final class VideoDetailNestedSheetChrome: NSObject, UIScrollViewDelegate {
         guard !decelerate else { return }
         resetGestureTracking()
         setSheetHeightPinnedToMaxTravel(false)
+        refreshTopEdgeEffectBinding(force: false)
         driver?.flushPendingInactiveChromes()
+        driver?.setScrollInteracting(false)
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         resetGestureTracking()
         setSheetHeightPinnedToMaxTravel(false)
+        refreshTopEdgeEffectBinding(force: false)
         driver?.flushPendingInactiveChromes()
+        driver?.setScrollInteracting(false)
     }
 
     // MARK: - Helpers
