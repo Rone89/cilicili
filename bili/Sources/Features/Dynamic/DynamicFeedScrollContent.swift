@@ -30,10 +30,12 @@ struct DynamicFeedScrollContent: View {
                     waterfallColumnCount: waterfallColumnCount,
                     selectedUP: selectedUP, onChooseUP: onChooseUP
                 )
-                .frame(width: contentWidth, alignment: .leading)
-                .padding(.horizontal, horizontalInset)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.trailing, trailingChromeClearance)
+                .adaptiveCenteredFeedContainer(
+                    maxWidth: nil,
+                    fixedWidth: contentWidth,
+                    horizontalInset: horizontalInset,
+                    trailingChromeClearance: trailingChromeClearance
+                )
                 .padding(.bottom, 18)
             }
             .background {

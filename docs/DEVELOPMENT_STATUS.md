@@ -6471,3 +6471,16 @@
 - **验证结论**：
   - `CURRENT_PROJECT_VERSION` 递增至 311（6 个配置同步）。
   - `xcodebuild`（iPhone 18 Pro Max / iOS 27.0 模拟器）编译通过（`** BUILD SUCCEEDED **`）。
+
+## 2026-12-03 页面边距与居中容器收口（Build 312）
+
+- **分支与基线**：`main`（基线 `b5f0e17a`，紧随 P0 `14f068de` / P1 `d191c4ec` / P2 `d03afe21` 与 Build 290 `ad819acb` 统一 iPhone `16pt` 边距之后）。
+- **已完成**：
+  - 扩展 `AdaptiveLayoutPolicy.adaptiveCenteredFeedContainer(maxWidth:fixedWidth:horizontalInset:trailingChromeClearance:)` 支持固定内容宽 `fixedWidth`，并让 `DynamicFeedScrollContent`、`DynamicFeedSkeletonScrollContent` 与 `DynamicView`（`看 UP 主`未选态）全部改用共享修饰符，移除 `DynamicContentRoot.pageWidth` 死参数。
+  - 将 `SearchLoadingList` 从 `.standardPageHorizontalContentMargins` 改为按 `safeContentSize` + `AdaptiveLayoutPolicy.listCardColumnCount` + `adaptiveCenteredFeedContainer(maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, ...)` 居中，使大屏/iPad 搜索加载骨架与 `SearchListView` 的 `1/2/3` 列及 `1280pt` 留白完全一致。
+  - 更新 `AdaptiveLayoutAndPlayerIdentityTests` 中因 `ad819acb` 将 `LibraryStore.regularPageHorizontalInset` 改为 `16` 而过时的 `440/956/466pt -> 20pt` 断言为 `16pt`（内容宽 `408pt`），补充 `SearchLoadingList` 宽屏 `1366pt` 3 列与 `1216pt` 内容宽断言，并同步 `LibraryStore.swift` 注释。
+- **验证结论（iPhone 18 Pro Max / iOS 27.0，Debug 2.0.1 / Build 312，日志 `build/logs/margins-polish-verify.log`）**：
+  - `AdaptiveLayoutUITests/testAdaptiveRootTabsAndDeveloperToggle`：1/1 通过（25.711s）。
+  - `PlaybackDetailSharedLayoutTests`：55/55 通过；`DynamicInteractionAndDetailTests`：15/15 通过。
+  - `AdaptiveLayoutAndPlayerIdentityTests`：24/25 用例通过（全部边距与自适应布局断言均通过；仅既有不相关的 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 触发 2 条失败，原因仍为 `fetchCommentReplies` 启用 gRPC 首试后回退 REST 触发第二次响应）。
+- **真机待验收**：搜索骨架屏与 iPad/Duo/iPhone 实机全链路切换边距观感待安装后验收。

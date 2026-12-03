@@ -4,14 +4,11 @@ struct DynamicView: View {
     @EnvironmentObject private var dependencies: AppDependencies
 
     var body: some View {
-        GeometryReader { proxy in
-            DynamicContentRoot(
-                api: dependencies.api,
-                libraryStore: dependencies.libraryStore,
-                sessionStore: dependencies.sessionStore,
-                pageWidth: proxy.size.width
-            )
-        }
+        DynamicContentRoot(
+            api: dependencies.api,
+            libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore
+        )
     }
 }
 
@@ -22,7 +19,6 @@ struct DynamicContentRoot: View {
     let api: BiliAPIClient
     let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
-    let pageWidth: CGFloat
     @StateObject private var runtimeSettings: DynamicRuntimeSettingsStore
     @StateObject private var holder: DynamicViewModelHolder
     @StateObject private var titleState = FeedChromeTitleState()
@@ -30,11 +26,10 @@ struct DynamicContentRoot: View {
     @State private var selectedUP: VideoOwner?
     @State private var showsUPSelector = false
 
-    init(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore, pageWidth: CGFloat) {
+    init(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
         self.api = api
         self.libraryStore = libraryStore
         self.sessionStore = sessionStore
-        self.pageWidth = pageWidth
         _runtimeSettings = StateObject(wrappedValue: DynamicRuntimeSettingsStore(libraryStore: libraryStore))
         _holder = StateObject(
             wrappedValue: DynamicViewModelHolder(
@@ -80,10 +75,12 @@ struct DynamicContentRoot: View {
                                     .disabled(!sessionStore.isLoggedIn)
                             }
                         }
-                        .frame(width: metrics.contentWidth, alignment: .leading)
-                        .padding(.horizontal, metrics.horizontalInset)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.trailing, trailingChromeClearance)
+                        .adaptiveCenteredFeedContainer(
+                            maxWidth: nil,
+                            fixedWidth: metrics.contentWidth,
+                            horizontalInset: metrics.horizontalInset,
+                            trailingChromeClearance: trailingChromeClearance
+                        )
                     }
                     .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
                     .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)

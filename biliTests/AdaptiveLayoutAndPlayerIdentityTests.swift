@@ -56,7 +56,7 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
                 horizontalSizeClass: .compact
             )
             XCTAssertEqual(largePhone.doubleColumns.count, 2)
-            XCTAssertEqual(largePhone.feedHorizontalPadding, 20)
+            XCTAssertEqual(largePhone.feedHorizontalPadding, 16)
         }
         XCTAssertEqual(
             AdaptiveLayoutPolicy.horizontalInset(
@@ -72,7 +72,7 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
                 horizontalSizeClass: .compact,
                 containerHeight: 440
             ),
-            20
+            16
         )
 
         let duoFolded = HomeFeedLayoutMetrics(
@@ -82,7 +82,7 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             horizontalSizeClass: .compact
         )
         XCTAssertEqual(duoFolded.doubleColumns.count, 2)
-        XCTAssertEqual(duoFolded.feedHorizontalPadding, 20)
+        XCTAssertEqual(duoFolded.feedHorizontalPadding, 16)
 
         let duoInnerPortrait = HomeFeedLayoutMetrics(
             mode: .doubleColumn,
@@ -1021,8 +1021,8 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             horizontalSizeClass: .compact,
             layoutMode: .uniformGrid
         )
-        XCTAssertEqual(compactGrid.horizontalInset, 20)
-        XCTAssertEqual(compactGrid.contentWidth, 400)
+        XCTAssertEqual(compactGrid.horizontalInset, 16)
+        XCTAssertEqual(compactGrid.contentWidth, 408)
         XCTAssertEqual(compactGrid.columnCount, 2)
 
         let compactList = DynamicFeedLayoutGeometry.resolve(
@@ -1030,8 +1030,8 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             horizontalSizeClass: .compact,
             layoutMode: .list
         )
-        XCTAssertEqual(compactList.horizontalInset, 20)
-        XCTAssertEqual(compactList.contentWidth, 400)
+        XCTAssertEqual(compactList.horizontalInset, 16)
+        XCTAssertEqual(compactList.contentWidth, 408)
 
         let narrowWaterfall = DynamicFeedLayoutGeometry.resolve(
             containerSize: CGSize(width: 390, height: 844),
@@ -1087,7 +1087,7 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
                 containerSize: CGSize(width: 956, height: 440),
                 horizontalSizeClass: .compact
             ),
-            20
+            16
         )
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
@@ -1099,7 +1099,7 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
 
         for (size, sizeClass, expectedInset, expectedReadingWidth) in [
             (CGSize(width: 390, height: 844), UserInterfaceSizeClass.compact, CGFloat(16), CGFloat(358)),
-            (CGSize(width: 440, height: 956), UserInterfaceSizeClass.compact, CGFloat(20), CGFloat(400)),
+            (CGSize(width: 440, height: 956), UserInterfaceSizeClass.compact, CGFloat(16), CGFloat(408)),
             (CGSize(width: 381, height: 678), UserInterfaceSizeClass.compact, CGFloat(16), CGFloat(349)),
             (CGSize(width: 669, height: 951), UserInterfaceSizeClass.regular, CGFloat(24), CGFloat(621)),
             (CGSize(width: 1024, height: 1366), UserInterfaceSizeClass.regular, CGFloat(28), CGFloat(664)),
@@ -1117,6 +1117,30 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             XCTAssertEqual(inset, expectedInset)
             XCTAssertEqual(readingWidth, expectedReadingWidth)
         }
+
+        // SearchLoadingList and SearchListView share the same 1280pt cap and column count on wide iPad.
+        let iPadWideInset = AdaptiveLayoutPolicy.horizontalInset(
+            for: 1366,
+            horizontalSizeClass: .regular,
+            containerHeight: 1024
+        )
+        XCTAssertEqual(iPadWideInset, 32)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.listCardColumnCount(
+                containerWidth: 1366,
+                containerHeight: 1024,
+                horizontalSizeClass: .regular
+            ),
+            3
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.centeredContentWidth(
+                containerWidth: 1366,
+                maxContentWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth,
+                horizontalInset: iPadWideInset
+            ),
+            1216
+        )
 
         XCTAssertTrue(MineSearchCatalog.search("动态页默认样式").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("经典列表").contains { $0.route == .homeAndSearchSettings })

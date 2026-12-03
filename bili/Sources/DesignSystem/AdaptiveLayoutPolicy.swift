@@ -661,12 +661,23 @@ struct AdaptiveReadableWidthModifier: ViewModifier {
 
 struct AdaptiveCenteredFeedContainerModifier: ViewModifier {
     let maxWidth: CGFloat?
+    var fixedWidth: CGFloat? = nil
     let horizontalInset: CGFloat
     let trailingChromeClearance: CGFloat
 
+    @ViewBuilder
+    private func constrained(_ content: Content) -> some View {
+        if let fixedWidth {
+            content
+                .frame(width: fixedWidth, alignment: .leading)
+        } else {
+            content
+                .frame(maxWidth: maxWidth ?? .infinity, alignment: .leading)
+        }
+    }
+
     func body(content: Content) -> some View {
-        content
-            .frame(maxWidth: maxWidth ?? .infinity, alignment: .leading)
+        constrained(content)
             .padding(.horizontal, horizontalInset)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.trailing, trailingChromeClearance)
@@ -685,12 +696,14 @@ extension View {
 
     func adaptiveCenteredFeedContainer(
         maxWidth: CGFloat?,
+        fixedWidth: CGFloat? = nil,
         horizontalInset: CGFloat,
         trailingChromeClearance: CGFloat = 0
     ) -> some View {
         modifier(
             AdaptiveCenteredFeedContainerModifier(
                 maxWidth: maxWidth,
+                fixedWidth: fixedWidth,
                 horizontalInset: horizontalInset,
                 trailingChromeClearance: trailingChromeClearance
             )

@@ -79,8 +79,7 @@ private struct UITestDynamicFeedTabsFixtureView: View {
             DynamicContentRoot(
                 api: dependencies.api,
                 libraryStore: dependencies.libraryStore,
-                sessionStore: dependencies.sessionStore,
-                pageWidth: 390
+                sessionStore: dependencies.sessionStore
             )
             .environment(\.isRootTabContent, true)
             .navigationTitle("")

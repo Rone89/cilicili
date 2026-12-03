@@ -20,10 +20,12 @@ struct DynamicFeedSkeletonScrollContent: View {
                     contentWidth: metrics.contentWidth,
                     columnCount: metrics.columnCount
                 )
-                .frame(width: metrics.contentWidth, alignment: .leading)
-                .padding(.horizontal, metrics.horizontalInset)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.trailing, trailingChromeClearance)
+                .adaptiveCenteredFeedContainer(
+                    maxWidth: nil,
+                    fixedWidth: metrics.contentWidth,
+                    horizontalInset: metrics.horizontalInset,
+                    trailingChromeClearance: trailingChromeClearance
+                )
             }
             .nativeTopScrollEdgeEffect()
         }

@@ -607,7 +607,7 @@ final class LibraryStore: ObservableObject {
     ///
     /// Follows Apple HIG / UIKit `systemMinimumLayoutMargins`:
     /// - Compact widths (`< 414pt`, e.g. 375/393/402pt iPhones or narrow Slide Over): `16pt`
-    /// - Large widths (`>= 414pt`, e.g. Plus / Pro Max 414/430/440pt or regular iPad): `20pt`
+    /// - Large compact widths (`>= 414pt`, e.g. Plus / Pro Max 414/430/440pt): unified at `16pt`
     @MainActor
     static var standardPageHorizontalInset: CGFloat {
         standardPageHorizontalInset(forWidth: activeReferenceScreenWidth)
