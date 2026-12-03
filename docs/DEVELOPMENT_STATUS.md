@@ -6422,3 +6422,4 @@
   - 将直播弹幕设置弹窗（`LiveDanmakuSettingsSheet`）改为与视频页 `DanmakuSettingsSheetContent` 一致的平铺 `ScrollView` 排版。
   - 模拟器回归（Build 299，iPhone 18 Pro Max / iOS 27.0）：`PlaybackDetailSharedLayoutTests`（55/55）、`LiveDanmakuRenderStoreTests`（16/16）、`testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad` 共 72/72 通过。
 - **Build 300 真机安装（2026-12-03）**：已通过 `make device-install` 构建 Release `2.0.1 (300)` 并安装拉起到真机 `00008160-001C311028434036`（Bundle ID：`app.bamboo2779.brussels691`）。
+- **Build 301 清晰度与线路胶囊按字数自适应宽度（2026-12-03）**：移除 `VideoDetailInlineQualityMenuButton.swift` 与 `LivePlayerAccessory.swift` 中限制/撑满 `maxWidth` 的外层约束，改为通过 `sizeThatFits` 与 `invalidateIntrinsicContentSize()` 紧贴文本实际宽度动态伸缩（仅保留 `minWidth: metrics.controlHeight` 保底圆润胶囊）。模拟器 `NativeFullscreenOrientationLeaseTests` 9/9 通过。

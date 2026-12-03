@@ -679,7 +679,8 @@ struct LiveRoomLeadingMediaControlsGroup: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .padding(.horizontal, metrics.qualityHorizontalPadding)
-                .frame(minWidth: 48, maxWidth: metrics.qualityButtonMaxWidth)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: metrics.controlHeight)
                 .frame(height: metrics.controlHeight)
         }
         .accessibilityLabel("画质")
@@ -708,7 +709,8 @@ struct LiveRoomLeadingMediaControlsGroup: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .padding(.horizontal, metrics.qualityHorizontalPadding)
-                .frame(minWidth: 48, maxWidth: metrics.qualityButtonMaxWidth)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: metrics.controlHeight)
                 .frame(height: metrics.controlHeight)
         }
         .accessibilityLabel("线路")

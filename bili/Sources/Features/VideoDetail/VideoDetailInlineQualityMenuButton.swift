@@ -27,14 +27,12 @@ struct VideoDetailInlineQualityMenuControl: View {
                 if usesStandaloneGlass {
                     button
                         .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: 52, maxWidth: metrics.qualityButtonMaxWidth)
                         .frame(height: metrics.controlHeight)
                         .biliPlayerClearGlass(interactive: true, in: Capsule())
                         .biliPlayerExpandedHitTarget(metrics: metrics)
                 } else {
                     button
                         .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: 48, maxWidth: metrics.qualityButtonMaxWidth)
                         .frame(height: metrics.controlHeight)
                 }
             }
@@ -81,13 +79,11 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
         uiView: VideoDetailQualityMenuUIButton,
         context: Context
     ) -> CGSize? {
-        let intrinsic = uiView.intrinsicContentSize
-        let intrinsicWidth = intrinsic.width == UIView.noIntrinsicMetric
-            ? metrics.qualityButtonMaxWidth
-            : ceil(intrinsic.width) + 4
-        let minWidth: CGFloat = 48
-        let resolvedWidth = min(max(intrinsicWidth, minWidth), metrics.qualityButtonMaxWidth)
-        return CGSize(width: resolvedWidth, height: metrics.controlHeight)
+        let measured = uiView.sizeThatFits(
+            CGSize(width: CGFloat.greatestFiniteMagnitude, height: metrics.controlHeight)
+        )
+        let width = max(ceil(measured.width) + 2, metrics.controlHeight)
+        return CGSize(width: width, height: metrics.controlHeight)
     }
 
     func updateUIView(_ button: VideoDetailQualityMenuUIButton, context: Context) {
@@ -100,6 +96,7 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
             selectPlayVariant: selectPlayVariant
         )
         button.configuration = Self.configuration(title: title, metrics: metrics)
+        button.invalidateIntrinsicContentSize()
         button.accessibilityValue = title
         button.showsMenuAsPrimaryAction = isLandscape && store.hasQualityMenu
 
