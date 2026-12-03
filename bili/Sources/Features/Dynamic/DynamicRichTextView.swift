@@ -15,16 +15,9 @@ struct DynamicRichTextView: View {
     private let textInput: DynamicAttributedTextInput
     @Environment(\.openAppURLAction) private var openAppURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     init(
-        segments: [DynamicTextSegment],
-        font: UIFont,
-        textColor: Color,
-        emoteSize: CGFloat,
-        maxLines: Int?,
-        preferredWidth: CGFloat? = nil,
-        onNonLinkTap: (() -> Void)? = nil,
-        usesTextKitLayout: Bool = false,
+        segments: [DynamicTextSegment], font: UIFont, textColor: Color, emoteSize: CGFloat, maxLines: Int?,
+        preferredWidth: CGFloat? = nil, onNonLinkTap: (() -> Void)? = nil, usesTextKitLayout: Bool = false,
         onContentLayoutChange: (() -> Void)? = nil
     ) {
         self.segments = segments
@@ -36,24 +29,13 @@ struct DynamicRichTextView: View {
         self.onNonLinkTap = onNonLinkTap
         self.usesTextKitLayout = usesTextKitLayout
         self.onContentLayoutChange = onContentLayoutChange
-
         self.textInput = DynamicAttributedTextInput(
-            segments: segments.isEmpty ? [.text(" ")] : segments,
-            baseFont: font,
-            textColor: UIColor(textColor),
-            emoteSize: emoteSize,
-            maxLines: maxLines,
-            typographyRole: nil
-        )
+            segments: segments.isEmpty ? [.text(" ")] : segments, baseFont: font, textColor: UIColor(textColor),
+            emoteSize: emoteSize, maxLines: maxLines, typographyRole: nil)
     }
-
     init(
-        input: DynamicAttributedTextInput,
-        preferredWidth: CGFloat? = nil,
-        onNonLinkTap: (() -> Void)? = nil,
-        usesTextKitLayout: Bool = false,
-        onContentLayoutChange: (() -> Void)? = nil,
-        onExpand: (() -> Void)? = nil
+        input: DynamicAttributedTextInput, preferredWidth: CGFloat? = nil, onNonLinkTap: (() -> Void)? = nil,
+        usesTextKitLayout: Bool = false, onContentLayoutChange: (() -> Void)? = nil, onExpand: (() -> Void)? = nil
     ) {
         self.segments = input.segments
         self.font = input.baseFont
@@ -67,59 +49,33 @@ struct DynamicRichTextView: View {
         self.textInput = input
         self.onExpand = onExpand
     }
-
     var body: some View {
         let input = resolvedTextInput
-
         if let plainText = input.nativePlainText, !usesTextKitLayout {
             plainTextView(input: input, plainText: plainText)
         } else {
             DynamicAttributedTextLabel(
-                input: input,
-                preferredWidth: preferredWidth,
-                onURLTap: { url in
-                    openAppURL?(url)
-                },
-                onNonLinkTap: onNonLinkTap,
-                onContentLayoutChange: onContentLayoutChange,
-                onExpand: onExpand
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
+                input: input, preferredWidth: preferredWidth, onURLTap: { url in openAppURL?(url) },
+                onNonLinkTap: onNonLinkTap, onContentLayoutChange: onContentLayoutChange, onExpand: onExpand
+            ).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
-
-    @ViewBuilder
-    private func plainTextView(input: DynamicAttributedTextInput, plainText: String) -> some View {
+    @ViewBuilder private func plainTextView(input: DynamicAttributedTextInput, plainText: String) -> some View {
         // SwiftUI owns extra line spacing; paragraph metadata still controls wrapping.
         let appliesNativeLineSpacing = input.typographyRole == .dynamicBody
         let nativeInput = appliesNativeLineSpacing ? input.replacingLineSpacing(0) : input
-        let text = Text(nativeInput.nativeAttributedPlainText(plainText))
-            .font(input.nativeSwiftUIFont())
-            .foregroundStyle(Color(input.textColor))
-            .lineLimit(input.maxLines)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(width: preferredWidth, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
+        let text = Text(nativeInput.nativeAttributedPlainText(plainText)).font(input.nativeSwiftUIFont())
+            .foregroundStyle(Color(input.textColor)).lineLimit(input.maxLines).multilineTextAlignment(.leading).frame(
+                maxWidth: .infinity, alignment: .leading
+            ).frame(width: preferredWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(plainText)
-
-        let spacedText = Group {
-            if appliesNativeLineSpacing {
-                text.lineSpacing(input.lineSpacing)
-            } else {
-                text
-            }
-        }
-
+        let spacedText = Group { if appliesNativeLineSpacing { text.lineSpacing(input.lineSpacing) } else { text } }
         if let onNonLinkTap {
-            spacedText
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onNonLinkTap)
+            spacedText.contentShape(Rectangle()).onTapGesture(perform: onNonLinkTap)
         } else {
             spacedText
         }
     }
-
     private var resolvedTextInput: DynamicAttributedTextInput {
         textInput.resolvingTypography(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)
     }

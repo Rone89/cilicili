@@ -3,31 +3,19 @@ import SwiftUI
 struct DynamicFeedSkeletonScrollContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
-
     var body: some View {
         GeometryReader { proxy in
             let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
             let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
             let metrics = DynamicFeedLayoutGeometry.resolve(
-                containerSize: safeSize,
-                horizontalSizeClass: horizontalSizeClass,
-                layoutMode: layoutMode
-            )
-
+                containerSize: safeSize, horizontalSizeClass: horizontalSizeClass, layoutMode: layoutMode)
             ScrollView {
                 DynamicFeedSkeletonContent(
-                    layoutMode: layoutMode,
-                    contentWidth: metrics.contentWidth,
-                    columnCount: metrics.columnCount
-                )
-                .adaptiveCenteredFeedContainer(
-                    maxWidth: nil,
-                    fixedWidth: metrics.contentWidth,
-                    horizontalInset: metrics.horizontalInset,
-                    trailingChromeClearance: trailingChromeClearance
-                )
-            }
-            .nativeTopScrollEdgeEffect()
+                    layoutMode: layoutMode, contentWidth: metrics.contentWidth, columnCount: metrics.columnCount
+                ).adaptiveCenteredFeedContainer(
+                    maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
+                    trailingChromeClearance: trailingChromeClearance)
+            }.nativeTopScrollEdgeEffect()
         }
     }
 }
@@ -36,21 +24,11 @@ struct DynamicFeedSkeletonContent: View {
     let layoutMode: DynamicFeedLayoutMode
     let contentWidth: CGFloat
     let columnCount: Int
-
     var body: some View {
         switch layoutMode {
-        case .list:
-            DynamicFeedSkeletonList()
-        case .uniformGrid:
-            DynamicUniformGridSkeletonView(
-                contentWidth: contentWidth,
-                columnCount: columnCount
-            )
-        case .waterfall:
-            DynamicWaterfallSkeletonView(
-                contentWidth: contentWidth,
-                columnCount: columnCount
-            )
+        case .list: DynamicFeedSkeletonList()
+        case .uniformGrid: DynamicUniformGridSkeletonView(contentWidth: contentWidth, columnCount: columnCount)
+        case .waterfall: DynamicWaterfallSkeletonView(contentWidth: contentWidth, columnCount: columnCount)
         }
     }
 }
@@ -58,64 +36,40 @@ struct DynamicFeedSkeletonContent: View {
 private struct DynamicUniformGridSkeletonView: View {
     let contentWidth: CGFloat
     let columnCount: Int
-
     private let columnSpacing = DynamicGridCardMetrics.columnSpacing
-
-    private var safeColumnCount: Int {
-        max(1, columnCount)
-    }
-
+    private var safeColumnCount: Int { max(1, columnCount) }
     private var cardWidth: CGFloat {
         let totalSpacing = columnSpacing * CGFloat(max(safeColumnCount - 1, 0))
         return max(floor((contentWidth - totalSpacing) / CGFloat(safeColumnCount)), 120)
     }
-
     private var gridColumns: [GridItem] {
-        Array(
-            repeating: GridItem(.fixed(cardWidth), spacing: columnSpacing, alignment: .top),
-            count: safeColumnCount
-        )
+        Array(repeating: GridItem(.fixed(cardWidth), spacing: columnSpacing, alignment: .top), count: safeColumnCount)
     }
-
     var body: some View {
         SkeletonLoadingContainer {
             LazyVGrid(columns: gridColumns, alignment: .center, spacing: DynamicGridCardMetrics.rowSpacing) {
                 ForEach(0..<(safeColumnCount * 3), id: \.self) { _ in
                     DynamicGridSkeletonCard(
-                        cardWidth: cardWidth,
-                        mediaHeight: DynamicGridCardMetrics.mediaHeight(forCardWidth: cardWidth)
-                    )
+                        cardWidth: cardWidth, mediaHeight: DynamicGridCardMetrics.mediaHeight(forCardWidth: cardWidth))
                 }
-            }
-            .padding(.top, 8)
-        }
-        .allowsHitTesting(false)
-        .accessibilityIdentifier("dynamic.skeleton.uniformGrid")
+            }.padding(.top, 8)
+        }.allowsHitTesting(false).accessibilityIdentifier("dynamic.skeleton.uniformGrid")
     }
 }
 
 private struct DynamicWaterfallSkeletonView: View {
     let contentWidth: CGFloat
     let columnCount: Int
-
     private let columnSpacing = DynamicGridCardMetrics.columnSpacing
     private let rowSpacing = DynamicGridCardMetrics.rowSpacing
     private static let aspectPatterns: [[CGFloat]] = [
-        [0.85, 1.35, 1.05],
-        [1.30, 0.90, 1.20],
-        [1.05, 1.40, 0.88],
-        [1.20, 0.95, 1.30],
+        [0.85, 1.35, 1.05], [1.30, 0.90, 1.20], [1.05, 1.40, 0.88], [1.20, 0.95, 1.30],
     ]
-
-    private var safeColumnCount: Int {
-        max(1, columnCount)
-    }
-
+    private var safeColumnCount: Int { max(1, columnCount) }
     private var cardWidth: CGFloat {
         let totalSpacing = columnSpacing * CGFloat(max(safeColumnCount - 1, 0))
         return max(floor((contentWidth - totalSpacing) / CGFloat(safeColumnCount)), 120)
     }
-
     var body: some View {
         SkeletonLoadingContainer {
             HStack(alignment: .top, spacing: columnSpacing) {
@@ -124,19 +78,12 @@ private struct DynamicWaterfallSkeletonView: View {
                     LazyVStack(spacing: rowSpacing) {
                         ForEach(0..<ratios.count, id: \.self) { rowIndex in
                             DynamicGridSkeletonCard(
-                                cardWidth: cardWidth,
-                                mediaHeight: (cardWidth / ratios[rowIndex]).rounded()
-                            )
+                                cardWidth: cardWidth, mediaHeight: (cardWidth / ratios[rowIndex]).rounded())
                         }
-                    }
-                    .frame(width: cardWidth)
+                    }.frame(width: cardWidth)
                 }
-            }
-            .frame(width: contentWidth, alignment: .top)
-            .padding(.top, 8)
-        }
-        .allowsHitTesting(false)
-        .accessibilityIdentifier("dynamic.skeleton.waterfall")
+            }.frame(width: contentWidth, alignment: .top).padding(.top, 8)
+        }.allowsHitTesting(false).accessibilityIdentifier("dynamic.skeleton.waterfall")
     }
 }
 
@@ -146,50 +93,33 @@ struct DynamicFeedSkeletonList: View {
             LazyVStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { index in
                     DynamicFeedSkeletonCard()
-
-                    if index != 2 {
-                        Divider()
-                            .padding(.leading, 46)
-                    }
+                    if index != 2 { Divider().padding(.leading, 46) }
                 }
             }
-        }
-        .allowsHitTesting(false)
+        }.allowsHitTesting(false)
     }
 }
 
 struct DynamicFeedErrorOverlay: View {
     @ObservedObject var viewModel: DynamicViewModel
     let isLoggedIn: Bool
-
     var body: some View {
         Group {
-            if isLoggedIn,
-               case .failed(let message) = viewModel.state,
-               viewModel.items.isEmpty {
-                ErrorStateView(title: "动态加载失败", message: message) {
-                    Task { await viewModel.refresh() }
-                }
-                .background(.background.opacity(0.96))
+            if isLoggedIn, case .failed(let message) = viewModel.state, viewModel.items.isEmpty {
+                ErrorStateView(title: "动态加载失败", message: message) { Task { await viewModel.refresh() } }.background(
+                    .background.opacity(0.96))
             }
         }
     }
 }
 
 struct DynamicLoginEmptyState: View {
-    var body: some View {
-        EmptyStateView(
-            title: "暂无动态",
-            systemImage: "sparkles",
-            message: "登录后会显示你关注 UP 的动态。"
-        )
-    }
+    var body: some View { EmptyStateView(title: "暂无动态", systemImage: "sparkles", message: "登录后会显示你关注 UP 的动态。") }
 }
 
 struct DynamicFeedEmptyState: View {
     var isVideoFeed = false
     var feedKind: DynamicFeedKind = .all
-
     private var title: String {
         switch feedKind {
         case .pgc: "暂无番剧动态"
@@ -198,7 +128,6 @@ struct DynamicFeedEmptyState: View {
         default: isVideoFeed ? "暂无投稿视频" : "暂无动态"
         }
     }
-
     private var message: String {
         switch feedKind {
         case .pgc: "关注的番剧更新会显示在这里。"
@@ -207,12 +136,5 @@ struct DynamicFeedEmptyState: View {
         default: isVideoFeed ? "关注用户的投稿视频会显示在这里。" : "登录后会显示你关注 UP 的动态。"
         }
     }
-
-    var body: some View {
-        EmptyStateView(
-            title: title,
-            systemImage: "sparkles",
-            message: message
-        )
-    }
+    var body: some View { EmptyStateView(title: title, systemImage: "sparkles", message: message) }
 }

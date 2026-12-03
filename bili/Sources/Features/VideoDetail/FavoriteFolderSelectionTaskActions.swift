@@ -1,13 +1,11 @@
 import SwiftUI
 
-@MainActor
-struct FavoriteFolderSelectionTaskActions {
+@MainActor struct FavoriteFolderSelectionTaskActions {
     let loadFavoriteFolders: (Bool) async -> Void
     let sheetActions: FavoriteFolderSelectionSheetActions
     let stateActions: FavoriteFolderSelectionStateActions
     let presentationState: Binding<FavoriteFolderSelectionPresentationState>
     let onSaveCompleted: () -> Void
-
     func retryLoadingAction() {
         var state = presentationState.wrappedValue
         state.retryTask?.cancel()
@@ -21,7 +19,6 @@ struct FavoriteFolderSelectionTaskActions {
         }
         presentationState.wrappedValue = state
     }
-
     func saveFavoriteFoldersSelection() {
         var state = presentationState.wrappedValue
         state.saveTask?.cancel()
@@ -32,13 +29,10 @@ struct FavoriteFolderSelectionTaskActions {
             let didSave = await sheetActions.save(selectedFolderIDs: selectedFolderIDs)
             guard stateActions.isCurrentSaveTask(token) else { return }
             stateActions.clearSaveTaskIfCurrent(token)
-            if didSave {
-                onSaveCompleted()
-            }
+            if didSave { onSaveCompleted() }
         }
         presentationState.wrappedValue = state
     }
-
     func cancelPendingTasks() {
         var state = presentationState.wrappedValue
         state.retryTask?.cancel()

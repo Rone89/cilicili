@@ -35,53 +35,24 @@ struct BiliPlayerViewConfiguration {
     let onRequestFullscreen: (() -> Void)?
     let onExitFullscreen: (() -> Void)?
     let allowsPlaybackActivation: (() -> Bool)?
-
-    var isFullscreenActive: Bool {
-        fullscreenMode != nil
-    }
-
+    var isFullscreenActive: Bool { fullscreenMode != nil }
     var canToggleFullscreen: Bool {
-        if isFullscreenActive {
-            return onExitFullscreen != nil
-        }
+        if isFullscreenActive { return onExitFullscreen != nil }
         return onRequestFullscreen != nil
     }
-
     init(
-        presentation: BiliPlayerPresentation,
-        showsNavigationChrome: Bool,
-        showsPlaybackControls: Bool,
-        allowsDoubleTapPlaybackToggle: Bool,
-        showsStartupLoadingIndicator: Bool,
-        pausesOnDisappear: Bool,
-        surfaceOverlay: AnyView?,
-        controlsLeadingAccessory: AnyView? = nil,
-        controlsAccessory: AnyView?,
-        controlsCenterAccessory: AnyView?,
-        topLeadingControlsAccessory: AnyView?,
-        showsMoreControls: Bool,
-        controlLayout: BiliPlayerControlLayout,
-        moreControlsContent: AnyView?,
-        replacesStandardMoreControls: Bool,
-        controlsBottomLift: CGFloat,
-        controlsHorizontalInset: CGFloat,
-        isDanmakuEnabled: Bool,
-        onToggleDanmaku: (() -> Void)?,
-        onShowDanmakuSettings: (() -> Void)?,
-        isSecondaryControlsPresented: Bool,
-        durationHint: TimeInterval?,
-        embeddedAspectRatio: CGFloat,
-        ignoresContainerSafeArea: Bool,
-        keepsPlayerSurfaceStable: Bool,
-        fullscreenMode: PlayerFullscreenMode?,
-        isLayoutTransitioning: Bool,
-        usesLiveSurfaceDuringLayoutTransition: Bool,
-        disablesSurfaceImplicitLayoutAnimations: Bool,
-        showsRotationTransitionSnapshot: Bool,
-        onPrepareForUserSeek: ((Double) -> Void)?,
-        onRequestFullscreen: (() -> Void)?,
-        onExitFullscreen: (() -> Void)?,
-        allowsPlaybackActivation: (() -> Bool)?
+        presentation: BiliPlayerPresentation, showsNavigationChrome: Bool, showsPlaybackControls: Bool,
+        allowsDoubleTapPlaybackToggle: Bool, showsStartupLoadingIndicator: Bool, pausesOnDisappear: Bool,
+        surfaceOverlay: AnyView?, controlsLeadingAccessory: AnyView? = nil, controlsAccessory: AnyView?,
+        controlsCenterAccessory: AnyView?, topLeadingControlsAccessory: AnyView?, showsMoreControls: Bool,
+        controlLayout: BiliPlayerControlLayout, moreControlsContent: AnyView?, replacesStandardMoreControls: Bool,
+        controlsBottomLift: CGFloat, controlsHorizontalInset: CGFloat, isDanmakuEnabled: Bool,
+        onToggleDanmaku: (() -> Void)?, onShowDanmakuSettings: (() -> Void)?, isSecondaryControlsPresented: Bool,
+        durationHint: TimeInterval?, embeddedAspectRatio: CGFloat, ignoresContainerSafeArea: Bool,
+        keepsPlayerSurfaceStable: Bool, fullscreenMode: PlayerFullscreenMode?, isLayoutTransitioning: Bool,
+        usesLiveSurfaceDuringLayoutTransition: Bool, disablesSurfaceImplicitLayoutAnimations: Bool,
+        showsRotationTransitionSnapshot: Bool, onPrepareForUserSeek: ((Double) -> Void)?,
+        onRequestFullscreen: (() -> Void)?, onExitFullscreen: (() -> Void)?, allowsPlaybackActivation: (() -> Bool)?
     ) {
         self.presentation = presentation
         self.showsNavigationChrome = showsNavigationChrome
@@ -118,5 +89,4 @@ struct BiliPlayerViewConfiguration {
         self.onExitFullscreen = onExitFullscreen
         self.allowsPlaybackActivation = allowsPlaybackActivation
     }
-
 }

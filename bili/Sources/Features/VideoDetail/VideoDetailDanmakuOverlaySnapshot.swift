@@ -8,15 +8,10 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
     var isLoadShedding = false
     var isPictureInPictureActive = false
     var settings: DanmakuSettings = .default
-
     static func == (lhs: VideoDetailDanmakuOverlaySnapshot, rhs: VideoDetailDanmakuOverlaySnapshot) -> Bool {
-        lhs.itemsRevision == rhs.itemsRevision
-            && lhs.isPlaying == rhs.isPlaying
-            && lhs.playbackRate == rhs.playbackRate
-            && lhs.isEnabled == rhs.isEnabled
-            && lhs.hasPresentedPlayback == rhs.hasPresentedPlayback
-            && lhs.isLoadShedding == rhs.isLoadShedding
-            && lhs.isPictureInPictureActive == rhs.isPictureInPictureActive
+        lhs.itemsRevision == rhs.itemsRevision && lhs.isPlaying == rhs.isPlaying && lhs.playbackRate == rhs.playbackRate
+            && lhs.isEnabled == rhs.isEnabled && lhs.hasPresentedPlayback == rhs.hasPresentedPlayback
+            && lhs.isLoadShedding == rhs.isLoadShedding && lhs.isPictureInPictureActive == rhs.isPictureInPictureActive
             && lhs.settings == rhs.settings
     }
 }

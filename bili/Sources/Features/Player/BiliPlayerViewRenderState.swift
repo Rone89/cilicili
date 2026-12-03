@@ -7,55 +7,36 @@ struct BiliPlayerViewRenderState {
     let showsActivePlaybackControls: Bool
     let showsPlayerLoadingChrome: Bool
     let showsInlineLoadingProgress: Bool
-
     init(
-        context: BiliPlayerViewRenderContext,
-        verticalSizeClass: UserInterfaceSizeClass?,
-        containerSize: CGSize = .zero,
+        context: BiliPlayerViewRenderContext, verticalSizeClass: UserInterfaceSizeClass?, containerSize: CGSize = .zero,
         horizontalSizeClass: UserInterfaceSizeClass? = nil
     ) {
         controlMetrics = Self.makeControlMetrics(
-            configuration: context.configuration,
-            verticalSizeClass: verticalSizeClass,
-            containerSize: containerSize,
-            horizontalSizeClass: horizontalSizeClass
-        )
+            configuration: context.configuration, verticalSizeClass: verticalSizeClass, containerSize: containerSize,
+            horizontalSizeClass: horizontalSizeClass)
         visibilityActions = BiliPlayerPlaybackControlsVisibilityActions(
-            playbackControlsVisibility: context.playbackControlsVisibility,
-            configuration: context.configuration
-        )
+            playbackControlsVisibility: context.playbackControlsVisibility, configuration: context.configuration)
         speedBoostActions = BiliPlayerSpeedBoostActions(
-            viewModel: context.viewModel,
-            surfaceState: context.surfaceState,
-            speedBoostModel: context.speedBoostModel,
-            visibilityActions: visibilityActions
-        )
-        showsActivePlaybackControls = context.configuration.showsPlaybackControls
-            && context.playbackControlsVisibility.isVisible
+            viewModel: context.viewModel, surfaceState: context.surfaceState, speedBoostModel: context.speedBoostModel,
+            visibilityActions: visibilityActions)
+        showsActivePlaybackControls =
+            context.configuration.showsPlaybackControls && context.playbackControlsVisibility.isVisible
         showsPlayerLoadingChrome = Self.makeShowsPlayerLoadingChrome(context: context)
-        showsInlineLoadingProgress = context.surfaceState.hasPresentedPlayback
+        showsInlineLoadingProgress =
+            context.surfaceState.hasPresentedPlayback
             && (context.surfaceState.isBuffering || context.surfaceState.isUserSeeking)
     }
-
     private static func makeControlMetrics(
-        configuration: BiliPlayerViewConfiguration,
-        verticalSizeClass: UserInterfaceSizeClass?,
-        containerSize: CGSize,
+        configuration: BiliPlayerViewConfiguration, verticalSizeClass: UserInterfaceSizeClass?, containerSize: CGSize,
         horizontalSizeClass: UserInterfaceSizeClass?
     ) -> PlayerNativeControlMetrics {
         PlayerNativeControlMetrics.adaptive(
-            for: containerSize,
-            horizontalSizeClass: horizontalSizeClass,
-            verticalSizeClass: verticalSizeClass,
+            for: containerSize, horizontalSizeClass: horizontalSizeClass, verticalSizeClass: verticalSizeClass,
             isFullscreen: configuration.isFullscreenActive || configuration.presentation == .fullScreen,
             isLandscapeFullscreen: configuration.fullscreenMode?.isLandscape == true,
-            isLive: configuration.controlLayout.isLive
-        )
+            isLive: configuration.controlLayout.isLive)
     }
-
-    private static func makeShowsPlayerLoadingChrome(
-        context: BiliPlayerViewRenderContext
-    ) -> Bool {
+    private static func makeShowsPlayerLoadingChrome(context: BiliPlayerViewRenderContext) -> Bool {
         guard context.surfaceState.isPreparing || context.surfaceState.isBuffering else { return false }
         guard !context.surfaceState.hasPresentedPlayback else { return false }
         return context.configuration.showsStartupLoadingIndicator

@@ -16,13 +16,11 @@ nonisolated protocol HomeFeedSnapshotStoring: Sendable {
 /// from the main actor preserves save/clear ordering without blocking UI work.
 nonisolated final class HomeFeedSnapshotStorage: HomeFeedSnapshotStoring, @unchecked Sendable {
     static let shared = HomeFeedSnapshotStorage()
-
     private struct PendingSave {
         let revision: UInt64
         let videos: [VideoItem]
         let marker: Int?
     }
-
     private let queue = DispatchQueue(label: "cc.bili.home-snapshots", qos: .utility)
     private let delay: TimeInterval
     private let read: @Sendable (HomeFeedSnapshotContext) -> HomeFeedSnapshotRestore?
@@ -30,30 +28,25 @@ nonisolated final class HomeFeedSnapshotStorage: HomeFeedSnapshotStoring, @unche
     private let removeAll: @Sendable () -> Void
     private var revision: UInt64 = 0
     private var pending: [HomeFeedSnapshotContext: PendingSave] = [:]
-
     init(
         delay: TimeInterval = 0.3,
         read: @escaping @Sendable (HomeFeedSnapshotContext) -> HomeFeedSnapshotRestore? = { context in
             HomeFeedSnapshotCache.load(
                 mode: context.mode, guestModeEnabled: context.guestModeEnabled,
-                recommendSource: context.recommendSource, accountIdentityKey: context.accountIdentityKey
-            )
+                recommendSource: context.recommendSource, accountIdentityKey: context.accountIdentityKey)
         },
         write: @escaping @Sendable ([VideoItem], HomeFeedSnapshotContext, Int?) -> Void = { videos, context, marker in
             HomeFeedSnapshotCache.save(
                 videos: videos, mode: context.mode, guestModeEnabled: context.guestModeEnabled,
                 recommendSource: context.recommendSource, accountIdentityKey: context.accountIdentityKey,
-                lastSeenMarkerIndex: marker
-            )
-        },
-        removeAll: @escaping @Sendable () -> Void = { HomeFeedSnapshotCache.clearAll() }
+                lastSeenMarkerIndex: marker)
+        }, removeAll: @escaping @Sendable () -> Void = { HomeFeedSnapshotCache.clearAll() }
     ) {
         self.delay = max(0, delay)
         self.read = read
         self.write = write
         self.removeAll = removeAll
     }
-
     func save(videos: [VideoItem], context: HomeFeedSnapshotContext, lastSeenMarkerIndex: Int?) {
         let boundedVideos = Array(videos.prefix(48))
         queue.async { [self] in
@@ -66,7 +59,6 @@ nonisolated final class HomeFeedSnapshotStorage: HomeFeedSnapshotStoring, @unche
             }
         }
     }
-
     func load(context: HomeFeedSnapshotContext) async -> HomeFeedSnapshotRestore? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
@@ -76,7 +68,6 @@ nonisolated final class HomeFeedSnapshotStorage: HomeFeedSnapshotStoring, @unche
             }
         }
     }
-
     func clear() {
         queue.async { [self] in
             pending.removeAll()
@@ -84,20 +75,13 @@ nonisolated final class HomeFeedSnapshotStorage: HomeFeedSnapshotStoring, @unche
             removeAll()
         }
     }
-
     func flushPendingSaves() {
-        queue.async { [self] in
-            for context in Array(pending.keys) { flush(context: context) }
-        }
+        queue.async { [self] in for context in Array(pending.keys) { flush(context: context) } }
     }
-
     /// Also provides a deterministic barrier for tests, without timers or sleeps.
     func waitForPendingOperations() async {
-        await withCheckedContinuation { continuation in
-            queue.async { continuation.resume() }
-        }
+        await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
     }
-
     private func flush(context: HomeFeedSnapshotContext) {
         guard let save = pending.removeValue(forKey: context) else { return }
         write(save.videos, context, save.marker)

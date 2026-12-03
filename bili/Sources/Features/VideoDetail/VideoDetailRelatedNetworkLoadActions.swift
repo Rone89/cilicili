@@ -8,12 +8,9 @@ extension VideoDetailViewModel {
         relatedLoadStartTime = CACurrentMediaTime()
         relatedElapsedMilliseconds = nil
     }
-
     func applyRelatedNetworkLoadResult(_ videos: [VideoItem]) {
         applyLoadedRelatedVideos(videos)
-        if !related.isEmpty, relatedState.isLoading {
-            relatedState = .loaded
-        }
+        if !related.isEmpty, relatedState.isLoading { relatedState = .loaded }
         relatedElapsedMilliseconds = elapsedMilliseconds(since: relatedLoadStartTime)
     }
 }

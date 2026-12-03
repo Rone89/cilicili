@@ -1,10 +1,10 @@
 import UIKit
 import XCTest
+
 @testable import bili
 
 final class PrivateMessageScrollGesturePriorityTests: XCTestCase {
-    @MainActor
-    func testMessageScrollWaitsForBothBackGesturesWithoutChangingDelegates() throws {
+    @MainActor func testMessageScrollWaitsForBothBackGesturesWithoutChangingDelegates() throws {
         let root = UIViewController()
         let conversation = UIViewController()
         let navigation = UINavigationController(rootViewController: root)
@@ -23,10 +23,8 @@ final class PrivateMessageScrollGesturePriorityTests: XCTestCase {
         let contentDelegate = content.delegate
         let edgeEnabled = edge.isEnabled
         let contentEnabled = content.isEnabled
-
         probe.prioritizeNavigationGestures()
         probe.prioritizeNavigationGestures()
-
         XCTAssertEqual(messages.recordingPan.dependencies.count, 2)
         XCTAssertTrue(messages.recordingPan.dependencies.contains { $0 === edge })
         XCTAssertTrue(messages.recordingPan.dependencies.contains { $0 === content })
@@ -36,15 +34,17 @@ final class PrivateMessageScrollGesturePriorityTests: XCTestCase {
         XCTAssertEqual(edge.isEnabled, edgeEnabled)
         XCTAssertEqual(content.isEnabled, contentEnabled)
     }
-    @MainActor
-    func testRefreshPresentationRestoresWithoutEndingAnActiveRefresh() async throws {
+    @MainActor func testRefreshPresentationRestoresWithoutEndingAnActiveRefresh() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
         let window = UIWindow(windowScene: scene)
         let controller = UIViewController()
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        defer { window.isHidden = true; previousKeyWindow?.makeKey() }
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKey()
+        }
         let scroll = UIScrollView(frame: controller.view.bounds)
         controller.view.addSubview(scroll)
         let control = UIRefreshControl()
@@ -64,9 +64,7 @@ final class PrivateMessageScrollGesturePriorityTests: XCTestCase {
         lease.restore()
         XCTAssertEqual(control.alpha, 1)
     }
-
-    @MainActor
-    func testRefreshPresentationPreservesOpacityAndRestoresReplacedControl() {
+    @MainActor func testRefreshPresentationPreservesOpacityAndRestoresReplacedControl() {
         let hidden = UIRefreshControl()
         hidden.alpha = 0.35
         let visible = UIRefreshControl()
@@ -84,14 +82,12 @@ final class PrivateMessageScrollGesturePriorityTests: XCTestCase {
     }
 }
 
-@MainActor
-private final class RecordingScrollView: UIScrollView {
+@MainActor private final class RecordingScrollView: UIScrollView {
     let recordingPan = RecordingPanGestureRecognizer()
     override var panGestureRecognizer: UIPanGestureRecognizer { recordingPan }
 }
 
-@MainActor
-private final class RecordingPanGestureRecognizer: UIPanGestureRecognizer {
+@MainActor private final class RecordingPanGestureRecognizer: UIPanGestureRecognizer {
     var dependencies = [UIGestureRecognizer]()
     override func require(toFail otherGestureRecognizer: UIGestureRecognizer) {
         dependencies.append(otherGestureRecognizer)

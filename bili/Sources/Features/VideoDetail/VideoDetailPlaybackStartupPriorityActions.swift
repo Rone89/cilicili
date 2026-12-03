@@ -6,12 +6,9 @@ extension VideoDetailViewModel {
         let targetPreferredQuality = targetPlaybackPreferredQuality
         let cdnPreference = libraryStore.effectivePlaybackCDNPreference
         let currentDetail = detail
-
         await VideoPreloadCenter.shared.updatePlaybackPreferences(
-            preferredQuality: preferredQuality,
-            targetPreferredQuality: targetPreferredQuality,
-            cdnPreference: cdnPreference
-        )
+            preferredQuality: preferredQuality, targetPreferredQuality: targetPreferredQuality,
+            cdnPreference: cdnPreference)
         await VideoPreloadCenter.shared.prioritizePlayback(for: currentDetail)
     }
 }

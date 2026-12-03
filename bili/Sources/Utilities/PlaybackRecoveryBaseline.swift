@@ -3,10 +3,7 @@ import Foundation
 /// Diagnostic evidence only. A loaded player range does not establish disk-cache
 /// reuse, CDN availability, or that a target frame has reached the display.
 nonisolated struct PlaybackRecoveryBaseline: Equatable, Sendable {
-    enum BufferState: String, Sendable {
-        case covered, uncovered, unknown
-    }
-
+    enum BufferState: String, Sendable { case covered, uncovered, unknown }
     let sampleID: String
     let build: String
     let requestedTargetTime: Double?
@@ -14,14 +11,9 @@ nonisolated struct PlaybackRecoveryBaseline: Equatable, Sendable {
     let networkClass: String
     let bufferState: BufferState
     let bufferAheadSeconds: Double?
-
     init(
-        sampleID: String = UUID().uuidString,
-        build: String = "-",
-        mode: String,
-        networkClass: String,
-        targetTime: Double?,
-        ranges: [PlayerBufferedRange]?
+        sampleID: String = UUID().uuidString, build: String = "-", mode: String, networkClass: String,
+        targetTime: Double?, ranges: [PlayerBufferedRange]?
     ) {
         self.sampleID = sampleID
         self.build = build
@@ -33,9 +25,8 @@ nonisolated struct PlaybackRecoveryBaseline: Equatable, Sendable {
             bufferAheadSeconds = nil
             return
         }
-        let valid = ranges.filter {
-            $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start
-        }.sorted { $0.start < $1.start }
+        let valid = ranges.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start }.sorted
+        { $0.start < $1.start }
         // An empty observed list means no loaded range; malformed evidence is unknown.
         guard valid.count == ranges.count else {
             bufferState = .unknown
@@ -55,14 +46,11 @@ nonisolated struct PlaybackRecoveryBaseline: Equatable, Sendable {
         bufferState = .covered
         bufferAheadSeconds = end - targetTime
     }
-
     var diagnosticText: String {
-        let ahead = bufferAheadSeconds.map {
-            String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), $0)
-        } ?? "-"
-        let target = requestedTargetTime.map {
-            String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), $0)
-        } ?? "-"
+        let ahead =
+            bufferAheadSeconds.map { String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), $0) } ?? "-"
+        let target =
+            requestedTargetTime.map { String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), $0) } ?? "-"
         return "sampleID=\(sampleID) sampleBuild=\(build) mode=\(mode) networkClass=\(networkClass)"
             + " requestedTargetSeconds=\(target) targetLoadedRange=\(bufferState.rawValue) loadedAheadSeconds=\(ahead)"
             + " bufferEvidence=avPlayerLoadedTimeRanges mediaCacheState=unknown"

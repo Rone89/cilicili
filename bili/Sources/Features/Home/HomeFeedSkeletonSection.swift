@@ -3,19 +3,13 @@ import SwiftUI
 struct HomeFeedSkeletonSection: View {
     let metrics: HomeFeedLayoutMetrics
     var viewportHeight: CGFloat? = nil
-
     var body: some View {
         SkeletonLoadingContainer {
             if metrics.mode.isDoubleColumn {
                 LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
-                    ForEach(0..<itemCount, id: \.self) { _ in
-                        VideoFeedSkeletonCard(style: .grid)
-                    }
-                }
-                .adaptiveCenteredFeedContainer(
-                    maxWidth: metrics.maxContentWidth,
-                    horizontalInset: metrics.feedHorizontalPadding
-                )
+                    ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: .grid) }
+                }.adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth, horizontalInset: metrics.feedHorizontalPadding)
             } else if metrics.mode == .borderedSingleColumn {
                 Group {
                     if metrics.singleColumnColumns.count > 1 {
@@ -24,9 +18,7 @@ struct HomeFeedSkeletonSection: View {
                                 VideoFeedSkeletonCard(
                                     style: .borderedSingleColumn(
                                         coverSize: metrics.borderedSingleColumnCoverSize
-                                            ?? CGSize(width: 140, height: 88)
-                                    )
-                                )
+                                            ?? CGSize(width: 140, height: 88)))
                             }
                         }
                     } else {
@@ -35,47 +27,33 @@ struct HomeFeedSkeletonSection: View {
                                 VideoFeedSkeletonCard(
                                     style: .borderedSingleColumn(
                                         coverSize: metrics.borderedSingleColumnCoverSize
-                                            ?? CGSize(width: 140, height: 88)
-                                    )
-                                )
+                                            ?? CGSize(width: 140, height: 88)))
                             }
                         }
                     }
-                }
-                .adaptiveCenteredFeedContainer(
-                    maxWidth: metrics.maxContentWidth,
-                    horizontalInset: metrics.singleColumnHorizontalPadding
-                )
+                }.adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth, horizontalInset: metrics.singleColumnHorizontalPadding)
             } else {
                 Group {
                     if metrics.singleColumnColumns.count > 1 {
                         LazyVGrid(columns: metrics.singleColumnColumns, spacing: metrics.singleColumnGridSpacing) {
-                            ForEach(0..<itemCount, id: \.self) { _ in
-                                VideoFeedSkeletonCard(style: .singleColumn)
-                            }
+                            ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: .singleColumn) }
                         }
                     } else {
                         LazyVStack(spacing: 0) {
-                            ForEach(0..<itemCount, id: \.self) { _ in
-                                VideoFeedSkeletonCard(style: .singleColumn)
-                            }
+                            ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: .singleColumn) }
                         }
                     }
-                }
-                .adaptiveCenteredFeedContainer(
-                    maxWidth: metrics.maxContentWidth,
-                    horizontalInset: metrics.singleColumnHorizontalPadding
-                )
+                }.adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth, horizontalInset: metrics.singleColumnHorizontalPadding)
             }
-        }
-        .allowsHitTesting(false)
+        }.allowsHitTesting(false)
     }
-
     private var itemCount: Int {
         // Other screens keep their existing preview counts. Home supplies its viewport.
-        let columns = metrics.mode.isDoubleColumn
-            ? max(metrics.doubleColumns.count, 1)
-            : max(metrics.singleColumnColumns.count, 1)
+        let columns =
+            metrics.mode.isDoubleColumn
+            ? max(metrics.doubleColumns.count, 1) : max(metrics.singleColumnColumns.count, 1)
         guard let viewportHeight else {
             return metrics.mode.isDoubleColumn ? max(6, columns * 3) : (metrics.mode == .borderedSingleColumn ? 5 : 3)
         }

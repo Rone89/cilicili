@@ -1,14 +1,8 @@
 import Foundation
 
-@MainActor
-struct VideoDetailViewModelHolderCleanupActions {
+@MainActor struct VideoDetailViewModelHolderCleanupActions {
     let viewModel: VideoDetailViewModel
-
     func makeCleanupPlayback() -> @Sendable () -> Void {
-        { [viewModel] in
-            Task { @MainActor [viewModel] in
-                viewModel.stopPlaybackForDeallocation()
-            }
-        }
+        { [viewModel] in Task { @MainActor [viewModel] in viewModel.stopPlaybackForDeallocation() } }
     }
 }

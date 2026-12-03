@@ -8,29 +8,15 @@ final class AccountMessageModelsTests: XCTestCase {
         calendar.timeZone = .current
         let date = calendar.date(from: DateComponents(year: 2026, month: 7, day: 9, hour: 17))!
         let expected = "2026-07-09 17:00"
-
         XCTAssertEqual(BiliFormatters.accountMessageDateTime(date), expected)
-
         let session = AccountPrivateMessageSession(
-            talkerID: 1,
-            actor: AccountMessageActor(mid: 1, name: "用户", avatarURLString: nil),
-            preview: "消息",
-            timestamp: date,
-            unreadCount: 0,
-            lastMessageSequence: nil,
-            isPinned: false,
-            isMuted: false
-        )
+            talkerID: 1, actor: AccountMessageActor(mid: 1, name: "用户", avatarURLString: nil), preview: "消息",
+            timestamp: date, unreadCount: 0, lastMessageSequence: nil, isPinned: false, isMuted: false)
         let follower = AccountMessageFollower(
-            actor: AccountMessageActor(mid: 2, name: "粉丝", avatarURLString: nil),
-            sign: nil,
-            followedAt: date
-        )
-
+            actor: AccountMessageActor(mid: 2, name: "粉丝", avatarURLString: nil), sign: nil, followedAt: date)
         XCTAssertEqual(session.displayTime, expected)
         XCTAssertEqual(follower.displayTime, expected)
     }
-
     func testUnreadSummaryDecodesAllNotificationKinds() throws {
         let summary = try AccountMessagePayloadDecoder.unreadSummary(
             from: data(
@@ -39,9 +25,7 @@ final class AccountMessageModelsTests: XCTestCase {
                   "code": 0,
                   "data": { "reply": 7, "at": "3", "like": 12, "sys_msg": 2 }
                 }
-                """
-            ))
-
+                """))
         XCTAssertEqual(summary.reply, 7)
         XCTAssertEqual(summary.mention, 3)
         XCTAssertEqual(summary.like, 12)
@@ -49,7 +33,6 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertEqual(summary.total, 24)
         XCTAssertEqual(summary.badgeText(), "24")
     }
-
     func testPrivateMessageUnreadUsesVisibleSessionCounts() throws {
         let count = try AccountMessagePayloadDecoder.privateMessageUnreadCount(
             from: data(
@@ -66,12 +49,9 @@ final class AccountMessageModelsTests: XCTestCase {
                     "unfollow_unread": 90
                   }
                 }
-                """
-            ))
-
+                """))
         XCTAssertEqual(count, 5)
     }
-
     func testAccountMessageEmotePanelDecodesInlineEmotes() throws {
         let emotes = try AccountMessagePayloadDecoder.accountMessageInlineEmotes(
             from: data(
@@ -87,13 +67,10 @@ final class AccountMessageModelsTests: XCTestCase {
                     }]
                   }
                 }
-                """
-            ))
-
+                """))
         XCTAssertEqual(emotes.keys.sorted(), ["[doge]", "[赞]"])
         XCTAssertEqual(emotes["[doge]"]?.displayURL, "https://i0.hdslb.com/emote/doge.png")
     }
-
     func testReplyPageDecodesCursorAndNativeVideoLink() throws {
         let page = try AccountMessagePayloadDecoder.page(
             category: .reply,
@@ -119,11 +96,7 @@ final class AccountMessageModelsTests: XCTestCase {
                     }]
                   }
                 }
-                """
-            ),
-            pageSize: 20
-        )
-
+                """), pageSize: 20)
         let item = try XCTUnwrap(page.items.first)
         XCTAssertEqual(item.title, "测试用户 回复了你")
         XCTAssertEqual(item.body, "这条回复内容")
@@ -132,12 +105,10 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertEqual(item.primaryOwner?.mid, 123)
         XCTAssertEqual(item.count, 1)
         XCTAssertEqual(item.routeURL?.absoluteString, "https://www.bilibili.com/video/BV1TestReply")
-        XCTAssertEqual(
-            page.nextCursor, AccountMessageCursor(id: 81, timestamp: 1_720_000_000, isEnd: false))
+        XCTAssertEqual(page.nextCursor, AccountMessageCursor(id: 81, timestamp: 1_720_000_000, isEnd: false))
         XCTAssertEqual(page.lastViewAt, Date(timeIntervalSince1970: 1_720_000_050))
         XCTAssertTrue(page.hasMore)
     }
-
     func testReplyPageFallsBackAndDeduplicatesReplyContexts() throws {
         let page = try AccountMessagePayloadDecoder.page(
             category: .reply,
@@ -158,16 +129,11 @@ final class AccountMessageModelsTests: XCTestCase {
                     }]
                   }
                 }
-                """
-            ),
-            pageSize: 20
-        )
-
+                """), pageSize: 20)
         let item = try XCTUnwrap(page.items.first)
         XCTAssertEqual(item.body, "我的原评论")
         XCTAssertEqual(item.contextLines, [])
     }
-
     func testLikePagePreservesLatestItemsAndRemovesDuplicates() throws {
         let page = try AccountMessagePayloadDecoder.page(
             category: .like,
@@ -207,11 +173,7 @@ final class AccountMessageModelsTests: XCTestCase {
                     }
                   }
                 }
-                """
-            ),
-            pageSize: 1
-        )
-
+                """), pageSize: 1)
         XCTAssertEqual(page.items.count, 2)
         XCTAssertTrue(page.items[0].isLatest)
         XCTAssertTrue(page.items[0].isLikeNotificationMuted)
@@ -221,7 +183,6 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertEqual(page.items[1].body, "赞了你的动态")
         XCTAssertTrue(page.hasMore)
     }
-
     func testLikeDetailDecodesUsersAndPagination() throws {
         let page = try AccountMessagePayloadDecoder.likeDetail(
             from: data(
@@ -237,16 +198,13 @@ final class AccountMessageModelsTests: XCTestCase {
                     }]
                   }
                 }
-                """
-            ))
-
+                """))
         XCTAssertEqual(page.title, "被点赞的内容")
         XCTAssertEqual(page.items.first?.actor.mid, 456)
         XCTAssertEqual(page.items.first?.actor.avatarURLString, "https://i0.hdslb.com/user.jpg")
         XCTAssertEqual(page.nextLastMID, 456)
         XCTAssertTrue(page.hasMore)
     }
-
     func testSystemPageExtractsWebLinkAndStopsAtShortPage() throws {
         let page = try AccountMessagePayloadDecoder.page(
             category: .system,
@@ -262,18 +220,13 @@ final class AccountMessageModelsTests: XCTestCase {
                     "time_at": "2026-07-23 12:00:00"
                   }]
                 }
-                """
-            ),
-            pageSize: 20
-        )
-
+                """), pageSize: 20)
         let item = try XCTUnwrap(page.items.first)
         XCTAssertEqual(item.body, "通知正文")
         XCTAssertEqual(item.routeURL?.absoluteString, "https://www.bilibili.com/video/BV1System")
         XCTAssertEqual(page.nextCursor?.id, 230)
         XCTAssertFalse(page.hasMore)
     }
-
     func testFollowersDecodeRecentAccountFollowers() throws {
         let payload = data(
             """
@@ -290,9 +243,7 @@ final class AccountMessageModelsTests: XCTestCase {
                 }]
               }
             }
-            """
-        )
-
+            """)
         let firstPage = try AccountMessagePayloadDecoder.followers(from: payload, page: 1, pageSize: 1)
         let follower = try XCTUnwrap(firstPage.items.first)
         XCTAssertEqual(follower.actor.mid, 24_680)
@@ -301,31 +252,20 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertEqual(follower.followedAt, Date(timeIntervalSince1970: 1_720_000_300))
         XCTAssertEqual(firstPage.total, 2)
         XCTAssertTrue(firstPage.hasMore)
-
         let secondPage = try AccountMessagePayloadDecoder.followers(from: payload, page: 2, pageSize: 1)
         XCTAssertFalse(secondPage.hasMore)
     }
-
     func testSystemRichTextBuildsNativeWebVideoAndDynamicLinks() {
         let segments = AccountMessageRichTextParser.segments(
-            from: "查看 #{视频}{bilibili://video/BV1RichText}、https://www.bilibili.com、【av12345】和（67890）"
-        )
-
-        XCTAssertEqual(
-            segments.map(\.text).joined(),
-            "查看 视频、网页链接、【av12345】和查看动态"
-        )
+            from: "查看 #{视频}{bilibili://video/BV1RichText}、https://www.bilibili.com、【av12345】和（67890）")
+        XCTAssertEqual(segments.map(\.text).joined(), "查看 视频、网页链接、【av12345】和查看动态")
         XCTAssertEqual(
             segments.compactMap(\.url).map(\.absoluteString),
             [
-                "https://www.bilibili.com/video/BV1RichText",
-                "https://www.bilibili.com",
-                "https://www.bilibili.com/video/av12345",
-                "https://t.bilibili.com/67890",
-            ]
-        )
+                "https://www.bilibili.com/video/BV1RichText", "https://www.bilibili.com",
+                "https://www.bilibili.com/video/av12345", "https://t.bilibili.com/67890",
+            ])
     }
-
     func testPrivateMessageSessionsDecodeUsersPreviewAndUnreadState() throws {
         let sessionData = data(
             """
@@ -349,8 +289,7 @@ final class AccountMessageModelsTests: XCTestCase {
                 }]
               }
             }
-            """
-        )
+            """)
         let userData = data(
             """
             {
@@ -362,17 +301,11 @@ final class AccountMessageModelsTests: XCTestCase {
                 }
               }
             }
-            """
-        )
-
-        XCTAssertEqual(
-            try AccountMessagePayloadDecoder.privateMessageTalkerIDs(from: sessionData), [123])
+            """)
+        XCTAssertEqual(try AccountMessagePayloadDecoder.privateMessageTalkerIDs(from: sessionData), [123])
         let actors = try AccountMessagePayloadDecoder.privateMessageActors(from: userData)
         let sessions = try AccountMessagePayloadDecoder.privateMessageSessions(
-            from: sessionData,
-            actors: actors,
-            currentUserMID: 999
-        )
+            from: sessionData, actors: actors, currentUserMID: 999)
         let session = try XCTUnwrap(sessions.first)
         XCTAssertEqual(session.actor.name, "私信用户")
         XCTAssertEqual(session.actor.avatarURLString, "https://i0.hdslb.com/private.jpg")
@@ -382,7 +315,6 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertTrue(session.isPinned)
         XCTAssertTrue(session.isMuted)
     }
-
     func testPrivateMessagesDecodeBubblesLinksAndHistoryCursor() throws {
         let page = try AccountMessagePayloadDecoder.privateMessages(
             from: data(
@@ -415,11 +347,7 @@ final class AccountMessageModelsTests: XCTestCase {
                     ]
                   }
                 }
-                """
-            ),
-            currentUserMID: 999
-        )
-
+                """), currentUserMID: 999)
         XCTAssertEqual(page.items.map(\.sequence), [11, 12])
         XCTAssertEqual(page.items[0].text, "[图片]")
         XCTAssertEqual(page.items[0].messageKey, 11_001)
@@ -428,14 +356,12 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertTrue(page.items[0].canReport)
         XCTAssertEqual(page.items[1].text, "分享的视频")
         XCTAssertEqual(page.items[1].messageKey, 12_001)
-        XCTAssertEqual(
-            page.items[1].routeURL?.absoluteString, "https://www.bilibili.com/video/BV1Private")
+        XCTAssertEqual(page.items[1].routeURL?.absoluteString, "https://www.bilibili.com/video/BV1Private")
         XCTAssertTrue(page.items[1].isOutgoing)
         XCTAssertTrue(page.items[1].canWithdraw)
         XCTAssertTrue(page.hasMore)
         XCTAssertEqual(page.nextEndSequence, 11)
     }
-
     func testPrivateMessagesFilterWithdrawalEventsAndHideWithdrawnContent() throws {
         let page = try AccountMessagePayloadDecoder.privateMessages(
             from: data(
@@ -468,11 +394,7 @@ final class AccountMessageModelsTests: XCTestCase {
                     ]
                   }
                 }
-                """
-            ),
-            currentUserMID: 999
-        )
-
+                """), currentUserMID: 999)
         XCTAssertEqual(page.items.count, 1)
         XCTAssertEqual(page.items[0].messageKey, 88_001)
         XCTAssertEqual(page.items[0].text, "[消息已撤回]")
@@ -482,7 +404,6 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertFalse(page.items[0].canWithdraw)
         XCTAssertFalse(page.items[0].canReport)
     }
-
     func testPrivateImageUploadDecodesDimensionsAndSize() throws {
         let upload = try AccountMessagePayloadDecoder.privateMessageImageUpload(
             from: data(
@@ -496,15 +417,12 @@ final class AccountMessageModelsTests: XCTestCase {
                     "img_size": "512.5"
                   }
                 }
-                """
-            ))
-
+                """))
         XCTAssertEqual(upload.url, "https://i0.hdslb.com/bfs/im/test.jpg")
         XCTAssertEqual(upload.width, 1_920)
         XCTAssertEqual(upload.height, 1_080)
         XCTAssertEqual(upload.size, 512.5)
     }
-
     func testPrivateMessagesInferCommonCardLinksAndContent() throws {
         let page = try AccountMessagePayloadDecoder.privateMessages(
             from: data(
@@ -553,154 +471,103 @@ final class AccountMessageModelsTests: XCTestCase {
                     ]
                   }
                 }
-                """#
-            ),
-            currentUserMID: 999
-        )
-
+                """#), currentUserMID: 999)
         XCTAssertEqual(page.items[0].text, "活动通知\n通知正文")
         XCTAssertEqual(page.items[0].routeURL?.absoluteString, "https://space.bilibili.com/123")
-        XCTAssertEqual(
-            page.items[1].routeURL?.absoluteString, "https://www.bilibili.com/video/BV1CardTest")
+        XCTAssertEqual(page.items[1].routeURL?.absoluteString, "https://www.bilibili.com/video/BV1CardTest")
         XCTAssertEqual(page.items[2].text, "专栏标题\n专栏摘要")
         XCTAssertEqual(page.items[2].imageURLString, "https://i0.hdslb.com/article.jpg")
         XCTAssertEqual(page.items[2].routeURL?.absoluteString, "https://www.bilibili.com/read/cv987")
         XCTAssertEqual(page.items[3].text, "正在直播\n主播 · 直播")
         XCTAssertEqual(page.items[3].routeURL?.absoluteString, "https://live.bilibili.com/2468")
         XCTAssertEqual(page.items[4].text, "视频合集\n第一条视频")
-        XCTAssertEqual(
-            page.items[4].routeURL?.absoluteString, "https://www.bilibili.com/video/BV1GroupTest")
+        XCTAssertEqual(page.items[4].routeURL?.absoluteString, "https://www.bilibili.com/video/BV1GroupTest")
         XCTAssertEqual(page.items[5].text, "提示一\n提示二")
     }
-
     func testNativeLinksResolveToExistingAppRoutes() {
         XCTAssertEqual(
             AccountMessageLinkResolver.resolve(nativeURI: "bilibili://video/av12345", webURLString: nil)?
-                .absoluteString,
-            "https://www.bilibili.com/video/av12345"
-        )
+                .absoluteString, "https://www.bilibili.com/video/av12345")
         XCTAssertEqual(
-            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://live/12345", webURLString: nil)?
-                .absoluteString,
-            "https://live.bilibili.com/12345"
-        )
+            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://live/12345", webURLString: nil)?.absoluteString,
+            "https://live.bilibili.com/12345")
         XCTAssertEqual(
-            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://space/67890", webURLString: nil)?
-                .absoluteString,
-            "https://space.bilibili.com/67890"
-        )
+            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://space/67890", webURLString: nil)?.absoluteString,
+            "https://space.bilibili.com/67890")
         XCTAssertEqual(
-            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://dynamic/9988", webURLString: nil)?
-                .absoluteString,
-            "https://t.bilibili.com/9988"
-        )
+            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://dynamic/9988", webURLString: nil)?.absoluteString,
+            "https://t.bilibili.com/9988")
         XCTAssertEqual(
-            AccountMessageLinkResolver.resolve(
-                nativeURI: "bilibili://pgc/season/ep/246810", webURLString: nil)?.absoluteString,
-            "https://www.bilibili.com/bangumi/play/ep246810"
-        )
+            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://pgc/season/ep/246810", webURLString: nil)?
+                .absoluteString, "https://www.bilibili.com/bangumi/play/ep246810")
         XCTAssertEqual(
-            AccountMessageLinkResolver.resolve(
-                nativeURI: "bilibili://article/40679479", webURLString: nil)?.absoluteString,
-            "https://www.bilibili.com/read/cv40679479"
-        )
-        XCTAssertNil(
-            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://unsupported/1", webURLString: nil))
+            AccountMessageLinkResolver.resolve(nativeURI: "bilibili://article/40679479", webURLString: nil)?
+                .absoluteString, "https://www.bilibili.com/read/cv40679479")
+        XCTAssertNil(AccountMessageLinkResolver.resolve(nativeURI: "bilibili://unsupported/1", webURLString: nil))
     }
-
     func testNativeCommentDetailLinkResolvesVideoReply() {
         let url = AccountMessageLinkResolver.resolve(
-            nativeURI: "bilibili://comment/detail/1/12345/67890?anchor=13579",
-            webURLString: nil
-        )
-
+            nativeURI: "bilibili://comment/detail/1/12345/67890?anchor=13579", webURLString: nil)
         XCTAssertEqual(
             url?.absoluteString,
-            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579"
-        )
+            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579")
     }
-
     func testH5CommentLinkResolvesVideoReply() {
         let url = AccountMessageLinkResolver.resolve(
             nativeURI: nil,
             webURLString:
-                "https://www.bilibili.com/h5/comment/sub?oid=12345&pageType=1&root=67890&comment_secondary_id=13579"
-        )
-
+                "https://www.bilibili.com/h5/comment/sub?oid=12345&pageType=1&root=67890&comment_secondary_id=13579")
         XCTAssertEqual(
             url?.absoluteString,
-            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579"
-        )
+            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579")
     }
-
     func testNativeCommentTargetsCoverDynamicArticleAndOpus() throws {
         let dynamic = try XCTUnwrap(
-            AccountMessageLink(
-                nativeURI: "bilibili://comment/detail/11/9988/67890?anchor=13579"
-            ).commentTarget)
+            AccountMessageLink(nativeURI: "bilibili://comment/detail/11/9988/67890?anchor=13579").commentTarget)
         XCTAssertEqual(dynamic.type, 11)
         XCTAssertEqual(dynamic.oid, "9988")
         XCTAssertEqual(dynamic.rootID, 67_890)
         XCTAssertEqual(dynamic.secondaryID, 13_579)
         XCTAssertEqual(dynamic.originalURL?.absoluteString, "https://t.bilibili.com/9988")
-
         let article = try XCTUnwrap(
-            AccountMessageLink(
-                nativeURI: "bilibili://comment/detail/12/40679479/24680"
-            ).commentTarget)
+            AccountMessageLink(nativeURI: "bilibili://comment/detail/12/40679479/24680").commentTarget)
         XCTAssertEqual(article.type, 12)
         XCTAssertEqual(article.originalURL?.absoluteString, "https://www.bilibili.com/read/cv40679479")
-
         let opus = try XCTUnwrap(
-            AccountMessageLink(
-                nativeURI: "bilibili://comment/detail/22/112233/445566"
-            ).commentTarget)
+            AccountMessageLink(nativeURI: "bilibili://comment/detail/22/112233/445566").commentTarget)
         XCTAssertEqual(opus.type, 22)
         XCTAssertEqual(opus.originalURL?.absoluteString, "https://www.bilibili.com/opus/112233")
     }
-
     func testH5CommentTargetKeepsNonVideoCommentType() throws {
         let target = try XCTUnwrap(
             AccountMessageLink(
                 webURLString:
                     "https://www.bilibili.com/h5/comment/sub?oid=9988&type=17&root=67890&comment_secondary_id=13579"
             ).commentTarget)
-
         XCTAssertEqual(target.type, 17)
         XCTAssertEqual(target.oid, "9988")
         XCTAssertEqual(target.rootID, 67_890)
         XCTAssertEqual(target.secondaryID, 13_579)
         XCTAssertEqual(target.originalURL?.absoluteString, "https://t.bilibili.com/9988")
     }
-
     func testNativeVideoCommentLinkPreservesCommentAnchor() throws {
         let url = AccountMessageLinkResolver.resolve(
-            nativeURI: "bilibili://video/12345/?comment_root_id=67890&comment_secondary_id=13579",
-            webURLString: nil
-        )
-
+            nativeURI: "bilibili://video/12345/?comment_root_id=67890&comment_secondary_id=13579", webURLString: nil)
         XCTAssertEqual(
             url?.absoluteString,
-            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579"
-        )
+            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579")
         XCTAssertEqual(
             AppLinkRouter.commentAnchor(for: try XCTUnwrap(url)),
-            VideoCommentAnchor(rootID: 67_890, secondaryID: 13_579)
-        )
+            VideoCommentAnchor(rootID: 67_890, secondaryID: 13_579))
     }
-
     func testWebVideoLinkKeepsCommentAnchorFromNativeURI() {
         let url = AccountMessageLinkResolver.resolve(
             nativeURI: "bilibili://video/12345/?comment_root_id=67890&comment_secondary_id=13579",
-            webURLString: "https://www.bilibili.com/video/av12345"
-        )
-
+            webURLString: "https://www.bilibili.com/video/av12345")
         XCTAssertEqual(
             url?.absoluteString,
-            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579"
-        )
+            "https://www.bilibili.com/video/av12345?comment_root_id=67890&comment_secondary_id=13579")
     }
-
     func testCommentPageDecodesRootComment() throws {
         let page = try JSONDecoder().decode(
             CommentPage.self,
@@ -720,43 +587,21 @@ final class AccountMessageModelsTests: XCTestCase {
                     "content": { "message": "回复内容" }
                   }]
                 }
-                """
-            )
-        )
-
+                """))
         XCTAssertEqual(page.root?.id, 67_890)
         XCTAssertEqual(page.replies?.first?.id, 13_579)
     }
-
     func testAppendingPagesDoesNotDuplicateRows() {
         let first = sampleItem(id: "one")
         let second = sampleItem(id: "two")
         XCTAssertEqual(
-            AccountMessageCenterViewModel.appendingUnique([first, second], to: [first]).map(\.id),
-            ["one", "two"]
-        )
+            AccountMessageCenterViewModel.appendingUnique([first, second], to: [first]).map(\.id), ["one", "two"])
     }
-
-    private func data(_ json: String) -> Data {
-        Data(json.utf8)
-    }
-
+    private func data(_ json: String) -> Data { Data(json.utf8) }
     private func sampleItem(id: String) -> AccountMessageItem {
         AccountMessageItem(
-            id: id,
-            serverID: 1,
-            category: .reply,
-            actors: [],
-            count: 1,
-            title: "测试",
-            body: "测试",
-            contextLines: [],
-            timestamp: nil,
-            timestampText: nil,
-            coverURLString: nil,
-            link: AccountMessageLink(),
-            isLatest: false,
-            noticeState: nil
-        )
+            id: id, serverID: 1, category: .reply, actors: [], count: 1, title: "测试", body: "测试", contextLines: [],
+            timestamp: nil, timestampText: nil, coverURLString: nil, link: AccountMessageLink(), isLatest: false,
+            noticeState: nil)
     }
 }

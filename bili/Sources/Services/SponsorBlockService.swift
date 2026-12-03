@@ -2,7 +2,6 @@ import Foundation
 
 struct SponsorBlockSegment: Identifiable, Codable, Equatable, Sendable {
     var id: String { uuid }
-
     let uuid: String
     let category: String
     let actionType: String
@@ -10,33 +9,19 @@ struct SponsorBlockSegment: Identifiable, Codable, Equatable, Sendable {
     let endTime: TimeInterval
     let videoDuration: TimeInterval?
     let votes: Int?
-
-    var isSkippable: Bool {
-        actionType.lowercased() == "skip" && endTime > startTime
-    }
-
+    var isSkippable: Bool { actionType.lowercased() == "skip" && endTime > startTime }
     var title: String {
         switch category.lowercased() {
-        case "sponsor":
-            return "赞助"
-        case "selfpromo":
-            return "推广"
-        case "interaction":
-            return "互动提醒"
-        case "intro":
-            return "开场"
-        case "outro":
-            return "片尾"
-        case "preview":
-            return "预览"
-        case "padding":
-            return "填充"
-        case "filler":
-            return "离题"
-        case "music_offtopic":
-            return "非音乐"
-        default:
-            return "空降片段"
+        case "sponsor": return "赞助"
+        case "selfpromo": return "推广"
+        case "interaction": return "互动提醒"
+        case "intro": return "开场"
+        case "outro": return "片尾"
+        case "preview": return "预览"
+        case "padding": return "填充"
+        case "filler": return "离题"
+        case "music_offtopic": return "非音乐"
+        default: return "空降片段"
         }
     }
 }
@@ -51,23 +36,18 @@ final class SponsorBlockService: @unchecked Sendable {
     private let baseURL: URL
     private let session: URLSession
     private let retryDelay: Duration
-
     init(
-        baseURL: URL = URL(string: "https://www.bsbsb.top")!,
-        session: URLSession = .shared,
+        baseURL: URL = URL(string: "https://www.bsbsb.top")!, session: URLSession = .shared,
         retryDelay: Duration = .seconds(1)
     ) {
         self.baseURL = baseURL
         self.session = session
         self.retryDelay = retryDelay
     }
-
     func fetchSkipSegments(bvid: String, cid: Int) async throws -> [SponsorBlockSegment] {
         for attempt in 0..<3 {
             try Task.checkCancellation()
-            do {
-                return try await fetchSkipSegmentsOnce(bvid: bvid, cid: cid)
-            } catch {
+            do { return try await fetchSkipSegmentsOnce(bvid: bvid, cid: cid) } catch {
                 try Task.checkCancellation()
                 let retryable: Bool
                 if let error = error as? URLError {
@@ -83,52 +63,38 @@ final class SponsorBlockService: @unchecked Sendable {
         }
         throw URLError(.unknown)
     }
-
     private func fetchSkipSegmentsOnce(bvid: String, cid: Int) async throws -> [SponsorBlockSegment] {
-        guard var components = URLComponents(
-            url: baseURL.appendingPathComponent("/api/skipSegments"),
-            resolvingAgainstBaseURL: false
-        ) else {
-            throw BiliAPIError.invalidURL
-        }
+        guard
+            var components = URLComponents(
+                url: baseURL.appendingPathComponent("/api/skipSegments"), resolvingAgainstBaseURL: false)
+        else { throw BiliAPIError.invalidURL }
         components.queryItems = [
-            URLQueryItem(name: "videoID", value: bvid),
-            URLQueryItem(name: "cid", value: String(cid))
+            URLQueryItem(name: "videoID", value: bvid), URLQueryItem(name: "cid", value: String(cid)),
         ]
         guard let url = components.url else { throw BiliAPIError.invalidURL }
-
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
         request.setValue("cc.bili", forHTTPHeaderField: "Origin")
         request.setValue("cc.bili/1.0", forHTTPHeaderField: "X-Ext-Version")
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
-
         let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        if httpResponse.statusCode == 404 {
-            return []
-        }
+        guard let httpResponse = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if httpResponse.statusCode == 404 { return [] }
         guard (200...299).contains(httpResponse.statusCode) else {
-            throw BiliAPIError.api(code: httpResponse.statusCode, message: HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode))
+            throw BiliAPIError.api(
+                code: httpResponse.statusCode,
+                message: HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode))
         }
-
-        return try JSONDecoder().decode([SponsorBlockSegmentResponse].self, from: data)
-            .compactMap(SponsorBlockSegment.init(response:))
-            .filter(\.isSkippable)
-            .sorted { $0.startTime < $1.startTime }
+        return try JSONDecoder().decode([SponsorBlockSegmentResponse].self, from: data).compactMap(
+            SponsorBlockSegment.init(response:)
+        ).filter(\.isSkippable).sorted { $0.startTime < $1.startTime }
     }
-
     func reportViewed(uuid: String) async {
-        guard let components = URLComponents(
-            url: baseURL.appendingPathComponent("/api/viewedVideoSponsorTime"),
-            resolvingAgainstBaseURL: false
-        ) else {
-            return
-        }
+        guard
+            let components = URLComponents(
+                url: baseURL.appendingPathComponent("/api/viewedVideoSponsorTime"), resolvingAgainstBaseURL: false)
+        else { return }
         guard let url = components.url else { return }
-
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 8
@@ -137,7 +103,6 @@ final class SponsorBlockService: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         request.httpBody = try? JSONEncoder().encode(["UUID": uuid])
-
         _ = try? await session.data(for: request)
     }
 }
@@ -150,7 +115,6 @@ private struct SponsorBlockSegmentResponse: Decodable {
     let uuid: String
     let videoDuration: Double?
     let votes: Int?
-
     enum CodingKeys: String, CodingKey {
         case cid
         case category
@@ -162,21 +126,14 @@ private struct SponsorBlockSegmentResponse: Decodable {
     }
 }
 
-private extension SponsorBlockSegment {
-    init?(response: SponsorBlockSegmentResponse) {
+extension SponsorBlockSegment {
+    fileprivate init?(response: SponsorBlockSegmentResponse) {
         guard response.segment.count >= 2 else { return nil }
         let startTime = response.segment[0]
         let endTime = response.segment[1]
         guard startTime.isFinite, endTime.isFinite, startTime >= 0, endTime > startTime else { return nil }
-
         self.init(
-            uuid: response.uuid,
-            category: response.category,
-            actionType: response.actionType ?? "skip",
-            startTime: startTime,
-            endTime: endTime,
-            videoDuration: response.videoDuration,
-            votes: response.votes
-        )
+            uuid: response.uuid, category: response.category, actionType: response.actionType ?? "skip",
+            startTime: startTime, endTime: endTime, videoDuration: response.videoDuration, votes: response.votes)
     }
 }

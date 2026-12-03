@@ -10,17 +10,11 @@ enum CommentInteractionSettings {
     nonisolated static let secondarySheetDetentFraction: CGFloat = 0.80
 }
 
-@MainActor
-enum CommentCopyAction {
-    static func copy(_ text: String) {
-        UIPasteboard.general.string = text
-    }
-}
+@MainActor enum CommentCopyAction { static func copy(_ text: String) { UIPasteboard.general.string = text } }
 
 private struct CommentCopyContextMenu: ViewModifier {
     let text: String?
     let title: String
-
     func body(content: Content) -> some View {
         if let copyText = text?.commentCopyText {
             content.contextMenu {
@@ -37,34 +31,16 @@ private struct CommentCopyContextMenu: ViewModifier {
 }
 
 extension View {
-    func commentCopyContextMenu(
-        text: String?,
-        title: String
-    ) -> some View {
-        modifier(
-            CommentCopyContextMenu(
-                text: text,
-                title: title
-            )
-        )
+    func commentCopyContextMenu(text: String?, title: String) -> some View {
+        modifier(CommentCopyContextMenu(text: text, title: title))
     }
-
     func commentActionsMenu(
-        longPressEnabled: Bool,
-        text: String?,
-        copyTitle: String,
-        replyAction: (() -> Void)?,
-        comment: Comment? = nil
+        longPressEnabled: Bool, text: String?, copyTitle: String, replyAction: (() -> Void)?, comment: Comment? = nil
     ) -> some View {
         modifier(
             CommentActionsMenu(
-                longPressEnabled: longPressEnabled,
-                text: text,
-                copyTitle: copyTitle,
-                replyAction: replyAction,
-                comment: comment
-            )
-        )
+                longPressEnabled: longPressEnabled, text: text, copyTitle: copyTitle, replyAction: replyAction,
+                comment: comment))
     }
 }
 
@@ -77,7 +53,6 @@ private struct CommentActionsMenu: ViewModifier {
     let copyTitle: String
     let replyAction: (() -> Void)?
     let comment: Comment?
-
     func body(content: Content) -> some View {
         let copyText = text?.commentCopyText
         let hasModeration = comment != nil && moderationContext != nil
@@ -108,26 +83,18 @@ private struct CommentActionsMenu: ViewModifier {
                     Button {
                         coordinator.presentShareCard(
                             CommentShareCardPayload(
-                                comments: [comment],
-                                target: moderationContext?.target,
-                                contentOwnerMID: moderationContext?.contentOwnerMID
-                            )
-                        )
+                                comments: [comment], target: moderationContext?.target,
+                                contentOwnerMID: moderationContext?.contentOwnerMID))
                     } label: {
                         Label("保存评论图片", systemImage: "photo.on.rectangle")
                     }
-                    if let replyChainProvider,
-                       (comment.rootID ?? 0) > 0,
-                       comment.rootID != comment.rpid {
+                    if let replyChainProvider, (comment.rootID ?? 0) > 0, comment.rootID != comment.rpid {
                         Button {
                             let chain = replyChainProvider(comment)
                             coordinator.presentShareCard(
                                 CommentShareCardPayload(
-                                    comments: chain.isEmpty ? [comment] : chain,
-                                    target: moderationContext?.target,
-                                    contentOwnerMID: moderationContext?.contentOwnerMID
-                                )
-                            )
+                                    comments: chain.isEmpty ? [comment] : chain, target: moderationContext?.target,
+                                    contentOwnerMID: moderationContext?.contentOwnerMID))
                         } label: {
                             Label("保存对话链图片", systemImage: "rectangle.stack")
                         }
@@ -140,21 +107,16 @@ private struct CommentActionsMenu: ViewModifier {
                     } label: {
                         Label(
                             isDisliked ? "取消点踩" : "点踩",
-                            systemImage: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown"
-                        )
+                            systemImage: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                     }
-
                     if moderationContext.canPin(comment) {
                         Button {
                             Task { await moderationContext.togglePin(comment) }
                         } label: {
                             Label(
-                                comment.isPinned ? "取消置顶" : "设为置顶",
-                                systemImage: comment.isPinned ? "pin.slash" : "pin"
-                            )
+                                comment.isPinned ? "取消置顶" : "设为置顶", systemImage: comment.isPinned ? "pin.slash" : "pin")
                         }
                     }
-
                     if moderationContext.canDelete(comment) {
                         Button(role: .destructive) {
                             if let coordinator {
@@ -193,10 +155,9 @@ private struct CommentActionsMenu: ViewModifier {
     }
 }
 
-private extension String {
-    var commentCopyText: String? {
-        let value = removingHTMLTags()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+extension String {
+    fileprivate var commentCopyText: String? {
+        let value = removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
     }
 }

@@ -5,7 +5,6 @@ struct FavoriteFolderSelectionContent: View {
     let state: LoadingState
     @Binding var selectedFolderIDs: Set<Int>
     let retry: () -> Void
-
     var body: some View {
         if folders.isEmpty && state.isLoading {
             FavoriteFolderSelectionLoadingSection()
@@ -14,10 +13,7 @@ struct FavoriteFolderSelectionContent: View {
         } else if folders.isEmpty {
             FavoriteFolderSelectionEmptySection()
         } else {
-            FavoriteFolderSelectionLoadedSection(
-                folders: folders,
-                selectedFolderIDs: $selectedFolderIDs
-            )
+            FavoriteFolderSelectionLoadedSection(folders: folders, selectedFolderIDs: $selectedFolderIDs)
         }
     }
 }

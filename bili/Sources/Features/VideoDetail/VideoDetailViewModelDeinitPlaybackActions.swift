@@ -1,15 +1,10 @@
 import Foundation
 
 extension VideoDetailViewModel {
-    nonisolated static func makeDeinitPlaybackCleanup(
-        for player: PlayerStateViewModel?
-    ) -> (@Sendable () -> Void)? {
+    nonisolated static func makeDeinitPlaybackCleanup(for player: PlayerStateViewModel?) -> (@Sendable () -> Void)? {
         guard let player else { return nil }
-        return {
-            stopPlayerAfterDeinit(player)
-        }
+        return { stopPlayerAfterDeinit(player) }
     }
-
     nonisolated static func stopPlaybackBeforeDeinit(
         playbackTransitionState: inout VideoDetailPlaybackTransitionState,
         navigationState: inout VideoDetailPlaybackNavigationState
@@ -25,14 +20,10 @@ extension VideoDetailViewModel {
         playbackTransitionState.snapshot = nil
         playbackTransitionState.fallbackCoverURL = nil
         playbackTransitionState.opacity = 0
-
         stopPlayerAfterDeinit(transitionPlayer)
     }
-
     private nonisolated static func stopPlayerAfterDeinit(_ player: PlayerStateViewModel?) {
         guard let player else { return }
-        Task { @MainActor [player] in
-            player.stop(reason: .deallocated)
-        }
+        Task { @MainActor [player] in player.stop(reason: .deallocated) }
     }
 }

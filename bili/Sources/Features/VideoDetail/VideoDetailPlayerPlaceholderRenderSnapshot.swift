@@ -6,9 +6,7 @@ struct VideoDetailPlayerPlaceholderRenderSnapshot: Equatable {
     var isDetailLoading = false
     var isDetailLoaded = false
     var failedMessage: String?
-
     init() {}
-
     init(playback: VideoDetailPlaybackRenderSnapshot) {
         playURLState = playback.playURLState
         selectedPlayVariant = playback.selectedPlayVariant

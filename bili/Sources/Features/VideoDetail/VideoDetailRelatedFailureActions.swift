@@ -18,7 +18,6 @@ extension VideoDetailViewModel {
         relatedElapsedMilliseconds = elapsedMilliseconds(since: relatedLoadStartTime)
         relatedState = .failed("相关推荐加载超时")
     }
-
     func handleRelatedLoadFailure(_ error: Error, bvid: String) async {
         guard !Task.isCancelled, detail.bvid == bvid else { return }
         if !related.isEmpty {

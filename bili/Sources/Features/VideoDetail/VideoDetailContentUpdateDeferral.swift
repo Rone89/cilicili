@@ -5,15 +5,12 @@ nonisolated enum VideoDetailFormalPerformancePolicy {
     static let navigationTraceDetail = "group=formal transition=1 freeze=1 deferred=1"
 }
 
-@MainActor
-final class VideoDetailContentUpdateGate: ObservableObject {
+@MainActor final class VideoDetailContentUpdateGate: ObservableObject {
     @Published private(set) var revision = 0
-
     private var isDeferred = false
     private var hasPendingUpdate = false
     private var isDeliveryScheduled = false
     private var deliveryGeneration = 0
-
     func receiveUpdate() {
         if isDeferred {
             hasPendingUpdate = true
@@ -26,14 +23,9 @@ final class VideoDetailContentUpdateGate: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.deliveryGeneration == generation else { return }
             self.isDeliveryScheduled = false
-            if self.isDeferred {
-                self.hasPendingUpdate = true
-            } else {
-                self.revision &+= 1
-            }
+            if self.isDeferred { self.hasPendingUpdate = true } else { self.revision &+= 1 }
         }
     }
-
     func setUpdatesDeferred(_ deferred: Bool) {
         guard isDeferred != deferred else { return }
         isDeferred = deferred
@@ -51,21 +43,14 @@ final class VideoDetailContentUpdateGate: ObservableObject {
 struct VideoDetailDeferredValue<Value> {
     private var isDeferred = false
     private var pendingValue: Value?
-
     var pendingOrNil: Value? { pendingValue }
-
-    mutating func submit(
-        _ value: Value,
-        current: Value,
-        isEquivalent: (Value, Value) -> Bool
-    ) -> Value? {
+    mutating func submit(_ value: Value, current: Value, isEquivalent: (Value, Value) -> Bool) -> Value? {
         let latest = pendingValue ?? current
         guard !isEquivalent(value, latest) else { return nil }
         guard isDeferred else { return value }
         pendingValue = value
         return nil
     }
-
     mutating func setDeferred(_ deferred: Bool) -> Value? {
         guard isDeferred != deferred else { return nil }
         isDeferred = deferred

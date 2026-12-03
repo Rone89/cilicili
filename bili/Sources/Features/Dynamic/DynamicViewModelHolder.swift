@@ -1,32 +1,21 @@
 import Combine
 
-@MainActor
-final class DynamicViewModelHolder: ObservableObject {
+@MainActor final class DynamicViewModelHolder: ObservableObject {
     @Published var viewModel: DynamicViewModel?
     private var cancellable: AnyCancellable?
     private var snapshotRefreshTask: Task<Void, Never>?
     private var lastSnapshot: DynamicRenderSnapshot?
     private var viewModels: [DynamicFeedQuery: DynamicViewModel] = [:]
     private var recentUPQueries: [DynamicFeedQuery] = []
-
-    var topUploaderStripViewModel: DynamicViewModel? {
-        viewModels[DynamicFeedQuery(kind: .all)]
-    }
-
-    init(
-        api: BiliAPIClient? = nil,
-        libraryStore: LibraryStore? = nil,
-        sessionStore: SessionStore? = nil
-    ) {
+    var topUploaderStripViewModel: DynamicViewModel? { viewModels[DynamicFeedQuery(kind: .all)] }
+    init(api: BiliAPIClient? = nil, libraryStore: LibraryStore? = nil, sessionStore: SessionStore? = nil) {
         guard let api, let libraryStore, let sessionStore else { return }
         installViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
     }
-
     func configure(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
         guard viewModel == nil else { return }
         installViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
     }
-
     func reconfigure(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
         snapshotRefreshTask?.cancel()
         snapshotRefreshTask = nil
@@ -38,17 +27,20 @@ final class DynamicViewModelHolder: ObservableObject {
         recentUPQueries = []
         installViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
     }
-
-    func selectFeed(_ kind: DynamicFeedKind, hostMID: Int? = nil, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
+    func selectFeed(
+        _ kind: DynamicFeedKind, hostMID: Int? = nil, api: BiliAPIClient, libraryStore: LibraryStore,
+        sessionStore: SessionStore
+    ) {
         let query = DynamicFeedQuery(kind: kind, hostMID: hostMID)
         guard kind != .up || (hostMID ?? 0) > 0 else { return }
         guard viewModel?.query != query else { return }
         snapshotRefreshTask?.cancel()
         snapshotRefreshTask = nil
         cancellable = nil
-        let model = viewModels[query] ?? DynamicViewModel(
-            api: api, libraryStore: libraryStore, sessionStore: sessionStore, feedKind: kind, hostMID: hostMID
-        )
+        let model =
+            viewModels[query]
+            ?? DynamicViewModel(
+                api: api, libraryStore: libraryStore, sessionStore: sessionStore, feedKind: kind, hostMID: hostMID)
         observe(model)
         if kind == .up {
             recentUPQueries.removeAll { $0 == query }
@@ -59,25 +51,16 @@ final class DynamicViewModelHolder: ObservableObject {
             }
         }
     }
-
-    private func installViewModel(
-        api: BiliAPIClient,
-        libraryStore: LibraryStore,
-        sessionStore: SessionStore
-    ) {
+    private func installViewModel(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
         let viewModel = DynamicViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
         observe(viewModel)
     }
-
     private func observe(_ viewModel: DynamicViewModel) {
         viewModels[viewModel.query] = viewModel
         self.viewModel = viewModel
         lastSnapshot = DynamicRenderSnapshot(viewModel)
-        cancellable = viewModel.objectWillChange.sink { [weak self] _ in
-            self?.scheduleSnapshotRefresh(for: viewModel)
-        }
+        cancellable = viewModel.objectWillChange.sink { [weak self] _ in self?.scheduleSnapshotRefresh(for: viewModel) }
     }
-
     private func scheduleSnapshotRefresh(for viewModel: DynamicViewModel) {
         guard snapshotRefreshTask == nil else { return }
         snapshotRefreshTask = Task { @MainActor [weak self, weak viewModel] in
@@ -90,10 +73,7 @@ final class DynamicViewModelHolder: ObservableObject {
             self.objectWillChange.send()
         }
     }
-
-    deinit {
-        snapshotRefreshTask?.cancel()
-    }
+    deinit { snapshotRefreshTask?.cancel() }
 }
 
 private struct DynamicRenderSnapshot: Equatable {
@@ -105,7 +85,6 @@ private struct DynamicRenderSnapshot: Equatable {
     let firstItemID: String?
     let lastItemID: String?
     let itemsRevision: Int
-
     init(_ viewModel: DynamicViewModel) {
         state = viewModel.state
         hasMoreItems = viewModel.hasMoreItems

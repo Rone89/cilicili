@@ -12,7 +12,6 @@ extension VideoDetailViewModel {
         cancelPlayVariantSwitchTask()
         return token
     }
-
     func beginPlayVariantSwitch(for variant: PlayVariant, token: UUID) {
         playVariantSwitchToken = token
         isSwitchingPlayQuality = true

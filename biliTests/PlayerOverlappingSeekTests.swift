@@ -1,15 +1,19 @@
 import UIKit
 import XCTest
+
 @testable import bili
 
-@MainActor
-final class PlayerOverlappingSeekTests: XCTestCase {
+@MainActor final class PlayerOverlappingSeekTests: XCTestCase {
     func testScriptedContinuousCommitsPreservePlayingIntentAndIgnoreOlderCompletions() async throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: true)
         let requests = HeldInteractiveSeeks()
         engine.interactiveSeekHandler = { await requests.seek(progress: $0, duration: $1) }
         let driver = PlayerRecoveryTestDriver(player: player, metricsID: metricsID)
-        defer { requests.finishAll(); player.stop(); _ = surface }
+        defer {
+            requests.finishAll()
+            player.stop()
+            _ = surface
+        }
         for (index, progress) in [0.4, 0.75, 0.3].enumerated() {
             driver.seek(to: progress)
             try await wait { requests.count == index + 1 }
@@ -38,13 +42,16 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         XCTAssertTrue(message.contains("mode=seekPlaying"), message)
         XCTAssertFalse(message.contains("mode=seekPaused"), message)
     }
-
     func testContinuousCommitsStartingPausedStayPaused() async throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: false)
         let requests = HeldInteractiveSeeks()
         engine.interactiveSeekHandler = { await requests.seek(progress: $0, duration: $1) }
         let driver = PlayerRecoveryTestDriver(player: player, metricsID: metricsID)
-        defer { requests.finishAll(); player.stop(); _ = surface }
+        defer {
+            requests.finishAll()
+            player.stop()
+            _ = surface
+        }
         for (index, progress) in [0.4, 0.75, 0.3].enumerated() {
             driver.seek(to: progress)
             try await wait { requests.count == index + 1 }
@@ -62,13 +69,16 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         let message = try XCTUnwrap(PlayerPerformanceStore.shared.session(for: metricsID)?.seekMessage)
         XCTAssertTrue(message.contains("mode=seekPaused"), message)
     }
-
     func testExplicitPauseWhileCommitsArePendingWinsOverOriginalPlayingIntent() async throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: true)
         let requests = HeldInteractiveSeeks()
         engine.interactiveSeekHandler = { await requests.seek(progress: $0, duration: $1) }
         let driver = PlayerRecoveryTestDriver(player: player, metricsID: metricsID)
-        defer { requests.finishAll(); player.stop(); _ = surface }
+        defer {
+            requests.finishAll()
+            player.stop()
+            _ = surface
+        }
         driver.seek(to: 0.4)
         try await wait { requests.count == 1 }
         driver.seek(to: 0.3)
@@ -83,19 +93,18 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         XCTAssertEqual(engine.pauseCallCount, 1, "An explicit user pause retains its normal audio-session semantics")
         XCTAssertEqual(engine.seekCallCount, 0, "Cancelled requests cannot issue a fallback after explicit pause")
     }
-
     func testPausedSliderSeekStartsAFreshRecoveryBudgetAtExplicitPlay() async throws {
         try await assertPausedSeekHasNoLateRetry(useSlider: true)
     }
-
     func testPausedScrubSeekStartsAFreshRecoveryBudgetAtExplicitPlay() async throws {
         try await assertPausedSeekHasNoLateRetry(useSlider: false)
     }
-
-
     func testPauseAudioWorkIsCorrelatedAndCannotAttachAfterResume() throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: true)
-        defer { player.stop(); _ = surface }
+        defer {
+            player.stop()
+            _ = surface
+        }
         player.pause()
         player.recordManualPauseAudioDeactivation(milliseconds: 740, succeeded: true)
         player.recordManualPauseAudioDeactivation(milliseconds: .nan, succeeded: false)
@@ -103,23 +112,27 @@ final class PlayerOverlappingSeekTests: XCTestCase {
             $0.metricsID == metricsID && $0.message?.contains("stage=audioSessionDeactivation") == true
         }
         XCTAssertEqual(records.count, 1)
-        let paused = try XCTUnwrap(PlayerPerformanceStore.shared.events.first {
-            $0.metricsID == metricsID && $0.message?.hasPrefix("stage=paused") == true
-        }?.message)
+        let paused = try XCTUnwrap(
+            PlayerPerformanceStore.shared.events.first {
+                $0.metricsID == metricsID && $0.message?.hasPrefix("stage=paused") == true
+            }?.message)
         let sampleID = try XCTUnwrap(paused.components(separatedBy: "sampleID=").last)
         XCTAssertTrue(records[0].message?.contains("sampleID=\(sampleID)") == true)
         XCTAssertTrue(records[0].message?.contains("audioDeactivationMs=740.0") == true)
         engine.snapshotTime = 12
         player.playFromUserInteraction()
         player.recordManualPauseAudioDeactivation(milliseconds: 99, succeeded: true)
-        XCTAssertEqual(PlayerPerformanceStore.shared.events.filter {
-            $0.metricsID == metricsID && $0.message?.contains("stage=audioSessionDeactivation") == true
-        }.count, 1)
+        XCTAssertEqual(
+            PlayerPerformanceStore.shared.events.filter {
+                $0.metricsID == metricsID && $0.message?.contains("stage=audioSessionDeactivation") == true
+            }.count, 1)
     }
-
     func testAsyncAudioCompletionKeepsOriginalPauseIDAfterResumeAndAnotherPause() throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: true)
-        defer { player.stop(); _ = surface }
+        defer {
+            player.stop()
+            _ = surface
+        }
         player.pause()
         let originalID = try XCTUnwrap(player.manualPauseAudioDeactivationSampleID)
         engine.snapshotTime = 12
@@ -128,17 +141,19 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         let newerID = try XCTUnwrap(player.manualPauseAudioDeactivationSampleID)
         XCTAssertNotEqual(originalID, newerID)
         player.recordManualPauseAudioDeactivation(milliseconds: 631, succeeded: true, sampleID: originalID)
-        let event = try XCTUnwrap(PlayerPerformanceStore.shared.events.last {
-            $0.metricsID == metricsID && $0.message?.contains("stage=audioSessionDeactivation") == true
-        })
+        let event = try XCTUnwrap(
+            PlayerPerformanceStore.shared.events.last {
+                $0.metricsID == metricsID && $0.message?.contains("stage=audioSessionDeactivation") == true
+            })
         XCTAssertTrue(event.message?.contains("sampleID=\(originalID)") == true)
         XCTAssertFalse(event.message?.contains("sampleID=\(newerID)") == true)
     }
-
-
     func testHealthyPausedSeekResumeResolvesFreshGuardWithoutReseeking() async throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: false)
-        defer { player.stop(); _ = surface }
+        defer {
+            player.stop()
+            _ = surface
+        }
         player.beginUserScrubInteraction()
         player.seekAfterSliderCommit(to: 0.55)
         try await wait { !player.isUserSeeking }
@@ -153,25 +168,27 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         }
         player.playFromUserInteraction()
         try await wait {
-            PlayerPerformanceStore.shared.session(for: metricsID)?.seekRecoveryMessage?.contains("recovered=true") == true
+            PlayerPerformanceStore.shared.session(for: metricsID)?.seekRecoveryMessage?.contains("recovered=true")
+                == true
         }
         try await Task.sleep(for: .milliseconds(3100))
         XCTAssertEqual(engine.seekCallCount, 0)
         let message = try XCTUnwrap(PlayerPerformanceStore.shared.session(for: metricsID)?.seekRecoveryMessage)
         XCTAssertTrue(message.contains("paused-resume"), message)
     }
-
     private func assertPausedSeekHasNoLateRetry(useSlider: Bool) async throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: false)
-        defer { player.stop(); _ = surface }
+        defer {
+            player.stop()
+            _ = surface
+        }
         // Keep a deliberately stale rendered/snapshot position. A leftover
         // 2.8-second seek watchdog would interpret this as a stall and reseek.
         engine.snapshotTime = 0
         engine.requiresRenderedVideoTimeForRecovery = true
         engine.renderedVideoTime = nil
         player.beginUserScrubInteraction()
-        if useSlider { player.seekAfterSliderCommit(to: 0.55) }
-        else { player.seekAfterUserScrub(to: 0.55) }
+        if useSlider { player.seekAfterSliderCommit(to: 0.55) } else { player.seekAfterUserScrub(to: 0.55) }
         try await wait { !player.isUserSeeking }
         try await Task.sleep(for: .milliseconds(2000))
         XCTAssertEqual(engine.seekCallCount, 0)
@@ -179,7 +196,8 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         player.playFromUserInteraction()
         try await Task.sleep(for: .milliseconds(1100))
         XCTAssertTrue(player.wantsAutoplay)
-        XCTAssertEqual(engine.seekCallCount, 0, "The old pre-play deadline must not reseek after only 1.1 seconds of playback")
+        XCTAssertEqual(
+            engine.seekCallCount, 0, "The old pre-play deadline must not reseek after only 1.1 seconds of playback")
         // Still-stale video after a fresh full budget must retain recovery.
         try await wait { engine.seekCallCount > 0 }
         let message = try XCTUnwrap(PlayerPerformanceStore.shared.session(for: metricsID)?.seekMessage)
@@ -187,7 +205,6 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         XCTAssertEqual(engine.pauseCallCount, 0)
         XCTAssertGreaterThanOrEqual(engine.scrubPauseCallCount, 2)
     }
-
     private func makePlayer(playing: Bool) -> (
         PlayerStateViewModel, PlayerLifecycleEngineSpy, VideoSurfaceContainerView, String
     ) {
@@ -197,9 +214,8 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         let metricsID = UUID().uuidString
         let player = PlayerStateViewModel(
             videoURL: URL(string: "https://unit-test.invalid/video.mp4"), audioURL: nil,
-            title: "Overlapping native seeks", referer: "https://www.bilibili.com",
-            durationHint: 600, metricsID: metricsID, engine: engine
-        )
+            title: "Overlapping native seeks", referer: "https://www.bilibili.com", durationHint: 600,
+            metricsID: metricsID, engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         ActivePlaybackCoordinator.shared.activate(player)
@@ -207,32 +223,23 @@ final class PlayerOverlappingSeekTests: XCTestCase {
         player.setPlaybackIntent(playing)
         return (player, engine, surface, metricsID)
     }
-
     private func wait(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(5)
-        while !predicate(), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(predicate(), "Seek operation did not reach the expected state")
     }
 }
 
-@MainActor
-private final class HeldInteractiveSeeks {
+@MainActor private final class HeldInteractiveSeeks {
     private var continuations: [CheckedContinuation<TimeInterval?, Never>?] = []
     var count: Int { continuations.count }
-
     func seek(progress: Double, duration: TimeInterval?) async -> TimeInterval? {
         await withCheckedContinuation { continuations.append($0) }
     }
-
     func finish(_ index: Int, result: TimeInterval?) {
         guard continuations.indices.contains(index), let continuation = continuations[index] else { return }
         continuations[index] = nil
         continuation.resume(returning: result)
     }
-
-    func finishAll() {
-        for index in continuations.indices { finish(index, result: nil) }
-    }
+    func finishAll() { for index in continuations.indices { finish(index, result: nil) } }
 }

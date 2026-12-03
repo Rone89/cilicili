@@ -18,13 +18,7 @@ nonisolated struct PlayURLCacheLoginScope: Hashable, Sendable {
     let userMID: Int?
     let guestModeEnabled: Bool
     let credentialVersion: Int
-
-    init(
-        isLoggedIn: Bool,
-        userMID: Int?,
-        guestModeEnabled: Bool,
-        credentialVersion: Int = 0
-    ) {
+    init(isLoggedIn: Bool, userMID: Int?, guestModeEnabled: Bool, credentialVersion: Int = 0) {
         self.isLoggedIn = isLoggedIn
         self.userMID = userMID
         self.guestModeEnabled = guestModeEnabled
@@ -49,7 +43,6 @@ extension PlayURLData {
             guard let value, URL(string: value) != nil else { return }
             urls.insert(value)
         }
-
         durl?.forEach { item in
             append(item.url)
             item.backupURL?.forEach(append)
@@ -69,38 +62,26 @@ extension PlayURLData {
 nonisolated enum PlayURLMediaExpiration {
     static let safetyMargin: TimeInterval = 90
     static let minimumReusableLifetime: TimeInterval = 15
-
     static func expirationDate(for data: PlayURLData, storedAt: Date, fallbackTTL: TimeInterval) -> Date {
         let fallbackExpiration = storedAt.addingTimeInterval(fallbackTTL)
-        guard let mediaExpiration = earliestMediaURLExpirationDate(in: data) else {
-            return fallbackExpiration
-        }
+        guard let mediaExpiration = earliestMediaURLExpirationDate(in: data) else { return fallbackExpiration }
         return min(fallbackExpiration, mediaExpiration.addingTimeInterval(-safetyMargin))
     }
-
     static func usesMediaURLExpiration(for data: PlayURLData) -> Bool {
         earliestMediaURLExpirationDate(in: data) != nil
     }
-
     static func isReusable(expirationDate: Date, now: Date = Date()) -> Bool {
         expirationDate.timeIntervalSince(now) > minimumReusableLifetime
     }
-
     private static func earliestMediaURLExpirationDate(in data: PlayURLData) -> Date? {
-        mediaURLs(in: data)
-            .compactMap(expirationDate(in:))
-            .min()
+        mediaURLs(in: data).compactMap(expirationDate(in:)).min()
     }
-
     private static func mediaURLs(in data: PlayURLData) -> [URL] {
         var urls = [URL]()
         func append(_ value: String?) {
-            guard let value,
-                  let url = URL(string: value)
-            else { return }
+            guard let value, let url = URL(string: value) else { return }
             urls.append(url)
         }
-
         data.durl?.forEach { item in
             append(item.url)
             item.backupURL?.forEach(append)
@@ -115,48 +96,37 @@ nonisolated enum PlayURLMediaExpiration {
         }
         return urls
     }
-
     private static func expirationDate(in url: URL) -> Date? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let queryItems = components.queryItems
+            let queryItems = components.queryItems
         else { return nil }
         for item in queryItems {
             let key = item.name.lowercased()
-            guard ["deadline", "expires", "expire", "expiration", "wstime"].contains(key),
-                  let value = item.value,
-                  let timestamp = timestamp(from: value, allowsHex: key == "wstime")
+            guard ["deadline", "expires", "expire", "expiration", "wstime"].contains(key), let value = item.value,
+                let timestamp = timestamp(from: value, allowsHex: key == "wstime")
             else { continue }
             return Date(timeIntervalSince1970: timestamp)
         }
         return nil
     }
-
     private static func timestamp(from rawValue: String, allowsHex: Bool) -> TimeInterval? {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-
         let integerValue: Int64?
-        if allowsHex,
-           let hexValue = Int64(trimmed, radix: 16) {
+        if allowsHex, let hexValue = Int64(trimmed, radix: 16) {
             integerValue = hexValue
         } else {
             integerValue = Int64(trimmed)
         }
         guard let integerValue else { return nil }
-
-        let seconds = integerValue > 10_000_000_000
-            ? TimeInterval(integerValue) / 1000
-            : TimeInterval(integerValue)
-        guard seconds > 1_500_000_000,
-              seconds < 4_102_444_800
-        else { return nil }
+        let seconds = integerValue > 10_000_000_000 ? TimeInterval(integerValue) / 1000 : TimeInterval(integerValue)
+        guard seconds > 1_500_000_000, seconds < 4_102_444_800 else { return nil }
         return seconds
     }
 }
 
 actor PlayURLCache {
     static let shared = PlayURLCache()
-
     private struct Entry {
         let data: PlayURLData
         let scope: PlayURLCacheLoginScope
@@ -165,7 +135,6 @@ actor PlayURLCache {
         let usesMediaURLExpiration: Bool
         var lastAccessedAt: Date
     }
-
     private let capacity: Int
     private let ttl: TimeInterval
     private var entries: [PlayURLCacheKey: Entry] = [:]
@@ -174,16 +143,12 @@ actor PlayURLCache {
     private var stores = 0
     private var evictions = 0
     private var invalidations = 0
-
     init(capacity: Int = 80, ttl: TimeInterval = 10 * 60) {
         self.capacity = capacity
         self.ttl = ttl
     }
-
     func value(
-        for key: PlayURLCacheKey,
-        scope: PlayURLCacheLoginScope,
-        requiredQuality: Int? = nil,
+        for key: PlayURLCacheKey, scope: PlayURLCacheLoginScope, requiredQuality: Int? = nil,
         allowsVerifiedLowerQualityFallback: Bool = false
     ) -> PlayURLData? {
         trimExpired()
@@ -202,16 +167,17 @@ actor PlayURLCache {
             misses += 1
             return nil
         }
-        guard !entry.usesMediaURLExpiration
-            || PlayURLMediaExpiration.isReusable(expirationDate: entry.expiresAt, now: now) else {
+        guard
+            !entry.usesMediaURLExpiration
+                || PlayURLMediaExpiration.isReusable(expirationDate: entry.expiresAt, now: now)
+        else {
             entries[key] = nil
             misses += 1
             return nil
         }
-        if let requiredQuality,
-           !entry.data.hasPlayableMediaQuality(requiredQuality) {
-            let canReuseVerifiedFallback = allowsVerifiedLowerQualityFallback
-                && entry.data.hasPlayableStreamPayload
+        if let requiredQuality, !entry.data.hasPlayableMediaQuality(requiredQuality) {
+            let canReuseVerifiedFallback =
+                allowsVerifiedLowerQualityFallback && entry.data.hasPlayableStreamPayload
                 && !entry.data.shouldRefetchForPreferredQuality(requiredQuality)
             guard canReuseVerifiedFallback else {
                 // An advertised quality without media must be revalidated rather
@@ -225,61 +191,41 @@ actor PlayURLCache {
         hits += 1
         return entry.data
     }
-
     func contains(
-        _ key: PlayURLCacheKey,
-        scope: PlayURLCacheLoginScope,
-        requiredQuality: Int? = nil,
+        _ key: PlayURLCacheKey, scope: PlayURLCacheLoginScope, requiredQuality: Int? = nil,
         allowsVerifiedLowerQualityFallback: Bool = false
     ) -> Bool {
         value(
-            for: key,
-            scope: scope,
-            requiredQuality: requiredQuality,
-            allowsVerifiedLowerQualityFallback: allowsVerifiedLowerQualityFallback
-        ) != nil
+            for: key, scope: scope, requiredQuality: requiredQuality,
+            allowsVerifiedLowerQualityFallback: allowsVerifiedLowerQualityFallback) != nil
     }
-
     func store(_ data: PlayURLData, for key: PlayURLCacheKey, scope: PlayURLCacheLoginScope) {
         guard shouldCache(data, scope: scope) else { return }
         let now = Date()
         let expiresAt = PlayURLMediaExpiration.expirationDate(for: data, storedAt: now, fallbackTTL: ttl)
         let usesMediaURLExpiration = PlayURLMediaExpiration.usesMediaURLExpiration(for: data)
-        guard !usesMediaURLExpiration
-            || PlayURLMediaExpiration.isReusable(expirationDate: expiresAt, now: now) else { return }
+        guard !usesMediaURLExpiration || PlayURLMediaExpiration.isReusable(expirationDate: expiresAt, now: now) else {
+            return
+        }
         entries[key] = Entry(
-            data: data,
-            scope: scope,
-            storedAt: now,
-            expiresAt: expiresAt,
-            usesMediaURLExpiration: usesMediaURLExpiration,
-            lastAccessedAt: now
-        )
+            data: data, scope: scope, storedAt: now, expiresAt: expiresAt,
+            usesMediaURLExpiration: usesMediaURLExpiration, lastAccessedAt: now)
         stores += 1
         trimIfNeeded()
     }
-
-    func playableFallback(
-        bvid: String,
-        cid: Int,
-        platform: String? = nil,
-        scope: PlayURLCacheLoginScope
-    ) -> PlayURLData? {
+    func playableFallback(bvid: String, cid: Int, platform: String? = nil, scope: PlayURLCacheLoginScope)
+        -> PlayURLData?
+    {
         trimExpired()
-        let candidates = entries
-            .filter { key, entry in
-                key.bvid == bvid
-                    && key.cid == cid
-                    && (platform == nil || key.platform == platform)
-                    && entry.scope == scope
-                    && entry.data.hasPlayableStreamPayload
+        let candidates = entries.filter { key, entry in
+            key.bvid == bvid && key.cid == cid && (platform == nil || key.platform == platform) && entry.scope == scope
+                && entry.data.hasPlayableStreamPayload
+        }.sorted { lhs, rhs in
+            if lhs.value.data.highestPlayableQuality == rhs.value.data.highestPlayableQuality {
+                return lhs.value.lastAccessedAt > rhs.value.lastAccessedAt
             }
-            .sorted { lhs, rhs in
-                if lhs.value.data.highestPlayableQuality == rhs.value.data.highestPlayableQuality {
-                    return lhs.value.lastAccessedAt > rhs.value.lastAccessedAt
-                }
-                return lhs.value.data.highestPlayableQuality > rhs.value.data.highestPlayableQuality
-            }
+            return lhs.value.data.highestPlayableQuality > rhs.value.data.highestPlayableQuality
+        }
         guard let candidate = candidates.first else {
             misses += 1
             return nil
@@ -290,43 +236,31 @@ actor PlayURLCache {
         hits += 1
         return entry.data
     }
-
     func invalidate(bvid: String) {
         let oldCount = entries.count
         entries = entries.filter { $0.key.bvid != bvid }
         invalidations += max(0, oldCount - entries.count)
     }
-
     func mediaURLs(for bvid: String) -> Set<String> {
         entries.reduce(into: Set<String>()) { result, pair in
             guard pair.key.bvid == bvid else { return }
             result.formUnion(pair.value.data.playbackMediaURLStrings)
         }
     }
-
     func invalidateForLoginStateChange() {
         invalidations += entries.count
         entries.removeAll()
     }
-
     func clearMemoryCache() {
         evictions += entries.count
         entries.removeAll()
     }
-
     func statistics() -> PlayURLCacheStatistics {
         trimExpired()
         return PlayURLCacheStatistics(
-            count: entries.count,
-            capacity: capacity,
-            hits: hits,
-            misses: misses,
-            stores: stores,
-            evictions: evictions,
-            invalidations: invalidations
-        )
+            count: entries.count, capacity: capacity, hits: hits, misses: misses, stores: stores, evictions: evictions,
+            invalidations: invalidations)
     }
-
     private func shouldCache(_ data: PlayURLData, scope: PlayURLCacheLoginScope) -> Bool {
         guard scope.isLoggedIn, !scope.guestModeEnabled else { return false }
         guard data.hasPlayableStreamPayload else { return false }
@@ -334,7 +268,6 @@ actor PlayURLCache {
         if let quality = data.quality, quality <= 0, data.highestPlayableQuality <= 0 { return false }
         return true
     }
-
     private func trimExpired(now: Date = Date()) {
         let oldCount = entries.count
         entries = entries.filter {
@@ -344,16 +277,11 @@ actor PlayURLCache {
         }
         evictions += max(0, oldCount - entries.count)
     }
-
     private func trimIfNeeded() {
         trimExpired()
         guard entries.count > capacity else { return }
         let keptKeys = Set(
-            entries
-                .sorted { $0.value.lastAccessedAt > $1.value.lastAccessedAt }
-                .prefix(capacity)
-                .map(\.key)
-        )
+            entries.sorted { $0.value.lastAccessedAt > $1.value.lastAccessedAt }.prefix(capacity).map(\.key))
         let oldCount = entries.count
         entries = entries.filter { keptKeys.contains($0.key) }
         evictions += max(0, oldCount - entries.count)
@@ -361,29 +289,23 @@ actor PlayURLCache {
 }
 
 nonisolated enum BiliURLSessionFactory {
-    static let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
-    static let webUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    static let mobileUserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+    static let webUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     static let imageUserAgent = mobileUserAgent
     static let responseCompressionHeader = "zstd, br, gzip, deflate"
     static let sharedMediaDownloadSession: URLSession = makeImageSession()
-
     private static let apiURLCache = URLCache(
-        memoryCapacity: 32 * 1024 * 1024,
-        diskCapacity: 96 * 1024 * 1024,
-        directory: URL.cachesDirectory.appending(path: "BiliAPICache", directoryHint: .isDirectory)
-    )
-
+        memoryCapacity: 32 * 1024 * 1024, diskCapacity: 96 * 1024 * 1024,
+        directory: URL.cachesDirectory.appending(path: "BiliAPICache", directoryHint: .isDirectory))
     static let imageURLCache = URLCache(
-        memoryCapacity: 32 * 1024 * 1024,
-        diskCapacity: 512 * 1024 * 1024,
-        directory: URL.cachesDirectory.appending(path: "BiliRemoteImageCache", directoryHint: .isDirectory)
-    )
-
+        memoryCapacity: 32 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024,
+        directory: URL.cachesDirectory.appending(path: "BiliRemoteImageCache", directoryHint: .isDirectory))
     static func makeAPISession(delegate: URLSessionDelegate? = nil) -> URLSession {
         let configuration = makeAPIConfiguration()
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
-
     static func makeAPIConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.default
         configuration.requestCachePolicy = .useProtocolCachePolicy
@@ -396,18 +318,12 @@ nonisolated enum BiliURLSessionFactory {
         configuration.timeoutIntervalForRequest = 12
         configuration.timeoutIntervalForResource = 40
         configuration.httpAdditionalHeaders = [
-            "User-Agent": mobileUserAgent,
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Encoding": responseCompressionHeader,
-            "Accept-Language": "zh-CN,zh;q=0.9"
+            "User-Agent": mobileUserAgent, "Accept": "application/json, text/plain, */*",
+            "Accept-Encoding": responseCompressionHeader, "Accept-Language": "zh-CN,zh;q=0.9",
         ]
         return configuration
     }
-
-    static func makeImageSession() -> URLSession {
-        URLSession(configuration: makeImageConfiguration())
-    }
-
+    static func makeImageSession() -> URLSession { URLSession(configuration: makeImageConfiguration()) }
     static func makeImageConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.default
         configuration.requestCachePolicy = .returnCacheDataElseLoad
@@ -420,7 +336,6 @@ nonisolated enum BiliURLSessionFactory {
         configuration.httpAdditionalHeaders = imageHeaders()
         return configuration
     }
-
     static func makePlaybackResourceSession(delegateQueue: OperationQueue? = nil) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -433,11 +348,9 @@ nonisolated enum BiliURLSessionFactory {
         configuration.httpAdditionalHeaders = playbackHeaders(referer: "https://www.bilibili.com/", cookieHeader: nil)
         return URLSession(configuration: configuration, delegate: nil, delegateQueue: delegateQueue)
     }
-
     static func makePlaybackDataSession() -> URLSession {
         URLSession(configuration: makePlaybackDataConfiguration(), delegate: nil, delegateQueue: nil)
     }
-
     static func makePlaybackDataConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -450,7 +363,6 @@ nonisolated enum BiliURLSessionFactory {
         configuration.httpAdditionalHeaders = playbackHeaders(referer: "https://www.bilibili.com/", cookieHeader: nil)
         return configuration
     }
-
     static func makePlaybackStreamingConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -463,7 +375,6 @@ nonisolated enum BiliURLSessionFactory {
         configuration.httpAdditionalHeaders = playbackHeaders(referer: "https://www.bilibili.com/", cookieHeader: nil)
         return configuration
     }
-
     static func makeWebPageStreamingConfiguration() -> URLSessionConfiguration {
         let configuration = makeAPIConfiguration()
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -473,7 +384,6 @@ nonisolated enum BiliURLSessionFactory {
         configuration.timeoutIntervalForResource = 20
         return configuration
     }
-
     static let sharedRedirectResolutionSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -485,7 +395,6 @@ nonisolated enum BiliURLSessionFactory {
         configuration.timeoutIntervalForResource = 8
         return URLSession(configuration: configuration, delegate: nil, delegateQueue: nil)
     }()
-
     static func makePlaybackProbeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -496,59 +405,35 @@ nonisolated enum BiliURLSessionFactory {
         configuration.timeoutIntervalForRequest = 0.8
         configuration.timeoutIntervalForResource = 2
         configuration.httpAdditionalHeaders = [
-            "User-Agent": mobileUserAgent,
-            "Accept": "*/*",
-            "Accept-Encoding": responseCompressionHeader,
-            "Accept-Language": "zh-CN,zh;q=0.9",
-            "Referer": "https://www.bilibili.com/"
+            "User-Agent": mobileUserAgent, "Accept": "*/*", "Accept-Encoding": responseCompressionHeader,
+            "Accept-Language": "zh-CN,zh;q=0.9", "Referer": "https://www.bilibili.com/",
         ]
         return URLSession(configuration: configuration, delegate: nil, delegateQueue: nil)
     }
-
     static func apiCacheStatistics() -> URLCacheStatistics {
         URLCacheStatistics(
-            memoryUsage: apiURLCache.currentMemoryUsage,
-            memoryCapacity: apiURLCache.memoryCapacity,
-            diskUsage: apiURLCache.currentDiskUsage,
-            diskCapacity: apiURLCache.diskCapacity
-        )
+            memoryUsage: apiURLCache.currentMemoryUsage, memoryCapacity: apiURLCache.memoryCapacity,
+            diskUsage: apiURLCache.currentDiskUsage, diskCapacity: apiURLCache.diskCapacity)
     }
-
-    static func clearAPICache() {
-        apiURLCache.removeAllCachedResponses()
-    }
-
+    static func clearAPICache() { apiURLCache.removeAllCachedResponses() }
     static func apiHeaders(referer: String, userAgent: String?, cookieHeader: String) -> [String: String] {
         [
-            "User-Agent": userAgent ?? mobileUserAgent,
-            "Referer": referer,
-            "Origin": "https://www.bilibili.com",
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "zh-CN,zh;q=0.9",
-            "Accept-Encoding": responseCompressionHeader,
-            "Cookie": cookieHeader
+            "User-Agent": userAgent ?? mobileUserAgent, "Referer": referer, "Origin": "https://www.bilibili.com",
+            "Accept": "application/json, text/plain, */*", "Accept-Language": "zh-CN,zh;q=0.9",
+            "Accept-Encoding": responseCompressionHeader, "Cookie": cookieHeader,
         ]
     }
-
     static func imageHeaders() -> [String: String] {
         [
-            "Referer": "https://www.bilibili.com/",
-            "User-Agent": imageUserAgent,
-            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.9"
+            "Referer": "https://www.bilibili.com/", "User-Agent": imageUserAgent,
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", "Accept-Language": "zh-CN,zh;q=0.9",
         ]
     }
-
     static func playbackHeaders(referer: String, cookieHeader: String?) -> [String: String] {
         var headers = [
-            "User-Agent": mobileUserAgent,
-            "Referer": referer,
-            "Accept": "*/*",
-            "Accept-Language": "zh-CN,zh;q=0.9"
+            "User-Agent": mobileUserAgent, "Referer": referer, "Accept": "*/*", "Accept-Language": "zh-CN,zh;q=0.9",
         ]
-        if let cookieHeader, !cookieHeader.isEmpty {
-            headers["Cookie"] = cookieHeader
-        }
+        if let cookieHeader, !cookieHeader.isEmpty { headers["Cookie"] = cookieHeader }
         return headers
     }
 }
@@ -563,12 +448,9 @@ nonisolated struct BiliWebPagePlayInfoStreamResult: Sendable {
 
 nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
     private static let markers = [
-        Array("window.__playinfo__=".utf8),
-        Array("window.__playinfo__ =".utf8),
-        Array("__playinfo__=".utf8)
+        Array("window.__playinfo__=".utf8), Array("window.__playinfo__ =".utf8), Array("__playinfo__=".utf8),
     ]
     private static let maximumMarkerLength = markers.map(\.count).max() ?? 0
-
     private(set) var buffer = Data()
     private var markerSearchStart = 0
     private var scanIndex: Int?
@@ -577,19 +459,11 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
     private var isInsideString = false
     private var isEscaped = false
     private(set) var extractedJSON: String?
-
     mutating func append(_ chunk: Data) -> String? {
-        if !chunk.isEmpty {
-            buffer.append(chunk)
-        }
-        if let extractedJSON {
-            return extractedJSON
-        }
-        if scanIndex == nil {
-            locateMarker()
-        }
+        if !chunk.isEmpty { buffer.append(chunk) }
+        if let extractedJSON { return extractedJSON }
+        if scanIndex == nil { locateMarker() }
         guard var index = scanIndex else { return nil }
-
         if objectStartIndex == nil {
             while index < buffer.count {
                 if buffer[index] == UInt8(ascii: "{") {
@@ -603,7 +477,6 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
             scanIndex = index
             guard objectStartIndex != nil else { return nil }
         }
-
         while index < buffer.count {
             let byte = buffer[index]
             if isInsideString {
@@ -622,9 +495,7 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
                 depth -= 1
                 if depth == 0, let objectStartIndex {
                     let jsonData = buffer.subdata(in: objectStartIndex..<(index + 1))
-                    guard let json = String(data: jsonData, encoding: .utf8) else {
-                        return nil
-                    }
+                    guard let json = String(data: jsonData, encoding: .utf8) else { return nil }
                     extractedJSON = json
                     scanIndex = index + 1
                     return json
@@ -635,7 +506,6 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
         scanIndex = index
         return nil
     }
-
     private mutating func locateMarker() {
         for marker in Self.markers {
             guard buffer.count >= marker.count else { continue }
@@ -659,46 +529,35 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
 
 nonisolated final class BiliWebPagePlayInfoStreamingSession: @unchecked Sendable {
     static let shared = BiliWebPagePlayInfoStreamingSession()
-
     private let delegate: BiliWebPagePlayInfoStreamingDelegate
     private let session: URLSession
-
     private init() {
         let delegate = BiliWebPagePlayInfoStreamingDelegate()
         self.delegate = delegate
         session = URLSession(
-            configuration: BiliURLSessionFactory.makeWebPageStreamingConfiguration(),
-            delegate: delegate,
-            delegateQueue: delegate.delegateQueue
-        )
+            configuration: BiliURLSessionFactory.makeWebPageStreamingConfiguration(), delegate: delegate,
+            delegateQueue: delegate.delegateQueue)
     }
-
-    func fetch(
-        request: URLRequest,
-        priority: Float = URLSessionTask.highPriority
-    ) async throws -> BiliWebPagePlayInfoStreamResult {
-        try await delegate.fetch(session: session, request: request, priority: priority)
-    }
+    func fetch(request: URLRequest, priority: Float = URLSessionTask.highPriority) async throws
+        -> BiliWebPagePlayInfoStreamResult
+    { try await delegate.fetch(session: session, request: request, priority: priority) }
 }
 
-private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, URLSessionDataDelegate,
+    @unchecked Sendable
+{
     let delegateQueue: OperationQueue
-
     private let lock = NSLock()
     private var handlers: [Int: BiliWebPagePlayInfoStreamHandler] = [:]
-
     override init() {
         delegateQueue = OperationQueue()
         delegateQueue.maxConcurrentOperationCount = 2
         delegateQueue.qualityOfService = .userInitiated
         super.init()
     }
-
-    func fetch(
-        session: URLSession,
-        request: URLRequest,
-        priority: Float
-    ) async throws -> BiliWebPagePlayInfoStreamResult {
+    func fetch(session: URLSession, request: URLRequest, priority: Float) async throws
+        -> BiliWebPagePlayInfoStreamResult
+    {
         let taskBox = BiliWebPagePlayInfoStreamingTaskBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -715,11 +574,8 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
             taskBox.cancel()
         }
     }
-
     func urlSession(
-        _: URLSession,
-        dataTask: URLSessionDataTask,
-        didReceive response: URLResponse,
+        _: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
         guard let handler = handler(for: dataTask.taskIdentifier) else {
@@ -729,36 +585,23 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
         handler.receive(response: response)
         completionHandler(.allow)
     }
-
-    func urlSession(
-        _: URLSession,
-        dataTask: URLSessionDataTask,
-        didReceive data: Data
-    ) {
+    func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard let handler = handler(for: dataTask.taskIdentifier) else { return }
         if handler.receive(data: data) {
             removeHandler(for: dataTask.taskIdentifier)
             dataTask.cancel()
         }
     }
-
-    func urlSession(
-        _: URLSession,
-        task: URLSessionTask,
-        didCompleteWithError error: Error?
-    ) {
+    func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         removeHandler(for: task.taskIdentifier)?.complete(error: error)
     }
-
     private func handler(for taskIdentifier: Int) -> BiliWebPagePlayInfoStreamHandler? {
         lock.lock()
         let handler = handlers[taskIdentifier]
         lock.unlock()
         return handler
     }
-
-    @discardableResult
-    private func removeHandler(for taskIdentifier: Int) -> BiliWebPagePlayInfoStreamHandler? {
+    @discardableResult private func removeHandler(for taskIdentifier: Int) -> BiliWebPagePlayInfoStreamHandler? {
         lock.lock()
         let handler = handlers.removeValue(forKey: taskIdentifier)
         lock.unlock()
@@ -772,17 +615,12 @@ private nonisolated final class BiliWebPagePlayInfoStreamHandler: @unchecked Sen
     private var continuation: CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>?
     private var parser = BiliWebPagePlayInfoStreamParser()
     private var response: URLResponse?
-
-    init(continuation: CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>) {
-        self.continuation = continuation
-    }
-
+    init(continuation: CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>) { self.continuation = continuation }
     func receive(response: URLResponse) {
         lock.lock()
         self.response = response
         lock.unlock()
     }
-
     func receive(data: Data) -> Bool {
         lock.lock()
         guard let continuation else {
@@ -799,7 +637,6 @@ private nonisolated final class BiliWebPagePlayInfoStreamHandler: @unchecked Sen
         continuation.resume(returning: result)
         return true
     }
-
     func complete(error: Error?) {
         lock.lock()
         guard let continuation else {
@@ -821,16 +658,12 @@ private nonisolated final class BiliWebPagePlayInfoStreamHandler: @unchecked Sen
         lock.unlock()
         continuation.resume(returning: result)
     }
-
     private func makeResult(json: String?, fullPageData: Data?) -> BiliWebPagePlayInfoStreamResult {
         let expectedByteCount = response?.expectedContentLength ?? NSURLSessionTransferSizeUnknown
         return BiliWebPagePlayInfoStreamResult(
-            json: json,
-            fullPageData: fullPageData,
-            receivedByteCount: parser.buffer.count,
+            json: json, fullPageData: fullPageData, receivedByteCount: parser.buffer.count,
             expectedByteCount: expectedByteCount > 0 ? expectedByteCount : nil,
-            elapsedMilliseconds: max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
-        )
+            elapsedMilliseconds: max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded())))
     }
 }
 
@@ -838,17 +671,13 @@ private nonisolated final class BiliWebPagePlayInfoStreamingTaskBox: @unchecked 
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var isCancelled = false
-
     func bind(_ task: URLSessionTask) {
         lock.lock()
         self.task = task
         let shouldCancel = isCancelled
         lock.unlock()
-        if shouldCancel {
-            task.cancel()
-        }
+        if shouldCancel { task.cancel() }
     }
-
     func cancel() {
         lock.lock()
         isCancelled = true
@@ -874,16 +703,10 @@ nonisolated struct BiliNetworkRetryPolicy: Sendable {
     let retryStatusCodes: Set<Int>
     let retryMethods: Set<String>
     let retriesEmptyData: Bool
-
     init(
-        label: String = "custom",
-        attempts: Int,
-        baseDelayNanoseconds: UInt64,
-        maxDelayNanoseconds: UInt64,
-        jitterNanoseconds: UInt64,
-        retryStatusCodes: Set<Int> = Self.defaultRetryStatusCodes,
-        retryMethods: Set<String> = Self.defaultRetryMethods,
-        retriesEmptyData: Bool = false
+        label: String = "custom", attempts: Int, baseDelayNanoseconds: UInt64, maxDelayNanoseconds: UInt64,
+        jitterNanoseconds: UInt64, retryStatusCodes: Set<Int> = Self.defaultRetryStatusCodes,
+        retryMethods: Set<String> = Self.defaultRetryMethods, retriesEmptyData: Bool = false
     ) {
         self.label = label
         self.attempts = max(1, attempts)
@@ -894,79 +717,36 @@ nonisolated struct BiliNetworkRetryPolicy: Sendable {
         self.retryMethods = retryMethods
         self.retriesEmptyData = retriesEmptyData
     }
-
     static let api = BiliNetworkRetryPolicy(
-        label: "api",
-        attempts: 2,
-        baseDelayNanoseconds: 120_000_000,
-        maxDelayNanoseconds: 260_000_000,
-        jitterNanoseconds: 60_000_000,
-        retriesEmptyData: true
-    )
-
+        label: "api", attempts: 2, baseDelayNanoseconds: 120_000_000, maxDelayNanoseconds: 260_000_000,
+        jitterNanoseconds: 60_000_000, retriesEmptyData: true)
     static let idempotentMutation = BiliNetworkRetryPolicy(
-        label: "idempotentMutation",
-        attempts: 2,
-        baseDelayNanoseconds: 160_000_000,
-        maxDelayNanoseconds: 320_000_000,
-        jitterNanoseconds: 60_000_000,
-        retryMethods: ["POST"],
-        retriesEmptyData: true
-    )
-
+        label: "idempotentMutation", attempts: 2, baseDelayNanoseconds: 160_000_000, maxDelayNanoseconds: 320_000_000,
+        jitterNanoseconds: 60_000_000, retryMethods: ["POST"], retriesEmptyData: true)
     static let image = BiliNetworkRetryPolicy(
-        label: "image",
-        attempts: 2,
-        baseDelayNanoseconds: 70_000_000,
-        maxDelayNanoseconds: 180_000_000,
-        jitterNanoseconds: 50_000_000
-    )
-
+        label: "image", attempts: 2, baseDelayNanoseconds: 70_000_000, maxDelayNanoseconds: 180_000_000,
+        jitterNanoseconds: 50_000_000)
     static let imageFailover = BiliNetworkRetryPolicy(
-        label: "imageFailover",
-        attempts: 1,
-        baseDelayNanoseconds: 0,
-        maxDelayNanoseconds: 0,
-        jitterNanoseconds: 0
-    )
-
+        label: "imageFailover", attempts: 1, baseDelayNanoseconds: 0, maxDelayNanoseconds: 0, jitterNanoseconds: 0)
     static let playbackProbe = BiliNetworkRetryPolicy(
-        label: "playbackProbe",
-        attempts: 2,
-        baseDelayNanoseconds: 45_000_000,
-        maxDelayNanoseconds: 120_000_000,
-        jitterNanoseconds: 35_000_000
-    )
-
+        label: "playbackProbe", attempts: 2, baseDelayNanoseconds: 45_000_000, maxDelayNanoseconds: 120_000_000,
+        jitterNanoseconds: 35_000_000)
     static let playbackShortResource = BiliNetworkRetryPolicy(
-        label: "playbackShortResource",
-        attempts: 2,
-        baseDelayNanoseconds: 90_000_000,
-        maxDelayNanoseconds: 220_000_000,
-        jitterNanoseconds: 60_000_000,
-        retriesEmptyData: true
-    )
-
+        label: "playbackShortResource", attempts: 2, baseDelayNanoseconds: 90_000_000, maxDelayNanoseconds: 220_000_000,
+        jitterNanoseconds: 60_000_000, retriesEmptyData: true)
     private static let defaultRetryMethods: Set<String> = ["GET", "HEAD", "OPTIONS"]
-    private static let defaultRetryStatusCodes: Set<Int> = [
-        408, 425, 429, 500, 502, 503, 504, 522, 523, 524
-    ]
-
+    private static let defaultRetryStatusCodes: Set<Int> = [408, 425, 429, 500, 502, 503, 504, 522, 523, 524]
     func delayNanoseconds(afterFailureAt attemptIndex: Int) -> UInt64 {
         let multiplier = UInt64(max(attemptIndex + 1, 1))
         let scaledDelay = min(maxDelayNanoseconds, baseDelayNanoseconds * multiplier)
         let jitter = jitterNanoseconds > 0 ? UInt64.random(in: 0...jitterNanoseconds) : 0
         return min(maxDelayNanoseconds, scaledDelay + jitter)
     }
-
     func canRetry(_ request: URLRequest) -> Bool {
         let method = (request.httpMethod ?? "GET").uppercased()
         return retryMethods.contains(method)
     }
-
-    func shouldRetry(statusCode: Int) -> Bool {
-        retryStatusCodes.contains(statusCode)
-    }
+    func shouldRetry(statusCode: Int) -> Bool { retryStatusCodes.contains(statusCode) }
 }
 
 nonisolated enum RetryAfterHTTPDateParser {
@@ -978,7 +758,6 @@ nonisolated enum RetryAfterHTTPDateParser {
         formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
         return formatter
     }()
-
     static func parse(_ header: String) -> Date? {
         lock.lock()
         defer { lock.unlock() }
@@ -988,27 +767,16 @@ nonisolated enum RetryAfterHTTPDateParser {
 
 nonisolated enum BiliNetworkRetry {
     static func data(
-        session: URLSession,
-        request: URLRequest,
-        priority: Float = URLSessionTask.defaultPriority,
-        priorityHandle: BiliNetworkTaskPriorityHandle? = nil,
-        policy: BiliNetworkRetryPolicy
+        session: URLSession, request: URLRequest, priority: Float = URLSessionTask.defaultPriority,
+        priorityHandle: BiliNetworkTaskPriorityHandle? = nil, policy: BiliNetworkRetryPolicy
     ) async throws -> (Data, URLResponse) {
-        try await data(
-            request: request,
-            policy: policy
-        ) {
-            try await dataOnce(
-                session: session, request: request, priority: priority, priorityHandle: priorityHandle
-            )
+        try await data(request: request, policy: policy) {
+            try await dataOnce(session: session, request: request, priority: priority, priorityHandle: priorityHandle)
         }
     }
-
     static func data(
-        sessionProvider: @escaping @Sendable () -> BiliPlaybackNetworkSessionLease,
-        request: URLRequest,
-        priority: Float = URLSessionTask.defaultPriority,
-        priorityHandle: BiliNetworkTaskPriorityHandle? = nil,
+        sessionProvider: @escaping @Sendable () -> BiliPlaybackNetworkSessionLease, request: URLRequest,
+        priority: Float = URLSessionTask.defaultPriority, priorityHandle: BiliNetworkTaskPriorityHandle? = nil,
         policy: BiliNetworkRetryPolicy
     ) async throws -> (Data, URLResponse) {
         try await data(request: request, policy: policy) {
@@ -1017,90 +785,60 @@ nonisolated enum BiliNetworkRetry {
             // refresh may retire it, but cannot invalidate a borrowed session.
             defer { withExtendedLifetime(lease) {} }
             return try await dataOnce(
-                session: lease.session, request: request, priority: priority, priorityHandle: priorityHandle
-            )
+                session: lease.session, request: request, priority: priority, priorityHandle: priorityHandle)
         }
     }
-
     private static func data(
-        request: URLRequest,
-        policy: BiliNetworkRetryPolicy,
+        request: URLRequest, policy: BiliNetworkRetryPolicy,
         operation: @escaping @Sendable () async throws -> (Data, URLResponse)
     ) async throws -> (Data, URLResponse) {
         let canRetryRequest = policy.canRetry(request)
         var lastError: Error?
         let startedAt = Date()
-
         for attempt in 0..<policy.attempts {
             try Task.checkCancellation()
             do {
                 let (data, response) = try await operation()
-                if canRetryRequest,
-                   attempt < policy.attempts - 1,
-                   let reason = retryReason(data: data, response: response, policy: policy) {
+                if canRetryRequest, attempt < policy.attempts - 1,
+                    let reason = retryReason(data: data, response: response, policy: policy)
+                {
                     guard let delay = retryDelayNanoseconds(response: response, policy: policy, attempt: attempt) else {
                         return (data, response)
                     }
                     logRetry(
-                        policy: policy,
-                        request: request,
-                        attempt: attempt,
-                        reason: reason,
-                        startedAt: startedAt,
-                        delayNanoseconds: delay
-                    )
+                        policy: policy, request: request, attempt: attempt, reason: reason, startedAt: startedAt,
+                        delayNanoseconds: delay)
                     try await sleepBeforeRetry(delayNanoseconds: delay)
                     continue
                 }
                 return (data, response)
             } catch {
-                guard canRetryRequest,
-                      attempt < policy.attempts - 1,
-                      let reason = retryReason(error: error)
-                else {
-                    if !(error is CancellationError),
-                       (error as? URLError)?.code != .cancelled {
+                guard canRetryRequest, attempt < policy.attempts - 1, let reason = retryReason(error: error) else {
+                    if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
                         logFinalFailure(
-                            policy: policy,
-                            request: request,
-                            attempt: attempt,
-                            error: error,
-                            startedAt: startedAt
-                        )
+                            policy: policy, request: request, attempt: attempt, error: error, startedAt: startedAt)
                     }
                     throw error
                 }
                 lastError = error
                 let delay = policy.delayNanoseconds(afterFailureAt: attempt)
                 logRetry(
-                    policy: policy,
-                    request: request,
-                    attempt: attempt,
-                    reason: reason,
-                    startedAt: startedAt,
-                    delayNanoseconds: delay
-                )
+                    policy: policy, request: request, attempt: attempt, reason: reason, startedAt: startedAt,
+                    delayNanoseconds: delay)
                 try await sleepBeforeRetry(delayNanoseconds: delay)
             }
         }
-
         throw lastError ?? URLError(.unknown)
     }
-
     // Avoid retrying earlier than requested, while bounding user-visible waiting.
     static func retryDelayNanoseconds(
-        response: URLResponse,
-        policy: BiliNetworkRetryPolicy,
-        attempt: Int,
-        now: Date = Date()
+        response: URLResponse, policy: BiliNetworkRetryPolicy, attempt: Int, now: Date = Date()
     ) -> UInt64? {
         let fallback = policy.delayNanoseconds(afterFailureAt: attempt)
-        guard let http = response as? HTTPURLResponse,
-              http.statusCode == 429 || http.statusCode == 503,
-              let header = http.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !header.isEmpty
+        guard let http = response as? HTTPURLResponse, http.statusCode == 429 || http.statusCode == 503,
+            let header = http.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !header.isEmpty
         else { return fallback }
-
         let seconds: TimeInterval
         if let integer = UInt64(header) {
             guard integer <= 2 else { return nil }
@@ -1112,12 +850,8 @@ nonisolated enum BiliNetworkRetry {
         }
         return max(fallback, UInt64((seconds * 1_000_000_000).rounded(.up)))
     }
-
     private static func dataOnce(
-        session: URLSession,
-        request: URLRequest,
-        priority: Float,
-        priorityHandle: BiliNetworkTaskPriorityHandle?
+        session: URLSession, request: URLRequest, priority: Float, priorityHandle: BiliNetworkTaskPriorityHandle?
     ) async throws -> (Data, URLResponse) {
         let taskBox = BiliNetworkURLSessionTaskBox()
         return try await withTaskCancellationHandler {
@@ -1135,9 +869,7 @@ nonisolated enum BiliNetworkRetry {
                     continuation.resume(returning: (data, response))
                 }
                 priorityHandle?.bind(task: task, fallbackPriority: priority)
-                if priorityHandle == nil {
-                    task.priority = priority
-                }
+                if priorityHandle == nil { task.priority = priority }
                 taskBox.task = task
                 task.resume()
             }
@@ -1145,51 +877,25 @@ nonisolated enum BiliNetworkRetry {
             taskBox.cancel()
         }
     }
-
-    private static func retryReason(
-        data: Data,
-        response: URLResponse,
-        policy: BiliNetworkRetryPolicy
-    ) -> String? {
-        if policy.retriesEmptyData, data.isEmpty {
-            return "emptyData"
-        }
+    private static func retryReason(data: Data, response: URLResponse, policy: BiliNetworkRetryPolicy) -> String? {
+        if policy.retriesEmptyData, data.isEmpty { return "emptyData" }
         guard let httpResponse = response as? HTTPURLResponse else { return nil }
         guard policy.shouldRetry(statusCode: httpResponse.statusCode) else { return nil }
         return "status=\(httpResponse.statusCode)"
     }
-
     private static func retryReason(error: Error) -> String? {
-        if error is CancellationError {
-            return nil
-        }
-        guard let urlError = error as? URLError else {
-            return nil
-        }
+        if error is CancellationError { return nil }
+        guard let urlError = error as? URLError else { return nil }
         switch urlError.code {
-        case .cancelled:
-            return nil
-        case .timedOut,
-             .cannotFindHost,
-             .cannotConnectToHost,
-             .dnsLookupFailed,
-             .networkConnectionLost,
-             .notConnectedToInternet,
-             .cannotLoadFromNetwork,
-             .badServerResponse,
-             .resourceUnavailable:
+        case .cancelled: return nil
+        case .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .networkConnectionLost,
+            .notConnectedToInternet, .cannotLoadFromNetwork, .badServerResponse, .resourceUnavailable:
             return "urlError=\(urlError.code.rawValue)"
-        default:
-            return nil
+        default: return nil
         }
     }
-
     private static func logRetry(
-        policy: BiliNetworkRetryPolicy,
-        request: URLRequest,
-        attempt: Int,
-        reason: String,
-        startedAt: Date,
+        policy: BiliNetworkRetryPolicy, request: URLRequest, attempt: Int, reason: String, startedAt: Date,
         delayNanoseconds: UInt64
     ) {
         let delayMilliseconds = Double(delayNanoseconds) / 1_000_000
@@ -1197,43 +903,29 @@ nonisolated enum BiliNetworkRetry {
             "networkRetry policy=\(policy.label, privacy: .public) attempt=\(attempt + 1, privacy: .public)/\(policy.attempts, privacy: .public) reason=\(reason, privacy: .public) method=\(request.httpMethod ?? "GET", privacy: .public) host=\(request.url?.host ?? "-", privacy: .public) path=\(diagnosticPath(for: request.url), privacy: .public) elapsedMs=\(elapsedMilliseconds(since: startedAt), privacy: .public) delayMs=\(Int(delayMilliseconds.rounded()), privacy: .public)"
         )
     }
-
     private static func logFinalFailure(
-        policy: BiliNetworkRetryPolicy,
-        request: URLRequest,
-        attempt: Int,
-        error: Error,
-        startedAt: Date
+        policy: BiliNetworkRetryPolicy, request: URLRequest, attempt: Int, error: Error, startedAt: Date
     ) {
         PlayerMetricsLog.logger.error(
             "networkRetryFinalFailure policy=\(policy.label, privacy: .public) attempt=\(attempt + 1, privacy: .public)/\(policy.attempts, privacy: .public) method=\(request.httpMethod ?? "GET", privacy: .public) host=\(request.url?.host ?? "-", privacy: .public) path=\(diagnosticPath(for: request.url), privacy: .public) elapsedMs=\(elapsedMilliseconds(since: startedAt), privacy: .public) error=\(String(describing: error), privacy: .public)"
         )
     }
-
     private static func elapsedMilliseconds(since start: Date) -> Int {
         max(0, Int((Date().timeIntervalSince(start) * 1000).rounded()))
     }
-
     private static func diagnosticPath(for url: URL?) -> String {
         guard let url else { return "-" }
         if url.host?.contains("bilibili.com") == true {
             switch url.path {
-            case "/x/player/playurl", "/x/player/wbi/playurl":
-                return "playurl"
-            case "/x/web-interface/view":
-                return "detail"
-            case "/x/web-interface/archive/related":
-                return "related"
-            default:
-                break
+            case "/x/player/playurl", "/x/player/wbi/playurl": return "playurl"
+            case "/x/web-interface/view": return "detail"
+            case "/x/web-interface/archive/related": return "related"
+            default: break
             }
         }
         return url.path.isEmpty ? "/" : url.path
     }
-
-    private static func sleepBeforeRetry(
-        delayNanoseconds: UInt64
-    ) async throws {
+    private static func sleepBeforeRetry(delayNanoseconds: UInt64) async throws {
         guard delayNanoseconds > 0 else { return }
         try await Task.sleep(nanoseconds: delayNanoseconds)
     }
@@ -1243,17 +935,12 @@ nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var requestedPriority: Float
-
-    init(priority: Float) {
-        requestedPriority = Self.normalized(priority)
-    }
-
+    init(priority: Float) { requestedPriority = Self.normalized(priority) }
     var currentPriority: Float {
         lock.lock()
         defer { lock.unlock() }
         return requestedPriority
     }
-
     func promote(to priority: Float) {
         let normalizedPriority = Self.normalized(priority)
         lock.lock()
@@ -1266,7 +953,6 @@ nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
         lock.unlock()
         task?.priority = normalizedPriority
     }
-
     func setPriority(_ priority: Float) {
         let normalizedPriority = Self.normalized(priority)
         lock.lock()
@@ -1279,7 +965,6 @@ nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
         lock.unlock()
         task?.priority = normalizedPriority
     }
-
     func bind(task: URLSessionTask, fallbackPriority: Float) {
         lock.lock()
         requestedPriority = max(requestedPriority, Self.normalized(fallbackPriority))
@@ -1288,13 +973,11 @@ nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
         lock.unlock()
         task.priority = priority
     }
-
     func unbind() {
         lock.lock()
         task = nil
         lock.unlock()
     }
-
     private static func normalized(_ priority: Float) -> Float {
         min(max(priority, URLSessionTask.lowPriority), URLSessionTask.highPriority)
     }
@@ -1302,40 +985,28 @@ nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
 
 actor BiliReadRequestCoalescer {
     static let shared = BiliReadRequestCoalescer()
-
     private struct Waiter {
         let priority: Float
         let continuation: CheckedContinuation<Data, Error>
     }
-
     private struct Entry {
         let id: UUID
         let task: Task<Void, Never>
         let priorityHandle: BiliNetworkTaskPriorityHandle
         var waiters: [UUID: Waiter]
     }
-
     private var entries: [String: Entry] = [:]
-
-    func data(
-        for key: String,
-        operation: @escaping @Sendable () async throws -> Data
-    ) async throws -> Data {
-        try await data(for: key, priority: URLSessionTask.defaultPriority) { _ in
-            try await operation()
-        }
+    func data(for key: String, operation: @escaping @Sendable () async throws -> Data) async throws -> Data {
+        try await data(for: key, priority: URLSessionTask.defaultPriority) { _ in try await operation() }
     }
-
     func data(
-        for key: String,
-        priority: Float = URLSessionTask.defaultPriority,
+        for key: String, priority: Float = URLSessionTask.defaultPriority,
         operation: @escaping @Sendable (BiliNetworkTaskPriorityHandle) async throws -> Data
     ) async throws -> Data {
         try Task.checkCancellation()
         let startedAt = Date()
         let waiterID = UUID()
         let isShared = entries[key] != nil
-
         do {
             let data: Data = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
@@ -1354,53 +1025,37 @@ actor BiliReadRequestCoalescer {
                         let entryID = UUID()
                         let createdTask = Task { [weak self, priorityHandle] in
                             let result: Result<Data, Error>
-                            do {
-                                result = .success(try await operation(priorityHandle))
-                            } catch {
+                            do { result = .success(try await operation(priorityHandle)) } catch {
                                 result = .failure(error)
                             }
                             await self?.completeEntry(for: key, entryID: entryID, result: result)
                         }
                         entries[key] = Entry(
-                            id: entryID,
-                            task: createdTask,
-                            priorityHandle: priorityHandle,
-                            waiters: [waiterID: Waiter(priority: priority, continuation: continuation)]
-                        )
+                            id: entryID, task: createdTask, priorityHandle: priorityHandle,
+                            waiters: [waiterID: Waiter(priority: priority, continuation: continuation)])
                     }
                 }
             } onCancel: {
-                Task {
-                    await self.cancelWaiter(waiterID, for: key)
-                }
+                Task { await self.cancelWaiter(waiterID, for: key) }
             }
             ResourceLoadingDiagnostics.shared.record(
                 isShared ? .readRequestShared : .readRequestOwner,
-                durationMilliseconds: elapsedMilliseconds(since: startedAt)
-            )
+                durationMilliseconds: elapsedMilliseconds(since: startedAt))
             return data
         } catch {
             ResourceLoadingDiagnostics.shared.record(
-                .readRequestFailure,
-                durationMilliseconds: elapsedMilliseconds(since: startedAt),
-                details: ["role": isShared ? "shared" : "owner"]
-            )
+                .readRequestFailure, durationMilliseconds: elapsedMilliseconds(since: startedAt),
+                details: ["role": isShared ? "shared" : "owner"])
             throw error
         }
     }
-
     private func completeEntry(for key: String, entryID: UUID, result: Result<Data, Error>) {
         guard let entry = entries[key], entry.id == entryID else { return }
         entries[key] = nil
-        for waiter in entry.waiters.values {
-            waiter.continuation.resume(with: result)
-        }
+        for waiter in entry.waiters.values { waiter.continuation.resume(with: result) }
     }
-
     private func cancelWaiter(_ waiterID: UUID, for key: String) {
-        guard var entry = entries[key],
-            let waiter = entry.waiters.removeValue(forKey: waiterID)
-        else { return }
+        guard var entry = entries[key], let waiter = entry.waiters.removeValue(forKey: waiterID) else { return }
         if entry.waiters.isEmpty {
             entries[key] = nil
             entry.task.cancel()
@@ -1412,7 +1067,6 @@ actor BiliReadRequestCoalescer {
         }
         waiter.continuation.resume(throwing: CancellationError())
     }
-
     private func elapsedMilliseconds(since startedAt: Date) -> Int {
         max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
     }
@@ -1422,7 +1076,6 @@ private nonisolated final class BiliNetworkURLSessionTaskBox: @unchecked Sendabl
     private let lock = NSLock()
     private var _task: URLSessionTask?
     private var isCancelled = false
-
     var task: URLSessionTask? {
         get {
             lock.lock()
@@ -1434,12 +1087,9 @@ private nonisolated final class BiliNetworkURLSessionTaskBox: @unchecked Sendabl
             _task = newValue
             let shouldCancel = isCancelled
             lock.unlock()
-            if shouldCancel {
-                newValue?.cancel()
-            }
+            if shouldCancel { newValue?.cancel() }
         }
     }
-
     func cancel() {
         lock.lock()
         isCancelled = true
@@ -1453,25 +1103,17 @@ private nonisolated final class BiliNetworkURLSessionTaskBox: @unchecked Sendabl
 /// releases the pool's ownership; only the last borrower invalidates the session.
 nonisolated final class BiliPlaybackNetworkSessionLease: Sendable {
     let session: URLSession
-
-    init(session: URLSession) {
-        self.session = session
-    }
-
-    deinit {
-        session.finishTasksAndInvalidate()
-    }
+    init(session: URLSession) { self.session = session }
+    deinit { session.finishTasksAndInvalidate() }
 }
 
 nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
     static let shared = BiliPlaybackNetworkSessionPool()
-
     private let lock = NSLock()
     private let dataSessionFactory: @Sendable () -> URLSession
     private let probeSessionFactory: @Sendable () -> URLSession
     private var dataSession: BiliPlaybackNetworkSessionLease
     private var probeSession: BiliPlaybackNetworkSessionLease
-
     init(
         dataSessionFactory: @escaping @Sendable () -> URLSession = { BiliURLSessionFactory.makePlaybackDataSession() },
         probeSessionFactory: @escaping @Sendable () -> URLSession = { BiliURLSessionFactory.makePlaybackProbeSession() }
@@ -1481,21 +1123,18 @@ nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
         dataSession = BiliPlaybackNetworkSessionLease(session: dataSessionFactory())
         probeSession = BiliPlaybackNetworkSessionLease(session: probeSessionFactory())
     }
-
     func playbackDataSessionLease() -> BiliPlaybackNetworkSessionLease {
         lock.lock()
         let session = dataSession
         lock.unlock()
         return session
     }
-
     func playbackProbeSessionLease() -> BiliPlaybackNetworkSessionLease {
         lock.lock()
         let session = probeSession
         lock.unlock()
         return session
     }
-
     func refreshForNetworkPathChange() {
         let oldDataSession: BiliPlaybackNetworkSessionLease
         let oldProbeSession: BiliPlaybackNetworkSessionLease
@@ -1505,7 +1144,6 @@ nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
         dataSession = BiliPlaybackNetworkSessionLease(session: dataSessionFactory())
         probeSession = BiliPlaybackNetworkSessionLease(session: probeSessionFactory())
         lock.unlock()
-
         withExtendedLifetime((oldDataSession, oldProbeSession)) {}
     }
 }
@@ -1513,12 +1151,10 @@ nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
 nonisolated struct BiliAPIResponseCachePolicy: Sendable {
     let freshTTL: TimeInterval
     let staleTTL: TimeInterval
-
     init(freshTTL: TimeInterval, staleTTL: TimeInterval) {
         self.freshTTL = max(0, freshTTL)
         self.staleTTL = max(self.freshTTL, staleTTL)
     }
-
     static let brief = BiliAPIResponseCachePolicy(freshTTL: 30, staleTTL: 5 * 60)
     static let short = BiliAPIResponseCachePolicy(freshTTL: 90, staleTTL: 10 * 60)
     static let detail = BiliAPIResponseCachePolicy(freshTTL: 5 * 60, staleTTL: 60 * 60)
@@ -1540,14 +1176,12 @@ nonisolated struct BiliAPIResponseMemoryCacheStatistics: Sendable {
 
 actor BiliAPIResponseMemoryCache {
     static let shared = BiliAPIResponseMemoryCache()
-
     private struct Entry {
         let data: Data
         let freshUntil: Date
         let staleUntil: Date
         var lastAccessedAt: Date
     }
-
     private let maxEntries = 128
     private let maxBytes = 8 * 1024 * 1024
     private var entries: [String: Entry] = [:]
@@ -1557,32 +1191,19 @@ actor BiliAPIResponseMemoryCache {
     private var misses = 0
     private var stores = 0
     private var evictions = 0
-
-    func freshData(for key: String, now: Date = Date()) -> Data? {
-        data(for: key, allowingStale: false, now: now)
-    }
-
-    func staleData(for key: String, now: Date = Date()) -> Data? {
-        data(for: key, allowingStale: true, now: now)
-    }
-
+    func freshData(for key: String, now: Date = Date()) -> Data? { data(for: key, allowingStale: false, now: now) }
+    func staleData(for key: String, now: Date = Date()) -> Data? { data(for: key, allowingStale: true, now: now) }
     func store(_ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
         guard policy.freshTTL > 0, !data.isEmpty, data.count <= maxBytes / 2 else { return }
-        if let existing = entries[key] {
-            estimatedBytes -= existing.data.count
-        }
+        if let existing = entries[key] { estimatedBytes -= existing.data.count }
         stores += 1
         entries[key] = Entry(
-            data: data,
-            freshUntil: now.addingTimeInterval(policy.freshTTL),
-            staleUntil: now.addingTimeInterval(policy.staleTTL),
-            lastAccessedAt: now
-        )
+            data: data, freshUntil: now.addingTimeInterval(policy.freshTTL),
+            staleUntil: now.addingTimeInterval(policy.staleTTL), lastAccessedAt: now)
         estimatedBytes += data.count
         trimIfNeeded(now: now)
         ResourceCacheAutoTrim.schedule()
     }
-
     func clear() {
         entries.removeAll()
         estimatedBytes = 0
@@ -1592,12 +1213,11 @@ actor BiliAPIResponseMemoryCache {
         stores = 0
         evictions = 0
     }
-
     func invalidate(bvid: String) {
         guard !bvid.isEmpty else { return }
         let removedKeys = entries.keys.filter { key in
             guard let requestURLString = key.split(separator: "\n", maxSplits: 1).first,
-                  let components = URLComponents(string: String(requestURLString))
+                let components = URLComponents(string: String(requestURLString))
             else { return false }
             return components.queryItems?.contains(where: {
                 $0.name.caseInsensitiveCompare("bvid") == .orderedSame && $0.value == bvid
@@ -1610,32 +1230,18 @@ actor BiliAPIResponseMemoryCache {
         }
         estimatedBytes = max(0, estimatedBytes)
     }
-
     func statistics(now: Date = Date()) -> BiliAPIResponseMemoryCacheStatistics {
         trimIfNeeded(now: now)
         var freshCount = 0
         var staleCount = 0
         for entry in entries.values {
-            if entry.freshUntil >= now {
-                freshCount += 1
-            } else if entry.staleUntil >= now {
-                staleCount += 1
-            }
+            if entry.freshUntil >= now { freshCount += 1 } else if entry.staleUntil >= now { staleCount += 1 }
         }
         return BiliAPIResponseMemoryCacheStatistics(
-            count: entries.count,
-            estimatedBytes: estimatedBytes,
-            byteCapacity: maxBytes,
-            freshCount: freshCount,
-            staleCount: staleCount,
-            hits: hits,
-            staleHits: staleHits,
-            misses: misses,
-            stores: stores,
-            evictions: evictions
-        )
+            count: entries.count, estimatedBytes: estimatedBytes, byteCapacity: maxBytes, freshCount: freshCount,
+            staleCount: staleCount, hits: hits, staleHits: staleHits, misses: misses, stores: stores,
+            evictions: evictions)
     }
-
     private func data(for key: String, allowingStale: Bool, now: Date) -> Data? {
         guard var entry = entries[key] else {
             misses += 1
@@ -1655,25 +1261,17 @@ actor BiliAPIResponseMemoryCache {
         }
         entry.lastAccessedAt = now
         entries[key] = entry
-        if allowingStale, entry.freshUntil < now {
-            staleHits += 1
-        } else {
-            hits += 1
-        }
+        if allowingStale, entry.freshUntil < now { staleHits += 1 } else { hits += 1 }
         return entry.data
     }
-
     private func trimIfNeeded(now: Date) {
         for (key, entry) in entries where entry.staleUntil < now {
             estimatedBytes -= entry.data.count
             entries[key] = nil
             evictions += 1
         }
-
         guard entries.count > maxEntries || estimatedBytes > maxBytes else { return }
-        for key in entries
-            .sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt })
-            .map(\.key) {
+        for key in entries.sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt }).map(\.key) {
             guard entries.count > maxEntries || estimatedBytes > maxBytes else { break }
             if let removed = entries.removeValue(forKey: key) {
                 estimatedBytes -= removed.data.count
@@ -1707,14 +1305,12 @@ nonisolated struct ProgressiveMediaCacheStatistics: Sendable {
 
 actor ProgressiveMediaSegmentCache {
     static let shared = ProgressiveMediaSegmentCache()
-
     private struct Entry {
         let response: ProgressiveMediaCacheResponse
         let bytes: Int
         let storedAt: Date
         var lastAccessedAt: Date
     }
-
     private let byteCapacity: Int
     private let itemLimit: Int
     private let maxEntryBytes: Int
@@ -1725,11 +1321,8 @@ actor ProgressiveMediaSegmentCache {
     private var misses = 0
     private var stores = 0
     private var evictions = 0
-
     init(
-        byteCapacity: Int = 24 * 1024 * 1024,
-        itemLimit: Int = 96,
-        maxEntryBytes: Int = 2 * 1024 * 1024,
+        byteCapacity: Int = 24 * 1024 * 1024, itemLimit: Int = 96, maxEntryBytes: Int = 2 * 1024 * 1024,
         ttl: TimeInterval = 15 * 60
     ) {
         self.byteCapacity = byteCapacity
@@ -1737,7 +1330,6 @@ actor ProgressiveMediaSegmentCache {
         self.maxEntryBytes = maxEntryBytes
         self.ttl = ttl
     }
-
     func response(for key: ProgressiveMediaCacheKey) -> ProgressiveMediaCacheResponse? {
         trimExpired()
         guard var entry = entries[key] else {
@@ -1749,13 +1341,10 @@ actor ProgressiveMediaSegmentCache {
         hits += 1
         return entry.response
     }
-
     func store(_ response: ProgressiveMediaCacheResponse, for key: ProgressiveMediaCacheKey) {
         let bytes = response.data.count
         guard bytes > 0, bytes <= maxEntryBytes else { return }
-        if let existing = entries[key] {
-            estimatedBytes -= existing.bytes
-        }
+        if let existing = entries[key] { estimatedBytes -= existing.bytes }
         let now = Date()
         entries[key] = Entry(response: response, bytes: bytes, storedAt: now, lastAccessedAt: now)
         estimatedBytes += bytes
@@ -1763,13 +1352,11 @@ actor ProgressiveMediaSegmentCache {
         trimIfNeeded()
         ResourceCacheAutoTrim.schedule()
     }
-
     func clear() {
         evictions += entries.count
         entries.removeAll()
         estimatedBytes = 0
     }
-
     func invalidate(urls: Set<String>) {
         guard !urls.isEmpty else { return }
         let removedKeys = entries.keys.filter { urls.contains($0.url) }
@@ -1780,20 +1367,12 @@ actor ProgressiveMediaSegmentCache {
         }
         estimatedBytes = max(0, estimatedBytes)
     }
-
     func statistics() -> ProgressiveMediaCacheStatistics {
         trimExpired()
         return ProgressiveMediaCacheStatistics(
-            entryCount: entries.count,
-            estimatedBytes: estimatedBytes,
-            byteCapacity: byteCapacity,
-            hits: hits,
-            misses: misses,
-            stores: stores,
-            evictions: evictions
-        )
+            entryCount: entries.count, estimatedBytes: estimatedBytes, byteCapacity: byteCapacity, hits: hits,
+            misses: misses, stores: stores, evictions: evictions)
     }
-
     private func trimExpired(now: Date = Date()) {
         for (key, entry) in entries where now.timeIntervalSince(entry.storedAt) >= ttl {
             entries[key] = nil
@@ -1802,7 +1381,6 @@ actor ProgressiveMediaSegmentCache {
         }
         estimatedBytes = max(0, estimatedBytes)
     }
-
     private func trimIfNeeded() {
         trimExpired()
         while entries.count > itemLimit || estimatedBytes > byteCapacity {
@@ -1850,14 +1428,12 @@ nonisolated struct TimedResourceCacheStatistics: Sendable {
 
 actor DanmakuResourceCache {
     static let shared = DanmakuResourceCache()
-
     private struct DanmakuEntry {
         let items: [DanmakuItem]
         let bytes: Int
         let storedAt: Date
         var lastAccessedAt: Date
     }
-
     private let ttl: TimeInterval
     private let danmakuLimit: Int
     private let byteCapacity: Int
@@ -1867,17 +1443,11 @@ actor DanmakuResourceCache {
     private var hits = 0
     private var misses = 0
     private var evictions = 0
-
-    init(
-        ttl: TimeInterval = 30 * 60,
-        danmakuLimit: Int = 24,
-        byteCapacity: Int = 3 * 1024 * 1024
-    ) {
+    init(ttl: TimeInterval = 30 * 60, danmakuLimit: Int = 24, byteCapacity: Int = 3 * 1024 * 1024) {
         self.ttl = ttl
         self.danmakuLimit = danmakuLimit
         self.byteCapacity = byteCapacity
     }
-
     func danmaku(for cid: Int, segmentIndex: Int = 1) -> [DanmakuItem]? {
         trimExpired()
         let key = DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)
@@ -1890,32 +1460,20 @@ actor DanmakuResourceCache {
         hits += 1
         return entry.items
     }
-
     func storeDanmaku(_ items: [DanmakuItem], for cid: Int, segmentIndex: Int = 1) {
         let key = DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)
         let bytes = Self.estimatedDanmakuBytes(items)
-        if let existing = danmakuSegments[key] {
-            estimatedBytes -= existing.bytes
-        }
+        if let existing = danmakuSegments[key] { estimatedBytes -= existing.bytes }
         let now = Date()
         danmakuSegments[key] = DanmakuEntry(items: items, bytes: bytes, storedAt: now, lastAccessedAt: now)
         estimatedBytes += bytes
         trimIfNeeded()
         ResourceCacheAutoTrim.schedule()
     }
-
-    func isDanmakuClosedByOwner(for cid: Int) -> Bool {
-        closedByOwnerCIDs.contains(cid)
-    }
-
+    func isDanmakuClosedByOwner(for cid: Int) -> Bool { closedByOwnerCIDs.contains(cid) }
     func storeDanmakuClosedByOwner(_ isClosed: Bool, for cid: Int) {
-        if isClosed {
-            closedByOwnerCIDs.insert(cid)
-        } else {
-            closedByOwnerCIDs.remove(cid)
-        }
+        if isClosed { closedByOwnerCIDs.insert(cid) } else { closedByOwnerCIDs.remove(cid) }
     }
-
     func appendDanmaku(_ item: DanmakuItem, for cid: Int, segmentIndex: Int = 1) {
         let key = DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)
         guard let existing = danmakuSegments[key] else { return }
@@ -1924,26 +1482,18 @@ actor DanmakuResourceCache {
         updated.append(item)
         storeDanmaku(updated, for: cid, segmentIndex: segmentIndex)
     }
-
     func clear() {
         evictions += danmakuSegments.count
         danmakuSegments.removeAll()
         closedByOwnerCIDs.removeAll()
         estimatedBytes = 0
     }
-
     func statistics() -> TimedResourceCacheStatistics {
         trimExpired()
         return TimedResourceCacheStatistics(
-            danmakuSegmentCount: danmakuSegments.count,
-            estimatedBytes: estimatedBytes,
-            byteCapacity: byteCapacity,
-            hits: hits,
-            misses: misses,
-            evictions: evictions
-        )
+            danmakuSegmentCount: danmakuSegments.count, estimatedBytes: estimatedBytes, byteCapacity: byteCapacity,
+            hits: hits, misses: misses, evictions: evictions)
     }
-
     private func trimExpired(now: Date = Date()) {
         for (key, entry) in danmakuSegments where now.timeIntervalSince(entry.storedAt) >= ttl {
             danmakuSegments[key] = nil
@@ -1952,21 +1502,16 @@ actor DanmakuResourceCache {
         }
         estimatedBytes = max(0, estimatedBytes)
     }
-
     private func trimIfNeeded() {
         trimExpired()
         trimDanmakuCount()
-        while estimatedBytes > byteCapacity {
-            guard evictLeastRecentlyUsed() else { break }
-        }
+        while estimatedBytes > byteCapacity { guard evictLeastRecentlyUsed() else { break } }
     }
-
     private func trimDanmakuCount() {
         guard danmakuSegments.count > danmakuLimit else { return }
         let overflow = danmakuSegments.count - danmakuLimit
-        let keys = danmakuSegments.sorted { $0.value.lastAccessedAt < $1.value.lastAccessedAt }
-            .prefix(overflow)
-            .map(\.key)
+        let keys = danmakuSegments.sorted { $0.value.lastAccessedAt < $1.value.lastAccessedAt }.prefix(overflow).map(
+            \.key)
         keys.forEach { key in
             if let entry = danmakuSegments.removeValue(forKey: key) {
                 estimatedBytes -= entry.bytes
@@ -1974,7 +1519,6 @@ actor DanmakuResourceCache {
             }
         }
     }
-
     private func evictLeastRecentlyUsed() -> Bool {
         guard let danmaku = danmakuSegments.min(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt }) else {
             return false
@@ -1985,40 +1529,29 @@ actor DanmakuResourceCache {
         estimatedBytes = max(0, estimatedBytes)
         return true
     }
-
     private static func estimatedDanmakuBytes(_ items: [DanmakuItem]) -> Int {
-        items.reduce(0) { partialResult, item in
-            partialResult + item.text.utf8.count + 48
-        }
+        items.reduce(0) { partialResult, item in partialResult + item.text.utf8.count + 48 }
     }
 }
 
 actor ResourceRequestLimiter {
     static let shared = ResourceRequestLimiter()
-
     private let maxConcurrentDanmakuLoads = 2
     private var activeDanmakuLoads = 0
     private var danmakuWaiters: [CheckedContinuation<Void, Never>] = []
-
-    func runDanmaku<T: Sendable>(
-        _ operation: @MainActor @Sendable () async throws -> T
-    ) async throws -> T {
+    func runDanmaku<T: Sendable>(_ operation: @MainActor @Sendable () async throws -> T) async throws -> T {
         await acquireDanmakuSlot()
         defer { releaseDanmakuSlot() }
         return try await operation()
     }
-
     private func acquireDanmakuSlot() async {
         if activeDanmakuLoads < maxConcurrentDanmakuLoads {
             activeDanmakuLoads += 1
             return
         }
-        await withCheckedContinuation { continuation in
-            danmakuWaiters.append(continuation)
-        }
+        await withCheckedContinuation { continuation in danmakuWaiters.append(continuation) }
         activeDanmakuLoads += 1
     }
-
     private func releaseDanmakuSlot() {
         activeDanmakuLoads = max(0, activeDanmakuLoads - 1)
         guard !danmakuWaiters.isEmpty else { return }
@@ -2035,29 +1568,18 @@ nonisolated struct ResourceCacheSummary: Sendable {
     let videoRangeMedia: VideoRangeCacheStatistics
     let progressiveMedia: ProgressiveMediaCacheStatistics
     let danmakuSegments: TimedResourceCacheStatistics
-
     var diskBytes: Int {
-        [
-            image.diskUsage,
-            api.diskUsage,
-            videoRangeMedia.estimatedBytes
-        ].reduce(0) { partial, value in
+        [image.diskUsage, api.diskUsage, videoRangeMedia.estimatedBytes].reduce(0) { partial, value in
             partial + max(0, value)
         }
     }
-
     // These stores expose byte estimates. Image decoding/display caches and
     // other process allocations are intentionally not inferred from budgets.
     var estimatedMemoryBytes: Int {
-        [
-            apiMemory.estimatedBytes,
-            progressiveMedia.estimatedBytes,
-            danmakuSegments.estimatedBytes
-        ].reduce(0) { partial, value in
-            partial + max(0, value)
+        [apiMemory.estimatedBytes, progressiveMedia.estimatedBytes, danmakuSegments.estimatedBytes].reduce(0) {
+            partial, value in partial + max(0, value)
         }
     }
-
     var managedBytes: Int { diskBytes + estimatedMemoryBytes }
 }
 
@@ -2070,42 +1592,30 @@ nonisolated enum ResourceCacheLimitSettings {
     static let maximumLimitMegabytes = 4096
     static let limitStepMegabytes = 256
     static let limitMegabytePresets = [256, 512, 1024, 2048, 4096]
-
     static var isEnabled: Bool {
-        guard UserDefaults.standard.object(forKey: isEnabledKey) != nil else {
-            return defaultIsEnabled
-        }
+        guard UserDefaults.standard.object(forKey: isEnabledKey) != nil else { return defaultIsEnabled }
         return UserDefaults.standard.bool(forKey: isEnabledKey)
     }
-
     static var limitMegabytes: Int {
         let stored = UserDefaults.standard.integer(forKey: megabytesKey)
         let rawValue = stored > 0 ? stored : defaultLimitMegabytes
         return clampedMegabytes(rawValue)
     }
-
     static var limitBytes: Int? {
         guard isEnabled else { return nil }
         return limitMegabytes * 1024 * 1024
     }
-
-    static func clampedMegabytes(_ value: Int) -> Int {
-        normalizedLimitMegabytes(value)
-    }
-
+    static func clampedMegabytes(_ value: Int) -> Int { normalizedLimitMegabytes(value) }
     static func normalizedLimitMegabytes(_ value: Int) -> Int {
         let clampedValue = min(max(value, minimumLimitMegabytes), maximumLimitMegabytes)
-        return limitMegabytePresets.min { lhs, rhs in
-            abs(lhs - clampedValue) < abs(rhs - clampedValue)
-        } ?? defaultLimitMegabytes
+        return limitMegabytePresets.min { lhs, rhs in abs(lhs - clampedValue) < abs(rhs - clampedValue) }
+            ?? defaultLimitMegabytes
     }
 }
 
 actor ResourceCacheAutoTrimCoordinator {
     static let shared = ResourceCacheAutoTrimCoordinator()
-
     private var scheduledTask: Task<Void, Never>?
-
     func scheduleIfNeeded() {
         guard ResourceCacheLimitSettings.isEnabled else { return }
         guard scheduledTask == nil else { return }
@@ -2116,37 +1626,23 @@ actor ResourceCacheAutoTrimCoordinator {
             await ResourceCacheAutoTrimCoordinator.shared.finishScheduledTask()
         }
     }
-
-    func finishScheduledTask() {
-        scheduledTask = nil
-    }
+    func finishScheduledTask() { scheduledTask = nil }
 }
 
 nonisolated enum ResourceCacheAutoTrim {
     static func schedule() {
         guard ResourceCacheLimitSettings.isEnabled else { return }
-        Task(priority: .utility) {
-            await ResourceCacheAutoTrimCoordinator.shared.scheduleIfNeeded()
-        }
+        Task(priority: .utility) { await ResourceCacheAutoTrimCoordinator.shared.scheduleIfNeeded() }
     }
 }
 
 nonisolated enum RelatedPlaybackPrefetchPolicy {
     static func candidateLimit(
-        environment: PlaybackEnvironment,
-        backgroundPreloadLimit: Int,
-        isPlaying: Bool,
-        isBuffering: Bool
+        environment: PlaybackEnvironment, backgroundPreloadLimit: Int, isPlaying: Bool, isBuffering: Bool
     ) -> Int {
-        guard backgroundPreloadLimit >= 3,
-              environment.networkClass == .wifi,
-              !environment.isLowPowerModeEnabled,
-              !environment.isThermallyConstrained,
-              isPlaying,
-              !isBuffering
-        else {
-            return 0
-        }
+        guard backgroundPreloadLimit >= 3, environment.networkClass == .wifi, !environment.isLowPowerModeEnabled,
+            !environment.isThermallyConstrained, isPlaying, !isBuffering
+        else { return 0 }
         return min(2, max(1, backgroundPreloadLimit - 1))
     }
 }
@@ -2161,71 +1657,45 @@ nonisolated enum ResourceCacheCenter {
         async let progressiveMedia = ProgressiveMediaSegmentCache.shared.statistics()
         async let danmakuSegments = DanmakuResourceCache.shared.statistics()
         return await ResourceCacheSummary(
-            playURL: playURL,
-            image: image,
-            api: BiliURLSessionFactory.apiCacheStatistics(),
-            apiMemory: apiMemory,
-            videoRangeMedia: videoRangeMedia,
-            progressiveMedia: progressiveMedia,
-            danmakuSegments: danmakuSegments
-        )
+            playURL: playURL, image: image, api: BiliURLSessionFactory.apiCacheStatistics(), apiMemory: apiMemory,
+            videoRangeMedia: videoRangeMedia, progressiveMedia: progressiveMedia, danmakuSegments: danmakuSegments)
     }
-
-    @discardableResult
-    static func enforceConfiguredLimit() async -> ResourceCacheSummary {
-        guard let limitBytes = ResourceCacheLimitSettings.limitBytes else {
-            return await summary()
-        }
-
+    @discardableResult static func enforceConfiguredLimit() async -> ResourceCacheSummary {
+        guard let limitBytes = ResourceCacheLimitSettings.limitBytes else { return await summary() }
         var current = await summary()
         guard current.managedBytes > limitBytes else { return current }
-
-        let videoRangeTarget = max(
-            0,
-            current.videoRangeMedia.estimatedBytes - (current.managedBytes - limitBytes)
-        )
+        let videoRangeTarget = max(0, current.videoRangeMedia.estimatedBytes - (current.managedBytes - limitBytes))
         if videoRangeTarget < current.videoRangeMedia.estimatedBytes {
             await VideoRangeCache.shared.trim(to: Int64(videoRangeTarget))
             current = await summary()
             guard current.managedBytes > limitBytes else { return current }
         }
-
         await clearProgressiveMedia()
         current = await summary()
         guard current.managedBytes > limitBytes else { return current }
-
         await clearImages(includeDisk: true)
         current = await summary()
         guard current.managedBytes > limitBytes else { return current }
-
         await clearAPI()
         current = await summary()
         guard current.managedBytes > limitBytes else { return current }
-
         await clearDanmakuSegments()
         current = await summary()
         guard current.managedBytes > limitBytes else { return current }
-
         await clearPlayURL()
         return await summary()
     }
-
     static func clearPlayURL() async {
         await PlayURLCache.shared.clearMemoryCache()
         await VideoPreloadCenter.shared.clearPlayURLCache()
     }
-
-    static func clearPlaybackPerformanceTestCache(
-        bvid: String,
-        mediaURLs: Set<String>,
-        api: BiliAPIClient? = nil
-    ) async {
+    static func clearPlaybackPerformanceTestCache(bvid: String, mediaURLs: Set<String>, api: BiliAPIClient? = nil) async
+    {
         let playURLMediaURLs = await PlayURLCache.shared.mediaURLs(for: bvid)
         let preloadMediaURLs = await VideoPreloadCenter.shared.performanceTestMediaURLs(for: bvid)
         var resolvedMediaURLs = mediaURLs
         resolvedMediaURLs.formUnion(playURLMediaURLs)
         resolvedMediaURLs.formUnion(preloadMediaURLs)
-
         await api?.clearPlaybackPerformanceTestState(bvid: bvid)
         await PlayURLCache.shared.invalidate(bvid: bvid)
         await VideoPreloadCenter.shared.invalidatePerformanceTestCaches(for: bvid)
@@ -2234,31 +1704,20 @@ nonisolated enum ResourceCacheCenter {
         await VideoRangeCache.shared.invalidate(urls: resolvedMediaURLs)
         await LocalHLSBridge.clearWarmupCache(for: resolvedMediaURLs)
     }
-
     static func clearImages(includeDisk: Bool) async {
         await RemoteImageCache.shared.clearMemoryCache(cancelInFlight: true)
-        await MainActor.run {
-            RemoteImageDisplayMemoryCache.shared.clear()
-        }
-        if includeDisk {
-            await RemoteImageCache.shared.clearDiskCache()
-        }
+        await MainActor.run { RemoteImageDisplayMemoryCache.shared.clear() }
+        if includeDisk { await RemoteImageCache.shared.clearDiskCache() }
     }
-
     static func clearAPI() async {
         BiliURLSessionFactory.clearAPICache()
         await BiliAPIResponseMemoryCache.shared.clear()
     }
-
-    static func clearDanmakuSegments() async {
-        await DanmakuResourceCache.shared.clear()
-    }
-
+    static func clearDanmakuSegments() async { await DanmakuResourceCache.shared.clear() }
     static func clearProgressiveMedia() async {
         await ProgressiveMediaSegmentCache.shared.clear()
         await VideoRangeCache.shared.clear()
     }
-
     static func clearAll() async {
         await clearPlayURL()
         await clearImages(includeDisk: true)

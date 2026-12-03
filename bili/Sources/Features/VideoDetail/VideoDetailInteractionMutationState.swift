@@ -16,7 +16,6 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync(.interaction)
         }
     }
-
     var isMutatingCoin: Bool {
         get { interactionMutationState.isMutatingCoin }
         set {
@@ -25,7 +24,6 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync(.interaction)
         }
     }
-
     var isMutatingFavorite: Bool {
         get { interactionMutationState.isMutatingFavorite }
         set {
@@ -34,7 +32,6 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync([.interaction, .favoriteFolder])
         }
     }
-
     var isMutatingFollow: Bool {
         get { interactionMutationState.isMutatingFollow }
         set {

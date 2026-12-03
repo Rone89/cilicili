@@ -7,11 +7,9 @@ enum VideoDetailSkeletonStyle {
     static let pageMenuFillOpacity = 0.82
     static let pageMenuStrokeOpacity = 0.10
     static let pageMenuStrokeWidth: CGFloat = 0.7
-
     static let actionStripColumnSpacing: CGFloat = 4
     static let actionStripDotSize: CGFloat = 25
     static let actionStripFillOpacity = 0.92
-
     static let commentAvatarSize: CGFloat = 38
     static let commentRowVerticalPadding: CGFloat = 9
     static let commentRowSpacing: CGFloat = 10

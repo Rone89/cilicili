@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 
 extension VideoDetailViewModel {
     nonisolated static func tearDownBeforeDeinit(
@@ -11,8 +11,7 @@ extension VideoDetailViewModel {
         playbackStartupWaitState: inout VideoDetailPlaybackStartupWaitState,
         relatedTaskState: inout VideoDetailRelatedTaskState,
         uploaderInteractionLoadState: inout VideoDetailUploaderInteractionLoadState,
-        sponsorBlockState: inout VideoDetailSponsorBlockState,
-        danmakuLoadingState: inout VideoDetailDanmakuLoadingState
+        sponsorBlockState: inout VideoDetailSponsorBlockState, danmakuLoadingState: inout VideoDetailDanmakuLoadingState
     ) {
         tearDownCoreTasks(&coreTaskState)
         tearDownPlaybackWarmupTasks(&playbackWarmupTaskState)

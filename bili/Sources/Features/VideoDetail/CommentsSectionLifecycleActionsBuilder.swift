@@ -1,14 +1,9 @@
 import Foundation
 
-@MainActor
-struct CommentsSectionLifecycleActionsBuilder {
+@MainActor struct CommentsSectionLifecycleActionsBuilder {
     let autoLoads: Bool
     let beginInitialCommentsLoad: () -> Void
-
     var actions: CommentsSectionLifecycleActions {
-        CommentsSectionLifecycleActions(
-            autoLoads: autoLoads,
-            beginInitialCommentsLoad: beginInitialCommentsLoad
-        )
+        CommentsSectionLifecycleActions(autoLoads: autoLoads, beginInitialCommentsLoad: beginInitialCommentsLoad)
     }
 }

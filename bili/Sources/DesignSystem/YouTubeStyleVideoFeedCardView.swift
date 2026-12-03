@@ -13,19 +13,11 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
     private let usesHomeTypography: Bool
     private let titleLineLimit: Int?
     private let usesLightweightCoverDuration: Bool
-
     init(
-        video: VideoItem,
-        showsMetadataSummary: Bool = true,
-        showsPlayBadge: Bool = false,
-        usesGenericAuthorIcon: Bool = false,
-        placesViewAndPublishTimeTrailing: Bool = false,
-        fixedCoverAspectRatio: CGFloat? = nil,
-        fixedCoverSize: CGSize? = nil,
-        coverMaximumPixelLength: Int = 1280,
-        coverShadowLevel: MediaShadowLevel = .control,
-        usesHomeTypography: Bool = false,
-        titleLineLimit: Int? = nil,
+        video: VideoItem, showsMetadataSummary: Bool = true, showsPlayBadge: Bool = false,
+        usesGenericAuthorIcon: Bool = false, placesViewAndPublishTimeTrailing: Bool = false,
+        fixedCoverAspectRatio: CGFloat? = nil, fixedCoverSize: CGSize? = nil, coverMaximumPixelLength: Int = 1280,
+        coverShadowLevel: MediaShadowLevel = .control, usesHomeTypography: Bool = false, titleLineLimit: Int? = nil,
         usesLightweightCoverDuration: Bool = false
     ) {
         self.display = VideoCardDisplayModel(video: video)
@@ -41,19 +33,11 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
         self.titleLineLimit = titleLineLimit
         self.usesLightweightCoverDuration = usesLightweightCoverDuration
     }
-
     init(
-        display: VideoCardDisplayModel,
-        showsMetadataSummary: Bool = true,
-        showsPlayBadge: Bool = false,
-        usesGenericAuthorIcon: Bool = false,
-        placesViewAndPublishTimeTrailing: Bool = false,
-        fixedCoverAspectRatio: CGFloat? = nil,
-        fixedCoverSize: CGSize? = nil,
-        coverMaximumPixelLength: Int = 1280,
-        coverShadowLevel: MediaShadowLevel = .control,
-        usesHomeTypography: Bool = false,
-        titleLineLimit: Int? = nil,
+        display: VideoCardDisplayModel, showsMetadataSummary: Bool = true, showsPlayBadge: Bool = false,
+        usesGenericAuthorIcon: Bool = false, placesViewAndPublishTimeTrailing: Bool = false,
+        fixedCoverAspectRatio: CGFloat? = nil, fixedCoverSize: CGSize? = nil, coverMaximumPixelLength: Int = 1280,
+        coverShadowLevel: MediaShadowLevel = .control, usesHomeTypography: Bool = false, titleLineLimit: Int? = nil,
         usesLightweightCoverDuration: Bool = false
     ) {
         self.display = display
@@ -69,52 +53,29 @@ struct YouTubeStyleVideoFeedCardView: View, Equatable {
         self.titleLineLimit = titleLineLimit
         self.usesLightweightCoverDuration = usesLightweightCoverDuration
     }
-
     static func == (lhs: YouTubeStyleVideoFeedCardView, rhs: YouTubeStyleVideoFeedCardView) -> Bool {
-        lhs.display == rhs.display
-            && lhs.showsMetadataSummary == rhs.showsMetadataSummary
-            && lhs.showsPlayBadge == rhs.showsPlayBadge
-            && lhs.usesGenericAuthorIcon == rhs.usesGenericAuthorIcon
+        lhs.display == rhs.display && lhs.showsMetadataSummary == rhs.showsMetadataSummary
+            && lhs.showsPlayBadge == rhs.showsPlayBadge && lhs.usesGenericAuthorIcon == rhs.usesGenericAuthorIcon
             && lhs.placesViewAndPublishTimeTrailing == rhs.placesViewAndPublishTimeTrailing
-            && lhs.fixedCoverAspectRatio == rhs.fixedCoverAspectRatio
-            && lhs.fixedCoverSize == rhs.fixedCoverSize
+            && lhs.fixedCoverAspectRatio == rhs.fixedCoverAspectRatio && lhs.fixedCoverSize == rhs.fixedCoverSize
             && lhs.coverMaximumPixelLength == rhs.coverMaximumPixelLength
-            && lhs.coverShadowLevel == rhs.coverShadowLevel
-            && lhs.usesHomeTypography == rhs.usesHomeTypography
+            && lhs.coverShadowLevel == rhs.coverShadowLevel && lhs.usesHomeTypography == rhs.usesHomeTypography
             && lhs.titleLineLimit == rhs.titleLineLimit
             && lhs.usesLightweightCoverDuration == rhs.usesLightweightCoverDuration
     }
-
     var body: some View {
         VStack(alignment: .leading, spacing: usesHomeTypography ? 8 : 6) {
             YouTubeStyleVideoFeedThumbnail(
-                display: display,
-                showsPlayBadge: showsPlayBadge,
-                coverAspectRatio: effectiveCoverAspectRatio,
-                fixedCoverSize: fixedCoverSize,
-                coverMaximumPixelLength: coverMaximumPixelLength,
-                coverShadowLevel: coverShadowLevel,
-                usesLightweightDuration: usesLightweightCoverDuration
-            )
-
+                display: display, showsPlayBadge: showsPlayBadge, coverAspectRatio: effectiveCoverAspectRatio,
+                fixedCoverSize: fixedCoverSize, coverMaximumPixelLength: coverMaximumPixelLength,
+                coverShadowLevel: coverShadowLevel, usesLightweightDuration: usesLightweightCoverDuration)
             YouTubeStyleVideoFeedMetadataRow(
-                display: display,
-                showsMetadataSummary: showsMetadataSummary,
+                display: display, showsMetadataSummary: showsMetadataSummary,
                 usesGenericAuthorIcon: usesGenericAuthorIcon,
                 placesViewAndPublishTimeTrailing: placesViewAndPublishTimeTrailing,
-                usesHomeTypography: usesHomeTypography,
-                titleLineLimit: titleLineLimit
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .contentShape(Rectangle())
+                usesHomeTypography: usesHomeTypography, titleLineLimit: titleLineLimit)
+        }.frame(maxWidth: .infinity, alignment: .topLeading).contentShape(Rectangle())
     }
-
-    private var sanitizedCoverAspectRatio: CGFloat {
-        min(max(display.coverAspectRatio, 0.56), 2.2)
-    }
-
-    private var effectiveCoverAspectRatio: CGFloat {
-        fixedCoverAspectRatio ?? sanitizedCoverAspectRatio
-    }
+    private var sanitizedCoverAspectRatio: CGFloat { min(max(display.coverAspectRatio, 0.56), 2.2) }
+    private var effectiveCoverAspectRatio: CGFloat { fixedCoverAspectRatio ?? sanitizedCoverAspectRatio }
 }

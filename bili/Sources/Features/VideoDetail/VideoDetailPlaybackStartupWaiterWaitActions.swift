@@ -4,16 +4,10 @@ extension VideoDetailViewModel {
     func waitForFirstFrameOrFailure() async -> Bool {
         await waitForPlaybackStartupRelease(acceptsFailure: false) == .firstFrame
     }
-
     func waitForPlaybackStartupRelease(acceptsFailure: Bool) async -> VideoDetailPlaybackStartupRelease? {
         guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation else { return nil }
-        if let release = immediatePlaybackStartupRelease(acceptsFailure: acceptsFailure) {
-            return release
-        }
-        if isPlaybackStartupFailed {
-            return nil
-        }
-
+        if let release = immediatePlaybackStartupRelease(acceptsFailure: acceptsFailure) { return release }
+        if isPlaybackStartupFailed { return nil }
         let waiterID = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -30,14 +24,10 @@ extension VideoDetailViewModel {
                     return
                 }
                 playbackStartupWaiters[waiterID] = VideoDetailPlaybackStartupWaiter(
-                    acceptsFailure: acceptsFailure,
-                    continuation: continuation
-                )
+                    acceptsFailure: acceptsFailure, continuation: continuation)
             }
         } onCancel: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.cancelPlaybackStartupWaiter(waiterID)
-            }
+            Task { @MainActor [weak self] in self?.cancelPlaybackStartupWaiter(waiterID) }
         }
     }
 }

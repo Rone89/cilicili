@@ -11,15 +11,9 @@ struct CompactDynamicImageThumbnail: View {
     private let normalizedURLString: String?
     private let thumbnailSize: CGSize
     @Environment(\.displayScale) private var displayScale
-
     init(
-        image: DynamicImageItem,
-        previewItems: [ZoomyImagePreviewItem],
-        previewItemID: String,
-        previewGroup: ZoomyImagePreviewGroup,
-        imageCount: Int,
-        aspectRatio: CGFloat,
-        placeholderFill: Color,
+        image: DynamicImageItem, previewItems: [ZoomyImagePreviewItem], previewItemID: String,
+        previewGroup: ZoomyImagePreviewGroup, imageCount: Int, aspectRatio: CGFloat, placeholderFill: Color,
         thumbnailSizeOverride: CGSize? = nil
     ) {
         self.image = image
@@ -30,59 +24,33 @@ struct CompactDynamicImageThumbnail: View {
         self.placeholderFill = placeholderFill
         let normalizedURLString = image.normalizedURL
         self.normalizedURLString = normalizedURLString
-        self.thumbnailSize = thumbnailSizeOverride ?? Self.thumbnailSize(imageCount: imageCount, aspectRatio: aspectRatio)
+        self.thumbnailSize =
+            thumbnailSizeOverride ?? Self.thumbnailSize(imageCount: imageCount, aspectRatio: aspectRatio)
     }
-
     var body: some View {
         ZoomyRemoteImage(
-            url: thumbnailURL,
-            fallbackURL: normalizedURLString.flatMap(URL.init(string:)),
-            viewerURL: normalizedURLString.flatMap(URL.init(string:)),
-            viewerItems: previewItems,
-            viewerItemID: previewItemID,
-            viewerGroup: previewGroup,
-            targetPixelSize: targetPixelSize,
-            cornerRadius: 8,
+            url: thumbnailURL, fallbackURL: normalizedURLString.flatMap(URL.init(string:)),
+            viewerURL: normalizedURLString.flatMap(URL.init(string:)), viewerItems: previewItems,
+            viewerItemID: previewItemID, viewerGroup: previewGroup, targetPixelSize: targetPixelSize, cornerRadius: 8,
             onViewerPresentationChange: updateThumbnailShadowVisibility
-        ) { phase in
-            BiliMediaPlaceholder(
-                style: .image,
-                phase: phase,
-                iconSize: 15
-            )
-                .background(placeholderFill)
-        }
-        .frame(width: thumbnailSize.width, height: thumbnailSize.height)
-        .videoCoverSurface(
-            cornerRadius: 8,
-            shadowLevel: nil,
-            shadowOpacityScale: thumbnailShadowOpacityScale,
-            borderOpacityScale: thumbnailShadowOpacityScale,
-            appliesUnifiedBorder: false
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        ) { phase in BiliMediaPlaceholder(style: .image, phase: phase, iconSize: 15).background(placeholderFill) }
+        .frame(width: thumbnailSize.width, height: thumbnailSize.height).videoCoverSurface(
+            cornerRadius: 8, shadowLevel: nil, shadowOpacityScale: thumbnailShadowOpacityScale,
+            borderOpacityScale: thumbnailShadowOpacityScale, appliesUnifiedBorder: false
+        ).contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
-
     private func updateThumbnailShadowVisibility(isViewerPresented: Bool) {
         if isViewerPresented {
             thumbnailShadowOpacityScale = 0
         } else {
-            withAnimation(.easeOut(duration: 0.18)) {
-                thumbnailShadowOpacityScale = 1
-            }
+            withAnimation(.easeOut(duration: 0.18)) { thumbnailShadowOpacityScale = 1 }
         }
     }
-
     private var thumbnailURL: URL? {
-        normalizedURLString
-            .map { $0.biliCoverThumbnailURL(fitting: thumbnailSize, scale: displayScale) }
-            .flatMap(URL.init(string:))
+        normalizedURLString.map { $0.biliCoverThumbnailURL(fitting: thumbnailSize, scale: displayScale) }.flatMap(
+            URL.init(string:))
     }
-
-    private var targetPixelSize: Int {
-        Int(ceil(max(thumbnailSize.width, thumbnailSize.height) * displayScale))
-    }
-
+    private var targetPixelSize: Int { Int(ceil(max(thumbnailSize.width, thumbnailSize.height) * displayScale)) }
     private static func thumbnailSize(imageCount: Int, aspectRatio: CGFloat) -> CGSize {
         if imageCount == 1 {
             let width: CGFloat = 132

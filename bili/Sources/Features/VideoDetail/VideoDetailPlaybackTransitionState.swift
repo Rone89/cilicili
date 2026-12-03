@@ -17,7 +17,6 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync(.playerIdentity)
         }
     }
-
     var playbackTransitionSnapshot: PlaybackTransitionSnapshot? {
         get { playbackTransitionState.snapshot }
         set {
@@ -25,7 +24,6 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync(.playerIdentity)
         }
     }
-
     var playbackTransitionFallbackCoverURL: URL? {
         get { playbackTransitionState.fallbackCoverURL }
         set {
@@ -33,7 +31,6 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync(.playerIdentity)
         }
     }
-
     var playbackTransitionOpacity: Double {
         get { playbackTransitionState.opacity }
         set {
@@ -41,12 +38,10 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync(.playerIdentity)
         }
     }
-
     var playbackTransitionReleaseTask: Task<Void, Never>? {
         get { playbackTransitionState.releaseTask }
         set { playbackTransitionState.releaseTask = newValue }
     }
-
     var playbackTransitionReleaseGeneration: Int {
         get { playbackTransitionState.releaseGeneration }
         set { playbackTransitionState.releaseGeneration = newValue }

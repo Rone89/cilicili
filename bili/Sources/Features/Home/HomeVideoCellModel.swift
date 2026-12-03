@@ -5,7 +5,6 @@ struct HomeVideoCellModel: Identifiable, Equatable {
     let index: Int
     let video: VideoItem
     let display: VideoCardDisplayModel
-
     init(video: VideoItem, index: Int) {
         self.id = video.id
         self.index = index
@@ -29,7 +28,6 @@ nonisolated struct HomeVideoCellSignature: Equatable {
     let rotate: Int?
     let recommendReason: String?
     let recommendationFeedback: HomeRecommendationFeedbackMetadata?
-
     init(video: VideoItem) {
         bvid = video.bvid
         title = video.title

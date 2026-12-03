@@ -11,36 +11,24 @@ struct PlaybackNetworkDiagnosticsLifecycleConfiguration {
 private struct PlaybackNetworkDiagnosticsLifecycleModifier: ViewModifier {
     let configuration: PlaybackNetworkDiagnosticsLifecycleConfiguration
     let actions: PlaybackNetworkDiagnosticsLifecycleActions
-
     func body(content: Content) -> some View {
-        content
-            .task {
-                await actions.refreshInitialDiagnostics()
-            }
-            .task(id: configuration.refreshTaskID) {
-                await actions.refreshHLSBridgeSources()
-            }
-            .onChange(of: configuration.metricsID) { _, metricsID in
-                actions.handleMetricsChanged(metricsID)
-            }
+        content.task { await actions.refreshInitialDiagnostics() }.task(id: configuration.refreshTaskID) {
+            await actions.refreshHLSBridgeSources()
+        }.onChange(of: configuration.metricsID) { _, metricsID in actions.handleMetricsChanged(metricsID) }
     }
 }
 
-private extension PlaybackNetworkDiagnosticsLifecycleConfiguration {
-    var refreshTaskID: String {
-        "\(metricsID)|\(variantID ?? "none")"
-    }
+extension PlaybackNetworkDiagnosticsLifecycleConfiguration {
+    fileprivate var refreshTaskID: String { "\(metricsID)|\(variantID ?? "none")" }
 }
 
 extension View {
-    func playbackNetworkDiagnosticsLifecycle(
-        configuration: PlaybackNetworkDiagnosticsLifecycleConfiguration
-    ) -> some View {
+    func playbackNetworkDiagnosticsLifecycle(configuration: PlaybackNetworkDiagnosticsLifecycleConfiguration)
+        -> some View
+    {
         modifier(
             PlaybackNetworkDiagnosticsLifecycleModifier(
                 configuration: configuration,
-                actions: PlaybackNetworkDiagnosticsLifecycleActions(configuration: configuration)
-            )
-        )
+                actions: PlaybackNetworkDiagnosticsLifecycleActions(configuration: configuration)))
     }
 }

@@ -32,18 +32,13 @@ nonisolated enum RelatedPrefetchDiagnostics {
         let name: String
         let fields: [String: String]
     }
-
     static func stageEvent(from message: String) -> StageEvent {
         let tokens = message.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard let first = tokens.first else {
-            return StageEvent(name: "manifestStage", fields: [:])
-        }
+        guard let first = tokens.first else { return StageEvent(name: "manifestStage", fields: [:]) }
         let firstSeparator = first.firstIndex(of: "=")
         let name = firstSeparator.map { String(first[..<$0]) } ?? first
         var fields: [String: String] = [:]
-        if let firstSeparator {
-            fields["value"] = String(first[first.index(after: firstSeparator)...])
-        }
+        if let firstSeparator { fields["value"] = String(first[first.index(after: firstSeparator)...]) }
         var details: [String] = []
         for token in tokens.dropFirst() {
             guard let separator = token.firstIndex(of: "="), separator != token.startIndex else {
@@ -54,19 +49,12 @@ nonisolated enum RelatedPrefetchDiagnostics {
             let value = String(token[token.index(after: separator)...])
             fields[key] = value
         }
-        if !details.isEmpty {
-            fields["details"] = details.joined(separator: " ")
-        }
+        if !details.isEmpty { fields["details"] = details.joined(separator: " ") }
         return StageEvent(name: name, fields: fields)
     }
-
     static func stateAtClick(
-        storedState: String?,
-        scheduledAt: CFTimeInterval?,
-        startedAt: CFTimeInterval?,
-        completedAt: CFTimeInterval?,
-        clickAt: CFTimeInterval,
-        cacheExpiresAt: CFTimeInterval? = nil
+        storedState: String?, scheduledAt: CFTimeInterval?, startedAt: CFTimeInterval?, completedAt: CFTimeInterval?,
+        clickAt: CFTimeInterval, cacheExpiresAt: CFTimeInterval? = nil
     ) -> RelatedPrefetchClickState {
         guard let storedState else { return .notScheduled }
         if let scheduledAt, clickAt < scheduledAt { return .notScheduled }
@@ -79,21 +67,17 @@ nonisolated enum RelatedPrefetchDiagnostics {
             case "completedUncached": return .completedUncached
             case "expired": return .expired
             default:
-                if let cacheExpiresAt, clickAt >= cacheExpiresAt {
-                    return .expired
-                }
+                if let cacheExpiresAt, clickAt >= cacheExpiresAt { return .expired }
                 return .completed
             }
         }
         if startedAt != nil { return .running }
         return .scheduled
     }
-
     static func leadMilliseconds(startedAt: CFTimeInterval?, clickAt: CFTimeInterval) -> Double? {
         guard let startedAt, clickAt >= startedAt else { return nil }
         return (clickAt - startedAt) * 1_000
     }
-
     static func leadBucket(for milliseconds: Double?) -> String {
         guard let milliseconds else { return "unknown" }
         switch milliseconds {
@@ -104,12 +88,9 @@ nonisolated enum RelatedPrefetchDiagnostics {
         default: return "gt2s"
         }
     }
-
-    static func consumeResult(
-        cacheSource: String?,
-        stateAtClick: RelatedPrefetchClickState,
-        missReason: String?
-    ) -> RelatedPrefetchConsumeResult {
+    static func consumeResult(cacheSource: String?, stateAtClick: RelatedPrefetchClickState, missReason: String?)
+        -> RelatedPrefetchConsumeResult
+    {
         switch cacheSource {
         case "pendingCache", "joined": return .pendingJoin
         case "cache", "playableCache", "storedCache", "completedCache": return .completedCacheHit
@@ -124,11 +105,9 @@ nonisolated enum RelatedPrefetchDiagnostics {
         case "prefetchDidNotProduceCache": return .prefetchFailed
         case "playURLNotReusable": return .completedUncached
         case "prefetchNotStarted": return .missNoPrefetch
-        default:
-            return stateAtClick == .notScheduled ? .missNoPrefetch : .unknownMiss
+        default: return stateAtClick == .notScheduled ? .missNoPrefetch : .unknownMiss
         }
     }
-
     static func qualityCodecMatch(
         requestedQuality: Int?, prefetchQuality: Int?, requestedCodec: String?, prefetchCodec: String?
     ) -> (quality: Bool?, codec: Bool?) {
@@ -136,7 +115,6 @@ nonisolated enum RelatedPrefetchDiagnostics {
         let codec = requestedCodec.flatMap { requested in prefetchCodec.map { requested == $0 } }
         return (quality, codec)
     }
-
     static func cdnHostLabel(_ host: String?) -> String {
         guard let host, !host.isEmpty else { return "unknown" }
         let firstLabel = host.lowercased().split(separator: ".").first.map(String.init) ?? "unknown"

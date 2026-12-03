@@ -12,51 +12,25 @@ struct DynamicImageCellRemoteContent: View {
     let contentMode: ZoomyImageContentMode
     let contentAlignment: ZoomyImageContentAlignment
     let onViewerPresentationChange: (Bool) -> Void
-
     var body: some View {
         ZStack {
             BiliMediaPlaceholder(style: .image, iconSize: 19)
-
             ZoomyRemoteImage(
-                url: normalizedURLString
-                    .map { $0.biliImageThumbnailURL(maxSide: targetPixelSize) }
-                    .flatMap(URL.init(string:)),
-                fallbackURL: normalizedURLString.flatMap(URL.init(string:)),
-                viewerURL: normalizedURLString.flatMap(URL.init(string:)),
-                viewerItems: previewItems,
-                viewerItemID: previewItemID,
-                viewerGroup: previewGroup,
-                targetPixelSize: targetPixelSize,
-                cornerRadius: cornerRadius,
-                contentMode: contentMode,
-                contentAlignment: contentAlignment,
+                url: normalizedURLString.map { $0.biliImageThumbnailURL(maxSide: targetPixelSize) }.flatMap(
+                    URL.init(string:)), fallbackURL: normalizedURLString.flatMap(URL.init(string:)),
+                viewerURL: normalizedURLString.flatMap(URL.init(string:)), viewerItems: previewItems,
+                viewerItemID: previewItemID, viewerGroup: previewGroup, targetPixelSize: targetPixelSize,
+                cornerRadius: cornerRadius, contentMode: contentMode, contentAlignment: contentAlignment,
                 onViewerPresentationChange: onViewerPresentationChange
-            ) { phase in
-                BiliMediaPlaceholder(
-                    style: .image,
-                    phase: phase,
-                    iconSize: 19
-                )
-            }
-
+            ) { phase in BiliMediaPlaceholder(style: .image, phase: phase, iconSize: 19) }
             if showsLongImage || mediaBadgeText != nil {
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.36)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 44)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .allowsHitTesting(false)
+                LinearGradient(colors: [.clear, .black.opacity(0.36)], startPoint: .top, endPoint: .bottom).frame(
+                    height: 44
+                ).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
             }
-
             DynamicImageBadgeRow(
-                mediaBadgeText: mediaBadgeText,
-                showsLongImage: showsLongImage,
-                outerCornerRadius: cornerRadius
-            )
-            .padding(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                mediaBadgeText: mediaBadgeText, showsLongImage: showsLongImage, outerCornerRadius: cornerRadius
+            ).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
     }
 }

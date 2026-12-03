@@ -23,31 +23,21 @@ private enum PlayerRotationTransitionSnapshotTiming {
     static let liveSurfaceRemovalDelayNanoseconds: UInt64 = 140_000_000
 }
 
-@MainActor
-final class PlayerRotationTransitionSnapshotModel: ObservableObject {
+@MainActor final class PlayerRotationTransitionSnapshotModel: ObservableObject {
     @Published var snapshot: PlaybackTransitionSnapshot?
     @Published var opacity = 0.0
-
-    var hasVideoFrameSnapshot: Bool {
-        snapshot?.isVideoFrame == true
-    }
-
+    var hasVideoFrameSnapshot: Bool { snapshot?.isVideoFrame == true }
     private var releaseTask: Task<Void, Never>?
     private var releaseGeneration = 0
     private var requiredSurfaceLayoutGeneration: Int?
-
-    func hold(
-        hasPresentedPlayback: Bool,
-        surfaceLayoutGeneration: Int,
-        makeSnapshot: () -> PlaybackTransitionSnapshot?
-    ) {
+    func hold(hasPresentedPlayback: Bool, surfaceLayoutGeneration: Int, makeSnapshot: () -> PlaybackTransitionSnapshot?)
+    {
         cancelReleaseTask()
         requiredSurfaceLayoutGeneration = surfaceLayoutGeneration + 1
         guard hasPresentedPlayback else {
             release(immediate: true)
             return
         }
-
         guard let nextSnapshot = makeSnapshot() else {
             if snapshot == nil {
                 opacity = 0
@@ -58,10 +48,8 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
         snapshot = nextSnapshot
         opacity = 1
     }
-
     func release(
-        immediate: Bool,
-        isReadyForReveal: @escaping @MainActor () -> Bool = { true },
+        immediate: Bool, isReadyForReveal: @escaping @MainActor () -> Bool = { true },
         makeRevealSnapshot: (@MainActor () -> PlaybackTransitionSnapshot?)? = nil,
         onReleased: (@MainActor () -> Void)? = nil
     ) {
@@ -73,24 +61,14 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
             maximumReadinessWaitNanoseconds: PlayerRotationTransitionSnapshotTiming.maximumReadinessWaitNanoseconds,
             fadeDuration: PlayerRotationTransitionSnapshotTiming.fadeDuration,
             removalDelayNanoseconds: PlayerRotationTransitionSnapshotTiming.removalDelayNanoseconds,
-            isReadyForReveal: isReadyForReveal,
-            makeRevealSnapshot: makeRevealSnapshot,
-            onReleased: onReleased
-        )
+            isReadyForReveal: isReadyForReveal, makeRevealSnapshot: makeRevealSnapshot, onReleased: onReleased)
     }
-
     private func release(
-        immediate: Bool,
-        holdDelayNanoseconds: UInt64,
-        requiredStableReadySamples: Int,
-        readinessPollDelayNanoseconds: UInt64,
-        maximumReadinessWaitNanoseconds: UInt64,
-        fadeDuration: TimeInterval,
-        removalDelayNanoseconds: UInt64,
-        requiresReadinessBeforeFade: Bool = false,
+        immediate: Bool, holdDelayNanoseconds: UInt64, requiredStableReadySamples: Int,
+        readinessPollDelayNanoseconds: UInt64, maximumReadinessWaitNanoseconds: UInt64, fadeDuration: TimeInterval,
+        removalDelayNanoseconds: UInt64, requiresReadinessBeforeFade: Bool = false,
         isReadyForReveal: @escaping @MainActor () -> Bool,
-        makeRevealSnapshot: (@MainActor () -> PlaybackTransitionSnapshot?)?,
-        onReleased: (@MainActor () -> Void)? = nil
+        makeRevealSnapshot: (@MainActor () -> PlaybackTransitionSnapshot?)?, onReleased: (@MainActor () -> Void)? = nil
     ) {
         cancelReleaseTask()
         guard snapshot != nil || opacity > 0 else {
@@ -99,9 +77,7 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
             return
         }
         PlayerMetricsLog.diagnostic(
-            "rotationSnapshot release immediate=\(immediate) hasSnapshot=\(snapshot != nil) opacity=\(opacity)"
-        )
-
+            "rotationSnapshot release immediate=\(immediate) hasSnapshot=\(snapshot != nil) opacity=\(opacity)")
         if immediate {
             snapshot = nil
             opacity = 0
@@ -109,22 +85,12 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
             onReleased?()
             return
         }
-
         let generation = advanceReleaseGeneration()
         releaseTask = Task { @MainActor [weak self] in
             await Task.yield()
-            guard let self,
-                  !Task.isCancelled,
-                  self.releaseGeneration == generation
-            else { return }
-
-            try? await Task.sleep(
-                nanoseconds: holdDelayNanoseconds
-            )
-            guard !Task.isCancelled,
-                  self.releaseGeneration == generation
-            else { return }
-
+            guard let self, !Task.isCancelled, self.releaseGeneration == generation else { return }
+            try? await Task.sleep(nanoseconds: holdDelayNanoseconds)
+            guard !Task.isCancelled, self.releaseGeneration == generation else { return }
             let waitStartedAt = DispatchTime.now().uptimeNanoseconds
             var stableReadySamples = 0
             var didLogExtendedWait = false
@@ -132,64 +98,41 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
             while stableReadySamples < requiredStableReadySamples {
                 let elapsed = DispatchTime.now().uptimeNanoseconds - waitStartedAt
                 if elapsed >= maximumReadinessWaitNanoseconds {
-                    if requiresReadinessBeforeFade {
-                        didForceRevealAfterWait = true
-                    }
+                    if requiresReadinessBeforeFade { didForceRevealAfterWait = true }
                     break
                 }
-                if isReadyForReveal() {
-                    stableReadySamples += 1
-                } else {
-                    stableReadySamples = 0
-                }
+                if isReadyForReveal() { stableReadySamples += 1 } else { stableReadySamples = 0 }
                 guard stableReadySamples < requiredStableReadySamples else { break }
-                if requiresReadinessBeforeFade,
-                   !didLogExtendedWait,
-                   elapsed >= maximumReadinessWaitNanoseconds {
+                if requiresReadinessBeforeFade, !didLogExtendedWait, elapsed >= maximumReadinessWaitNanoseconds {
                     didLogExtendedWait = true
                     PlayerMetricsLog.diagnostic("rotationSnapshot release waitsForReadiness")
                 }
                 try? await Task.sleep(
                     nanoseconds: didLogExtendedWait
-                        ? max(readinessPollDelayNanoseconds, 80_000_000)
-                        : readinessPollDelayNanoseconds
-                )
-                guard !Task.isCancelled,
-                      self.releaseGeneration == generation
-                else { return }
+                        ? max(readinessPollDelayNanoseconds, 80_000_000) : readinessPollDelayNanoseconds)
+                guard !Task.isCancelled, self.releaseGeneration == generation else { return }
             }
             if didForceRevealAfterWait {
                 PlayerMetricsLog.diagnostic("rotationSnapshot release forcedAfterReadinessTimeout")
             }
-
             if let revealSnapshot = makeRevealSnapshot?() {
                 self.snapshot = revealSnapshot
                 self.opacity = 1
                 PlayerMetricsLog.diagnostic(
-                    "rotationSnapshot releaseReveal hasSnapshot=true snapshotVideo=\(revealSnapshot.isVideoFrame)"
-                )
+                    "rotationSnapshot releaseReveal hasSnapshot=true snapshotVideo=\(revealSnapshot.isVideoFrame)")
             } else {
                 PlayerMetricsLog.diagnostic("rotationSnapshot releaseReveal hasSnapshot=false")
             }
-
             setOpacityToZero(duration: fadeDuration)
-            try? await Task.sleep(
-                nanoseconds: removalDelayNanoseconds
-            )
-            guard !Task.isCancelled,
-                  self.releaseGeneration == generation
-            else { return }
+            try? await Task.sleep(nanoseconds: removalDelayNanoseconds)
+            guard !Task.isCancelled, self.releaseGeneration == generation else { return }
             self.snapshot = nil
             self.requiredSurfaceLayoutGeneration = nil
             self.clearReleaseTaskIfCurrent(generation: generation)
             onReleased?()
         }
     }
-
-    func releaseForLiveSurfaceTransition() {
-        release(immediate: false)
-    }
-
+    func releaseForLiveSurfaceTransition() { release(immediate: false) }
     func releaseForStableSurfaceTransition(
         isReadyForReveal: @escaping @MainActor () -> Bool = { true },
         makeRevealSnapshot: (@MainActor () -> PlaybackTransitionSnapshot?)? = nil
@@ -199,14 +142,12 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
             holdDelayNanoseconds: PlayerRotationTransitionSnapshotTiming.stableSurfaceReleaseHoldDelayNanoseconds,
             requiredStableReadySamples: PlayerRotationTransitionSnapshotTiming.requiredStableReadySamples,
             readinessPollDelayNanoseconds: PlayerRotationTransitionSnapshotTiming.readinessPollDelayNanoseconds,
-            maximumReadinessWaitNanoseconds: PlayerRotationTransitionSnapshotTiming.stableSurfaceMaximumReadinessWaitNanoseconds,
+            maximumReadinessWaitNanoseconds: PlayerRotationTransitionSnapshotTiming
+                .stableSurfaceMaximumReadinessWaitNanoseconds,
             fadeDuration: PlayerRotationTransitionSnapshotTiming.stableSurfaceFadeDuration,
             removalDelayNanoseconds: PlayerRotationTransitionSnapshotTiming.stableSurfaceRemovalDelayNanoseconds,
-            isReadyForReveal: isReadyForReveal,
-            makeRevealSnapshot: makeRevealSnapshot
-        )
+            isReadyForReveal: isReadyForReveal, makeRevealSnapshot: makeRevealSnapshot)
     }
-
     func releaseForSeekTransition(
         isReadyForReveal: @escaping @MainActor () -> Bool,
         makeRevealSnapshot: (@MainActor () -> PlaybackTransitionSnapshot?)? = nil,
@@ -220,16 +161,11 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
             maximumReadinessWaitNanoseconds: PlayerRotationTransitionSnapshotTiming.seekMaximumReadinessWaitNanoseconds,
             fadeDuration: PlayerRotationTransitionSnapshotTiming.seekFadeDuration,
             removalDelayNanoseconds: PlayerRotationTransitionSnapshotTiming.seekRemovalDelayNanoseconds,
-            requiresReadinessBeforeFade: true,
-            isReadyForReveal: isReadyForReveal,
-            makeRevealSnapshot: makeRevealSnapshot,
-            onReleased: onReleased
-        )
+            requiresReadinessBeforeFade: true, isReadyForReveal: isReadyForReveal,
+            makeRevealSnapshot: makeRevealSnapshot, onReleased: onReleased)
     }
-
     func releaseForAppBackgroundPlaybackRecovery(
-        isReadyForReveal: @escaping @MainActor () -> Bool,
-        shouldKeepWaiting: @escaping @MainActor () -> Bool,
+        isReadyForReveal: @escaping @MainActor () -> Bool, shouldKeepWaiting: @escaping @MainActor () -> Bool,
         onReleased: (@MainActor () -> Void)? = nil
     ) {
         cancelReleaseTask()
@@ -237,20 +173,11 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
         releaseTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await Task.yield()
-
             while shouldKeepWaiting(), !isReadyForReveal() {
-                try? await Task.sleep(
-                    nanoseconds: PlayerRotationTransitionSnapshotTiming.readinessPollDelayNanoseconds
-                )
-                guard !Task.isCancelled,
-                      self.releaseGeneration == generation
-                else { return }
+                try? await Task.sleep(nanoseconds: PlayerRotationTransitionSnapshotTiming.readinessPollDelayNanoseconds)
+                guard !Task.isCancelled, self.releaseGeneration == generation else { return }
             }
-
-            guard shouldKeepWaiting(),
-                  isReadyForReveal(),
-                  !Task.isCancelled,
-                  self.releaseGeneration == generation
+            guard shouldKeepWaiting(), isReadyForReveal(), !Task.isCancelled, self.releaseGeneration == generation
             else {
                 self.snapshot = nil
                 self.opacity = 0
@@ -258,56 +185,39 @@ final class PlayerRotationTransitionSnapshotModel: ObservableObject {
                 self.clearReleaseTaskIfCurrent(generation: generation)
                 return
             }
-
-            setOpacityToZero(
-                duration: PlayerRotationTransitionSnapshotTiming.stableSurfaceFadeDuration
-            )
+            setOpacityToZero(duration: PlayerRotationTransitionSnapshotTiming.stableSurfaceFadeDuration)
             try? await Task.sleep(
-                nanoseconds: PlayerRotationTransitionSnapshotTiming.stableSurfaceRemovalDelayNanoseconds
-            )
-            guard !Task.isCancelled,
-                  self.releaseGeneration == generation
-            else { return }
+                nanoseconds: PlayerRotationTransitionSnapshotTiming.stableSurfaceRemovalDelayNanoseconds)
+            guard !Task.isCancelled, self.releaseGeneration == generation else { return }
             self.snapshot = nil
             self.requiredSurfaceLayoutGeneration = nil
             self.clearReleaseTaskIfCurrent(generation: generation)
             onReleased?()
         }
     }
-
     func hasReachedRequiredSurfaceLayoutGeneration(_ currentGeneration: Int) -> Bool {
         guard let requiredSurfaceLayoutGeneration else { return true }
         return currentGeneration >= requiredSurfaceLayoutGeneration
     }
-
-    @discardableResult
-    private func advanceReleaseGeneration() -> Int {
+    @discardableResult private func advanceReleaseGeneration() -> Int {
         releaseGeneration += 1
         return releaseGeneration
     }
-
     private func cancelReleaseTask() {
         releaseTask?.cancel()
         releaseTask = nil
         advanceReleaseGeneration()
     }
-
     private func clearReleaseTaskIfCurrent(generation: Int) {
         guard releaseGeneration == generation else { return }
         releaseTask = nil
     }
-
     private func setOpacityToZero(duration: TimeInterval) {
         if UIAccessibility.isReduceMotionEnabled {
             opacity = 0
         } else {
-            withAnimation(.linear(duration: duration)) {
-                opacity = 0
-            }
+            withAnimation(.linear(duration: duration)) { opacity = 0 }
         }
     }
-
-    deinit {
-        releaseTask?.cancel()
-    }
+    deinit { releaseTask?.cancel() }
 }

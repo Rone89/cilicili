@@ -5,45 +5,27 @@ nonisolated enum CommentInlineReplyExpandPolicy {
     static let maximumEmbeddedPreviewCount = 3
     static let supportedThresholds = [1, 2, 3]
     static let defaultThreshold = 2
-
     struct Resolution: Equatable {
         let visibleReplies: [Comment]
         let isFullyExpandedInline: Bool
         let showsReplyCountAction: Bool
     }
-
     static func normalizedThreshold(_ value: Int?) -> Int {
-        guard let value, supportedThresholds.contains(value) else {
-            return defaultThreshold
-        }
+        guard let value, supportedThresholds.contains(value) else { return defaultThreshold }
         return value
     }
-
-    static func resolve(
-        embeddedReplies: [Comment],
-        visibleReplyCount: Int,
-        threshold: Int
-    ) -> Resolution {
+    static func resolve(embeddedReplies: [Comment], visibleReplyCount: Int, threshold: Int) -> Resolution {
         let previewLimit = normalizedThreshold(threshold)
         let clampedCount = max(visibleReplyCount, 0)
         let visibleReplies = Array(embeddedReplies.prefix(previewLimit))
-        let isFullyExpandedInline = clampedCount > 0
-            && clampedCount <= previewLimit
-            && !embeddedReplies.isEmpty
+        let isFullyExpandedInline =
+            clampedCount > 0 && clampedCount <= previewLimit && !embeddedReplies.isEmpty
             && embeddedReplies.count >= clampedCount
-
         return Resolution(
-            visibleReplies: visibleReplies,
-            isFullyExpandedInline: isFullyExpandedInline,
-            showsReplyCountAction: !isFullyExpandedInline && clampedCount > 0
-        )
+            visibleReplies: visibleReplies, isFullyExpandedInline: isFullyExpandedInline,
+            showsReplyCountAction: !isFullyExpandedInline && clampedCount > 0)
     }
-
-    static func needsPreviewHydration(
-        embeddedReplyCount: Int,
-        visibleReplyCount: Int,
-        threshold: Int
-    ) -> Bool {
+    static func needsPreviewHydration(embeddedReplyCount: Int, visibleReplyCount: Int, threshold: Int) -> Bool {
         let targetCount = min(normalizedThreshold(threshold), max(visibleReplyCount, 0))
         return targetCount > 0 && embeddedReplyCount < targetCount
     }
@@ -51,34 +33,21 @@ nonisolated enum CommentInlineReplyExpandPolicy {
 
 /// Throttles on-demand reply-preview hydration for visible root comments so
 /// scrolling a long comment list never fires a burst of concurrent DetailList requests.
-@MainActor
-final class CommentReplyPreviewHydrator {
+@MainActor final class CommentReplyPreviewHydrator {
     let maxConcurrent: Int
     let maxQueuedCount: Int
     let minRequestInterval: Duration
-
     private var generation: Int = 0
     private var attemptedIDs: Set<Int> = []
     private var pendingQueue: [(id: Int, work: @MainActor () async -> Void)] = []
     private var activeTasks: [Int: Task<Void, Never>] = [:]
     private var lastLaunchInstant: ContinuousClock.Instant?
-
-    init(
-        maxConcurrent: Int = 2,
-        maxQueuedCount: Int = 8,
-        minRequestInterval: Duration = .milliseconds(120)
-    ) {
+    init(maxConcurrent: Int = 2, maxQueuedCount: Int = 8, minRequestInterval: Duration = .milliseconds(120)) {
         self.maxConcurrent = max(1, maxConcurrent)
         self.maxQueuedCount = max(1, maxQueuedCount)
         self.minRequestInterval = minRequestInterval
     }
-
-    deinit {
-        for task in activeTasks.values {
-            task.cancel()
-        }
-    }
-
+    deinit { for task in activeTasks.values { task.cancel() } }
     func enqueue(rootID: Int, work: @escaping @MainActor () async -> Void) {
         guard rootID > 0, !attemptedIDs.contains(rootID) else { return }
         if pendingQueue.count >= maxQueuedCount {
@@ -89,18 +58,14 @@ final class CommentReplyPreviewHydrator {
         pendingQueue.append((id: rootID, work: work))
         drainIfNeeded()
     }
-
     func reset() {
         generation &+= 1
-        for task in activeTasks.values {
-            task.cancel()
-        }
+        for task in activeTasks.values { task.cancel() }
         activeTasks.removeAll()
         pendingQueue.removeAll()
         attemptedIDs.removeAll()
         lastLaunchInstant = nil
     }
-
     private func drainIfNeeded() {
         let clock = ContinuousClock()
         while activeTasks.count < maxConcurrent, !pendingQueue.isEmpty {
@@ -115,7 +80,6 @@ final class CommentReplyPreviewHydrator {
                 delay = .zero
             }
             lastLaunchInstant = now + delay
-
             activeTasks[entry.id] = Task { @MainActor [weak self] in
                 defer {
                     if let self, self.generation == currentGeneration {
@@ -123,12 +87,8 @@ final class CommentReplyPreviewHydrator {
                         self.drainIfNeeded()
                     }
                 }
-                if delay > .zero {
-                    try? await Task.sleep(for: delay)
-                }
-                guard let self, self.generation == currentGeneration, !Task.isCancelled else {
-                    return
-                }
+                if delay > .zero { try? await Task.sleep(for: delay) }
+                guard let self, self.generation == currentGeneration, !Task.isCancelled else { return }
                 await entry.work()
             }
         }
@@ -153,14 +113,9 @@ struct CommentReplyPreviewContainer<Content: View>: View {
     let showsReplyCountAction: Bool
     let showReplies: (() -> Void)?
     let content: Content
-
     init(
-        replyCount: Int,
-        isUpReplied: Bool = false,
-        showsPreview: Bool,
-        showsReplyCountAction: Bool = true,
-        showReplies: (() -> Void)? = nil,
-        @ViewBuilder content: () -> Content
+        replyCount: Int, isUpReplied: Bool = false, showsPreview: Bool, showsReplyCountAction: Bool = true,
+        showReplies: (() -> Void)? = nil, @ViewBuilder content: () -> Content
     ) {
         self.replyCount = replyCount
         self.isUpReplied = isUpReplied
@@ -169,55 +124,28 @@ struct CommentReplyPreviewContainer<Content: View>: View {
         self.showReplies = showReplies
         self.content = content()
     }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if showsPreview {
-                VStack(alignment: .leading, spacing: 4) {
-                    content
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 10)
-                .background(alignment: .leading) {
-                    Capsule()
-                        .fill(Color(uiColor: .separator).opacity(0.65))
-                        .frame(width: 2)
-                        .padding(.vertical, 2)
-                }
+                VStack(alignment: .leading, spacing: 4) { content }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 10).background(alignment: .leading) {
+                        Capsule().fill(Color(uiColor: .separator).opacity(0.65)).frame(width: 2).padding(.vertical, 2)
+                    }
             }
-
-            if showsReplyCountAction {
-                replyCountAction
-            }
-        }
-        .padding(.horizontal, 0)
-        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            if showsReplyCountAction { replyCountAction }
+        }.padding(.horizontal, 0).contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
-
-    @ViewBuilder
-    private var replyCountAction: some View {
-        let label = CommentInlineActionLabel(
-            title: replyCountTitle,
-            systemImage: "bubble.left.and.bubble.right"
-        )
+    @ViewBuilder private var replyCountAction: some View {
+        let label = CommentInlineActionLabel(title: replyCountTitle, systemImage: "bubble.left.and.bubble.right")
         if let showReplies {
-            Button(action: showReplies) {
-                label.foregroundStyle(CommentPalette.replyAction)
-            }
-            .buttonStyle(.plain)
+            Button(action: showReplies) { label.foregroundStyle(CommentPalette.replyAction) }.buttonStyle(.plain)
         } else {
             label.foregroundStyle(CommentPalette.replyAction)
         }
     }
-
-    private var replyCountTitle: String {
-        Self.replyCountTitle(replyCount: replyCount, isUpReplied: isUpReplied)
-    }
-
+    private var replyCountTitle: String { Self.replyCountTitle(replyCount: replyCount, isUpReplied: isUpReplied) }
     nonisolated static func replyCountTitle(replyCount: Int, isUpReplied: Bool) -> String {
-        if isUpReplied {
-            return replyCount > 1 ? "UP主等人 · 共 \(replyCount) 条回复" : "UP主 · 共 1 条回复"
-        }
+        if isUpReplied { return replyCount > 1 ? "UP主等人 · 共 \(replyCount) 条回复" : "UP主 · 共 1 条回复" }
         return "共 \(replyCount) 条回复"
     }
 }
@@ -225,13 +153,8 @@ struct CommentReplyPreviewContainer<Content: View>: View {
 struct CommentInlineActionLabel: View {
     let title: String
     let systemImage: String
-
     var body: some View {
-        Label(title, systemImage: systemImage)
-            .font(.footnote.weight(.medium))
-            .labelStyle(.titleAndIcon)
-            .lineLimit(1)
-            .minimumScaleFactor(0.82)
-            .frame(minHeight: 22, alignment: .leading)
+        Label(title, systemImage: systemImage).font(.footnote.weight(.medium)).labelStyle(.titleAndIcon).lineLimit(1)
+            .minimumScaleFactor(0.82).frame(minHeight: 22, alignment: .leading)
     }
 }

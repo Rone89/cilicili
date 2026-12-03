@@ -1,24 +1,19 @@
-import Foundation
 import Combine
+import Foundation
 
 enum UploaderVideoOrder: String, CaseIterable, Identifiable, Sendable {
     case pubdate
     case click
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
-        case .pubdate:
-            return "最新发布"
-        case .click:
-            return "最多播放"
+        case .pubdate: return "最新发布"
+        case .click: return "最多播放"
         }
     }
 }
 
-@MainActor
-final class UploaderViewModel: ObservableObject {
+@MainActor final class UploaderViewModel: ObservableObject {
     @Published var profile: UploaderProfile?
     @Published var videos: [VideoItem] = []
     @Published var state: LoadingState = .idle
@@ -50,21 +45,17 @@ final class UploaderViewModel: ObservableObject {
     @Published private(set) var favoriteFolderPreviews: [Int: [AccountVideoEntry]] = [:]
     @Published private(set) var favoriteFolderPreviewStates: [Int: LoadingState] = [:]
     private var ownBangumiPage = 0
-
     var spaceSections: [UploaderSpaceSection] {
         isOwnSpace ? UploaderSpaceSection.allCases : [.home, .dynamics, .videos]
     }
-
     var favoritePreview: UploaderSpaceFavoriteGroup? {
         if let group = spaceOverview?.favorites, group.items.contains(where: { $0.folder.id > 0 }) { return group }
         return ownSpaceFavorites ?? spaceOverview?.favorites
     }
-
     var bangumiPreview: UploaderSpaceVideoGroup? {
         if let group = spaceOverview?.bangumi, group.items.contains(where: { $0.seasonID != nil }) { return group }
         return ownSpaceBangumi ?? spaceOverview?.bangumi
     }
-
     private let api: BiliAPIClient
     private let viewerSnapshot: BiliAPIClient.RequestSnapshot
     private let uploaderVideosTimeoutNanoseconds: UInt64 = 8_000_000_000
@@ -74,29 +65,19 @@ final class UploaderViewModel: ObservableObject {
     private var videoCursor: UploaderVideoPageCursor?
     private var dynamicOffset: String?
     private var dynamicHasMore = true
-
     init(seedOwner: VideoOwner, api: BiliAPIClient) {
         self.seedOwner = seedOwner
         self.api = api
         viewerSnapshot = api.requestSnapshot()
         viewerIdentity = UploaderSpaceRequestIdentity(viewerSnapshot)
     }
-
-    var isCurrentViewerContext: Bool {
-        viewerIdentity == UploaderSpaceRequestIdentity(api.requestSnapshot())
-    }
-
-    private var canApplyResponse: Bool {
-        isCurrentViewerContext && !Task.isCancelled
-    }
-
+    var isCurrentViewerContext: Bool { viewerIdentity == UploaderSpaceRequestIdentity(api.requestSnapshot()) }
+    private var canApplyResponse: Bool { isCurrentViewerContext && !Task.isCancelled }
     var canChangeRelation: Bool {
         isCurrentViewerContext && viewerIdentity.isLoggedIn && viewerIdentity.isPurposeEnabled
             && !viewerIdentity.guestModeEnabled && !isOwnSpace
     }
-
     var isOwnSpace: Bool { viewerIdentity.ownsSpace(mid: seedOwner.mid) }
-
     func loadSpaceOverview(force: Bool = false) async {
         guard isCurrentViewerContext, !isLoadingSpaceOverview else { return }
         guard force || spaceOverviewState == .idle else { return }
@@ -122,7 +103,8 @@ final class UploaderViewModel: ObservableObject {
             let overviewError = error.localizedDescription
             // Keep the existing content tabs usable when the APP aggregation route fails.
             do {
-                let fallback = try await api.fetchUploaderSpaceProfileFallback(mid: seedOwner.mid, snapshot: viewerSnapshot)
+                let fallback = try await api.fetchUploaderSpaceProfileFallback(
+                    mid: seedOwner.mid, snapshot: viewerSnapshot)
                 guard isCurrentViewerContext, !Task.isCancelled else { return }
                 applyProfile(fallback)
                 profileState = .loaded
@@ -130,9 +112,7 @@ final class UploaderViewModel: ObservableObject {
                 guard isCurrentViewerContext, !Task.isCancelled else { return }
                 profileState = .failed(error.localizedDescription)
             }
-            if isCurrentViewerContext, !Task.isCancelled {
-                spaceOverviewState = .failed(overviewError)
-            }
+            if isCurrentViewerContext, !Task.isCancelled { spaceOverviewState = .failed(overviewError) }
         }
         guard isCurrentViewerContext, !Task.isCancelled else { return }
         if spaceOverviewState == .loaded && spaceOverview?.profile.following == nil {
@@ -143,16 +123,13 @@ final class UploaderViewModel: ObservableObject {
         guard isCurrentViewerContext, !Task.isCancelled else { return }
         await loadOwnSpaceBangumi(force: force)
     }
-
     func loadOwnSpaceFavorites(force: Bool = false, requiresCompleteList: Bool = false) async {
-        guard isOwnSpace, isCurrentViewerContext, !Task.isCancelled,
-              !ownSpaceFavoritesState.isLoading else { return }
-        guard requiresCompleteList || spaceOverview?.favorites?.items.contains(where: { $0.folder.id > 0 }) != true else { return }
+        guard isOwnSpace, isCurrentViewerContext, !Task.isCancelled, !ownSpaceFavoritesState.isLoading else { return }
+        guard requiresCompleteList || spaceOverview?.favorites?.items.contains(where: { $0.folder.id > 0 }) != true
+        else { return }
         guard force || ownSpaceFavoritesState == .idle else { return }
         ownSpaceFavoritesState = .loading
-        defer {
-            if Task.isCancelled, isCurrentViewerContext { ownSpaceFavoritesState = .idle }
-        }
+        defer { if Task.isCancelled, isCurrentViewerContext { ownSpaceFavoritesState = .idle } }
         do {
             let group = try await api.fetchOwnSpaceFavoritePreview(mid: seedOwner.mid, snapshot: viewerSnapshot)
             guard canApplyResponse else { return }
@@ -163,10 +140,10 @@ final class UploaderViewModel: ObservableObject {
             ownSpaceFavoritesState = .failed(error.localizedDescription)
         }
     }
-
     func loadViewerRelation(force: Bool = false) async {
-        guard canChangeRelation, !Task.isCancelled,
-              !viewerRelationState.isLoading, force || viewerRelationState == .idle else { return }
+        guard canChangeRelation, !Task.isCancelled, !viewerRelationState.isLoading,
+            force || viewerRelationState == .idle
+        else { return }
         viewerRelationState = .loading
         defer { if Task.isCancelled { viewerRelationState = .idle } }
         do {
@@ -179,7 +156,6 @@ final class UploaderViewModel: ObservableObject {
             viewerRelationState = .failed(error.localizedDescription)
         }
     }
-
     // Each visible section loads a bounded three-item preview per folder, sequentially.
     // Cache belongs to this captured viewer context and is discarded with the space model.
     func loadFavoriteFolderPreviews(folderIDs: [Int], force: Bool = false) async {
@@ -190,13 +166,15 @@ final class UploaderViewModel: ObservableObject {
             guard !state.isLoading, force || state == .idle else { continue }
             favoriteFolderPreviewStates[folderID] = .loading
             do {
-                let result = try await api.fetchFavoriteFolderVideoPage(folderID: folderID, pageSize: 3, viewerSnapshot: viewerSnapshot)
+                let result = try await api.fetchFavoriteFolderVideoPage(
+                    folderID: folderID, pageSize: 3, viewerSnapshot: viewerSnapshot)
                 guard canApplyResponse else {
                     if Task.isCancelled { favoriteFolderPreviewStates[folderID] = .idle }
                     return
                 }
                 var entryIDs = Set<String>()
-                favoriteFolderPreviews[folderID] = Array(result.entries.filter { entryIDs.insert($0.id).inserted }.prefix(3))
+                favoriteFolderPreviews[folderID] = Array(
+                    result.entries.filter { entryIDs.insert($0.id).inserted }.prefix(3))
                 favoriteFolderPreviewStates[folderID] = .loaded
             } catch {
                 guard canApplyResponse else {
@@ -208,16 +186,12 @@ final class UploaderViewModel: ObservableObject {
             }
         }
     }
-
     func loadOwnSpaceBangumi(force: Bool = false) async {
-        guard isOwnSpace, isCurrentViewerContext, !Task.isCancelled,
-              !ownSpaceBangumiState.isLoading else { return }
+        guard isOwnSpace, isCurrentViewerContext, !Task.isCancelled, !ownSpaceBangumiState.isLoading else { return }
         guard spaceOverview?.bangumi?.items.contains(where: { $0.seasonID != nil }) != true else { return }
         guard force || ownSpaceBangumiState == .idle else { return }
         ownSpaceBangumiState = .loading
-        defer {
-            if Task.isCancelled, isCurrentViewerContext { ownSpaceBangumiState = .idle }
-        }
+        defer { if Task.isCancelled, isCurrentViewerContext { ownSpaceBangumiState = .idle } }
         do {
             let group = try await api.fetchOwnSpaceBangumiPreview(mid: seedOwner.mid, snapshot: viewerSnapshot)
             guard canApplyResponse else { return }
@@ -228,27 +202,25 @@ final class UploaderViewModel: ObservableObject {
             ownSpaceBangumiState = .failed(error.localizedDescription)
         }
     }
-
     func loadVideosIfNeeded() async {
         guard isCurrentViewerContext, state != .loaded, !state.isLoading else { return }
         await refresh()
     }
-
     func loadOwnBangumiList(force: Bool = false) async {
-        guard isOwnSpace, canApplyResponse,
-              !ownBangumiListState.isLoading, !ownBangumiLoadMoreState.isLoading,
-              force || ownBangumiListState == .idle else { return }
+        guard isOwnSpace, canApplyResponse, !ownBangumiListState.isLoading, !ownBangumiLoadMoreState.isLoading,
+            force || ownBangumiListState == .idle
+        else { return }
         ownBangumiListState = .loading
         defer { if Task.isCancelled { ownBangumiListState = .idle } }
         do {
             let result = try await api.fetchOwnSpaceBangumiPage(mid: seedOwner.mid, snapshot: viewerSnapshot, page: 1)
             guard canApplyResponse else { return }
             var seen = Set<Int>()
-            ownBangumiItems = result.list.filter { item in
-                item.seasonID.map { seen.insert($0).inserted } == true
-            }
+            ownBangumiItems = result.list.filter { item in item.seasonID.map { seen.insert($0).inserted } == true }
             ownBangumiPage = 1
-            ownBangumiHasMore = !ownBangumiItems.isEmpty && (result.total.map { ownBangumiItems.count < $0 } ?? (result.list.count == 20))
+            ownBangumiHasMore =
+                !ownBangumiItems.isEmpty
+                && (result.total.map { ownBangumiItems.count < $0 } ?? (result.list.count == 20))
             ownBangumiLoadMoreState = .idle
             ownBangumiListState = .loaded
         } catch {
@@ -256,47 +228,39 @@ final class UploaderViewModel: ObservableObject {
             ownBangumiListState = .failed(error.localizedDescription)
         }
     }
-
     func loadMoreOwnBangumiIfNeeded(seasonID: Int?) async {
-        guard seasonID != nil, seasonID == ownBangumiItems.last?.seasonID,
-              ownBangumiLoadMoreState == .idle else { return }
+        guard seasonID != nil, seasonID == ownBangumiItems.last?.seasonID, ownBangumiLoadMoreState == .idle else {
+            return
+        }
         await loadMoreOwnBangumi()
     }
-
     func loadMoreOwnBangumi() async {
-        guard isOwnSpace, canApplyResponse, ownBangumiHasMore,
-              !ownBangumiListState.isLoading, !ownBangumiLoadMoreState.isLoading else { return }
+        guard isOwnSpace, canApplyResponse, ownBangumiHasMore, !ownBangumiListState.isLoading,
+            !ownBangumiLoadMoreState.isLoading
+        else { return }
         ownBangumiLoadMoreState = .loading
         defer { if Task.isCancelled { ownBangumiLoadMoreState = .idle } }
         do {
-            let result = try await api.fetchOwnSpaceBangumiPage(mid: seedOwner.mid, snapshot: viewerSnapshot, page: ownBangumiPage + 1)
+            let result = try await api.fetchOwnSpaceBangumiPage(
+                mid: seedOwner.mid, snapshot: viewerSnapshot, page: ownBangumiPage + 1)
             guard canApplyResponse else { return }
             var seen = Set(ownBangumiItems.compactMap(\.seasonID))
-            let incoming = result.list.filter { item in
-                item.seasonID.map { seen.insert($0).inserted } == true
-            }
+            let incoming = result.list.filter { item in item.seasonID.map { seen.insert($0).inserted } == true }
             ownBangumiItems.append(contentsOf: incoming)
             ownBangumiPage += 1
-            ownBangumiHasMore = !incoming.isEmpty && (result.total.map { ownBangumiItems.count < $0 } ?? (result.list.count == 20))
+            ownBangumiHasMore =
+                !incoming.isEmpty && (result.total.map { ownBangumiItems.count < $0 } ?? (result.list.count == 20))
             ownBangumiLoadMoreState = .idle
         } catch {
             guard canApplyResponse else { return }
             ownBangumiLoadMoreState = .failed(error.localizedDescription)
         }
     }
-
-    func loadInitial() async {
-        await loadSpaceOverview()
-    }
-
+    func loadInitial() async { await loadSpaceOverview() }
     func refresh() async {
         guard isCurrentViewerContext, !state.isLoading else { return }
         state = .loading
-        defer {
-            if Task.isCancelled, isCurrentViewerContext {
-                state = .idle
-            }
-        }
+        defer { if Task.isCancelled, isCurrentViewerContext { state = .idle } }
         page = 1
         videoCursor = nil
         hasMoreVideos = true
@@ -311,15 +275,11 @@ final class UploaderViewModel: ObservableObject {
             state = .failed(error.localizedDescription)
         }
     }
-
     private static let paginationPrefetchWindow = 6
-
     func loadMoreIfNeeded(current video: VideoItem?) async {
-        guard isCurrentViewerContext, let video,
-              hasMoreVideos,
-              !state.isLoading,
-              let index = videos.lastIndex(where: { $0.id == video.id }),
-              index >= max(0, videos.count - Self.paginationPrefetchWindow)
+        guard isCurrentViewerContext, let video, hasMoreVideos, !state.isLoading,
+            let index = videos.lastIndex(where: { $0.id == video.id }),
+            index >= max(0, videos.count - Self.paginationPrefetchWindow)
         else { return }
         state = .loading
         var didApplyResponse = false
@@ -343,7 +303,6 @@ final class UploaderViewModel: ObservableObject {
             state = .failed(error.localizedDescription)
         }
     }
-
     func changeVideoOrder(_ order: UploaderVideoOrder) async {
         guard isCurrentViewerContext, order != videoOrder, !state.isLoading else { return }
         videoCoverPrefetchTask?.cancel()
@@ -352,13 +311,12 @@ final class UploaderViewModel: ObservableObject {
         videos = []
         await refresh()
     }
-
     private func scheduleVideoCoverPrefetch(for incomingVideos: [VideoItem]) {
         let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
         let limit = isConservative ? 4 : 8
         let sources = incomingVideos.prefix(limit).compactMap { video -> RemoteImageSource? in
             guard let pic = video.pic?.normalizedBiliURL(),
-                  let url = URL(string: pic.biliCoverThumbnailURL(width: 480, height: 270))
+                let url = URL(string: pic.biliCoverThumbnailURL(width: 480, height: 270))
             else { return nil }
             return RemoteImageSource(url: url, fallbackURL: URL(string: pic))
         }
@@ -366,31 +324,19 @@ final class UploaderViewModel: ObservableObject {
         videoCoverPrefetchTask?.cancel()
         videoCoverPrefetchTask = Task(priority: .utility) {
             await RemoteImageCache.shared.prefetch(
-                sources,
-                targetPixelSize: 480,
-                maximumConcurrentLoads: isConservative ? 1 : 2
-            )
+                sources, targetPixelSize: 480, maximumConcurrentLoads: isConservative ? 1 : 2)
         }
     }
-
-    var hasMoreDynamicItems: Bool {
-        dynamicHasMore
-    }
-
+    var hasMoreDynamicItems: Bool { dynamicHasMore }
     func loadDynamicsIfNeeded() async {
         if dynamicState == .loaded { return }
         guard dynamicItems.isEmpty, !dynamicState.isLoading else { return }
         await refreshDynamics()
     }
-
     func refreshDynamics() async {
         guard isCurrentViewerContext, !dynamicState.isLoading else { return }
         dynamicState = .loading
-        defer {
-            if Task.isCancelled, isCurrentViewerContext {
-                dynamicState = .idle
-            }
-        }
+        defer { if Task.isCancelled, isCurrentViewerContext { dynamicState = .idle } }
         dynamicOffset = nil
         dynamicHasMore = true
         do {
@@ -403,20 +349,14 @@ final class UploaderViewModel: ObservableObject {
             dynamicState = .failed(error.localizedDescription)
         }
     }
-
     func loadMoreDynamicsIfNeeded(current item: DynamicFeedItem?) async {
         guard let item, dynamicItems.last?.id == item.id else { return }
         await loadMoreDynamics()
     }
-
     func loadMoreDynamics() async {
         guard isCurrentViewerContext, dynamicHasMore, !dynamicState.isLoading else { return }
         dynamicState = .loading
-        defer {
-            if Task.isCancelled, isCurrentViewerContext {
-                dynamicState = .idle
-            }
-        }
+        defer { if Task.isCancelled, isCurrentViewerContext { dynamicState = .idle } }
         do {
             let page = try await api.fetchUploaderDynamicFeed(mid: seedOwner.mid, offset: dynamicOffset)
             guard canApplyResponse else { return }
@@ -427,14 +367,12 @@ final class UploaderViewModel: ObservableObject {
             dynamicState = .failed(error.localizedDescription)
         }
     }
-
     private func fetchUploaderVideosWithTimeout(page: Int) async throws -> UploaderVideoPageResult {
         try await withThrowingTaskGroup(of: UploaderVideoPageResult.self) { group in
             let mid = seedOwner.mid
             let timeout = uploaderVideosTimeoutNanoseconds
             let cursor = videoCursor
             let order = videoOrder
-
             group.addTask(priority: .userInitiated) {
                 try await self.api.fetchUploaderVideoPage(mid: mid, page: page, cursor: cursor, order: order)
             }
@@ -442,7 +380,6 @@ final class UploaderViewModel: ObservableObject {
                 try await Task.sleep(nanoseconds: timeout)
                 throw BiliAPIError.api(code: -1, message: "投稿加载超时，请稍后重试")
             }
-
             guard let pageResult = try await group.next() else {
                 group.cancelAll()
                 throw BiliAPIError.emptyData
@@ -451,31 +388,23 @@ final class UploaderViewModel: ObservableObject {
             return pageResult
         }
     }
-
-    @discardableResult
-    func toggleFollow() async -> Bool {
+    @discardableResult func toggleFollow() async -> Bool {
         guard isCurrentViewerContext, canChangeRelation else { return false }
         guard !isMutatingFollow else { return false }
         guard seedOwner.mid > 0 else {
             followMessage = "没有找到 UP 主 UID，无法关注"
             return false
         }
-
         let targetState = !isFollowing
         let previousState = isFollowing
         let previousFollowerCount = followerCount
         isMutatingFollow = true
         isFollowing = targetState
-        if let followerCount {
-            self.followerCount = max(0, followerCount + (targetState ? 1 : -1))
-        }
+        if let followerCount { self.followerCount = max(0, followerCount + (targetState ? 1 : -1)) }
         followMessage = targetState ? "正在关注" : "正在取消关注"
-
         do {
             try await api.setUploaderFollowing(
-                mid: seedOwner.mid, following: targetState,
-                expectedAccountMID: viewerIdentity.accountMID
-            )
+                mid: seedOwner.mid, following: targetState, expectedAccountMID: viewerIdentity.accountMID)
             guard isCurrentViewerContext else { return false }
             followMessage = targetState ? "已关注" : "已取消关注"
             isMutatingFollow = false
@@ -490,20 +419,15 @@ final class UploaderViewModel: ObservableObject {
             return false
         }
     }
-
-    @discardableResult
-    private func appendUnique(_ more: [VideoItem]) -> Int {
+    @discardableResult private func appendUnique(_ more: [VideoItem]) -> Int {
         let existing = Set(videos.map(\.id))
         let unique = more.filter { !existing.contains($0.id) }
         videos.append(contentsOf: unique)
         return unique.count
     }
-
     private func applyVideoPage(_ page: UploaderVideoPageResult, appending: Bool) {
         videoCursor = page.nextCursor
-        if let totalCount = page.totalCount {
-            archiveCount = totalCount
-        }
+        if let totalCount = page.totalCount { archiveCount = totalCount }
         if appending {
             let appendedCount = appendUnique(page.videos)
             hasMoreVideos = page.hasMore && appendedCount > 0
@@ -512,7 +436,6 @@ final class UploaderViewModel: ObservableObject {
             hasMoreVideos = page.hasMore && !page.videos.isEmpty
         }
     }
-
     private func applyDynamicPage(_ page: DynamicFeedData, appending: Bool) {
         dynamicOffset = page.offset
         dynamicHasMore = page.hasMore ?? false
@@ -524,30 +447,24 @@ final class UploaderViewModel: ObservableObject {
             dynamicItems = incoming
         }
     }
-
     private func applyProfile(_ profile: UploaderProfile, preservesUnknownFollowing: Bool = true) {
         var mergedProfile = self.profile?.merged(with: profile) ?? profile
         if !preservesUnknownFollowing, profile.following == nil {
-            mergedProfile = UploaderProfile(card: mergedProfile.card, follower: mergedProfile.follower,
-                                            following: nil, likeNum: mergedProfile.likeNum,
-                                            archiveCount: mergedProfile.archiveCount)
+            mergedProfile = UploaderProfile(
+                card: mergedProfile.card, follower: mergedProfile.follower, following: nil,
+                likeNum: mergedProfile.likeNum, archiveCount: mergedProfile.archiveCount)
             isFollowing = false
         }
         self.profile = mergedProfile
-        if let isFollowing = profile.following {
-            self.isFollowing = isFollowing
-        }
+        if let isFollowing = profile.following { self.isFollowing = isFollowing }
         followerCount = mergedProfile.visibleFollowerCount ?? followerCount
         followingCount = mergedProfile.visibleFollowingCount ?? followingCount
         likeCount = mergedProfile.visibleLikeCount ?? likeCount
         archiveCount = mergedProfile.visibleArchiveCount ?? archiveCount
         followMessage = nil
     }
-
     private func followFailureMessage(_ error: Error) -> String {
-        if case BiliAPIError.missingSESSDATA = error {
-            return "登录后才能关注 UP 主"
-        }
+        if case BiliAPIError.missingSESSDATA = error { return "登录后才能关注 UP 主" }
         return "关注状态更新失败：\(error.localizedDescription)"
     }
 }

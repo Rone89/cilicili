@@ -8,11 +8,8 @@ extension VideoDetailViewModel {
         trackBackgroundTask(
             Task(priority: .utility) {
                 await VideoPreloadCenter.shared.updatePlaybackPreferences(
-                    preferredQuality: preferredQuality,
-                    targetPreferredQuality: targetPreferredQuality,
-                    cdnPreference: cdnPreference
-                )
-            }
-        )
+                    preferredQuality: preferredQuality, targetPreferredQuality: targetPreferredQuality,
+                    cdnPreference: cdnPreference)
+            })
     }
 }

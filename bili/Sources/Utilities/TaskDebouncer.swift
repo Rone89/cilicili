@@ -1,9 +1,7 @@
 import Foundation
 
-@MainActor
-final class TaskDebouncer {
+@MainActor final class TaskDebouncer {
     private var task: Task<Void, Never>?
-
     func schedule(delay: Duration = .milliseconds(350), action: @escaping @MainActor () async -> Void) {
         task?.cancel()
         task = Task {
@@ -12,10 +10,8 @@ final class TaskDebouncer {
             await action()
         }
     }
-
     func cancel() {
         task?.cancel()
         task = nil
     }
 }
-

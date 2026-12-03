@@ -1,13 +1,11 @@
 import XCTest
 
-@MainActor
-final class HomeRecommendationFeedbackUITests: XCTestCase {
+@MainActor final class HomeRecommendationFeedbackUITests: XCTestCase {
     func testShortTapStillOpensVideo() {
         let app = launch()
         card(1, app).tap()
         XCTAssertTrue(app.staticTexts["fixture.feedback.detail"].waitForExistence(timeout: 3))
     }
-
     func testNativeContextMenuReasonsRemoveOnlyCurrentCard() {
         // XCTest can take longer than the transient notice's lifetime to return
         // from a menu tap. Observe the real notice before arming fixture expiry.
@@ -30,7 +28,6 @@ final class HomeRecommendationFeedbackUITests: XCTestCase {
         XCTAssertTrue(card(3, app).exists)
         XCTAssertFalse(app.staticTexts["将减少此类推荐"].exists)
     }
-
     func testFailedFeedbackKeepsCard() {
         let app = launch(extra: ["--feedback-failure"])
         openMenu(on: card(1, app))
@@ -41,7 +38,6 @@ final class HomeRecommendationFeedbackUITests: XCTestCase {
         XCTAssertTrue(card(1, app).exists)
         XCTAssertTrue(card(3, app).exists)
     }
-
     func testAnonymousLocalBlockPrunesAllSameUPCards() {
         let app = launch(extra: ["--feedback-anonymous"])
         openMenu(on: card(1, app))
@@ -59,7 +55,6 @@ final class HomeRecommendationFeedbackUITests: XCTestCase {
         XCTAssertFalse(card(3, app).exists)
         XCTAssertTrue(card(2, app).exists)
     }
-
     func testCancelBlockLeavesFeedAndShortTapIntact() {
         let app = launch()
         openMenu(on: card(1, app))
@@ -76,7 +71,6 @@ final class HomeRecommendationFeedbackUITests: XCTestCase {
         card(1, app).tap()
         XCTAssertTrue(app.staticTexts["fixture.feedback.detail"].waitForExistence(timeout: 3))
     }
-
     func testScrollDoesNotOpenMenuAndFeedbackDoesNotResetScrollToTop() {
         let app = launch()
         let scroll = app.scrollViews["fixture.feedback.scroll"]
@@ -87,10 +81,7 @@ final class HomeRecommendationFeedbackUITests: XCTestCase {
         let visible = card(7, app)
         XCTAssertTrue(visible.waitForExistence(timeout: 3))
         XCTAssertTrue(visible.isHittable)
-        XCTAssertTrue(
-            waitForHittability(of: firstCard, matching: false, timeout: 3),
-            app.debugDescription
-        )
+        XCTAssertTrue(waitForHittability(of: firstCard, matching: false, timeout: 3), app.debugDescription)
         let selectedID = visible.identifier
         // Press the visible cover, away from the transparent metadata gaps.
         visible.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 1.5)
@@ -98,24 +89,13 @@ final class HomeRecommendationFeedbackUITests: XCTestCase {
         app.buttons["不感兴趣"].tap()
         app.buttons["不想看此类内容"].tap()
         XCTAssertTrue(app.buttons[selectedID].waitForNonExistence(timeout: 3))
-        XCTAssertTrue(
-            waitForHittability(of: firstCard, matching: false, timeout: 3),
-            app.debugDescription
-        )
+        XCTAssertTrue(waitForHittability(of: firstCard, matching: false, timeout: 3), app.debugDescription)
     }
-
-    private func waitForHittability(
-        of element: XCUIElement,
-        matching expected: Bool,
-        timeout: TimeInterval
-    ) -> Bool {
+    private func waitForHittability(of element: XCUIElement, matching expected: Bool, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "isHittable == %@", NSNumber(value: expected)),
-            object: element
-        )
+            predicate: NSPredicate(format: "isHittable == %@", NSNumber(value: expected)), object: element)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
-
     private func launch(extra: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -125,18 +105,14 @@ final class HomeRecommendationFeedbackUITests: XCTestCase {
         addTeardownBlock { app.terminate() }
         return app
     }
-
     private func card(_ number: Int, _ app: XCUIApplication) -> XCUIElement {
         app.buttons["fixture.feedback.card.fixture-\(number)"]
     }
-
     private func openMenu(on card: XCUIElement) {
         XCTAssertTrue(card.isHittable)
         // Target the visible cover rather than a transparent metadata gap.
-        card.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
-            .press(forDuration: 1.5)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 1.5)
     }
-
     private func screenshot(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

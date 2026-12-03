@@ -1,8 +1,7 @@
 import Foundation
 
 extension VideoDetailViewModel {
-    @discardableResult
-    func toggleFavorite() async -> Bool {
+    @discardableResult func toggleFavorite() async -> Bool {
         guard let aid = detail.aid else {
             interactionMessage = "没有找到视频 AV 号，无法收藏"
             return false

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import bili
 
 final class AccountWatchLaterEntryTests: XCTestCase {
@@ -21,11 +22,8 @@ final class AccountWatchLaterEntryTests: XCTestCase {
                 "stat": { "view": 4321, "reply": 12, "like": 34, "coin": 5, "favorite": 6 }
               }]
             }
-            """
-        )
-
+            """)
         let entry = try XCTUnwrap(payload.accountVideoEntries.first)
-
         XCTAssertEqual(entry.bvid, "BV1ToView0001")
         XCTAssertEqual(entry.aid, 112233)
         XCTAssertEqual(entry.title, "稍后再看的视频")
@@ -36,7 +34,6 @@ final class AccountWatchLaterEntryTests: XCTestCase {
         XCTAssertEqual(entry.videoItem.historyCID, 445566)
         XCTAssertFalse(entry.videoItem.isPGCEpisode)
     }
-
     func testFinishedWatchLaterEntryDoesNotOfferResume() throws {
         let payload = try decodePayload(
             """
@@ -51,16 +48,12 @@ final class AccountWatchLaterEntryTests: XCTestCase {
                 "add_at": 1720000001
               }]
             }
-            """
-        )
-
+            """)
         let entry = try XCTUnwrap(payload.accountVideoEntries.first)
-
         XCTAssertNil(entry.resumeTime)
         XCTAssertEqual(entry.playbackProgress, 1)
         XCTAssertEqual(entry.savedAt, Date(timeIntervalSince1970: 1_720_000_001))
     }
-
     func testHistoryEntryStillPrefersViewTimestampOverAddedTimestamp() throws {
         let payload = try decodePayload(
             """
@@ -73,14 +66,10 @@ final class AccountWatchLaterEntryTests: XCTestCase {
                 "add_at": 1720000000
               }]
             }
-            """
-        )
-
+            """)
         let entry = try XCTUnwrap(payload.accountVideoEntries.first)
-
         XCTAssertEqual(entry.savedAt, Date(timeIntervalSince1970: 1_720_000_500))
     }
-
     private func decodePayload(_ json: String) throws -> DynamicJSONValue {
         try JSONDecoder().decode(DynamicJSONValue.self, from: Data(json.utf8))
     }

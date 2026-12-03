@@ -9,13 +9,10 @@ nonisolated protocol PlaybackRecoveryTestReportPersistence: Sendable {
 actor PlaybackRecoveryTestReportDisk: PlaybackRecoveryTestReportPersistence {
     private let url: URL
     private var newestRevision: UInt64 = 0
-
-    init(url: URL = URL.applicationSupportDirectory
-        .appending(path: "PlaybackRecoveryTests", directoryHint: .isDirectory)
-        .appending(path: "latest.json")) {
-        self.url = url
-    }
-
+    init(
+        url: URL = URL.applicationSupportDirectory.appending(path: "PlaybackRecoveryTests", directoryHint: .isDirectory)
+            .appending(path: "latest.json")
+    ) { self.url = url }
     func read() throws -> PlaybackRecoveryTestReport? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data = try Data(contentsOf: url)
@@ -24,7 +21,6 @@ actor PlaybackRecoveryTestReportDisk: PlaybackRecoveryTestReportPersistence {
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(PlaybackRecoveryTestReport.self, from: data)
     }
-
     func write(_ report: PlaybackRecoveryTestReport, revision: UInt64) throws {
         guard revision >= newestRevision else { return }
         newestRevision = revision
@@ -40,15 +36,13 @@ actor PlaybackRecoveryTestReportDisk: PlaybackRecoveryTestReportPersistence {
     }
 }
 
-@MainActor
-final class PlaybackRecoveryTestReportStore: ObservableObject {
+@MainActor final class PlaybackRecoveryTestReportStore: ObservableObject {
     static let shared = PlaybackRecoveryTestReportStore()
     @Published private(set) var report: PlaybackRecoveryTestReport?
     @Published private(set) var persistenceError: String?
     private let disk: any PlaybackRecoveryTestReportPersistence
     private var revision: UInt64 = 0
     private var pendingWrite: Task<Void, Never>?
-
     init(disk: any PlaybackRecoveryTestReportPersistence = PlaybackRecoveryTestReportDisk()) {
         self.disk = disk
         Task { @MainActor [weak self, disk] in
@@ -73,21 +67,17 @@ final class PlaybackRecoveryTestReportStore: ObservableObject {
             }
         }
     }
-
     func begin(_ report: PlaybackRecoveryTestReport) {
         self.report = report
         persistenceError = nil
         persist(report)
     }
-
     func update(_ report: PlaybackRecoveryTestReport) {
         guard self.report?.runID == report.runID else { return }
         self.report = report
         persist(report)
     }
-
     func flush() async { await pendingWrite?.value }
-
     private func persist(_ report: PlaybackRecoveryTestReport) {
         revision &+= 1
         let requestedRevision = revision

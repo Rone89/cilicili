@@ -4,10 +4,8 @@ import UIKit
 
 /// 视频层协调器只负责 surface 宿主生命周期与几何更新。
 /// 朝向请求和系统转场仍由详情页外壳持有，避免改变已经验证的旋转动画。
-@MainActor
-final class PlayerSurfaceController {
+@MainActor final class PlayerSurfaceController {
     typealias HostFactory = (PlayerStateViewModel) -> (any PlayerSurfaceHosting)?
-
     private weak var parentViewController: UIViewController?
     private weak var containerView: UIView?
     private let makeHost: HostFactory
@@ -20,18 +18,11 @@ final class PlayerSurfaceController {
     private var rotationChromePrewarmCancellable: AnyCancellable?
     private var rotationChromePrewarmedPlayerID: ObjectIdentifier?
     private var isLockedForMiniPlayerTransfer = false
-
     /// Surface 的播放器替换会回传给详情页，用来维持仅与布局有关的状态订阅。
     var onActivePlayerChange: ((PlayerStateViewModel?) -> Void)?
-
-    var isRotationChromePrewarmed: Bool {
-        host?.isRotationChromePrewarmed ?? false
-    }
-
+    var isRotationChromePrewarmed: Bool { host?.isRotationChromePrewarmed ?? false }
     init(
-        parentViewController: UIViewController,
-        containerView: UIView,
-        makeHost: @escaping HostFactory,
+        parentViewController: UIViewController, containerView: UIView, makeHost: @escaping HostFactory,
         onActivePlayerChange: ((PlayerStateViewModel?) -> Void)? = nil
     ) {
         self.parentViewController = parentViewController
@@ -39,16 +30,12 @@ final class PlayerSurfaceController {
         self.makeHost = makeHost
         self.onActivePlayerChange = onActivePlayerChange
     }
-
     func adopt(_ host: any PlayerSurfaceHosting) {
-        if let currentHost = self.host, currentHost.surfaceView === host.surfaceView {
-            return
-        }
+        if let currentHost = self.host, currentHost.surfaceView === host.surfaceView { return }
         self.host = host
         activePlayerID = nil
         appliedLayout = nil
     }
-
     func releaseHost() -> (any PlayerSurfaceHosting)? {
         cancelRotationChromePrewarm()
         rotationChromePrewarmedPlayerID = nil
@@ -59,23 +46,18 @@ final class PlayerSurfaceController {
         defer { host = nil }
         return host
     }
-
     func tearDownAndReleaseHost(lockForTransfer: Bool = false) {
-        if lockForTransfer {
-            isLockedForMiniPlayerTransfer = true
-        }
+        if lockForTransfer { isLockedForMiniPlayerTransfer = true }
         guard let releasedHost = releaseHost() else { return }
         releasedHost.tearDown()
         releasedHost.surfaceView.removeFromSuperview()
     }
-
     func bind(_ playerViewModel: PlayerStateViewModel, layout: PlayerSurfaceLayout) {
         guard !isLockedForMiniPlayerTransfer else { return }
         unbindPlaybackSession()
         latestLayout = layout
         bindActivePlayer(playerViewModel, layout: layout)
     }
-
     /// 让 surface 直接跟随稳定播放会话。清晰度切换导致 player 实例替换时，
     /// 详情页无需再做一次中转订阅。
     func bind(to playbackSession: PlaybackSession, layout: PlayerSurfaceLayout) {
@@ -87,29 +69,22 @@ final class PlayerSurfaceController {
             updateLayout(layout)
             return
         }
-
         unbindPlaybackSession()
         playbackSessionID = nextSessionID
-        playbackSessionCancellable = playbackSession.$activePlayer
-            .receive(on: RunLoop.main)
-            .sink { [weak self] playerViewModel in
-                self?.receiveActivePlayer(playerViewModel, from: nextSessionID)
-            }
+        playbackSessionCancellable = playbackSession.$activePlayer.receive(on: RunLoop.main).sink {
+            [weak self] playerViewModel in self?.receiveActivePlayer(playerViewModel, from: nextSessionID)
+        }
         receiveActivePlayer(playbackSession.activePlayer, from: nextSessionID)
     }
-
     func unbindPlaybackSession() {
         playbackSessionCancellable = nil
         playbackSessionID = nil
     }
-
     func updateLayout(_ layout: PlayerSurfaceLayout) {
         latestLayout = layout
         guard let host else { return }
         let previousLayout = appliedLayout
-        if previousLayout == nil || previousLayout!.frame != layout.frame {
-            host.surfaceView.frame = layout.frame
-        }
+        if previousLayout == nil || previousLayout!.frame != layout.frame { host.surfaceView.frame = layout.frame }
         if previousLayout == nil || previousLayout!.videoAspectRatio != layout.videoAspectRatio {
             host.setVideoAspectRatio(layout.videoAspectRatio)
         }
@@ -117,55 +92,43 @@ final class PlayerSurfaceController {
             host.setVideoGravity(layout.videoGravity)
         }
         if !layout.isTransitioning,
-           (previousLayout == nil
-                || previousLayout!.usesLandscapeChrome != layout.usesLandscapeChrome
-                || previousLayout!.isTransitioning) {
+            previousLayout == nil || previousLayout!.usesLandscapeChrome != layout.usesLandscapeChrome
+                || previousLayout!.isTransitioning
+        {
             host.setLandscape(layout.usesLandscapeChrome)
         }
         if !layout.isTransitioning,
-           (previousLayout == nil
-                || previousLayout!.usesPortraitFullscreen != layout.usesPortraitFullscreen
-                || previousLayout!.isTransitioning) {
+            previousLayout == nil || previousLayout!.usesPortraitFullscreen != layout.usesPortraitFullscreen
+                || previousLayout!.isTransitioning
+        {
             host.setPortraitFullscreen(layout.usesPortraitFullscreen)
         }
         appliedLayout = layout
     }
-
     func setVideoAspectRatio(_ aspectRatio: CGFloat) {
         latestLayout?.videoAspectRatio = aspectRatio
         appliedLayout?.videoAspectRatio = aspectRatio
         host?.setVideoAspectRatio(aspectRatio)
     }
-
     func setLandscape(_ landscape: Bool) {
         latestLayout?.usesLandscapeChrome = landscape
         appliedLayout?.usesLandscapeChrome = landscape
         host?.setLandscape(landscape)
     }
-
     func setPortraitFullscreen(_ active: Bool) {
         latestLayout?.usesPortraitFullscreen = active
         appliedLayout?.usesPortraitFullscreen = active
         host?.setPortraitFullscreen(active)
     }
-
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
         host?.setBareSurfaceTransitionActive(active, retainsChromeTree: retainsChromeTree)
     }
-
     func cancelRotationChromePrewarm() {
         rotationChromePrewarmCancellable = nil
         host?.cancelRotationChromePrewarm()
     }
-
-    func refreshLayoutImmediately() {
-        host?.refreshLayoutImmediately()
-    }
-
-    private func receiveActivePlayer(
-        _ playerViewModel: PlayerStateViewModel?,
-        from sessionID: ObjectIdentifier
-    ) {
+    func refreshLayoutImmediately() { host?.refreshLayoutImmediately() }
+    private func receiveActivePlayer(_ playerViewModel: PlayerStateViewModel?, from sessionID: ObjectIdentifier) {
         guard !isLockedForMiniPlayerTransfer, playbackSessionID == sessionID else { return }
         guard let playerViewModel else {
             updateActivePlayer(nil)
@@ -174,11 +137,7 @@ final class PlayerSurfaceController {
         guard let layout = latestLayout else { return }
         bindActivePlayer(playerViewModel, layout: layout)
     }
-
-    private func bindActivePlayer(
-        _ playerViewModel: PlayerStateViewModel,
-        layout: PlayerSurfaceLayout
-    ) {
+    private func bindActivePlayer(_ playerViewModel: PlayerStateViewModel, layout: PlayerSurfaceLayout) {
         guard !isLockedForMiniPlayerTransfer else { return }
         let isNewPlayer = updateActivePlayer(playerViewModel)
         if let host {
@@ -187,11 +146,7 @@ final class PlayerSurfaceController {
             scheduleRotationChromePrewarm(for: playerViewModel)
             return
         }
-
-        guard let parentViewController,
-              let containerView,
-              let host = makeHost(playerViewModel)
-        else { return }
+        guard let parentViewController, let containerView, let host = makeHost(playerViewModel) else { return }
         host.attach(to: parentViewController)
         host.surfaceView.frame = containerView.bounds
         containerView.insertSubview(host.surfaceView, at: 0)
@@ -199,35 +154,25 @@ final class PlayerSurfaceController {
         appliedLayout = nil
         updateLayout(layout)
         scheduleRotationChromePrewarm(for: playerViewModel)
-        if isNewPlayer, playerViewModel.wantsAutoplay {
-            playerViewModel.play()
-        }
+        if isNewPlayer, playerViewModel.wantsAutoplay { playerViewModel.play() }
     }
-
-    @discardableResult
-    private func updateActivePlayer(_ playerViewModel: PlayerStateViewModel?) -> Bool {
+    @discardableResult private func updateActivePlayer(_ playerViewModel: PlayerStateViewModel?) -> Bool {
         let nextPlayerID = playerViewModel.map(ObjectIdentifier.init)
         guard activePlayerID != nextPlayerID else { return false }
         activePlayerID = nextPlayerID
         onActivePlayerChange?(playerViewModel)
         return true
     }
-
     private func scheduleRotationChromePrewarm(for playerViewModel: PlayerStateViewModel) {
         let playerID = ObjectIdentifier(playerViewModel)
         guard rotationChromePrewarmedPlayerID != playerID else { return }
         rotationChromePrewarmedPlayerID = playerID
-        rotationChromePrewarmCancellable = playerViewModel.$hasPresentedPlayback
-            .removeDuplicates()
-            .filter { $0 }
-            .prefix(1)
-            .receive(on: RunLoop.main)
-            .sink { [weak self, weak playerViewModel] _ in
+        rotationChromePrewarmCancellable = playerViewModel.$hasPresentedPlayback.removeDuplicates().filter { $0 }
+            .prefix(1).receive(on: RunLoop.main).sink { [weak self, weak playerViewModel] _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    guard let self,
-                          let playerViewModel,
-                          self.activePlayerID == ObjectIdentifier(playerViewModel)
-                    else { return }
+                    guard let self, let playerViewModel, self.activePlayerID == ObjectIdentifier(playerViewModel) else {
+                        return
+                    }
                     self.host?.prewarmRotationChrome()
                 }
             }

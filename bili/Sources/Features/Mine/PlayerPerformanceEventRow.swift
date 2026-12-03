@@ -2,42 +2,24 @@ import SwiftUI
 
 struct PlayerPerformanceEventRow: View {
     let event: PlayerPerformanceEvent
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Label(event.kind.title, systemImage: systemImage(for: event.kind))
-                    .font(.subheadline.weight(.semibold))
+                Label(event.kind.title, systemImage: systemImage(for: event.kind)).font(.subheadline.weight(.semibold))
                 Spacer(minLength: 8)
-                Text(event.date, style: .time)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                Text(event.date, style: .time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-
             if let title = event.title, !title.isEmpty {
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                Text(title).font(.caption).foregroundStyle(.primary).lineLimit(2)
             }
-
             HStack(spacing: 8) {
-                Text(event.metricsID)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-
+                Text(event.metricsID).font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(1)
                 if let message = event.message, !message.isEmpty {
-                    Text(message)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(message).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-        }
-        .padding(.vertical, 4)
+        }.padding(.vertical, 4)
     }
-
     private func systemImage(for kind: PlayerPerformanceEvent.Kind) -> String {
         switch kind {
         case .routeOpen: return "arrow.up.forward.app"

@@ -7,18 +7,14 @@ struct DanmakuSettingsSlider: View {
     let range: ClosedRange<Double>
     let step: Double
     let valueText: String
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(title, systemImage: systemImage)
                 Spacer()
-                Text(valueText)
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.secondary)
+                Text(valueText).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
             }
             Slider(value: $value, in: range, step: step)
-        }
-        .padding(.vertical, 2)
+        }.padding(.vertical, 2)
     }
 }

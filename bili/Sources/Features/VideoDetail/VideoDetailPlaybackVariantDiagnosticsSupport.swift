@@ -5,29 +5,20 @@ extension VideoDetailViewModel {
     func shouldRefetchForPreferredQuality(_ data: PlayURLData) -> Bool {
         guard let preferredQuality = targetPlaybackPreferredQuality else { return false }
         let variants = playVariants(from: data)
-        if variants.contains(where: { $0.satisfiesPreferredQuality(preferredQuality) }) {
-            return false
-        }
+        if variants.contains(where: { $0.satisfiesPreferredQuality(preferredQuality) }) { return false }
         let playableVariants = variants.filter(\.isPlayable)
         let highestPlayableQuality = playableVariants.map(\.quality).max() ?? 0
-        if preferredQuality > highestPlayableQuality,
-           !playableVariants.isEmpty,
-           playableVariants.allSatisfy(\.isProgressiveFastStart) {
+        if preferredQuality > highestPlayableQuality, !playableVariants.isEmpty,
+            playableVariants.allSatisfy(\.isProgressiveFastStart)
+        {
             return true
         }
         return data.shouldRefetchForPreferredQuality(preferredQuality)
     }
-
     func shouldRefetchForStartupQuality(_ data: PlayURLData) -> Bool {
-        !playVariants(from: data)
-            .contains(where: \.isPlayable)
+        !playVariants(from: data).contains(where: \.isPlayable)
     }
-
-    func logSelectedPlayVariant(
-        _ variant: PlayVariant?,
-        availableVariants: [PlayVariant],
-        source: String
-    ) {
+    func logSelectedPlayVariant(_ variant: PlayVariant?, availableVariants: [PlayVariant], source: String) {
         let environment = PlaybackEnvironment.current
         let selectedFPS = variant.flatMap { DASHStream.displayFrameRate(from: $0.frameRate) } ?? "-"
         PlayerMetricsLog.logger.info(

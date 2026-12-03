@@ -7,15 +7,10 @@ struct CommentsSectionLoadedListFooter: View {
     let maxVisibleComments: Int?
     let showAllComments: (() -> Void)?
     let loadMoreComments: () async -> Void
-
     var body: some View {
         CommentsSectionLoadedListFooterContent(
-            store: store,
-            maxVisibleComments: maxVisibleComments,
-            showAllComments: showAllComments,
+            store: store, maxVisibleComments: maxVisibleComments, showAllComments: showAllComments,
             loadMoreComments: loadMoreComments
-        )
-            .padding(.horizontal, horizontalPadding)
-            .padding(.top, 8)
+        ).padding(.horizontal, horizontalPadding).padding(.top, 8)
     }
 }

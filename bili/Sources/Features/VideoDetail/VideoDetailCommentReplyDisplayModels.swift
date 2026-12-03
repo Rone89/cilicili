@@ -11,14 +11,9 @@ nonisolated enum VideoDetailCommentReplyDisplayItems {
     static func make(replies: [Comment], rootComment: Comment) -> [VideoDetailCommentReplyDisplayItem] {
         replies.map { reply in
             VideoDetailCommentReplyDisplayItem(
-                id: reply.id,
-                reply: reply,
-                display: VideoDetailCommentDisplayModel(comment: reply),
+                id: reply.id, reply: reply, display: VideoDetailCommentDisplayModel(comment: reply),
                 canShowDialog: VideoDetailCommentReplyDialogEligibility.canShowDialog(
-                    for: reply,
-                    rootComment: rootComment
-                )
-            )
+                    for: reply, rootComment: rootComment))
         }
     }
 }

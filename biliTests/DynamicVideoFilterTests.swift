@@ -3,8 +3,7 @@ import XCTest
 
 @testable import bili
 
-@MainActor
-final class DynamicVideoFilterTests: XCTestCase {
+@MainActor final class DynamicVideoFilterTests: XCTestCase {
     func testRetiredExperimentSettingIsRemovedWithoutChangingOtherSettings() {
         let suite = "DynamicVideoFilterTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -18,23 +17,22 @@ final class DynamicVideoFilterTests: XCTestCase {
             XCTAssertFalse(LibraryStore(userDefaults: defaults).followsSystemFontSize)
         }
     }
-
     func testVideoFilterExcludesForwardedVideoLivePGCAndMissingArchive() throws {
-        let data = Data(#"""
-        [
-          {"id_str":"video","type":"DYNAMIC_TYPE_AV","modules":{"module_dynamic":{"major":{"archive":{"bvid":"BV1test","title":"投稿"}}}}},
-          {"id_str":"forward","type":"DYNAMIC_TYPE_FORWARD","orig":{"type":"DYNAMIC_TYPE_AV","modules":{"module_dynamic":{"major":{"archive":{"bvid":"BV1test"}}}}}},
-          {"id_str":"live","type":"DYNAMIC_TYPE_LIVE_RCMD"},
-          {"id_str":"pgc","type":"DYNAMIC_TYPE_PGC"},
-          {"id_str":"text","type":"DYNAMIC_TYPE_WORD"},
-          {"id_str":"missing","type":"DYNAMIC_TYPE_AV"}
-        ]
-        """#.utf8)
+        let data = Data(
+            #"""
+            [
+              {"id_str":"video","type":"DYNAMIC_TYPE_AV","modules":{"module_dynamic":{"major":{"archive":{"bvid":"BV1test","title":"投稿"}}}}},
+              {"id_str":"forward","type":"DYNAMIC_TYPE_FORWARD","orig":{"type":"DYNAMIC_TYPE_AV","modules":{"module_dynamic":{"major":{"archive":{"bvid":"BV1test"}}}}}},
+              {"id_str":"live","type":"DYNAMIC_TYPE_LIVE_RCMD"},
+              {"id_str":"pgc","type":"DYNAMIC_TYPE_PGC"},
+              {"id_str":"text","type":"DYNAMIC_TYPE_WORD"},
+              {"id_str":"missing","type":"DYNAMIC_TYPE_AV"}
+            ]
+            """#.utf8)
         let items = try JSONDecoder.bili.decode([DynamicFeedItem].self, from: data)
         XCTAssertEqual(items.filter { DynamicFeedKind.video.includes($0) }.map(\.id), ["video"])
         XCTAssertEqual(items.filter { DynamicFeedKind.all.includes($0) }.count, items.count)
     }
-
     func testSwitchingFeedsRetainsSeparateModelsAndAccountResetClearsBoth() async throws {
         let suite = "DynamicVideoFilterTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

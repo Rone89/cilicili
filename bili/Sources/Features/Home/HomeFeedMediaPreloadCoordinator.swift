@@ -6,8 +6,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     let profile: HomeFeedCoverPrefetchProfile
 }
 
-@MainActor
-final class HomeFeedMediaPreloadCoordinator {
+@MainActor final class HomeFeedMediaPreloadCoordinator {
     let api: BiliAPIClient
     let libraryStore: LibraryStore
     var imagePrefetchTask: Task<Void, Never>?
@@ -16,12 +15,10 @@ final class HomeFeedMediaPreloadCoordinator {
     var imagePrefetchProfile: HomeFeedCoverPrefetchProfile?
     var imageLookaheadRequest: HomeFeedImageLookaheadRequest?
     var imageLookaheadFeedRootBVID = ""
-
     init(api: BiliAPIClient, libraryStore: LibraryStore) {
         self.api = api
         self.libraryStore = libraryStore
     }
-
     deinit {
         imagePrefetchTask?.cancel()
         imageLookaheadTask?.cancel()

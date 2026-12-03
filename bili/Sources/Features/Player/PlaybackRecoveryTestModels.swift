@@ -3,7 +3,6 @@ import Foundation
 nonisolated enum PlaybackRecoveryTestScenario: String, Codable, CaseIterable, Sendable {
     case pause5, pause30, pause120, nearbySeek, distantSeek, pausedSeek, continuousSeek
     case immediateResume, rapidTogglePlaying, rapidTogglePaused, deactivatedImmediatePause
-
     var title: String {
         switch self {
         case .pause5: "暂停5秒后恢复"
@@ -19,7 +18,6 @@ nonisolated enum PlaybackRecoveryTestScenario: String, Codable, CaseIterable, Se
         case .deactivatedImmediatePause: "停用完成后播放再立即暂停"
         }
     }
-
     var pauseSeconds: Double? {
         switch self {
         case .pause5: 5
@@ -28,10 +26,7 @@ nonisolated enum PlaybackRecoveryTestScenario: String, Codable, CaseIterable, Se
         default: nil
         }
     }
-
-    var isRapidToggle: Bool {
-        self == .immediateResume || self == .rapidTogglePlaying || self == .rapidTogglePaused
-    }
+    var isRapidToggle: Bool { self == .immediateResume || self == .rapidTogglePlaying || self == .rapidTogglePaused }
 }
 
 nonisolated struct PlaybackRecoveryTestCommand: Codable, Equatable, Sendable {
@@ -47,22 +42,20 @@ nonisolated struct PlaybackRecoveryTestMetric: Codable, Equatable, Sendable {
     let kind: String
     let receivedMilliseconds: Double
     let fields: [String: String]
-
     static func parse(kind: String, message: String, receivedMilliseconds: Double) -> Self? {
         guard receivedMilliseconds.isFinite, receivedMilliseconds >= 0 else { return nil }
         guard ["manualResume", "seek", "seekRecovery", "failure"].contains(kind) else { return nil }
         if kind == "seek", message.hasPrefix("scrub ") || message.contains("bufferReady") { return nil }
         let keys: Set<String> = [
-            "stage", "sampleID", "sampleBuild", "mode", "networkClass", "targetLoadedRange",
-            "loadedAheadSeconds", "requestedTargetSeconds", "pauseToPlay", "playToTransport",
-            "playToFrame", "pauseToFrame", "total", "engine", "source", "recovered", "frameTime",
-            "sampleInterval", "sampleGap", "maxSampleGap", "target", "progress", "budget", "baselineFrame",
-            "audioDeactivationMs", "succeeded",
+            "stage", "sampleID", "sampleBuild", "mode", "networkClass", "targetLoadedRange", "loadedAheadSeconds",
+            "requestedTargetSeconds", "pauseToPlay", "playToTransport", "playToFrame", "pauseToFrame", "total",
+            "engine", "source", "recovered", "frameTime", "sampleInterval", "sampleGap", "maxSampleGap", "target",
+            "progress", "budget", "baselineFrame", "audioDeactivationMs", "succeeded",
         ]
         let numericKeys: Set<String> = [
-            "loadedAheadSeconds", "requestedTargetSeconds", "pauseToPlay", "playToTransport",
-            "playToFrame", "pauseToFrame", "total", "engine", "frameTime", "sampleInterval",
-            "sampleGap", "maxSampleGap", "target", "progress", "budget", "baselineFrame", "audioDeactivationMs",
+            "loadedAheadSeconds", "requestedTargetSeconds", "pauseToPlay", "playToTransport", "playToFrame",
+            "pauseToFrame", "total", "engine", "frameTime", "sampleInterval", "sampleGap", "maxSampleGap", "target",
+            "progress", "budget", "baselineFrame", "audioDeactivationMs",
         ]
         var fields: [String: String] = [:]
         for token in message.split(whereSeparator: \.isWhitespace) {
@@ -70,21 +63,22 @@ nonisolated struct PlaybackRecoveryTestMetric: Codable, Equatable, Sendable {
             guard pair.count == 2, keys.contains(String(pair[0])) else { continue }
             let value = String(pair[1])
             guard value.count <= 96,
-                  value.allSatisfy({ $0.asciiValue != nil && ($0.isLetter || $0.isNumber || "._-:".contains($0)) }),
-                  !value.contains("://")
+                value.allSatisfy({ $0.asciiValue != nil && ($0.isLetter || $0.isNumber || "._-:".contains($0)) }),
+                !value.contains("://")
             else { continue }
             let key = String(pair[0])
             if numericKeys.contains(key), value != "-" {
-                let numberText = value.hasSuffix("ms") ? String(value.dropLast(2))
-                    : value.hasSuffix("s") ? String(value.dropLast()) : value
+                let numberText =
+                    value.hasSuffix("ms")
+                    ? String(value.dropLast(2)) : value.hasSuffix("s") ? String(value.dropLast()) : value
                 guard let number = Double(numberText), number.isFinite, number >= 0 else { continue }
             }
             fields[key] = value
         }
-        if kind == "seek" || kind == "seekRecovery",
-           let first = message.split(whereSeparator: \.isWhitespace).first,
-           first.count <= 64,
-           first.allSatisfy({ $0.asciiValue != nil && ($0.isLetter || $0.isNumber || "_-".contains($0)) }) {
+        if kind == "seek" || kind == "seekRecovery", let first = message.split(whereSeparator: \.isWhitespace).first,
+            first.count <= 64,
+            first.allSatisfy({ $0.asciiValue != nil && ($0.isLetter || $0.isNumber || "_-".contains($0)) })
+        {
             fields["action"] = String(first)
         }
         if kind == "failure" { fields = ["reason": "playerReportedFailure"] }
@@ -122,7 +116,6 @@ nonisolated struct PlaybackRecoveryTestReport: Codable, Equatable, Sendable {
     var trials: [PlaybackRecoveryTestTrial]
     var reason: String?
     let limits: [String]
-
     init(context: [String: String], plannedTrialCount: Int) {
         schemaVersion = 4
         runID = UUID()
@@ -147,7 +140,6 @@ nonisolated struct PlaybackRecoveryTestReport: Codable, Equatable, Sendable {
             "Immediate resume has no scheduled hold; repeated toggles use 20ms spacing. Observed requires a play command while audio deactivation is pending, and evidence for the final intent only. Pending includes queued work; it is not proof of a system call executing concurrently.",
         ]
     }
-
     var exportText: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -172,8 +164,7 @@ struct PlaybackRecoveryTestObservation {
     var networkClass = "unknown"
 }
 
-@MainActor
-protocol PlaybackRecoveryTestDriving: AnyObject {
+@MainActor protocol PlaybackRecoveryTestDriving: AnyObject {
     var observation: PlaybackRecoveryTestObservation { get }
     var reportContext: [String: String] { get }
     var onMetric: (@MainActor (String, String) -> Void)? { get set }
@@ -184,8 +175,7 @@ protocol PlaybackRecoveryTestDriving: AnyObject {
     func seek(to progress: Double)
 }
 
-@MainActor
-struct PlaybackRecoveryTestTiming {
+@MainActor struct PlaybackRecoveryTestTiming {
     var repetitions = 3
     var settleSeconds = 2.0
     var pausedSeekHoldSeconds = 2.0

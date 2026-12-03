@@ -2,8 +2,7 @@ import Combine
 import Foundation
 import SwiftUI
 
-@MainActor
-final class LiveDanmakuRenderStore: ObservableObject {
+@MainActor final class LiveDanmakuRenderStore: ObservableObject {
     @Published private(set) var items: [DanmakuItem] = []
     @Published private(set) var itemsRevision = 0
     @Published private(set) var chatItems: [DanmakuItem] = []
@@ -23,66 +22,42 @@ final class LiveDanmakuRenderStore: ObservableObject {
     private var deferredPlaybackTime: TimeInterval?
     private var deferredHistoryItems = [DanmakuItem]()
     private var deferredHistoryItemsRetainingLimit = 240
-
-    init(
-        isEnabled: Bool,
-        settings: DanmakuSettings,
-        diagnostics: LiveDanmakuDiagnosticSnapshot
-    ) {
+    init(isEnabled: Bool, settings: DanmakuSettings, diagnostics: LiveDanmakuDiagnosticSnapshot) {
         self.isEnabled = isEnabled
         self.settings = settings.normalized
         self.diagnosticsStore = LiveDanmakuDiagnosticsStore(snapshot: diagnostics)
     }
-
-    deinit {
-        pendingLiveItemsFlushTask?.cancel()
-    }
-
+    deinit { pendingLiveItemsFlushTask?.cancel() }
     var queuedLiveItemCount: Int { pendingLiveItems.count }
     var queuedHistoryItemCount: Int { deferredHistoryItems.count }
-
-    var itemCount: Int {
-        items.count
-    }
-
+    var itemCount: Int { items.count }
     func updateEnabled(_ isEnabled: Bool) {
         guard self.isEnabled != isEnabled else { return }
         self.isEnabled = isEnabled
     }
-
     func updateSettings(_ settings: DanmakuSettings) {
         let normalized = settings.normalized
         guard self.settings != normalized else { return }
         self.settings = normalized
     }
-
-    func updateConnectionState(
-        phase: LiveDanmakuDiagnosticPhase,
-        error: String?
-    ) {
+    func updateConnectionState(phase: LiveDanmakuDiagnosticPhase, error: String?) {
         guard connectionPhase != phase || connectionError != error else { return }
         connectionPhase = phase
         connectionError = error
     }
-
     func updateHistoryLoading(_ isLoading: Bool) {
-        if isLoading {
-            historyError = nil
-        }
+        if isLoading { historyError = nil }
         guard isLoadingHistory != isLoading else { return }
         isLoadingHistory = isLoading
     }
-
     func recordHistoryFailure(_ error: String) {
         isLoadingHistory = false
         historyError = error
     }
-
     func resetHistoryState() {
         isLoadingHistory = false
         historyError = nil
     }
-
     func updatePlaybackTime(_ playbackTime: TimeInterval) {
         let sanitizedTime = max(0, playbackTime)
         guard !defersRenderedUpdates else {
@@ -92,7 +67,6 @@ final class LiveDanmakuRenderStore: ObservableObject {
         guard abs(self.playbackTime - sanitizedTime) >= 0.1 || sanitizedTime == 0 else { return }
         self.playbackTime = sanitizedTime
     }
-
     /// Holds high-frequency renderer publications while a system rotation owns
     /// the main thread. Incoming messages remain queued and are flushed once.
     func setRenderedUpdatesDeferred(_ deferred: Bool) {
@@ -103,7 +77,6 @@ final class LiveDanmakuRenderStore: ObservableObject {
             pendingLiveItemsFlushTask = nil
             return
         }
-
         if let deferredPlaybackTime {
             self.deferredPlaybackTime = nil
             updatePlaybackTime(deferredPlaybackTime)
@@ -111,18 +84,14 @@ final class LiveDanmakuRenderStore: ObservableObject {
         flushPendingLiveItems()
         flushDeferredHistoryItems()
     }
-
     func appendItems(_ newItems: [DanmakuItem], retainingLimit limit: Int) {
         guard !newItems.isEmpty else { return }
         let limit = max(0, limit)
         pendingLiveItemsRetainingLimit = limit
         pendingLiveItems.append(contentsOf: newItems.suffix(limit))
-        if pendingLiveItems.count > limit {
-            pendingLiveItems.removeFirst(pendingLiveItems.count - limit)
-        }
+        if pendingLiveItems.count > limit { pendingLiveItems.removeFirst(pendingLiveItems.count - limit) }
         schedulePendingLiveItemsFlush()
     }
-
     func flushPendingLiveItems() {
         pendingLiveItemsFlushTask?.cancel()
         pendingLiveItemsFlushTask = nil
@@ -132,10 +101,8 @@ final class LiveDanmakuRenderStore: ObservableObject {
         pendingLiveItems.removeAll(keepingCapacity: true)
         appendLiveItems(itemsToAppend, retainingLimit: pendingLiveItemsRetainingLimit)
     }
-
     private func schedulePendingLiveItemsFlush() {
-        guard !defersRenderedUpdates, !pendingLiveItems.isEmpty,
-              pendingLiveItemsFlushTask == nil else { return }
+        guard !defersRenderedUpdates, !pendingLiveItems.isEmpty, pendingLiveItemsFlushTask == nil else { return }
         pendingLiveItemsFlushTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: LivePlaybackPolicy.danmakuRenderBatchWindowNanoseconds)
             guard let self, !Task.isCancelled else { return }
@@ -145,21 +112,14 @@ final class LiveDanmakuRenderStore: ObservableObject {
             self.flushPendingLiveItems()
         }
     }
-
     private func appendLiveItems(_ newItems: [DanmakuItem], retainingLimit limit: Int) {
         items.append(contentsOf: newItems)
-        if items.count > limit {
-            items.removeFirst(items.count - limit)
-        }
+        if items.count > limit { items.removeFirst(items.count - limit) }
         itemsRevision &+= 1
-
         chatItems.append(contentsOf: newItems)
-        if chatItems.count > limit {
-            chatItems.removeFirst(chatItems.count - limit)
-        }
+        if chatItems.count > limit { chatItems.removeFirst(chatItems.count - limit) }
         chatItemsRevision &+= 1
     }
-
     func prependHistoryItems(_ newItems: [DanmakuItem], retainingLimit limit: Int) {
         guard !newItems.isEmpty else { return }
         guard !defersRenderedUpdates else {
@@ -174,25 +134,20 @@ final class LiveDanmakuRenderStore: ObservableObject {
         }
         appendHistoryItems(newItems, retainingLimit: limit)
     }
-
     private func appendHistoryItems(_ newItems: [DanmakuItem], retainingLimit limit: Int) {
         let existingIDs = Set(chatItems.map(\.id))
         let uniqueItems = newItems.filter { !existingIDs.contains($0.id) }
         guard !uniqueItems.isEmpty else { return }
         chatItems.insert(contentsOf: uniqueItems, at: 0)
-        if chatItems.count > limit {
-            chatItems.removeLast(chatItems.count - limit)
-        }
+        if chatItems.count > limit { chatItems.removeLast(chatItems.count - limit) }
         chatItemsRevision &+= 1
     }
-
     private func flushDeferredHistoryItems() {
         guard !defersRenderedUpdates, !deferredHistoryItems.isEmpty else { return }
         let itemsToPrepend = deferredHistoryItems
         deferredHistoryItems.removeAll(keepingCapacity: true)
         appendHistoryItems(itemsToPrepend, retainingLimit: deferredHistoryItemsRetainingLimit)
     }
-
     func clearOverlayItems() {
         pendingLiveItemsFlushTask?.cancel()
         pendingLiveItemsFlushTask = nil
@@ -203,7 +158,6 @@ final class LiveDanmakuRenderStore: ObservableObject {
             itemsRevision &+= 1
         }
     }
-
     func clearItems() {
         pendingLiveItemsFlushTask?.cancel()
         pendingLiveItemsFlushTask = nil
@@ -219,20 +173,12 @@ final class LiveDanmakuRenderStore: ObservableObject {
             chatItemsRevision &+= 1
         }
     }
-
-    func updateDiagnostics(_ diagnostics: LiveDanmakuDiagnosticSnapshot) {
-        diagnosticsStore.update(diagnostics)
-    }
+    func updateDiagnostics(_ diagnostics: LiveDanmakuDiagnosticSnapshot) { diagnosticsStore.update(diagnostics) }
 }
 
-@MainActor
-final class LiveDanmakuDiagnosticsStore: ObservableObject {
+@MainActor final class LiveDanmakuDiagnosticsStore: ObservableObject {
     @Published private(set) var snapshot: LiveDanmakuDiagnosticSnapshot
-
-    init(snapshot: LiveDanmakuDiagnosticSnapshot) {
-        self.snapshot = snapshot
-    }
-
+    init(snapshot: LiveDanmakuDiagnosticSnapshot) { self.snapshot = snapshot }
     func update(_ snapshot: LiveDanmakuDiagnosticSnapshot) {
         guard self.snapshot != snapshot else { return }
         self.snapshot = snapshot

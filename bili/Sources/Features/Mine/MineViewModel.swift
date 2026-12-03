@@ -1,47 +1,27 @@
-import Foundation
 import Combine
+import Foundation
 
-@MainActor
-final class MineViewModel: ObservableObject {
+@MainActor final class MineViewModel: ObservableObject {
     @Published var state: LoadingState = .idle
     @Published var loginMessage = ""
     @Published var qrLoginState: QRCodeLoginState = .idle
     @Published var historyState: LoadingState = .idle
     @Published var favoriteState: LoadingState = .idle
     @Published var watchLaterState: LoadingState = .idle
-    @Published private(set) var historyLoadMoreState: LoadingState = .idle {
-        didSet { accountLibraryRevision &+= 1 }
-    }
-    @Published private(set) var historyHasMore = false {
-        didSet { accountLibraryRevision &+= 1 }
-    }
-    @Published var accountHistory: [AccountVideoEntry] = [] {
-        didSet { accountLibraryRevision &+= 1 }
-    }
-    @Published var accountFavorites: [AccountVideoEntry] = [] {
-        didSet { accountLibraryRevision &+= 1 }
-    }
-    @Published var accountWatchLater: [AccountVideoEntry] = [] {
-        didSet { accountLibraryRevision &+= 1 }
-    }
-    @Published var favoriteFolders: [FavoriteFolder] = [] {
-        didSet { accountLibraryRevision &+= 1 }
-    }
-    @Published var favoriteFolderEntries: [Int: [AccountVideoEntry]] = [:] {
-        didSet { favoriteFolderRevision &+= 1 }
-    }
-    @Published var favoriteFolderEntryStates: [Int: LoadingState] = [:] {
-        didSet { favoriteFolderRevision &+= 1 }
-    }
+    @Published private(set) var historyLoadMoreState: LoadingState = .idle { didSet { accountLibraryRevision &+= 1 } }
+    @Published private(set) var historyHasMore = false { didSet { accountLibraryRevision &+= 1 } }
+    @Published var accountHistory: [AccountVideoEntry] = [] { didSet { accountLibraryRevision &+= 1 } }
+    @Published var accountFavorites: [AccountVideoEntry] = [] { didSet { accountLibraryRevision &+= 1 } }
+    @Published var accountWatchLater: [AccountVideoEntry] = [] { didSet { accountLibraryRevision &+= 1 } }
+    @Published var favoriteFolders: [FavoriteFolder] = [] { didSet { accountLibraryRevision &+= 1 } }
+    @Published var favoriteFolderEntries: [Int: [AccountVideoEntry]] = [:] { didSet { favoriteFolderRevision &+= 1 } }
+    @Published var favoriteFolderEntryStates: [Int: LoadingState] = [:] { didSet { favoriteFolderRevision &+= 1 } }
     @Published private(set) var favoriteFolderLoadMoreStates: [Int: LoadingState] = [:] {
         didSet { favoriteFolderRevision &+= 1 }
     }
-    @Published private(set) var favoriteFolderHasMore: [Int: Bool] = [:] {
-        didSet { favoriteFolderRevision &+= 1 }
-    }
+    @Published private(set) var favoriteFolderHasMore: [Int: Bool] = [:] { didSet { favoriteFolderRevision &+= 1 } }
     @Published private(set) var accountLibraryRevision = 0
     @Published private(set) var favoriteFolderRevision = 0
-
     let libraryManagement: AccountLibraryManagementController
     private let api: BiliAPIClient
     private let sessionStore: SessionStore
@@ -49,13 +29,11 @@ final class MineViewModel: ObservableObject {
     private let accountLibraryPageSize = 20
     private var historyCursor: AccountHistoryCursor?
     private var favoriteFolderPages: [Int: Int] = [:]
-
     init(api: BiliAPIClient, sessionStore: SessionStore) {
         self.libraryManagement = AccountLibraryManagementController(api: api)
         self.api = api
         self.sessionStore = sessionStore
     }
-
     func refreshUser() async {
         guard sessionStore.isLoggedIn else { return }
         do {
@@ -66,23 +44,18 @@ final class MineViewModel: ObservableObject {
                 try? sessionStore.logout()
                 loginMessage = "登录已失效，请重新登录"
             }
-        } catch {
-            sessionStore.updateUser(nil)
-        }
+        } catch { sessionStore.updateUser(nil) }
     }
-
     func refreshAccountLibrary() async {
         guard sessionStore.isLoggedIn else {
             resetAccountLibraryState()
             return
         }
-
         async let history: Void = refreshHistory()
         async let favorites: Void = refreshFavorites()
         async let watchLater: Void = refreshWatchLater()
         _ = await (history, favorites, watchLater)
     }
-
     func refreshHistory() async {
         guard sessionStore.isLoggedIn else { return }
         historyState = .loading
@@ -95,11 +68,8 @@ final class MineViewModel: ObservableObject {
             historyCursor = page.nextHistoryCursor
             historyHasMore = page.hasMore
             historyState = .loaded
-        } catch {
-            historyState = .failed(error.localizedDescription)
-        }
+        } catch { historyState = .failed(error.localizedDescription) }
     }
-
     func refreshFavorites() async {
         let revision = api.libraryStore.accountFavoriteChangeRevision
         let identity = api.requestSnapshot(purpose: .interaction)
@@ -107,19 +77,24 @@ final class MineViewModel: ObservableObject {
         favoriteState = .loading
         do {
             let folders = try await api.fetchFavoriteFolders()
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             let favorites = try await api.fetchAccountFavorites(knownFolders: folders)
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             libraryManagement.setDisplayedContext(identity, purpose: .interaction)
             favoriteFolders = folders
             accountFavorites = favorites
             favoriteState = .loaded
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             favoriteState = .failed(error.localizedDescription)
         }
     }
-
     func refreshWatchLater() async {
         let revision = api.libraryStore.accountWatchLaterChangeRevision
         let identity = api.requestSnapshot(purpose: .historyRead)
@@ -127,16 +102,19 @@ final class MineViewModel: ObservableObject {
         watchLaterState = .loading
         do {
             let entries = try await api.fetchAccountWatchLater()
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .historyRead) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .historyRead) else {
+                return
+            }
             libraryManagement.setDisplayedContext(identity, purpose: .historyRead)
             accountWatchLater = Self.uniqued(entries)
             watchLaterState = .loaded
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .historyRead) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .historyRead) else {
+                return
+            }
             watchLaterState = .failed(error.localizedDescription)
         }
     }
-
     func refreshFavoriteFolder(_ folder: FavoriteFolder) async {
         let revision = api.libraryStore.accountFavoriteChangeRevision
         let identity = api.requestSnapshot(purpose: .interaction)
@@ -151,15 +129,23 @@ final class MineViewModel: ObservableObject {
             var more = false
             var finalPage = 1
             for number in 1...loadedPages {
-                let page = try await api.fetchFavoriteFolderVideoPage(folderID: folder.id, page: number, pageSize: accountLibraryPageSize)
-                guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+                let page = try await api.fetchFavoriteFolderVideoPage(
+                    folderID: folder.id, page: number, pageSize: accountLibraryPageSize)
+                guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                    return
+                }
                 entries = Self.appendingUnique(page.entries, to: entries)
-                more = page.hasMore; finalPage = number
+                more = page.hasMore
+                finalPage = number
                 if !more { break }
             }
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             let folders = try await api.fetchFavoriteFolders()
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             favoriteFolders = folders
             libraryManagement.setDisplayedContext(identity, purpose: .interaction)
             favoriteFolderEntries[folder.id] = entries
@@ -167,86 +153,71 @@ final class MineViewModel: ObservableObject {
             favoriteFolderPages[folder.id] = finalPage
             favoriteFolderEntryStates[folder.id] = .loaded
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             favoriteFolderEntryStates[folder.id] = .failed(error.localizedDescription)
         }
     }
-
     func loadMoreHistoryIfNeeded(current item: AccountVideoEntry?) async {
         guard let item, accountHistory.last?.id == item.id else { return }
         await loadMoreHistory()
     }
-
     func loadMoreHistory() async {
-        guard sessionStore.isLoggedIn,
-              historyHasMore,
-              !historyState.isLoading,
-              !historyLoadMoreState.isLoading
-        else { return }
+        guard sessionStore.isLoggedIn, historyHasMore, !historyState.isLoading, !historyLoadMoreState.isLoading else {
+            return
+        }
         historyLoadMoreState = .loading
         do {
-            let page = try await api.fetchAccountHistoryPage(
-                cursor: historyCursor,
-                pageSize: accountLibraryPageSize
-            )
+            let page = try await api.fetchAccountHistoryPage(cursor: historyCursor, pageSize: accountLibraryPageSize)
             let previousCount = accountHistory.count
             accountHistory = Self.appendingUnique(page.entries, to: accountHistory)
             historyCursor = page.nextHistoryCursor
             historyHasMore = page.hasMore && accountHistory.count > previousCount
             historyLoadMoreState = .idle
-        } catch {
-            historyLoadMoreState = .failed(error.localizedDescription)
-        }
+        } catch { historyLoadMoreState = .failed(error.localizedDescription) }
     }
-
     func loadMoreFavoriteFolderIfNeeded(_ folder: FavoriteFolder, current item: AccountVideoEntry?) async {
         guard let item, favoriteFolderEntries[folder.id]?.last?.id == item.id else { return }
         await loadMoreFavoriteFolder(folder)
     }
-
     func loadMoreFavoriteFolder(_ folder: FavoriteFolder) async {
         let revision = api.libraryStore.accountFavoriteChangeRevision
         let identity = api.requestSnapshot(purpose: .interaction)
-        guard sessionStore.isLoggedIn,
-              favoriteFolderHasMore[folder.id] == true,
-              !(favoriteFolderEntryStates[folder.id]?.isLoading ?? false),
-              !(favoriteFolderLoadMoreStates[folder.id]?.isLoading ?? false)
+        guard sessionStore.isLoggedIn, favoriteFolderHasMore[folder.id] == true,
+            !(favoriteFolderEntryStates[folder.id]?.isLoading ?? false),
+            !(favoriteFolderLoadMoreStates[folder.id]?.isLoading ?? false)
         else { return }
         let nextPage = (favoriteFolderPages[folder.id] ?? 1) + 1
         favoriteFolderLoadMoreStates[folder.id] = .loading
         do {
             let page = try await api.fetchFavoriteFolderVideoPage(
-                folderID: folder.id,
-                page: nextPage,
-                pageSize: accountLibraryPageSize
-            )
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+                folderID: folder.id, page: nextPage, pageSize: accountLibraryPageSize)
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             let previousCount = favoriteFolderEntries[folder.id]?.count ?? 0
             favoriteFolderEntries[folder.id] = Self.appendingUnique(
-                page.entries,
-                to: favoriteFolderEntries[folder.id] ?? []
-            )
+                page.entries, to: favoriteFolderEntries[folder.id] ?? [])
             favoriteFolderPages[folder.id] = nextPage
-            favoriteFolderHasMore[folder.id] = page.hasMore
-                && (favoriteFolderEntries[folder.id]?.count ?? 0) > previousCount
+            favoriteFolderHasMore[folder.id] =
+                page.hasMore && (favoriteFolderEntries[folder.id]?.count ?? 0) > previousCount
             favoriteFolderLoadMoreStates[folder.id] = .idle
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else { return }
+            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+                return
+            }
             favoriteFolderLoadMoreStates[folder.id] = .failed(error.localizedDescription)
         }
     }
-
     func completeWebLogin(with cookies: [HTTPCookie]) async {
         do {
             cancelQRCodeLogin()
             try sessionStore.saveLoginCookies(cookies, credentialKind: .web)
             loginMessage = "网页登录成功，首页推荐建议优先选择网页端。"
             await refreshUser()
-        } catch {
-            loginMessage = error.localizedDescription
-        }
+        } catch { loginMessage = error.localizedDescription }
     }
-
     func logout() {
         cancelQRCodeLogin()
         try? sessionStore.logout()
@@ -269,12 +240,10 @@ final class MineViewModel: ObservableObject {
         loginMessage = ""
         qrLoginState = .idle
     }
-
     func startQRCodeLogin() async {
         cancelQRCodeLogin()
         qrLoginState = .loading
         loginMessage = ""
-
         do {
             let info = try await api.generateAppQRCodeLogin()
             guard !Task.isCancelled else { return }
@@ -282,61 +251,36 @@ final class MineViewModel: ObservableObject {
             do {
                 try await api.confirmAppQRCodeLoginWithCurrentSession(authCode: info.qrcodeKey)
                 autoConfirmMessage = ""
-            } catch {
-                autoConfirmMessage = error.localizedDescription
-            }
+            } catch { autoConfirmMessage = error.localizedDescription }
             guard !Task.isCancelled else { return }
             if autoConfirmMessage.isEmpty {
                 qrLoginState = .scanned(info, "已用当前账号确认，正在获取移动端凭证")
             } else {
                 qrLoginState = .waiting(info, "自动确认未完成：\(autoConfirmMessage)。可用 B 站扫码或打开确认")
             }
-            qrLoginTask = Task { [weak self] in
-                await self?.pollQRCodeLogin(info)
-            }
-        } catch {
-            qrLoginState = .failed(error.localizedDescription)
-        }
+            qrLoginTask = Task { [weak self] in await self?.pollQRCodeLogin(info) }
+        } catch { qrLoginState = .failed(error.localizedDescription) }
     }
-
     func cancelQRCodeLogin() {
         qrLoginTask?.cancel()
         qrLoginTask = nil
     }
-
     func sendAppSMSCode(phone: String, countryCode: String) async throws -> String {
         cancelQRCodeLogin()
         let info = try await api.sendAppSMSCode(
-            phone: Self.normalizedPhone(phone),
-            countryCode: Self.normalizedCountryCode(countryCode)
-        )
-        guard let captchaKey = info.captchaKey, !captchaKey.isEmpty else {
-            throw BiliAPIError.missingPayload
-        }
+            phone: Self.normalizedPhone(phone), countryCode: Self.normalizedCountryCode(countryCode))
+        guard let captchaKey = info.captchaKey, !captchaKey.isEmpty else { throw BiliAPIError.missingPayload }
         return captchaKey
     }
-
-    func completeAppSMSLogin(
-        phone: String,
-        countryCode: String,
-        code: String,
-        captchaKey: String
-    ) async throws {
+    func completeAppSMSLogin(phone: String, countryCode: String, code: String, captchaKey: String) async throws {
         cancelQRCodeLogin()
         let loginData = try await api.loginWithAppSMS(
-            phone: Self.normalizedPhone(phone),
-            countryCode: Self.normalizedCountryCode(countryCode),
-            code: code.trimmingCharacters(in: .whitespacesAndNewlines),
-            captchaKey: captchaKey
-        )
+            phone: Self.normalizedPhone(phone), countryCode: Self.normalizedCountryCode(countryCode),
+            code: code.trimmingCharacters(in: .whitespacesAndNewlines), captchaKey: captchaKey)
         let cookieValues = loginData.loginCookieValues
-        guard !cookieValues.isEmpty else {
-            throw BiliAPIError.missingPayload
-        }
+        guard !cookieValues.isEmpty else { throw BiliAPIError.missingPayload }
         try sessionStore.saveLoginCookies(cookieValues, credentialKind: .appSMS)
-        guard sessionStore.isLoggedIn else {
-            throw BiliAPIError.missingSESSDATA
-        }
+        guard sessionStore.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
         if sessionStore.appAccessKey() == nil {
             loginMessage = "登录成功，但没有拿到 access_key"
         } else {
@@ -344,25 +288,16 @@ final class MineViewModel: ObservableObject {
         }
         await refreshUser()
     }
-
     private func pollQRCodeLogin(_ info: QRCodeLoginInfo) async {
         while !Task.isCancelled {
-            do {
-                try await Task.sleep(for: .seconds(1))
-            } catch {
-                return
-            }
-
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
             do {
                 let result = try await api.pollAppQRCodeLogin(authCode: info.qrcodeKey)
                 switch result.status {
                 case .waitingForScan:
-                    if case .waiting = qrLoginState {
-                        break
-                    }
+                    if case .waiting = qrLoginState { break }
                     qrLoginState = .waiting(info, result.message ?? "请使用 B 站客户端扫码")
-                case .waitingForConfirm:
-                    qrLoginState = .scanned(info, result.message ?? "已扫码，请在手机上确认")
+                case .waitingForConfirm: qrLoginState = .scanned(info, result.message ?? "已扫码，请在手机上确认")
                 case .expired:
                     qrLoginState = .expired(result.message ?? "二维码已过期")
                     return
@@ -401,33 +336,24 @@ final class MineViewModel: ObservableObject {
             }
         }
     }
-
     private nonisolated static func normalizedPhone(_ value: String) -> String {
-        value
-            .filter { $0.isNumber }
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        value.filter { $0.isNumber }.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-
     private nonisolated static func normalizedCountryCode(_ value: String) -> String {
         let digits = value.filter { $0.isNumber }
         return digits.isEmpty ? "86" : digits
     }
-
     private nonisolated static func isTransientQRCodePollingError(_ error: Error) -> Bool {
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else { return false }
         let code = URLError.Code(rawValue: nsError.code)
         switch code {
-        case .networkConnectionLost, .notConnectedToInternet, .timedOut, .cancelled:
-            return true
-        default:
-            return false
+        case .networkConnectionLost, .notConnectedToInternet, .timedOut, .cancelled: return true
+        default: return false
         }
     }
-
     private var managedLibraryIdentity: [BiliAccountPurpose: String] = [:]
     private var managedLibraryRevision: [String: Int] = [:]
-
     func synchronizeManagedLibrary(kind: AccountLibraryKind, folder: FavoriteFolder? = nil) async {
         guard kind != .history else { return }
         let purpose: BiliAccountPurpose = kind == .watchLater ? .historyRead : .interaction
@@ -438,11 +364,18 @@ final class MineViewModel: ObservableObject {
         let changedData = managedLibraryRevision[pageKey] != api.libraryStore.accountLibraryRevision(for: purpose)
         if changedAccount {
             libraryManagement.clearDisplayedContext(purpose: purpose)
-            if purpose == .historyRead { accountWatchLater = []; watchLaterState = .idle }
-            else {
-                favoriteFolders = []; accountFavorites = []; favoriteFolderEntries = [:]
-                favoriteFolderEntryStates = [:]; favoriteFolderLoadMoreStates = [:]
-                favoriteFolderPages = [:]; favoriteFolderHasMore = [:]; favoriteState = .idle
+            if purpose == .historyRead {
+                accountWatchLater = []
+                watchLaterState = .idle
+            } else {
+                favoriteFolders = []
+                accountFavorites = []
+                favoriteFolderEntries = [:]
+                favoriteFolderEntryStates = [:]
+                favoriteFolderLoadMoreStates = [:]
+                favoriteFolderPages = [:]
+                favoriteFolderHasMore = [:]
+                favoriteState = .idle
             }
         }
         managedLibraryIdentity[purpose] = key
@@ -454,18 +387,21 @@ final class MineViewModel: ObservableObject {
                 return
             }
             await refreshFavoriteFolder(folder)
+        } else if kind == .favorites {
+            await refreshFavorites()
+        } else if kind == .watchLater {
+            await refreshWatchLater()
         }
-        else if kind == .favorites { await refreshFavorites() }
-        else if kind == .watchLater { await refreshWatchLater() }
     }
-
-    private func libraryReadMayApply(identity: BiliAPIClient.RequestSnapshot, revision: Int, purpose: BiliAccountPurpose) async -> Bool {
+    private func libraryReadMayApply(
+        identity: BiliAPIClient.RequestSnapshot, revision: Int, purpose: BiliAccountPurpose
+    ) async -> Bool {
         let current = api.requestSnapshot(purpose: purpose)
-        return api.libraryStore.accountLibraryRevision(for: purpose) == revision && current.isLoggedIn && current.currentUserMID == identity.currentUserMID
+        return api.libraryStore.accountLibraryRevision(for: purpose) == revision && current.isLoggedIn
+            && current.currentUserMID == identity.currentUserMID
             && current.playbackCredentialVersion == identity.playbackCredentialVersion
             && current.cookieHeader == identity.cookieHeader
     }
-
     private func resetAccountLibraryState() {
         accountHistory = []
         accountFavorites = []
@@ -483,20 +419,15 @@ final class MineViewModel: ObservableObject {
         favoriteState = .idle
         watchLaterState = .idle
     }
-
     private nonisolated static func uniqued(_ entries: [AccountVideoEntry]) -> [AccountVideoEntry] {
         appendingUnique(entries, to: [])
     }
-
     private nonisolated static func appendingUnique(
-        _ newEntries: [AccountVideoEntry],
-        to existingEntries: [AccountVideoEntry]
+        _ newEntries: [AccountVideoEntry], to existingEntries: [AccountVideoEntry]
     ) -> [AccountVideoEntry] {
         var result = existingEntries
         var seen = Set(existingEntries.map(\.id))
-        for entry in newEntries where seen.insert(entry.id).inserted {
-            result.append(entry)
-        }
+        for entry in newEntries where seen.insert(entry.id).inserted { result.append(entry) }
         return result
     }
 }
@@ -509,23 +440,18 @@ enum QRCodeLoginState: Equatable {
     case expired(String)
     case succeeded(String)
     case failed(String)
-
     var codeInfo: QRCodeLoginInfo? {
         switch self {
-        case .waiting(let info, _), .scanned(let info, _):
-            return info
-        default:
-            return nil
+        case .waiting(let info, _), .scanned(let info, _): return info
+        default: return nil
         }
     }
-
     var message: String {
         switch self {
-        case .idle:
-            return ""
-        case .loading:
-            return "正在生成二维码"
-        case .waiting(_, let message), .scanned(_, let message), .expired(let message), .succeeded(let message), .failed(let message):
+        case .idle: return ""
+        case .loading: return "正在生成二维码"
+        case .waiting(_, let message), .scanned(_, let message), .expired(let message), .succeeded(let message),
+            .failed(let message):
             return message
         }
     }

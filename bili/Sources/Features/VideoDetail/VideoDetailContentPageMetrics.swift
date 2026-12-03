@@ -1,8 +1,6 @@
 import SwiftUI
 
-private struct VideoDetailStandardHorizontalInsetKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 20
-}
+private struct VideoDetailStandardHorizontalInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 20 }
 
 private struct VideoDetailActionButtonStyleKey: EnvironmentKey {
     static let defaultValue: VideoDetailActionButtonStyle = .plain
@@ -14,13 +12,10 @@ extension EnvironmentValues {
         get { self[VideoDetailStandardHorizontalInsetKey.self] }
         set { self[VideoDetailStandardHorizontalInsetKey.self] = newValue }
     }
-
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle {
         get { self[VideoDetailActionButtonStyleKey.self] }
         set { self[VideoDetailActionButtonStyleKey.self] = newValue }
     }
 }
 
-enum VideoDetailContentPageMetrics {
-    static let commentsTopPadding: CGFloat = 4
-}
+enum VideoDetailContentPageMetrics { static let commentsTopPadding: CGFloat = 4 }

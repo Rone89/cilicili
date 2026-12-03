@@ -5,12 +5,7 @@ struct PlayerNativeProgressScrubbingState {
     var isEditing = false
     var hasReportedScrubStart = false
     private var lastReportedChangeProgress: Double?
-
-    mutating func beginScrub(
-        at progress: Double,
-        canSeek: Bool,
-        onScrubStart: (Double) -> Void
-    ) {
+    mutating func beginScrub(at progress: Double, canSeek: Bool, onScrubStart: (Double) -> Void) {
         guard canSeek else { return }
         let clampedProgress = min(max(progress, 0), 1)
         if !hasReportedScrubStart {
@@ -24,12 +19,7 @@ struct PlayerNativeProgressScrubbingState {
             editingProgress = clampedProgress
         }
     }
-
-    mutating func finishScrub(
-        at progress: Double,
-        canSeek: Bool,
-        onScrubEnded: (Double) -> Void
-    ) {
+    mutating func finishScrub(at progress: Double, canSeek: Bool, onScrubEnded: (Double) -> Void) {
         guard canSeek else { return }
         let clampedProgress = min(max(progress, 0), 1)
         editingProgress = clampedProgress
@@ -38,20 +28,16 @@ struct PlayerNativeProgressScrubbingState {
         lastReportedChangeProgress = nil
         onScrubEnded(clampedProgress)
     }
-
     mutating func shouldReportChange(at progress: Double, minimumDelta: Double) -> Bool {
         let clampedProgress = min(max(progress, 0), 1)
         guard let lastReportedChangeProgress else {
             self.lastReportedChangeProgress = clampedProgress
             return true
         }
-        guard abs(clampedProgress - lastReportedChangeProgress) >= minimumDelta else {
-            return false
-        }
+        guard abs(clampedProgress - lastReportedChangeProgress) >= minimumDelta else { return false }
         self.lastReportedChangeProgress = clampedProgress
         return true
     }
-
     mutating func reset() {
         hasReportedScrubStart = false
         isEditing = false

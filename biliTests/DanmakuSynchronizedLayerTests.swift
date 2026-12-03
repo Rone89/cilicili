@@ -1,13 +1,12 @@
 import AVFoundation
 import XCTest
+
 @testable import bili
 
 /// 同步层弹幕后端的确定性单测：泳道分配、后端选择、物化/回收生命周期。
 /// 时间轴驱动的动画由 Core Animation 呈现，这里只断言排程与结构状态。
-@MainActor
-final class DanmakuSynchronizedLayerTests: XCTestCase {
+@MainActor final class DanmakuSynchronizedLayerTests: XCTestCase {
     // MARK: Lane allocator
-
     func testScrollingLaneReusesOnlyAfterEntrySweepPassesTail() {
         // 单泳道：精确验证“尾端被进场点扫过”这一复用门控。
         var allocator = DanmakuSyncLaneAllocator(laneCount: 1)
@@ -18,7 +17,6 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         // 扫过后可复用。
         XCTAssertEqual(allocator.reserveScrollingLane(at: reusable + 0.05, reusableAt: 5, allowsOverlap: false), 0)
     }
-
     func testScrollingLanesRotateToSpreadBullets() {
         // 全部空闲时连续分配应轮转铺开到不同泳道，而不是永远挤在最上面一条。
         var allocator = DanmakuSyncLaneAllocator(laneCount: 4)
@@ -29,12 +27,8 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             }
         }
         XCTAssertEqual(Set(lanes).count, 4, "连续分配应铺开到全部泳道")
-        XCTAssertNil(
-            allocator.reserveScrollingLane(at: 0, reusableAt: 10, allowsOverlap: false),
-            "泳道占满且不允许重叠时应交给调用方排队"
-        )
+        XCTAssertNil(allocator.reserveScrollingLane(at: 0, reusableAt: 10, allowsOverlap: false), "泳道占满且不允许重叠时应交给调用方排队")
     }
-
     func testLaneAllocatorOverlapFallbackStaysInBoundsWhenAllLanesBusy() {
         var allocator = DanmakuSyncLaneAllocator(laneCount: 2)
         _ = allocator.reserveScrollingLane(at: 0, reusableAt: 10, allowsOverlap: true)
@@ -44,19 +38,16 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         XCTAssertNotNil(overflow)
         XCTAssertTrue((0..<2).contains(overflow!))
     }
-
     func testOverlapFallbackKeepsLongerLaneReservation() {
         var allocator = DanmakuSyncLaneAllocator(laneCount: 1)
         _ = allocator.reserveScrollingLane(at: 0, reusableAt: 10, allowsOverlap: false)
         _ = allocator.reserveScrollingLane(at: 1, reusableAt: 2, allowsOverlap: true)
         XCTAssertEqual(allocator.scrollingFreeAt[0], 10)
-
         _ = allocator.reserveTopLane(at: 0, duration: 10, allowsOverlap: false)
         _ = allocator.reserveTopLane(at: 0, duration: 10, allowsOverlap: false)
         _ = allocator.reserveTopLane(at: 1, duration: 1, allowsOverlap: true)
         XCTAssertEqual(allocator.topFreeAt[0], 10)
     }
-
     func testOverlapDisabledSkipsWhenAllLanesBusy() {
         var allocator = DanmakuSyncLaneAllocator(laneCount: 2)
         XCTAssertNotNil(allocator.reserveScrollingLane(at: 0, reusableAt: 10, allowsOverlap: false))
@@ -66,7 +57,6 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         // 允许重叠时回退最早空闲泳道（旧行为）。
         XCTAssertNotNil(allocator.reserveScrollingLane(at: 0, reusableAt: 10, allowsOverlap: true))
     }
-
     func testStaticLanesUseFullDurationAndIndependentPools() {
         var allocator = DanmakuSyncLaneAllocator(laneCount: 3)
         XCTAssertEqual(allocator.reserveTopLane(at: 0, duration: 4, allowsOverlap: true), 0)
@@ -75,40 +65,33 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         XCTAssertEqual(allocator.reserveBottomLane(at: 1, duration: 4, allowsOverlap: true), 0)
         XCTAssertEqual(allocator.reserveTopLane(at: 4.1, duration: 4, allowsOverlap: true), 0)
     }
-
     // MARK: Host & Clock Mode
-
     func testHostInstallsSynchronizedLayerAndForwardsClockModeAndCanvasSize() throws {
         let host = DanmakuRendererHostView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         defer { host.stop() }
         host.setClockMode(.avPlayer)
         XCTAssertTrue(host.usesSynchronizedLayer)
         let child = try XCTUnwrap(host.subviews.first as? DanmakuSynchronizedLayerView)
-
         host.frame.size.height = 220
         host.layoutIfNeeded()
         XCTAssertEqual(child.frame, host.bounds)
-
         host.setLogicalCanvasSize(CGSize(width: 390, height: 600))
         XCTAssertEqual(child.frame.size.height, 600)
-
-        for invalid in [CGSize.zero, CGSize(width: CGFloat.nan, height: 600),
-                        CGSize(width: 390, height: CGFloat.infinity), CGSize(width: -1, height: 600)] {
+        for invalid in [
+            CGSize.zero, CGSize(width: CGFloat.nan, height: 600), CGSize(width: 390, height: CGFloat.infinity),
+            CGSize(width: -1, height: 600),
+        ] {
             host.setLogicalCanvasSize(invalid)
             XCTAssertEqual(child.frame, host.bounds)
         }
-
         host.setClockMode(.standalone)
         XCTAssertTrue(host.usesSynchronizedLayer)
         XCTAssertTrue(host.subviews.first === child)
-
         host.stop()
         XCTAssertFalse(host.usesSynchronizedLayer)
         XCTAssertTrue(host.subviews.isEmpty)
     }
-
     // MARK: Materialization lifecycle
-
     func testAttachPlayerAndApplyMaterializesWindowedItems() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let item = AVPlayerItem(url: URL(string: "https://example.invalid/danmaku-sync-probe.m4s")!)
@@ -122,38 +105,24 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
         let configuration = DanmakuOverlayConfiguration(
             items: [
                 DanmakuItem(id: "a", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "同步层弹幕"),
                 DanmakuItem(id: "b", time: 1.4, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "顶部弹幕"),
-            ],
-            itemsRevision: 1,
-            currentTime: 0,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(),
-            topInset: 0,
-            bottomInset: 0
-        )
+            ], itemsRevision: 1, currentTime: 0, isPlaying: true, playbackRate: 1, isEnabled: true,
+            hasPresentedPlayback: true, isLoadShedding: false, settings: DanmakuSettings(), topInset: 0, bottomInset: 0)
         view.apply(configuration: configuration)
         XCTAssertFalse(view.isSyncLayerInstalled, "未提供播放器时不挂同步层")
-
         view.attachPlaybackPlayer(player)
         XCTAssertTrue(view.isSyncLayerInstalled, "attach 后应按 currentItem 挂同步层")
         // 排程前瞻窗口 2s：0.2s 滚动弹幕与 1.4s 顶部弹幕都在窗口内，应立即物化。
         XCTAssertEqual(view.activeDanmakuCount, 2)
-
         let pooled = view.pooledLayerCount
         view.stop()
         XCTAssertEqual(view.activeDanmakuCount, 0)
         XCTAssertFalse(view.isSyncLayerInstalled)
         XCTAssertGreaterThanOrEqual(view.pooledLayerCount, pooled)
     }
-
     func testDisabledConfigurationTearsDownRendering() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let item = AVPlayerItem(url: URL(string: "https://example.invalid/danmaku-sync-probe.m4s")!)
@@ -167,51 +136,37 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
         view.attachPlaybackPlayer(player)
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [DanmakuItem(id: "a", time: 0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "x")],
-            itemsRevision: 1,
-            currentTime: 0,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: false,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(),
-            topInset: 0,
-            bottomInset: 0
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [DanmakuItem(id: "a", time: 0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "x")],
+                itemsRevision: 1, currentTime: 0, isPlaying: true, playbackRate: 1, isEnabled: false,
+                hasPresentedPlayback: true, isLoadShedding: false, settings: DanmakuSettings(), topInset: 0,
+                bottomInset: 0))
         XCTAssertFalse(view.isSyncLayerInstalled)
         XCTAssertEqual(view.activeDanmakuCount, 0)
     }
-
     // MARK: Scheduling backpressure（竖屏少泳道下的连续进场）
-
     /// 泳道占满时弹幕排队等下一拍重试，而不是被永久丢弃；泳道释放后继续进场。
     /// 400×200 画布 + 100% 区域 = 6 条滚动泳道；10 字文本（位图 ≈187pt）
     /// 时长 (400+187)/124 ≈ 4.7s，尾端被扫过 ≈ 开始 + 1.5s。
     func testBusyLanesQueueInsteadOfDropping() throws {
         let (view, window) = try makeAttachedView(width: 400, height: 200)
         defer { window.isHidden = true }
-
         let longText = "弹幕排队占位测试文本"
         let items = (0..<12).map { index in
             DanmakuItem(id: "queue-\(index)", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: longText)
         }
-        view.apply(configuration: Self.configuration(
-            items: items,
-            settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))
-        ))
+        view.apply(
+            configuration: Self.configuration(
+                items: items, settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))))
         // 首拍只放进 6 条泳道；其余 6 条排队（未消耗、未丢弃）。
         XCTAssertEqual(view.activeDanmakuCount, 6)
         XCTAssertEqual(view.debugPendingDanmakuCount, 6)
-
         // 泳道仍被占（尾端 1.91s 后才被扫过）：排队继续等待，不丢弃。
         view.debugScheduleForTesting(at: 1.0)
         XCTAssertEqual(view.activeDanmakuCount, 6)
         XCTAssertEqual(view.debugPendingDanmakuCount, 6)
-
         // 泳道释放（1.91s ≤ 2.0s 且仍在 3s 排队宽限内）：排队的 6 条继续进场。
         view.debugScheduleForTesting(at: 2.0)
         XCTAssertEqual(view.activeDanmakuCount, 12)
@@ -221,98 +176,79 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         for (actual, expected) in zip(beginsAfterRetry.suffix(6), [2.0, 2.01, 2.02, 2.03, 2.04, 2.05]) {
             XCTAssertEqual(actual, expected, accuracy: 0.001)
         }
-
         view.debugScheduleForTesting(at: 4.0)
         XCTAssertEqual(view.activeDanmakuCount, 12)
         XCTAssertEqual(view.debugPendingDanmakuCount, 0)
     }
-
     /// Same-time rolling comments should enter in small, deterministic steps.
     /// A timestamp already separated from the burst keeps its original media start.
     func testBunchedRollingStartsAreSpacedWithoutMovingIsolatedTimestamp() throws {
         let (view, window) = try makeAttachedView(width: 400, height: 200)
         defer { window.isHidden = true }
-
-        view.apply(configuration: Self.configuration(
-            items: [
-                DanmakuItem(id: "burst-a", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "同刻弹幕一"),
-                DanmakuItem(id: "burst-b", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "同刻弹幕二"),
-                DanmakuItem(id: "burst-c", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "同刻弹幕三"),
-                DanmakuItem(id: "isolated", time: 0.8, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "独立时间戳"),
-            ],
-            settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))
-        ))
-
+        view.apply(
+            configuration: Self.configuration(
+                items: [
+                    DanmakuItem(id: "burst-a", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "同刻弹幕一"),
+                    DanmakuItem(id: "burst-b", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "同刻弹幕二"),
+                    DanmakuItem(id: "burst-c", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "同刻弹幕三"),
+                    DanmakuItem(id: "isolated", time: 0.8, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "独立时间戳"),
+                ], settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))))
         let begins = view.debugScrollAnimationBeginTimes
         XCTAssertEqual(begins.count, 4)
         for (actual, expected) in zip(begins, [0.4, 0.41, 0.42, 0.8]) {
             XCTAssertEqual(actual, expected, accuracy: 0.001)
         }
     }
-
     func testOverlapAllowedStillSpreadsBunchedRollingStarts() throws {
         let (view, window) = try makeAttachedView(width: 400, height: 200)
         defer { window.isHidden = true }
-
         let items = (0..<7).map { index in
-            DanmakuItem(id: "overlap-\(index)", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "允许重叠弹幕 \(index)")
+            DanmakuItem(
+                id: "overlap-\(index)", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "允许重叠弹幕 \(index)")
         }
-        view.apply(configuration: Self.configuration(
-            items: items,
-            settings: DanmakuSettings(danmakuKit: .init(
-                displayArea: .full,
-                allowsDanmakuOverlap: true
-            ))
-        ))
-
+        view.apply(
+            configuration: Self.configuration(
+                items: items,
+                settings: DanmakuSettings(danmakuKit: .init(displayArea: .full, allowsDanmakuOverlap: true))))
         let begins = view.debugScrollAnimationBeginTimes
         XCTAssertEqual(view.activeDanmakuCount, 7)
         XCTAssertEqual(begins.count, 7)
-        for pair in zip(begins, begins.dropFirst()) {
-            XCTAssertGreaterThanOrEqual(pair.1 - pair.0, 0.009)
-        }
+        for pair in zip(begins, begins.dropFirst()) { XCTAssertGreaterThanOrEqual(pair.1 - pair.0, 0.009) }
     }
-
     /// 迟到弹幕（重放回看窗口内）从右缘进场：动画 beginTime 钳制到当前媒体时刻。
     func testLateItemEntersFromRightEdgeWithClampedBeginTime() throws {
         let (view, window) = try makeAttachedView(width: 400, height: 200)
         defer { window.isHidden = true }
-
-        view.apply(configuration: Self.configuration(
-            items: [DanmakuItem(id: "late", time: 4.5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "迟到弹幕")],
-            settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))
-        ))
+        view.apply(
+            configuration: Self.configuration(
+                items: [DanmakuItem(id: "late", time: 4.5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "迟到弹幕")],
+                settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))))
         XCTAssertEqual(view.activeDanmakuCount, 0)
-
         // 0.5s 迟到（宽限 2.5s 内）：立即进场，beginTime = 当前时刻而非过去的 4.5s。
         view.debugScheduleForTesting(at: 5.0)
         XCTAssertEqual(view.activeDanmakuCount, 1)
         let beginTime = try XCTUnwrap(view.debugFirstScrollAnimationBeginTime)
         XCTAssertEqual(beginTime, 5.0, accuracy: 0.001)
     }
-
     /// A seek rebuild clears old scheduled starts, so replayed comments aren't held
     /// behind entries that belonged to the pre-seek media timeline.
     func testTimelineResynchronizationResetsRollingStartSpacing() throws {
         let (view, window) = try makeAttachedView(width: 400, height: 200)
         defer { window.isHidden = true }
-
-        view.apply(configuration: Self.configuration(
-            items: [
-                DanmakuItem(id: "replay-a", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "重放弹幕一"),
-                DanmakuItem(id: "replay-b", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "重放弹幕二"),
-                DanmakuItem(id: "future-a", time: 2.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "未来弹幕一"),
-                DanmakuItem(id: "future-b", time: 2.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "未来弹幕二"),
-            ],
-            settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))
-        ))
+        view.apply(
+            configuration: Self.configuration(
+                items: [
+                    DanmakuItem(id: "replay-a", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "重放弹幕一"),
+                    DanmakuItem(id: "replay-b", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "重放弹幕二"),
+                    DanmakuItem(id: "future-a", time: 2.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "未来弹幕一"),
+                    DanmakuItem(id: "future-b", time: 2.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "未来弹幕二"),
+                ], settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))))
         view.debugScheduleForTesting(at: 0.5)
         let beginsBeforeSeek = view.debugScrollAnimationBeginTimes
         XCTAssertEqual(beginsBeforeSeek.count, 4)
         for (actual, expected) in zip(beginsBeforeSeek, [0.4, 0.41, 2.4, 2.41]) {
             XCTAssertEqual(actual, expected, accuracy: 0.001)
         }
-
         view.debugResynchronizeForTesting(at: 0.5)
         let replayBegins = view.debugScrollAnimationBeginTimes
         XCTAssertEqual(replayBegins.count, 4)
@@ -320,81 +256,58 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             XCTAssertEqual(actual, expected, accuracy: 0.001)
         }
     }
-
     /// 超过排队宽限的弹幕放弃展示，游标前进（不堆积）。
     func testVeryLateItemIsSkipped() throws {
         let (view, window) = try makeAttachedView(width: 400, height: 200)
         defer { window.isHidden = true }
-
-        view.apply(configuration: Self.configuration(
-            items: [DanmakuItem(id: "stale", time: 4.5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "过期弹幕")],
-            settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))
-        ))
+        view.apply(
+            configuration: Self.configuration(
+                items: [DanmakuItem(id: "stale", time: 4.5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "过期弹幕")],
+                settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))))
         view.debugScheduleForTesting(at: 8.0)
         XCTAssertEqual(view.activeDanmakuCount, 0)
         XCTAssertEqual(view.debugPendingDanmakuCount, 0)
     }
-
     // MARK: Dedup（窗口重发后游标回退不得重复放置）
-
     /// 生产链路约每 8s 重发窗口，新物品并入会触发游标回退重扫。
     /// 已物化的物品必须被跳过，否则同一句弹幕会重复进场并叠在原弹幕上。
     func testCursorRewindDoesNotRePlaceMaterializedItems() throws {
         let (view, window) = try makeAttachedView(width: 400, height: 200)
         defer { window.isHidden = true }
-
         let base = [
             DanmakuItem(id: "a", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "第一句"),
             DanmakuItem(id: "b", time: 1.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "第二句"),
         ]
-        view.apply(configuration: Self.configuration(
-            items: base,
-            settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))
-        ))
+        view.apply(
+            configuration: Self.configuration(
+                items: base, settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))))
         XCTAssertEqual(view.activeDanmakuCount, 2)
-
         // 窗口推进：新物品加入使 merged != current → 触发 positionCursor 回退。
-        let withNew = base + [
-            DanmakuItem(id: "c", time: 3.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "第三句"),
-        ]
-        view.apply(configuration: Self.configuration(
-            items: withNew,
-            settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))
-        ))
+        let withNew = base + [DanmakuItem(id: "c", time: 3.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "第三句")]
+        view.apply(
+            configuration: Self.configuration(
+                items: withNew, settings: DanmakuSettings(danmakuKit: .init(displayArea: .full))))
         // 回退后重扫：已物化的 a/b 不得重复放置（c 在 2s 前瞻外）。
         view.debugScheduleForTesting(at: 0)
         XCTAssertEqual(view.activeDanmakuCount, 2, "已上屏弹幕被重复放置会造成重叠")
     }
-
     // MARK: Display area（显示区域占比 → 滚动泳道数）
-
     /// 竖屏生产几何 430×242、topInset 8 / bottomInset 54 → 内容区高 180。
     /// 泳道高 30 时，占比 0.25/0.5/0.75/1.0 应分别解析出 1/3/4/6 条滚动泳道。
     func testDisplayAreaFractionScalesScrollLaneCount() {
         let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 430, height: 242))
         let expected: [(Double, Int)] = [(0.25, 1), (0.5, 3), (0.75, 4), (1.0, 6)]
         for (fraction, lanes) in expected {
-            view.apply(configuration: DanmakuOverlayConfiguration(
-                items: [],
-                itemsRevision: 1,
-                currentTime: 0,
-                isPlaying: true,
-                playbackRate: 1,
-                isEnabled: true,
-                hasPresentedPlayback: true,
-                isLoadShedding: false,
-                settings: DanmakuSettings(danmakuKit: .init(displayArea: .init(fraction: fraction))),
-                topInset: 8,
-                bottomInset: 54
-            ))
+            view.apply(
+                configuration: DanmakuOverlayConfiguration(
+                    items: [], itemsRevision: 1, currentTime: 0, isPlaying: true, playbackRate: 1, isEnabled: true,
+                    hasPresentedPlayback: true, isLoadShedding: false,
+                    settings: DanmakuSettings(danmakuKit: .init(displayArea: .init(fraction: fraction))), topInset: 8,
+                    bottomInset: 54))
             XCTAssertEqual(view.debugContentFrameHeight, 180, accuracy: 0.5, "内容区高应为 242-8-54")
-            XCTAssertEqual(
-                view.debugScrollLaneCount, lanes,
-                "显示区域 \(Int(fraction * 100))% 应解析出 \(lanes) 条滚动泳道"
-            )
+            XCTAssertEqual(view.debugScrollLaneCount, lanes, "显示区域 \(Int(fraction * 100))% 应解析出 \(lanes) 条滚动泳道")
         }
     }
-
     func testSwitchingPlaybackPlayerBeforeDeactivatingRenderingDoesNotThrowOnTimeObserverRemoval() throws {
         let (view, window) = try makeAttachedView(width: 430, height: 242)
         defer {
@@ -402,46 +315,27 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
         let settings = DanmakuSettings()
         view.apply(configuration: Self.configuration(items: [], settings: settings))
-
         let nextItem = AVPlayerItem(url: URL(string: "https://example.invalid/danmaku-sync-probe-next.m4s")!)
         let nextPlayer = AVPlayer(playerItem: nextItem)
         view.attachPlaybackPlayer(nextPlayer)
-
         // 模拟清晰度切流：先切换 AVPlayer，随后进入未首帧起播态触发 teardownRendering()
         view.apply(
             configuration: DanmakuOverlayConfiguration(
-                items: [],
-                itemsRevision: 2,
-                currentTime: 0,
-                isPlaying: false,
-                playbackRate: 1,
-                isEnabled: true,
-                hasPresentedPlayback: false,
-                isLoadShedding: false,
-                settings: settings,
-                topInset: 0,
-                bottomInset: 0
-            )
-        )
+                items: [], itemsRevision: 2, currentTime: 0, isPlaying: false, playbackRate: 1, isEnabled: true,
+                hasPresentedPlayback: false, isLoadShedding: false, settings: settings, topInset: 0, bottomInset: 0))
         view.apply(configuration: Self.configuration(items: [], settings: settings))
     }
-
     func testMissingEmotePrefetchInvalidatesCacheAndRefreshesActiveBulletLayer() async throws {
         final class MockEmoteStore {
             var images: [URL: UIImage] = [:]
             var loadCount = 0
             private var continuation: CheckedContinuation<UIImage?, Never>?
-
             func suspendLoad() async -> UIImage? {
                 loadCount += 1
-                return await withCheckedContinuation { continuation in
-                    self.continuation = continuation
-                }
+                return await withCheckedContinuation { continuation in self.continuation = continuation }
             }
-
             func completeLoad(for url: URL, image: UIImage) {
                 images[url] = image
                 let pending = continuation
@@ -449,77 +343,54 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
                 pending?.resume(returning: image)
             }
         }
-
         let (view, window) = try makeAttachedView(width: 430, height: 242)
         defer {
             view.stop()
             window.isHidden = true
             window.rootViewController = nil
         }
-
         let emoteURL = URL(string: "https://example.invalid/doge.png")!
         let emoteStore = MockEmoteStore()
         view.cachedEmoteImageProvider = { emoteStore.images[$0] }
         view.loadEmoteImageHandler = { _ in await emoteStore.suspendLoad() }
-
         let emote = BiliInlineEmote(token: "[doge]", url: emoteURL.absoluteString, width: 40, height: 40)
         let firstItem = DanmakuItem(
-            id: "em-1",
-            time: 0.2,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFFFFFF,
-            text: "[doge] 好耶",
-            inlineEmotes: ["[doge]": emote]
-        )
+            id: "em-1", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "[doge] 好耶",
+            inlineEmotes: ["[doge]": emote])
         let secondItem = DanmakuItem(
-            id: "em-2",
-            time: 2.5,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFFFFFF,
-            text: "[doge] 好耶",
-            inlineEmotes: ["[doge]": emote]
-        )
+            id: "em-2", time: 2.5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "[doge] 好耶",
+            inlineEmotes: ["[doge]": emote])
         let settings = DanmakuSettings()
         view.apply(configuration: Self.configuration(items: [firstItem, secondItem], settings: settings))
         view.debugScheduleForTesting(at: 0)
-
         let placeholderCGImage = try XCTUnwrap(view.debugActiveBulletContents(for: "em-1"))
         let placeholderPNG = try XCTUnwrap(UIImage(cgImage: placeholderCGImage).pngData())
         XCTAssertEqual(view.debugCachedTextHasMissingEmotes(for: firstItem, settings: settings), true)
-
         // 让异步表情加载任务进入挂起态，并验证同一 URL 去重仅发起一次加载
         let loadWaitDeadline = ContinuousClock.now + .seconds(1)
         while emoteStore.loadCount == 0, ContinuousClock.now < loadWaitDeadline {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertEqual(emoteStore.loadCount, 1)
-
         let greenEmote = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { _ in
             UIColor.systemGreen.setFill()
             UIBezierPath(rect: CGRect(x: 0, y: 0, width: 40, height: 40)).fill()
         }
         emoteStore.completeLoad(for: emoteURL, image: greenEmote)
-
         let refreshDeadline = ContinuousClock.now + .seconds(1)
         while view.debugCachedTextHasMissingEmotes(for: firstItem, settings: settings) != false,
-              ContinuousClock.now < refreshDeadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-
+            ContinuousClock.now < refreshDeadline
+        { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(view.debugCachedTextHasMissingEmotes(for: firstItem, settings: settings), false)
         let refreshedCGImage = try XCTUnwrap(view.debugActiveBulletContents(for: "em-1"))
         let refreshedPNG = try XCTUnwrap(UIImage(cgImage: refreshedCGImage).pngData())
         XCTAssertNotEqual(placeholderPNG, refreshedPNG, "表情下载完成后正在飞行的弹幕图层位图应替换为真实表情")
-
         let syncBeforeSecond = view.debugSynchronousTextRasterizationCount
         view.debugScheduleForTesting(at: 1.5)
         XCTAssertNotNil(view.debugActiveBulletContents(for: "em-2"))
         XCTAssertEqual(view.debugSynchronousTextRasterizationCount, syncBeforeSecond, "后续同文案表情弹幕应直接命中完整缓存")
         XCTAssertEqual(emoteStore.loadCount, 1)
     }
-
     func testBackgroundPrewarmPopulatesUpcomingTextCacheOffMainThread() async throws {
         let (view, window) = try makeAttachedView(width: 430, height: 242)
         defer {
@@ -527,47 +398,24 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
-        let currentItem = DanmakuItem(
-            id: "now-1",
-            time: 0.3,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFFFFFF,
-            text: "当前弹幕"
-        )
+        let currentItem = DanmakuItem(id: "now-1", time: 0.3, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "当前弹幕")
         let upcomingItem = DanmakuItem(
-            id: "future-1",
-            time: 3.2,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFFFFFF,
-            text: "即将出场的预热弹幕"
-        )
+            id: "future-1", time: 3.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "即将出场的预热弹幕")
         let settings = DanmakuSettings()
         view.apply(configuration: Self.configuration(items: [currentItem, upcomingItem], settings: settings))
-
         // 清空仅触发 schedule(at: 0) 时的统计基线，验证 futureItem 完全由后台预热写入 textCache
         view.debugScheduleForTesting(at: 0)
         let deadline = ContinuousClock.now + .seconds(2)
-        while !view.debugIsTextCached(for: upcomingItem, settings: settings),
-              ContinuousClock.now < deadline {
+        while !view.debugIsTextCached(for: upcomingItem, settings: settings), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-
         XCTAssertTrue(view.debugIsTextCached(for: upcomingItem, settings: settings))
         XCTAssertGreaterThanOrEqual(view.debugBackgroundPrewarmRasterizationCount, 1)
-
         let syncBeforeFuture = view.debugSynchronousTextRasterizationCount
         view.debugScheduleForTesting(at: 2.0)
         XCTAssertNotNil(view.debugActiveBulletContents(for: "future-1"))
-        XCTAssertEqual(
-            view.debugSynchronousTextRasterizationCount,
-            syncBeforeFuture,
-            "后台预光栅化命中后，主线程物化不应再次同步生成位图"
-        )
+        XCTAssertEqual(view.debugSynchronousTextRasterizationCount, syncBeforeFuture, "后台预光栅化命中后，主线程物化不应再次同步生成位图")
     }
-
     func testLinearRecycleExpiredLayersCompactsRemainingEntriesInOrder() throws {
         let (view, window) = try makeAttachedView(width: 430, height: 242)
         defer {
@@ -575,29 +423,20 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
         // t=0.2 top (4.2s -> 结束 4.4) 与 t=0.3 top (4.2s -> 结束 4.5) 间插入一条长生命周期滚动弹幕，
         // 并在 1.6s 再放一条 top (结束 5.8)，验证单次线性压缩能正确回收已过期条目并保留其余在飞条目。
         let shortTopA = DanmakuItem(id: "short-a", time: 0.2, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "早结束A")
         let longScroll = DanmakuItem(
-            id: "long-scroll",
-            time: 0.25,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFFFFFF,
-            text: String(repeating: "这是一条非常长的滚动弹幕文本", count: 8)
-        )
+            id: "long-scroll", time: 0.25, mode: 1, fontSize: 25, color: 0xFFFFFF,
+            text: String(repeating: "这是一条非常长的滚动弹幕文本", count: 8))
         let shortBottomB = DanmakuItem(id: "short-b", time: 0.3, mode: 4, fontSize: 25, color: 0xFFFFFF, text: "早结束B")
         let laterTopC = DanmakuItem(id: "later-c", time: 1.6, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "晚结束C")
-
         let settings = DanmakuSettings()
-        view.apply(configuration: Self.configuration(
-            items: [shortTopA, longScroll, shortBottomB, laterTopC],
-            settings: settings
-        ))
+        view.apply(
+            configuration: Self.configuration(
+                items: [shortTopA, longScroll, shortBottomB, laterTopC], settings: settings))
         view.debugScheduleForTesting(at: 0)
         XCTAssertEqual(view.activeDanmakuCount, 4)
-
         // 到 4.8s 时（超过 4.4+0.2 与 4.5+0.2），short-a 与 short-b 应已被回收入池，而 long-scroll 与 later-c 仍存活
         view.debugScheduleForTesting(at: 4.8)
         XCTAssertEqual(view.activeDanmakuCount, 2)
@@ -607,7 +446,6 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         XCTAssertNotNil(view.debugActiveBulletContents(for: "long-scroll"))
         XCTAssertNotNil(view.debugActiveBulletContents(for: "later-c"))
     }
-
     func testLiveMaxVisibleCountUpdateScalesBurstAdmissionBeyondLegacyFortyFourCap() throws {
         let (view, window) = try makeAttachedView(width: 900, height: 420)
         defer {
@@ -615,41 +453,24 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
         let burstItems = (0..<100).map { index in
-            DanmakuItem(
-                id: "burst-\(index)",
-                time: 0.2,
-                mode: 1,
-                fontSize: 25,
-                color: 0xFFFFFF,
-                text: "高能弹幕 \(index)"
-            )
+            DanmakuItem(id: "burst-\(index)", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "高能弹幕 \(index)")
         }
-
         let settingsLow = DanmakuSettings(
-            danmakuKit: .init(displayArea: .full, allowsDanmakuOverlap: true, maxVisibleCount: 20)
-        )
+            danmakuKit: .init(displayArea: .full, allowsDanmakuOverlap: true, maxVisibleCount: 20))
         view.apply(configuration: Self.configuration(items: burstItems, settings: settingsLow))
         XCTAssertEqual(view.activeDanmakuCount, 20)
-
         let settingsMedium = DanmakuSettings(
-            danmakuKit: .init(displayArea: .full, allowsDanmakuOverlap: true, maxVisibleCount: 80)
-        )
+            danmakuKit: .init(displayArea: .full, allowsDanmakuOverlap: true, maxVisibleCount: 80))
         view.apply(configuration: Self.configuration(items: burstItems, settings: settingsMedium))
         XCTAssertEqual(view.activeDanmakuCount, 80)
-
         let settingsUnlimited = DanmakuSettings(
             danmakuKit: .init(
-                displayArea: .full,
-                allowsDanmakuOverlap: true,
-                maxVisibleCount: DanmakuKitRenderSettings.unlimitedVisibleCountValue
-            )
-        )
+                displayArea: .full, allowsDanmakuOverlap: true,
+                maxVisibleCount: DanmakuKitRenderSettings.unlimitedVisibleCountValue))
         view.apply(configuration: Self.configuration(items: burstItems, settings: settingsUnlimited))
         XCTAssertEqual(view.activeDanmakuCount, 100)
     }
-
     func testTimeJumpNotificationWithoutActualSeekDoesNotClearActiveDanmaku() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let item = AVPlayerItem(url: URL(string: "https://example.invalid/danmaku-pause-resume.m4s")!)
@@ -665,7 +486,6 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.rootViewController = nil
         }
         view.attachPlaybackPlayer(player)
-
         let items = [
             DanmakuItem(id: "keep-1", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "暂停后保留一"),
             DanmakuItem(id: "keep-2", time: 0.6, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "暂停后保留二"),
@@ -673,15 +493,12 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         view.apply(configuration: Self.configuration(items: items, settings: DanmakuSettings()))
         XCTAssertEqual(view.activeDanmakuCount, 2)
         XCTAssertEqual(view.pooledLayerCount, 0)
-
         // 模拟 AVPlayer 暂停/恢复播放时发出但媒体时间并未跳变的 AVPlayerItemTimeJumped 通知
         NotificationCenter.default.post(name: .AVPlayerItemTimeJumped, object: item)
         try await Task.sleep(for: .milliseconds(60))
-
         XCTAssertEqual(view.activeDanmakuCount, 2)
         XCTAssertEqual(view.pooledLayerCount, 0, "未发生实际进度跳变时不得回收清屏现有弹幕图层")
     }
-
     func testProtobufParserDecodesVIPColorfulField24AndRendersNonWhiteGradientBitmap() throws {
         func appendVarint(_ value: UInt64, to bytes: inout [UInt8]) {
             var remaining = value
@@ -700,33 +517,22 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             appendVarint(UInt64(payload.count), to: &bytes)
             bytes.append(contentsOf: payload)
         }
-
         var elem: [UInt8] = []
-        appendFieldVarint(2, 200, to: &elem) // progress = 0.2s
-        appendFieldVarint(3, 1, to: &elem)   // mode = scroll
+        appendFieldVarint(2, 200, to: &elem)  // progress = 0.2s
+        appendFieldVarint(3, 1, to: &elem)  // mode = scroll
         appendFieldVarint(4, 25, to: &elem)  // fontSize = 25
-        appendFieldVarint(5, 0xFFFFFF, to: &elem) // color = white
+        appendFieldVarint(5, 0xFFFFFF, to: &elem)  // color = white
         appendFieldBytes(7, Array("大会员渐变弹幕".utf8), to: &elem)
-        appendFieldVarint(24, 60_001, to: &elem) // DmColorfulType.VipGradualColor
-
+        appendFieldVarint(24, 60_001, to: &elem)  // DmColorfulType.VipGradualColor
         var reply: [UInt8] = []
         appendFieldBytes(1, elem, to: &reply)
-
         let parsed = try DanmakuSegmentProtobufParser(cid: 100, segmentIndex: 1).parse(data: Data(reply))
         XCTAssertEqual(parsed.count, 1)
         let vipItem = try XCTUnwrap(parsed.first)
         XCTAssertEqual(vipItem.colorful, 60_001)
         XCTAssertTrue(vipItem.isVIPGradientColorful)
-
         let plainWhiteItem = DanmakuItem(
-            id: "plain-white",
-            time: 0.4,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFFFFFF,
-            colorful: 0,
-            text: "大会员渐变弹幕"
-        )
+            id: "plain-white", time: 0.4, mode: 1, fontSize: 25, color: 0xFFFFFF, colorful: 0, text: "大会员渐变弹幕")
         let (view, window) = try makeAttachedView(width: 430, height: 242)
         defer {
             view.stop()
@@ -734,14 +540,12 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.rootViewController = nil
         }
         view.apply(configuration: Self.configuration(items: [vipItem, plainWhiteItem], settings: DanmakuSettings()))
-
         let vipImage = try XCTUnwrap(view.debugActiveBulletContents(for: vipItem.id))
         let whiteImage = try XCTUnwrap(view.debugActiveBulletContents(for: plainWhiteItem.id))
         let vipPNG = try XCTUnwrap(UIImage(cgImage: vipImage).pngData())
         let whitePNG = try XCTUnwrap(UIImage(cgImage: whiteImage).pngData())
         XCTAssertNotEqual(vipPNG, whitePNG, "大会员渐变弹幕应绘制彩色渐变位图而非纯白色文字")
     }
-
     func testOrientationGeometryChangePreservesInFlightDanmaku() async throws {
         let (view, window) = try makeAttachedView(width: 393, height: 221)
         defer {
@@ -749,65 +553,41 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
         let items = [
             DanmakuItem(id: "rot-scroll", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横竖屏连续滚动弹幕"),
             DanmakuItem(id: "rot-top", time: 0.5, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "横竖屏连续顶部弹幕"),
         ]
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: items,
-            itemsRevision: 1,
-            currentTime: 0,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(),
-            topInset: 8,
-            bottomInset: 54
-        ))
-
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: items, itemsRevision: 1, currentTime: 0, isPlaying: true, playbackRate: 1, isEnabled: true,
+                hasPresentedPlayback: true, isLoadShedding: false, settings: DanmakuSettings(), topInset: 8,
+                bottomInset: 54))
         XCTAssertEqual(view.activeDanmakuCount, 2)
         let originalBeginTimes = view.debugScrollAnimationBeginTimes
         XCTAssertEqual(originalBeginTimes.count, 1)
-
         // 模拟旋转到横屏：inset 与 bounds 尺寸均变化，且走过 0.08s 布局防抖。
         view.setLayoutTransitioning(true)
         view.frame = CGRect(x: 0, y: 0, width: 852, height: 393)
         view.layoutIfNeeded()
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: items,
-            itemsRevision: 1,
-            currentTime: 0,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(),
-            topInset: 0,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: items, itemsRevision: 1, currentTime: 0, isPlaying: true, playbackRate: 1, isEnabled: true,
+                hasPresentedPlayback: true, isLoadShedding: false, settings: DanmakuSettings(), topInset: 0,
+                bottomInset: 84))
         view.setLayoutTransitioning(false)
-
         try await Task.sleep(nanoseconds: 150_000_000)
-
         XCTAssertEqual(view.activeDanmakuCount, 2, "横竖屏切换不应清屏重置在途弹幕")
         XCTAssertEqual(view.debugScrollAnimationBeginTimes, originalBeginTimes, "重映射应保持原动画 beginTime")
     }
-
     func testLaneAllocatorMarkPreventsCollisionsAfterRemap() {
         var allocator = DanmakuSyncLaneAllocator(laneCount: 2)
         allocator.markScrollingLane(0, reusableAt: 5.0)
         allocator.markTopLane(0, freeAt: 4.0)
         allocator.markBottomLane(0, freeAt: 4.0)
-
         XCTAssertEqual(allocator.reserveScrollingLane(at: 1.0, reusableAt: 6.0, allowsOverlap: false), 1)
         XCTAssertEqual(allocator.reserveTopLane(at: 1.0, duration: 4.0, allowsOverlap: false), 1)
         XCTAssertEqual(allocator.reserveBottomLane(at: 1.0, duration: 4.0, allowsOverlap: false), 1)
     }
-
     func testTogglingBlockColorfulImmediatelyRemovesActiveColoredDanmaku() throws {
         let (view, window) = try makeAttachedView(width: 430, height: 242)
         defer {
@@ -815,52 +595,26 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
-        let whiteItem = DanmakuItem(
-            id: "sync-white",
-            time: 0.2,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFF_FF_FF,
-            text: "白色弹幕"
-        )
-        let redItem = DanmakuItem(
-            id: "sync-red",
-            time: 0.3,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFE_03_02,
-            text: "红色弹幕"
-        )
+        let whiteItem = DanmakuItem(id: "sync-white", time: 0.2, mode: 1, fontSize: 25, color: 0xFF_FF_FF, text: "白色弹幕")
+        let redItem = DanmakuItem(id: "sync-red", time: 0.3, mode: 1, fontSize: 25, color: 0xFE_03_02, text: "红色弹幕")
         let vipItem = DanmakuItem(
-            id: "sync-vip",
-            time: 0.4,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFF_FF_FF,
-            colorful: DanmakuItem.vipGradualColorType,
-            text: "渐变弹幕"
-        )
+            id: "sync-vip", time: 0.4, mode: 1, fontSize: 25, color: 0xFF_FF_FF,
+            colorful: DanmakuItem.vipGradualColorType, text: "渐变弹幕")
         let items = [whiteItem, redItem, vipItem]
-
         var settings = DanmakuSettings.default
         view.apply(configuration: Self.configuration(items: items, settings: settings))
         XCTAssertEqual(view.activeDanmakuCount, 3)
-
         settings.danmakuKit.blocksColorful = true
         view.apply(configuration: Self.configuration(items: items, settings: settings))
         XCTAssertEqual(view.activeDanmakuCount, 1)
         XCTAssertNotNil(view.debugActiveBulletContents(for: whiteItem.id))
         XCTAssertNil(view.debugActiveBulletContents(for: redItem.id))
         XCTAssertNil(view.debugActiveBulletContents(for: vipItem.id))
-
         settings.danmakuKit.blocksColorful = false
         view.apply(configuration: Self.configuration(items: items, settings: settings))
         XCTAssertEqual(view.activeDanmakuCount, 3)
     }
-
     // MARK: Helpers
-
     private func makeAttachedView(width: CGFloat, height: CGFloat) throws -> (DanmakuSynchronizedLayerView, UIWindow) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let item = AVPlayerItem(url: URL(string: "https://example.invalid/danmaku-sync-probe.m4s")!)
@@ -873,26 +627,11 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         view.attachPlaybackPlayer(player)
         return (view, window)
     }
-
-    private static func configuration(
-        items: [DanmakuItem],
-        settings: DanmakuSettings
-    ) -> DanmakuOverlayConfiguration {
+    private static func configuration(items: [DanmakuItem], settings: DanmakuSettings) -> DanmakuOverlayConfiguration {
         DanmakuOverlayConfiguration(
-            items: items,
-            itemsRevision: 1,
-            currentTime: 0,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: settings,
-            topInset: 0,
-            bottomInset: 0
-        )
+            items: items, itemsRevision: 1, currentTime: 0, isPlaying: true, playbackRate: 1, isEnabled: true,
+            hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 0, bottomInset: 0)
     }
-
     func testMergedByIdLinearMergeDeduplicatesAndPreservesOrder() {
         let current = [
             DanmakuItem(id: "1", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "A"),
@@ -907,7 +646,6 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["1", "2", "3", "4"])
         XCTAssertEqual(merged[2].text, "C")
     }
-
     func testDanmakuOverlayStateEffectiveVisibilityGatesPortraitHiddenAndPiP() {
         let state = VideoDetailDanmakuOverlayState()
         state.updateSnapshot {
@@ -917,14 +655,11 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         }
         state.setUsesLandscapePlaybackChrome(false)
         XCTAssertFalse(state.isEffectivelyVisible)
-
         state.setUsesLandscapePlaybackChrome(true)
         XCTAssertTrue(state.isEffectivelyVisible)
-
         state.updateSnapshot { $0.isPictureInPictureActive = true }
         XCTAssertFalse(state.isEffectivelyVisible)
     }
-
     func testDanmakuSegmentParserZeroCopyRangeDecodesMultiElementSegment() throws {
         func encodeVarint(_ value: UInt64) -> [UInt8] {
             var v = value
@@ -948,18 +683,12 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         func encodeVarintField(_ field: UInt64, _ value: UInt64) -> [UInt8] {
             encodeVarint(field << 3) + encodeVarint(value)
         }
-
-        let elem1 = encodeVarintField(1, 101)
-            + encodeVarintField(2, 2_500)
-            + encodeVarintField(3, 1)
-            + encodeVarintField(4, 25)
-            + encodeVarintField(5, 0xFF0000)
-            + encodeStringField(7, "第一条弹幕")
-        let elem2 = encodeVarintField(2, 5_000)
-            + encodeVarintField(3, 5)
-            + encodeStringField(12, "custom-id")
+        let elem1 =
+            encodeVarintField(1, 101) + encodeVarintField(2, 2_500) + encodeVarintField(3, 1) + encodeVarintField(4, 25)
+            + encodeVarintField(5, 0xFF0000) + encodeStringField(7, "第一条弹幕")
+        let elem2 =
+            encodeVarintField(2, 5_000) + encodeVarintField(3, 5) + encodeStringField(12, "custom-id")
             + encodeStringField(7, "第二条弹幕")
-
         var packet: [UInt8] = []
         for elem in [elem1, elem2] {
             packet.append(contentsOf: encodeVarint((1 << 3) | 2))
@@ -967,7 +696,6 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             packet.append(contentsOf: elem)
         }
         packet.append(contentsOf: encodeVarintField(2, 1))
-
         let parser = DanmakuSegmentProtobufParser(cid: 42, segmentIndex: 1)
         let parsed = try parser.parseResult(data: Data(packet))
         XCTAssertEqual(parsed.state, 1)
@@ -979,9 +707,7 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         XCTAssertEqual(parsed.items[1].mode, 5)
         XCTAssertEqual(parsed.items[1].text, "第二条弹幕")
     }
-
     // MARK: Standalone Live Clock
-
     func testStandaloneClockMaterializesIncrementalLiveBatchesWithoutDroppingSubsequentItems() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 746, height: 440))
@@ -996,63 +722,34 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.rootViewController = nil
         }
         view.layoutIfNeeded()
-
         let settings = DanmakuSettings(
             hidesInPortrait: false,
-            danmakuKit: DanmakuKitRenderSettings(displayArea: DanmakuDisplayArea(fraction: 0.5), allowsDanmakuOverlap: false)
-        )
+            danmakuKit: DanmakuKitRenderSettings(
+                displayArea: DanmakuDisplayArea(fraction: 0.5), allowsDanmakuOverlap: false))
         // 模拟直播 150ms 合批窗口：每条新弹幕到达时其 item.time 已经略小于当前时钟。
         let item1 = DanmakuItem(id: "live-1", time: 10.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "第一批弹幕")
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [item1],
-            itemsRevision: 1,
-            currentTime: 10.16,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: settings,
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [item1], itemsRevision: 1, currentTime: 10.16, isPlaying: true, playbackRate: 1, isEnabled: true,
+                hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 28, bottomInset: 84))
         XCTAssertTrue(view.isStandaloneClockInstalled)
         XCTAssertFalse(view.isSyncLayerInstalled)
         XCTAssertEqual(view.activeDanmakuCount, 1)
-
         let item2 = DanmakuItem(id: "live-2", time: 10.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "第二批弹幕")
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [item1, item2],
-            itemsRevision: 2,
-            currentTime: 10.56,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: settings,
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [item1, item2], itemsRevision: 2, currentTime: 10.56, isPlaying: true, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 28,
+                bottomInset: 84))
         XCTAssertEqual(view.activeDanmakuCount, 2, "第二批滞后 160ms 的直播弹幕应立即入场且保留前一批")
-
         let item3 = DanmakuItem(id: "live-3", time: 10.8, mode: 5, fontSize: 25, color: 0xFACC15, text: "第三批SC")
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [item1, item2, item3],
-            itemsRevision: 3,
-            currentTime: 10.96,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: settings,
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [item1, item2, item3], itemsRevision: 3, currentTime: 10.96, isPlaying: true, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 28,
+                bottomInset: 84))
         XCTAssertEqual(view.activeDanmakuCount, 3, "后续增量直播弹幕均应持续入场")
     }
-
     func testStandaloneClockPortraitHiddenToLandscapeEnableReceivesNewLiveItems() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 432, height: 247))
@@ -1067,68 +764,40 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.rootViewController = nil
         }
         view.layoutIfNeeded()
-
         let settings = DanmakuSettings(
             hidesInPortrait: true,
-            danmakuKit: DanmakuKitRenderSettings(displayArea: DanmakuDisplayArea(fraction: 0.1), trackHeight: 60)
-        )
+            danmakuKit: DanmakuKitRenderSettings(displayArea: DanmakuDisplayArea(fraction: 0.1), trackHeight: 60))
         let oldPortraitItem = DanmakuItem(id: "old", time: 2.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "竖屏旧弹幕")
         // 竖屏隐藏态：isEnabled = false
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [oldPortraitItem],
-            itemsRevision: 1,
-            currentTime: 15.0,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: false,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: settings,
-            topInset: 8,
-            bottomInset: 54
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [oldPortraitItem], itemsRevision: 1, currentTime: 15.0, isPlaying: true, playbackRate: 1,
+                isEnabled: false, hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 8,
+                bottomInset: 54))
         XCTAssertFalse(view.isStandaloneClockInstalled)
         XCTAssertEqual(view.activeDanmakuCount, 0)
-
         // 切至横屏并启用弹幕（窄显示区也至少保留 1 条可用泳道）
         view.frame = CGRect(x: 0, y: 0, width: 746, height: 440)
         view.layoutIfNeeded()
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [oldPortraitItem],
-            itemsRevision: 1,
-            currentTime: 15.2,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: settings,
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [oldPortraitItem], itemsRevision: 1, currentTime: 15.2, isPlaying: true, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 28,
+                bottomInset: 84))
         XCTAssertTrue(view.isStandaloneClockInstalled)
         XCTAssertEqual(view.debugScrollLaneCount, 1)
         XCTAssertEqual(view.activeDanmakuCount, 0, "13 秒前的竖屏旧弹幕超过宽限不应重播")
-
         // 横屏后到达新的实时弹幕，必须立即物化上屏
-        let freshLandscapeItem = DanmakuItem(id: "fresh", time: 15.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏新弹幕")
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [oldPortraitItem, freshLandscapeItem],
-            itemsRevision: 2,
-            currentTime: 15.56,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: settings,
-            topInset: 28,
-            bottomInset: 84
-        ))
+        let freshLandscapeItem = DanmakuItem(
+            id: "fresh", time: 15.4, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏新弹幕")
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [oldPortraitItem, freshLandscapeItem], itemsRevision: 2, currentTime: 15.56, isPlaying: true,
+                playbackRate: 1, isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+                topInset: 28, bottomInset: 84))
         XCTAssertEqual(view.activeDanmakuCount, 1)
         XCTAssertNotNil(view.debugActiveBulletContents(for: freshLandscapeItem.id))
     }
-
     func testStandaloneClockPauseResumeAndDiscontinuousJumpSyncLayerTiming() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 746, height: 440))
@@ -1143,78 +812,41 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.rootViewController = nil
         }
         view.layoutIfNeeded()
-
         let item0 = DanmakuItem(id: "loop-0", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "开头弹幕")
         let item10 = DanmakuItem(id: "loop-10", time: 10.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "十秒弹幕")
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [item0, item10],
-            itemsRevision: 1,
-            currentTime: 10.1,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(hidesInPortrait: false),
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [item0, item10], itemsRevision: 1, currentTime: 10.1, isPlaying: true, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+                settings: DanmakuSettings(hidesInPortrait: false), topInset: 28, bottomInset: 84))
         let clockLayer = try XCTUnwrap(view.debugStandaloneClockLayer)
         XCTAssertEqual(clockLayer.speed, 1)
         let localNow = clockLayer.convertTime(CACurrentMediaTime(), from: nil)
         XCTAssertEqual(localNow, 10.1, accuracy: 0.2)
         XCTAssertEqual(view.activeDanmakuCount, 1)
-
         // 暂停：时钟层冻结
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [item0, item10],
-            itemsRevision: 1,
-            currentTime: 10.1,
-            isPlaying: false,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(hidesInPortrait: false),
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [item0, item10], itemsRevision: 1, currentTime: 10.1, isPlaying: false, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+                settings: DanmakuSettings(hidesInPortrait: false), topInset: 28, bottomInset: 84))
         XCTAssertEqual(clockLayer.speed, 0)
-
         // 恢复播放
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [item0, item10],
-            itemsRevision: 1,
-            currentTime: 10.1,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(hidesInPortrait: false),
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [item0, item10], itemsRevision: 1, currentTime: 10.1, isPlaying: true, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+                settings: DanmakuSettings(hidesInPortrait: false), topInset: 28, bottomInset: 84))
         XCTAssertEqual(clockLayer.speed, 1)
-
         // 不连续回跳（如夹具循环 12 -> 0）：重同步并重新物化开头弹幕
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [item0, item10],
-            itemsRevision: 1,
-            currentTime: 0.0,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(hidesInPortrait: false),
-            topInset: 28,
-            bottomInset: 84
-        ))
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [item0, item10], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+                settings: DanmakuSettings(hidesInPortrait: false), topInset: 28, bottomInset: 84))
         XCTAssertEqual(view.debugResolvedPlaybackTime, 0.0, accuracy: 0.15)
         XCTAssertNotNil(view.debugActiveBulletContents(for: item0.id))
     }
-
     func testStandaloneClockRendersLiveInlineEmoteAndHotSwapsLoadedImage() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 746, height: 440))
@@ -1229,7 +861,6 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             window.rootViewController = nil
         }
         view.layoutIfNeeded()
-
         let emoteURL = URL(string: "https://example.invalid/live-emote.png")!
         let loadedImage = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { ctx in
             UIColor.systemOrange.setFill()
@@ -1241,82 +872,47 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
             cachedImages[url] = loadedImage
             return loadedImage
         }
-
         let emoteItem = DanmakuItem(
-            id: "live-emote-1",
-            time: 5.0,
-            mode: 1,
-            fontSize: 25,
-            color: 0xFFFFFF,
-            text: "太强了[打call]",
+            id: "live-emote-1", time: 5.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "太强了[打call]",
             inlineEmotes: [
                 "[打call]": BiliInlineEmote(token: "[打call]", url: emoteURL.absoluteString, width: 24, height: 24)
-            ]
-        )
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [emoteItem],
-            itemsRevision: 1,
-            currentTime: 5.15,
-            isPlaying: true,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(hidesInPortrait: false),
-            topInset: 28,
-            bottomInset: 84
-        ))
+            ])
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [emoteItem], itemsRevision: 1, currentTime: 5.15, isPlaying: true, playbackRate: 1,
+                isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+                settings: DanmakuSettings(hidesInPortrait: false), topInset: 28, bottomInset: 84))
         let beforeImage = try XCTUnwrap(view.debugActiveBulletContents(for: emoteItem.id))
-
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while view.debugActiveBulletContents(for: emoteItem.id) === beforeImage,
-              ContinuousClock.now < deadline {
+        while view.debugActiveBulletContents(for: emoteItem.id) === beforeImage, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(15))
         }
-        XCTAssertTrue(view.debugActiveBulletContents(for: emoteItem.id) !== beforeImage,
-                      "直播内嵌表情图加载完成后应原地热替换弹幕位图")
+        XCTAssertTrue(view.debugActiveBulletContents(for: emoteItem.id) !== beforeImage, "直播内嵌表情图加载完成后应原地热替换弹幕位图")
     }
-
     // MARK: Frame Rate Policy & Viewport
-
     func testDanmakuFrameRatePolicyRespectsDisplayMaxAndConstraints() {
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false
-            ), 120
-        )
+                displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false), 120)
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: 60, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false
-            ), 60
-        )
+                displayMaximum: 60, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false), 60)
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: 0, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false
-            ), 60
-        )
+                displayMaximum: 0, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false), 60)
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: 144, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false
-            ), 120
-        )
+                displayMaximum: 144, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false), 120)
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: 120, isLoadShedding: true, isLowPowerMode: false, isThermallyConstrained: false
-            ), 30
-        )
+                displayMaximum: 120, isLoadShedding: true, isLowPowerMode: false, isThermallyConstrained: false), 30)
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: 120, isLoadShedding: false, isLowPowerMode: true, isThermallyConstrained: false
-            ), 30
-        )
+                displayMaximum: 120, isLoadShedding: false, isLowPowerMode: true, isThermallyConstrained: false), 30)
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: true
-            ), 30
-        )
+                displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: true), 30)
     }
-
     func testVideoViewportAspectFitScrollingCanvasAndFullscreenInsets() {
         let letterboxBounds = CGRect(x: 12, y: 24, width: 500, height: 900)
         let fitted = DanmakuVideoViewport.aspectFit(in: letterboxBounds, aspectRatio: 16.0 / 9.0)
@@ -1325,43 +921,32 @@ final class DanmakuSynchronizedLayerTests: XCTestCase {
         XCTAssertEqual(fitted.width, 500, accuracy: 0.001)
         XCTAssertEqual(fitted.height, 500 / (16.0 / 9.0), accuracy: 0.001)
         XCTAssertEqual(DanmakuVideoViewport.scrollingCanvas(in: letterboxBounds, aspectRatio: 16.0 / 9.0), fitted)
-
         let pillarboxBounds = CGRect(x: 12, y: 24, width: 900, height: 400)
-        XCTAssertEqual(DanmakuVideoViewport.scrollingCanvas(in: pillarboxBounds, aspectRatio: 16.0 / 9.0), pillarboxBounds)
+        XCTAssertEqual(
+            DanmakuVideoViewport.scrollingCanvas(in: pillarboxBounds, aspectRatio: 16.0 / 9.0), pillarboxBounds)
         for invalid in [nil, CGFloat.nan, 0, -1] as [CGFloat?] {
             XCTAssertEqual(DanmakuVideoViewport.aspectFit(in: pillarboxBounds, aspectRatio: invalid), pillarboxBounds)
-            XCTAssertEqual(DanmakuVideoViewport.scrollingCanvas(in: pillarboxBounds, aspectRatio: invalid), pillarboxBounds)
+            XCTAssertEqual(
+                DanmakuVideoViewport.scrollingCanvas(in: pillarboxBounds, aspectRatio: invalid), pillarboxBounds)
         }
-
         let screenSize = CGSize(width: 440, height: 956)
         let nineSixteenHeight = screenSize.width * 16.0 / 9.0
         let expectedInset = (screenSize.height - nineSixteenHeight) / 2
         let portraitInsets = DanmakuVideoViewport.fullscreenContentInsets(
-            in: screenSize, videoAspectRatio: 9.0 / 16.0, isPortraitFullscreen: true
-        )
+            in: screenSize, videoAspectRatio: 9.0 / 16.0, isPortraitFullscreen: true)
         XCTAssertEqual(portraitInsets.top, expectedInset, accuracy: 0.01)
         XCTAssertEqual(portraitInsets.bottom, expectedInset, accuracy: 0.01)
         XCTAssertEqual(portraitInsets.leading, 0, accuracy: 0.01)
         XCTAssertEqual(portraitInsets.trailing, 0, accuracy: 0.01)
-
         let syncView = DanmakuSynchronizedLayerView(frame: CGRect(origin: .zero, size: screenSize))
-        syncView.apply(configuration: DanmakuOverlayConfiguration(
-            items: [],
-            itemsRevision: 1,
-            currentTime: 0,
-            isPlaying: false,
-            playbackRate: 1,
-            isEnabled: true,
-            hasPresentedPlayback: true,
-            isLoadShedding: false,
-            settings: DanmakuSettings(
-                hidesInPortrait: false,
-                danmakuKit: DanmakuKitRenderSettings(displayArea: .full, allowsDanmakuOverlap: true)
-            ),
-            topInset: 8,
-            bottomInset: 84,
-            videoAspectRatio: 9.0 / 16.0
-        ))
+        syncView.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: [], itemsRevision: 1, currentTime: 0, isPlaying: false, playbackRate: 1, isEnabled: true,
+                hasPresentedPlayback: true, isLoadShedding: false,
+                settings: DanmakuSettings(
+                    hidesInPortrait: false,
+                    danmakuKit: DanmakuKitRenderSettings(displayArea: .full, allowsDanmakuOverlap: true)), topInset: 8,
+                bottomInset: 84, videoAspectRatio: 9.0 / 16.0))
         XCTAssertEqual(syncView.debugContentFrameHeight, nineSixteenHeight - 8 - 84, accuracy: 0.5)
     }
 }

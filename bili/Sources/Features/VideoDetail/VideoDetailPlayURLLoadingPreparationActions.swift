@@ -8,28 +8,18 @@ extension VideoDetailViewModel {
         playURLElapsedMilliseconds = nil
         lastPlayURLSource = nil
         #if DEBUG
-        PlayerMetricsLog.beginStartupTrace(metricsID: detail.bvid, traceID: traceID)
-        PlayerMetricsLog.recordStartupTraceEvent(
-            metricsID: detail.bvid,
-            event: "playURLStart",
-            fields: ["cid": String(selectedCID ?? 0), "mode": mode.startMessage]
-        )
-        let startMessage = "\(mode.startMessage) traceID=\(traceID)"
+            PlayerMetricsLog.beginStartupTrace(metricsID: detail.bvid, traceID: traceID)
+            PlayerMetricsLog.recordStartupTraceEvent(
+                metricsID: detail.bvid, event: "playURLStart",
+                fields: ["cid": String(selectedCID ?? 0), "mode": mode.startMessage])
+            let startMessage = "\(mode.startMessage) traceID=\(traceID)"
         #else
-        _ = traceID
-        let startMessage = mode.startMessage
+            _ = traceID
+            let startMessage = mode.startMessage
         #endif
-        if mode == .playbackRecovery {
-            cancelStartupPlayURLTask()
-        }
-        PlayerMetricsLog.record(
-            .playURLStart,
-            metricsID: detail.bvid,
-            title: detail.title,
-            message: startMessage
-        )
+        if mode == .playbackRecovery { cancelStartupPlayURLTask() }
+        PlayerMetricsLog.record(.playURLStart, metricsID: detail.bvid, title: detail.title, message: startMessage)
     }
-
     func failPlayURLLoadingForMissingCID() {
         pendingVideoListenPlaybackIntent = nil
         currentPlayURLData = nil

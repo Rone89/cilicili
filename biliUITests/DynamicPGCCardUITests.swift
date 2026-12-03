@@ -1,7 +1,6 @@
 import XCTest
 
-@MainActor
-final class DynamicPGCCardUITests: XCTestCase {
+@MainActor final class DynamicPGCCardUITests: XCTestCase {
     func testDefaultPGCCardsRouteToExactEpisodeForFeedAndForward() {
         continueAfterFailure = false
         let app = XCUIApplication()

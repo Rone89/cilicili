@@ -5,7 +5,6 @@ enum CommentRepliesContentState {
     case failed(String)
     case empty
     case loaded
-
     init(snapshot: VideoDetailCommentThreadRepliesSnapshot) {
         if snapshot.replies.isEmpty && snapshot.state.isLoading {
             self = .loading

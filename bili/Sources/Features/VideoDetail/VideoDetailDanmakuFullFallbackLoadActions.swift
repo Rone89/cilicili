@@ -12,27 +12,19 @@ extension VideoDetailViewModel {
         danmakuTask?.cancel()
         let fallbackGeneration = advanceDanmakuLoadGeneration()
         danmakuState = .loading
-
         danmakuTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
-            defer {
-                self.clearFullDanmakuTaskIfCurrent(generation: fallbackGeneration)
-            }
+            defer { self.clearFullDanmakuTaskIfCurrent(generation: fallbackGeneration) }
             do {
                 let items = try await self.api.fetchDanmaku(cid: cid)
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.selectedCID == cid,
-                      self.isDanmakuEnabled,
-                      self.danmakuLoadGeneration == fallbackGeneration
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid,
+                    self.isDanmakuEnabled, self.danmakuLoadGeneration == fallbackGeneration
                 else { return }
                 self.updateDanmakuItems(self.sortedDanmakuItems(items))
                 self.danmakuState = .loaded
             } catch {
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.selectedCID == cid,
-                      self.danmakuLoadGeneration == fallbackGeneration
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid,
+                    self.danmakuLoadGeneration == fallbackGeneration
                 else { return }
                 self.updateDanmakuItems([])
                 self.danmakuState = .failed(error.localizedDescription)

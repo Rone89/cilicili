@@ -7,32 +7,18 @@ struct VideoDetailRelatedSectionContent: View {
     let didTimeOut: Bool
     let retryRelated: () async -> Void
     let listActions: VideoDetailRelatedListActions
-
     var body: some View {
         VStack(alignment: .leading, spacing: VideoDetailRelatedStyle.sectionSpacing) {
-            VideoDetailRelatedHeader(isLoading: showsLoadingPlaceholder)
-                .padding(.horizontal, layout.horizontalPadding)
-
+            VideoDetailRelatedHeader(isLoading: showsLoadingPlaceholder).padding(.horizontal, layout.horizontalPadding)
             if !relatedItems.isEmpty {
-                VideoDetailRelatedList(
-                    items: relatedItems,
-                    layout: layout,
-                    actions: listActions
-                )
-                .padding(.horizontal, layout.horizontalPadding)
-                .transition(.opacity)
+                VideoDetailRelatedList(items: relatedItems, layout: layout, actions: listActions).padding(
+                    .horizontal, layout.horizontalPadding
+                ).transition(.opacity)
             } else {
                 VideoDetailRelatedPlaceholderContent(
-                    layout: layout,
-                    state: state,
-                    didTimeOut: didTimeOut,
-                    retryRelated: retryRelated
-                )
+                    layout: layout, state: state, didTimeOut: didTimeOut, retryRelated: retryRelated)
             }
         }
     }
-
-    private var showsLoadingPlaceholder: Bool {
-        relatedItems.isEmpty && (state == .idle || state.isLoading)
-    }
+    private var showsLoadingPlaceholder: Bool { relatedItems.isEmpty && (state == .idle || state.isLoading) }
 }

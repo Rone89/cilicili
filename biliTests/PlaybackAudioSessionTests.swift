@@ -1,18 +1,20 @@
 import Foundation
 import XCTest
+
 @testable import bili
 
-@MainActor
-final class PlaybackAudioSessionTests: XCTestCase {
+@MainActor final class PlaybackAudioSessionTests: XCTestCase {
     func testDeactivationLeavesMainActorFreeAndActivationWaitsForIt() async throws {
         let held = HeldAudioDeactivation()
         defer { held.release() }
         var activationCount = 0
         var completed = false
-        let session = PlaybackAudioSession(deactivate: { held.run() }, activate: {
-            activationCount += 1
-            return true
-        })
+        let session = PlaybackAudioSession(
+            deactivate: { held.run() },
+            activate: {
+                activationCount += 1
+                return true
+            })
         session.deactivate { duration, succeeded in
             XCTAssertGreaterThanOrEqual(duration, 0)
             XCTAssertTrue(succeeded)
@@ -28,16 +30,17 @@ final class PlaybackAudioSessionTests: XCTestCase {
         try await wait { completed && activationCount == 1 }
         XCTAssertFalse(session.isDeactivating)
     }
-
     func testNewPauseInvalidatesPendingPlayWithoutQueuingAnotherOldDeactivation() async throws {
         let held = HeldAudioDeactivation()
         defer { held.release() }
         var wantsPlayback = true
         var activationCount = 0
-        let session = PlaybackAudioSession(deactivate: { held.run() }, activate: {
-            activationCount += 1
-            return true
-        })
+        let session = PlaybackAudioSession(
+            deactivate: { held.run() },
+            activate: {
+                activationCount += 1
+                return true
+            })
         session.deactivate { _, _ in }
         try await wait { held.started }
         session.activate(when: { wantsPlayback }) { _ in XCTFail("Paused playback cannot resume") }
@@ -50,17 +53,18 @@ final class PlaybackAudioSessionTests: XCTestCase {
         XCTAssertEqual(activationCount, 0)
         XCTAssertEqual(held.callCount, 1)
     }
-
     func testHandoffActivatesOnlyTheNewOwnerAfterOldDeactivationFinishes() async throws {
         let held = HeldAudioDeactivation()
         defer { held.release() }
         var owner = "old"
         var activationCount = 0
         var newOwnerReady = false
-        let session = PlaybackAudioSession(deactivate: { held.run() }, activate: {
-            activationCount += 1
-            return true
-        })
+        let session = PlaybackAudioSession(
+            deactivate: { held.run() },
+            activate: {
+                activationCount += 1
+                return true
+            })
         session.deactivate { _, _ in }
         try await wait { held.started }
         session.activate(when: { owner == "old" }) { _ in XCTFail("Old player cannot activate") }
@@ -70,7 +74,6 @@ final class PlaybackAudioSessionTests: XCTestCase {
         try await wait { newOwnerReady }
         XCTAssertEqual(activationCount, 1)
     }
-
     func testFailedDeactivationDoesNotLeaveActivationBlocked() async throws {
         var deactivationSucceeded: Bool?
         var activated = false
@@ -81,38 +84,33 @@ final class PlaybackAudioSessionTests: XCTestCase {
         XCTAssertEqual(deactivationSucceeded, false)
         XCTAssertFalse(session.isDeactivating)
     }
-
     func testActiveSessionSkipsRedundantActivationUntilInvalidatedOrForced() async throws {
         var activationCount = 0
-        let session = PlaybackAudioSession(deactivate: { true }, activate: {
-            activationCount += 1
-            return true
-        })
-
+        let session = PlaybackAudioSession(
+            deactivate: { true },
+            activate: {
+                activationCount += 1
+                return true
+            })
         var firstSucceeded = false
         session.activate(when: { true }) { firstSucceeded = $0 }
         XCTAssertTrue(firstSucceeded)
         XCTAssertEqual(activationCount, 1)
-
         var secondSucceeded = false
         session.activate(when: { true }) { secondSucceeded = $0 }
         XCTAssertTrue(secondSucceeded)
         XCTAssertEqual(activationCount, 1, "Already-active session must skip redundant activation")
-
         session.activate(force: true, when: { true }) { _ in }
         XCTAssertEqual(activationCount, 2, "Forced activation must re-run")
-
         session.invalidateActiveState()
         session.activate(when: { true }) { _ in }
         XCTAssertEqual(activationCount, 3, "Invalidated session must re-activate")
-
         var deactivated = false
         session.deactivate { _, _ in deactivated = true }
         try await wait { deactivated }
         session.activate(when: { true }) { _ in }
         XCTAssertEqual(activationCount, 4, "Deactivated session must re-activate")
     }
-
     func testBackgroundActivationLeavesMainThread() async throws {
         final class ThreadFlag: @unchecked Sendable {
             private let lock = NSLock()
@@ -124,14 +122,11 @@ final class PlaybackAudioSessionTests: XCTestCase {
         }
         let flag = ThreadFlag()
         let session = PlaybackAudioSession(
-            usesBackgroundActivation: true,
-            deactivate: { true },
+            usesBackgroundActivation: true, deactivate: { true },
             asyncActivate: {
                 flag.ranOnMainThread = Thread.isMainThread
                 return true
-            }
-        )
-
+            })
         var completed = false
         session.activate(when: { true }) { succeeded in
             XCTAssertTrue(succeeded)
@@ -140,12 +135,9 @@ final class PlaybackAudioSessionTests: XCTestCase {
         try await wait { completed }
         XCTAssertFalse(flag.ranOnMainThread)
     }
-
     private func wait(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(3)
-        while !predicate(), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(predicate(), "Audio-session operation did not complete")
     }
 }
@@ -159,11 +151,12 @@ final class HeldAudioDeactivation: @unchecked Sendable {
     var callCount: Int { lock.withLock { calls } }
     var started: Bool { callCount > 0 }
     var ranOnMainThread: Bool { lock.withLock { onMain } }
-
     func run() -> Bool {
-        lock.withLock { calls += 1; onMain = Thread.isMainThread }
+        lock.withLock {
+            calls += 1
+            onMain = Thread.isMainThread
+        }
         return gate.wait(timeout: .now() + 5) == .success
     }
-
     func release() { gate.signal() }
 }

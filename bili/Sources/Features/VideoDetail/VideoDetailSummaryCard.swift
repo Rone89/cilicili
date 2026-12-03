@@ -9,15 +9,11 @@ struct VideoDetailSummaryCard: View {
     let onShowNetworkDiagnostics: () -> Void
     let onShowCoinPicker: () -> Void
     let renderPack: VideoDetailSummaryCardRenderPack
-
     init(
-        viewModel: VideoDetailViewModel,
-        contentWidth: CGFloat,
-        showsNetworkDiagnosticsButton: Bool,
+        viewModel: VideoDetailViewModel, contentWidth: CGFloat, showsNetworkDiagnosticsButton: Bool,
         showsVideoInfo: Bool = true,
         defaultExpandDescription: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled,
-        onShowNetworkDiagnostics: @escaping () -> Void,
-        onShowFavoriteFolders: @escaping () -> Void,
+        onShowNetworkDiagnostics: @escaping () -> Void, onShowFavoriteFolders: @escaping () -> Void,
         onShowCoinPicker: @escaping () -> Void
     ) {
         self.viewModel = viewModel
@@ -27,45 +23,23 @@ struct VideoDetailSummaryCard: View {
         self.defaultExpandDescription = defaultExpandDescription
         self.onShowNetworkDiagnostics = onShowNetworkDiagnostics
         self.onShowCoinPicker = onShowCoinPicker
-        renderPack = VideoDetailSummaryCardRenderPack(
-            viewModel: viewModel,
-            showFavoriteFolders: onShowFavoriteFolders
-        )
+        renderPack = VideoDetailSummaryCardRenderPack(viewModel: viewModel, showFavoriteFolders: onShowFavoriteFolders)
     }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if showsVideoInfo {
-                VideoDetailInfoBlock(
-                    store: renderPack.descriptionStore,
-                    defaultExpanded: defaultExpandDescription
-                )
+                VideoDetailInfoBlock(store: renderPack.descriptionStore, defaultExpanded: defaultExpandDescription)
             }
-
             VideoDetailActionStripContainer(
-                descriptionStore: renderPack.descriptionStore,
-                store: renderPack.interactionStore,
-                contentWidth: contentWidth,
-                aid: viewModel.detail.aid,
-                onFollow: renderPack.actions.follow,
-                onLike: renderPack.actions.like,
-                onCoin: showCoinPicker,
-                onFavorite: renderPack.actions.favorite
-            )
-
-            if showsNetworkDiagnosticsButton {
-                VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics)
-            }
-
+                descriptionStore: renderPack.descriptionStore, store: renderPack.interactionStore,
+                contentWidth: contentWidth, aid: viewModel.detail.aid, onFollow: renderPack.actions.follow,
+                onLike: renderPack.actions.like, onCoin: showCoinPicker, onFavorite: renderPack.actions.favorite)
+            if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
             VideoDetailInteractionNotice(store: renderPack.interactionStore)
             VideoDetailPlayURLNotice(
-                placeholderStore: renderPack.placeholderStore,
-                retry: renderPack.actions.retryPlayURL
-            )
-        }
-        .frame(width: contentWidth, alignment: .leading)
+                placeholderStore: renderPack.placeholderStore, retry: renderPack.actions.retryPlayURL)
+        }.frame(width: contentWidth, alignment: .leading)
     }
-
     private func showCoinPicker() {
         Haptics.medium()
         onShowCoinPicker()

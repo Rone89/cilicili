@@ -4,7 +4,6 @@ import UIKit
 
 struct ZoomySourceFrameReader: UIViewRepresentable {
     let onFrameChange: (UIView, CGRect) -> Void
-
     func makeUIView(context _: Context) -> FrameView {
         let view = FrameView()
         view.backgroundColor = .clear
@@ -12,26 +11,21 @@ struct ZoomySourceFrameReader: UIViewRepresentable {
         view.onFrameChange = onFrameChange
         return view
     }
-
     func updateUIView(_ view: FrameView, context _: Context) {
         view.onFrameChange = onFrameChange
         view.reportFrame()
     }
-
     final class FrameView: UIView {
         var onFrameChange: ((UIView, CGRect) -> Void)?
         private var lastReportedFrame = CGRect.null
-
         override func layoutSubviews() {
             super.layoutSubviews()
             reportFrame()
         }
-
         override func didMoveToWindow() {
             super.didMoveToWindow()
             reportFrame()
         }
-
         func reportFrame() {
             guard let window, bounds.width > 1, bounds.height > 1 else { return }
             let frame = convert(bounds, to: window).integral
@@ -47,42 +41,31 @@ struct ZoomySourceFrameReader: UIViewRepresentable {
 
 nonisolated enum ZoomySourceVisibilityPolicy {
     static let minimumVisibleAreaRatio: CGFloat = 0.7
-
     static func isUsableSource(rect: CGRect, visibleRect: CGRect) -> Bool {
-        guard rect.width.isFinite, rect.height.isFinite,
-              rect.width > 1, rect.height > 1,
-              !visibleRect.isNull,
-              visibleRect.width > 0, visibleRect.height > 0
+        guard rect.width.isFinite, rect.height.isFinite, rect.width > 1, rect.height > 1, !visibleRect.isNull,
+            visibleRect.width > 0, visibleRect.height > 0
         else { return false }
         return (visibleRect.width * visibleRect.height) >= (rect.width * rect.height * minimumVisibleAreaRatio)
     }
 }
 
-@MainActor
-final class ZoomySourceAnchor: ObservableObject {
+@MainActor final class ZoomySourceAnchor: ObservableObject {
     weak var view: UIView?
     private var windowFrame: CGRect = .zero
-
     func update(view: UIView, windowFrame: CGRect) {
         self.view = view
         self.windowFrame = windowFrame
     }
-
     func frame(in container: UIView) -> CGRect? {
-        if let view,
-           let viewWindow = view.window,
-           let containerWindow = container.window,
-           viewWindow === containerWindow,
-           !view.isHidden,
-           view.bounds.width > 1,
-           view.bounds.height > 1 {
+        if let view, let viewWindow = view.window, let containerWindow = container.window,
+            viewWindow === containerWindow, !view.isHidden, view.bounds.width > 1, view.bounds.height > 1
+        {
             let convertedFrame = view.convert(view.bounds, to: container).integral
             if isUsableSourceFrame(convertedFrame, for: view, in: container, window: containerWindow) {
                 return convertedFrame
             }
             return nil
         }
-
         guard windowFrame.width > 1, windowFrame.height > 1 else { return nil }
         let convertedFrame: CGRect
         if let window = container.window {
@@ -92,25 +75,14 @@ final class ZoomySourceAnchor: ObservableObject {
         }
         let visible = convertedFrame.intersection(container.bounds.inset(by: container.safeAreaInsets))
         return ZoomySourceVisibilityPolicy.isUsableSource(rect: convertedFrame, visibleRect: visible)
-            ? convertedFrame
-            : nil
+            ? convertedFrame : nil
     }
-
-    private func isUsableSourceFrame(
-        _ rect: CGRect,
-        for view: UIView,
-        in container: UIView,
-        window: UIWindow
-    ) -> Bool {
+    private func isUsableSourceFrame(_ rect: CGRect, for view: UIView, in container: UIView, window: UIWindow) -> Bool {
         var visible = rect.intersection(container.bounds.inset(by: container.safeAreaInsets))
         var ancestor = view.superview
         while let parent = ancestor, parent !== window {
-            if parent.isHidden {
-                return false
-            }
-            if parent.clipsToBounds {
-                visible = visible.intersection(parent.convert(parent.bounds, to: container))
-            }
+            if parent.isHidden { return false }
+            if parent.clipsToBounds { visible = visible.intersection(parent.convert(parent.bounds, to: container)) }
             ancestor = parent.superview
         }
         return ZoomySourceVisibilityPolicy.isUsableSource(rect: rect, visibleRect: visible)
@@ -122,7 +94,6 @@ struct ZoomyThumbnailImageView: UIViewRepresentable {
     let cornerRadius: CGFloat
     let contentMode: UIView.ContentMode
     let contentAlignment: ZoomyImageContentAlignment
-
     func makeUIView(context _: Context) -> ZoomyThumbnailUIImageView {
         let imageView = ZoomyThumbnailUIImageView()
         imageView.backgroundColor = .clear
@@ -139,7 +110,6 @@ struct ZoomyThumbnailImageView: UIViewRepresentable {
         imageView.layer.cornerRadius = cornerRadius
         return imageView
     }
-
     func updateUIView(_ imageView: ZoomyThumbnailUIImageView, context _: Context) {
         imageView.image = image
         imageView.displayContentMode = contentMode
@@ -155,62 +125,39 @@ final class ZoomyThumbnailUIImageView: UIView {
             setNeedsDisplay()
         }
     }
-
     var displayContentMode: UIView.ContentMode = .scaleAspectFill {
         didSet {
             guard displayContentMode != oldValue else { return }
             setNeedsDisplay()
         }
     }
-
-    var contentAlignment: ZoomyImageContentAlignment = .center {
-        didSet {
-            setNeedsDisplay()
-        }
-    }
-
-    override var intrinsicContentSize: CGSize {
-        .zero
-    }
-
+    var contentAlignment: ZoomyImageContentAlignment = .center { didSet { setNeedsDisplay() } }
+    override var intrinsicContentSize: CGSize { .zero }
     override func layoutSubviews() {
         super.layoutSubviews()
         setNeedsDisplay()
     }
-
     override func draw(_ rect: CGRect) {
         guard let image, image.size.width > 0, image.size.height > 0 else { return }
         UIGraphicsGetCurrentContext()?.interpolationQuality = .high
         image.draw(in: imageRect(for: image.size, in: bounds))
     }
-
     private func imageRect(for imageSize: CGSize, in bounds: CGRect) -> CGRect {
         guard bounds.width > 0, bounds.height > 0 else { return .zero }
-
         let widthScale = bounds.width / imageSize.width
         let heightScale = bounds.height / imageSize.height
         let scale: CGFloat
-
         switch displayContentMode {
-        case .scaleAspectFit:
-            scale = min(widthScale, heightScale)
-        case .scaleAspectFill:
-            scale = max(widthScale, heightScale)
-        default:
-            return bounds
+        case .scaleAspectFit: scale = min(widthScale, heightScale)
+        case .scaleAspectFill: scale = max(widthScale, heightScale)
+        default: return bounds
         }
-
-        let scaledSize = CGSize(
-            width: imageSize.width * scale,
-            height: imageSize.height * scale
-        )
+        let scaledSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         let originX = bounds.midX - scaledSize.width / 2
         let originY: CGFloat
         switch contentAlignment {
-        case .center:
-            originY = bounds.midY - scaledSize.height / 2
-        case .top:
-            originY = bounds.minY
+        case .center: originY = bounds.midY - scaledSize.height / 2
+        case .top: originY = bounds.minY
         }
         return CGRect(origin: CGPoint(x: originX, y: originY), size: scaledSize)
     }

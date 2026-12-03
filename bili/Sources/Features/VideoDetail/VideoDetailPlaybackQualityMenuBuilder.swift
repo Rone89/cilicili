@@ -4,21 +4,12 @@ enum VideoDetailPlaybackQualityMenuBuilder {
     static func inlineQualityButtonTitle(selectedPlayVariant: PlayVariant?) -> String {
         return selectedPlayVariant?.compactAccessoryTitle ?? "清晰度"
     }
-
-    static func accessoryQualityButtonTitle(
-        selectedPlayVariant: PlayVariant?,
-        isSwitchingPlayQuality: Bool
-    ) -> String {
-        if isSwitchingPlayQuality {
-            return "切换中"
-        }
+    static func accessoryQualityButtonTitle(selectedPlayVariant: PlayVariant?, isSwitchingPlayQuality: Bool) -> String {
+        if isSwitchingPlayQuality { return "切换中" }
         return selectedPlayVariant?.compactAccessoryTitle ?? "清晰度"
     }
-
     static func makeQualityMenuItems(
-        playVariants: [PlayVariant],
-        selectedPlayVariant: PlayVariant?,
-        pendingPlayVariantID: String?,
+        playVariants: [PlayVariant], selectedPlayVariant: PlayVariant?, pendingPlayVariantID: String?,
         isSwitchingPlayQuality: Bool
     ) -> [VideoDetailPlaybackQualityMenuItem] {
         compactQualityVariants(from: playVariants).map { variant in
@@ -33,15 +24,11 @@ enum VideoDetailPlaybackQualityMenuBuilder {
                 systemImage = "circle"
             }
             return VideoDetailPlaybackQualityMenuItem(
-                variant: variant,
-                title: variant.qualityMenuTitle,
+                variant: variant, title: variant.qualityMenuTitle,
                 subtitle: routeSubtitle(for: variant, selectedPlayVariant: selectedPlayVariant),
-                systemImage: systemImage,
-                isDisabled: !variant.isPlayable || isSwitchingPlayQuality
-            )
+                systemImage: systemImage, isDisabled: !variant.isPlayable || isSwitchingPlayQuality)
         }
     }
-
     private static func compactQualityVariants(from playVariants: [PlayVariant]) -> [PlayVariant] {
         var seenQualities = Set<Int>()
         var result = [PlayVariant]()
@@ -51,56 +38,34 @@ enum VideoDetailPlaybackQualityMenuBuilder {
         }
         return result
     }
-
     private static func isPending(
-        _ menuVariant: PlayVariant,
-        pendingPlayVariantID: String?,
-        playVariants: [PlayVariant]
+        _ menuVariant: PlayVariant, pendingPlayVariantID: String?, playVariants: [PlayVariant]
     ) -> Bool {
         guard let pendingPlayVariantID else { return false }
         if pendingPlayVariantID == menuVariant.id { return true }
         return playVariants.first { $0.id == pendingPlayVariantID }?.quality == menuVariant.quality
     }
-
-    private static func routeSubtitle(
-        for menuVariant: PlayVariant,
-        selectedPlayVariant: PlayVariant?
-    ) -> String? {
-        if menuVariant.isAvailabilityPending {
-            return advertisedFormatSubtitle(for: menuVariant)
-        }
+    private static func routeSubtitle(for menuVariant: PlayVariant, selectedPlayVariant: PlayVariant?) -> String? {
+        if menuVariant.isAvailabilityPending { return advertisedFormatSubtitle(for: menuVariant) }
         let isSelectedQuality = selectedPlayVariant?.quality == menuVariant.quality
         let routeVariant = isSelectedQuality ? (selectedPlayVariant ?? menuVariant) : menuVariant
         let isFallbackRoute = isSelectedQuality && selectedPlayVariant?.id != menuVariant.id
         return routeSubtitle(for: routeVariant, isFallbackRoute: isFallbackRoute)
     }
-
     private static func advertisedFormatSubtitle(for variant: PlayVariant) -> String {
         let details = variant.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         return details.isEmpty ? "DASH" : "\(details) · DASH"
     }
-
-    private static func routeSubtitle(
-        for variant: PlayVariant,
-        isFallbackRoute: Bool
-    ) -> String? {
+    private static func routeSubtitle(for variant: PlayVariant, isFallbackRoute: Bool) -> String? {
         guard variant.isPlayable else { return nil }
-        if variant.isProgressiveFastStart {
-            return isFallbackRoute ? "单流兜底" : "单流"
-        }
+        if variant.isProgressiveFastStart { return isFallbackRoute ? "单流兜底" : "单流" }
         guard let videoStream = variant.videoStream else { return "DASH" }
-        if !videoStream.isHardwareDecodingCompatibleVideo {
-            return isFallbackRoute ? "软解兜底" : "软解 DASH"
-        }
+        if !videoStream.isHardwareDecodingCompatibleVideo { return isFallbackRoute ? "软解兜底" : "软解 DASH" }
         switch videoStream.videoCodecFamily {
-        case .h264:
-            return isFallbackRoute ? "H.264 兜底" : "H.264 DASH"
-        case .hevc:
-            return isFallbackRoute ? "HEVC 兜底" : "硬解 DASH"
-        case .av1:
-            return isFallbackRoute ? "AV1 兜底" : "AV1 DASH"
-        case .unknown:
-            return isFallbackRoute ? "编码兜底" : "硬解 DASH"
+        case .h264: return isFallbackRoute ? "H.264 兜底" : "H.264 DASH"
+        case .hevc: return isFallbackRoute ? "HEVC 兜底" : "硬解 DASH"
+        case .av1: return isFallbackRoute ? "AV1 兜底" : "AV1 DASH"
+        case .unknown: return isFallbackRoute ? "编码兜底" : "硬解 DASH"
         }
     }
 }

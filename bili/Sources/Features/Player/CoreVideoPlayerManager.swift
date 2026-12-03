@@ -21,14 +21,12 @@ struct VideoPlayerProgress: Equatable, Sendable {
     let bufferedRanges: [PlayerBufferedRange]
 }
 
-@MainActor
-protocol VideoPlayerProtocol: AnyObject {
+@MainActor protocol VideoPlayerProtocol: AnyObject {
     var state: VideoPlayerState { get }
     var diagnostics: PlayerEngineDiagnostics { get }
     var onStateChange: (@MainActor (VideoPlayerState) -> Void)? { get set }
     var onProgressUpdate: (@MainActor (VideoPlayerProgress) -> Void)? { get set }
     var onFirstFrame: (@MainActor (TimeInterval) -> Void)? { get set }
-
     func attachSurface(_ surface: UIView)
     func detachSurface(_ surface: UIView)
     func prepare(with videoURL: URL, audioURL: URL?) async throws
@@ -39,26 +37,19 @@ protocol VideoPlayerProtocol: AnyObject {
     func stop()
 }
 
-@MainActor
-class RenderingEngineVideoPlayerAdapter: VideoPlayerProtocol {
+@MainActor class RenderingEngineVideoPlayerAdapter: VideoPlayerProtocol {
     private let engine: PlayerRenderingEngine
     private var progressTask: Task<Void, Never>?
     private var preparedSource: PlayerStreamSource?
     private(set) var state: VideoPlayerState = .idle
-
     var onStateChange: (@MainActor (VideoPlayerState) -> Void)?
     var onProgressUpdate: (@MainActor (VideoPlayerProgress) -> Void)?
     var onFirstFrame: (@MainActor (TimeInterval) -> Void)?
-
-    var diagnostics: PlayerEngineDiagnostics {
-        engine.diagnostics
-    }
-
+    var diagnostics: PlayerEngineDiagnostics { engine.diagnostics }
     init(engine: PlayerRenderingEngine) {
         self.engine = engine
         bindEngine()
     }
-
     deinit {
         progressTask?.cancel()
         Task { @MainActor [engine] in
@@ -69,59 +60,35 @@ class RenderingEngineVideoPlayerAdapter: VideoPlayerProtocol {
             engine.stop()
         }
     }
-
-    func attachSurface(_ surface: UIView) {
-        engine.attachSurface(surface)
-    }
-
-    func detachSurface(_ surface: UIView) {
-        engine.detachSurface(surface)
-    }
-
+    func attachSurface(_ surface: UIView) { engine.attachSurface(surface) }
+    func detachSurface(_ surface: UIView) { engine.detachSurface(surface) }
     func prepare(with videoURL: URL, audioURL: URL?) async throws {
         let source = PlayerStreamSource(
-            metricsID: UUID().uuidString,
-            videoURL: videoURL,
-            audioURL: audioURL,
-            videoStream: nil,
-            audioStream: nil,
-            alternateVideoRenditions: [],
-            referer: "https://www.bilibili.com",
+            metricsID: UUID().uuidString, videoURL: videoURL, audioURL: audioURL, videoStream: nil, audioStream: nil,
+            alternateVideoRenditions: [], referer: "https://www.bilibili.com",
             httpHeaders: BiliHLSManifestBuilder.httpHeaders(referer: "https://www.bilibili.com"),
-            title: videoURL.lastPathComponent,
-            durationHint: nil,
-            isLiveStream: false,
-            isLiveHLS: false,
-            liveHLSFormat: nil,
-            resumeTime: 0,
-            dynamicRange: .sdr,
-            cdnPreference: .automatic
-        )
+            title: videoURL.lastPathComponent, durationHint: nil, isLiveStream: false, isLiveHLS: false,
+            liveHLSFormat: nil, resumeTime: 0, dynamicRange: .sdr, cdnPreference: .automatic)
         try await prepare(source: source)
     }
-
     func prepare(source: PlayerStreamSource) async throws {
         preparedSource = source
         publishState(.preparing)
         try await engine.prepare(source: source)
         publishState(.ready)
     }
-
     func play() {
         engine.play()
         startProgressReporting()
     }
-
     func pause() {
         engine.pause()
         publishProgress()
     }
-
     func seek(to time: TimeInterval) {
         _ = engine.seek(toTime: time)
         publishProgress()
     }
-
     func stop() {
         progressTask?.cancel()
         progressTask = nil
@@ -129,7 +96,6 @@ class RenderingEngineVideoPlayerAdapter: VideoPlayerProtocol {
         engine.stop()
         publishState(.idle)
     }
-
     private func bindEngine() {
         engine.onPlaybackStateChange = { [weak self] state in
             guard let self else { return }
@@ -140,22 +106,18 @@ class RenderingEngineVideoPlayerAdapter: VideoPlayerProtocol {
             self.onFirstFrame?(time)
         }
     }
-
     private func publishState(_ nextState: VideoPlayerState) {
         guard state != nextState else { return }
         state = nextState
         onStateChange?(nextState)
         switch nextState {
-        case .playing:
-            startProgressReporting()
+        case .playing: startProgressReporting()
         case .idle, .ended, .failed:
             progressTask?.cancel()
             progressTask = nil
-        case .preparing, .ready, .buffering, .paused:
-            break
+        case .preparing, .ready, .buffering, .paused: break
         }
     }
-
     private func startProgressReporting() {
         guard progressTask == nil else { return }
         progressTask = Task { @MainActor [weak self] in
@@ -165,64 +127,37 @@ class RenderingEngineVideoPlayerAdapter: VideoPlayerProtocol {
             }
         }
     }
-
     private func publishProgress() {
         let snapshot = engine.snapshot(durationHint: preparedSource?.durationHint)
         let progress = VideoPlayerProgress(
-            currentTime: snapshot.currentTime ?? 0,
-            duration: snapshot.duration,
-            isPlaying: snapshot.isPlaying,
-            bufferedRanges: snapshot.bufferedRanges
-        )
+            currentTime: snapshot.currentTime ?? 0, duration: snapshot.duration, isPlaying: snapshot.isPlaying,
+            bufferedRanges: snapshot.bufferedRanges)
         onProgressUpdate?(progress)
     }
-
     private static func mapEngineState(_ state: PlayerEnginePlaybackState) -> VideoPlayerState {
         switch state {
-        case .idle:
-            return .idle
-        case .preparing:
-            return .preparing
-        case .ready:
-            return .ready
-        case .buffering:
-            return .buffering
-        case .playing:
-            return .playing
-        case .paused:
-            return .paused
-        case .ended:
-            return .ended
-        case .failed(let message):
-            return .failed(message)
+        case .idle: return .idle
+        case .preparing: return .preparing
+        case .ready: return .ready
+        case .buffering: return .buffering
+        case .playing: return .playing
+        case .paused: return .paused
+        case .ended: return .ended
+        case .failed(let message): return .failed(message)
         }
     }
 }
 
-@MainActor
-final class AVPlayerAdapter: RenderingEngineVideoPlayerAdapter {
-    init() {
-        super.init(engine: AVPlayerHLSBridgeEngine())
-    }
+@MainActor final class AVPlayerAdapter: RenderingEngineVideoPlayerAdapter {
+    init() { super.init(engine: AVPlayerHLSBridgeEngine()) }
 }
 
-@MainActor
-final class CoreVideoPlayerManager {
+@MainActor final class CoreVideoPlayerManager {
     static let shared = CoreVideoPlayerManager()
-
     private var activePlayer: VideoPlayerProtocol?
-
-    func makePlayer() -> VideoPlayerProtocol {
-        AVPlayerAdapter()
-    }
-
-    func makeRenderingEngine() -> PlayerRenderingEngine {
-        AVPlayerHLSBridgeEngine()
-    }
-
-    func installPlayer(
-        on surface: UIView? = nil
-    ) -> VideoPlayerProtocol {
+    func makePlayer() -> VideoPlayerProtocol { AVPlayerAdapter() }
+    func makeRenderingEngine() -> PlayerRenderingEngine { AVPlayerHLSBridgeEngine() }
+    func installPlayer(on surface: UIView? = nil) -> VideoPlayerProtocol {
         let player = makePlayer()
         if let surface {
             activePlayer?.detachSurface(surface)
@@ -232,16 +167,11 @@ final class CoreVideoPlayerManager {
         activePlayer = player
         return player
     }
-
     nonisolated static func selectBestStream(
-        from streams: [DashStream],
-        preference: VideoCodecPreference,
+        from streams: [DashStream], preference: VideoCodecPreference,
         supportsAV1HardwareDecode: Bool = PlaybackCodecPolicy.canDecodeAV1
     ) -> DashStream? {
         DashStreamDispatcher.selectBestStream(
-            from: streams,
-            preference: preference,
-            supportsAV1HardwareDecode: supportsAV1HardwareDecode
-        )
+            from: streams, preference: preference, supportsAV1HardwareDecode: supportsAV1HardwareDecode)
     }
 }

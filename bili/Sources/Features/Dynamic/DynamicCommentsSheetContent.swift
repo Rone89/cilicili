@@ -11,36 +11,18 @@ struct DynamicCommentsSheetContent: View {
     var showsInlineComposer: Bool = true
     var openCommentComposer: (() -> Void)? = nil
     var replyToComment: ((Comment, Comment) -> Void)? = nil
-
-    private var resolvedDividerHorizontalPadding: CGFloat {
-        dividerHorizontalPadding ?? contentHorizontalPadding
-    }
-
+    private var resolvedDividerHorizontalPadding: CGFloat { dividerHorizontalPadding ?? contentHorizontalPadding }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             DynamicCommentsHeader(
-                selectedSort: Binding(
-                    get: { viewModel.selectedSort },
-                    set: selectSort
-                ),
-                canCompose: viewModel.canLoadComments,
-                showsInlineComposer: showsInlineComposer,
-                commentCount: viewModel.displayedReplyCount,
-                openCommentComposer: openCommentComposer
-            )
-            .padding(.horizontal, contentHorizontalPadding)
-            .padding(.top, 4)
-            .padding(.bottom, 6)
-
+                selectedSort: Binding(get: { viewModel.selectedSort }, set: selectSort),
+                canCompose: viewModel.canLoadComments, showsInlineComposer: showsInlineComposer,
+                commentCount: viewModel.displayedReplyCount, openCommentComposer: openCommentComposer
+            ).padding(.horizontal, contentHorizontalPadding).padding(.top, 4).padding(.bottom, 6)
             DynamicCommentsListContent(
-                viewModel: viewModel,
-                highlightedCommentID: highlightedCommentID,
-                showReplies: showReplies,
-                showReplyInThread: showReplyInThread,
-                contentHorizontalPadding: contentHorizontalPadding,
-                dividerHorizontalPadding: resolvedDividerHorizontalPadding,
-                replyToComment: replyToComment
-            )
+                viewModel: viewModel, highlightedCommentID: highlightedCommentID, showReplies: showReplies,
+                showReplyInThread: showReplyInThread, contentHorizontalPadding: contentHorizontalPadding,
+                dividerHorizontalPadding: resolvedDividerHorizontalPadding, replyToComment: replyToComment)
         }
     }
 }

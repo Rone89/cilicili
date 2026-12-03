@@ -1,9 +1,7 @@
 import Foundation
 
 extension VideoDetailViewModel {
-    func refreshDetailMetadata(
-        preserving confirmation: VideoDetailInteractionMutationConfirmation? = nil
-    ) async {
+    func refreshDetailMetadata(preserving confirmation: VideoDetailInteractionMutationConfirmation? = nil) async {
         let bvid = detail.bvid
         let aid = detail.aid
         do {
@@ -11,13 +9,10 @@ extension VideoDetailViewModel {
             guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
             detail = updated
             syncCommentsRenderStore()
-            if selectedCID == nil {
-                selectedCID = updated.pages?.first?.cid ?? updated.cid
-            }
+            if selectedCID == nil { selectedCID = updated.pages?.first?.cid ?? updated.cid }
         } catch {
             // Interaction already succeeded, so stale stat counts should not block the UI update.
         }
-
         guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
         await loadUploaderProfile(bvid: bvid, aid: aid)
         guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }

@@ -8,8 +8,7 @@ import UIKit
 ///
 /// 页面结构、播放器挂载和旋转恢复路径与视频详情保持一致；直播专属的
 /// 拉流、清晰度、线路和弹幕仍由 `LiveRoomViewModel` 与 surface host 管理。
-@MainActor
-final class LiveRoomShellViewController: UIViewController {
+@MainActor final class LiveRoomShellViewController: UIViewController {
     private let viewModel: LiveRoomViewModel
     private let dependencies: AppDependencies
     private let onSystemChromeVisibilityChange: (Bool) -> Void
@@ -52,97 +51,55 @@ final class LiveRoomShellViewController: UIViewController {
         gesture.cancelsTouchesInView = false
         return gesture
     }()
-
     private lazy var playerSurfaceController: PlayerSurfaceController = {
         PlayerSurfaceController(
-            parentViewController: self,
-            containerView: playerContainer,
+            parentViewController: self, containerView: playerContainer,
             makeHost: { [weak self] playerViewModel in
                 guard let self, !self.viewModel.didTransferToSystemMiniPlayer else { return nil }
                 return LiveRoomSurfaceHost(
-                    playerViewModel: playerViewModel,
-                    viewModel: self.viewModel,
-                    dependencies: self.dependencies,
-                    onRequestFullscreen: { [weak self] _ in
-                        self?.requestFullscreen()
-                    },
-                    onExitFullscreen: { [weak self] _ in
-                        self?.requestExitFullscreen()
-                    },
+                    playerViewModel: playerViewModel, viewModel: self.viewModel, dependencies: self.dependencies,
+                    onRequestFullscreen: { [weak self] _ in self?.requestFullscreen() },
+                    onExitFullscreen: { [weak self] _ in self?.requestExitFullscreen() },
                     onOpenAnchorProfile: { [weak self] owner in
                         guard let self else { return }
                         self.setPortraitFullscreen(false)
                         self.onOpenAnchorProfile(owner)
-                    }
-                )
+                    })
             },
             onActivePlayerChange: { [weak self] playerViewModel in
                 self?.observeActivePlayerPresentationSize(playerViewModel)
-            }
-        )
+            })
     }()
-
     init(
-        viewModel: LiveRoomViewModel,
-        dependencies: AppDependencies,
-        usesTransparentNavigationBar: Bool,
-        onSystemChromeVisibilityChange: @escaping (Bool) -> Void,
-        onOpenAnchorProfile: @escaping (VideoOwner) -> Void
+        viewModel: LiveRoomViewModel, dependencies: AppDependencies, usesTransparentNavigationBar: Bool,
+        onSystemChromeVisibilityChange: @escaping (Bool) -> Void, onOpenAnchorProfile: @escaping (VideoOwner) -> Void
     ) {
         let contentState = LiveRoomShellContentView.State(
-            chatStore: viewModel.liveDanmakuRenderStore,
-            rotationState: viewModel.liveRotationSurfaceAlignmentState
-        )
+            chatStore: viewModel.liveDanmakuRenderStore, rotationState: viewModel.liveRotationSurfaceAlignmentState)
         self.viewModel = viewModel
         self.dependencies = dependencies
         self.onSystemChromeVisibilityChange = onSystemChromeVisibilityChange
         self.onOpenAnchorProfile = onOpenAnchorProfile
         self.usesTransparentNavigationBar = usesTransparentNavigationBar
         self.contentState = contentState
-        self.backdropHost = UIHostingController(
-            rootView: LiveRoomVisualBackdrop()
-        )
+        self.backdropHost = UIHostingController(rootView: LiveRoomVisualBackdrop())
         self.contentHost = UIHostingController(
             rootView: LiveRoomShellContentView(
-                viewModel: viewModel,
-                state: contentState,
-                onOpenAnchorProfile: onOpenAnchorProfile
-            )
-        )
-        self.loadingHost = UIHostingController(
-            rootView: LiveRoomShellLoadingOverlay(viewModel: viewModel)
-        )
+                viewModel: viewModel, state: contentState, onOpenAnchorProfile: onOpenAnchorProfile))
+        self.loadingHost = UIHostingController(rootView: LiveRoomShellLoadingOverlay(viewModel: viewModel))
         super.init(nibName: nil, bundle: nil)
     }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        AppOrientationLock.supportedOrientations
-    }
-
-    override var prefersStatusBarHidden: Bool {
-        hidesSystemChrome
-    }
-
-    override var preferredStatusBarStyle: UIStatusBarStyle {
-        .lightContent
-    }
-
-    override var prefersHomeIndicatorAutoHidden: Bool {
-        hidesSystemChrome
-    }
-
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { AppOrientationLock.supportedOrientations }
+    override var prefersStatusBarHidden: Bool { hidesSystemChrome }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var prefersHomeIndicatorAutoHidden: Bool { hidesSystemChrome }
     override func viewDidLoad() {
         super.viewDidLoad()
         applyAppearanceMode(dependencies.libraryStore.appearanceMode)
         view.backgroundColor = .systemGroupedBackground
         view.addGestureRecognizer(verticalCollapsePanGesture)
         playerContainer.backgroundColor = .black
-
         backdropHost.view.backgroundColor = .systemGroupedBackground
         backdropHost.view.isOpaque = true
         backdropHost.view.isUserInteractionEnabled = false
@@ -154,47 +111,30 @@ final class LiveRoomShellViewController: UIViewController {
             contentHost.safeAreaRegions = []
             loadingHost.safeAreaRegions = []
         }
-
         addChild(backdropHost)
         view.addSubview(backdropHost.view)
         backdropHost.didMove(toParent: self)
-
         addChild(contentHost)
         view.addSubview(contentHost.view)
         contentHost.didMove(toParent: self)
-
         view.addSubview(playerContainer)
         addChild(loadingHost)
         playerContainer.addSubview(loadingHost.view)
         loadingHost.didMove(toParent: self)
-
-        viewModel.$playerViewModel
-            .receive(on: RunLoop.main)
-            .sink { [weak self] playerViewModel in
-                self?.loadingHost.view.isUserInteractionEnabled = playerViewModel == nil
-            }
-            .store(in: &cancellables)
-
-        dependencies.libraryStore.$appearanceMode
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] mode in
-                self?.applyAppearanceMode(mode)
-            }
-            .store(in: &cancellables)
-
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
-            (viewController: LiveRoomShellViewController, _) in
+        viewModel.$playerViewModel.receive(on: RunLoop.main).sink { [weak self] playerViewModel in
+            self?.loadingHost.view.isUserInteractionEnabled = playerViewModel == nil
+        }.store(in: &cancellables)
+        dependencies.libraryStore.$appearanceMode.removeDuplicates().receive(on: RunLoop.main).sink {
+            [weak self] mode in self?.applyAppearanceMode(mode)
+        }.store(in: &cancellables)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (viewController: LiveRoomShellViewController, _) in
             viewController.updatePlaybackSystemChrome()
         }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
-            (viewController: LiveRoomShellViewController, _) in
-            viewController.view.setNeedsLayout()
+            (viewController: LiveRoomShellViewController, _) in viewController.view.setNeedsLayout()
         }
-
         bindPlayerSurface()
     }
-
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isViewActive = true
@@ -203,11 +143,8 @@ final class LiveRoomShellViewController: UIViewController {
         enterInitialPortraitFullscreenIfNeeded()
         restoreSystemBackGestures()
         restoreSystemBackGesturesSoon()
-        if usesTransparentNavigationBar {
-            navigationBarTouchPassthrough.begin(in: navigationController)
-        }
+        if usesTransparentNavigationBar { navigationBarTouchPassthrough.begin(in: navigationController) }
     }
-
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         restoreNavigationBarInteraction()
@@ -219,7 +156,6 @@ final class LiveRoomShellViewController: UIViewController {
         rotationFrameProbe.cancel()
         AppOrientationLock.restorePortrait(in: view.window?.windowScene)
     }
-
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         isViewActive = false
@@ -229,25 +165,13 @@ final class LiveRoomShellViewController: UIViewController {
         playerSurfaceController.cancelRotationChromePrewarm()
         AppOrientationLock.restorePortrait(in: view.window?.windowScene)
     }
-
-    func restoreNavigationBarInteraction() {
-        navigationBarTouchPassthrough.end()
-    }
-
+    func restoreNavigationBarInteraction() { navigationBarTouchPassthrough.end() }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if isSystemRotationTransitioning {
-            applyRotationSurfaceLayout()
-        } else {
-            applyLayout()
-        }
+        if isSystemRotationTransitioning { applyRotationSurfaceLayout() } else { applyLayout() }
         restoreSystemBackGestures()
     }
-
-    override func viewWillTransition(
-        to size: CGSize,
-        with coordinator: UIViewControllerTransitionCoordinator
-    ) {
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         let toLandscape = size.width > size.height
         let targetUsesLandscapeFullscreen = usesLandscapeLiveFullscreen(forLandscape: toLandscape)
@@ -257,27 +181,18 @@ final class LiveRoomShellViewController: UIViewController {
         cancelDeferredLiveRenderRelease()
         playerSurfaceController.cancelRotationChromePrewarm()
         lastRotationSurfaceLayoutSize = nil
-        startRotationFrameProbe(
-            toLandscape: toLandscape,
-            coordinator: coordinator
-        )
+        startRotationFrameProbe(toLandscape: toLandscape, coordinator: coordinator)
         PlaybackDetailPerformanceMonitor.shared.mark(
-            .fullscreenTransitionStarted,
-            context: performanceContext,
-            detail: "to=\(toLandscape ? "landscape" : "portrait")"
-        )
-
+            .fullscreenTransitionStarted, context: performanceContext,
+            detail: "to=\(toLandscape ? "landscape" : "portrait")")
         let rotationPolicy = LiveRotationSurfaceStabilityPolicy()
         let retainsChromeTree = rotationPolicy.retainsChromeTree()
         // Both directions must keep the live chat host out of the system
         // transaction. On landscape -> portrait, revealing it here used to
         // re-layout the blurred background and chat list on rotation frames.
-        contentHost.view.isHidden = rotationPolicy.hidesContentHost(
-            duringTransitionToLandscape: toLandscape
-        )
+        contentHost.view.isHidden = rotationPolicy.hidesContentHost(duringTransitionToLandscape: toLandscape)
         contentHost.view.isUserInteractionEnabled = rotationPolicy.allowsContentHostInteraction(
-            duringTransitionToLandscape: toLandscape
-        )
+            duringTransitionToLandscape: toLandscape)
         isSystemRotationTransitioning = true
         contentState.setChatUpdatesDeferred(true)
         viewModel.liveDanmakuRenderStore.setRenderedUpdatesDeferred(true)
@@ -286,68 +201,46 @@ final class LiveRoomShellViewController: UIViewController {
         playerSurfaceController.setLandscape(targetUsesLandscapeFullscreen)
         playerSurfaceController.setPortraitFullscreen(isPortraitFullscreen)
         rotationFrameProbe.mark("旋转开始：目标方向控件已预热")
-
-        coordinator.animate(alongsideTransition: { [weak self] _ in
-            guard let self else { return }
-            self.rotationFrameProbe.mark("系统动画布局开始")
-            self.applyRotationSurfaceLayout(forBoundsSize: size)
-            self.playerContainer.layoutIfNeeded()
-            self.refreshSurfaceLayoutImmediately()
-            self.setNeedsStatusBarAppearanceUpdate()
-            self.setNeedsUpdateOfHomeIndicatorAutoHidden()
-            self.rotationFrameProbe.mark("系统动画布局完成")
-        }, completion: { [weak self] _ in
-            guard let self, self.rotationGeneration == generation else { return }
-            self.finishSystemRotation(toLandscape: toLandscape, generation: generation)
-        })
+        coordinator.animate(
+            alongsideTransition: { [weak self] _ in
+                guard let self else { return }
+                self.rotationFrameProbe.mark("系统动画布局开始")
+                self.applyRotationSurfaceLayout(forBoundsSize: size)
+                self.playerContainer.layoutIfNeeded()
+                self.refreshSurfaceLayoutImmediately()
+                self.setNeedsStatusBarAppearanceUpdate()
+                self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                self.rotationFrameProbe.mark("系统动画布局完成")
+            },
+            completion: { [weak self] _ in
+                guard let self, self.rotationGeneration == generation else { return }
+                self.finishSystemRotation(toLandscape: toLandscape, generation: generation)
+            })
     }
-
-    private var isLandscape: Bool {
-        view.bounds.width > view.bounds.height
-    }
-
-    private var usesLandscapeLiveFullscreen: Bool {
-        usesLandscapeLiveFullscreen(forLandscape: isLandscape)
-    }
-
-    private var isLiveFullscreenActive: Bool {
-        usesLandscapeLiveFullscreen || isPortraitFullscreen
-    }
-
-    private var hidesSystemChrome: Bool {
-        isLiveFullscreenActive
-    }
-
+    private var isLandscape: Bool { view.bounds.width > view.bounds.height }
+    private var usesLandscapeLiveFullscreen: Bool { usesLandscapeLiveFullscreen(forLandscape: isLandscape) }
+    private var isLiveFullscreenActive: Bool { usesLandscapeLiveFullscreen || isPortraitFullscreen }
+    private var hidesSystemChrome: Bool { isLiveFullscreenActive }
     private var isPortraitLiveVideo: Bool {
-        LiveRoomVideoDetailLayoutPolicy.supportsPortraitFullscreen(
-            videoAspectRatio: actualVideoAspectRatio
-        )
+        LiveRoomVideoDetailLayoutPolicy.supportsPortraitFullscreen(videoAspectRatio: actualVideoAspectRatio)
     }
-
     private func usesLandscapeLiveFullscreen(forLandscape landscape: Bool) -> Bool {
         return LiveRoomVideoDetailLayoutPolicy.usesLandscapeFullscreen(
-            isLandscape: landscape,
-            videoAspectRatio: actualVideoAspectRatio
-        )
+            isLandscape: landscape, videoAspectRatio: actualVideoAspectRatio)
     }
-
     private var performanceContext: PlaybackDetailPerformanceContext {
         .live(roomID: viewModel.roomID, title: viewModel.title)
     }
-
     private func updateOrientationLock() {
         guard isViewActive else { return }
         let scene = view.window?.windowScene
         if isPortraitLiveVideo {
             AppOrientationLock.update(to: .portrait, in: scene)
-            if isLandscape {
-                AppOrientationLock.requestGeometryUpdate(to: .portrait, in: scene)
-            }
+            if isLandscape { AppOrientationLock.requestGeometryUpdate(to: .portrait, in: scene) }
         } else {
             AppOrientationLock.update(to: .allButUpsideDown, in: scene)
         }
     }
-
     private func updatePlaybackSystemChrome() {
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
@@ -357,16 +250,12 @@ final class LiveRoomShellViewController: UIViewController {
             onSystemChromeVisibilityChange(isHidden)
         }
     }
-
     private func applyAppearanceMode(_ mode: AppAppearanceMode) {
         let style: UIUserInterfaceStyle
         switch mode {
-        case .system:
-            style = .unspecified
-        case .light:
-            style = .light
-        case .dark:
-            style = .dark
+        case .system: style = .unspecified
+        case .light: style = .light
+        case .dark: style = .dark
         }
         guard overrideUserInterfaceStyle != style else { return }
         overrideUserInterfaceStyle = style
@@ -375,19 +264,13 @@ final class LiveRoomShellViewController: UIViewController {
         loadingHost.overrideUserInterfaceStyle = style
         setNeedsStatusBarAppearanceUpdate()
     }
-
     private func observeActivePlayerPresentationSize(_ playerViewModel: PlayerStateViewModel?) {
         activePlayerPresentationSizeCancellable = nil
         applyLiveVideoPresentationSize(.zero)
-
         guard let playerViewModel else { return }
-        activePlayerPresentationSizeCancellable = playerViewModel.$videoPresentationSize
-            .receive(on: RunLoop.main)
-            .sink { [weak self] size in
-                self?.applyLiveVideoPresentationSize(size)
-            }
+        activePlayerPresentationSizeCancellable = playerViewModel.$videoPresentationSize.receive(on: RunLoop.main).sink
+        { [weak self] size in self?.applyLiveVideoPresentationSize(size) }
     }
-
     private func applyLiveVideoPresentationSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else {
             // A new quality or route may report zero until it decodes its first frame.
@@ -395,57 +278,42 @@ final class LiveRoomShellViewController: UIViewController {
             actualVideoAspectRatio = nil
             viewModel.liveRotationSurfaceAlignmentState.updatePresentationSize(.zero)
             surfaceVideoAspectRatio = 16.0 / 9.0
-            if isPortraitFullscreen {
-                setPortraitFullscreen(false)
-            }
+            if isPortraitFullscreen { setPortraitFullscreen(false) }
             updateOrientationLock()
-            if isViewLoaded {
-                refreshLivePresentationLayout()
-            }
+            if isViewLoaded { refreshLivePresentationLayout() }
             return
         }
-
         let nextAspectRatio = size.width / size.height
         guard nextAspectRatio.isFinite, nextAspectRatio > 0.1 else { return }
         actualVideoAspectRatio = nextAspectRatio
         viewModel.liveRotationSurfaceAlignmentState.updatePresentationSize(size)
         surfaceVideoAspectRatio = nextAspectRatio
-        if isPortraitFullscreen, !isPortraitLiveVideo {
-            setPortraitFullscreen(false)
-        }
+        if isPortraitFullscreen, !isPortraitLiveVideo { setPortraitFullscreen(false) }
         updateOrientationLock()
         guard isViewLoaded else { return }
         refreshLivePresentationLayout()
         enterInitialPortraitFullscreenIfNeeded()
     }
-
     private func enterInitialPortraitFullscreenIfNeeded() {
         guard isViewActive, !isSystemRotationTransitioning,
-              initialFullscreenPolicy.shouldEnterPortraitFullscreen(videoAspectRatio: actualVideoAspectRatio)
+            initialFullscreenPolicy.shouldEnterPortraitFullscreen(videoAspectRatio: actualVideoAspectRatio)
         else { return }
-
         setPortraitFullscreen(true)
     }
-
     private func refreshLivePresentationLayout() {
         applyLayout()
         updatePlaybackSystemChrome()
     }
-
-    private func applyLayout(
-        forBoundsSize size: CGSize? = nil,
-        publishesContentLayout: Bool = true
-    ) {
+    private func applyLayout(forBoundsSize size: CGSize? = nil, publishesContentLayout: Bool = true) {
         let bounds = CGRect(origin: .zero, size: size ?? view.bounds.size)
         let landscape = bounds.width > bounds.height
         let safeAreaInsets = view.playbackSafeAreaInsets(underTransparentNavigationBar: usesTransparentNavigationBar)
         let safeAreaTop = min(max(safeAreaInsets.top, 0), bounds.height)
         let safeAreaBottom = min(max(safeAreaInsets.bottom, 0), bounds.height)
-        let usesFullscreenLayout = usesLandscapeLiveFullscreen(forLandscape: landscape)
-            || isPortraitFullscreen
-        let headerHeight = usesFullscreenLayout ? 0 : UIFontMetrics(forTextStyle: .subheadline)
-            .scaledValue(for: 56, compatibleWith: traitCollection)
-
+        let usesFullscreenLayout = usesLandscapeLiveFullscreen(forLandscape: landscape) || isPortraitFullscreen
+        let headerHeight =
+            usesFullscreenLayout
+            ? 0 : UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 56, compatibleWith: traitCollection)
         backdropHost.view.frame = bounds
         if usesFullscreenLayout {
             contentHost.view.frame = bounds
@@ -454,52 +322,31 @@ final class LiveRoomShellViewController: UIViewController {
             let duoFoldedBounds = AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
                 containerBounds: bounds,
                 safeAreaInsets: EdgeInsets(
-                    top: safeAreaTop,
-                    leading: safeAreaInsets.left,
-                    bottom: safeAreaBottom,
-                    trailing: safeAreaInsets.right
-                )
-            )
-            let stageBounds = if let duoFoldedBounds {
-                CGRect(
-                    x: duoFoldedBounds.minX,
-                    y: bounds.minY,
-                    width: duoFoldedBounds.width,
-                    height: bounds.height
-                )
-            } else {
-                bounds
-            }
+                    top: safeAreaTop, leading: safeAreaInsets.left, bottom: safeAreaBottom,
+                    trailing: safeAreaInsets.right))
+            let stageBounds =
+                if let duoFoldedBounds {
+                    CGRect(x: duoFoldedBounds.minX, y: bounds.minY, width: duoFoldedBounds.width, height: bounds.height)
+                } else { bounds }
             contentHost.view.frame = stageBounds
             playerContainer.frame = liveRoomPlayerFrame(
-                in: stageBounds,
-                safeAreaTop: safeAreaTop,
-                safeAreaBottom: safeAreaBottom
-            )
+                in: stageBounds, safeAreaTop: safeAreaTop, safeAreaBottom: safeAreaBottom)
         }
         if publishesContentLayout {
             let effectiveContentBounds = contentHost.view.frame.size
             contentState.update(
-                layoutWidth: effectiveContentBounds.width,
-                layoutHeight: effectiveContentBounds.height,
+                layoutWidth: effectiveContentBounds.width, layoutHeight: effectiveContentBounds.height,
                 topSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaTop,
-                bottomSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaBottom,
-                roomHeaderHeight: 0,
-                playerHeight: !usesFullscreenLayout
-                    ? playerContainer.bounds.height
-                    : 0
-            )
+                bottomSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaBottom, roomHeaderHeight: 0,
+                playerHeight: !usesFullscreenLayout ? playerContainer.bounds.height : 0)
         }
         loadingHost.view.frame = playerContainer.bounds
-        updateSurfaceLayout(
-            usesLandscapeChrome: usesLandscapeLiveFullscreen(forLandscape: landscape)
-        )
+        updateSurfaceLayout(usesLandscapeChrome: usesLandscapeLiveFullscreen(forLandscape: landscape))
         if !isSystemRotationTransitioning {
             contentHost.view.isHidden = usesFullscreenLayout
             contentHost.view.isUserInteractionEnabled = !usesFullscreenLayout
         }
     }
-
     /// During a system rotation the native video surface needs fresh geometry,
     /// while the hidden SwiftUI chat hierarchy must not receive layout state.
     private func applyRotationSurfaceLayout(forBoundsSize size: CGSize? = nil) {
@@ -508,62 +355,37 @@ final class LiveRoomShellViewController: UIViewController {
         lastRotationSurfaceLayoutSize = resolvedSize
         applyLayout(forBoundsSize: resolvedSize, publishesContentLayout: false)
     }
-
-    private func liveRoomPlayerFrame(
-        in bounds: CGRect,
-        safeAreaTop: CGFloat,
-        safeAreaBottom: CGFloat
-    ) -> CGRect {
+    private func liveRoomPlayerFrame(in bounds: CGRect, safeAreaTop: CGFloat, safeAreaBottom: CGFloat) -> CGRect {
         let aspectRatio = actualVideoAspectRatio ?? (16.0 / 9.0)
         let minimumHeight = VideoDetailShellLayout.minimumPlayerHeight(
-            forWidth: bounds.width,
-            isPlaybackActive: true,
-            videoAspectRatio: aspectRatio
-        )
+            forWidth: bounds.width, isPlaybackActive: true, videoAspectRatio: aspectRatio)
         let rawExpanded = VideoDetailShellLayout.expandedPlayerHeight(
-            bounds: bounds.size,
-            videoAspectRatio: aspectRatio
-        )
+            bounds: bounds.size, videoAspectRatio: aspectRatio)
         let maxAllowedHeight = max(minimumHeight, bounds.height - safeAreaTop - safeAreaBottom - 160)
         let expandedHeight = min(max(rawExpanded, minimumHeight), maxAllowedHeight)
         let maxCollapse = max(expandedHeight - minimumHeight, 0)
         verticalPlayerCollapseDelta = min(max(verticalPlayerCollapseDelta, 0), maxCollapse)
         let height = max(minimumHeight, expandedHeight - verticalPlayerCollapseDelta)
-        return CGRect(
-            x: bounds.minX,
-            y: bounds.minY + safeAreaTop,
-            width: bounds.width,
-            height: height
-        )
+        return CGRect(x: bounds.minX, y: bounds.minY + safeAreaTop, width: bounds.width, height: height)
     }
-
-    @objc
-    private func handleVerticalCollapsePan(_ gesture: UIPanGestureRecognizer) {
+    @objc private func handleVerticalCollapsePan(_ gesture: UIPanGestureRecognizer) {
         guard !(isPortraitFullscreen || usesLandscapeLiveFullscreen) else { return }
         let bounds = view.bounds
         let aspectRatio = actualVideoAspectRatio ?? (16.0 / 9.0)
         let minimumHeight = VideoDetailShellLayout.minimumPlayerHeight(
-            forWidth: bounds.width,
-            isPlaybackActive: true,
-            videoAspectRatio: aspectRatio
-        )
+            forWidth: bounds.width, isPlaybackActive: true, videoAspectRatio: aspectRatio)
         let safeTop = view.safeAreaInsets.top
         let safeBottom = view.safeAreaInsets.bottom
         let rawExpanded = VideoDetailShellLayout.expandedPlayerHeight(
-            bounds: bounds.size,
-            videoAspectRatio: aspectRatio
-        )
+            bounds: bounds.size, videoAspectRatio: aspectRatio)
         let maxAllowedHeight = max(minimumHeight, bounds.height - safeTop - safeBottom - 160)
         let expandedHeight = min(max(rawExpanded, minimumHeight), maxAllowedHeight)
         let maxCollapse = max(expandedHeight - minimumHeight, 0)
         guard maxCollapse > 1 else { return }
-
         let translationY = gesture.translation(in: view).y
         let velocityY = gesture.velocity(in: view).y
-
         switch gesture.state {
-        case .began:
-            panStartCollapseDelta = verticalPlayerCollapseDelta
+        case .began: panStartCollapseDelta = verticalPlayerCollapseDelta
         case .changed:
             verticalPlayerCollapseDelta = min(max(panStartCollapseDelta - translationY, 0), maxCollapse)
             applyLayout(forBoundsSize: view.bounds.size, publishesContentLayout: true)
@@ -580,27 +402,19 @@ final class LiveRoomShellViewController: UIViewController {
                 self.applyLayout(forBoundsSize: self.view.bounds.size, publishesContentLayout: true)
                 self.view.layoutIfNeeded()
             }
-        default:
-            break
+        default: break
         }
     }
-
     private func bindPlayerSurface() {
-        viewModel.onPrepareSurfaceForMiniPlayerTransfer = { [weak self] in
-            self?.prepareForSystemMiniPlayerTransfer()
-        }
+        viewModel.onPrepareSurfaceForMiniPlayerTransfer = { [weak self] in self?.prepareForSystemMiniPlayerTransfer() }
         guard !viewModel.didTransferToSystemMiniPlayer else {
             playerSurfaceController.tearDownAndReleaseHost(lockForTransfer: true)
             return
         }
         playerSurfaceController.bind(
             to: viewModel.playbackSession,
-            layout: currentSurfaceLayout(
-                usesLandscapeChrome: usesLandscapeLiveFullscreen
-            )
-        )
+            layout: currentSurfaceLayout(usesLandscapeChrome: usesLandscapeLiveFullscreen))
     }
-
     func prepareForSystemMiniPlayerTransfer() {
         activePlayerPresentationSizeCancellable = nil
         if let snapshot = viewModel.playerViewModel?.makePlaybackTransitionSnapshot() {
@@ -614,58 +428,35 @@ final class LiveRoomShellViewController: UIViewController {
         }
         playerSurfaceController.tearDownAndReleaseHost(lockForTransfer: true)
     }
-
     func dismantleSurfaceHostIfNeeded() {
         playerSurfaceController.tearDownAndReleaseHost(lockForTransfer: viewModel.didTransferToSystemMiniPlayer)
     }
-
     private func currentSurfaceLayout(usesLandscapeChrome: Bool) -> PlayerSurfaceLayout {
         PlayerSurfaceLayout(
-            frame: playerContainer.bounds,
-            videoAspectRatio: surfaceVideoAspectRatio,
-            videoGravity: .resizeAspect,
-            usesLandscapeChrome: usesLandscapeChrome,
-            usesPortraitFullscreen: isPortraitFullscreen,
-            isTransitioning: isSystemRotationTransitioning
-        )
+            frame: playerContainer.bounds, videoAspectRatio: surfaceVideoAspectRatio, videoGravity: .resizeAspect,
+            usesLandscapeChrome: usesLandscapeChrome, usesPortraitFullscreen: isPortraitFullscreen,
+            isTransitioning: isSystemRotationTransitioning)
     }
-
     private func updateSurfaceLayout(usesLandscapeChrome: Bool) {
-        playerSurfaceController.updateLayout(
-            currentSurfaceLayout(usesLandscapeChrome: usesLandscapeChrome)
-        )
+        playerSurfaceController.updateLayout(currentSurfaceLayout(usesLandscapeChrome: usesLandscapeChrome))
     }
-
     private func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool = false) {
-        playerSurfaceController.setBareSurfaceTransitionActive(
-            active,
-            retainsChromeTree: active && retainsChromeTree
-        )
+        playerSurfaceController.setBareSurfaceTransitionActive(active, retainsChromeTree: active && retainsChromeTree)
     }
-
-    private func refreshSurfaceLayoutImmediately() {
-        playerSurfaceController.refreshLayoutImmediately()
-    }
-
+    private func refreshSurfaceLayoutImmediately() { playerSurfaceController.refreshLayoutImmediately() }
     private func requestFullscreen() {
-        switch LiveRoomVideoDetailLayoutPolicy.fullscreenMode(
-            videoAspectRatio: actualVideoAspectRatio
-        ) {
-        case .portrait:
-            setPortraitFullscreen(true)
+        switch LiveRoomVideoDetailLayoutPolicy.fullscreenMode(videoAspectRatio: actualVideoAspectRatio) {
+        case .portrait: setPortraitFullscreen(true)
         case .landscape:
             let scene = view.window?.windowScene
             let target = VideoDetailRotationPolicy().preferredLandscapeInterfaceOrientation(
                 currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
-                deviceOrientation: UIDevice.current.orientation
-            )
+                deviceOrientation: UIDevice.current.orientation)
             AppOrientationLock.update(to: .allButUpsideDown, in: scene)
             AppOrientationLock.requestGeometryUpdate(to: target, in: scene)
-        case .unavailable:
-            return
+        case .unavailable: return
         }
     }
-
     private func requestExitFullscreen() {
         if isPortraitFullscreen {
             setPortraitFullscreen(false)
@@ -675,45 +466,33 @@ final class LiveRoomShellViewController: UIViewController {
             AppOrientationLock.requestGeometryUpdate(to: .portrait, in: scene)
         }
     }
-
     private func setPortraitFullscreen(_ active: Bool) {
         guard isPortraitFullscreen != active else { return }
         guard !active || isPortraitLiveVideo else { return }
-
         isPortraitFullscreen = active
         playerSurfaceController.setPortraitFullscreen(active)
         updatePlaybackSystemChrome()
         UIView.animate(
-            withDuration: PlaybackDetailRotationTiming.portraitFullscreenDuration,
-            delay: 0,
-            options: [.curveEaseInOut]
+            withDuration: PlaybackDetailRotationTiming.portraitFullscreenDuration, delay: 0, options: [.curveEaseInOut]
         ) {
             self.applyLayout()
             self.setNeedsStatusBarAppearanceUpdate()
             self.setNeedsUpdateOfHomeIndicatorAutoHidden()
         }
     }
-
-    private func startRotationFrameProbe(
-        toLandscape: Bool,
-        coordinator: UIViewControllerTransitionCoordinator
-    ) {
+    private func startRotationFrameProbe(toLandscape: Bool, coordinator: UIViewControllerTransitionCoordinator) {
         guard dependencies.libraryStore.videoRotationFrameReportOverlayEnabled else { return }
         let roomID = viewModel.roomID
         guard roomID > 0 else { return }
         rotationProbeGeneration &+= 1
         let durationMs = Int((coordinator.transitionDuration * 1000).rounded())
         rotationFrameProbe.start(
-            metricsID: "live-\(roomID)",
-            title: viewModel.title,
-            mode: "liveDetailShell",
-            generation: rotationProbeGeneration,
-            toLandscape: toLandscape,
-            coordinatorSummary: "coordinatorDuration=\(durationMs)ms animated=\(coordinator.isAnimated) interactive=\(coordinator.isInteractive) completionRecovery=retainedChromeStagedDisplayFrames",
-            maximumFrameRate: view.window?.windowScene?.screen.maximumFramesPerSecond ?? 60
-        )
+            metricsID: "live-\(roomID)", title: viewModel.title, mode: "liveDetailShell",
+            generation: rotationProbeGeneration, toLandscape: toLandscape,
+            coordinatorSummary:
+                "coordinatorDuration=\(durationMs)ms animated=\(coordinator.isAnimated) interactive=\(coordinator.isInteractive) completionRecovery=retainedChromeStagedDisplayFrames",
+            maximumFrameRate: view.window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
     }
-
     private func finishSystemRotation(toLandscape: Bool, generation: Int) {
         rotationFrameProbe.mark("系统完成：保持视频层与已挂载控件树")
         let targetUsesLandscapeFullscreen = usesLandscapeLiveFullscreen(forLandscape: toLandscape)
@@ -723,14 +502,12 @@ final class LiveRoomShellViewController: UIViewController {
         // frame where the player surface is settling.
         contentHost.view.isHidden = true
         contentHost.view.isUserInteractionEnabled = false
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         lastRotationSurfaceLayoutSize = nil
         applyLayout()
         CATransaction.commit()
         rotationFrameProbe.mark("视频层几何已提交，等待下一帧")
-
         scheduleRotationRecovery(
             generation: generation,
             preparation: { [weak self] in
@@ -744,9 +521,7 @@ final class LiveRoomShellViewController: UIViewController {
                 guard let self, self.rotationGeneration == generation else { return }
                 self.rotationFrameProbe.mark("第二帧：恢复内容开始")
                 self.isSystemRotationTransitioning = false
-                self.updateSurfaceLayout(
-                    usesLandscapeChrome: targetUsesLandscapeFullscreen
-                )
+                self.updateSurfaceLayout(usesLandscapeChrome: targetUsesLandscapeFullscreen)
                 let hidesContent = targetUsesFullscreenLayout
                 self.contentHost.view.isHidden = hidesContent
                 self.contentHost.view.isUserInteractionEnabled = !hidesContent
@@ -758,69 +533,47 @@ final class LiveRoomShellViewController: UIViewController {
                 self.scheduleDeferredLiveRenderRelease(generation: generation)
                 self.rotationFrameProbe.mark("第二帧：叠层和手势已恢复，弹幕待下一帧合并")
                 PlaybackDetailPerformanceMonitor.shared.mark(
-                    .fullscreenLayoutUpdated,
-                    context: self.performanceContext,
-                    detail: "landscape=\(toLandscape) strategy=retainedChromeStagedDisplayFrames"
-                )
+                    .fullscreenLayoutUpdated, context: self.performanceContext,
+                    detail: "landscape=\(toLandscape) strategy=retainedChromeStagedDisplayFrames")
                 self.rotationFrameProbe.finish(
-                    reason: "系统旋转完成 landscape=\(toLandscape) strategy=retainedChromeStagedDisplayFrames"
-                )
-            }
-        )
+                    reason: "系统旋转完成 landscape=\(toLandscape) strategy=retainedChromeStagedDisplayFrames")
+            })
     }
-
     private func scheduleRotationRecovery(
-        generation: Int,
-        preparation: @escaping () -> Void,
-        recovery: @escaping () -> Void
+        generation: Int, preparation: @escaping () -> Void, recovery: @escaping () -> Void
     ) {
         cancelPendingRotationRecovery()
         pendingRotationPreparation = preparation
         pendingRotationRecovery = recovery
         pendingRotationGeneration = generation
-        rotationRecoveryNotBefore = CACurrentMediaTime()
-            + PlaybackDetailRotationTiming.recoverySettleDelay
-        let displayLink = CADisplayLink(
-            target: self,
-            selector: #selector(runPendingRotationRecovery(_:))
-        )
+        rotationRecoveryNotBefore = CACurrentMediaTime() + PlaybackDetailRotationTiming.recoverySettleDelay
+        let displayLink = CADisplayLink(target: self, selector: #selector(runPendingRotationRecovery(_:)))
         if #available(iOS 15.0, *) {
             let maximumFrameRate = Float(max(view.window?.windowScene?.screen.maximumFramesPerSecond ?? 60, 60))
             displayLink.preferredFrameRateRange = CAFrameRateRange(
-                minimum: 30,
-                maximum: maximumFrameRate,
-                preferred: maximumFrameRate
-            )
+                minimum: 30, maximum: maximumFrameRate, preferred: maximumFrameRate)
         }
         displayLink.add(to: .main, forMode: .common)
         rotationRecoveryDisplayLink = displayLink
     }
-
     @objc private func runPendingRotationRecovery(_ displayLink: CADisplayLink) {
-        guard rotationRecoveryDisplayLink === displayLink,
-              let generation = pendingRotationGeneration,
-              let recovery = pendingRotationRecovery
+        guard rotationRecoveryDisplayLink === displayLink, let generation = pendingRotationGeneration,
+            let recovery = pendingRotationRecovery
         else { return }
-
         guard generation == rotationGeneration else {
             cancelPendingRotationRecovery()
             return
         }
-        if let notBefore = rotationRecoveryNotBefore,
-           CACurrentMediaTime() < notBefore {
-            return
-        }
+        if let notBefore = rotationRecoveryNotBefore, CACurrentMediaTime() < notBefore { return }
         rotationRecoveryNotBefore = nil
         if let preparation = pendingRotationPreparation {
             pendingRotationPreparation = nil
             preparation()
             return
         }
-
         cancelPendingRotationRecovery()
         recovery()
     }
-
     private func cancelPendingRotationRecovery() {
         rotationRecoveryDisplayLink?.invalidate()
         rotationRecoveryDisplayLink = nil
@@ -829,113 +582,92 @@ final class LiveRoomShellViewController: UIViewController {
         pendingRotationGeneration = nil
         rotationRecoveryNotBefore = nil
     }
-
     private func scheduleDeferredLiveRenderRelease(generation: Int) {
         cancelDeferredLiveRenderRelease()
         deferredLiveRenderReleaseTask = Task { @MainActor [weak self] in
             await Task.yield()
             await Task.yield()
-            guard let self,
-                  !Task.isCancelled,
-                  self.rotationGeneration == generation,
-                  !self.isSystemRotationTransitioning
+            guard let self, !Task.isCancelled, self.rotationGeneration == generation,
+                !self.isSystemRotationTransitioning
             else { return }
             self.viewModel.liveDanmakuRenderStore.setRenderedUpdatesDeferred(false)
             self.deferredLiveRenderReleaseTask = nil
             self.rotationFrameProbe.mark("旋转稳定后：恢复直播弹幕合批更新")
         }
     }
-
     private func cancelDeferredLiveRenderRelease() {
         deferredLiveRenderReleaseTask?.cancel()
         deferredLiveRenderReleaseTask = nil
     }
-
     private func resumeDeferredLiveRenderUpdates() {
         cancelDeferredLiveRenderRelease()
         viewModel.liveDanmakuRenderStore.setRenderedUpdatesDeferred(false)
         contentState.setChatUpdatesDeferred(false)
     }
-
     private func cancelActiveRotationPresentationIfNeeded() {
         guard isSystemRotationTransitioning else { return }
         isSystemRotationTransitioning = false
         lastRotationSurfaceLayoutSize = nil
         setBareSurfaceTransitionActive(false)
     }
-
     private func restoreSystemBackGestures() {
         guard let navigationController = enclosingNavigationController() else { return }
         attachedNavigationController = navigationController
-
         if let popGesture = navigationController.interactivePopGestureRecognizer {
             popGesture.isEnabled = true
             popGesture.delegate = self
         }
-
         if let contentPopGesture = navigationController.interactiveContentPopGestureRecognizer {
             contentPopGesture.isEnabled = true
             contentPopGesture.delegate = self
             prioritizeSystemContentPopGesture(contentPopGesture)
         }
     }
-
     private func isSystemBackGesture(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let navigationController = attachedNavigationController ?? enclosingNavigationController() else {
             return false
         }
-        if let popGesture = navigationController.interactivePopGestureRecognizer,
-           gestureRecognizer === popGesture {
+        if let popGesture = navigationController.interactivePopGestureRecognizer, gestureRecognizer === popGesture {
             return true
         }
         if let contentPopGesture = navigationController.interactiveContentPopGestureRecognizer,
-           gestureRecognizer === contentPopGesture {
+            gestureRecognizer === contentPopGesture
+        {
             return true
         }
         return false
     }
-
     private func restoreSystemBackGesturesSoon() {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.parent != nil else { return }
             self.restoreSystemBackGestures()
         }
     }
-
     private func enclosingNavigationController() -> UINavigationController? {
-        if let navigationController {
-            return navigationController
-        }
-
+        if let navigationController { return navigationController }
         var current = parent
         while let viewController = current {
-            if let navigationController = viewController as? UINavigationController {
-                return navigationController
-            }
-            if let navigationController = viewController.navigationController {
-                return navigationController
-            }
+            if let navigationController = viewController as? UINavigationController { return navigationController }
+            if let navigationController = viewController.navigationController { return navigationController }
             current = viewController.parent
         }
-
         var responder: UIResponder? = view
         while let current = responder {
             if let viewController = current as? UIViewController,
-               let navigationController = viewController.navigationController {
+                let navigationController = viewController.navigationController
+            {
                 return navigationController
             }
             responder = current.next
         }
         return nil
     }
-
     private func prioritizeSystemContentPopGesture(_ contentPopGesture: UIGestureRecognizer) {
         let contentPopID = ObjectIdentifier(contentPopGesture)
         if configuredContentPopID != contentPopID {
             configuredContentPopID = contentPopID
             configuredScrollPanIDs.removeAll()
         }
-
         for scrollView in scrollViews(in: contentHost.view) {
             let panGesture = scrollView.panGestureRecognizer
             let panID = ObjectIdentifier(panGesture)
@@ -943,14 +675,11 @@ final class LiveRoomShellViewController: UIViewController {
             panGesture.require(toFail: contentPopGesture)
         }
     }
-
     private func scrollViews(in rootView: UIView) -> [UIScrollView] {
         var result = [UIScrollView]()
         var stack = rootView.subviews
         while let view = stack.popLast() {
-            if let scrollView = view as? UIScrollView {
-                result.append(scrollView)
-            }
+            if let scrollView = view as? UIScrollView { result.append(scrollView) }
             stack.append(contentsOf: view.subviews)
         }
         return result
@@ -966,66 +695,44 @@ extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
         }
         guard isSystemBackGesture(gestureRecognizer) else { return true }
         guard !isLiveFullscreenActive,
-              let navigationController = attachedNavigationController ?? enclosingNavigationController(),
-              navigationController.viewControllers.count > 1,
-              navigationController.transitionCoordinator == nil
-        else {
-            return false
-        }
-
-        guard let panGesture = gestureRecognizer as? UIPanGestureRecognizer else {
-            return true
-        }
+            let navigationController = attachedNavigationController ?? enclosingNavigationController(),
+            navigationController.viewControllers.count > 1, navigationController.transitionCoordinator == nil
+        else { return false }
+        guard let panGesture = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let velocity = panGesture.velocity(in: navigationController.view)
         return velocity.x > 0 && abs(velocity.x) > abs(velocity.y)
     }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldReceive _: UITouch
-    ) -> Bool {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive _: UITouch) -> Bool {
         guard isSystemBackGesture(gestureRecognizer) else { return true }
         return !isLiveFullscreenActive
     }
-
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        guard isSystemBackGesture(gestureRecognizer) || isSystemBackGesture(otherGestureRecognizer) else {
-            return true
-        }
+        guard isSystemBackGesture(gestureRecognizer) || isSystemBackGesture(otherGestureRecognizer) else { return true }
         return !(gestureRecognizer is UITapGestureRecognizer || otherGestureRecognizer is UITapGestureRecognizer)
     }
 }
 
 private struct LiveRoomShellLoadingOverlay: View {
     @ObservedObject var viewModel: LiveRoomViewModel
-
     var body: some View {
         Group {
             if viewModel.playerViewModel == nil {
                 ZStack {
                     Color.black
-
                     switch viewModel.state {
-                    case .failed(let message):
-                        LivePlayerFailurePlaceholder(message: message, retry: viewModel.reload)
+                    case .failed(let message): LivePlayerFailurePlaceholder(message: message, retry: viewModel.reload)
                     default:
                         LivePlayerLoadingPlaceholder(
                             title: viewModel.title.nilIfEmpty ?? "正在进入直播间",
-                            subtitle: viewModel.currentQualityTitle
-                                ?? viewModel.currentStreamTitle
-                                ?? "正在拉取直播流"
-                        )
+                            subtitle: viewModel.currentQualityTitle ?? viewModel.currentStreamTitle ?? "正在拉取直播流")
                     }
                 }
             } else {
-                Color.clear
-                    .allowsHitTesting(false)
+                Color.clear.allowsHitTesting(false)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
-

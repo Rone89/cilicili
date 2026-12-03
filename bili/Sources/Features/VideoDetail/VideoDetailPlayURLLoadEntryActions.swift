@@ -6,12 +6,9 @@ extension VideoDetailViewModel {
         isPlaybackInvalidatedForNavigation = false
         await loadPlayURL()
     }
-
     func loadPlayURLIfNeeded() async {
-        guard !isPlaybackTerminatedForNavigation,
-              !isPlaybackInvalidatedForNavigation,
-              selectedPlayVariant == nil,
-              !playURLState.isLoading
+        guard !isPlaybackTerminatedForNavigation, !isPlaybackInvalidatedForNavigation, selectedPlayVariant == nil,
+            !playURLState.isLoading
         else { return }
         await loadPlayURL()
     }

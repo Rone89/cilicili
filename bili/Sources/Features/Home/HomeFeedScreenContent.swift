@@ -8,11 +8,8 @@ struct HomeFeedScreenContent: View {
     let actionStore: HomeFeedScreenActionStore
     let launchConfiguration: HomeFeedLaunchConfiguration
     @State var viewportState = HomeFeedViewportState()
-
     init(
-        viewModel: HomeViewModel,
-        detailPath: Binding<NavigationPath>,
-        actionStore: HomeFeedScreenActionStore,
+        viewModel: HomeViewModel, detailPath: Binding<NavigationPath>, actionStore: HomeFeedScreenActionStore,
         launchConfiguration: HomeFeedLaunchConfiguration
     ) {
         self.viewModel = viewModel
@@ -20,22 +17,13 @@ struct HomeFeedScreenContent: View {
         self.actionStore = actionStore
         self.launchConfiguration = launchConfiguration
     }
-
     var body: some View {
         let renderPack = renderPack
-
         HomeFeedScreenBody(
-            viewModel: viewModel,
-            runtimeSettings: runtimeSettings,
-            libraryStore: dependencies.libraryStore,
-            viewportState: $viewportState,
-            detailPath: $detailPath,
-            contentActions: renderPack.contentActions,
-            actionStore: actionStore,
-            launchConfiguration: launchConfiguration
-        )
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
+            viewModel: viewModel, runtimeSettings: runtimeSettings, libraryStore: dependencies.libraryStore,
+            viewportState: $viewportState, detailPath: $detailPath, contentActions: renderPack.contentActions,
+            actionStore: actionStore, launchConfiguration: launchConfiguration
+        ).navigationBarTitleDisplayMode(.inline).onAppear {
             StageOneBaselineMetricsStore.shared.markHomeFirstInteractive()
         }
     }

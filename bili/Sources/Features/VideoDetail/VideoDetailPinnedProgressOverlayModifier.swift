@@ -9,23 +9,17 @@ struct VideoDetailPinnedProgressOverlayConfiguration {
 
 private struct VideoDetailPinnedProgressOverlayModifier: ViewModifier {
     let configuration: VideoDetailPinnedProgressOverlayConfiguration
-
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             VideoDetailPinnedProgressOverlay(
-                isPresented: configuration.isPresented,
-                playerWidth: configuration.playerWidth,
-                playerViewModel: configuration.playerViewModel,
-                onPrepareSeek: configuration.onPrepareSeek
-            )
+                isPresented: configuration.isPresented, playerWidth: configuration.playerWidth,
+                playerViewModel: configuration.playerViewModel, onPrepareSeek: configuration.onPrepareSeek)
         }
     }
 }
 
 extension View {
-    func videoDetailPinnedProgressOverlay(
-        configuration: VideoDetailPinnedProgressOverlayConfiguration
-    ) -> some View {
+    func videoDetailPinnedProgressOverlay(configuration: VideoDetailPinnedProgressOverlayConfiguration) -> some View {
         modifier(VideoDetailPinnedProgressOverlayModifier(configuration: configuration))
     }
 }

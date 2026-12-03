@@ -18,37 +18,23 @@ struct BiliPlayerLifecycleActionBuilder {
     let defaultPlaybackRate: Double
     let videoGravity: AVLayerVideoGravity
     let resetPreparedScrubProgress: () -> Void
-
     var actions: BiliPlayerLifecycleActions {
         BiliPlayerLifecycleActions(
-            onAppear: handleAppear,
-            onPlayerChanged: handlePlayerChange,
-            onScenePhaseChanged: handleScenePhaseChange,
-            onDisappear: handleDisappear,
-            onFullscreenActiveChanged: handleFullscreenActiveChange,
-            onPresentationChanged: handlePresentationChange,
-            onLayoutTransitionChanged: handleLayoutTransitionChange,
+            onAppear: handleAppear, onPlayerChanged: handlePlayerChange, onScenePhaseChanged: handleScenePhaseChange,
+            onDisappear: handleDisappear, onFullscreenActiveChanged: handleFullscreenActiveChange,
+            onPresentationChanged: handlePresentationChange, onLayoutTransitionChanged: handleLayoutTransitionChange,
             onSecondaryControlsPresentedChanged: handleSecondaryControlsPresentedChange,
-            onPictureInPictureEnabledChanged: handlePictureInPictureEnabledChange
-        )
+            onPictureInPictureEnabledChanged: handlePictureInPictureEnabledChange)
     }
-
     private var visibilityActions: BiliPlayerPlaybackControlsVisibilityActions {
         BiliPlayerPlaybackControlsVisibilityActions(
-            playbackControlsVisibility: playbackControlsVisibility,
-            configuration: configuration
-        )
+            playbackControlsVisibility: playbackControlsVisibility, configuration: configuration)
     }
-
     private var speedBoostActions: BiliPlayerSpeedBoostActions {
         BiliPlayerSpeedBoostActions(
-            viewModel: viewModel,
-            surfaceState: surfaceState,
-            speedBoostModel: speedBoostModel,
-            visibilityActions: visibilityActions
-        )
+            viewModel: viewModel, surfaceState: surfaceState, speedBoostModel: speedBoostModel,
+            visibilityActions: visibilityActions)
     }
-
     private func handleAppear() {
         guard !viewModel.isTerminated else { return }
         guard allowsPlaybackActivation else { return }
@@ -57,9 +43,7 @@ struct BiliPlayerLifecycleActionBuilder {
         viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
         applyVideoGravity()
         applyPlaybackDefaults()
-        if viewModel.wantsAutoplay {
-            viewModel.play()
-        }
+        if viewModel.wantsAutoplay { viewModel.play() }
         progressReporter.start(clock: viewModel.playbackClock) { time in
             playbackProgressCoordinator.saveProgress(time, context: progressContext)
         }
@@ -69,7 +53,6 @@ struct BiliPlayerLifecycleActionBuilder {
             visibilityActions.scheduleAutoHide()
         }
     }
-
     private func handlePlayerChange() {
         speedBoostActions.end(reason: .playerChanged)
         seekPreviewModel.endScrub()
@@ -77,20 +60,15 @@ struct BiliPlayerLifecycleActionBuilder {
         rotationTransitionSnapshotModel.release(immediate: true)
         appBackgroundRecoverySnapshotModel.release(immediate: true)
         resetPreparedScrubProgress()
-
         surfaceState.bind(viewModel: viewModel)
         progressReporter.start(clock: viewModel.playbackClock) { time in
             playbackProgressCoordinator.saveProgress(time, context: progressContext)
         }
-
         guard !viewModel.isTerminated else { return }
         viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
-        if !isPictureInPictureEnabled {
-            viewModel.stopPictureInPictureIfNeeded()
-        }
+        if !isPictureInPictureEnabled { viewModel.stopPictureInPictureIfNeeded() }
         applyVideoGravity()
     }
-
     private func handleScenePhaseChange(_ phase: ScenePhase) {
         guard !viewModel.isTerminated else {
             speedBoostActions.end(reason: .terminated)
@@ -112,16 +90,11 @@ struct BiliPlayerLifecycleActionBuilder {
                 // the player layer can already be blank by `didEnterBackground`.
                 holdAppBackgroundRecoverySnapshotIfPossible()
             }
-            Task {
-                await VideoPreloadCenter.shared.cancelAll()
-            }
+            Task { await VideoPreloadCenter.shared.cancelAll() }
             playbackProgressCoordinator.saveProgressInBackground(
-                currentTime: viewModel.currentTime,
-                context: progressContext
-            )
+                currentTime: viewModel.currentTime, context: progressContext)
         }
     }
-
     private func handleDisappear() {
         speedBoostActions.end(reason: viewModel.isTerminated ? .terminated : .disappear)
         appBackgroundRecoverySnapshotModel.release(immediate: true)
@@ -135,24 +108,19 @@ struct BiliPlayerLifecycleActionBuilder {
         guard !configuration.isFullscreenActive else { return }
         viewModel.suspendForNavigation()
     }
-
     private func handleFullscreenActiveChange() {
         guard !viewModel.isTerminated else { return }
         guard allowsPlaybackActivation else { return }
-        if !configuration.isLayoutTransitioning {
-            releaseRotationSnapshotAfterSurfaceSettle()
-        }
+        if !configuration.isLayoutTransitioning { releaseRotationSnapshotAfterSurfaceSettle() }
         applyVideoGravity()
         visibilityActions.scheduleAutoHide()
     }
-
     private func handlePresentationChange() {
         guard !viewModel.isTerminated else { return }
         guard allowsPlaybackActivation else { return }
         applyVideoGravity()
         visibilityActions.scheduleAutoHide()
     }
-
     private func handleLayoutTransitionChange(_ isTransitioning: Bool) {
         guard !viewModel.isTerminated else { return }
         guard allowsPlaybackActivation else { return }
@@ -169,8 +137,7 @@ struct BiliPlayerLifecycleActionBuilder {
                     makeSnapshot: { [viewModel] in
                         viewModel.makeCurrentVideoFrameTransitionSnapshot()
                             ?? viewModel.makePlaybackTransitionSnapshot()
-                    }
-                )
+                    })
             } else {
                 rotationTransitionSnapshotModel.release(immediate: true)
             }
@@ -183,60 +150,40 @@ struct BiliPlayerLifecycleActionBuilder {
             releaseRotationSnapshotAfterSurfaceSettle()
         }
     }
-
     private func handleSecondaryControlsPresentedChange(_ isPresented: Bool) {
         guard !viewModel.isTerminated else { return }
         guard allowsPlaybackActivation else { return }
         visibilityActions.syncSecondaryControlsPresentation(isPresented)
     }
-
     private func handlePictureInPictureEnabledChange(_ isEnabled: Bool) {
         guard !viewModel.isTerminated else { return }
         viewModel.setPictureInPictureEnabled(isEnabled)
         guard !isEnabled else { return }
         viewModel.stopPictureInPictureIfNeeded()
     }
-
-    private var allowsPlaybackActivation: Bool {
-        configuration.allowsPlaybackActivation?() ?? true
-    }
-
-    private func applyVideoGravity() {
-        viewModel.setVideoGravity(videoGravity)
-    }
-
+    private var allowsPlaybackActivation: Bool { configuration.allowsPlaybackActivation?() ?? true }
+    private func applyVideoGravity() { viewModel.setVideoGravity(videoGravity) }
     private func applyPlaybackDefaults() {
         viewModel.setPlaybackRate(BiliPlaybackRate(rawValue: defaultPlaybackRate) ?? .x10)
     }
-
     private func releaseRotationSnapshotAfterSurfaceSettle() {
         rotationTransitionSnapshotModel.releaseForStableSurfaceTransition(
-            isReadyForReveal: { [viewModel] in
-                viewModel.validateCurrentPlaybackSurfaceReadyForReveal()
-            },
+            isReadyForReveal: { [viewModel] in viewModel.validateCurrentPlaybackSurfaceReadyForReveal() },
             makeRevealSnapshot: { [viewModel] in
                 viewModel.makeCurrentVisibleSurfaceTransitionSnapshot()
                     ?? viewModel.makeCurrentVideoFrameTransitionSnapshot()
-            }
-        )
+            })
     }
-
     private func holdAppBackgroundRecoverySnapshotIfPossible() {
-        guard !viewModel.isTerminated,
-              ActivePlaybackCoordinator.shared.isActive(viewModel),
-              viewModel.hasPresentedPlayback
+        guard !viewModel.isTerminated, ActivePlaybackCoordinator.shared.isActive(viewModel),
+            viewModel.hasPresentedPlayback
         else { return }
-
         appBackgroundRecoverySnapshotModel.hold(
-            hasPresentedPlayback: true,
-            surfaceLayoutGeneration: viewModel.surfaceLayoutGeneration,
+            hasPresentedPlayback: true, surfaceLayoutGeneration: viewModel.surfaceLayoutGeneration,
             makeSnapshot: { [viewModel] in
-                viewModel.makeCurrentVideoFrameTransitionSnapshot()
-                    ?? viewModel.makePlaybackTransitionSnapshot()
-            }
-        )
+                viewModel.makeCurrentVideoFrameTransitionSnapshot() ?? viewModel.makePlaybackTransitionSnapshot()
+            })
     }
-
     private func handleActivePlaybackRecovery() {
         let shouldHandlePictureInPicture = isPictureInPictureEnabled
         let canActivatePlayback = allowsPlaybackActivation
@@ -254,32 +201,21 @@ struct BiliPlayerLifecycleActionBuilder {
             if shouldHandlePictureInPicture {
                 let didRestorePictureInPicture = await viewModel.restoreInlinePlaybackFromPictureInPictureIfNeeded()
                 if didRestorePictureInPicture {
-                    appBackgroundRecoverySnapshotModel.releaseForStableSurfaceTransition(
-                        isReadyForReveal: {
-                            !viewModel.isPictureInPictureActive
-                        }
-                    )
+                    appBackgroundRecoverySnapshotModel.releaseForStableSurfaceTransition(isReadyForReveal: {
+                        !viewModel.isPictureInPictureActive
+                    })
                     return
                 }
-                if viewModel.isPictureInPictureActive {
-                    return
-                }
+                if viewModel.isPictureInPictureActive { return }
             }
             if viewModel.prepareStoppedPlaybackAfterAppBackgroundIfNeeded() {
                 appBackgroundRecoverySnapshotModel.releaseForAppBackgroundPlaybackRecovery(
-                    isReadyForReveal: {
-                        viewModel.isStoppedAppBackgroundSurfaceRecoveryReadyForReveal()
-                    },
+                    isReadyForReveal: { viewModel.isStoppedAppBackgroundSurfaceRecoveryReadyForReveal() },
                     shouldKeepWaiting: {
-                        !viewModel.isTerminated
-                            && viewModel.errorMessage == nil
+                        !viewModel.isTerminated && viewModel.errorMessage == nil
                             && viewModel.isAwaitingAppBackgroundSurfaceRecovery
                             && ActivePlaybackCoordinator.shared.isActive(viewModel)
-                    },
-                    onReleased: {
-                        viewModel.finishAppBackgroundSurfaceRecoveryReveal()
-                    }
-                )
+                    }, onReleased: { viewModel.finishAppBackgroundSurfaceRecoveryReveal() })
                 return
             }
             let didResume = viewModel.resumePlaybackAfterAppBackgroundIfNeeded()
@@ -291,38 +227,24 @@ struct BiliPlayerLifecycleActionBuilder {
                 let keepsBackgroundAudio = viewModel.shouldContinuePlaybackInBackgroundForLifecycle
                 viewModel.recoverPlaybackAfterAppResume()
                 if keepsBackgroundAudio {
-                    appBackgroundRecoverySnapshotModel.releaseForStableSurfaceTransition(
-                        isReadyForReveal: {
-                            viewModel.validateCurrentPlaybackSurfaceReadyForReveal()
-                        }
-                    )
+                    appBackgroundRecoverySnapshotModel.releaseForStableSurfaceTransition(isReadyForReveal: {
+                        viewModel.validateCurrentPlaybackSurfaceReadyForReveal()
+                    })
                 } else {
                     appBackgroundRecoverySnapshotModel.release(immediate: true)
                 }
                 return
             }
             appBackgroundRecoverySnapshotModel.releaseForAppBackgroundPlaybackRecovery(
-                isReadyForReveal: {
-                    viewModel.isAppBackgroundSurfaceRecoveryReadyForReveal()
-                },
+                isReadyForReveal: { viewModel.isAppBackgroundSurfaceRecoveryReadyForReveal() },
                 shouldKeepWaiting: {
-                    !viewModel.isTerminated
-                        && viewModel.errorMessage == nil
-                        && viewModel.wantsAutoplay
+                    !viewModel.isTerminated && viewModel.errorMessage == nil && viewModel.wantsAutoplay
                         && ActivePlaybackCoordinator.shared.isActive(viewModel)
-                },
-                onReleased: {
-                    viewModel.finishAppBackgroundSurfaceRecoveryReveal()
-                }
-            )
+                }, onReleased: { viewModel.finishAppBackgroundSurfaceRecoveryReveal() })
         }
     }
-
     private func restoreInlinePlaybackFromPictureInPictureIfNeeded() {
         guard isPictureInPictureEnabled else { return }
-        Task { @MainActor [viewModel] in
-            _ = await viewModel.restoreInlinePlaybackFromPictureInPictureIfNeeded()
-        }
+        Task { @MainActor [viewModel] in _ = await viewModel.restoreInlinePlaybackFromPictureInPictureIfNeeded() }
     }
-
 }

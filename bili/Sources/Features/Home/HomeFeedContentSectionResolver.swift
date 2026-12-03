@@ -7,27 +7,18 @@ struct HomeFeedContentSectionResolver: View {
     let isLoadingMore: Bool
     let actions: HomeFeedContentActions
     var viewportHeight: CGFloat? = nil
-
     var body: some View {
         Group {
             if cells.isEmpty {
                 HomeFeedSkeletonSection(metrics: metrics, viewportHeight: viewportHeight)
             } else if metrics.mode.isDoubleColumn {
                 HomeFeedDoubleColumnContent(
-                    metrics: metrics,
-                    cells: cells,
-                    lastSeenMarkerIndex: lastSeenMarkerIndex,
-                    isLoadingMore: isLoadingMore,
-                    actions: actions
-                )
+                    metrics: metrics, cells: cells, lastSeenMarkerIndex: lastSeenMarkerIndex,
+                    isLoadingMore: isLoadingMore, actions: actions)
             } else {
                 HomeFeedSingleColumnContent(
-                    metrics: metrics,
-                    cells: cells,
-                    lastSeenMarkerIndex: lastSeenMarkerIndex,
-                    isLoadingMore: isLoadingMore,
-                    actions: actions
-                )
+                    metrics: metrics, cells: cells, lastSeenMarkerIndex: lastSeenMarkerIndex,
+                    isLoadingMore: isLoadingMore, actions: actions)
             }
         }
     }

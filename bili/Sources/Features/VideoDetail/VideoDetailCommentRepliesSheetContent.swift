@@ -10,17 +10,11 @@ struct CommentRepliesContent: View {
     let loadMoreReplies: (Comment) async -> Void
     let loadFoldedReplies: (Comment) async -> Void
     let showDialog: (Comment) -> Void
-
     init(
-        rootComment: Comment,
-        store: VideoDetailCommentThreadRenderStore,
-        highlightedReplyID: Int? = nil,
-        treeCoordinator: CommentReplyTreeCoordinator,
-        blockedAuthorMIDs: Set<Int> = [],
-        reloadReplies: @escaping (Comment) async -> Void,
-        loadMoreReplies: @escaping (Comment) async -> Void,
-        loadFoldedReplies: @escaping (Comment) async -> Void = { _ in },
-        showDialog: @escaping (Comment) -> Void
+        rootComment: Comment, store: VideoDetailCommentThreadRenderStore, highlightedReplyID: Int? = nil,
+        treeCoordinator: CommentReplyTreeCoordinator, blockedAuthorMIDs: Set<Int> = [],
+        reloadReplies: @escaping (Comment) async -> Void, loadMoreReplies: @escaping (Comment) async -> Void,
+        loadFoldedReplies: @escaping (Comment) async -> Void = { _ in }, showDialog: @escaping (Comment) -> Void
     ) {
         self.rootComment = rootComment
         self.store = store
@@ -32,21 +26,12 @@ struct CommentRepliesContent: View {
         self.loadFoldedReplies = loadFoldedReplies
         self.showDialog = showDialog
     }
-
     var body: some View {
         let snapshot = store.repliesSnapshot(for: rootComment)
-
         CommentRepliesContentStateView(
-            state: CommentRepliesContentState(snapshot: snapshot),
-            snapshot: snapshot,
-            rootComment: rootComment,
-            highlightedReplyID: highlightedReplyID,
-            treeCoordinator: treeCoordinator,
-            blockedAuthorMIDs: blockedAuthorMIDs,
-            reloadReplies: reloadReplies,
-            loadMoreReplies: loadMoreReplies,
-            loadFoldedReplies: loadFoldedReplies,
-            showDialog: showDialog
-        )
+            state: CommentRepliesContentState(snapshot: snapshot), snapshot: snapshot, rootComment: rootComment,
+            highlightedReplyID: highlightedReplyID, treeCoordinator: treeCoordinator,
+            blockedAuthorMIDs: blockedAuthorMIDs, reloadReplies: reloadReplies, loadMoreReplies: loadMoreReplies,
+            loadFoldedReplies: loadFoldedReplies, showDialog: showDialog)
     }
 }

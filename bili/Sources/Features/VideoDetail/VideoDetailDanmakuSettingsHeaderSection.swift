@@ -2,56 +2,33 @@ import SwiftUI
 
 struct DanmakuSettingsHeaderSectionContent: View {
     @Environment(\.appThemeTintColor) private var appTintColor
-
     let isDanmakuEnabled: Bool
     let settings: DanmakuSettings
     let summary: String
     let toggleDanmaku: () -> Void
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label("弹幕", systemImage: isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isDanmakuEnabled ? appTintColor : .secondary)
-
+                Label("弹幕", systemImage: isDanmakuEnabled ? "text.bubble.fill" : "text.bubble").font(
+                    .subheadline.weight(.semibold)
+                ).foregroundStyle(isDanmakuEnabled ? appTintColor : .secondary)
                 Spacer(minLength: 8)
-
                 Toggle(
                     "启用弹幕",
                     isOn: Binding(
                         get: { isDanmakuEnabled },
-                        set: { isEnabled in
-                            if isDanmakuEnabled != isEnabled {
-                                toggleDanmaku()
-                            }
-                        }
-                    )
-                )
-                .labelsHidden()
+                        set: { isEnabled in if isDanmakuEnabled != isEnabled { toggleDanmaku() } })
+                ).labelsHidden()
             }
-
-            Text(summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-
+            Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             let kitSettings = settings.danmakuKit
             HStack(spacing: 8) {
+                DanmakuSettingsChip(title: kitSettings.displayArea.title, systemImage: "rectangle.inset.filled")
                 DanmakuSettingsChip(
-                    title: kitSettings.displayArea.title,
-                    systemImage: "rectangle.inset.filled"
-                )
+                    title: "\(Int((kitSettings.fontScale * 100).rounded()))%", systemImage: "textformat.size")
                 DanmakuSettingsChip(
-                    title: "\(Int((kitSettings.fontScale * 100).rounded()))%",
-                    systemImage: "textformat.size"
-                )
-                DanmakuSettingsChip(
-                    title: "\(Int((kitSettings.opacity * 100).rounded()))%",
-                    systemImage: "circle.lefthalf.filled"
-                )
+                    title: "\(Int((kitSettings.opacity * 100).rounded()))%", systemImage: "circle.lefthalf.filled")
             }
-        }
-        .padding(.vertical, 2)
+        }.padding(.vertical, 2)
     }
 }

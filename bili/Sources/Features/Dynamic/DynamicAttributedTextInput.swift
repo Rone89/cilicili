@@ -10,15 +10,9 @@ struct DynamicAttributedTextInput: Equatable {
     let typographyRole: AppTypography.Role?
     let lineSpacing: CGFloat
     static let feedBodyFont = FeedTypography.bodyUIFont
-
     init(
-        segments: [DynamicTextSegment],
-        baseFont: UIFont,
-        textColor: UIColor,
-        emoteSize: CGFloat,
-        maxLines: Int?,
-        typographyRole: AppTypography.Role?,
-        lineSpacing: CGFloat = 0
+        segments: [DynamicTextSegment], baseFont: UIFont, textColor: UIColor, emoteSize: CGFloat, maxLines: Int?,
+        typographyRole: AppTypography.Role?, lineSpacing: CGFloat = 0
     ) {
         self.segments = segments
         self.baseFont = baseFont
@@ -28,162 +22,98 @@ struct DynamicAttributedTextInput: Equatable {
         self.typographyRole = typographyRole
         self.lineSpacing = lineSpacing
     }
-
-    static func dynamicFeedBody(
-        segments: [DynamicTextSegment],
-        emoteSize: CGFloat,
-        maxLines: Int?
-    ) -> DynamicAttributedTextInput {
+    static func dynamicFeedBody(segments: [DynamicTextSegment], emoteSize: CGFloat, maxLines: Int?)
+        -> DynamicAttributedTextInput
+    {
         DynamicAttributedTextInput(
-            segments: segments.isEmpty ? [.text(" ")] : segments,
-            baseFont: Self.feedBodyFont,
-            textColor: .label,
-            emoteSize: emoteSize,
-            maxLines: maxLines,
-            typographyRole: .dynamicBody,
-            lineSpacing: FeedTypography.bodyLineSpacing
-        )
+            segments: segments.isEmpty ? [.text(" ")] : segments, baseFont: Self.feedBodyFont, textColor: .label,
+            emoteSize: emoteSize, maxLines: maxLines, typographyRole: .dynamicBody,
+            lineSpacing: FeedTypography.bodyLineSpacing)
     }
-
     static func == (lhs: DynamicAttributedTextInput, rhs: DynamicAttributedTextInput) -> Bool {
-        lhs.segments == rhs.segments
-            && lhs.baseFont.fontName == rhs.baseFont.fontName
-            && lhs.baseFont.pointSize == rhs.baseFont.pointSize
-            && lhs.textColor == rhs.textColor
-            && lhs.emoteSize == rhs.emoteSize
-            && lhs.maxLines == rhs.maxLines
-            && lhs.typographyRole == rhs.typographyRole
-            && lhs.lineSpacing == rhs.lineSpacing
+        lhs.segments == rhs.segments && lhs.baseFont.fontName == rhs.baseFont.fontName
+            && lhs.baseFont.pointSize == rhs.baseFont.pointSize && lhs.textColor == rhs.textColor
+            && lhs.emoteSize == rhs.emoteSize && lhs.maxLines == rhs.maxLines
+            && lhs.typographyRole == rhs.typographyRole && lhs.lineSpacing == rhs.lineSpacing
     }
-
     var cacheKey: String {
-        let segmentKey = segments
-            .map { segment -> String in
-                switch segment {
-                case .text(let text):
-                    return "t:\(text)"
-                case .emoji(let text, let url):
-                    return "e:\(text):\(url ?? "")"
-                case .link(let text, let url):
-                    return "l:\(text):\(url)"
-                case .mention(let text, let mid, let url):
-                    return "m:\(text):\(mid.map(String.init) ?? ""):\(url ?? "")"
-                }
+        let segmentKey = segments.map { segment -> String in
+            switch segment {
+            case .text(let text): return "t:\(text)"
+            case .emoji(let text, let url): return "e:\(text):\(url ?? "")"
+            case .link(let text, let url): return "l:\(text):\(url)"
+            case .mention(let text, let mid, let url): return "m:\(text):\(mid.map(String.init) ?? ""):\(url ?? "")"
             }
-            .joined(separator: "\u{1f}")
+        }.joined(separator: "\u{1f}")
         return [
-            segmentKey,
-            baseFont.fontName,
-            "\(baseFont.pointSize)",
-            "\(textColor.dynamicRGBAKey)",
-            "\(emoteSize)",
-            "\(maxLines ?? -1)",
-            typographyRole?.rawValue ?? "",
-            "\(lineSpacing)"
+            segmentKey, baseFont.fontName, "\(baseFont.pointSize)", "\(textColor.dynamicRGBAKey)", "\(emoteSize)",
+            "\(maxLines ?? -1)", typographyRole?.rawValue ?? "", "\(lineSpacing)",
         ].joined(separator: "\u{1e}")
     }
-
     func resolvingTypography(contentSizeCategory: UIContentSizeCategory) -> DynamicAttributedTextInput {
         guard let typographyRole else { return self }
-
         let resolvedFont = typographyRole.uiFont(contentSizeCategory: contentSizeCategory)
         return DynamicAttributedTextInput(
-            segments: segments,
-            baseFont: resolvedFont,
-            textColor: textColor,
-            emoteSize: emoteSize * resolvedFont.pointSize / typographyRole.pointSize,
-            maxLines: maxLines,
-            typographyRole: typographyRole,
-            lineSpacing: lineSpacing
-        )
+            segments: segments, baseFont: resolvedFont, textColor: textColor,
+            emoteSize: emoteSize * resolvedFont.pointSize / typographyRole.pointSize, maxLines: maxLines,
+            typographyRole: typographyRole, lineSpacing: lineSpacing)
     }
-
     func replacingLineSpacing(_ lineSpacing: CGFloat) -> DynamicAttributedTextInput {
         DynamicAttributedTextInput(
-            segments: segments,
-            baseFont: baseFont,
-            textColor: textColor,
-            emoteSize: emoteSize,
-            maxLines: maxLines,
-            typographyRole: typographyRole,
-            lineSpacing: lineSpacing
-        )
+            segments: segments, baseFont: baseFont, textColor: textColor, emoteSize: emoteSize, maxLines: maxLines,
+            typographyRole: typographyRole, lineSpacing: lineSpacing)
     }
-
     var nativePlainText: String? {
         var text = ""
         for segment in segments {
             guard case .text(let value) = segment else { return nil }
             text += value
         }
-
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
-
     func nativeSwiftUIFont() -> Font {
-        if let typographyRole {
-            return typographyRole.nativeFont()
-        }
+        if let typographyRole { return typographyRole.nativeFont() }
         return .system(size: baseFont.pointSize, weight: baseFont.feedFontWeight)
     }
-
     func nativeAttributedPlainText(_ text: String) -> AttributedString {
-        DynamicTextLineBreakStyle.attributedString(
-            for: text,
-            lineLimit: maxLines,
-            lineSpacing: lineSpacing
-        )
+        DynamicTextLineBreakStyle.attributedString(for: text, lineLimit: maxLines, lineSpacing: lineSpacing)
     }
-
     func exceedsMaximumLineCount(fittingWidth width: CGFloat) -> Bool {
         guard let maxLines, maxLines > 0, width.isFinite, width > 1 else { return false }
-
         let textStorage = NSTextStorage(attributedString: render().attributedString)
         let layoutManager = NSLayoutManager()
-        let textContainer = NSTextContainer(
-            size: CGSize(width: width, height: .greatestFiniteMagnitude)
-        )
+        let textContainer = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
         textContainer.lineFragmentPadding = 0
         textContainer.lineBreakMode = lineBreakMode
         textContainer.maximumNumberOfLines = 0
         layoutManager.addTextContainer(textContainer)
         textStorage.addLayoutManager(layoutManager)
         layoutManager.ensureLayout(for: textContainer)
-
         let glyphRange = layoutManager.glyphRange(for: textContainer)
         var lineCount = 0
         var glyphIndex = glyphRange.location
         let glyphRangeEnd = NSMaxRange(glyphRange)
-
         while glyphIndex < glyphRangeEnd {
             var lineRange = NSRange()
             layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineRange)
             guard lineRange.length > 0 else { break }
-
             lineCount += 1
-            if lineCount > maxLines {
-                return true
-            }
+            if lineCount > maxLines { return true }
             glyphIndex = NSMaxRange(lineRange)
         }
-
         return false
     }
-
     func render() -> (attributedString: NSAttributedString, missingImageURLs: [URL]) {
         let result = NSMutableAttributedString()
         var missingImageURLs = [URL]()
-
         for segment in segments {
             switch segment {
-            case .text(let text):
-                result.append(attributedText(text))
+            case .text(let text): result.append(attributedText(text))
             case .emoji(let text, let url):
                 result.append(emoteAttachment(for: text, urlString: url, missingImageURLs: &missingImageURLs))
             case .link(let title, let rawURL):
-                if let normalized = AppLinkRouter.normalizedHTTPURLString(rawURL),
-                   let url = URL(string: normalized) {
+                if let normalized = AppLinkRouter.normalizedHTTPURLString(rawURL), let url = URL(string: normalized) {
                     result.append(BiliMentionTextRenderer.linkAttributedString(title: title, url: url, font: baseFont))
                 } else {
                     result.append(attributedText(title))
@@ -192,23 +122,13 @@ struct DynamicAttributedTextInput: Equatable {
                 let mention = BiliMention(text: text, mid: mid, url: url)
                 result.append(
                     BiliMentionTextRenderer.attributedString(
-                        for: text,
-                        baseColor: textColor,
-                        font: baseFont,
-                        mentions: [mention].compactMap { $0 }
-                    )
-                )
+                        for: text, baseColor: textColor, font: baseFont, mentions: [mention].compactMap { $0 }))
             }
         }
-
-        if result.length == 0 {
-            result.append(attributedText(" "))
-        }
-
+        if result.length == 0 { result.append(attributedText(" ")) }
         result.addAttribute(.paragraphStyle, value: paragraphStyle, range: NSRange(location: 0, length: result.length))
         return (result, Array(Set(missingImageURLs)))
     }
-
     private var paragraphStyle: NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         // Use one line box for every run so fallback glyphs and attachments do
@@ -222,46 +142,29 @@ struct DynamicAttributedTextInput: Equatable {
         style.lineBreakStrategy = lineBreakStrategy
         return style
     }
-
     var lineBreakMode: NSLineBreakMode {
         plainTextForLineBreaking.prefersCharacterWrappingForCJKText ? .byCharWrapping : .byWordWrapping
     }
-
     var lineBreakStrategy: NSParagraphStyle.LineBreakStrategy {
         plainTextForLineBreaking.prefersCharacterWrappingForCJKText ? [] : .standard
     }
-
     private var plainTextForLineBreaking: String {
-        segments
-            .map { segment -> String in
-                switch segment {
-                case .text(let text):
-                    text
-                case .emoji(let text, _):
-                    text
-                case .link(let title, _):
-                    title
-                case .mention(let text, _, _):
-                    text
-                }
+        segments.map { segment -> String in
+            switch segment {
+            case .text(let text): text
+            case .emoji(let text, _): text
+            case .link(let title, _): title
+            case .mention(let text, _, _): text
             }
-            .joined()
+        }.joined()
     }
-
     private func attributedText(_ text: String) -> NSAttributedString {
-        BiliMentionTextRenderer.attributedString(
-            for: text,
-            baseColor: textColor,
-            font: baseFont,
-            mentions: []
-        )
+        BiliMentionTextRenderer.attributedString(for: text, baseColor: textColor, font: baseFont, mentions: [])
     }
-
-    private func emoteAttachment(for token: String, urlString: String?, missingImageURLs: inout [URL]) -> NSAttributedString {
-        guard let urlString, let url = URL(string: urlString) else {
-            return attributedText(token)
-        }
-
+    private func emoteAttachment(for token: String, urlString: String?, missingImageURLs: inout [URL])
+        -> NSAttributedString
+    {
+        guard let urlString, let url = URL(string: urlString) else { return attributedText(token) }
         let fontEnvelopeHeight = baseFont.ascender - baseFont.descender
         let resolvedEmoteSize = min(emoteSize, baseFont.lineHeight, fontEnvelopeHeight)
         let verticalInset = max((fontEnvelopeHeight - resolvedEmoteSize) / 2, 0)
@@ -273,25 +176,16 @@ struct DynamicAttributedTextInput: Equatable {
             missingImageURLs.append(url)
         }
         attachment.bounds = CGRect(
-            x: 0,
-            y: baseFont.descender + verticalInset,
-            width: resolvedEmoteSize,
-            height: resolvedEmoteSize
-        )
+            x: 0, y: baseFont.descender + verticalInset, width: resolvedEmoteSize, height: resolvedEmoteSize)
         let result = NSMutableAttributedString(attachment: attachment)
         result.addAttributes(
-            [
-                .font: baseFont,
-                .foregroundColor: textColor
-            ],
-            range: NSRange(location: 0, length: result.length)
-        )
+            [.font: baseFont, .foregroundColor: textColor], range: NSRange(location: 0, length: result.length))
         return result
     }
 }
 
-private extension UIColor {
-    var dynamicRGBAKey: String {
+extension UIColor {
+    fileprivate var dynamicRGBAKey: String {
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0
@@ -301,8 +195,8 @@ private extension UIColor {
     }
 }
 
-private extension UIFont {
-    var feedFontWeight: Font.Weight {
+extension UIFont {
+    fileprivate var feedFontWeight: Font.Weight {
         fontDescriptor.symbolicTraits.contains(.traitBold) ? .semibold : .regular
     }
 }

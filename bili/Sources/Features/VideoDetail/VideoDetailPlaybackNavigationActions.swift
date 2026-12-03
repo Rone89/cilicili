@@ -7,7 +7,6 @@ extension VideoDetailViewModel {
         detailLoadingTask = nil
         detailLoadingToken = nil
     }
-
     func cancelSupplementalWork() {
         cancelBackgroundTasks()
         pageLoadingTask?.cancel()
@@ -27,10 +26,7 @@ extension VideoDetailViewModel {
         uploaderInteractionLoadIdentity = nil
         finishPlaybackStartupWaiters(with: nil)
     }
-
     nonisolated static func cancelMediaWarmupsPreservingCache() {
-        Task(priority: .utility) {
-            await VideoPreloadCenter.shared.cancelMediaWarmups(clearCache: false)
-        }
+        Task(priority: .utility) { await VideoPreloadCenter.shared.cancelMediaWarmups(clearCache: false) }
     }
 }

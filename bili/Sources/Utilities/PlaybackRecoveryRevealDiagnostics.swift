@@ -4,31 +4,22 @@ nonisolated struct RecoveryRevealDiagnosticState: Sendable {
     private var lastAt: Double?
     private var checkCount = 0
     private var resetCount = 0
-
     init() {}
-
-    mutating func transition(
-        decision: String,
-        reason: String,
-        at: Double,
-        fields: [String: String]
-    ) -> [String: String]? {
+    mutating func transition(decision: String, reason: String, at: Double, fields: [String: String]) -> [String:
+        String]?
+    {
         let previousAt = lastAt
         let elapsed = previousAt.map { at - $0 }
         let changed = decision != lastDecision || reason != lastReason
-
         checkCount += 1
-        if decision == "blocked",
-           lastDecision == "settleStarted" || lastDecision == "settling" {
+        if decision == "blocked", lastDecision == "settleStarted" || lastDecision == "settling" {
             checkCount = 1
             resetCount += 1
         }
-
         lastDecision = decision
         lastReason = reason
         guard changed else { return nil }
         lastAt = at
-
         var output = fields
         output["decision"] = decision
         output["reason"] = reason

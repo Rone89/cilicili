@@ -7,23 +7,13 @@ struct PlaybackNetworkDiagnosticsSheetContent: View {
     let formConfiguration: PlaybackNetworkDiagnosticsFormConfiguration
     let lifecycleConfiguration: PlaybackNetworkDiagnosticsLifecycleConfiguration
     let dismiss: DismissAction
-
     var body: some View {
         PlaybackNetworkDiagnosticsFormContent(
-            diagnosticsStore: diagnosticsStore,
-            relatedStore: relatedStore,
-            libraryStore: libraryStore,
+            diagnosticsStore: diagnosticsStore, relatedStore: relatedStore, libraryStore: libraryStore,
             configuration: formConfiguration
-        )
-        .navigationTitle("网络诊断")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
+        ).navigationTitle("网络诊断").navigationBarTitleDisplayMode(.inline).toolbar {
             VideoDetailDoneToolbar(finish: dismissDiagnostics)
-        }
-        .playbackNetworkDiagnosticsLifecycle(configuration: lifecycleConfiguration)
+        }.playbackNetworkDiagnosticsLifecycle(configuration: lifecycleConfiguration)
     }
-
-    private func dismissDiagnostics() {
-        dismiss()
-    }
+    private func dismissDiagnostics() { dismiss() }
 }

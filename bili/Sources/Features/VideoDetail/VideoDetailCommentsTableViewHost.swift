@@ -4,8 +4,7 @@ import SwiftUI
 import UIKit
 
 /// 被 UIKit 宿主隔断、需要显式注入评论行内容的 SwiftUI 环境。
-@MainActor
-struct VideoDetailCommentsCellEnvironment {
+@MainActor struct VideoDetailCommentsCellEnvironment {
     let dependencies: AppDependencies
     let libraryStore: LibraryStore
     let appTintColor: Color
@@ -23,8 +22,7 @@ struct VideoDetailCommentsCellEnvironment {
 /// 之所以由列表自己滚动（而不是塞进外层 `UIScrollView`），是因为非滚动列表无法按
 /// 可视区域复用 cell——那样等价于一次性布局全部行，得不到复用收益。外层以
 /// `contentInset.top = 播放器展开高度` 保留原有“播放器随滚动收缩”的手感。
-@MainActor
-struct VideoDetailCommentsTableViewHost: UIViewRepresentable {
+@MainActor struct VideoDetailCommentsTableViewHost: UIViewRepresentable {
     let store: VideoDetailCommentsRenderStore
     let actions: VideoDetailCommentsSectionActions
     let style: CommentSectionStyle
@@ -33,58 +31,30 @@ struct VideoDetailCommentsTableViewHost: UIViewRepresentable {
     let diagnosticsMetricsID: String
     let cellEnvironment: VideoDetailCommentsCellEnvironment
     let context: VideoDetailCommentsPageContext
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(props: coordinatorProps)
-    }
-
+    func makeCoordinator() -> Coordinator { Coordinator(props: coordinatorProps) }
     func makeUIView(context: Context) -> VideoDetailCommentsTableContainerView {
         let tableView = Coordinator.makeTableView()
         tableView.delegate = context.coordinator
         let container = VideoDetailCommentsTableContainerView(tableView: tableView)
-        context.coordinator.attach(
-            to: tableView,
-            in: container,
-            scrollAdjustment: self.context.scrollAdjustment
-        )
+        context.coordinator.attach(to: tableView, in: container, scrollAdjustment: self.context.scrollAdjustment)
         return container
     }
-
     func updateUIView(_ view: VideoDetailCommentsTableContainerView, context: Context) {
         context.coordinator.update(
-            props: coordinatorProps,
-            container: view,
-            scrollAdjustment: self.context.scrollAdjustment
-        )
+            props: coordinatorProps, container: view, scrollAdjustment: self.context.scrollAdjustment)
     }
-
-    static func dismantleUIView(
-        _ view: VideoDetailCommentsTableContainerView,
-        coordinator: Coordinator
-    ) {
+    static func dismantleUIView(_ view: VideoDetailCommentsTableContainerView, coordinator: Coordinator) {
         coordinator.detach(from: view)
     }
-
     private var coordinatorProps: Coordinator.Props {
         Coordinator.Props(
-            store: store,
-            actions: actions,
-            style: style,
-            horizontalPadding: horizontalPadding,
-            ownerMID: ownerMID,
-            diagnosticsMetricsID: diagnosticsMetricsID,
-            cellEnvironment: cellEnvironment,
-            tab: context.tab,
-            topInset: context.topInset,
-            bottomInset: context.bottomInset,
-            minimumPlayerHeight: context.minimumPlayerHeight,
-            isActive: context.isActive,
-            tabSwipeDriver: context.tabSwipeDriver,
-            sheetDriver: context.sheetDriver,
-            showsBottomEdgeEffect: context.showsBottomEdgeEffect,
-            onScrollOffsetChange: context.onScrollOffsetChange,
-            onScrollPhaseChange: context.onScrollPhaseChange
-        )
+            store: store, actions: actions, style: style, horizontalPadding: horizontalPadding, ownerMID: ownerMID,
+            diagnosticsMetricsID: diagnosticsMetricsID, cellEnvironment: cellEnvironment, tab: context.tab,
+            topInset: context.topInset, bottomInset: context.bottomInset,
+            minimumPlayerHeight: context.minimumPlayerHeight, isActive: context.isActive,
+            tabSwipeDriver: context.tabSwipeDriver, sheetDriver: context.sheetDriver,
+            showsBottomEdgeEffect: context.showsBottomEdgeEffect, onScrollOffsetChange: context.onScrollOffsetChange,
+            onScrollPhaseChange: context.onScrollPhaseChange)
     }
 }
 
@@ -94,21 +64,17 @@ struct VideoDetailCommentsTableViewHost: UIViewRepresentable {
 /// 用透明外层容器承载独立子层 `slideView`（其持有 `VideoDetailTheme.background` 与
 /// `VideoDetailCommentsTableView`），既让滑页驱动以纯 UIKit GPU 矩阵做 120Hz 平移与显隐，
 /// 又避免隐藏评论页残留遮挡命中测试或覆盖简介页。
-@MainActor
-final class VideoDetailCommentsTableContainerView: UIView {
+@MainActor final class VideoDetailCommentsTableContainerView: UIView {
     let sheetChrome = VideoDetailNestedSheetChrome()
     let slideView = UIView()
     let tableView: VideoDetailCommentsTableView
-
     init(tableView: VideoDetailCommentsTableView) {
         self.tableView = tableView
         super.init(frame: .zero)
         backgroundColor = .clear
         isOpaque = false
-
         slideView.backgroundColor = UIColor(VideoDetailTheme.background)
         sheetChrome.install(in: self, wrapping: slideView, innerScrollView: tableView)
-
         tableView.translatesAutoresizingMaskIntoConstraints = false
         slideView.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -118,31 +84,23 @@ final class VideoDetailCommentsTableContainerView: UIView {
             tableView.bottomAnchor.constraint(equalTo: slideView.bottomAnchor),
         ])
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() {
         super.layoutSubviews()
         sheetChrome.layoutDidChange(bounds: bounds)
     }
-
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !slideView.isHidden, slideView.isUserInteractionEnabled else { return nil }
         return super.hitTest(point, with: event)
     }
 }
 
-@MainActor
-final class VideoDetailCommentsTableView: UITableView {
+@MainActor final class VideoDetailCommentsTableView: UITableView {
     var onLayout: (() -> Void)?
     private let bottomEdgeBinding = VideoDetailBottomEdgeEffectBinding()
     private var bottomEdgeEnabled = false
     private var bottomEdgeActive = false
     private var lastLayoutBoundsSize: CGSize = .zero
-
     /// 与外壳滚动宿主一致的软性底部边缘（.soft + 工具栏容器交互）。
     /// 不配置时 `UIScrollView.bottomEdgeEffect` 默认是 .hard，和简介页不一致。
     func configureBottomEdgeEffect(enabled: Bool, isActiveContent: Bool) {
@@ -153,21 +111,12 @@ final class VideoDetailCommentsTableView: UITableView {
             updateBottomEdgeBinding()
         }
     }
-
-    override init(frame: CGRect, style: UITableView.Style) {
-        super.init(frame: frame, style: style)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
+    override init(frame: CGRect, style: UITableView.Style) { super.init(frame: frame, style: style) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func didMoveToWindow() {
         super.didMoveToWindow()
         updateBottomEdgeBinding()
     }
-
     override func layoutSubviews() {
         super.layoutSubviews()
         let sizeChanged = bounds.size != lastLayoutBoundsSize
@@ -176,37 +125,28 @@ final class VideoDetailCommentsTableView: UITableView {
             onLayout?()
         }
         let needsBind = bottomEdgeEnabled && bottomEdgeActive && !bottomEdgeBinding.isBoundToVisibleContainer
-        if sizeChanged || needsBind {
-            updateBottomEdgeBinding()
-        }
+        if sizeChanged || needsBind { updateBottomEdgeBinding() }
     }
-
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === panGestureRecognizer,
-           !VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
-               velocity: panGestureRecognizer.velocity(in: self),
-               translation: panGestureRecognizer.translation(in: self)
-           ) {
+            !VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
+                velocity: panGestureRecognizer.velocity(in: self),
+                translation: panGestureRecognizer.translation(in: self))
+        {
             return false
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
-
     private func updateBottomEdgeBinding() {
         guard bottomEdgeEnabled, window != nil,
-              let target = VideoDetailBottomEdgeEffectBinding.toolbarTarget(from: self)
+            let target = VideoDetailBottomEdgeEffectBinding.toolbarTarget(from: self)
         else {
             bottomEdgeBinding.detach()
             return
         }
         bottomEdgeBinding.update(
-            scrollView: self,
-            container: target.toolbar,
-            enabled: true,
-            isActiveContent: bottomEdgeActive
-        )
+            scrollView: self, container: target.toolbar, enabled: true, isActiveContent: bottomEdgeActive)
     }
-
     /// 减速途中触摸即停（触摸经响应链到达时触发）。注意不要用额外的手势
     /// 识别器实现这个功能：它在减速触摸时立即 began，会把表格 pan 手势按
     /// 互斥规则强制 fail——那次触摸无法继续拖拽，手感明显"不跟手"。
@@ -216,10 +156,7 @@ final class VideoDetailCommentsTableView: UITableView {
         // 写入 contentOffset 会终止减速；同值赋值可能被按 no-op 忽略，
         // 因此沿滚动方向微调 1pt，肉眼不可见但必定打断减速。
         let offset = contentOffset
-        setContentOffset(
-            CGPoint(x: offset.x, y: offset.y + 1),
-            animated: false
-        )
+        setContentOffset(CGPoint(x: offset.x, y: offset.y + 1), animated: false)
     }
 }
 
@@ -232,10 +169,8 @@ final class VideoDetailCommentsTableView: UITableView {
 /// 这里在配置时同步替换 `rootView`，配合外部提供的精确行高，内容与高度永远
 /// 同源。行高由 host 的协调器给出（离屏种子 + 显示捕获），`sizingOptions`
 /// 关闭自带的尺寸联动。
-@MainActor
-final class VideoDetailCommentContentCell: UITableViewCell {
+@MainActor final class VideoDetailCommentContentCell: UITableViewCell {
     private var hostingController: UIHostingController<AnyView>?
-
     /// `.plain` 样式会给 cell 配默认 `backgroundConfiguration`
     /// （`tableCellPlainBackgroundColor`，浅色纯白/深色纯黑），它绘制在
     /// `backgroundColor` 之上，会把页面自己的分组灰底完全盖住。清掉这一层，
@@ -246,12 +181,7 @@ final class VideoDetailCommentContentCell: UITableViewCell {
         contentView.backgroundColor = .clear
         backgroundConfiguration = .clear()
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func configure(rootView: AnyView) {
         if let hostingController {
             hostingController.rootView = rootView
@@ -271,10 +201,7 @@ final class VideoDetailCommentContentCell: UITableViewCell {
         ])
         hostingController = controller
     }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-    }
+    override func prepareForReuse() { super.prepareForReuse() }
 }
 
 private struct VideoDetailCommentRowHostView: View {
@@ -289,60 +216,40 @@ private struct VideoDetailCommentRowHostView: View {
     let onExpandText: (() -> Void)?
     let fixedWidth: CGFloat?
     let isOffscreenMeasurement: Bool
-
     var body: some View {
         VStack(spacing: 0) {
             CommentRow(
-                item: displayItem,
-                style: style,
-                showReplies: showReplies,
-                showReplyInThread: showReplyInThread,
-                replyToComment: replyToComment,
-                onExpandText: onExpandText
-            )
-            .equatable()
-            .padding(.horizontal, horizontalPadding)
-
-            Divider()
-                .padding(.leading, horizontalPadding + CommentRowMetrics.contentLeadingOffset)
-                .padding(.trailing, horizontalPadding)
-        }
-        .frame(width: fixedWidth, alignment: .topLeading)
-        .fixedSize(horizontal: false, vertical: true)
-        .environmentObject(cellEnvironment.dependencies)
-        .environmentObject(cellEnvironment.libraryStore)
-        .environment(\.appThemeTintColor, cellEnvironment.appTintColor)
-        .environment(\.commentBodyCollapseLineLimit, cellEnvironment.commentBodyCollapseLineLimit)
-        .environment(\.commentInlineReplyExpandThreshold, cellEnvironment.commentInlineReplyExpandThreshold)
-        .environment(\.commentLikeTarget, cellEnvironment.commentLikeTarget)
-        .environment(\.commentTimestampJumpContext, cellEnvironment.commentTimestampJumpContext)
-        .environment(\.commentModerationContext, cellEnvironment.commentModerationContext)
-        .environment(\.commentActionCoordinator, cellEnvironment.commentActionCoordinator)
-        .environment(\.commentEmoteTapHandler) { item in
-            cellEnvironment.commentActionCoordinator?.presentEmotePreview(item)
-        }
-        .environment(\.openAppURLAction, cellEnvironment.openAppURL)
-        .environment(\.commentContentOwnerMID, ownerMID)
-        .environment(\.isOffscreenCommentHeightMeasurement, isOffscreenMeasurement)
+                item: displayItem, style: style, showReplies: showReplies, showReplyInThread: showReplyInThread,
+                replyToComment: replyToComment, onExpandText: onExpandText
+            ).equatable().padding(.horizontal, horizontalPadding)
+            Divider().padding(.leading, horizontalPadding + CommentRowMetrics.contentLeadingOffset).padding(
+                .trailing, horizontalPadding)
+        }.frame(width: fixedWidth, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
+            .environmentObject(cellEnvironment.dependencies).environmentObject(cellEnvironment.libraryStore)
+            .environment(\.appThemeTintColor, cellEnvironment.appTintColor).environment(
+                \.commentBodyCollapseLineLimit, cellEnvironment.commentBodyCollapseLineLimit
+            ).environment(\.commentInlineReplyExpandThreshold, cellEnvironment.commentInlineReplyExpandThreshold)
+            .environment(\.commentLikeTarget, cellEnvironment.commentLikeTarget).environment(
+                \.commentTimestampJumpContext, cellEnvironment.commentTimestampJumpContext
+            ).environment(\.commentModerationContext, cellEnvironment.commentModerationContext).environment(
+                \.commentActionCoordinator, cellEnvironment.commentActionCoordinator
+            ).environment(\.commentEmoteTapHandler) { item in
+                cellEnvironment.commentActionCoordinator?.presentEmotePreview(item)
+            }.environment(\.openAppURLAction, cellEnvironment.openAppURL).environment(
+                \.commentContentOwnerMID, ownerMID
+            ).environment(\.isOffscreenCommentHeightMeasurement, isOffscreenMeasurement)
     }
 }
 
-@MainActor
-private final class VideoDetailCommentRowCell: UITableViewCell {
+@MainActor private final class VideoDetailCommentRowCell: UITableViewCell {
     private var hostingController: UIHostingController<VideoDetailCommentRowHostView>?
-
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
         backgroundConfiguration = .clear()
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func configure(rootView: VideoDetailCommentRowHostView) {
         if let hostingController {
             hostingController.rootView = rootView
@@ -366,8 +273,7 @@ private final class VideoDetailCommentRowCell: UITableViewCell {
 
 // MARK: - 协调器
 
-@MainActor
-extension VideoDetailCommentsTableViewHost {
+@MainActor extension VideoDetailCommentsTableViewHost {
     final class Coordinator: NSObject, UITableViewDelegate {
         nonisolated enum Item: Hashable {
             case header
@@ -379,7 +285,6 @@ extension VideoDetailCommentsTableViewHost {
             case comment(Int)
             case footer
         }
-
         struct Props {
             let store: VideoDetailCommentsRenderStore
             let actions: VideoDetailCommentsSectionActions
@@ -399,23 +304,17 @@ extension VideoDetailCommentsTableViewHost {
             let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
             let onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)?
         }
-
-        private enum SectionID {
-            static let main = 0
-        }
-
+        private enum SectionID { static let main = 0 }
         private struct HeaderSignature: Equatable {
             let replyCountText: String?
             let selectedSort: CommentSort
         }
-
         private struct FooterSignature: Equatable {
             let loadMoreState: LoadingState
             let hasMoreComments: Bool
             let foldCard: CommentFoldCard?
             let isLoadingFoldedComments: Bool
         }
-
         /// 列表顶部留白。
         private static let listTopPadding: CGFloat = 20
         private static let cellReuseIdentifier = "comments.cell"
@@ -423,7 +322,6 @@ extension VideoDetailCommentsTableViewHost {
         /// 未测量行的估算高度：接近典型评论行（头像 + 两行文本），减小减速距离偏差。
         private static let defaultEstimatedRowHeight: CGFloat = 96
         static let logsHeightDebug = ProcessInfo.processInfo.arguments.contains("--ui-test-comment-pagination")
-
         private var props: Props
         private weak var containerView: VideoDetailCommentsTableContainerView?
         private weak var tableView: VideoDetailCommentsTableView?
@@ -434,7 +332,6 @@ extension VideoDetailCommentsTableViewHost {
         private var pendingDeferredSeedItems: [Item] = []
         private var pendingDeferredSeedWidth: CGFloat = 0
         private var isAttached = false
-
         private var refreshScheduled = false
         private var layoutAdjustmentScheduled = false
         private var itemsByID: [Int: VideoDetailCommentDisplayItem] = [:]
@@ -473,14 +370,11 @@ extension VideoDetailCommentsTableViewHost {
         }()
         private var sizingCommentHostController: UIHostingController<VideoDetailCommentRowHostView>?
         private var suppressionScopeID = UUID()
-
         init(props: Props) {
             self.props = props
             super.init()
         }
-
         // MARK: 生命周期
-
         static func makeTableView() -> VideoDetailCommentsTableView {
             let view = VideoDetailCommentsTableView(frame: .zero, style: .plain)
             view.backgroundColor = .clear
@@ -498,102 +392,59 @@ extension VideoDetailCommentsTableViewHost {
             view.accessibilityIdentifier = "comments.list"
             return view
         }
-
         func attach(
-            to view: VideoDetailCommentsTableView,
-            in container: VideoDetailCommentsTableContainerView,
+            to view: VideoDetailCommentsTableView, in container: VideoDetailCommentsTableContainerView,
             scrollAdjustment: VideoDetailScrollAdjustment?
         ) {
             guard !isAttached else { return }
             isAttached = true
             containerView = container
             tableView = view
-            view.onLayout = { [weak self] in
-                self?.scheduleLayoutAdjustment()
-            }
-            view.register(
-                VideoDetailCommentContentCell.self,
-                forCellReuseIdentifier: Self.cellReuseIdentifier
-            )
-            view.register(
-                VideoDetailCommentRowCell.self,
-                forCellReuseIdentifier: Self.commentCellReuseIdentifier
-            )
-
-            let dataSource = UITableViewDiffableDataSource<Int, Item>(
-                tableView: view
-            ) { [weak self] tableView, indexPath, item in
+            view.onLayout = { [weak self] in self?.scheduleLayoutAdjustment() }
+            view.register(VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.cellReuseIdentifier)
+            view.register(VideoDetailCommentRowCell.self, forCellReuseIdentifier: Self.commentCellReuseIdentifier)
+            let dataSource = UITableViewDiffableDataSource<Int, Item>(tableView: view) {
+                [weak self] tableView, indexPath, item in
                 guard let self else { return nil }
-                if case .comment(let id) = item,
-                   let displayItem = self.itemsByID[id] {
+                if case .comment(let id) = item, let displayItem = self.itemsByID[id] {
                     let cell = tableView.dequeueReusableCell(
-                        withIdentifier: Self.commentCellReuseIdentifier,
-                        for: indexPath
-                    )
+                        withIdentifier: Self.commentCellReuseIdentifier, for: indexPath)
                     if let rowCell = cell as? VideoDetailCommentRowCell {
                         rowCell.configure(
                             rootView: self.makeCommentRowHostView(
-                                displayItem: displayItem,
-                                id: id,
-                                fixedWidth: nil,
-                                isOffscreenMeasurement: false
-                            )
-                        )
+                                displayItem: displayItem, id: id, fixedWidth: nil, isOffscreenMeasurement: false))
                     }
                     return cell
                 }
-                let cell = tableView.dequeueReusableCell(
-                    withIdentifier: Self.cellReuseIdentifier,
-                    for: indexPath
-                )
+                let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellReuseIdentifier, for: indexPath)
                 if let contentCell = cell as? VideoDetailCommentContentCell {
-                    contentCell.configure(
-                        rootView: AnyView(self.injectedCellEnvironment(self.cellContent(for: item)))
-                    )
+                    contentCell.configure(rootView: AnyView(self.injectedCellEnvironment(self.cellContent(for: item))))
                 }
                 return cell
             }
             self.dataSource = dataSource
-
             appliedTopInset = props.sheetDriver != nil ? 0 : max(props.topInset, 0)
-            view.contentInset = UIEdgeInsets(
-                top: appliedTopInset,
-                left: 0,
-                bottom: max(props.bottomInset, 0),
-                right: 0
-            )
+            view.contentInset = UIEdgeInsets(top: appliedTopInset, left: 0, bottom: max(props.bottomInset, 0), right: 0)
             view.verticalScrollIndicatorInsets.top = appliedTopInset
             view.contentOffset = CGPoint(x: 0, y: -appliedTopInset)
             container.sheetChrome.setActiveTab(props.isActive)
             container.sheetChrome.configureBottomEdgeEffect(
-                enabled: props.showsBottomEdgeEffect,
-                isActiveContent: props.isActive
-            )
+                enabled: props.showsBottomEdgeEffect, isActiveContent: props.isActive)
             container.sheetChrome.attach(to: props.sheetDriver)
             if let tabSwipeDriver = props.tabSwipeDriver {
                 tabSwipeDriver.registerCommentsViews(
-                    slideView: container.slideView,
-                    tableView: view,
-                    isActive: props.isActive,
-                    alignScrollOffset: { [weak self] offset in
-                        self?.alignVirtualScrollOffsetForSwipe(offset)
-                    }
-                )
+                    slideView: container.slideView, tableView: view, isActive: props.isActive,
+                    alignScrollOffset: { [weak self] offset in self?.alignVirtualScrollOffsetForSwipe(offset) })
             } else {
                 updateAccessibility()
             }
-
             subscribeToStore()
             refreshSnapshot(reloadData: true)
             lastSelectedSort = props.store.selectedSort
-
             pendingVirtualOffset = 0
-            if let scrollAdjustment, scrollAdjustment.tab == props.tab {
-                pendingScrollAdjustment = scrollAdjustment
-            }
+            if let scrollAdjustment, scrollAdjustment.tab == props.tab { pendingScrollAdjustment = scrollAdjustment }
             scheduleLayoutAdjustment()
         }
-
         func detach(from container: VideoDetailCommentsTableContainerView) {
             container.sheetChrome.configureBottomEdgeEffect(enabled: false, isActiveContent: false)
             container.sheetChrome.detach()
@@ -609,14 +460,10 @@ extension VideoDetailCommentsTableViewHost {
             containerView = nil
             isAttached = false
             let scope = suppressionScopeID
-            Task {
-                await RemoteImageLoadSuppressionGate.shared.setSuppressed(false, for: scope)
-            }
+            Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(false, for: scope) }
         }
-
         func update(
-            props: Props,
-            container: VideoDetailCommentsTableContainerView,
+            props: Props, container: VideoDetailCommentsTableContainerView,
             scrollAdjustment: VideoDetailScrollAdjustment?
         ) {
             containerView = container
@@ -624,11 +471,10 @@ extension VideoDetailCommentsTableViewHost {
                 self.props.cellEnvironment.commentBodyCollapseLineLimit
                 != props.cellEnvironment.commentBodyCollapseLineLimit
                 || self.props.cellEnvironment.commentInlineReplyExpandThreshold
-                != props.cellEnvironment.commentInlineReplyExpandThreshold
-            let layoutChanged = self.props.style != props.style
-                || self.props.horizontalPadding != props.horizontalPadding
-                || self.props.ownerMID != props.ownerMID
-                || collapseLineLimitChanged
+                    != props.cellEnvironment.commentInlineReplyExpandThreshold
+            let layoutChanged =
+                self.props.style != props.style || self.props.horizontalPadding != props.horizontalPadding
+                || self.props.ownerMID != props.ownerMID || collapseLineLimitChanged
                 || self.props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds
                     != props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds
             let headerLayoutChanged = self.props.horizontalPadding != props.horizontalPadding
@@ -647,29 +493,19 @@ extension VideoDetailCommentsTableViewHost {
             }
             if let tableView, let tabSwipeDriver = props.tabSwipeDriver {
                 tabSwipeDriver.registerCommentsViews(
-                    slideView: container.slideView,
-                    tableView: tableView,
-                    isActive: props.isActive,
-                    alignScrollOffset: { [weak self] offset in
-                        self?.alignVirtualScrollOffsetForSwipe(offset)
-                    }
-                )
+                    slideView: container.slideView, tableView: tableView, isActive: props.isActive,
+                    alignScrollOffset: { [weak self] offset in self?.alignVirtualScrollOffsetForSwipe(offset) })
             } else {
                 container.slideView.transform = .identity
                 updateAccessibility()
             }
             if props.tabSwipeDriver?.isTransitionActive != true {
                 container.sheetChrome.configureBottomEdgeEffect(
-                    enabled: props.showsBottomEdgeEffect,
-                    isActiveContent: props.isActive
-                )
+                    enabled: props.showsBottomEdgeEffect, isActiveContent: props.isActive)
             }
-
             if storeChanged {
                 expandedCommentIDs.removeAll()
-                if Self.logsHeightDebug {
-                    NSLog("CILICILI-HEIGHT clearAll storeChanged")
-                }
+                if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT clearAll storeChanged") }
                 deferredSeedTask?.cancel()
                 deferredSeedTask = nil
                 cachedRowHeights.removeAll()
@@ -695,42 +531,31 @@ extension VideoDetailCommentsTableViewHost {
                 }
                 tableView?.reloadData()
             }
-            if activeChanged, props.tabSwipeDriver == nil {
-                updateAccessibility()
-            }
-            if let scrollAdjustment,
-               scrollAdjustment.tab == props.tab,
-               scrollAdjustment.token != lastAdjustmentToken {
+            if activeChanged, props.tabSwipeDriver == nil { updateAccessibility() }
+            if let scrollAdjustment, scrollAdjustment.tab == props.tab, scrollAdjustment.token != lastAdjustmentToken {
                 pendingScrollAdjustment = scrollAdjustment
             }
             scheduleLayoutAdjustment()
         }
-
         // MARK: 数据更新
-
         private func subscribeToStore() {
-            storeCancellable = props.store.$snapshot
-                .sink { [weak self] snapshot in
-                    Task { @MainActor in
-                        self?.trackLoadMoreStateTransition(snapshot.loadMoreState)
-                        self?.scheduleSnapshotRefresh()
-                    }
+            storeCancellable = props.store.$snapshot.sink { [weak self] snapshot in
+                Task { @MainActor in
+                    self?.trackLoadMoreStateTransition(snapshot.loadMoreState)
+                    self?.scheduleSnapshotRefresh()
                 }
-            translationCancellable = CommentTranslationStore.shared.translationToggledPublisher
-                .sink { [weak self] rpid in
-                    self?.invalidateAndReloadCommentHeight(rpid)
-                }
+            }
+            translationCancellable = CommentTranslationStore.shared.translationToggledPublisher.sink {
+                [weak self] rpid in self?.invalidateAndReloadCommentHeight(rpid)
+            }
         }
-
         /// 跟踪分页加载态转换：结束后清空游标占用，允许下一次可见触发重试。
         /// 失败只计数供诊断，不做定时退避（对齐 PiliPlus/PiliPod 的静默语义）。
         private func trackLoadMoreStateTransition(_ state: LoadingState) {
             let previous = previousLoadMoreState
             previousLoadMoreState = state
             guard state != previous else { return }
-            if state.isLoading {
-                return
-            }
+            if state.isLoading { return }
             if case .failed = state, previous.isLoading {
                 consecutiveLoadMoreFailures += 1
                 if Self.logsHeightDebug {
@@ -741,7 +566,6 @@ extension VideoDetailCommentsTableViewHost {
             }
             requestedLoadMoreToken = nil
         }
-
         private func resubscribeToStore() {
             storeCancellable?.cancel()
             storeCancellable = nil
@@ -749,7 +573,6 @@ extension VideoDetailCommentsTableViewHost {
             translationCancellable = nil
             subscribeToStore()
         }
-
         private func scheduleSnapshotRefresh() {
             guard !refreshScheduled else { return }
             refreshScheduled = true
@@ -759,39 +582,31 @@ extension VideoDetailCommentsTableViewHost {
                 self.refreshSnapshot()
             }
         }
-
         private func refreshSnapshot(reloadData: Bool = false) {
             guard let dataSource else { return }
             let store = props.store
             let newItemsByID = Self.makeItemsByID(store.commentItems)
             let previousItemsByID = itemsByID
             itemsByID = newItemsByID
-
             let items = makeItems(store: store, itemsByID: newItemsByID)
             // 快照/偏移几何走 record()：DEBUG 写诊断文件，Release 进播放诊断
             // 报告，真机排查行高与滚动问题两头都能取到。
             PlayerMetricsLog.record(
-                .manifestStage,
-                metricsID: props.diagnosticsMetricsID,
-                message: "commentsRefresh sort=\(store.selectedSort.rawValue)"
-                    + " items=\(items.count)"
+                .manifestStage, metricsID: props.diagnosticsMetricsID,
+                message: "commentsRefresh sort=\(store.selectedSort.rawValue)" + " items=\(items.count)"
                     + " offset=\(Int(tableView?.contentOffset.y ?? 0))"
                     + " size=\(Int(tableView?.contentSize.height ?? 0))"
                     + " bounds=\(Int(tableView?.bounds.height ?? 0))"
                     + " insetTop=\(Int(tableView?.contentInset.top ?? 0))"
-                    + " width=\(Int(tableView?.bounds.width ?? 0))"
-            )
-
+                    + " width=\(Int(tableView?.bounds.width ?? 0))")
             // 表头和骨架屏在重载前按当前宽度与内容测量，保留种子供行高查询。
             seededHeights[.header] = nil
             seededHeights[.loading] = nil
-
             // 新行先离屏量好估算种子（快照刷新在布局路径之外），批量更新时
             // UIKit 的偏移数学全程使用精确值，不会在翻页时扯动可见内容。
             if let tableView, tableView.bounds.width > 10 {
                 seedMissingItems(items: items, width: tableView.bounds.width)
             }
-
             // 清理结构行的显示缓存。尾部、错误与空态仍由 UIKit 自适配。
             let beforeCount = cachedRowHeights.count
             cachedRowHeights = cachedRowHeights.filter { item, _ in
@@ -805,56 +620,37 @@ extension VideoDetailCommentsTableViewHost {
                 }
             }
             if Self.logsHeightDebug, cachedRowHeights.count != beforeCount {
-                NSLog(
-                    "CILICILI-HEIGHT evictedStructural %d -> %d",
-                    beforeCount, cachedRowHeights.count
-                )
+                NSLog("CILICILI-HEIGHT evictedStructural %d -> %d", beforeCount, cachedRowHeights.count)
             }
-
             var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
             snapshot.appendSections([SectionID.main])
             snapshot.appendItems(items)
-
             // 切换排序 = 内容整体替换：走 reloadData 语义，避免"删除全部旧行 +
             // 插入新行"的批量更新在深偏移处做估算偏移补偿（错位来源之一）。
             // 首次快照（lastSelectedSort == nil）不算切换。
             let sortChanged = lastSelectedSort != nil && lastSelectedSort != store.selectedSort
-
             if sortChanged {
                 // 在 reloadData 改变行高与 contentSize 前取锚，避免 reload 已经
                 // 修正估算偏移后再把瞬时位置误当成切换前的虚拟偏移。
-                pendingVirtualOffset = max(
-                    0,
-                    (tableView?.contentOffset.y ?? 0) + (tableView?.contentInset.top ?? 0)
-                )
+                pendingVirtualOffset = max(0, (tableView?.contentOffset.y ?? 0) + (tableView?.contentInset.top ?? 0))
             }
-
             if reloadData || sortChanged {
                 dataSource.applySnapshotUsingReloadData(snapshot)
                 if sortChanged {
                     // reloadData 路径不会经过 reconfigureChangedItems，签名在这里对齐，
                     // 避免下一次刷新对头部/尾部做多余 reconfigure。
                     lastHeaderSignature = HeaderSignature(
-                        replyCountText: props.store.replyCountText,
-                        selectedSort: props.store.selectedSort
-                    )
+                        replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort)
                     lastFooterSignature = FooterSignature(
-                        loadMoreState: props.store.loadMoreState,
-                        hasMoreComments: props.store.hasMoreComments,
-                        foldCard: props.store.foldCard,
-                        isLoadingFoldedComments: props.store.isLoadingFoldedComments
-                    )
+                        loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
+                        foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments)
                 }
             } else {
                 dataSource.apply(snapshot, animatingDifferences: false)
                 reconfigureChangedItems(
-                    items: items,
-                    previousItemsByID: previousItemsByID,
-                    newItemsByID: newItemsByID,
-                    dataSource: dataSource
-                )
+                    items: items, previousItemsByID: previousItemsByID, newItemsByID: newItemsByID,
+                    dataSource: dataSource)
             }
-
             if sortChanged {
                 // 切换排序不改变滚动位置，只做原位重锚定：能点到排序控件说明
                 // 已在评论区顶部，reloadData 换内容后把偏移钉回切换前的虚拟值
@@ -864,48 +660,31 @@ extension VideoDetailCommentsTableViewHost {
                 scheduleLayoutAdjustment()
             }
             lastSelectedSort = store.selectedSort
-
         }
-
         private func reconfigureChangedItems(
-            items: [Item],
-            previousItemsByID: [Int: VideoDetailCommentDisplayItem],
-            newItemsByID: [Int: VideoDetailCommentDisplayItem],
-            dataSource: UITableViewDiffableDataSource<Int, Item>
+            items: [Item], previousItemsByID: [Int: VideoDetailCommentDisplayItem],
+            newItemsByID: [Int: VideoDetailCommentDisplayItem], dataSource: UITableViewDiffableDataSource<Int, Item>
         ) {
             var reconfiguredItems: [Item] = []
             if !previousItemsByID.isEmpty {
                 reconfiguredItems = items.filter { item in
-                    guard case .comment(let id) = item,
-                          let previous = previousItemsByID[id],
-                          let current = newItemsByID[id]
+                    guard case .comment(let id) = item, let previous = previousItemsByID[id],
+                        let current = newItemsByID[id]
                     else { return false }
                     return previous != current
                 }
             }
-
             let headerSignature = HeaderSignature(
-                replyCountText: props.store.replyCountText,
-                selectedSort: props.store.selectedSort
-            )
-            if lastHeaderSignature != nil, lastHeaderSignature != headerSignature {
-                reconfiguredItems.append(.header)
-            }
+                replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort)
+            if lastHeaderSignature != nil, lastHeaderSignature != headerSignature { reconfiguredItems.append(.header) }
             lastHeaderSignature = headerSignature
-
             let footerSignature = FooterSignature(
-                loadMoreState: props.store.loadMoreState,
-                hasMoreComments: props.store.hasMoreComments,
-                foldCard: props.store.foldCard,
-                isLoadingFoldedComments: props.store.isLoadingFoldedComments
-            )
-            if lastFooterSignature != nil,
-               lastFooterSignature != footerSignature,
-               items.contains(.footer) {
+                loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
+                foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments)
+            if lastFooterSignature != nil, lastFooterSignature != footerSignature, items.contains(.footer) {
                 reconfiguredItems.append(.footer)
             }
             lastFooterSignature = footerSignature
-
             guard !reconfiguredItems.isEmpty else { return }
             var reconfigureSnapshot = dataSource.snapshot()
             let existingItems = Set(reconfigureSnapshot.itemIdentifiers)
@@ -925,150 +704,99 @@ extension VideoDetailCommentsTableViewHost {
             reconfigureSnapshot.reconfigureItems(targets)
             dataSource.apply(reconfigureSnapshot, animatingDifferences: false)
         }
-
         /// 按评论 id 去重（服务端极少数情况下会在置顶回复里重复返回），
         /// diffable data source 的同一 section 内不允许重复 item。
-        private static func makeItemsByID(
-            _ commentItems: [VideoDetailCommentDisplayItem]
-        ) -> [Int: VideoDetailCommentDisplayItem] {
+        private static func makeItemsByID(_ commentItems: [VideoDetailCommentDisplayItem]) -> [Int:
+            VideoDetailCommentDisplayItem]
+        {
             var result: [Int: VideoDetailCommentDisplayItem] = [:]
             result.reserveCapacity(commentItems.count)
-            for item in commentItems where result[item.id] == nil {
-                result[item.id] = item
-            }
+            for item in commentItems where result[item.id] == nil { result[item.id] = item }
             return result
         }
-
-        private func makeItems(
-            store: VideoDetailCommentsRenderStore,
-            itemsByID: [Int: VideoDetailCommentDisplayItem]
-        ) -> [Item] {
+        private func makeItems(store: VideoDetailCommentsRenderStore, itemsByID: [Int: VideoDetailCommentDisplayItem])
+            -> [Item]
+        {
             var items: [Item] = [.header]
-            let shouldShowLoadingPlaceholder = store.state.isLoading
-                || (store.state == .idle && !store.didCompleteInitialLoad)
+            let shouldShowLoadingPlaceholder =
+                store.state.isLoading || (store.state == .idle && !store.didCompleteInitialLoad)
             let contentState = CommentsSectionContentState(
-                store: store,
-                shouldShowLoadingPlaceholder: shouldShowLoadingPlaceholder
-            )
+                store: store, shouldShowLoadingPlaceholder: shouldShowLoadingPlaceholder)
             switch contentState {
-            case .loading:
-                items.append(.loading)
-            case .failed(let message):
-                items.append(.error(message))
-            case .empty:
-                items.append(.empty)
-            case .reloadPrompt:
-                items.append(.reloadPrompt)
-            case .spacer:
-                items.append(.spacer)
+            case .loading: items.append(.loading)
+            case .failed(let message): items.append(.error(message))
+            case .empty: items.append(.empty)
+            case .reloadPrompt: items.append(.reloadPrompt)
+            case .spacer: items.append(.spacer)
             case .loaded:
                 var seen = Set<Int>()
                 seen.reserveCapacity(itemsByID.count)
-                for item in store.commentItems where seen.insert(item.id).inserted {
-                    items.append(.comment(item.id))
-                }
+                for item in store.commentItems where seen.insert(item.id).inserted { items.append(.comment(item.id)) }
                 items.append(.footer)
             }
             return items
         }
-
         // MARK: Cell 配置
-
         /// 行内容视图。cell 配置与离屏测高共用同一棵 SwiftUI 树，保证测出的
         /// 理想高度与真实渲染一致。
-        @ViewBuilder
-        private func cellContent(for item: Item) -> some View {
+        @ViewBuilder private func cellContent(for item: Item) -> some View {
             let props = props
             switch item {
             case .header:
                 CommentsSectionHeaderContent(
-                    selectedSort: props.store.selectedSort,
-                    horizontalPadding: props.horizontalPadding,
+                    selectedSort: props.store.selectedSort, horizontalPadding: props.horizontalPadding,
                     openCommentComposer: props.actions.openCommentComposer,
                     selectCommentSort: props.actions.selectCommentSortAction
-                )
-                .padding(.top, Self.listTopPadding)
-                .padding(.bottom, 10)
-
+                ).padding(.top, Self.listTopPadding).padding(.bottom, 10)
             case .loading:
-                CommentsSkeletonContent(horizontalPadding: props.horizontalPadding)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("正在加载评论")
-                    .accessibilityIdentifier("comments.loading")
-
+                CommentsSkeletonContent(horizontalPadding: props.horizontalPadding).accessibilityElement(
+                    children: .ignore
+                ).accessibilityLabel("正在加载评论").accessibilityIdentifier("comments.loading")
             case .error(let message):
-                CommentUnavailableStateView(
-                    kind: .failed(
-                        message: message,
-                        retry: props.actions.retryCommentsAction
-                    )
-                )
-                .padding(.horizontal, props.horizontalPadding)
-                .frame(minHeight: emptyStateMinimumHeight, alignment: .center)
-
+                CommentUnavailableStateView(kind: .failed(message: message, retry: props.actions.retryCommentsAction))
+                    .padding(.horizontal, props.horizontalPadding).frame(
+                        minHeight: emptyStateMinimumHeight, alignment: .center)
             case .reloadPrompt:
-                CommentUnavailableStateView(
-                    kind: .reloadPrompt(retry: props.actions.retryCommentsAction)
-                )
-                .padding(.horizontal, props.horizontalPadding)
-                .frame(minHeight: emptyStateMinimumHeight, alignment: .center)
-
+                CommentUnavailableStateView(kind: .reloadPrompt(retry: props.actions.retryCommentsAction)).padding(
+                    .horizontal, props.horizontalPadding
+                ).frame(minHeight: emptyStateMinimumHeight, alignment: .center)
             case .empty:
-                CommentUnavailableStateView(
-                    kind: .empty(openCommentComposer: props.actions.openCommentComposer)
-                )
-                .padding(.horizontal, props.horizontalPadding)
-                .frame(minHeight: emptyStateMinimumHeight, alignment: .center)
-                .accessibilityIdentifier("comments.empty")
-
-            case .spacer:
-                Color.clear.frame(height: 1)
-
+                CommentUnavailableStateView(kind: .empty(openCommentComposer: props.actions.openCommentComposer))
+                    .padding(.horizontal, props.horizontalPadding).frame(
+                        minHeight: emptyStateMinimumHeight, alignment: .center
+                    ).accessibilityIdentifier("comments.empty")
+            case .spacer: Color.clear.frame(height: 1)
             case .comment(let id):
                 if let displayItem = itemsByID[id] {
                     let actions = props.actions
                     VStack(spacing: 0) {
                         CommentRow(
-                            item: displayItem,
-                            style: props.style,
+                            item: displayItem, style: props.style,
                             showReplies: { actions.showReplies(displayItem.comment) },
                             showReplyInThread: { targetReply in
                                 actions.showReply(displayItem.comment, targetReply: targetReply)
-                            },
-                            replyToComment: actions.replyToComment,
-                            onExpandText: expandedCommentIDs.contains(id) ? nil : { [weak self] in
-                                self?.expandCommentText(id)
-                            }
-                        )
-                        .equatable()
-                        .padding(.horizontal, props.horizontalPadding)
-
-                        Divider()
-                            .padding(.leading, props.horizontalPadding + CommentRowMetrics.contentLeadingOffset)
+                            }, replyToComment: actions.replyToComment,
+                            onExpandText: expandedCommentIDs.contains(id)
+                                ? nil : { [weak self] in self?.expandCommentText(id) }
+                        ).equatable().padding(.horizontal, props.horizontalPadding)
+                        Divider().padding(.leading, props.horizontalPadding + CommentRowMetrics.contentLeadingOffset)
                             .padding(.trailing, props.horizontalPadding)
                     }
                 } else {
                     Color.clear.frame(height: 1)
                 }
-
             case .footer:
                 CommentsTableFooterContent(
-                    loadMoreState: props.store.loadMoreState,
-                    hasMoreComments: props.store.hasMoreComments,
-                    foldCard: props.store.foldCard,
-                    isLoadingFoldedComments: props.store.isLoadingFoldedComments,
-                    horizontalPadding: props.horizontalPadding,
-                    loadMore: props.actions.loadMoreCommentsAction,
-                    loadFoldedComments: props.actions.loadFoldedCommentsAction
-                )
+                    loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
+                    foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments,
+                    horizontalPadding: props.horizontalPadding, loadMore: props.actions.loadMoreCommentsAction,
+                    loadFoldedComments: props.actions.loadFoldedCommentsAction)
             }
         }
-
         private func expandCommentText(_ id: Int) {
             guard expandedCommentIDs.insert(id).inserted else { return }
             invalidateAndReloadCommentHeight(id)
         }
-
         private func invalidateAndReloadCommentHeight(_ id: Int) {
             let item = Item.comment(id)
             guard let dataSource, let tableView, dataSource.indexPath(for: item) != nil else { return }
@@ -1079,54 +807,43 @@ extension VideoDetailCommentsTableViewHost {
             snapshot.reloadItems([item])
             dataSource.apply(snapshot, animatingDifferences: false)
         }
-
         /// UIKit 宿主不会继承外层 SwiftUI 环境，
         /// 这里显式补齐评论行依赖的环境对象与自定义环境值。
         private func injectedCellEnvironment(_ content: some View) -> some View {
             let environment = props.cellEnvironment
-            return content
-                // 固定纵轴尺寸后，内容高度只由自身决定，不受宿主提议高度影响。
-                .fixedSize(horizontal: false, vertical: true)
-                .environmentObject(environment.dependencies)
-                .environmentObject(environment.libraryStore)
-                .environment(\.appThemeTintColor, environment.appTintColor)
-                .environment(\.commentBodyCollapseLineLimit, environment.commentBodyCollapseLineLimit)
-                .environment(\.commentInlineReplyExpandThreshold, environment.commentInlineReplyExpandThreshold)
-                .environment(\.commentLikeTarget, environment.commentLikeTarget)
-                .environment(\.commentTimestampJumpContext, environment.commentTimestampJumpContext)
-                .environment(\.commentModerationContext, environment.commentModerationContext)
-                .environment(\.commentActionCoordinator, environment.commentActionCoordinator)
-                .environment(\.commentEmoteTapHandler) { item in
+            return
+                content// 固定纵轴尺寸后，内容高度只由自身决定，不受宿主提议高度影响。
+                .fixedSize(horizontal: false, vertical: true).environmentObject(environment.dependencies)
+                .environmentObject(environment.libraryStore).environment(\.appThemeTintColor, environment.appTintColor)
+                .environment(\.commentBodyCollapseLineLimit, environment.commentBodyCollapseLineLimit).environment(
+                    \.commentInlineReplyExpandThreshold, environment.commentInlineReplyExpandThreshold
+                ).environment(\.commentLikeTarget, environment.commentLikeTarget).environment(
+                    \.commentTimestampJumpContext, environment.commentTimestampJumpContext
+                ).environment(\.commentModerationContext, environment.commentModerationContext).environment(
+                    \.commentActionCoordinator, environment.commentActionCoordinator
+                ).environment(\.commentEmoteTapHandler) { item in
                     environment.commentActionCoordinator?.presentEmotePreview(item)
-                }
-                .environment(\.openAppURLAction, environment.openAppURL)
-                .environment(\.commentContentOwnerMID, props.ownerMID)
+                }.environment(\.openAppURLAction, environment.openAppURL).environment(
+                    \.commentContentOwnerMID, props.ownerMID)
         }
-
         private var emptyStateMinimumHeight: CGFloat {
             guard let tableView, tableView.bounds.height > 120 else { return 0 }
             return max(tableView.bounds.height - props.bottomInset - 120, 240)
         }
-
         private func updateAccessibility() {
-            if props.tabSwipeDriver?.isTransitionActive == true {
-                return
-            }
+            if props.tabSwipeDriver?.isTransitionActive == true { return }
             containerView?.slideView.isHidden = !props.isActive
             containerView?.slideView.isUserInteractionEnabled = props.isActive
             tableView?.isHidden = !props.isActive
             tableView?.isUserInteractionEnabled = props.isActive
             tableView?.accessibilityElementsHidden = !props.isActive
         }
-
         private func alignVirtualScrollOffsetForSwipe(_ offset: CGFloat) {
             isApplyingSwipeScrollOffset = true
             defer { isApplyingSwipeScrollOffset = false }
             setVirtualOffset(offset)
         }
-
         // MARK: 布局 / 滚动
-
         private func scheduleLayoutAdjustment() {
             guard !layoutAdjustmentScheduled else { return }
             layoutAdjustmentScheduled = true
@@ -1136,7 +853,6 @@ extension VideoDetailCommentsTableViewHost {
                 self.applyLayoutAdjustments()
             }
         }
-
         private func applyLayoutAdjustments() {
             guard let tableView, tableView.bounds.height > 0 else { return }
             handleWidthChangeIfAny(in: tableView)
@@ -1147,19 +863,14 @@ extension VideoDetailCommentsTableViewHost {
                 pendingVirtualOffset = pendingScrollAdjustment.offset
             }
             updateBottomInsetForMinimumContentHeight(in: tableView)
-            if let pendingVirtualOffset {
-                setVirtualOffset(pendingVirtualOffset)
-            }
+            if let pendingVirtualOffset { setVirtualOffset(pendingVirtualOffset) }
         }
-
         /// 宽度变化（首次拿到真实宽度 / 旋转）后所有行高缓存作废，重新自适配。
         private func handleWidthChangeIfAny(in tableView: UITableView) {
             let width = tableView.bounds.width
             guard width > 10, abs(width - lastCachedWidth) > 0.5 else { return }
             lastCachedWidth = width
-            if Self.logsHeightDebug {
-                NSLog("CILICILI-HEIGHT clearAll width=%.1f", width)
-            }
+            if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT clearAll width=%.1f", width) }
             cachedRowHeights.removeAll()
             seededHeights.removeAll()
             let items = makeItems(store: props.store, itemsByID: itemsByID)
@@ -1168,7 +879,6 @@ extension VideoDetailCommentsTableViewHost {
             seedMissingItems(items: items, width: width)
             tableView.reloadData()
         }
-
         /// 内容不足一屏时补足底部留白；在独立面板模式下内部列表已有真实视口高度，只需保持基础底部安全区留白。
         private func updateBottomInsetForMinimumContentHeight(in tableView: UITableView) {
             let baseBottomInset = max(props.bottomInset, 0)
@@ -1176,32 +886,21 @@ extension VideoDetailCommentsTableViewHost {
             if props.sheetDriver != nil {
                 targetBottomInset = baseBottomInset
             } else {
-                let minimumContentExtent = max(
-                    tableView.bounds.height - props.minimumPlayerHeight,
-                    0
-                )
-                let extraBottomInset = max(
-                    0,
-                    minimumContentExtent - tableView.contentSize.height - baseBottomInset
-                )
+                let minimumContentExtent = max(tableView.bounds.height - props.minimumPlayerHeight, 0)
+                let extraBottomInset = max(0, minimumContentExtent - tableView.contentSize.height - baseBottomInset)
                 targetBottomInset = baseBottomInset + extraBottomInset
             }
-            guard abs(tableView.contentInset.bottom - targetBottomInset) > 0.5 else {
-                return
-            }
+            guard abs(tableView.contentInset.bottom - targetBottomInset) > 0.5 else { return }
             var inset = tableView.contentInset
             inset.bottom = targetBottomInset
             if Self.logsHeightDebug {
                 NSLog(
-                    "CILICILI-HEIGHT inset.bottom %.1f -> %.1f size=%.1f bounds=%.1f",
-                    tableView.contentInset.bottom, targetBottomInset,
-                    tableView.contentSize.height, tableView.bounds.height
-                )
+                    "CILICILI-HEIGHT inset.bottom %.1f -> %.1f size=%.1f bounds=%.1f", tableView.contentInset.bottom,
+                    targetBottomInset, tableView.contentSize.height, tableView.bounds.height)
             }
             tableView.contentInset = inset
             tableView.verticalScrollIndicatorInsets.bottom = baseBottomInset
         }
-
         private func applyTopInsetIfNeeded() {
             // 独立面板模式下由 `sheetChrome` 独占管理 `contentInset.top`（透明把手 + 状态栏延伸区原子同步），
             // 避免异步布局补偿覆盖其值引发回跳。
@@ -1212,7 +911,6 @@ extension VideoDetailCommentsTableViewHost {
             tableView.contentInset.top = newTopInset
             setVirtualOffset(max(0, lastReportedVirtualOffset ?? 0))
         }
-
         /// 以“虚拟偏移”定位：0 = 播放器展开、内容顶到留白下方。
         private func setVirtualOffset(_ offset: CGFloat) {
             guard let tableView else { return }
@@ -1221,12 +919,7 @@ extension VideoDetailCommentsTableViewHost {
                 return
             }
             let minY = -tableView.contentInset.top
-            let maxY = max(
-                minY,
-                tableView.contentSize.height
-                    + tableView.contentInset.bottom
-                    - tableView.bounds.height
-            )
+            let maxY = max(minY, tableView.contentSize.height + tableView.contentInset.bottom - tableView.bounds.height)
             let targetY = offset - tableView.contentInset.top
             guard targetY <= maxY + 0.5 else {
                 // 内容还没测量完/底部留白未补齐，等下一次布局再定位。
@@ -1237,54 +930,37 @@ extension VideoDetailCommentsTableViewHost {
             let clampedY = min(max(targetY, minY), maxY)
             lastReportedVirtualOffset = max(0, clampedY - minY)
             guard abs(tableView.contentOffset.y - clampedY) > 0.5 else { return }
-            tableView.setContentOffset(
-                CGPoint(x: tableView.contentOffset.x, y: clampedY),
-                animated: false
-            )
+            tableView.setContentOffset(CGPoint(x: tableView.contentOffset.x, y: clampedY), animated: false)
         }
-
         private func reportScrollOffset(in scrollView: UIScrollView) {
             let minY = -scrollView.contentInset.top
             let maxY = max(
-                minY,
-                scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height
-            )
+                minY, scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height)
             let clampedY = min(max(scrollView.contentOffset.y, minY), maxY)
             let virtualOffset = max(0, clampedY - minY)
-            if let lastReportedVirtualOffset,
-               abs(lastReportedVirtualOffset - virtualOffset) <= 0.5 {
-                return
-            }
+            if let lastReportedVirtualOffset, abs(lastReportedVirtualOffset - virtualOffset) <= 0.5 { return }
             lastReportedVirtualOffset = virtualOffset
             if scrollView.isDragging || scrollView.isDecelerating {
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    props.onScrollOffsetChange?(props.tab, virtualOffset)
-                }
+                withTransaction(transaction) { props.onScrollOffsetChange?(props.tab, virtualOffset) }
             } else {
                 props.onScrollOffsetChange?(props.tab, virtualOffset)
             }
         }
-
         private func reportPhase(_ phase: ScrollPhase) {
             guard phase != lastPhase || phase == .tracking else { return }
             lastPhase = phase
             props.onScrollPhaseChange?(props.tab, phase)
             let isSuppressed = FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: phase)
             let scope = suppressionScopeID
-            Task {
-                await RemoteImageLoadSuppressionGate.shared.setSuppressed(isSuppressed, for: scope)
-            }
+            Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(isSuppressed, for: scope) }
         }
-
         // MARK: 分页
-
         private func isLoadMoreFailed(_ state: LoadingState) -> Bool {
             if case .failed = state { return true }
             return false
         }
-
         private func requestLoadMorePage() {
             let store = props.store
             guard !store.loadMoreState.isLoading else { return }
@@ -1293,60 +969,40 @@ extension VideoDetailCommentsTableViewHost {
             let token = store.comments.count
             guard requestedLoadMoreToken != token else { return }
             requestedLoadMoreToken = token
-            if Self.logsHeightDebug {
-                NSLog("CILICILI-HEIGHT loadMoreRequest count=%d", token)
-            }
+            if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT loadMoreRequest count=%d", token) }
             props.actions.loadMoreCommentsAction()
         }
-
         // MARK: UITableViewDelegate（UIScrollViewDelegate）
-
         // 行高来源（确定性递进）：显示捕获的冻结值 → 离屏精确种子 → 兜底自适配。
         // cell 同步换 rootView，显式高度下不会再出现"量到上一份内容"的竞态。
         func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-            guard let item = dataSource?.itemIdentifier(for: indexPath) else {
-                return UITableView.automaticDimension
-            }
-            if let cachedHeight = cachedRowHeights[item] {
-                return cachedHeight
-            }
+            guard let item = dataSource?.itemIdentifier(for: indexPath) else { return UITableView.automaticDimension }
+            if let cachedHeight = cachedRowHeights[item] { return cachedHeight }
             return seededHeights[item] ?? UITableView.automaticDimension
         }
-
         func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
             // 只读预计算字典，绝不在布局路径里同步跑 SwiftUI 测量
             // （会与 cell 的 hosting 布局互相干扰，出现 0×0 空壳内容）。
-            guard let item = dataSource?.itemIdentifier(for: indexPath) else {
-                return Self.defaultEstimatedRowHeight
-            }
-            return cachedRowHeights[item]
-                ?? seededHeights[item]
-                ?? Self.defaultEstimatedRowHeight
+            guard let item = dataSource?.itemIdentifier(for: indexPath) else { return Self.defaultEstimatedRowHeight }
+            return cachedRowHeights[item] ?? seededHeights[item] ?? Self.defaultEstimatedRowHeight
         }
-
-        func tableView(
-            _ tableView: UITableView,
-            willDisplay cell: UITableViewCell,
-            forRowAt indexPath: IndexPath
-        ) {
+        func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
             guard let item = dataSource?.itemIdentifier(for: indexPath) else { return }
             if case .comment(let id) = item {
                 if let displayItem = itemsByID[id],
-                   CommentInlineReplyExpandPolicy.needsPreviewHydration(
-                       embeddedReplyCount: displayItem.display.replyPreviews.count,
-                       visibleReplyCount: displayItem.display.visibleReplyCount,
-                       threshold: props.cellEnvironment.commentInlineReplyExpandThreshold
-                   ) {
+                    CommentInlineReplyExpandPolicy.needsPreviewHydration(
+                        embeddedReplyCount: displayItem.display.replyPreviews.count,
+                        visibleReplyCount: displayItem.display.visibleReplyCount,
+                        threshold: props.cellEnvironment.commentInlineReplyExpandThreshold)
+                {
                     props.actions.hydrateReplyPreviews?(displayItem.comment)
                 }
             } else {
                 // 结构行(头/尾/骨架等)每次快照都重新自适配,真机排查错位时
                 // 需要知道它们的实际显示高度。
                 PlayerMetricsLog.record(
-                    .manifestStage,
-                    metricsID: props.diagnosticsMetricsID,
-                    message: "commentsRow \(String(describing: item)) height=\(cell.frame.height)"
-                )
+                    .manifestStage, metricsID: props.diagnosticsMetricsID,
+                    message: "commentsRow \(String(describing: item)) height=\(cell.frame.height)")
             }
             // 表头和骨架屏使用快照前测出的行高，避免冻结重载时的临时高度。
             if item == .header || item == .loading { return }
@@ -1360,65 +1016,39 @@ extension VideoDetailCommentsTableViewHost {
             // 冻结可信门槛：显示高度与离屏种子偏差过大，说明这一帧来自失真
             // 布局（转场瞬态宽度、批量更新竞态等）。此时不冻结，保留种子值，
             // 等下一次稳定显示再捕获——否则错误高度会固化成行间大段空白。
-            if let seed = seededHeights[item],
-               abs(height - seed) > max(80, seed * 0.6) {
+            if let seed = seededHeights[item], abs(height - seed) > max(80, seed * 0.6) {
                 if Self.logsHeightDebug, case .comment(let id) = item {
-                    NSLog(
-                        "CILICILI-HEIGHT rejected id=%d frame=%.1f seed=%.1f",
-                        id, height, seed
-                    )
+                    NSLog("CILICILI-HEIGHT rejected id=%d frame=%.1f seed=%.1f", id, height, seed)
                 }
                 return
             }
             // 记录真实显示高度供估算使用。绝不能在这里做 begin/endUpdates
             // 之类的表几何操作——willDisplay 处于布局过程中，重入会崩溃并抖动。
-            if let previousHeight = cachedRowHeights[item],
-               Self.logsHeightDebug, case .comment(let id) = item,
-               abs(previousHeight - height) > 0.5 {
-                NSLog(
-                    "CILICILI-HEIGHT changed id=%d cached=%.1f now=%.1f",
-                    id, previousHeight, height
-                )
+            if let previousHeight = cachedRowHeights[item], Self.logsHeightDebug, case .comment(let id) = item,
+                abs(previousHeight - height) > 0.5
+            {
+                NSLog("CILICILI-HEIGHT changed id=%d cached=%.1f now=%.1f", id, previousHeight, height)
             }
             cachedRowHeights[item] = height
         }
-
         private func makeCommentRowHostView(
-            displayItem: VideoDetailCommentDisplayItem,
-            id: Int,
-            fixedWidth: CGFloat?,
-            isOffscreenMeasurement: Bool
+            displayItem: VideoDetailCommentDisplayItem, id: Int, fixedWidth: CGFloat?, isOffscreenMeasurement: Bool
         ) -> VideoDetailCommentRowHostView {
             let actions = props.actions
             return VideoDetailCommentRowHostView(
-                displayItem: displayItem,
-                style: props.style,
-                horizontalPadding: props.horizontalPadding,
-                ownerMID: props.ownerMID,
-                cellEnvironment: props.cellEnvironment,
+                displayItem: displayItem, style: props.style, horizontalPadding: props.horizontalPadding,
+                ownerMID: props.ownerMID, cellEnvironment: props.cellEnvironment,
                 showReplies: { actions.showReplies(displayItem.comment) },
-                showReplyInThread: { targetReply in
-                    actions.showReply(displayItem.comment, targetReply: targetReply)
-                },
+                showReplyInThread: { targetReply in actions.showReply(displayItem.comment, targetReply: targetReply) },
                 replyToComment: actions.replyToComment,
-                onExpandText: expandedCommentIDs.contains(id) ? nil : { [weak self] in
-                    self?.expandCommentText(id)
-                },
-                fixedWidth: fixedWidth,
-                isOffscreenMeasurement: isOffscreenMeasurement
-            )
+                onExpandText: expandedCommentIDs.contains(id) ? nil : { [weak self] in self?.expandCommentText(id) },
+                fixedWidth: fixedWidth, isOffscreenMeasurement: isOffscreenMeasurement)
         }
-
         private func measureSeedHeight(for item: Item, width: CGFloat) {
             guard width > 10 else { return }
-            if case .comment(let id) = item,
-               let displayItem = itemsByID[id] {
+            if case .comment(let id) = item, let displayItem = itemsByID[id] {
                 let hostView = makeCommentRowHostView(
-                    displayItem: displayItem,
-                    id: id,
-                    fixedWidth: width,
-                    isOffscreenMeasurement: true
-                )
+                    displayItem: displayItem, id: id, fixedWidth: width, isOffscreenMeasurement: true)
                 let controller: UIHostingController<VideoDetailCommentRowHostView>
                 if let existing = sizingCommentHostController {
                     existing.rootView = hostView
@@ -1431,23 +1061,16 @@ extension VideoDetailCommentsTableViewHost {
                     sizingCommentHostController = created
                     controller = created
                 }
-                let fittingSize = controller.sizeThatFits(
-                    in: CGSize(width: width, height: 0)
-                )
+                let fittingSize = controller.sizeThatFits(in: CGSize(width: width, height: 0))
                 seededHeights[item] = max(fittingSize.height.rounded(.up), 1)
                 return
             }
             sizingHostController.rootView = AnyView(
-                injectedCellEnvironment(cellContent(for: item))
-                    .environment(\.isOffscreenCommentHeightMeasurement, true)
-                    .frame(width: width, alignment: .topLeading)
-            )
-            let fittingSize = sizingHostController.sizeThatFits(
-                in: CGSize(width: width, height: 0)
-            )
+                injectedCellEnvironment(cellContent(for: item)).environment(\.isOffscreenCommentHeightMeasurement, true)
+                    .frame(width: width, alignment: .topLeading))
+            let fittingSize = sizingHostController.sizeThatFits(in: CGSize(width: width, height: 0))
             seededHeights[item] = max(fittingSize.height.rounded(.up), 1)
         }
-
         /// 离屏测量行高作为估算种子。只在快照刷新等布局路径之外调用。
         /// 提议高度用 0：整行回复按钮的 `maxHeight: .infinity` 弹性占位在提议
         /// 0 时收敛为 0，ZStack 高度恰好等于内容理想高度；提议无限会被撑爆。
@@ -1457,108 +1080,68 @@ extension VideoDetailCommentsTableViewHost {
             deferredSeedTask = nil
             pendingDeferredSeedItems = []
             pendingDeferredSeedWidth = 0
-
             let visibleRows = tableView?.indexPathsForVisibleRows?.map(\.row) ?? []
             let visibleRange: ClosedRange<Int>? = {
-                guard let minRow = visibleRows.min(), let maxRow = visibleRows.max() else {
-                    return nil
-                }
+                guard let minRow = visibleRows.min(), let maxRow = visibleRows.max() else { return nil }
                 return minRow...maxRow
             }()
             let partition = VideoDetailCommentHeightSeedPlanner.partition(
-                items: items,
-                alreadySeeded: Set(seededHeights.keys),
-                visibleIndices: visibleRange,
-                immediateBudget: 8,
-                viewportBuffer: 4
-            )
-            for item in partition.immediate {
-                measureSeedHeight(for: item, width: width)
-            }
+                items: items, alreadySeeded: Set(seededHeights.keys), visibleIndices: visibleRange, immediateBudget: 8,
+                viewportBuffer: 4)
+            for item in partition.immediate { measureSeedHeight(for: item, width: width) }
             guard !partition.deferred.isEmpty else { return }
-
             pendingDeferredSeedItems = partition.deferred
             pendingDeferredSeedWidth = width
             scheduleDeferredSeedingIfIdle()
         }
-
         private func scheduleDeferredSeedingIfIdle() {
-            guard deferredSeedTask == nil,
-                  !pendingDeferredSeedItems.isEmpty,
-                  let tableView,
-                  !tableView.isDragging,
-                  !tableView.isDecelerating
+            guard deferredSeedTask == nil, !pendingDeferredSeedItems.isEmpty, let tableView, !tableView.isDragging,
+                !tableView.isDecelerating
             else { return }
-
             let targetWidth = pendingDeferredSeedWidth
             deferredSeedTask = Task { @MainActor [weak self] in
                 defer { self?.deferredSeedTask = nil }
-                while let self,
-                      !Task.isCancelled,
-                      self.isAttached,
-                      !self.pendingDeferredSeedItems.isEmpty,
-                      abs(self.lastCachedWidth - targetWidth) <= 0.5,
-                      let tableView = self.tableView,
-                      !tableView.isDragging,
-                      !tableView.isDecelerating
+                while let self, !Task.isCancelled, self.isAttached, !self.pendingDeferredSeedItems.isEmpty,
+                    abs(self.lastCachedWidth - targetWidth) <= 0.5, let tableView = self.tableView,
+                    !tableView.isDragging, !tableView.isDecelerating
                 {
                     await Task.yield()
-                    guard !Task.isCancelled,
-                          self.isAttached,
-                          abs(self.lastCachedWidth - targetWidth) <= 0.5,
-                          !tableView.isDragging,
-                          !tableView.isDecelerating
+                    guard !Task.isCancelled, self.isAttached, abs(self.lastCachedWidth - targetWidth) <= 0.5,
+                        !tableView.isDragging, !tableView.isDecelerating
                     else { return }
-
                     let frameBudgetStart = CACurrentMediaTime()
                     var measuredInChunk = 0
                     while measuredInChunk < 4, !self.pendingDeferredSeedItems.isEmpty {
                         let item = self.pendingDeferredSeedItems.removeFirst()
-                        if self.seededHeights[item] == nil {
-                            self.measureSeedHeight(for: item, width: targetWidth)
-                        }
+                        if self.seededHeights[item] == nil { self.measureSeedHeight(for: item, width: targetWidth) }
                         measuredInChunk += 1
-                        if CACurrentMediaTime() - frameBudgetStart >= 0.003 {
-                            break
-                        }
+                        if CACurrentMediaTime() - frameBudgetStart >= 0.003 { break }
                     }
                 }
             }
         }
-
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard !isApplyingSwipeScrollOffset else { return }
-            if containerView?.sheetChrome.coordinateInnerDidScroll(scrollView) == true {
-                return
-            }
+            if containerView?.sheetChrome.coordinateInnerDidScroll(scrollView) == true { return }
             reportScrollOffset(in: scrollView)
         }
-
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             containerView?.sheetChrome.handleInnerWillBeginDragging(scrollView)
             reportPhase(.tracking)
         }
-
-        func scrollViewDidEndDragging(
-            _ scrollView: UIScrollView,
-            willDecelerate decelerate: Bool
-        ) {
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate {
                 containerView?.sheetChrome.handleInnerDidEndScroll()
                 scheduleDeferredSeedingIfIdle()
             }
             reportPhase(decelerate ? .decelerating : .idle)
         }
-
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             containerView?.sheetChrome.handleInnerDidEndScroll()
             scheduleDeferredSeedingIfIdle()
             reportPhase(.idle)
         }
-
-        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-            reportPhase(.idle)
-        }
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { reportPhase(.idle) }
     }
 }
 
@@ -1574,12 +1157,10 @@ private struct CommentsTableFooterContent: View {
     let horizontalPadding: CGFloat
     let loadMore: () -> Void
     let loadFoldedComments: () -> Void
-
     private var isFailed: Bool {
         if case .failed = loadMoreState { return true }
         return false
     }
-
     var body: some View {
         VStack(spacing: 4) {
             if loadMoreState.isLoading {
@@ -1587,39 +1168,25 @@ private struct CommentsTableFooterContent: View {
             } else if hasMoreComments || isFailed {
                 // 失败不进红字错误态（对齐 PiliPlus/PiliPod 的静默语义）：
                 // 保持中性文案，继续下滑或点按都会自然重试。
-                Text("继续下滑加载更多评论")
-                    .font(.caption)
-                    .foregroundStyle(CommentPalette.tertiaryMeta)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: loadMore)
+                Text("继续下滑加载更多评论").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(
+                    maxWidth: .infinity, minHeight: 44
+                ).padding(.vertical, 12).contentShape(Rectangle()).onTapGesture(perform: loadMore)
                     .accessibilityIdentifier("comments.loadMore")
             } else {
                 if let foldCard {
                     if isLoadingFoldedComments {
-                        InlineLoadingStateView(title: "正在展开折叠评论")
-                            .padding(.vertical, 6)
+                        InlineLoadingStateView(title: "正在展开折叠评论").padding(.vertical, 6)
                     } else {
                         Button(action: loadFoldedComments) {
-                            Label(foldCard.bottomText, systemImage: "chevron.down")
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(CommentPalette.replyAction)
+                            Label(foldCard.bottomText, systemImage: "chevron.down").font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
                     }
                 }
-                Text("没有更多评论了")
-                    .font(.caption)
-                    .foregroundStyle(CommentPalette.tertiaryMeta)
-                    .frame(maxWidth: .infinity)
+                Text("没有更多评论了").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }
-        }
-        .padding(.horizontal, horizontalPadding)
-        .padding(.top, 8)
+        }.padding(.horizontal, horizontalPadding).padding(.top, 8)
     }
 }
 
@@ -1627,19 +1194,14 @@ nonisolated enum VideoDetailCommentHeightSeedPlanner {
     static let defaultImmediateBudget = 24
     static let defaultViewportBuffer = 12
     static let defaultDeferredBatchSize = 12
-
     static func partition<T: Hashable>(
-        items: [T],
-        alreadySeeded: Set<T>,
-        visibleIndices: ClosedRange<Int>?,
-        immediateBudget: Int = defaultImmediateBudget,
-        viewportBuffer: Int = defaultViewportBuffer
+        items: [T], alreadySeeded: Set<T>, visibleIndices: ClosedRange<Int>?,
+        immediateBudget: Int = defaultImmediateBudget, viewportBuffer: Int = defaultViewportBuffer
     ) -> (immediate: [T], deferred: [T]) {
         let missingWithIndex: [(offset: Int, item: T)] = items.enumerated().compactMap { index, item in
             alreadySeeded.contains(item) ? nil : (index, item)
         }
         guard !missingWithIndex.isEmpty else { return ([], []) }
-
         let targetRange: ClosedRange<Int> = {
             if let visibleIndices, !items.isEmpty {
                 let lower = max(visibleIndices.lowerBound - viewportBuffer, 0)
@@ -1649,7 +1211,6 @@ nonisolated enum VideoDetailCommentHeightSeedPlanner {
             let upper = min(max(immediateBudget - 1, 0), max(items.count - 1, 0))
             return 0...upper
         }()
-
         var immediate: [T] = []
         var deferred: [T] = []
         immediate.reserveCapacity(min(missingWithIndex.count, immediateBudget))

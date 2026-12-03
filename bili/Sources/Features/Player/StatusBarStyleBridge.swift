@@ -4,15 +4,10 @@ import UIKit
 struct StatusBarStyleBridge: UIViewControllerRepresentable {
     let style: UIStatusBarStyle
     let isHidden: Bool
-
-    func makeUIViewController(context _: Context) -> Controller {
-        Controller(style: style, isHidden: isHidden)
-    }
-
+    func makeUIViewController(context _: Context) -> Controller { Controller(style: style, isHidden: isHidden) }
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
         uiViewController.update(style: style, isHidden: isHidden)
     }
-
     final class Controller: UIViewController {
         private(set) var style: UIStatusBarStyle
         private(set) var isHidden: Bool
@@ -20,7 +15,6 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
         private weak var styledNavigationBar: UINavigationBar?
         private var savedBarStyle: UIBarStyle?
         private var savedBarInterfaceStyle: UIUserInterfaceStyle?
-
         init(style: UIStatusBarStyle, isHidden: Bool) {
             self.style = style
             self.isHidden = isHidden
@@ -28,46 +22,26 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
         }
-
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override var preferredStatusBarStyle: UIStatusBarStyle {
-            style
-        }
-
-        override var prefersStatusBarHidden: Bool {
-            isHidden
-        }
-
-        override var prefersHomeIndicatorAutoHidden: Bool {
-            isHidden
-        }
-
-        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
-            isHidden ? .all : []
-        }
-
-        @available(iOS 27.1, *)
-        override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override var preferredStatusBarStyle: UIStatusBarStyle { style }
+        override var prefersStatusBarHidden: Bool { isHidden }
+        override var prefersHomeIndicatorAutoHidden: Bool { isHidden }
+        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { isHidden ? .all : [] }
+        @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
             isHidden ? .disabled : .automatic
         }
-
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             isChromeActive = true
             applyNavigationBarStyleIfNeeded()
             requestChromeUpdate()
         }
-
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             isChromeActive = true
             applyNavigationBarStyleIfNeeded()
             requestChromeUpdate()
         }
-
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             isChromeActive = false
@@ -80,7 +54,6 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
                 self.requestChromeUpdate()
             }
         }
-
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             if parent == nil {
@@ -92,7 +65,6 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
                 requestChromeUpdate()
             }
         }
-
         func update(style: UIStatusBarStyle, isHidden: Bool) {
             let changed = self.style != style || self.isHidden != isHidden
             self.style = style
@@ -102,47 +74,29 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
             } else {
                 restoreNavigationBarStyle()
             }
-            if changed {
-                requestChromeUpdate()
-            }
+            if changed { requestChromeUpdate() }
         }
-
         private func applyNavigationBarStyleIfNeeded() {
-            guard isChromeActive,
-                  style == .lightContent,
-                  !isHidden,
-                  let bar = navigationController?.navigationBar,
-                  !bar.isHidden
-            else {
-                return
-            }
+            guard isChromeActive, style == .lightContent, !isHidden, let bar = navigationController?.navigationBar,
+                !bar.isHidden
+            else { return }
             if styledNavigationBar !== bar {
                 restoreNavigationBarStyle()
                 styledNavigationBar = bar
                 savedBarStyle = bar.barStyle
                 savedBarInterfaceStyle = bar.overrideUserInterfaceStyle
             }
-            if bar.barStyle != .black {
-                bar.barStyle = .black
-            }
-            if bar.overrideUserInterfaceStyle != .dark {
-                bar.overrideUserInterfaceStyle = .dark
-            }
+            if bar.barStyle != .black { bar.barStyle = .black }
+            if bar.overrideUserInterfaceStyle != .dark { bar.overrideUserInterfaceStyle = .dark }
         }
-
         private func restoreNavigationBarStyle() {
             guard let bar = styledNavigationBar else { return }
-            if let savedBarStyle {
-                bar.barStyle = savedBarStyle
-            }
-            if let savedBarInterfaceStyle {
-                bar.overrideUserInterfaceStyle = savedBarInterfaceStyle
-            }
+            if let savedBarStyle { bar.barStyle = savedBarStyle }
+            if let savedBarInterfaceStyle { bar.overrideUserInterfaceStyle = savedBarInterfaceStyle }
             styledNavigationBar = nil
             savedBarStyle = nil
             savedBarInterfaceStyle = nil
         }
-
         private func requestChromeUpdate() {
             var controllers = [UIViewController]()
             var current: UIViewController? = self
@@ -150,25 +104,16 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
                 controllers.append(controller)
                 current = controller.parent
             }
-            if let navigationController {
-                controllers.append(navigationController)
-            }
-            if let tabBarController {
-                controllers.append(tabBarController)
-            }
-            if let root = view.window?.rootViewController {
-                controllers.append(root)
-            }
-
+            if let navigationController { controllers.append(navigationController) }
+            if let tabBarController { controllers.append(tabBarController) }
+            if let root = view.window?.rootViewController { controllers.append(root) }
             var updatedControllers = Set<ObjectIdentifier>()
             controllers.forEach { controller in
                 guard updatedControllers.insert(ObjectIdentifier(controller)).inserted else { return }
                 controller.setNeedsStatusBarAppearanceUpdate()
                 controller.setNeedsUpdateOfHomeIndicatorAutoHidden()
                 controller.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-                if #available(iOS 27.1, *) {
-                    controller.setNeedsUpdateOfVerticalBarConfiguration()
-                }
+                if #available(iOS 27.1, *) { controller.setNeedsUpdateOfVerticalBarConfiguration() }
             }
         }
     }

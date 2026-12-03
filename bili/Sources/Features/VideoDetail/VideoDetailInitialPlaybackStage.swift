@@ -7,37 +7,24 @@ struct VideoDetailInitialPlaybackStage: View {
     let containerHeight: CGFloat
     @Binding var selectedContentTab: VideoDetailContentTab
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
-
     var body: some View {
         PlaybackDetailPlayerStage(
-            screenSize: CGSize(width: layout.width, height: containerHeight),
-            background: VideoDetailTheme.background
+            screenSize: CGSize(width: layout.width, height: containerHeight), background: VideoDetailTheme.background
         ) {
             VideoDetailNativeContentTabView(
-                selection: $selectedContentTab,
-                layoutWidth: layout.width,
-                topInset: layout.playerHeight,
+                selection: $selectedContentTab, layoutWidth: layout.width, topInset: layout.playerHeight,
                 standardHorizontalInset: standardHorizontalInset,
-                mountsSecondaryContent: !runtimeSettings.defersVideoDetailSecondaryContent,
-                onScrollOffsetChange: nil
+                mountsSecondaryContent: !runtimeSettings.defersVideoDetailSecondaryContent, onScrollOffsetChange: nil
             ) { tab, mountsSecondaryContent in
                 InitialVideoDetailContentPage(
-                    seedVideo: seedVideo,
-                    layoutWidth: layout.width,
-                    tab: tab,
-                    mountsSecondaryContent: mountsSecondaryContent
-                )
+                    seedVideo: seedVideo, layoutWidth: layout.width, tab: tab,
+                    mountsSecondaryContent: mountsSecondaryContent)
             }
         } player: {
             VideoDetailInitialPlayerPlaceholder(
-                width: layout.width,
-                height: layout.playerHeight,
-                showsPinnedProgressBar: runtimeSettings.showsPinnedProgressBar
-            )
-        }
-        .overlay(alignment: .top) {
-            VideoDetailStatusBarBackdrop(isHidden: false)
-        }
-        .background(VideoDetailTheme.background)
+                width: layout.width, height: layout.playerHeight,
+                showsPinnedProgressBar: runtimeSettings.showsPinnedProgressBar)
+        }.overlay(alignment: .top) { VideoDetailStatusBarBackdrop(isHidden: false) }.background(
+            VideoDetailTheme.background)
     }
 }

@@ -1,11 +1,11 @@
-import XCTest
 import SwiftUI
 import UIKit
+import XCTest
+
 @testable import bili
 
 final class CommentMosaicRotationTests: XCTestCase {
-    @MainActor
-    func testMultiImageGridShrinksAfterWideLayout() async throws {
+    @MainActor func testMultiImageGridShrinksAfterWideLayout() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
             UIColor.red.setFill()
@@ -14,12 +14,12 @@ final class CommentMosaicRotationTests: XCTestCase {
         try png.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let payload: [String: Any] = ["src": file.absoluteString, "width": 4, "height": 4]
-        let image = try JSONDecoder().decode(DynamicImageItem.self,
-            from: JSONSerialization.data(withJSONObject: payload))
+        let image = try JSONDecoder().decode(
+            DynamicImageItem.self, from: JSONSerialization.data(withJSONObject: payload))
         for count in [2, 3, 4, 6, 9] {
-            let host = UIHostingController(rootView: CompactDynamicImageMosaicGrid(
-                images: Array(repeating: image, count: count),
-                accessibilityName: "评论图片", placeholderFill: .gray))
+            let host = UIHostingController(
+                rootView: CompactDynamicImageMosaicGrid(
+                    images: Array(repeating: image, count: count), accessibilityName: "评论图片", placeholderFill: .gray))
             host.safeAreaRegions = []
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 1000))
             window.rootViewController = host
@@ -35,8 +35,7 @@ final class CommentMosaicRotationTests: XCTestCase {
                 XCTAssertEqual(size.width, width, accuracy: 1, "count=\(count), width=\(width)")
                 let rows = CGFloat((count + 2) / 3)
                 let spacing = DynamicImageGridMetrics.spacing
-                let height = count <= 4 ? width * 9 / 16
-                    : rows * (width - 2 * spacing) / 3 + (rows - 1) * spacing
+                let height = count <= 4 ? width * 9 / 16 : rows * (width - 2 * spacing) / 3 + (rows - 1) * spacing
                 XCTAssertEqual(size.height, height, accuracy: 1, "count=\(count), width=\(width)")
             }
         }

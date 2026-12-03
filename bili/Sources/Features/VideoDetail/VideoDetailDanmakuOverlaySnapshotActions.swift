@@ -1,10 +1,7 @@
 import Foundation
 
 extension VideoDetailDanmakuOverlayState {
-    func refreshSnapshot(
-        renderSnapshot: VideoDetailDanmakuRenderSnapshot,
-        playerViewModel: PlayerStateViewModel
-    ) {
+    func refreshSnapshot(renderSnapshot: VideoDetailDanmakuRenderSnapshot, playerViewModel: PlayerStateViewModel) {
         updateSnapshot {
             $0.isEnabled = renderSnapshot.isDanmakuEnabled
             $0.settings = renderSnapshot.effectiveSettings
@@ -15,10 +12,7 @@ extension VideoDetailDanmakuOverlayState {
             $0.isPictureInPictureActive = playerViewModel.isPictureInPictureActive
         }
     }
-
     static func loadSheddingState(for playerViewModel: PlayerStateViewModel) -> Bool {
-        playerViewModel.isUserSeeking
-            || playerViewModel.isBuffering
-            || playerViewModel.playbackRate.rawValue > 1.15
+        playerViewModel.isUserSeeking || playerViewModel.isBuffering || playerViewModel.playbackRate.rawValue > 1.15
     }
 }

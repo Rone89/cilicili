@@ -2,33 +2,23 @@ import Foundation
 
 extension VideoDetailViewModel {
     func applyPlayURLFailureFallbackIfNeeded(
-        _ error: Error,
-        cid: Int,
-        page: Int?,
-        mode: VideoDetailPlayURLLoadMode,
+        _ error: Error, cid: Int, page: Int?, mode: VideoDetailPlayURLLoadMode,
         deferredPlayableFallback: VideoDetailPlayURLFallback?
     ) async -> String? {
         if mode.allowsNetworkFailureCacheFallback {
             if let signpostMessage = await applyDeferredPlayURLFallbackIfAvailable(
-                deferredPlayableFallback,
-                error: error,
-                cid: cid,
-                page: page
-            ) {
+                deferredPlayableFallback, error: error, cid: cid, page: page)
+            {
                 return signpostMessage
             }
             if let signpostMessage = await applyStalePlayablePlayURLFallbackIfAvailable(
-                error: error,
-                cid: cid,
-                page: page
-            ) {
+                error: error, cid: cid, page: page)
+            {
                 return signpostMessage
             }
             if let signpostMessage = await applyMemoryPlayablePlayURLFallbackIfAvailable(
-                error: error,
-                cid: cid,
-                page: page
-            ) {
+                error: error, cid: cid, page: page)
+            {
                 return signpostMessage
             }
         }
@@ -37,7 +27,6 @@ extension VideoDetailViewModel {
         }
         return nil
     }
-
     func handlePlayURLFailure(_ error: Error) {
         pendingVideoListenPlaybackIntent = nil
         currentPlayURLData = nil
@@ -47,24 +36,18 @@ extension VideoDetailViewModel {
         playURLElapsedMilliseconds = elapsedMilliseconds(since: playURLLoadStartTime)
         playURLState = .failed(playURLFailureMessage(for: error))
     }
-
     private func playURLFailureMessage(for error: Error) -> String {
-        if shouldShowCodecUnavailableMessage(for: error) {
-            return codecUnavailableMessage()
-        }
+        if shouldShowCodecUnavailableMessage(for: error) { return codecUnavailableMessage() }
         return error.localizedDescription
     }
-
     private func shouldShowCodecUnavailableMessage(for error: Error) -> Bool {
-        guard libraryStore.forceHardwareDecodeEnabled
-            || libraryStore.videoCodecPreference.forcedUnavailableMessage != nil
+        guard
+            libraryStore.forceHardwareDecodeEnabled || libraryStore.videoCodecPreference.forcedUnavailableMessage != nil
         else { return false }
         if let apiError = error as? BiliAPIError {
             switch apiError {
-            case .emptyPlayURL, .unsupportedHardwarePlayback:
-                return true
-            case .invalidURL, .emptyData, .api, .missingPayload, .missingSESSDATA, .missingCSRF:
-                return false
+            case .emptyPlayURL, .unsupportedHardwarePlayback: return true
+            case .invalidURL, .emptyData, .api, .missingPayload, .missingSESSDATA, .missingCSRF: return false
             }
         }
         return false

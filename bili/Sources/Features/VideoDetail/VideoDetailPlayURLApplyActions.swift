@@ -10,41 +10,25 @@ extension VideoDetailViewModel {
             Task(priority: .userInitiated) { [weak self] in
                 guard let self else { return }
                 if let data = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
-                    for: bvid,
-                    cid: cid,
-                    page: page,
-                    waitsForPending: false,
-                    preferredQuality: self.adaptiveStartupPreferredQuality
-                ) {
+                    for: bvid, cid: cid, page: page, waitsForPending: false,
+                    preferredQuality: self.adaptiveStartupPreferredQuality)
+                {
                     if self.shouldSkipWarmCacheForTargetQuality(data) {
                         self.logPlayURLCacheBypass(kind: "WarmCacheTargetMiss", data: data)
                         return
                     }
                     guard self.isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page),
-                          self.selectedPlayVariant == nil
+                        self.selectedPlayVariant == nil
                     else { return }
-                    await self.applyPlayURLData(
-                        data,
-                        cid: cid,
-                        page: page,
-                        source: "detailWarmCache"
-                    )
+                    await self.applyPlayURLData(data, cid: cid, page: page, source: "detailWarmCache")
                 }
-            }
-        )
+            })
     }
-
-    func applyPlayURLData(
-        _ data: PlayURLData,
-        cid: Int?,
-        page: Int?,
-        source: String = "unknown"
-    ) async {
+    func applyPlayURLData(_ data: PlayURLData, cid: Int?, page: Int?, source: String = "unknown") async {
         let bvid = detail.bvid
         guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page) else { return }
         let applyStageStart = CACurrentMediaTime()
-        if let cid,
-           await prepareHistoryResumeBeforeApplyingPlayURL(data, cid: cid) {
+        if let cid, await prepareHistoryResumeBeforeApplyingPlayURL(data, cid: cid) {
             await loadPlayURL()
             return
         }
@@ -55,30 +39,19 @@ extension VideoDetailViewModel {
         guard let appliedState = applyPlayableVariantState(variants: variants, source: source) else { return }
         let afterVariantSelection = CACurrentMediaTime()
         PlayerMetricsLog.record(
-            .manifestStage,
-            metricsID: bvid,
-            message: "urlPlayerApply historyGate=\(Int((afterHistoryGate - applyStageStart) * 1000))ms variants=\(Int((afterVariantSelection - afterHistoryGate) * 1000))ms source=\(source)"
+            .manifestStage, metricsID: bvid,
+            message:
+                "urlPlayerApply historyGate=\(Int((afterHistoryGate - applyStageStart) * 1000))ms variants=\(Int((afterVariantSelection - afterHistoryGate) * 1000))ms source=\(source)"
         )
         guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page) else { return }
         if stablePlayerViewModel == nil {
-            guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page)
-            else {
-                return
-            }
+            guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page) else { return }
         }
         await schedulePostPlayURLApplicationWork(
-            selectedVariant: appliedState.selectedVariant,
-            targetVariant: appliedState.targetVariant,
-            cid: cid,
-            page: page
-        )
+            selectedVariant: appliedState.selectedVariant, targetVariant: appliedState.targetVariant, cid: cid,
+            page: page)
     }
-
-    func isPlayablePlayURLData(_ data: PlayURLData) -> Bool {
-        playVariants(from: data)
-            .contains(where: \.isPlayable)
-    }
-
+    func isPlayablePlayURLData(_ data: PlayURLData) -> Bool { playVariants(from: data).contains(where: \.isPlayable) }
     private func shouldSkipWarmCacheForTargetQuality(_ data: PlayURLData) -> Bool {
         !hasRequestedPlayableVariant(in: playVariants(from: data))
     }

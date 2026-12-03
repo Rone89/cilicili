@@ -4,7 +4,6 @@ enum BiliPlayerControlLayout: Equatable {
     case standard
     case live
     case livePiliPod
-
     var showsProgress: Bool { self == .standard }
     var showsPlaybackToggle: Bool { self == .standard || self == .livePiliPod }
     var showsTimeLabel: Bool { self == .standard }
@@ -46,42 +45,23 @@ struct BiliPlayerViewOptions {
     let onRequestFullscreen: (() -> Void)?
     let onExitFullscreen: (() -> Void)?
     let allowsPlaybackActivation: (() -> Bool)?
-
     init(
-        presentation: BiliPlayerPresentation = .fullScreen,
-        showsNavigationChrome: Bool = true,
-        showsPlaybackControls: Bool = true,
-        allowsDoubleTapPlaybackToggle: Bool = true,
-        showsStartupLoadingIndicator: Bool = true,
-        pausesOnDisappear: Bool = true,
-        surfaceOverlay: AnyView? = nil,
-        controlsLeadingAccessory: AnyView? = nil,
-        controlsAccessory: AnyView? = nil,
-        controlsCenterAccessory: AnyView? = nil,
-        topLeadingControlsAccessory: AnyView? = nil,
-        showsMoreControls: Bool = true,
-        controlLayout: BiliPlayerControlLayout = .standard,
-        moreControlsContent: AnyView? = nil,
-        replacesStandardMoreControls: Bool = false,
-        controlsBottomLift: CGFloat = 0,
-        controlsHorizontalInset: CGFloat = 0,
-        isDanmakuEnabled: Bool = true,
-        onToggleDanmaku: (() -> Void)? = nil,
-        onShowDanmakuSettings: (() -> Void)? = nil,
-        isSecondaryControlsPresented: Bool = false,
-        durationHint: TimeInterval? = nil,
-        embeddedAspectRatio: CGFloat = 16 / 9,
-        ignoresContainerSafeArea: Bool = true,
-        keepsPlayerSurfaceStable: Bool = false,
-        fullscreenMode: PlayerFullscreenMode? = nil,
-        isLayoutTransitioning: Bool = false,
-        usesLiveSurfaceDuringLayoutTransition: Bool = false,
-        disablesSurfaceImplicitLayoutAnimations: Bool = false,
-        showsRotationTransitionSnapshot: Bool = true,
-        onPrepareForUserSeek: ((Double) -> Void)? = nil,
-        onRequestFullscreen: (() -> Void)? = nil,
-        onExitFullscreen: (() -> Void)? = nil,
-        allowsPlaybackActivation: (() -> Bool)? = nil
+        presentation: BiliPlayerPresentation = .fullScreen, showsNavigationChrome: Bool = true,
+        showsPlaybackControls: Bool = true, allowsDoubleTapPlaybackToggle: Bool = true,
+        showsStartupLoadingIndicator: Bool = true, pausesOnDisappear: Bool = true, surfaceOverlay: AnyView? = nil,
+        controlsLeadingAccessory: AnyView? = nil, controlsAccessory: AnyView? = nil,
+        controlsCenterAccessory: AnyView? = nil, topLeadingControlsAccessory: AnyView? = nil,
+        showsMoreControls: Bool = true, controlLayout: BiliPlayerControlLayout = .standard,
+        moreControlsContent: AnyView? = nil, replacesStandardMoreControls: Bool = false,
+        controlsBottomLift: CGFloat = 0, controlsHorizontalInset: CGFloat = 0, isDanmakuEnabled: Bool = true,
+        onToggleDanmaku: (() -> Void)? = nil, onShowDanmakuSettings: (() -> Void)? = nil,
+        isSecondaryControlsPresented: Bool = false, durationHint: TimeInterval? = nil,
+        embeddedAspectRatio: CGFloat = 16 / 9, ignoresContainerSafeArea: Bool = true,
+        keepsPlayerSurfaceStable: Bool = false, fullscreenMode: PlayerFullscreenMode? = nil,
+        isLayoutTransitioning: Bool = false, usesLiveSurfaceDuringLayoutTransition: Bool = false,
+        disablesSurfaceImplicitLayoutAnimations: Bool = false, showsRotationTransitionSnapshot: Bool = true,
+        onPrepareForUserSeek: ((Double) -> Void)? = nil, onRequestFullscreen: (() -> Void)? = nil,
+        onExitFullscreen: (() -> Void)? = nil, allowsPlaybackActivation: (() -> Bool)? = nil
     ) {
         self.presentation = presentation
         self.showsNavigationChrome = showsNavigationChrome
@@ -118,43 +98,26 @@ struct BiliPlayerViewOptions {
         self.onExitFullscreen = onExitFullscreen
         self.allowsPlaybackActivation = allowsPlaybackActivation
     }
-
     func configuration() -> BiliPlayerViewConfiguration {
         BiliPlayerViewConfiguration(
-            presentation: presentation,
-            showsNavigationChrome: showsNavigationChrome,
-            showsPlaybackControls: showsPlaybackControls,
-            allowsDoubleTapPlaybackToggle: allowsDoubleTapPlaybackToggle,
-            showsStartupLoadingIndicator: showsStartupLoadingIndicator,
-            pausesOnDisappear: pausesOnDisappear,
-            surfaceOverlay: surfaceOverlay,
-            controlsLeadingAccessory: controlsLeadingAccessory,
-            controlsAccessory: controlsAccessory,
-            controlsCenterAccessory: controlsCenterAccessory,
-            topLeadingControlsAccessory: topLeadingControlsAccessory,
-            showsMoreControls: showsMoreControls,
-            controlLayout: controlLayout,
-            moreControlsContent: moreControlsContent,
-            replacesStandardMoreControls: replacesStandardMoreControls,
-            controlsBottomLift: controlsBottomLift,
-            controlsHorizontalInset: controlsHorizontalInset,
-            isDanmakuEnabled: isDanmakuEnabled,
-            onToggleDanmaku: onToggleDanmaku,
-            onShowDanmakuSettings: onShowDanmakuSettings,
-            isSecondaryControlsPresented: isSecondaryControlsPresented,
-            durationHint: durationHint,
-            embeddedAspectRatio: embeddedAspectRatio,
-            ignoresContainerSafeArea: ignoresContainerSafeArea,
-            keepsPlayerSurfaceStable: keepsPlayerSurfaceStable,
-            fullscreenMode: fullscreenMode,
+            presentation: presentation, showsNavigationChrome: showsNavigationChrome,
+            showsPlaybackControls: showsPlaybackControls, allowsDoubleTapPlaybackToggle: allowsDoubleTapPlaybackToggle,
+            showsStartupLoadingIndicator: showsStartupLoadingIndicator, pausesOnDisappear: pausesOnDisappear,
+            surfaceOverlay: surfaceOverlay, controlsLeadingAccessory: controlsLeadingAccessory,
+            controlsAccessory: controlsAccessory, controlsCenterAccessory: controlsCenterAccessory,
+            topLeadingControlsAccessory: topLeadingControlsAccessory, showsMoreControls: showsMoreControls,
+            controlLayout: controlLayout, moreControlsContent: moreControlsContent,
+            replacesStandardMoreControls: replacesStandardMoreControls, controlsBottomLift: controlsBottomLift,
+            controlsHorizontalInset: controlsHorizontalInset, isDanmakuEnabled: isDanmakuEnabled,
+            onToggleDanmaku: onToggleDanmaku, onShowDanmakuSettings: onShowDanmakuSettings,
+            isSecondaryControlsPresented: isSecondaryControlsPresented, durationHint: durationHint,
+            embeddedAspectRatio: embeddedAspectRatio, ignoresContainerSafeArea: ignoresContainerSafeArea,
+            keepsPlayerSurfaceStable: keepsPlayerSurfaceStable, fullscreenMode: fullscreenMode,
             isLayoutTransitioning: isLayoutTransitioning,
             usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
             disablesSurfaceImplicitLayoutAnimations: disablesSurfaceImplicitLayoutAnimations,
             showsRotationTransitionSnapshot: showsRotationTransitionSnapshot,
-            onPrepareForUserSeek: onPrepareForUserSeek,
-            onRequestFullscreen: onRequestFullscreen,
-            onExitFullscreen: onExitFullscreen,
-            allowsPlaybackActivation: allowsPlaybackActivation
-        )
+            onPrepareForUserSeek: onPrepareForUserSeek, onRequestFullscreen: onRequestFullscreen,
+            onExitFullscreen: onExitFullscreen, allowsPlaybackActivation: allowsPlaybackActivation)
     }
 }

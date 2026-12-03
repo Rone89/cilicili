@@ -1,46 +1,22 @@
 import XCTest
+
 @testable import bili
 
 final class PlaybackStartupTraceDiagnosticsTests: XCTestCase {
-    @MainActor
-    func testRelatedCandidateTraceKeepsIdentityFromStartupWarmupThroughClick() {
+    @MainActor func testRelatedCandidateTraceKeepsIdentityFromStartupWarmupThroughClick() {
         let bvid = "gate7-\(UUID().uuidString)"
         let cid = Int.random(in: 1_000_000...9_999_999)
         let traceID = PlayerMetricsLog.ensureRelatedCandidateTrace(
-            bvid: bvid,
-            cid: cid,
-            source: "relatedStartup",
-            requestedQuality: 112,
-            requestedCodec: "avc",
-            visible: false
+            bvid: bvid, cid: cid, source: "relatedStartup", requestedQuality: 112, requestedCodec: "avc", visible: false
         )
         PlayerMetricsLog.updateRelatedCandidateTrace(
-            traceID: traceID,
-            event: "prefetchScheduled",
-            state: "scheduled",
-            fields: ["preloadSource": "relatedStartup"]
-        )
-        PlayerMetricsLog.updateRelatedCandidateTrace(
-            traceID: traceID,
-            event: "prefetchStarted",
-            state: "running"
-        )
-        PlayerMetricsLog.updateRelatedCandidateTrace(
-            traceID: traceID,
-            event: "prefetchCompleted",
-            state: "completed"
-        )
-
+            traceID: traceID, event: "prefetchScheduled", state: "scheduled",
+            fields: ["preloadSource": "relatedStartup"])
+        PlayerMetricsLog.updateRelatedCandidateTrace(traceID: traceID, event: "prefetchStarted", state: "running")
+        PlayerMetricsLog.updateRelatedCandidateTrace(traceID: traceID, event: "prefetchCompleted", state: "completed")
         let visibleTraceID = PlayerMetricsLog.ensureRelatedCandidateTrace(
-            bvid: bvid,
-            cid: cid,
-            source: "relatedRow",
-            requestedQuality: 112,
-            requestedCodec: "avc",
-            visible: true
-        )
+            bvid: bvid, cid: cid, source: "relatedRow", requestedQuality: 112, requestedCodec: "avc", visible: true)
         XCTAssertEqual(visibleTraceID, traceID)
-
         PlayerMetricsLog.markRelatedCandidateClicked(bvid: bvid, cid: cid)
         let context = PlayerMetricsLog.takeRelatedCandidateClickContext(bvid: bvid, cid: cid)
         XCTAssertEqual(context?.traceID, traceID)
@@ -48,116 +24,62 @@ final class PlaybackStartupTraceDiagnosticsTests: XCTestCase {
         XCTAssertEqual(context?.source, "relatedStartup")
         XCTAssertEqual(context?.requestedQuality, 112)
         XCTAssertEqual(context?.requestedCodec, "avc")
-
         PlayerMetricsLog.recordRelatedCandidateClickResolution(
-            traceID: traceID,
-            stateAtClick: "completed",
-            consumeResult: "completedCacheHit",
-            leadBucket: "500-1000ms",
-            qualityMatch: true,
-            codecPolicyMatch: true,
-            preloadSource: "relatedStartup",
-            at: CACurrentMediaTime()
-        )
+            traceID: traceID, stateAtClick: "completed", consumeResult: "completedCacheHit", leadBucket: "500-1000ms",
+            qualityMatch: true, codecPolicyMatch: true, preloadSource: "relatedStartup", at: CACurrentMediaTime())
         let relatedExport = PlayerPerformanceCopyTextFormatter.performanceCopyText(
-            metricsID: bvid,
-            session: PlayerPerformanceStore.shared.session(for: bvid)
-        )
+            metricsID: bvid, session: PlayerPerformanceStore.shared.session(for: bvid))
         for event in [
-            "event=candidateSelected",
-            "event=candidateVisible",
-            "event=prefetchScheduled",
-            "event=prefetchStarted",
-            "event=prefetchCompleted",
-            "event=userClicked",
-            "event=foregroundConsume",
+            "event=candidateSelected", "event=candidateVisible", "event=prefetchScheduled", "event=prefetchStarted",
+            "event=prefetchCompleted", "event=userClicked", "event=foregroundConsume",
             "consumeResult=completedCacheHit",
-        ] {
-            XCTAssertTrue(relatedExport.contains(event), "missing \(event) in related prefetch export")
-        }
+        ] { XCTAssertTrue(relatedExport.contains(event), "missing \(event) in related prefetch export") }
         XCTAssertNil(PlayerMetricsLog.takeRelatedCandidateClickContext(bvid: bvid, cid: cid))
     }
-
-    @MainActor
-    func testPerformanceLogExportsRelatedPrefetchFunnelSummary() {
+    @MainActor func testPerformanceLogExportsRelatedPrefetchFunnelSummary() {
         let exported = PlayerPerformanceCopyTextFormatter.performanceLogCopyText(
-            sessions: [],
-            sampleGroups: [],
-            relatedPrefetchFunnelSummary: "candidateVisible=4,candidateSelected=3,userClicked=1"
-        )
-
+            sessions: [], sampleGroups: [],
+            relatedPrefetchFunnelSummary: "candidateVisible=4,candidateSelected=3,userClicked=1")
         XCTAssertTrue(exported.contains("relatedPrefetchFunnel:"))
         XCTAssertTrue(exported.contains("candidateVisible=4,candidateSelected=3,userClicked=1"))
     }
-
-    @MainActor
-    func testRelatedClickRetainsTraceWhenResolvedCIDDiffersFromCandidateCID() {
+    @MainActor func testRelatedClickRetainsTraceWhenResolvedCIDDiffersFromCandidateCID() {
         let bvid = "gate7-cid-mismatch-\(UUID().uuidString)"
         let candidateCID = Int.random(in: 1_000_000...9_999_999)
         let traceID = PlayerMetricsLog.ensureRelatedCandidateTrace(
-            bvid: bvid,
-            cid: candidateCID,
-            source: "relatedRow",
-            requestedQuality: 80,
-            requestedCodec: "avc",
-            visible: true
-        )
+            bvid: bvid, cid: candidateCID, source: "relatedRow", requestedQuality: 80, requestedCodec: "avc",
+            visible: true)
         PlayerMetricsLog.markRelatedCandidateClicked(bvid: bvid, cid: candidateCID)
-
-        let context = PlayerMetricsLog.takeRelatedCandidateClickContext(
-            bvid: bvid,
-            cid: candidateCID + 1
-        )
+        let context = PlayerMetricsLog.takeRelatedCandidateClickContext(bvid: bvid, cid: candidateCID + 1)
         XCTAssertEqual(context?.traceID, traceID)
         XCTAssertEqual(context?.cid, candidateCID)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(
-                cacheSource: nil,
-                stateAtClick: .completed,
-                missReason: "prefetchMissDifferentIdentity"
-            ),
-            .missDifferentIdentity
-        )
+                cacheSource: nil, stateAtClick: .completed, missReason: "prefetchMissDifferentIdentity"),
+            .missDifferentIdentity)
     }
-
     func testRelatedPrefetchStateAtClickUsesEventTimesRatherThanLookupTime() {
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.stateAtClick(
-                storedState: "completed", scheduledAt: 10, startedAt: 10.12, completedAt: 10.5,
-                clickAt: 10.3
-            ),
-            .running
+                storedState: "completed", scheduledAt: 10, startedAt: 10.12, completedAt: 10.5, clickAt: 10.3), .running
         )
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.stateAtClick(
-                storedState: "completed", scheduledAt: 10, startedAt: 10.12, completedAt: 10.5,
-                clickAt: 10.6
-            ),
-            .completed
+                storedState: "completed", scheduledAt: 10, startedAt: 10.12, completedAt: 10.5, clickAt: 10.6),
+            .completed)
+        XCTAssertEqual(
+            RelatedPrefetchDiagnostics.stateAtClick(
+                storedState: "scheduled", scheduledAt: 10, startedAt: nil, completedAt: nil, clickAt: 10.05), .scheduled
         )
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.stateAtClick(
-                storedState: "scheduled", scheduledAt: 10, startedAt: nil, completedAt: nil,
-                clickAt: 10.05
-            ),
-            .scheduled
-        )
+                storedState: "completed", scheduledAt: 10, startedAt: 10.1, completedAt: 10.2, clickAt: 10.7,
+                cacheExpiresAt: 10.6), .expired)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.stateAtClick(
-                storedState: "completed", scheduledAt: 10, startedAt: 10.1, completedAt: 10.2,
-                clickAt: 10.7, cacheExpiresAt: 10.6
-            ),
-            .expired
-        )
-        XCTAssertEqual(
-            RelatedPrefetchDiagnostics.stateAtClick(
-                storedState: "completedUncached", scheduledAt: 10, startedAt: 10.1,
-                completedAt: 10.2, clickAt: 10.7
-            ),
-            .completedUncached
-        )
+                storedState: "completedUncached", scheduledAt: 10, startedAt: 10.1, completedAt: 10.2, clickAt: 10.7),
+            .completedUncached)
     }
-
     func testRelatedPrefetchLeadTimeBuckets() {
         XCTAssertEqual(RelatedPrefetchDiagnostics.leadMilliseconds(startedAt: 1, clickAt: 1.15)!, 150, accuracy: 0.001)
         XCTAssertEqual(RelatedPrefetchDiagnostics.leadBucket(for: 150), "lt200ms")
@@ -167,126 +89,82 @@ final class PlaybackStartupTraceDiagnosticsTests: XCTestCase {
         XCTAssertEqual(RelatedPrefetchDiagnostics.leadBucket(for: 2_500), "gt2s")
         XCTAssertEqual(RelatedPrefetchDiagnostics.leadBucket(for: nil), "unknown")
     }
-
     func testRelatedPrefetchConsumeClassificationSeparatesPendingAndCache() {
         XCTAssertEqual(
-            RelatedPrefetchDiagnostics.consumeResult(cacheSource: "pendingCache", stateAtClick: .running, missReason: nil),
-            .pendingJoin
-        )
+            RelatedPrefetchDiagnostics.consumeResult(
+                cacheSource: "pendingCache", stateAtClick: .running, missReason: nil), .pendingJoin)
         XCTAssertEqual(
-            RelatedPrefetchDiagnostics.consumeResult(cacheSource: "playableCache", stateAtClick: .completed, missReason: nil),
-            .completedCacheHit
-        )
+            RelatedPrefetchDiagnostics.consumeResult(
+                cacheSource: "playableCache", stateAtClick: .completed, missReason: nil), .completedCacheHit)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(cacheSource: nil, stateAtClick: .notScheduled, missReason: nil),
-            .missNoPrefetch
-        )
+            .missNoPrefetch)
         XCTAssertEqual(
-            RelatedPrefetchDiagnostics.consumeResult(cacheSource: nil, stateAtClick: .completed, missReason: "prefetchMissDifferentCodec"),
-            .missDifferentCodec
-        )
+            RelatedPrefetchDiagnostics.consumeResult(
+                cacheSource: nil, stateAtClick: .completed, missReason: "prefetchMissDifferentCodec"),
+            .missDifferentCodec)
         XCTAssertEqual(
-            RelatedPrefetchDiagnostics.consumeResult(cacheSource: nil, stateAtClick: .completed, missReason: "prefetchExpired"),
-            .missExpired
-        )
+            RelatedPrefetchDiagnostics.consumeResult(
+                cacheSource: nil, stateAtClick: .completed, missReason: "prefetchExpired"), .missExpired)
     }
-
     func testRelatedPrefetchScenariosProduceExpectedClickStateAndConsumeResult() {
         let completedState = RelatedPrefetchDiagnostics.stateAtClick(
-            storedState: "completed", scheduledAt: 1, startedAt: 1.02, completedAt: 1.3, clickAt: 1.4
-        )
+            storedState: "completed", scheduledAt: 1, startedAt: 1.02, completedAt: 1.3, clickAt: 1.4)
         XCTAssertEqual(completedState, .completed)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(
-                cacheSource: "completedCache", stateAtClick: completedState, missReason: nil
-            ),
-            .completedCacheHit
-        )
-
+                cacheSource: "completedCache", stateAtClick: completedState, missReason: nil), .completedCacheHit)
         let pendingState = RelatedPrefetchDiagnostics.stateAtClick(
-            storedState: "running", scheduledAt: 1, startedAt: 1.02, completedAt: nil, clickAt: 1.2
-        )
+            storedState: "running", scheduledAt: 1, startedAt: 1.02, completedAt: nil, clickAt: 1.2)
         XCTAssertEqual(pendingState, .running)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(
-                cacheSource: "pendingCache", stateAtClick: pendingState, missReason: nil
-            ),
-            .pendingJoin
-        )
-
+                cacheSource: "pendingCache", stateAtClick: pendingState, missReason: nil), .pendingJoin)
         let earlyClickState = RelatedPrefetchDiagnostics.stateAtClick(
-            storedState: "scheduled", scheduledAt: 1.3, startedAt: nil, completedAt: nil, clickAt: 1.2
-        )
+            storedState: "scheduled", scheduledAt: 1.3, startedAt: nil, completedAt: nil, clickAt: 1.2)
         XCTAssertEqual(earlyClickState, .notScheduled)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(
-                cacheSource: nil, stateAtClick: earlyClickState, missReason: "prefetchNotStarted"
-            ),
-            .missNoPrefetch
-        )
-
+                cacheSource: nil, stateAtClick: earlyClickState, missReason: "prefetchNotStarted"), .missNoPrefetch)
         let failedState = RelatedPrefetchDiagnostics.stateAtClick(
-            storedState: "failed", scheduledAt: 1, startedAt: 1.02, completedAt: 1.1, clickAt: 1.2
-        )
+            storedState: "failed", scheduledAt: 1, startedAt: 1.02, completedAt: 1.1, clickAt: 1.2)
         XCTAssertEqual(failedState, .failed)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(
-                cacheSource: nil, stateAtClick: failedState, missReason: "prefetchDidNotProduceCache"
-            ),
-            .prefetchFailed
-        )
-
+                cacheSource: nil, stateAtClick: failedState, missReason: "prefetchDidNotProduceCache"), .prefetchFailed)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(
-                cacheSource: nil, stateAtClick: .completedUncached, missReason: "playURLNotReusable"
-            ),
-            .completedUncached
-        )
-
+                cacheSource: nil, stateAtClick: .completedUncached, missReason: "playURLNotReusable"),
+            .completedUncached)
         let expiredState = RelatedPrefetchDiagnostics.stateAtClick(
-            storedState: "completed", scheduledAt: 1, startedAt: 1.02, completedAt: 1.1,
-            clickAt: 2.2, cacheExpiresAt: 2
+            storedState: "completed", scheduledAt: 1, startedAt: 1.02, completedAt: 1.1, clickAt: 2.2, cacheExpiresAt: 2
         )
         XCTAssertEqual(expiredState, .expired)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.consumeResult(
-                cacheSource: nil, stateAtClick: expiredState, missReason: "prefetchExpired"
-            ),
-            .missExpired
-        )
+                cacheSource: nil, stateAtClick: expiredState, missReason: "prefetchExpired"), .missExpired)
     }
-
     func testQualityCodecAndSanitizedHostClassification() {
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.qualityCodecMatch(
                 requestedQuality: 112, prefetchQuality: 64, requestedCodec: "avc", prefetchCodec: "hevc"
-            ).quality,
-            false
-        )
+            ).quality, false)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.qualityCodecMatch(
                 requestedQuality: 112, prefetchQuality: 112, requestedCodec: "avc", prefetchCodec: "avc"
-            ).codec,
-            true
-        )
+            ).codec, true)
         XCTAssertEqual(
             RelatedPrefetchDiagnostics.qualityCodecMatch(
                 requestedQuality: 112, prefetchQuality: 112, requestedCodec: "avc", prefetchCodec: "hevc"
-            ).codec,
-            false
-        )
+            ).codec, false)
         XCTAssertEqual(RelatedPrefetchDiagnostics.cdnHostLabel("upos-sz-mirrorali.bilivideo.com"), "upos-sz-mirrorali")
         XCTAssertEqual(RelatedPrefetchDiagnostics.cdnHostLabel(nil), "unknown")
     }
-
     func testManifestStageEventsKeepTrackAndRangeMetricsSeparate() {
         let video = RelatedPrefetchDiagnostics.stageEvent(
-            from: "videoIndexRangeFirstByte source=network bytes=128 ttfbMs=42.5"
-        )
+            from: "videoIndexRangeFirstByte source=network bytes=128 ttfbMs=42.5")
         let audio = RelatedPrefetchDiagnostics.stageEvent(
-            from: "audioIndexRangeFirstByte source=memoryCache bytes=96 ttfbMs=-"
-        )
-
+            from: "audioIndexRangeFirstByte source=memoryCache bytes=96 ttfbMs=-")
         XCTAssertEqual(video.name, "videoIndexRangeFirstByte")
         XCTAssertEqual(video.fields["source"], "network")
         XCTAssertEqual(video.fields["bytes"], "128")
@@ -295,49 +173,26 @@ final class PlaybackStartupTraceDiagnosticsTests: XCTestCase {
         XCTAssertEqual(audio.fields["source"], "memoryCache")
         XCTAssertEqual(audio.fields["bytes"], "96")
         XCTAssertEqual(audio.fields["ttfbMs"], "-")
-
         let unstructured = RelatedPrefetchDiagnostics.stageEvent(
-            from: "renditions=7.2 video=q112-avc videoRefs=4 audioRefs=4"
-        )
+            from: "renditions=7.2 video=q112-avc videoRefs=4 audioRefs=4")
         XCTAssertEqual(unstructured.name, "renditions")
         XCTAssertEqual(unstructured.fields["value"], "7.2")
         XCTAssertEqual(unstructured.fields["video"], "q112-avc")
         XCTAssertEqual(unstructured.fields["videoRefs"], "4")
         XCTAssertEqual(unstructured.fields["audioRefs"], "4")
     }
-
-    @MainActor
-    func testManifestStageExportRetainsStartupRangeEventsAcrossFullTrace() {
+    @MainActor func testManifestStageExportRetainsStartupRangeEventsAcrossFullTrace() {
         let metricsID = "gate7-trace-retention-\(UUID().uuidString)"
         let store = PlayerPerformanceStore.shared
-
         store.record(
-            .manifestStage,
-            metricsID: metricsID,
-            message: "videoIndexRangeFirstByte source=network ttfbMs=42.5"
-        )
+            .manifestStage, metricsID: metricsID, message: "videoIndexRangeFirstByte source=network ttfbMs=42.5")
         for index in 0..<26 {
-            store.record(
-                .manifestStage,
-                metricsID: metricsID,
-                message: "startupStage\(index)=complete"
-            )
+            store.record(.manifestStage, metricsID: metricsID, message: "startupStage\(index)=complete")
         }
-        store.record(
-            .manifestStage,
-            metricsID: metricsID,
-            message: "videoMediaFirstByte source=network ttfbMs=88.0"
-        )
-        store.record(
-            .manifestStage,
-            metricsID: metricsID,
-            message: "audioMediaFirstByte source=memoryCache ttfbMs=-"
-        )
-
+        store.record(.manifestStage, metricsID: metricsID, message: "videoMediaFirstByte source=network ttfbMs=88.0")
+        store.record(.manifestStage, metricsID: metricsID, message: "audioMediaFirstByte source=memoryCache ttfbMs=-")
         let exported = PlayerPerformanceCopyTextFormatter.performanceCopyText(
-            metricsID: metricsID,
-            session: store.session(for: metricsID)
-        )
+            metricsID: metricsID, session: store.session(for: metricsID))
         XCTAssertTrue(exported.contains("videoIndexRangeFirstByte source=network ttfbMs=42.5"))
         XCTAssertTrue(exported.contains("videoMediaFirstByte source=network ttfbMs=88.0"))
         XCTAssertTrue(exported.contains("audioMediaFirstByte source=memoryCache ttfbMs=-"))

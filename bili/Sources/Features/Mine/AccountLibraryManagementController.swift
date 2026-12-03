@@ -1,5 +1,5 @@
-import SwiftUI
 import Combine
+import SwiftUI
 
 nonisolated enum LibraryVideoManagementAction: Equatable {
     case remove
@@ -25,56 +25,48 @@ nonisolated struct LibraryBatchProgress {
     let stage: String
 }
 
-@MainActor
-final class AccountLibraryManagementController: ObservableObject {
+@MainActor final class AccountLibraryManagementController: ObservableObject {
     @Published private(set) var isBusy = false
     @Published private(set) var batchProgress: LibraryBatchProgress?
     @Published var message: String?
     @Published private var pendingRetry: PendingRetry?
     private(set) var displayedContexts: [BiliAccountPurpose: LibraryManagementContext] = [:]
     let api: BiliAPIClient
-
     private struct Step {
         let aids: [Int]
         var action: LibraryVideoManagementAction
         // A removal-only retry can still represent an incomplete move.
         var copiedToTarget = false
     }
-
     private struct PendingRetry {
         let source: FavoriteFolder?
         let context: LibraryManagementContext
         let steps: [Step]
     }
-
     init(api: BiliAPIClient) { self.api = api }
-
     func setDisplayedContext(_ snapshot: BiliAPIClient.RequestSnapshot, purpose: BiliAccountPurpose) {
         if let retry = pendingRetry, retry.context.purpose == purpose,
-           (retry.context.snapshot.currentUserMID != snapshot.currentUserMID
-            || retry.context.snapshot.cookieHeader != snapshot.cookieHeader
-            || retry.context.snapshot.playbackCredentialVersion != snapshot.playbackCredentialVersion) {
+            retry.context.snapshot.currentUserMID != snapshot.currentUserMID
+                || retry.context.snapshot.cookieHeader != snapshot.cookieHeader
+                || retry.context.snapshot.playbackCredentialVersion != snapshot.playbackCredentialVersion
+        {
             pendingRetry = nil
         }
         displayedContexts[purpose] = LibraryManagementContext(purpose: purpose, snapshot: snapshot)
     }
-
     func clearDisplayedContext(purpose: BiliAccountPurpose) {
         displayedContexts[purpose] = nil
         if pendingRetry?.context.purpose == purpose { pendingRetry = nil }
     }
-
     func retryItemCount(source: FavoriteFolder?) -> Int {
         guard let retry = pendingRetry, retry.source?.id == source?.id else { return 0 }
         return retry.steps.reduce(0) { $0 + $1.aids.count }
     }
-
     func retryUnfinished(source: FavoriteFolder?) async {
         guard !isBusy, let retry = pendingRetry, retry.source?.id == source?.id else { return }
         pendingRetry = nil
         await execute(steps: retry.steps, source: retry.source, context: retry.context)
     }
-
     func perform(entries: [AccountVideoEntry], source: FavoriteFolder?, action: LibraryVideoManagementAction) async {
         guard !isBusy, !entries.isEmpty else { return }
         pendingRetry = nil
@@ -92,11 +84,13 @@ final class AccountLibraryManagementController: ObservableObject {
         }
         await execute(steps: steps, source: source, context: context)
     }
-
     private func execute(steps: [Step], source: FavoriteFolder?, context: LibraryManagementContext) async {
         isBusy = true
         message = nil
-        defer { isBusy = false; batchProgress = nil }
+        defer {
+            isBusy = false
+            batchProgress = nil
+        }
         var remaining = steps
         let total = steps.reduce(0) { $0 + $1.aids.count }
         var result = LibraryBatchResult()
@@ -117,7 +111,8 @@ final class AccountLibraryManagementController: ObservableObject {
                 switch step.action {
                 case .remove:
                     if let source {
-                        try await api.changeFavoriteResources(aids: step.aids, removeFolderID: source.id, context: context)
+                        try await api.changeFavoriteResources(
+                            aids: step.aids, removeFolderID: source.id, context: context)
                     } else {
                         try await api.removeWatchLater(aids: step.aids, context: context)
                     }
@@ -131,9 +126,9 @@ final class AccountLibraryManagementController: ObservableObject {
                         remaining[0].copiedToTarget = true
                         try Task.checkCancellation()
                         batchProgress = LibraryBatchProgress(
-                            completed: result.completed, total: total, stage: "正在从来源收藏夹移除"
-                        )
-                        try await api.changeFavoriteResources(aids: step.aids, removeFolderID: source.id, context: context)
+                            completed: result.completed, total: total, stage: "正在从来源收藏夹移除")
+                        try await api.changeFavoriteResources(
+                            aids: step.aids, removeFolderID: source.id, context: context)
                     }
                 }
                 result.completed += step.aids.count
@@ -151,7 +146,6 @@ final class AccountLibraryManagementController: ObservableObject {
         }
         message = result.message
     }
-
     func mutate(purpose: BiliAccountPurpose, operation: (LibraryManagementContext) async throws -> Void) async -> Bool {
         guard !isBusy else { return false }
         pendingRetry = nil

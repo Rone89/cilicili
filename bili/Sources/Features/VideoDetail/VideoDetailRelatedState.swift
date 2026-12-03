@@ -14,7 +14,6 @@ extension VideoDetailViewModel {
             relatedRenderStore.updateRelated(newValue)
         }
     }
-
     var relatedState: LoadingState {
         get { relatedStateStorage.loadingState }
         set {
@@ -22,7 +21,6 @@ extension VideoDetailViewModel {
             relatedRenderStore.updateState(newValue)
         }
     }
-
     var lastRelatedLoadTimedOut: Bool {
         get { relatedStateStorage.lastLoadTimedOut }
         set {

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct PlaybackNetworkPlayerFallbackSection: View {
     let fallbackMessage: String?
-
     var body: some View {
         Section("播放器") {
             PlaybackNetworkDiagnosticRow(title: "状态", value: "等待播放器")

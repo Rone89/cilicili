@@ -1,10 +1,6 @@
 import Foundation
 
-@MainActor
-struct VideoDetailRelatedPlaceholderActions {
+@MainActor struct VideoDetailRelatedPlaceholderActions {
     let retryRelated: () async -> Void
-
-    func retry() {
-        Task { await retryRelated() }
-    }
+    func retry() { Task { await retryRelated() } }
 }

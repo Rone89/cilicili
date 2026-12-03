@@ -1,12 +1,11 @@
 import Foundation
 import Security
 import XCTest
+
 @testable import bili
 
-@MainActor
-final class KeychainStoreTests: XCTestCase {
+@MainActor final class KeychainStoreTests: XCTestCase {
     private let service = "cc.bili.tests.secure-storage"
-
     func testUpdateEntitlementFailureNeverWritesPlaintext() throws {
         let (store, stub, defaults) = makeStore()
         stub.updateFailure = errSecMissingEntitlement
@@ -15,7 +14,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertNil(stub.values["token"])
         XCTAssertEqual(store.failureCount, 1)
     }
-
     func testAddEntitlementFailureNeverWritesPlaintext() throws {
         let (store, stub, defaults) = makeStore()
         stub.addFailure = errSecMissingEntitlement
@@ -23,7 +21,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: legacyKey("token")))
         XCTAssertEqual(stub.addCalls, 1)
     }
-
     func testSuccessfulSaveUsesBackgroundAccessibleDeviceOnlyStorage() throws {
         let (store, stub, defaults) = makeStore()
         defaults.set("old", forKey: legacyKey("token"))
@@ -34,7 +31,6 @@ final class KeychainStoreTests: XCTestCase {
         try store.save("updated", for: "token")
         XCTAssertEqual(try store.read("token"), "updated")
     }
-
     func testLegacyReadMigratesAndRemovesOnlyTheMatchingPlaintextValue() throws {
         let (store, _, defaults) = makeStore()
         defaults.set("legacy", forKey: legacyKey("token"))
@@ -44,7 +40,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: legacyKey("other")), "other")
         XCTAssertEqual(try store.read("token"), "legacy")
     }
-
     func testFailedMigrationPreservesOriginalAndCanRetry() throws {
         let (store, stub, defaults) = makeStore()
         defaults.set("legacy", forKey: legacyKey("token"))
@@ -55,7 +50,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(try store.read("token"), "legacy")
         XCTAssertNil(defaults.string(forKey: legacyKey("token")))
     }
-
     func testSecureValueWinsOverLegacyAndRemovesStaleCopy() throws {
         let (store, stub, defaults) = makeStore()
         stub.values["token"] = Data("secure".utf8)
@@ -64,7 +58,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: legacyKey("token")))
         XCTAssertEqual(stub.addCalls, 0)
     }
-
     func testReadFailureDoesNotReturnOrDeleteLegacyPlaintext() throws {
         let (store, stub, defaults) = makeStore()
         defaults.set("legacy", forKey: legacyKey("token"))
@@ -72,7 +65,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.read("token"))
         XCTAssertEqual(defaults.string(forKey: legacyKey("token")), "legacy")
     }
-
     func testDeleteFailurePreservesRecoveryCopyUntilSuccessfulRetry() throws {
         let (store, stub, defaults) = makeStore()
         defaults.set("legacy", forKey: legacyKey("token"))
@@ -84,7 +76,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: legacyKey("token")))
         XCTAssertNil(try store.read("token"))
     }
-
     func testInvalidSecureDataIsReportedWithoutRemovingRecoveryCopy() throws {
         let (store, stub, defaults) = makeStore()
         stub.values["token"] = Data([0xFF])
@@ -93,7 +84,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: legacyKey("token")), "legacy")
         XCTAssertEqual(store.failureCount, 1)
     }
-
     func testTemporarilyUnreadableAccountDoesNotOverwriteRegistryAndCanRecover() throws {
         let (store, stub, _) = makeStore()
         let original = SessionStore(keychain: store)
@@ -111,7 +101,6 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(interrupted.sessdata, "saved")
         XCTAssertEqual(interrupted.mainAccountMID, 1001)
     }
-
     func testLoginSaveFailureDoesNotReplaceActiveCredentials() throws {
         let (store, stub, _) = makeStore()
         let session = SessionStore(keychain: store)
@@ -119,9 +108,10 @@ final class KeychainStoreTests: XCTestCase {
         stub.updateFailure = errSecMissingEntitlement
         XCTAssertThrowsError(try session.saveLoginCookies(["SESSDATA": "new", "DedeUserID": "1001"]))
         XCTAssertEqual(session.sessdata, "original")
-        XCTAssertTrue(session.credentialSnapshot(for: .main, multiAccountEnabled: true).cookieHeader.contains("SESSDATA=original"))
+        XCTAssertTrue(
+            session.credentialSnapshot(for: .main, multiAccountEnabled: true).cookieHeader.contains("SESSDATA=original")
+        )
     }
-
     func testExplicitMemoryStoreDoesNotTouchSystemKeychainOrPlaintext() throws {
         let store = KeychainStore.inMemory(service: "cc.bili.tests.memory.\(UUID().uuidString)")
         try store.save("memory", for: "token")
@@ -129,9 +119,7 @@ final class KeychainStoreTests: XCTestCase {
         try store.delete("token")
         XCTAssertNil(try store.read("token"))
     }
-
     private func legacyKey(_ key: String) -> String { "\(service).Fallback.\(key)" }
-
     private func makeStore() -> (KeychainStore, SecurityStub, UserDefaults) {
         let suite = "cc.bili.tests.keychain.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -139,9 +127,7 @@ final class KeychainStoreTests: XCTestCase {
         let stub = SecurityStub()
         return (KeychainStore(service: service, defaults: defaults, operations: stub.operations), stub, defaults)
     }
-
-    @MainActor
-    private final class SecurityStub {
+    @MainActor private final class SecurityStub {
         var values: [String: Data] = [:]
         var updateFailure: OSStatus?
         var addFailure: OSStatus?
@@ -149,7 +135,6 @@ final class KeychainStoreTests: XCTestCase {
         var readFailures: [String: OSStatus] = [:]
         var lastAccessibility: String?
         var addCalls = 0
-
         var operations: KeychainOperations {
             KeychainOperations(
                 update: { [self] query, attributes in
@@ -177,8 +162,7 @@ final class KeychainStoreTests: XCTestCase {
                     if let deleteFailure { return deleteFailure }
                     values[query[kSecAttrAccount as String] as! String] = nil
                     return errSecSuccess
-                }
-            )
+                })
         }
     }
 }

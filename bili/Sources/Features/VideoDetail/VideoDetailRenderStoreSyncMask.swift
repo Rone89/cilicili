@@ -2,7 +2,6 @@ import Foundation
 
 struct VideoDetailRenderStoreSyncMask: OptionSet {
     let rawValue: Int
-
     static let interaction = VideoDetailRenderStoreSyncMask(rawValue: 1 << 0)
     static let playback = VideoDetailRenderStoreSyncMask(rawValue: 1 << 1)
     static let favoriteFolder = VideoDetailRenderStoreSyncMask(rawValue: 1 << 2)

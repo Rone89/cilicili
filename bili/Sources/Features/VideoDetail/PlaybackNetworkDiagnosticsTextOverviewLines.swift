@@ -1,20 +1,23 @@
 import Foundation
 
-@MainActor
-extension PlaybackNetworkDiagnosticsTextBuilder {
+@MainActor extension PlaybackNetworkDiagnosticsTextBuilder {
     func appendHeaderLines(to lines: inout [String]) {
         lines.append("播放器网络诊断")
         lines.append("视频：\(diagnosticsStore.videoTitle)")
         lines.append("BVID：\(diagnosticsStore.metricsID)")
     }
-
     func appendLoadingLines(to lines: inout [String]) {
-        lines.append("视频详情耗时：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(diagnosticsStore.detailLoadElapsedMilliseconds))")
-        lines.append("播放地址耗时：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(diagnosticsStore.playURLElapsedMilliseconds))")
-        lines.append("相关推荐耗时：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(diagnosticsStore.relatedElapsedMilliseconds))")
+        lines.append(
+            "视频详情耗时：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(diagnosticsStore.detailLoadElapsedMilliseconds))"
+        )
+        lines.append(
+            "播放地址耗时：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(diagnosticsStore.playURLElapsedMilliseconds))"
+        )
+        lines.append(
+            "相关推荐耗时：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(diagnosticsStore.relatedElapsedMilliseconds))"
+        )
         lines.append("取流来源：\(PlaybackNetworkDiagnosticFormat.playURLSourceTitle(diagnosticsStore.lastPlayURLSource))")
     }
-
     func appendResumeLines(to lines: inout [String]) {
         let resumeDiagnostics = diagnosticsStore.resumeDiagnostics
         lines.append("续播来源：\(resumeDiagnostics.sourceTitle)")

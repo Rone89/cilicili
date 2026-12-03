@@ -6,6 +6,5 @@ struct VideoDetailPlaybackQualityMenuItem: Identifiable, Equatable {
     let subtitle: String?
     let systemImage: String
     let isDisabled: Bool
-
     var id: String { variant.id }
 }

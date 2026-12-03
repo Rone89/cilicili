@@ -14,44 +14,23 @@ struct PlaybackDetailShellLayout {
     let playerFrame: CGRect
     let contentFrame: CGRect
     let contentTopInset: CGFloat?
-
     init(
-        bounds: CGRect,
-        safeAreaTop: CGFloat,
-        playerHeight: CGFloat,
-        contentTopInset: CGFloat,
+        bounds: CGRect, safeAreaTop: CGFloat, playerHeight: CGFloat, contentTopInset: CGFloat,
         usesFullscreenLayout: Bool
     ) {
         if usesFullscreenLayout {
             playerFrame = bounds
-            contentFrame = CGRect(
-                x: bounds.minX,
-                y: bounds.maxY,
-                width: bounds.width,
-                height: max(bounds.height, 1)
-            )
+            contentFrame = CGRect(x: bounds.minX, y: bounds.maxY, width: bounds.width, height: max(bounds.height, 1))
             self.contentTopInset = nil
             return
         }
-
         let topInset = min(max(safeAreaTop, 0), bounds.height)
         let resolvedPlayerHeight = max(playerHeight, 0)
         playerFrame = CGRect(
-            x: bounds.minX,
-            y: bounds.minY + topInset,
-            width: bounds.width,
-            height: resolvedPlayerHeight
-        )
+            x: bounds.minX, y: bounds.minY + topInset, width: bounds.width, height: resolvedPlayerHeight)
         contentFrame = CGRect(
-            x: bounds.minX,
-            y: bounds.minY + topInset,
-            width: bounds.width,
-            height: max(bounds.height - topInset, 0)
-        )
+            x: bounds.minX, y: bounds.minY + topInset, width: bounds.width, height: max(bounds.height - topInset, 0))
         self.contentTopInset = max(contentTopInset, 0)
     }
-
-    static func standardPlayerHeight(for width: CGFloat) -> CGFloat {
-        (max(width, 0) * 9 / 16).rounded()
-    }
+    static func standardPlayerHeight(for width: CGFloat) -> CGFloat { (max(width, 0) * 9 / 16).rounded() }
 }

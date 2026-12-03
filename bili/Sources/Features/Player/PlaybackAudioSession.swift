@@ -3,15 +3,10 @@ import QuartzCore
 
 /// AVAudioSession is process-wide: a new player must wait for the old player's
 /// deactivation before activating. Only the blocking system call leaves MainActor.
-@MainActor
-final class PlaybackAudioSession {
+@MainActor final class PlaybackAudioSession {
     static let shared = PlaybackAudioSession(usesBackgroundActivation: true)
-
     private static let systemAudioSessionQueue = DispatchQueue(
-        label: "cc.bili.playback-audio-session",
-        qos: .userInitiated
-    )
-
+        label: "cc.bili.playback-audio-session", qos: .userInitiated)
     private let deactivateOperation: @Sendable () -> Bool
     private let activateOperation: (@MainActor () -> Bool)?
     private let asyncActivateOperation: (@Sendable () -> Bool)?
@@ -19,10 +14,8 @@ final class PlaybackAudioSession {
     private var pendingActivation: Task<Void, Never>?
     private var isSessionActive = false
     private nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
-
     var isDeactivating: Bool { pendingDeactivation != nil }
     var isActivating: Bool { pendingActivation != nil }
-
     init(
         deactivate: @escaping @Sendable () -> Bool = {
             do {
@@ -43,7 +36,6 @@ final class PlaybackAudioSession {
         activateOperation = activate
         asyncActivateOperation = nil
     }
-
     init(
         usesBackgroundActivation: Bool,
         deactivate: @escaping @Sendable () -> Bool = {
@@ -67,49 +59,23 @@ final class PlaybackAudioSession {
             asyncActivateOperation = asyncActivate
             let center = NotificationCenter.default
             let interruptionObserver = center.addObserver(
-                forName: AVAudioSession.interruptionNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.invalidateActiveState()
-                }
-            }
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { [weak self] _ in Task { @MainActor [weak self] in self?.invalidateActiveState() } }
             let resetObserver = center.addObserver(
-                forName: AVAudioSession.mediaServicesWereResetNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.invalidateActiveState()
-                }
-            }
+                forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+            ) { [weak self] _ in Task { @MainActor [weak self] in self?.invalidateActiveState() } }
             notificationObservers = [interruptionObserver, resetObserver]
         } else {
             activateOperation = { asyncActivate() }
             asyncActivateOperation = nil
         }
     }
-
-    deinit {
-        for observer in notificationObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
-    }
-
-    func invalidateActiveState() {
-        isSessionActive = false
-    }
-
+    deinit { for observer in notificationObservers { NotificationCenter.default.removeObserver(observer) } }
+    func invalidateActiveState() { isSessionActive = false }
     func prewarmIfNeeded() {
-        guard asyncActivateOperation != nil,
-              !isSessionActive,
-              !isDeactivating,
-              pendingActivation == nil
-        else { return }
+        guard asyncActivateOperation != nil, !isSessionActive, !isDeactivating, pendingActivation == nil else { return }
         activate(when: { true }, completion: { _ in })
     }
-
     func deactivate(completion: @escaping @MainActor (Double, Bool) -> Void) {
         // An already-running deactivation serves another pause too. Do not queue
         // a second old pause that could run after a newer playback activation.
@@ -128,10 +94,8 @@ final class PlaybackAudioSession {
             completion(result.0, result.1)
         }
     }
-
     func activate(
-        force: Bool = false,
-        when isCurrent: @escaping @MainActor () -> Bool,
+        force: Bool = false, when isCurrent: @escaping @MainActor () -> Bool,
         completion: @escaping @MainActor (Bool) -> Void
     ) {
         if let pendingDeactivation {
@@ -158,14 +122,10 @@ final class PlaybackAudioSession {
             guard isCurrent() else { return }
             let task = Task {
                 let succeeded: Bool = await withCheckedContinuation { continuation in
-                    Self.systemAudioSessionQueue.async {
-                        continuation.resume(returning: asyncActivateOperation())
-                    }
+                    Self.systemAudioSessionQueue.async { continuation.resume(returning: asyncActivateOperation()) }
                 }
                 pendingActivation = nil
-                if !isDeactivating {
-                    isSessionActive = succeeded
-                }
+                if !isDeactivating { isSessionActive = succeeded }
                 guard isCurrent() else { return }
                 completion(succeeded)
             }

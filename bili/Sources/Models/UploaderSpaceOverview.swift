@@ -20,7 +20,6 @@ nonisolated struct UploaderSpaceRequestIdentity: Hashable, Sendable {
     let isLoggedIn: Bool
     let isPurposeEnabled: Bool
     let guestModeEnabled: Bool
-
     init(_ snapshot: BiliAPIClient.RequestSnapshot) {
         accountMID = snapshot.currentUserMID
         credentialVersion = snapshot.playbackCredentialVersion
@@ -28,7 +27,6 @@ nonisolated struct UploaderSpaceRequestIdentity: Hashable, Sendable {
         isPurposeEnabled = snapshot.isAccountPurposeEnabled
         guestModeEnabled = snapshot.guestModeEnabled
     }
-
     func ownsSpace(mid: Int) -> Bool {
         isLoggedIn && isPurposeEnabled && !guestModeEnabled && accountMID == mid && mid > 0
     }
@@ -52,14 +50,12 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
     let favoritesDecodingFailed: Bool
     let bangumiDecodingFailed: Bool
     let privacy: UploaderSpacePrivacy?
-
     enum CodingKeys: String, CodingKey {
         case archive, season, setting, card
         case likes = "like_archive"
         case coins = "coin_archive"
         case favorites = "favourite2"
     }
-
     init(from decoder: Decoder) throws {
         let decodedProfile: UploaderProfile
         if let value = try? UploaderProfile(from: decoder) {
@@ -83,26 +79,34 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
         } else {
             following = nil
         }
-        profile = UploaderProfile(card: decodedProfile.card, follower: decodedProfile.follower,
-                                  following: following, likeNum: decodedProfile.likeNum,
-                                  archiveCount: decodedProfile.archiveCount)
+        profile = UploaderProfile(
+            card: decodedProfile.card, follower: decodedProfile.follower, following: following,
+            likeNum: decodedProfile.likeNum, archiveCount: decodedProfile.archiveCount)
         let images = root["images"]?.objectValueForDynamicParsing ?? [:]
         backgroundURL = images["imgUrl"]?.textValueForDynamicParsing
         nightBackgroundURL = images["night_imgurl"]?.textValueForDynamicParsing
         level = card["level_info"]?.objectValueForDynamicParsing?["current_level"]?.intValueForDynamicParsing
         let vip = card["vip"]?.objectValueForDynamicParsing
-        vipLabel = vip?["status"]?.intValueForDynamicParsing == 1
+        vipLabel =
+            vip?["status"]?.intValueForDynamicParsing == 1
             ? vip?["label"]?.objectValueForDynamicParsing?["text"]?.textValueForDynamicParsing : nil
         let official = card["official_verify"]?.objectValueForDynamicParsing
-        verification = official?["type"]?.intValueForDynamicParsing.map { $0 >= 0 } == true
+        verification =
+            official?["type"]?.intValueForDynamicParsing.map { $0 >= 0 } == true
             ? official?["desc"]?.textValueForDynamicParsing : nil
         if case .array(let tags) = card["space_tag"] {
-            location = tags.compactMap(\.objectValueForDynamicParsing)
-                .first { $0["type"]?.textValueForDynamicParsing == "location" }?["title"]?.textValueForDynamicParsing
-        } else { location = nil }
+            location =
+                tags.compactMap(\.objectValueForDynamicParsing).first {
+                    $0["type"]?.textValueForDynamicParsing == "location"
+                }?["title"]?.textValueForDynamicParsing
+        } else {
+            location = nil
+        }
         if case .array(let tabs) = root["tab2"] {
             availableTabIDs = tabs.compactMap { $0.objectValueForDynamicParsing?["param"]?.textValueForDynamicParsing }
-        } else { availableTabIDs = [] }
+        } else {
+            availableTabIDs = []
+        }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // A malformed optional module must not discard the other space content.
         archive = try? container.decodeIfPresent(UploaderSpaceVideoGroup.self, forKey: .archive)
@@ -110,17 +114,16 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
         coins = try? container.decodeIfPresent(UploaderSpaceVideoGroup.self, forKey: .coins)
         favorites = try? container.decodeIfPresent(UploaderSpaceFavoriteGroup.self, forKey: .favorites)
         bangumi = try? container.decodeIfPresent(UploaderSpaceVideoGroup.self, forKey: .season)
-        favoritesDecodingFailed = container.contains(.favorites)
-            && (try? container.decodeNil(forKey: .favorites)) == false && favorites == nil
-        bangumiDecodingFailed = container.contains(.season)
-            && (try? container.decodeNil(forKey: .season)) == false && bangumi == nil
+        favoritesDecodingFailed =
+            container.contains(.favorites) && (try? container.decodeNil(forKey: .favorites)) == false
+            && favorites == nil
+        bangumiDecodingFailed =
+            container.contains(.season) && (try? container.decodeNil(forKey: .season)) == false && bangumi == nil
         privacy = try? container.decodeIfPresent(UploaderSpacePrivacy.self, forKey: .setting)
     }
-
     var hasPreviewContent: Bool {
-        [archive, likes, coins].contains { group in
-            group?.items.contains { $0.video(defaultMID: 0) != nil } == true
-        } || bangumi?.items.contains { $0.seasonID != nil } == true
+        [archive, likes, coins].contains { group in group?.items.contains { $0.video(defaultMID: 0) != nil } == true }
+            || bangumi?.items.contains { $0.seasonID != nil } == true
             || favorites?.items.contains { $0.folder.id > 0 } == true
     }
 }
@@ -128,13 +131,14 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
 nonisolated struct UploaderSpaceVideoGroup: Decodable, Hashable, Sendable {
     let count: Int?
     let items: [UploaderSpaceVideoPreview]
-    enum CodingKeys: String, CodingKey { case count; case items = "item" }
-
+    enum CodingKeys: String, CodingKey {
+        case count
+        case items = "item"
+    }
     init(count: Int?, items: [UploaderSpaceVideoPreview]) {
         self.count = count
         self.items = items
     }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         count = c.decodeLossyIntIfPresent(forKey: .count)
@@ -148,9 +152,10 @@ nonisolated struct UploaderSpaceVideoPreview: Decodable, Hashable, Sendable {
     let isPGC: Bool
     fileprivate let webSeasonID: Int?
     enum CodingKeys: String, CodingKey {
-        case cardGoto = "goto"; case isPGC = "is_pgc"; case webSeasonID = "season_id"
+        case cardGoto = "goto"
+        case isPGC = "is_pgc"
+        case webSeasonID = "season_id"
     }
-
     init(from decoder: Decoder) throws {
         archive = try UploaderAppArchiveItem(from: decoder)
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -158,16 +163,15 @@ nonisolated struct UploaderSpaceVideoPreview: Decodable, Hashable, Sendable {
         webSeasonID = c.decodeLossyIntIfPresent(forKey: .webSeasonID)
         isPGC = c.decodeLossyBoolIfPresent(forKey: .isPGC) == true || webSeasonID != nil
     }
-
     func video(defaultMID: Int) -> VideoItem? {
         guard !isPGC, cardGoto == nil || cardGoto == "av" || cardGoto == "video" else { return nil }
         return archive.asVideoItem(defaultMID: defaultMID)
     }
-
     var seasonID: Int? {
         if let webSeasonID { return webSeasonID > 0 ? webSeasonID : nil }
         guard cardGoto == nil || cardGoto == "bangumi" || cardGoto == "pgc" || isPGC,
-              let id = archive.param.flatMap(Int.init), id > 0 else { return nil }
+            let id = archive.param.flatMap(Int.init), id > 0
+        else { return nil }
         return id
     }
 }
@@ -175,7 +179,10 @@ nonisolated struct UploaderSpaceVideoPreview: Decodable, Hashable, Sendable {
 nonisolated struct UploaderSpaceFavoriteGroup: Decodable, Hashable, Sendable {
     let count: Int?
     let items: [UploaderSpaceFavoritePreview]
-    enum CodingKeys: String, CodingKey { case count; case items = "item" }
+    enum CodingKeys: String, CodingKey {
+        case count
+        case items = "item"
+    }
     init(folders: [FavoriteFolder]) {
         count = folders.count
         items = folders.map(UploaderSpaceFavoritePreview.init(folder:))
@@ -191,7 +198,10 @@ nonisolated struct UploaderSpaceFavoritePreview: Decodable, Hashable, Sendable {
     let folder: FavoriteFolder
     let count: Int?
     let isPublic: Bool?
-    enum CodingKeys: String, CodingKey { case count; case isPublic = "is_public" }
+    enum CodingKeys: String, CodingKey {
+        case count
+        case isPublic = "is_public"
+    }
     init(folder: FavoriteFolder) {
         self.folder = folder
         count = folder.mediaCount
@@ -204,7 +214,9 @@ nonisolated struct UploaderSpaceFavoritePreview: Decodable, Hashable, Sendable {
         // APP space uses 1 for private and 0 for public (the field name is misleading).
         if let value = c.decodeLossyIntIfPresent(forKey: .isPublic), value == 0 || value == 1 {
             isPublic = value == 0
-        } else { isPublic = folder.attr.map { ($0 & 1) == 0 } }
+        } else {
+            isPublic = folder.attr.map { ($0 & 1) == 0 }
+        }
     }
 }
 
@@ -229,7 +241,8 @@ nonisolated struct UploaderSpaceFavoriteList: Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let count = c.decodeLossyIntIfPresent(forKey: .count)
         if let folders = try c.decodeIfPresent([FavoriteFolder].self, forKey: .list),
-           !folders.isEmpty || (count ?? 0) == 0 {
+            !folders.isEmpty || (count ?? 0) == 0
+        {
             list = folders
         } else if count == 0, c.contains(.list), try c.decodeNil(forKey: .list) {
             // The all-folders endpoint returns list:null with count:0 when truly empty.

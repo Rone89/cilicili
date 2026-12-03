@@ -18,19 +18,13 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
     let webPagePlayInfoStreamFetch: @Sendable (URLRequest, Float) async throws -> BiliWebPagePlayInfoStreamResult
     let state = BiliAPIClientState()
     static let uploaderLogger = Logger(subsystem: "cc.bili", category: "Uploader")
-
     init(
-        session: URLSession = .shared,
-        sessionStore: SessionStore,
-        libraryStore: LibraryStore,
-        homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore,
-        playURLCache: PlayURLCache = .shared,
-        webPagePlayInfoStreamFetch: @escaping @Sendable (URLRequest, Float) async throws
-            -> BiliWebPagePlayInfoStreamResult = { request, priority in
-                try await BiliWebPagePlayInfoStreamingSession.shared.fetch(
-                    request: request,
-                    priority: priority
-                )
+        session: URLSession = .shared, sessionStore: SessionStore, libraryStore: LibraryStore,
+        homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore, playURLCache: PlayURLCache = .shared,
+        webPagePlayInfoStreamFetch:
+            @escaping @Sendable (URLRequest, Float) async throws -> BiliWebPagePlayInfoStreamResult = {
+                request, priority in
+                try await BiliWebPagePlayInfoStreamingSession.shared.fetch(request: request, priority: priority)
             }
     ) {
         self.session = session
@@ -40,7 +34,6 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         self.playURLCache = playURLCache
         self.webPagePlayInfoStreamFetch = webPagePlayInfoStreamFetch
     }
-
 }
 
 extension JSONDecoder {

@@ -8,272 +8,117 @@ import XCTest
 @testable import bili
 
 final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
-    @MainActor
-    func testTelegramProgressThumbTracksPlaybackPosition() {
+    @MainActor func testTelegramProgressThumbTracksPlaybackPosition() {
         let width: CGFloat = 200
         let diameter: CGFloat = 16
-
         XCTAssertEqual(
-            PlayerNativeProgressSlider.thumbLeadingOffset(
-                progress: 0,
-                width: width,
-                thumbDiameter: diameter
-            ),
-            0
-        )
+            PlayerNativeProgressSlider.thumbLeadingOffset(progress: 0, width: width, thumbDiameter: diameter), 0)
         XCTAssertEqual(
-            PlayerNativeProgressSlider.thumbLeadingOffset(
-                progress: 0.5,
-                width: width,
-                thumbDiameter: diameter
-            ),
-            92
-        )
+            PlayerNativeProgressSlider.thumbLeadingOffset(progress: 0.5, width: width, thumbDiameter: diameter), 92)
         XCTAssertEqual(
-            PlayerNativeProgressSlider.thumbLeadingOffset(
-                progress: 1,
-                width: width,
-                thumbDiameter: diameter
-            ),
-            184
-        )
+            PlayerNativeProgressSlider.thumbLeadingOffset(progress: 1, width: width, thumbDiameter: diameter), 184)
     }
-
-    @MainActor
-    func testBottomEdgeHairlineProgressStyleUsesSlimTrackAndExpandsWhileEditing() {
+    @MainActor func testBottomEdgeHairlineProgressStyleUsesSlimTrackAndExpandsWhileEditing() {
         XCTAssertTrue(PlayerNativeProgressStyle.bottomEdgeHairline.usesEdgeToEdgeBottomAlignment)
         XCTAssertFalse(PlayerNativeProgressStyle.telegram.usesEdgeToEdgeBottomAlignment)
         XCTAssertFalse(PlayerNativeProgressStyle.standard.usesEdgeToEdgeBottomAlignment)
-
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(
-                for: .bottomEdgeHairline,
-                isEditing: false,
-                sliderVisualScale: 0.82
-            ),
-            8.0,
-            accuracy: 0.001
-        )
+                for: .bottomEdgeHairline, isEditing: false, sliderVisualScale: 0.82), 8.0, accuracy: 0.001)
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(
-                for: .bottomEdgeHairline,
-                isEditing: true,
-                sliderVisualScale: 0.82
-            ),
-            13.0,
-            accuracy: 0.001
-        )
+                for: .bottomEdgeHairline, isEditing: true, sliderVisualScale: 0.82), 13.0, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeLayoutHeight, 28.0, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeHitHeight, 44.0, accuracy: 0.001)
         XCTAssertEqual(
-            PlayerNativeProgressSlider.resolvedTrackHeight(
-                for: .telegram,
-                isEditing: false,
-                sliderVisualScale: 0.92
-            ),
-            8.0,
-            accuracy: 0.001
-        )
+            PlayerNativeProgressSlider.resolvedTrackHeight(for: .telegram, isEditing: false, sliderVisualScale: 0.92),
+            8.0, accuracy: 0.001)
         XCTAssertEqual(
-            PlayerNativeProgressSlider.resolvedTrackHeight(
-                for: .telegram,
-                isEditing: true,
-                sliderVisualScale: 0.92
-            ),
-            10.0,
-            accuracy: 0.001
-        )
+            PlayerNativeProgressSlider.resolvedTrackHeight(for: .telegram, isEditing: true, sliderVisualScale: 0.92),
+            10.0, accuracy: 0.001)
     }
-
-    @MainActor
-    func testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad() {
+    @MainActor func testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad() {
         let duoCover = PlayerNativeControlMetrics.adaptive(
-            for: CGSize(width: 381, height: 214),
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular,
-            isFullscreen: false
-        )
+            for: CGSize(width: 381, height: 214), horizontalSizeClass: .compact, verticalSizeClass: .regular,
+            isFullscreen: false)
         XCTAssertEqual(duoCover.controlHeight, 32)
         XCTAssertEqual(duoCover.horizontalEdgeInset, 16)
         XCTAssertNil(duoCover.maxChromeWidth)
-
         let compactPhone = PlayerNativeControlMetrics.adaptive(
-            for: CGSize(width: 390, height: 220),
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular,
-            isFullscreen: false
-        )
+            for: CGSize(width: 390, height: 220), horizontalSizeClass: .compact, verticalSizeClass: .regular,
+            isFullscreen: false)
         XCTAssertEqual(compactPhone.controlHeight, 32)
         XCTAssertEqual(compactPhone.horizontalEdgeInset, 16)
-
         let proMaxInline = PlayerNativeControlMetrics.adaptive(
-            for: CGSize(width: 440, height: 248),
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular,
-            isFullscreen: false
-        )
+            for: CGSize(width: 440, height: 248), horizontalSizeClass: .compact, verticalSizeClass: .regular,
+            isFullscreen: false)
         XCTAssertEqual(proMaxInline.controlHeight, 34)
         XCTAssertEqual(proMaxInline.horizontalEdgeInset, 20)
-
         let portraitFullscreen = PlayerNativeControlMetrics.adaptive(
-            for: CGSize(width: 440, height: 956),
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular,
-            isFullscreen: true
-        )
+            for: CGSize(width: 440, height: 956), horizontalSizeClass: .compact, verticalSizeClass: .regular,
+            isFullscreen: true)
         XCTAssertEqual(portraitFullscreen.controlHeight, 38)
         XCTAssertEqual(portraitFullscreen.horizontalEdgeInset, 16)
-
         let duoInner = PlayerNativeControlMetrics.adaptive(
-            for: CGSize(width: 669, height: 376),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular,
-            isFullscreen: false
-        )
+            for: CGSize(width: 669, height: 376), horizontalSizeClass: .regular, verticalSizeClass: .regular,
+            isFullscreen: false)
         XCTAssertEqual(duoInner.controlHeight, 38)
         XCTAssertEqual(duoInner.horizontalEdgeInset, 24)
-
         let landscapeFullscreen = PlayerNativeControlMetrics.adaptive(
-            for: CGSize(width: 956, height: 440),
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .compact,
-            isFullscreen: true,
-            isLandscapeFullscreen: true
-        )
+            for: CGSize(width: 956, height: 440), horizontalSizeClass: .compact, verticalSizeClass: .compact,
+            isFullscreen: true, isLandscapeFullscreen: true)
         XCTAssertEqual(landscapeFullscreen.controlHeight, 40)
         XCTAssertEqual(landscapeFullscreen.horizontalEdgeInset, 28)
         XCTAssertEqual(landscapeFullscreen.maxChromeWidth, 960)
-
         let iPadWideFullscreen = PlayerNativeControlMetrics.adaptive(
-            for: CGSize(width: 1366, height: 1024),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular,
-            isFullscreen: true,
-            isLandscapeFullscreen: true
-        )
+            for: CGSize(width: 1366, height: 1024), horizontalSizeClass: .regular, verticalSizeClass: .regular,
+            isFullscreen: true, isLandscapeFullscreen: true)
         XCTAssertEqual(iPadWideFullscreen.controlHeight, 44)
         XCTAssertEqual(iPadWideFullscreen.horizontalEdgeInset, 32)
         XCTAssertEqual(iPadWideFullscreen.maxChromeWidth, 960)
     }
-
-    @MainActor
-    func testFineScrubCalculatorScalesProgressAndClampsCleanly() {
+    @MainActor func testFineScrubCalculatorScalesProgressAndClampsCleanly() {
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 0), 1.0, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 31.9), 1.0, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 32), 0.5, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 63.9), 0.5, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 64), 0.25, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 120), 0.25, accuracy: 0.001)
-
         XCTAssertEqual(
             PlayerNativeProgressScrubCalculator.adjustedProgress(
-                anchorProgress: 0.5,
-                anchorX: 100,
-                currentX: 140,
-                width: 200,
-                scale: 1.0
-            ),
-            0.7,
-            accuracy: 0.0001
-        )
+                anchorProgress: 0.5, anchorX: 100, currentX: 140, width: 200, scale: 1.0), 0.7, accuracy: 0.0001)
         XCTAssertEqual(
             PlayerNativeProgressScrubCalculator.adjustedProgress(
-                anchorProgress: 0.5,
-                anchorX: 100,
-                currentX: 140,
-                width: 200,
-                scale: 0.5
-            ),
-            0.6,
-            accuracy: 0.0001
-        )
+                anchorProgress: 0.5, anchorX: 100, currentX: 140, width: 200, scale: 0.5), 0.6, accuracy: 0.0001)
         XCTAssertEqual(
             PlayerNativeProgressScrubCalculator.adjustedProgress(
-                anchorProgress: 0.5,
-                anchorX: 100,
-                currentX: 140,
-                width: 200,
-                scale: 0.25
-            ),
-            0.55,
-            accuracy: 0.0001
-        )
+                anchorProgress: 0.5, anchorX: 100, currentX: 140, width: 200, scale: 0.25), 0.55, accuracy: 0.0001)
         XCTAssertEqual(
             PlayerNativeProgressScrubCalculator.adjustedProgress(
-                anchorProgress: 0.9,
-                anchorX: 100,
-                currentX: 300,
-                width: 200,
-                scale: 1.0
-            ),
-            1.0,
-            accuracy: 0.0001
-        )
+                anchorProgress: 0.9, anchorX: 100, currentX: 300, width: 200, scale: 1.0), 1.0, accuracy: 0.0001)
         XCTAssertEqual(
             PlayerNativeProgressScrubCalculator.adjustedProgress(
-                anchorProgress: 0.1,
-                anchorX: 100,
-                currentX: 0,
-                width: 200,
-                scale: 1.0
-            ),
-            0.0,
-            accuracy: 0.0001
-        )
+                anchorProgress: 0.1, anchorX: 100, currentX: 0, width: 200, scale: 1.0), 0.0, accuracy: 0.0001)
         XCTAssertEqual(
             PlayerNativeProgressScrubCalculator.adjustedProgress(
-                anchorProgress: 0.5,
-                anchorX: 100,
-                currentX: 140,
-                width: 0,
-                scale: 1.0
-            ),
-            0.0,
-            accuracy: 0.0001
-        )
+                anchorProgress: 0.5, anchorX: 100, currentX: 140, width: 0, scale: 1.0), 0.0, accuracy: 0.0001)
     }
-
-    @MainActor
-    func testPortraitSubtitleLayerUsesCompactBottomClearanceWithBottomEdgeControls() {
+    @MainActor func testPortraitSubtitleLayerUsesCompactBottomClearanceWithBottomEdgeControls() {
         XCTAssertEqual(
             VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
-                controlsVisible: false,
-                isFullscreen: false,
-                contentBottomInset: 0
-            ),
-            24,
-            accuracy: 0.001
-        )
+                controlsVisible: false, isFullscreen: false, contentBottomInset: 0), 24, accuracy: 0.001)
         XCTAssertEqual(
             VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
-                controlsVisible: true,
-                isFullscreen: false,
-                contentBottomInset: 0
-            ),
-            48,
-            accuracy: 0.001
-        )
+                controlsVisible: true, isFullscreen: false, contentBottomInset: 0), 48, accuracy: 0.001)
         XCTAssertEqual(
             VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
-                controlsVisible: true,
-                isFullscreen: true,
-                contentBottomInset: 12
-            ),
-            82,
-            accuracy: 0.001
-        )
+                controlsVisible: true, isFullscreen: true, contentBottomInset: 12), 82, accuracy: 0.001)
     }
-
-    @MainActor
-    func testControlsOverlayShowsOnlyProgressBarWhileScrubbing() {
+    @MainActor func testControlsOverlayShowsOnlyProgressBarWhileScrubbing() {
         // Surface horizontal swipe when controls were hidden -> only progress bar appears, button row unmounted
         let hiddenSurfaceScrub = PlayerControlsOverlayPresentation.resolve(
-            showsActivePlaybackControls: false,
-            playbackControlsOpacity: 0,
-            playbackControlsAllowsHitTesting: false,
-            activeScrubSource: .surfaceGesture,
-            allowsProgressOnlyOverlay: true
-        )
+            showsActivePlaybackControls: false, playbackControlsOpacity: 0, playbackControlsAllowsHitTesting: false,
+            activeScrubSource: .surfaceGesture, allowsProgressOnlyOverlay: true)
         XCTAssertTrue(hiddenSurfaceScrub.isProgressOnlyScrubbing)
         XCTAssertFalse(hiddenSurfaceScrub.showsAuxiliaryChrome)
         XCTAssertEqual(hiddenSurfaceScrub.auxiliaryChromeOpacity, 0, accuracy: 0.001)
@@ -282,28 +127,18 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(hiddenSurfaceScrub.showsControlButtonRow)
         XCTAssertEqual(hiddenSurfaceScrub.playbackControlsContainerOpacity, 1, accuracy: 0.001)
         XCTAssertFalse(hiddenSurfaceScrub.playbackControlsContainerAllowsHitTesting)
-
         // End of surface swipe while controls remain hidden -> button row stays false (cannot flash during dismiss)
         let hiddenAfterSwipe = PlayerControlsOverlayPresentation.resolve(
-            showsActivePlaybackControls: false,
-            playbackControlsOpacity: 0,
-            playbackControlsAllowsHitTesting: false,
-            activeScrubSource: nil,
-            allowsProgressOnlyOverlay: true
-        )
+            showsActivePlaybackControls: false, playbackControlsOpacity: 0, playbackControlsAllowsHitTesting: false,
+            activeScrubSource: nil, allowsProgressOnlyOverlay: true)
         XCTAssertFalse(hiddenAfterSwipe.isProgressOnlyScrubbing)
         XCTAssertFalse(hiddenAfterSwipe.showsAuxiliaryChrome)
         XCTAssertFalse(hiddenAfterSwipe.showsPlaybackControlsContainer)
         XCTAssertFalse(hiddenAfterSwipe.showsControlButtonRow)
-
         // Direct progress slider drag when controls were visible -> hides all other chrome, keeps slider hit-testable
         let directSliderScrub = PlayerControlsOverlayPresentation.resolve(
-            showsActivePlaybackControls: true,
-            playbackControlsOpacity: 1,
-            playbackControlsAllowsHitTesting: true,
-            activeScrubSource: .nativeProgress,
-            allowsProgressOnlyOverlay: true
-        )
+            showsActivePlaybackControls: true, playbackControlsOpacity: 1, playbackControlsAllowsHitTesting: true,
+            activeScrubSource: .nativeProgress, allowsProgressOnlyOverlay: true)
         XCTAssertTrue(directSliderScrub.isProgressOnlyScrubbing)
         XCTAssertFalse(directSliderScrub.showsAuxiliaryChrome)
         XCTAssertEqual(directSliderScrub.auxiliaryChromeOpacity, 0, accuracy: 0.001)
@@ -312,15 +147,10 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(directSliderScrub.showsControlButtonRow)
         XCTAssertEqual(directSliderScrub.playbackControlsContainerOpacity, 1, accuracy: 0.001)
         XCTAssertTrue(directSliderScrub.playbackControlsContainerAllowsHitTesting)
-
         // End of scrub restores normal visibility when controls are active
         let idleVisible = PlayerControlsOverlayPresentation.resolve(
-            showsActivePlaybackControls: true,
-            playbackControlsOpacity: 1,
-            playbackControlsAllowsHitTesting: true,
-            activeScrubSource: nil,
-            allowsProgressOnlyOverlay: true
-        )
+            showsActivePlaybackControls: true, playbackControlsOpacity: 1, playbackControlsAllowsHitTesting: true,
+            activeScrubSource: nil, allowsProgressOnlyOverlay: true)
         XCTAssertFalse(idleVisible.isProgressOnlyScrubbing)
         XCTAssertTrue(idleVisible.showsAuxiliaryChrome)
         XCTAssertEqual(idleVisible.auxiliaryChromeOpacity, 1, accuracy: 0.001)
@@ -329,124 +159,66 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertTrue(idleVisible.showsControlButtonRow)
         XCTAssertEqual(idleVisible.playbackControlsContainerOpacity, 1, accuracy: 0.001)
         XCTAssertTrue(idleVisible.playbackControlsContainerAllowsHitTesting)
-
         // SeekPreviewModel updates scrubState only across beginScrub / endScrub
         let previewModel = PlayerSeekPreviewModel()
         XCTAssertNil(previewModel.scrubState.activeSource)
-        previewModel.beginScrub(
-            api: nil,
-            context: nil,
-            source: .surfaceGesture,
-            progress: 0.25,
-            duration: 120
-        )
+        previewModel.beginScrub(api: nil, context: nil, source: .surfaceGesture, progress: 0.25, duration: 120)
         XCTAssertEqual(previewModel.scrubState.activeSource, .surfaceGesture)
         previewModel.endScrub()
         XCTAssertNil(previewModel.scrubState.activeSource)
     }
-
-    @MainActor
-    func testControlsOverlayUnmountsButtonRowAndUIKitAccessoriesWhileScrubbing() {
+    @MainActor func testControlsOverlayUnmountsButtonRowAndUIKitAccessoriesWhileScrubbing() {
         let probeID = "test.player.controls.buttonRowProbe"
         for progressStyle in [PlayerNativeProgressStyle.bottomEdgeHairline, .telegram] {
             let clock = PlayerPlaybackClock()
             clock.update(time: 30, duration: 120, force: true)
             let scrubState = PlayerScrubChromeState()
-
             func makeChromeState(showsControls: Bool) -> BiliPlayerSurfaceChromeState {
                 BiliPlayerSurfaceChromeState(
-                    presentation: .embedded,
-                    surfaceOverlay: nil,
-                    rotationSnapshot: nil,
-                    seekSnapshot: nil,
-                    appBackgroundRecoverySnapshot: nil,
-                    rotationFallbackCoverURL: nil,
-                    rotationSnapshotOpacity: 0,
-                    seekSnapshotOpacity: 0,
-                    appBackgroundRecoverySnapshotOpacity: 0,
-                    constrainsRotationSnapshotToVideoAspect: false,
-                    showsPlayerLoadingChrome: false,
-                    isBuffering: false,
-                    isPlaying: true,
-                    hasPresentedPlayback: true,
-                    showsInlineLoadingProgress: false,
-                    isUserSeeking: scrubState.isScrubbing,
-                    showsActivePlaybackControls: showsControls,
-                    playbackControlsOpacity: showsControls ? 1 : 0,
-                    playbackControlsAllowsHitTesting: showsControls,
-                    topLeadingControlsAccessory: nil,
-                    topCenterControlsAccessory: nil,
-                    topTrailingControlsAccessory: nil,
-                    isFullscreenActive: false,
-                    controlsBottomLift: 0,
-                    controlsHorizontalInset: 0,
-                    contentInsets: EdgeInsets(),
-                    errorMessage: nil
-                )
+                    presentation: .embedded, surfaceOverlay: nil, rotationSnapshot: nil, seekSnapshot: nil,
+                    appBackgroundRecoverySnapshot: nil, rotationFallbackCoverURL: nil, rotationSnapshotOpacity: 0,
+                    seekSnapshotOpacity: 0, appBackgroundRecoverySnapshotOpacity: 0,
+                    constrainsRotationSnapshotToVideoAspect: false, showsPlayerLoadingChrome: false, isBuffering: false,
+                    isPlaying: true, hasPresentedPlayback: true, showsInlineLoadingProgress: false,
+                    isUserSeeking: scrubState.isScrubbing, showsActivePlaybackControls: showsControls,
+                    playbackControlsOpacity: showsControls ? 1 : 0, playbackControlsAllowsHitTesting: showsControls,
+                    topLeadingControlsAccessory: nil, topCenterControlsAccessory: nil,
+                    topTrailingControlsAccessory: nil, isFullscreenActive: false, controlsBottomLift: 0,
+                    controlsHorizontalInset: 0, contentInsets: EdgeInsets(), errorMessage: nil)
             }
-
             func makeRootView(showsControls: Bool) -> AnyView {
                 let actions = PlayerNativePlaybackControlsActions(
-                    onScrubStart: { _ in },
-                    onScrubChanged: { _ in },
-                    onScrubEnded: { _ in },
-                    onScrubCancelled: {},
-                    onTogglePlayback: {},
-                    onToggleDanmaku: {},
-                    onToggleFullscreen: {}
-                )
+                    onScrubStart: { _ in }, onScrubChanged: { _ in }, onScrubEnded: { _ in }, onScrubCancelled: {},
+                    onTogglePlayback: {}, onToggleDanmaku: {}, onToggleFullscreen: {})
                 let controls = PlayerNativePlaybackControls(
-                    clock: clock,
-                    metrics: .portrait,
-                    layout: .standard,
-                    canSeek: true,
-                    isPlaying: true,
-                    isDanmakuEnabled: true,
-                    showsDanmakuButton: false,
-                    canToggleFullscreen: true,
+                    clock: clock, metrics: .portrait, layout: .standard, canSeek: true, isPlaying: true,
+                    isDanmakuEnabled: true, showsDanmakuButton: false, canToggleFullscreen: true,
                     isFullscreenActive: false,
                     controlsAccessory: AnyView(ScrubButtonRowUIKitProbe(identifier: probeID)),
-                    controlsCenterAccessory: nil,
-                    progressStyle: progressStyle,
-                    actions: actions
-                )
+                    controlsCenterAccessory: nil, progressStyle: progressStyle, actions: actions)
                 return AnyView(
                     BiliPlayerControlsOverlayLayer(
-                        state: makeChromeState(showsControls: showsControls),
-                        playbackControls: AnyView(controls),
+                        state: makeChromeState(showsControls: showsControls), playbackControls: AnyView(controls),
                         usesEdgeToEdgeBottomProgress: progressStyle.usesEdgeToEdgeBottomAlignment,
-                        scrubState: scrubState,
-                        allowsProgressOnlyOverlay: true
-                    )
-                    .frame(width: 390, height: 220)
-                )
+                        scrubState: scrubState, allowsProgressOnlyOverlay: true
+                    ).frame(width: 390, height: 220))
             }
-
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 220))
             let host = UIHostingController(rootView: makeRootView(showsControls: false))
             host.view.frame = window.bounds
             window.rootViewController = host
             window.makeKeyAndVisible()
-
             func flushLayout() {
                 host.view.setNeedsLayout()
                 host.view.layoutIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                 host.view.layoutIfNeeded()
             }
-
             func findProbeButton(in view: UIView) -> UIButton? {
-                if let button = view as? UIButton, button.accessibilityIdentifier == probeID {
-                    return button
-                }
-                for subview in view.subviews {
-                    if let match = findProbeButton(in: subview) {
-                        return match
-                    }
-                }
+                if let button = view as? UIButton, button.accessibilityIdentifier == probeID { return button }
+                for subview in view.subviews { if let match = findProbeButton(in: subview) { return match } }
                 return nil
             }
-
             // 1. Controls hidden + reactive surface swipe (without replacing rootView) -> button row MUST NOT mount
             flushLayout()
             XCTAssertNil(findProbeButton(in: host.view))
@@ -454,80 +226,53 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             flushLayout()
             XCTAssertNil(
                 findProbeButton(in: host.view),
-                "Style \(progressStyle): button row must remain unmounted during reactive hidden surface swipe"
-            )
-
+                "Style \(progressStyle): button row must remain unmounted during reactive hidden surface swipe")
             // 2. Controls visible + idle -> button row mounts normally
             scrubState.update(source: nil)
             host.rootView = makeRootView(showsControls: true)
             flushLayout()
             XCTAssertNotNil(
                 findProbeButton(in: host.view),
-                "Style \(progressStyle): button row should mount when controls are visible and idle"
-            )
-
+                "Style \(progressStyle): button row should mount when controls are visible and idle")
             // 3. Controls visible -> reactive direct slider drag (without replacing rootView) -> button row immediately unmounts
             scrubState.update(source: .nativeProgress)
             flushLayout()
             XCTAssertNil(
                 findProbeButton(in: host.view),
-                "Style \(progressStyle): button row must unmount while dragging progress slider"
-            )
-
+                "Style \(progressStyle): button row must unmount while dragging progress slider")
             // 4. Release while controls stay visible -> button row remounts
             scrubState.update(source: nil)
             flushLayout()
             XCTAssertNotNil(
                 findProbeButton(in: host.view),
-                "Style \(progressStyle): button row should remount after ending direct slider drag"
-            )
-
+                "Style \(progressStyle): button row should remount after ending direct slider drag")
             // 5. Hide controls -> button row unmounts cleanly
             host.rootView = makeRootView(showsControls: false)
             flushLayout()
             XCTAssertNil(
                 findProbeButton(in: host.view),
-                "Style \(progressStyle): button row must stay unmounted when controls are hidden"
-            )
-
+                "Style \(progressStyle): button row must stay unmounted when controls are hidden")
             window.isHidden = true
             window.rootViewController = nil
         }
     }
-
-    @MainActor
-    func testLeadingControlsAccessoryMountsRightOfPlaybackToggleAndLeftOfTrailingAccessory() {
+    @MainActor func testLeadingControlsAccessoryMountsRightOfPlaybackToggleAndLeftOfTrailingAccessory() {
         let leadingProbeID = "test.player.controls.leadingProbe"
         let trailingProbeID = "test.player.controls.trailingProbe"
         for width in [CGFloat(390), CGFloat(852)] {
             let clock = PlayerPlaybackClock()
             clock.update(time: 30, duration: 120, force: true)
             let actions = PlayerNativePlaybackControlsActions(
-                onScrubStart: { _ in },
-                onScrubChanged: { _ in },
-                onScrubEnded: { _ in },
-                onScrubCancelled: {},
-                onTogglePlayback: {},
-                onToggleDanmaku: {},
-                onToggleFullscreen: {}
-            )
+                onScrubStart: { _ in }, onScrubChanged: { _ in }, onScrubEnded: { _ in }, onScrubCancelled: {},
+                onTogglePlayback: {}, onToggleDanmaku: {}, onToggleFullscreen: {})
             let row = PlayerNativeControlButtonRow(
-                clock: clock,
-                metrics: width > 600 ? .landscape : .portrait,
-                layout: .standard,
-                isPlaying: true,
-                isDanmakuEnabled: true,
-                showsDanmakuButton: false,
-                canToggleFullscreen: true,
+                clock: clock, metrics: width > 600 ? .landscape : .portrait, layout: .standard, isPlaying: true,
+                isDanmakuEnabled: true, showsDanmakuButton: false, canToggleFullscreen: true,
                 isFullscreenActive: width > 600,
                 controlsLeadingAccessory: AnyView(ScrubButtonRowUIKitProbe(identifier: leadingProbeID)),
                 controlsAccessory: AnyView(ScrubButtonRowUIKitProbe(identifier: trailingProbeID)),
-                controlsCenterAccessory: nil,
-                hidesTimeLabel: true,
-                actions: actions
-            )
-            .frame(width: width, height: 44)
-
+                controlsCenterAccessory: nil, hidesTimeLabel: true, actions: actions
+            ).frame(width: width, height: 44)
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 44))
             let host = UIHostingController(rootView: row)
             host.view.frame = window.bounds
@@ -537,19 +282,11 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             host.view.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             host.view.layoutIfNeeded()
-
             func findProbe(id: String, in view: UIView) -> UIButton? {
-                if let button = view as? UIButton, button.accessibilityIdentifier == id {
-                    return button
-                }
-                for subview in view.subviews {
-                    if let match = findProbe(id: id, in: subview) {
-                        return match
-                    }
-                }
+                if let button = view as? UIButton, button.accessibilityIdentifier == id { return button }
+                for subview in view.subviews { if let match = findProbe(id: id, in: subview) { return match } }
                 return nil
             }
-
             let leadingButton = findProbe(id: leadingProbeID, in: host.view)
             let trailingButton = findProbe(id: trailingProbeID, in: host.view)
             XCTAssertNotNil(leadingButton, "Width \(width): leading accessory should mount")
@@ -560,18 +297,14 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 XCTAssertGreaterThan(leadingFrame.minX, 0)
                 XCTAssertLessThan(leadingFrame.maxX, trailingFrame.minX)
             }
-
             window.isHidden = true
             window.rootViewController = nil
         }
     }
-
-    @MainActor
-    func testSystemControlsHostViewKeepsVolumeViewVisibleAndFullSizedInsideClippedHost() {
+    @MainActor func testSystemControlsHostViewKeepsVolumeViewVisibleAndFullSizedInsideClippedHost() {
         let host = PlayerSystemControlsHostView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         host.setNeedsLayout()
         host.layoutIfNeeded()
-
         XCTAssertTrue(host.clipsToBounds)
         XCTAssertEqual(host.alpha, 1.0, accuracy: 0.001)
         XCTAssertFalse(host.volumeView.isHidden)
@@ -579,494 +312,289 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertTrue(host.volumeView.showsVolumeSlider)
         XCTAssertEqual(host.volumeView.frame, PlayerSystemControlsHostView.hiddenVolumeViewFrame)
     }
-
-    @MainActor
-    func testLivePlayerControlLayoutOnlyKeepsNavigationActions() {
+    @MainActor func testLivePlayerControlLayoutOnlyKeepsNavigationActions() {
         XCTAssertFalse(BiliPlayerControlLayout.live.showsProgress)
         XCTAssertFalse(BiliPlayerControlLayout.live.showsPlaybackToggle)
         XCTAssertFalse(BiliPlayerControlLayout.live.showsTimeLabel)
-
         XCTAssertFalse(BiliPlayerControlLayout.livePiliPod.showsProgress)
         XCTAssertTrue(BiliPlayerControlLayout.livePiliPod.showsPlaybackToggle)
         XCTAssertFalse(BiliPlayerControlLayout.livePiliPod.showsTimeLabel)
-
         XCTAssertTrue(BiliPlayerControlLayout.standard.showsProgress)
         XCTAssertTrue(BiliPlayerControlLayout.standard.showsPlaybackToggle)
         XCTAssertTrue(BiliPlayerControlLayout.standard.showsTimeLabel)
     }
-
-    @MainActor
-    func testSystemNowPlayingPublicationIncludesEligibleVideoPlayback() {
+    @MainActor func testSystemNowPlayingPublicationIncludesEligibleVideoPlayback() {
         XCTAssertTrue(PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo)
-        XCTAssertFalse(PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
-            playbackContentMode: .video,
-            isLiveStream: false,
-            backgroundPlaybackEnabled: false
-        ))
-        XCTAssertTrue(PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
-            playbackContentMode: .video,
-            isLiveStream: false,
-            backgroundPlaybackEnabled: true
-        ))
-        XCTAssertTrue(PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
-            playbackContentMode: .video,
-            isLiveStream: true,
-            backgroundPlaybackEnabled: true
-        ))
-        XCTAssertTrue(PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
-            playbackContentMode: .audioOnly,
-            isLiveStream: false,
-            backgroundPlaybackEnabled: false
-        ))
+        XCTAssertFalse(
+            PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
+                playbackContentMode: .video, isLiveStream: false, backgroundPlaybackEnabled: false))
+        XCTAssertTrue(
+            PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
+                playbackContentMode: .video, isLiveStream: false, backgroundPlaybackEnabled: true))
+        XCTAssertTrue(
+            PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
+                playbackContentMode: .video, isLiveStream: true, backgroundPlaybackEnabled: true))
+        XCTAssertTrue(
+            PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
+                playbackContentMode: .audioOnly, isLiveStream: false, backgroundPlaybackEnabled: false))
         XCTAssertEqual(PlayerSystemMediaPresentationPolicy.mediaType(for: .video), .video)
         XCTAssertEqual(PlayerSystemMediaPresentationPolicy.mediaType(for: .audioOnly), .audio)
-
         let playbackStates = [
-            (true, true, false, false, false, true),
-            (true, false, true, false, false, true),
-            (true, false, false, false, false, false),
-            (false, true, true, false, false, false),
-            (true, true, true, true, false, false),
-            (true, true, true, false, true, false),
+            (true, true, false, false, false, true), (true, false, true, false, false, true),
+            (true, false, false, false, false, false), (false, true, true, false, false, false),
+            (true, true, true, true, false, false), (true, true, true, false, true, false),
         ]
         for state in playbackStates {
             XCTAssertEqual(
                 PlayerNowPlayingPublicationPolicy.shouldPublish(
-                    isActive: state.0,
-                    wantsAutoplay: state.1,
-                    isPlaying: state.2,
-                    isTerminated: state.3,
-                    hasPlaybackFailure: state.4
-                ),
-                state.5
-            )
+                    isActive: state.0, wantsAutoplay: state.1, isPlaying: state.2, isTerminated: state.3,
+                    hasPlaybackFailure: state.4), state.5)
         }
-
         XCTAssertTrue(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
-                isActive: true,
-                wantsAutoplay: true,
-                isPlaying: true,
-                isTerminated: false,
-                hasPlaybackFailure: false,
-                playbackContentMode: .video,
-                isLiveStream: true
-            )
-        )
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .video, isLiveStream: true))
     }
-
-    @MainActor
-    func testBackgroundPlaybackPreferenceDefaultsOffAndPersists() {
+    @MainActor func testBackgroundPlaybackPreferenceDefaultsOffAndPersists() {
         let suite = "PlayerFormalPlaybackConfigurationTests.backgroundPlayback.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-
         let store = LibraryStore(userDefaults: defaults)
         XCTAssertFalse(store.backgroundPlaybackEnabled)
-
         store.setBackgroundPlaybackEnabled(true)
         XCTAssertTrue(LibraryStore(userDefaults: defaults).backgroundPlaybackEnabled)
-
         store.setBackgroundPlaybackEnabled(false)
         XCTAssertFalse(LibraryStore(userDefaults: defaults).backgroundPlaybackEnabled)
     }
-
-    @MainActor
-    func testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying() {
+    @MainActor func testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying() {
         XCTAssertTrue(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
-                isActive: true,
-                wantsAutoplay: true,
-                isPlaying: true,
-                isTerminated: false,
-                hasPlaybackFailure: false,
-                playbackContentMode: .audioOnly
-            )
-        )
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .audioOnly))
         XCTAssertTrue(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
-                isActive: false,
-                wantsAutoplay: true,
-                isPlaying: true,
-                isTerminated: false,
-                hasPlaybackFailure: false,
-                playbackContentMode: .audioOnly
-            )
-        )
+                isActive: false, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .audioOnly))
     }
-
-    @MainActor
-    func testNowPlayingMetadataUsesVideoAuthorWhenAvailable() {
+    @MainActor func testNowPlayingMetadataUsesVideoAuthorWhenAvailable() {
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "播放标题",
-            authorName: "  投稿作者  ",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "播放标题", authorName: "  投稿作者  ", referer: "https://www.bilibili.com")
         defer { player.stop() }
-
         XCTAssertEqual(player.nowPlayingArtist, "投稿作者")
     }
-
-    @MainActor
-    func testPlayerSettingsRestoresLegacyAV1CodecPreferenceOnlyWhenSupported() {
+    @MainActor func testPlayerSettingsRestoresLegacyAV1CodecPreferenceOnlyWhenSupported() {
         let defaults = makeUserDefaults()
         defaults.set("forceAV1", forKey: VideoCodecPreference.storageKey)
-
         let settings = PlayerSettings(userDefaults: defaults)
         settings.reload()
-
         let expectedPreference: VideoCodecPreference = PlaybackCodecPolicy.canDecodeAV1 ? .preferAV1 : .auto
         XCTAssertEqual(settings.videoCodecPreference, expectedPreference)
         XCTAssertEqual(defaults.string(forKey: VideoCodecPreference.storageKey), expectedPreference.rawValue)
     }
-
-    @MainActor
-    func testLibraryStorePersistsCodecEnablementAndOrder() {
+    @MainActor func testLibraryStorePersistsCodecEnablementAndOrder() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
         let preference = VideoCodecPreference(codecOrder: [.h264, .hevc])
-
         store.setVideoCodecPreference(preference)
-
         XCTAssertEqual(LibraryStore(userDefaults: defaults).videoCodecPreference, preference)
         XCTAssertEqual(defaults.string(forKey: VideoCodecPreference.storageKey), "h264,hevc")
     }
-
-    @MainActor
-    func testPlayerSettingsPersistsForceHardwareDecode() {
+    @MainActor func testPlayerSettingsPersistsForceHardwareDecode() {
         let defaults = makeUserDefaults()
         let settings = PlayerSettings(userDefaults: defaults)
-
         settings.setForceHardwareDecodeEnabled(true)
-
         XCTAssertTrue(settings.forceHardwareDecodeEnabled)
         XCTAssertTrue(PlaybackHardwareDecodePolicy.stored(in: defaults))
     }
-
-    @MainActor
-    func testLibraryStorePersistsVideoCoverDurationBadgeVisibility() {
+    @MainActor func testLibraryStorePersistsVideoCoverDurationBadgeVisibility() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertFalse(store.showsVideoCoverDurationBadges)
         store.setShowsVideoCoverDurationBadges(true)
-
-        XCTAssertTrue(
-            LibraryStore(userDefaults: defaults).showsVideoCoverDurationBadges
-        )
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).showsVideoCoverDurationBadges)
     }
-
-    @MainActor
-    func testVideoCoverStatsDefaultOffAndPersistIndependentlyOfDuration() {
+    @MainActor func testVideoCoverStatsDefaultOffAndPersistIndependentlyOfDuration() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertFalse(RootRuntimeSettingsSnapshot(libraryStore: store).showsVideoCoverStats)
         store.setShowsVideoCoverStats(true)
-
         let restored = LibraryStore(userDefaults: defaults)
         XCTAssertTrue(RootRuntimeSettingsSnapshot(libraryStore: restored).showsVideoCoverStats)
         XCTAssertFalse(restored.showsVideoCoverDurationBadges)
-
         restored.setShowsVideoCoverStats(false)
         XCTAssertFalse(LibraryStore(userDefaults: defaults).showsVideoCoverStats)
     }
-
-    @MainActor
-    func testLibraryStoreDefaultsVideoDetailAutoplayOnAndPersistsSelection() {
+    @MainActor func testLibraryStoreDefaultsVideoDetailAutoplayOnAndPersistsSelection() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertTrue(store.videoDetailAutoplayEnabled)
         store.setVideoDetailAutoplayEnabled(false)
-
-        XCTAssertFalse(
-            LibraryStore(userDefaults: defaults).videoDetailAutoplayEnabled
-        )
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).videoDetailAutoplayEnabled)
     }
-
-    @MainActor
-    func testLibraryStoreRetiresFormerListenExperimentFlags() {
+    @MainActor func testLibraryStoreRetiresFormerListenExperimentFlags() {
         let defaults = makeUserDefaults()
         let retiredKeys = [
             "cc.bili.playback.videoListenModeExperimentEnabled.v1",
             "cc.bili.playback.officialListenerPlaylistExperimentEnabled.v1",
         ]
-        for key in retiredKeys {
-            defaults.set(false, forKey: key)
-        }
-
+        for key in retiredKeys { defaults.set(false, forKey: key) }
         _ = LibraryStore(userDefaults: defaults)
-
-        for key in retiredKeys {
-            XCTAssertNil(defaults.object(forKey: key))
-        }
+        for key in retiredKeys { XCTAssertNil(defaults.object(forKey: key)) }
     }
-
-    @MainActor
-    func testPlayerStreamSourceResumeTimePreservesPlaybackConfiguration() {
+    @MainActor func testPlayerStreamSourceResumeTimePreservesPlaybackConfiguration() {
         let source = PlayerStreamSource(
-            metricsID: "audio-only-test",
-            videoURL: nil,
-            audioURL: URL(string: "https://example.com/audio.m4s"),
-            videoStream: nil,
-            audioStream: nil,
-            alternateVideoRenditions: [],
-            referer: "https://www.bilibili.com",
-            httpHeaders: [:],
-            title: "Test",
-            durationHint: 100,
-            isLiveStream: false,
-            isLiveHLS: false,
-            liveHLSFormat: nil,
-            resumeTime: 0,
-            dynamicRange: .sdr,
-            cdnPreference: .automatic,
-            playbackContentMode: .audioOnly
-        )
-
+            metricsID: "audio-only-test", videoURL: nil, audioURL: URL(string: "https://example.com/audio.m4s"),
+            videoStream: nil, audioStream: nil, alternateVideoRenditions: [], referer: "https://www.bilibili.com",
+            httpHeaders: [:], title: "Test", durationHint: 100, isLiveStream: false, isLiveHLS: false,
+            liveHLSFormat: nil, resumeTime: 0, dynamicRange: .sdr, cdnPreference: .automatic,
+            playbackContentMode: .audioOnly)
         let resumed = source.withResumeTime(42)
         XCTAssertEqual(resumed.resumeTime, 42)
         XCTAssertEqual(resumed.playbackContentMode, .audioOnly)
     }
-
-    @MainActor
-    func testLibraryStoreRetiresPromotedVideoAndLiveExperimentPreferences() {
+    @MainActor func testLibraryStoreRetiresPromotedVideoAndLiveExperimentPreferences() {
         let defaults = makeUserDefaults()
         let videoSurfaceKey = "cc.bili.videoDetail.directUIKitSurfaceExperimentEnabled.v1"
         let liveLayoutKey = "cc.bili.live.simpleLiveRoomLayoutExperimentEnabled.v1"
         defaults.set(false, forKey: videoSurfaceKey)
         defaults.set(false, forKey: liveLayoutKey)
-
         _ = LibraryStore(userDefaults: defaults)
-
         XCTAssertNil(defaults.object(forKey: videoSurfaceKey))
         XCTAssertNil(defaults.object(forKey: liveLayoutKey))
     }
-
-    @MainActor
-    func testExplicitPlaybackPromptsDoNotReturnAfterPause() {
+    @MainActor func testExplicitPlaybackPromptsDoNotReturnAfterPause() {
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "Test",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "Test", referer: "https://www.bilibili.com")
         defer { player.stop() }
-
         player.setInitialManualPlaybackPrompt(true)
         player.setRelatedVideoReturnPlaybackPrompt(true)
         XCTAssertTrue(player.isAwaitingInitialManualPlayback)
         XCTAssertTrue(player.isAwaitingRelatedVideoReturnPlayback)
-
         player.play()
         player.pause()
-
         XCTAssertFalse(player.isAwaitingInitialManualPlayback)
         XCTAssertFalse(player.isAwaitingRelatedVideoReturnPlayback)
     }
-
-    @MainActor
-    func testPlayerSurfaceSnapshotIncludesDurationAndExplicitPlaybackPrompt() {
+    @MainActor func testPlayerSurfaceSnapshotIncludesDurationAndExplicitPlaybackPrompt() {
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "Test",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "Test", referer: "https://www.bilibili.com")
         defer { player.stop() }
-
         player.duration = 88
         player.setInitialManualPlaybackPrompt(true)
         let snapshot = PlayerSurfaceSnapshot(viewModel: player)
-
         XCTAssertEqual(snapshot.duration, 88)
         XCTAssertTrue(snapshot.showsExplicitPlaybackStartControl)
     }
-
-    @MainActor
-    func testPlayerSurfaceStateRebindStopsOldPlayerUpdatesAndTracksNewPlayer() async {
+    @MainActor func testPlayerSurfaceStateRebindStopsOldPlayerUpdatesAndTracksNewPlayer() async {
         let playerA = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "Player A",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "Player A", referer: "https://www.bilibili.com")
         let playerB = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "Player B",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "Player B", referer: "https://www.bilibili.com")
         defer {
             playerA.stop()
             playerB.stop()
         }
-
         playerA.duration = 10
         playerB.duration = 20
         let surfaceState = PlayerSurfaceStateModel(viewModel: playerA)
         surfaceState.bind(viewModel: playerA)
         XCTAssertEqual(surfaceState.duration, 10)
-
         surfaceState.bind(viewModel: playerB)
         XCTAssertEqual(surfaceState.duration, 20)
-
         playerA.duration = 30
         try? await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(surfaceState.duration, 20)
-
         playerB.duration = 40
         try? await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(surfaceState.duration, 40)
     }
-
-    @MainActor
-    func testVideoDetailRuntimeSettingsSnapshotTracksPlayerOverlayInputs() async {
+    @MainActor func testVideoDetailRuntimeSettingsSnapshotTracksPlayerOverlayInputs() async {
         let defaults = makeUserDefaults()
         let libraryStore = LibraryStore(userDefaults: defaults)
         let runtimeSettings = VideoDetailRuntimeSettingsStore()
         runtimeSettings.bind(libraryStore)
-
         libraryStore.setPictureInPictureEnabled(true)
         libraryStore.setDefaultPlaybackRate(1.5)
         XCTAssertTrue(libraryStore.setAppTintColorHex("#123456"))
         try? await Task.sleep(nanoseconds: 30_000_000)
-
         XCTAssertTrue(runtimeSettings.pictureInPictureEnabled)
         XCTAssertEqual(runtimeSettings.defaultPlaybackRate, 1.5)
         XCTAssertEqual(runtimeSettings.snapshot.appTintColorHex, "#123456")
     }
-
-    @MainActor
-    func testVideoDetailDefaultExpandDescriptionDefaultsOffPersistsAndUpdatesSnapshot() async {
+    @MainActor func testVideoDetailDefaultExpandDescriptionDefaultsOffPersistsAndUpdatesSnapshot() async {
         let defaults = makeUserDefaults()
         let libraryStore = LibraryStore(userDefaults: defaults)
         let runtimeSettings = VideoDetailRuntimeSettingsStore()
         runtimeSettings.bind(libraryStore)
-
         XCTAssertFalse(LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled)
         XCTAssertFalse(libraryStore.videoDetailDefaultExpandDescriptionEnabled)
         XCTAssertFalse(runtimeSettings.defaultExpandDescriptionEnabled)
-
         libraryStore.setVideoDetailDefaultExpandDescriptionEnabled(true)
         try? await Task.sleep(nanoseconds: 30_000_000)
-
         XCTAssertTrue(libraryStore.videoDetailDefaultExpandDescriptionEnabled)
         XCTAssertTrue(runtimeSettings.defaultExpandDescriptionEnabled)
         XCTAssertTrue(LibraryStore(userDefaults: defaults).videoDetailDefaultExpandDescriptionEnabled)
-
         libraryStore.setVideoDetailDefaultExpandDescriptionEnabled(false)
         try? await Task.sleep(nanoseconds: 30_000_000)
-
         XCTAssertFalse(runtimeSettings.defaultExpandDescriptionEnabled)
         XCTAssertFalse(LibraryStore(userDefaults: defaults).videoDetailDefaultExpandDescriptionEnabled)
     }
-
-    @MainActor
-    func testSponsorBlockEnabledDefaultsOnAndPersists() {
+    @MainActor func testSponsorBlockEnabledDefaultsOnAndPersists() {
         let defaults = makeUserDefaults()
         let libraryStore = LibraryStore(userDefaults: defaults)
-
         XCTAssertTrue(LibraryStore.defaultSponsorBlockEnabled)
         XCTAssertTrue(libraryStore.sponsorBlockEnabled)
-
         libraryStore.setSponsorBlockEnabled(false)
         XCTAssertFalse(libraryStore.sponsorBlockEnabled)
         XCTAssertFalse(LibraryStore(userDefaults: defaults).sponsorBlockEnabled)
-
         libraryStore.setSponsorBlockEnabled(true)
         XCTAssertTrue(libraryStore.sponsorBlockEnabled)
         XCTAssertTrue(LibraryStore(userDefaults: defaults).sponsorBlockEnabled)
     }
-
-    @MainActor
-    func testLibraryStoreDefaultsAppIconPreferenceToSystemAndPersistsSelection() {
+    @MainActor func testLibraryStoreDefaultsAppIconPreferenceToSystemAndPersistsSelection() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertEqual(store.appIconPreference, .system)
         store.setAppIconPreference(.dark)
-
-        XCTAssertEqual(
-            LibraryStore(userDefaults: defaults).appIconPreference,
-            .dark
-        )
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).appIconPreference, .dark)
     }
-
-    @MainActor
-    func testLibraryStoreDefaultsThemeTintToBilibiliPink() {
+    @MainActor func testLibraryStoreDefaultsThemeTintToBilibiliPink() {
         let store = LibraryStore(userDefaults: makeUserDefaults())
-
         XCTAssertEqual(store.appTintColorHex, "#FB7299")
         XCTAssertEqual(LibraryStore.defaultAppTintColorHex, "#FB7299")
     }
-
-    @MainActor
-    func testLibraryStoreMigratesPreviousDefaultThemeTint() {
+    @MainActor func testLibraryStoreMigratesPreviousDefaultThemeTint() {
         let defaults = makeUserDefaults()
         defaults.set("#EE719E", forKey: "cc.bili.appearance.tintColorHex.v1")
-
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertEqual(store.appTintColorHex, "#FB7299")
         XCTAssertEqual(defaults.string(forKey: "cc.bili.appearance.tintColorHex.v1"), "#FB7299")
     }
-
-    @MainActor
-    func testLibraryStoreDefaultsFontSizeToSystemAndPersistsManualSelection() {
+    @MainActor func testLibraryStoreDefaultsFontSizeToSystemAndPersistsManualSelection() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertTrue(store.followsSystemFontSize)
         XCTAssertEqual(store.manualFontSize, .standard)
-
         store.setFollowsSystemFontSize(false)
         store.setManualFontSize(.extraLarge)
-
         let restoredStore = LibraryStore(userDefaults: defaults)
         XCTAssertFalse(restoredStore.followsSystemFontSize)
         XCTAssertEqual(restoredStore.manualFontSize, .extraLarge)
         XCTAssertEqual(restoredStore.manualFontSize.contentSizeCategory, .extraExtraLarge)
     }
-
-    @MainActor
-    func testAppTypographyUsesSemanticVideoTitleRoles() {
+    @MainActor func testAppTypographyUsesSemanticVideoTitleRoles() {
         let regular = AppTypography.Role.feedVideoTitle.uiFont(contentSizeCategory: .large)
         let compact = AppTypography.Role.compactVideoTitle.uiFont(contentSizeCategory: .large)
-        let accessibility = AppTypography.Role.feedVideoTitle.uiFont(
-            contentSizeCategory: .accessibilityExtraLarge
-        )
-
-        XCTAssertEqual(
-            regular.pointSize,
-            UIFont.preferredFont(forTextStyle: .headline).pointSize,
-            accuracy: 0.001
-        )
-        XCTAssertEqual(
-            compact.pointSize,
-            UIFont.preferredFont(forTextStyle: .subheadline).pointSize,
-            accuracy: 0.001
-        )
+        let accessibility = AppTypography.Role.feedVideoTitle.uiFont(contentSizeCategory: .accessibilityExtraLarge)
+        XCTAssertEqual(regular.pointSize, UIFont.preferredFont(forTextStyle: .headline).pointSize, accuracy: 0.001)
+        XCTAssertEqual(compact.pointSize, UIFont.preferredFont(forTextStyle: .subheadline).pointSize, accuracy: 0.001)
         XCTAssertGreaterThan(accessibility.pointSize, regular.pointSize)
     }
-
-    @MainActor
-    func testNativeTypographyMapsRolesToSystemStylesAndConservativeWeights() {
+    @MainActor func testNativeTypographyMapsRolesToSystemStylesAndConservativeWeights() {
         XCTAssertEqual(
-            AppTypography.Role.videoDetailTitle.nativeUITextStyle.rawValue,
-            UIFont.TextStyle.headline.rawValue
-        )
-        XCTAssertEqual(
-            AppTypography.Role.feedVideoTitle.nativeUITextStyle.rawValue,
-            UIFont.TextStyle.headline.rawValue
-        )
-        XCTAssertEqual(
-            AppTypography.Role.dynamicBody.nativeUITextStyle.rawValue,
-            UIFont.TextStyle.body.rawValue
-        )
+            AppTypography.Role.videoDetailTitle.nativeUITextStyle.rawValue, UIFont.TextStyle.headline.rawValue)
+        XCTAssertEqual(AppTypography.Role.feedVideoTitle.nativeUITextStyle.rawValue, UIFont.TextStyle.headline.rawValue)
+        XCTAssertEqual(AppTypography.Role.dynamicBody.nativeUITextStyle.rawValue, UIFont.TextStyle.body.rawValue)
         XCTAssertEqual(AppTypography.Role.videoDetailTitle.nativeWeight, .semibold)
         XCTAssertEqual(AppTypography.Role.videoDetailMetaAuthor.nativeWeight, .semibold)
         XCTAssertEqual(AppTypography.Role.videoDetailMetaAuthor.pointSize, 13)
@@ -1078,22 +606,16 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertNil(AppTypography.Role.feedVideoTitle.nativeWeight)
         XCTAssertNil(AppTypography.Role.author.nativeWeight)
         XCTAssertEqual(AppTypography.Role.commentAuthor.nativeWeight, .semibold)
-        XCTAssertEqual(
-            AppTypography.Role.diagnostic.nativeUITextStyle.rawValue,
-            UIFont.TextStyle.caption1.rawValue
-        )
+        XCTAssertEqual(AppTypography.Role.diagnostic.nativeUITextStyle.rawValue, UIFont.TextStyle.caption1.rawValue)
         XCTAssertEqual(AppTypography.Role.diagnostic.design, .monospaced)
-
         let bodyLarge = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: .large)
         let bodyA11y = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: .accessibilityMedium)
         XCTAssertEqual(bodyLarge.pointSize, 14, accuracy: 0.001)
         XCTAssertGreaterThan(bodyA11y.pointSize, bodyLarge.pointSize)
-
         let entryLarge = AppTypography.Role.videoDetailEntryValue.uiFont(contentSizeCategory: .large)
         let relatedLarge = AppTypography.Role.relatedVideoTitle.uiFont(contentSizeCategory: .large)
         XCTAssertEqual(entryLarge.pointSize, 14, accuracy: 0.001)
         XCTAssertEqual(relatedLarge.pointSize, 14, accuracy: 0.001)
-
         XCTAssertEqual(AppTypography.Role.homeCardTitle.pointSize, 14)
         XCTAssertEqual(AppTypography.Role.homeCardTitle.nativeWeight, .semibold)
         XCTAssertEqual(AppTypography.Role.homeSingleTitle.pointSize, 16)
@@ -1102,71 +624,41 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertEqual(AppTypography.Role.homeCardAuthor.nativeWeight, .medium)
         XCTAssertEqual(AppTypography.Role.homeCardMeta.pointSize, 12)
         XCTAssertNil(AppTypography.Role.homeCardMeta.nativeWeight)
-
         let homeCardLarge = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .large)
         let homeCardA11y = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .accessibilityMedium)
         XCTAssertEqual(homeCardLarge.pointSize, 14, accuracy: 0.001)
         XCTAssertGreaterThan(homeCardA11y.pointSize, homeCardLarge.pointSize)
         XCTAssertEqual(
-            AppTypography.Role.homeCardAuthor.uiFont(contentSizeCategory: .large).pointSize,
-            13,
-            accuracy: 0.001
-        )
+            AppTypography.Role.homeCardAuthor.uiFont(contentSizeCategory: .large).pointSize, 13, accuracy: 0.001)
     }
-
-    @MainActor
-    func testNativeTypographyUsesPreferredUIKitFontAndResetsRichTextLineSpacing() {
+    @MainActor func testNativeTypographyUsesPreferredUIKitFontAndResetsRichTextLineSpacing() {
         let preferred = UIFont.preferredFont(forTextStyle: .body)
         let nativeBody = AppTypography.Role.dynamicBody.uiFont(contentSizeCategory: .large)
         XCTAssertEqual(nativeBody.pointSize, preferred.pointSize, accuracy: 0.001)
-
         let input = DynamicAttributedTextInput.dynamicFeedBody(
-            segments: [.text("正文 [doge]")],
-            emoteSize: 20,
-            maxLines: nil
-        )
-        let resolved = input.resolvingTypography(
-            contentSizeCategory: .accessibilityExtraExtraLarge
-        )
+            segments: [.text("正文 [doge]")], emoteSize: 20, maxLines: nil)
+        let resolved = input.resolvingTypography(contentSizeCategory: .accessibilityExtraExtraLarge)
         XCTAssertGreaterThan(resolved.emoteSize, input.emoteSize)
-
         let rendered = resolved.render().attributedString
-        let paragraphStyle = rendered.attribute(
-            .paragraphStyle,
-            at: 0,
-            effectiveRange: nil
-        ) as? NSParagraphStyle
+        let paragraphStyle = rendered.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(paragraphStyle?.lineSpacing ?? -1, 0, accuracy: 0.001)
     }
-
-    @MainActor
-    func testRetiredTypographyKeyDoesNotChangeFormalDynamicBodyTypography() {
+    @MainActor func testRetiredTypographyKeyDoesNotChangeFormalDynamicBodyTypography() {
         let defaults = makeUserDefaults()
         defaults.set(true, forKey: "cc.bili.display.unifiedAppTypographyExperimentEnabled.v1")
-
         _ = LibraryStore(userDefaults: defaults)
         XCTAssertEqual(
             AppTypography.Role.dynamicBody.uiFont(contentSizeCategory: .large).pointSize,
-            UIFont.preferredFont(forTextStyle: .body).pointSize,
-            accuracy: 0.001
-        )
+            UIFont.preferredFont(forTextStyle: .body).pointSize, accuracy: 0.001)
     }
-
-    @MainActor
-    func testLibraryStoreDefaultsPlayableFallbackDeadlineExperimentOffAndPersistsToggle() {
+    @MainActor func testLibraryStoreDefaultsPlayableFallbackDeadlineExperimentOffAndPersistsToggle() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertFalse(store.playbackPlayableFallbackDeadlineExperimentEnabled)
         store.setPlaybackPlayableFallbackDeadlineExperimentEnabled(true)
-
-        XCTAssertTrue(
-            LibraryStore(userDefaults: defaults).playbackPlayableFallbackDeadlineExperimentEnabled
-        )
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).playbackPlayableFallbackDeadlineExperimentEnabled)
     }
-
-    @MainActor
-    func testLibraryStoreRemovesRetiredExperimentPreferences() {
+    @MainActor func testLibraryStoreRemovesRetiredExperimentPreferences() {
         let defaults = makeUserDefaults()
         let retiredKeys = [
             "cc.bili.playback.bilibiliResourceLoaderManifestExperimentEnabled.v1",
@@ -1176,8 +668,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             "cc.bili.display.singleOwnerTabBarExperimentEnabled.v1",
             "cc.bili.videoDetail.systemBottomBarExperimentEnabled.v1",
             "cc.bili.display.softPrimaryPageTopEdgeEffectExperimentEnabled.v1",
-            "cc.bili.display.scrollEdgeEffectPreference.v1",
-            "cc.bili.videoDetail.segmentedPickerExperimentEnabled.v1",
+            "cc.bili.display.scrollEdgeEffectPreference.v1", "cc.bili.videoDetail.segmentedPickerExperimentEnabled.v1",
             "cc.bili.videoDetail.segmentedPickerSelectionFill.v1",
             "cc.bili.experimental.videoDetailToolbarSegmentedPicker.v1",
             "cc.bili.home.navigationModeSwitcherExperimentEnabled.v1",
@@ -1186,12 +677,9 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             "cc.bili.home.navigationChromeUnifiedScrollVisibilityExperimentEnabled.v1",
             "cc.bili.home.navigationModeTitleTransitionExperimentEnabled.v1",
             "cc.bili.playback.startupRequestSchedulingExperimentEnabled.v1",
-            "cc.bili.live.videoDetailLayoutExperimentEnabled.v1",
-            "cc.bili.live.piliPodLayoutExperimentEnabled.v1",
-            "cc.bili.live.parallelStartupExperimentEnabled.v1",
-            "cc.bili.live.adaptiveCDNStartupExperimentEnabled.v1",
-            "cc.bili.live.slowStartupRouteSwitchExperimentEnabled.v1",
-            "cc.bili.live.hlsFastStartExperimentEnabled.v1",
+            "cc.bili.live.videoDetailLayoutExperimentEnabled.v1", "cc.bili.live.piliPodLayoutExperimentEnabled.v1",
+            "cc.bili.live.parallelStartupExperimentEnabled.v1", "cc.bili.live.adaptiveCDNStartupExperimentEnabled.v1",
+            "cc.bili.live.slowStartupRouteSwitchExperimentEnabled.v1", "cc.bili.live.hlsFastStartExperimentEnabled.v1",
             "cc.bili.live.danmakuRenderBatchingExperimentEnabled.v1",
             "cc.bili.live.rotationSurfaceAlignmentExperimentEnabled.v1",
             "cc.bili.display.mineSingleStackNavigationExperimentEnabled.v1",
@@ -1199,8 +687,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             "cc.bili.display.unifiedAppTypographyExperimentEnabled.v1",
             "cc.bili.display.nativeTypographyRefinementExperimentEnabled.v1",
             "cc.bili.experimental.dynamicDetailBottomInteractionBarExperimentEnabled.v1",
-            "cc.bili.experimental.dynamicDetailComposer.v1",
-            "cc.bili.display.richCommentComposerExperimentEnabled.v1",
+            "cc.bili.experimental.dynamicDetailComposer.v1", "cc.bili.display.richCommentComposerExperimentEnabled.v1",
             "cc.bili.experimental.dynamicDetailTelegramInputStyle.v1",
             "cc.bili.display.highQualityImageViewerExperimentEnabled.v1",
             "cc.bili.account.messageCenterExperimentEnabled.v1",
@@ -1210,8 +697,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             "cc.bili.videoDetail.moreControlsSwiftUISheetExperimentEnabled.v1",
             "cc.bili.playback.nativePlayerProgressSliderExperimentEnabled.v1",
             "cc.bili.playback.iosNativePlaybackControlsExperimentEnabled.v1",
-            NativePlaybackControlsExperiment.storageKey,
-            NativePlaybackControlsExperiment.primaryDefaultMigrationKey,
+            NativePlaybackControlsExperiment.storageKey, NativePlaybackControlsExperiment.primaryDefaultMigrationKey,
             NativePlaybackControlsExperiment.overlayModeStorageKey,
             NativePlaybackControlsExperiment.customOverlayDefaultMigrationKey,
             NativePlaybackControlsExperiment.speedsStorageKey,
@@ -1239,29 +725,19 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             "cc.bili.videoDetail.deferredSecondaryContentExperimentEnabled.v1",
             "cc.bili.videoDetail.fastNavigationExperimentEnabled.v1",
             "cc.bili.videoDetail.shortNavigationTransitionExperimentEnabled.v1",
-            "cc.bili.dynamic.commentReadingExperimentEnabled.v1",
-            "cc.bili.dynamic.commentSortPreference.v1",
+            "cc.bili.dynamic.commentReadingExperimentEnabled.v1", "cc.bili.dynamic.commentSortPreference.v1",
             "cc.bili.home.navigationBarScrollVisibilityExperimentEnabled.v2",
             "cc.bili.home.navigationTitleHideDistanceExperimentEnabled.v1",
-            "cc.bili.home.navigationTitleHideDistance.v1",
-            "cc.bili.search.tabExpansionExperimentEnabled.v1",
+            "cc.bili.home.navigationTitleHideDistance.v1", "cc.bili.search.tabExpansionExperimentEnabled.v1",
             "cc.bili.playback.relatedEarlyPlayURLPrefetchExperimentEnabled.v1",
             "cc.bili.playback.relatedStartupPackageWarmupExperimentEnabled.v1",
             "cc.bili.pullRefresh.unifiedDetailStyleExperimentEnabled.v1",
         ]
-        for key in retiredKeys {
-            defaults.set(true, forKey: key)
-        }
-
+        for key in retiredKeys { defaults.set(true, forKey: key) }
         _ = LibraryStore(userDefaults: defaults)
-
-        for key in retiredKeys {
-            XCTAssertNil(defaults.object(forKey: key))
-        }
+        for key in retiredKeys { XCTAssertNil(defaults.object(forKey: key)) }
     }
-
-    @MainActor
-    func testRemovedSponsoredBadgePreferenceIsCleared() {
+    @MainActor func testRemovedSponsoredBadgePreferenceIsCleared() {
         for value in [false, true] {
             let defaults = makeUserDefaults()
             let key = "cc.bili.experimental.videoDetailSponsoredBadge.v1"
@@ -1270,61 +746,39 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             XCTAssertNil(defaults.object(forKey: key))
         }
     }
-
-    @MainActor
-    func testLibraryStoreDefaultsImageDiagnosticsOffAndPersistsToggle() {
+    @MainActor func testLibraryStoreDefaultsImageDiagnosticsOffAndPersistsToggle() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         XCTAssertFalse(store.remoteImageDiagnosticsEnabled)
         XCTAssertFalse(RemoteImageDiagnosticsSettings.isEnabled(in: defaults))
         store.setRemoteImageDiagnosticsEnabled(true)
         XCTAssertTrue(LibraryStore(userDefaults: defaults).remoteImageDiagnosticsEnabled)
         store.setRemoteImageDiagnosticsEnabled(false)
-
-        XCTAssertFalse(
-            LibraryStore(userDefaults: defaults).remoteImageDiagnosticsEnabled
-        )
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).remoteImageDiagnosticsEnabled)
     }
-
-    @MainActor
-    func testPlaybackSessionTracksActivePlayerIdentityAndDetaches() {
+    @MainActor func testPlaybackSessionTracksActivePlayerIdentityAndDetaches() {
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "Playback session test",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "Playback session test", referer: "https://www.bilibili.com")
         let session = PlaybackSession()
-
         session.replaceActivePlayer(with: player)
-
         XCTAssertTrue(session.activePlayer === player)
         XCTAssertEqual(session.snapshot.playerID, ObjectIdentifier(player))
         XCTAssertEqual(session.snapshot.phase, .preparing)
-
         player.isPreparing = false
         player.isPlaying = true
         XCTAssertEqual(session.snapshot.phase, .playing)
-
         player.isBuffering = true
         XCTAssertEqual(session.snapshot.phase, .buffering)
-
         player.errorMessage = "Test failure"
         XCTAssertEqual(session.snapshot.phase, .failed)
-
         session.detach()
-
         XCTAssertNil(session.activePlayer)
         XCTAssertEqual(session.snapshot, .idle)
         player.stop(reason: .navigation)
     }
-
-    @MainActor
-    func testLibraryStoreRootTabVisibilityPersistsForEveryTab() {
+    @MainActor func testLibraryStoreRootTabVisibilityPersistsForEveryTab() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-
         for tab in AppTab.defaultVisibleTabs where tab != .home {
             XCTAssertTrue(tab.canHideFromRootTabBar)
             store.setRootTab(tab, isVisible: false)
@@ -1335,14 +789,10 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             XCTAssertEqual(store.visibleRootTabs, AppTab.defaultVisibleTabs)
         }
     }
-
-    @MainActor
-    func testLibraryStoreCannotHideLastRootTabAndCanRestoreAll() {
+    @MainActor func testLibraryStoreCannotHideLastRootTabAndCanRestoreAll() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-        for tab in AppTab.defaultVisibleTabs where tab != .home {
-            store.setRootTab(tab, isVisible: false)
-        }
+        for tab in AppTab.defaultVisibleTabs where tab != .home { store.setRootTab(tab, isVisible: false) }
         XCTAssertEqual(store.visibleRootTabs, [.home])
         store.setRootTab(.home, isVisible: false)
         XCTAssertFalse(AppTab.home.canHideFromRootTabBar)
@@ -1351,9 +801,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         store.resetVisibleRootTabs()
         XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, AppTab.defaultVisibleTabs)
     }
-
-    @MainActor
-    func testRootTabVisibilityNormalizesStoredValues() {
+    @MainActor func testRootTabVisibilityNormalizesStoredValues() {
         XCTAssertEqual(AppTab.normalizedVisibleTabs([.search, .home, .search]), [.home, .search])
         XCTAssertEqual(AppTab.normalizedVisibleTabs([]), AppTab.defaultVisibleTabs)
         let defaults = makeUserDefaults()
@@ -1362,44 +810,28 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         defaults.set(["unknown"], forKey: "cc.bili.display.visibleRootTabs.v1")
         XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, AppTab.defaultVisibleTabs)
     }
-
-    @MainActor
-    func testDolbyVisionQualityUsesAutomaticCodecNegotiation() {
+    @MainActor func testDolbyVisionQualityUsesAutomaticCodecNegotiation() {
         XCTAssertTrue(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 125))
         XCTAssertTrue(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 126))
         XCTAssertTrue(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 129))
         XCTAssertFalse(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 120))
     }
-
-    @MainActor
-    func testHDRPlaybackRecoveryWatchdogAllowsSlowerFirstFrame() {
+    @MainActor func testHDRPlaybackRecoveryWatchdogAllowsSlowerFirstFrame() {
         XCTAssertLessThan(
             PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr),
-            PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision)
-        )
-        XCTAssertGreaterThanOrEqual(
-            PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision),
-            11_000_000_000
-        )
+            PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision))
+        XCTAssertGreaterThanOrEqual(PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision), 11_000_000_000)
         XCTAssertLessThan(
             PlaybackRecoveryWatchdogReason.stall.delay(for: .sdr),
-            PlaybackRecoveryWatchdogReason.stall.delay(for: .hdr10)
-        )
+            PlaybackRecoveryWatchdogReason.stall.delay(for: .hdr10))
     }
-
     @MainActor
     func testSystemBackgroundKeepsRecordedVideoPlayingWhenBackgroundPlaybackIsEnabledAndPictureInPictureIsInactive() {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "系统后台续播测试",
-            referer: "https://www.bilibili.com",
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "系统后台续播测试", referer: "https://www.bilibili.com", engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1411,63 +843,39 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertFalse(player.isPictureInPictureActive)
         XCTAssertFalse(player.pauseForAppBackground())
         XCTAssertTrue(player.wantsAutoplay)
         XCTAssertEqual(engine.backgroundPauseCallCount, 0)
         XCTAssertFalse(player.isAwaitingAppBackgroundSurfaceRecovery)
-
         XCTAssertFalse(player.resumePlaybackAfterAppBackgroundIfNeeded())
         XCTAssertFalse(player.prepareStoppedPlaybackAfterAppBackgroundIfNeeded())
         XCTAssertEqual(engine.backgroundPauseCallCount, 0)
     }
-
-    @MainActor
-    func testForegroundPictureInPictureRecoveryReusesCurrentPlaybackPage() async {
+    @MainActor func testForegroundPictureInPictureRecoveryReusesCurrentPlaybackPage() async {
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.supportsPictureInPicture = true
         engine.isPictureInPictureActive = true
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "画中画返回测试",
-            referer: "https://www.bilibili.com",
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "画中画返回测试", referer: "https://www.bilibili.com", engine: engine)
         var restoreRequestCount = 0
         player.restoreUserInterfaceForPictureInPictureStop = {
             restoreRequestCount += 1
             return true
         }
         defer { player.stop() }
-
         let didRestore = await player.restoreInlinePlaybackFromPictureInPictureIfNeeded()
-
         XCTAssertTrue(didRestore)
         XCTAssertEqual(restoreRequestCount, 0)
         XCTAssertEqual(engine.stopPictureInPictureCallCount, 1)
         XCTAssertFalse(player.isPictureInPictureActive)
     }
-
-    @MainActor
-    func testPictureInPictureRestoreCoordinatorCoalescesDuplicateRequests() async {
+    @MainActor func testPictureInPictureRestoreCoordinatorCoalescesDuplicateRequests() async {
         let coordinator = PictureInPictureRestoreCoordinator.shared
         let previousHandler = coordinator.restoreHandler
         let video = VideoItem(
-            bvid: "BV1PiPRestoreTest",
-            aid: nil,
-            title: "画中画恢复合并测试",
-            pic: nil,
-            desc: nil,
-            duration: nil,
-            pubdate: nil,
-            owner: nil,
-            stat: nil,
-            cid: nil,
-            pages: nil,
-            dimension: nil
-        )
+            bvid: "BV1PiPRestoreTest", aid: nil, title: "画中画恢复合并测试", pic: nil, desc: nil, duration: nil, pubdate: nil,
+            owner: nil, stat: nil, cid: nil, pages: nil, dimension: nil)
         var restoreRequestCount = 0
         coordinator.restoreHandler = { _ in
             restoreRequestCount += 1
@@ -1475,62 +883,41 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             return true
         }
         defer { coordinator.restoreHandler = previousHandler }
-
         async let firstRestore = coordinator.restorePlaybackUI(for: video)
         await Task.yield()
         async let secondRestore = coordinator.restorePlaybackUI(for: video)
         let results = await (firstRestore, secondRestore)
-
         XCTAssertTrue(results.0)
         XCTAssertTrue(results.1)
         XCTAssertEqual(restoreRequestCount, 1)
     }
-
-    @MainActor
-    func testAudioOnlyPlaybackContinuesWhenApplicationEntersBackground() throws {
+    @MainActor func testAudioOnlyPlaybackContinuesWhenApplicationEntersBackground() throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let audioURL = try XCTUnwrap(URL(string: "https://example.com/audio.m4s"))
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: audioURL,
-            title: "听视频后台播放测试",
-            referer: "https://www.bilibili.com",
-            playbackContentMode: .audioOnly,
-            engine: engine
-        )
+            videoURL: nil, audioURL: audioURL, title: "听视频后台播放测试", referer: "https://www.bilibili.com",
+            playbackContentMode: .audioOnly, engine: engine)
         coordinator.activate(player)
         player.setPlaybackIntent(true)
         defer {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertFalse(player.pauseForAppBackground())
         XCTAssertEqual(engine.backgroundPauseCallCount, 0)
         XCTAssertTrue(player.wantsAutoplay)
     }
-
-    @MainActor
-    func testDelayedStartupResumeCorrectionDoesNotRewindAdvancedAudioPlayback() async throws {
+    @MainActor func testDelayedStartupResumeCorrectionDoesNotRewindAdvancedAudioPlayback() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.snapshotTime = 30
         let audioURL = try XCTUnwrap(URL(string: "https://example.com/audio.m4s"))
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: audioURL,
-            title: "听视频前台进度测试",
-            referer: "https://www.bilibili.com",
-            resumeTime: 12,
-            startupResumePolicy: .immediate,
-            playbackContentMode: .audioOnly,
-            engine: engine
-        )
+            videoURL: nil, audioURL: audioURL, title: "听视频前台进度测试", referer: "https://www.bilibili.com", resumeTime: 12,
+            startupResumePolicy: .immediate, playbackContentMode: .audioOnly, engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1539,37 +926,24 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         player.play()
         try await Task.sleep(nanoseconds: 220_000_000)
-
         XCTAssertEqual(engine.seekCallCount, 0)
         XCTAssertEqual(engine.snapshotTime, 30)
     }
-
-    @MainActor
-    func testSeamlessPlaybackHandoffKeepsOldAudioUntilNewPlaybackStarts() {
+    @MainActor func testSeamlessPlaybackHandoffKeepsOldAudioUntilNewPlaybackStarts() {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let oldEngine = PlayerLifecycleEngineSpy(isPlaying: true)
         oldEngine.snapshotTime = 18
         let oldPlayer = PlayerStateViewModel(
             videoURL: URL(string: "https://example.com/video.m4s"),
-            audioURL: URL(string: "https://example.com/video-audio.m4s"),
-            title: "原视频播放器",
-            referer: "https://www.bilibili.com",
-            engine: oldEngine
-        )
+            audioURL: URL(string: "https://example.com/video-audio.m4s"), title: "原视频播放器",
+            referer: "https://www.bilibili.com", engine: oldEngine)
         let newEngine = PlayerLifecycleEngineSpy(isPlaying: false)
         let newPlayer = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: URL(string: "https://example.com/audio-only.m4s"),
-            title: "听视频播放器",
-            referer: "https://www.bilibili.com",
-            playbackContentMode: .audioOnly,
-            engine: newEngine
-        )
+            videoURL: nil, audioURL: URL(string: "https://example.com/audio-only.m4s"), title: "听视频播放器",
+            referer: "https://www.bilibili.com", playbackContentMode: .audioOnly, engine: newEngine)
         let surface = VideoSurfaceContainerView()
         newPlayer.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(oldPlayer)
@@ -1578,35 +952,23 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             oldPlayer.stop()
             coordinator.stopActivePlayback()
         }
-
         newPlayer.startSeamlessPlaybackHandoff(from: oldPlayer)
-
         XCTAssertTrue(coordinator.currentActivePlayer() === oldPlayer)
         XCTAssertEqual(oldEngine.pauseCallCount, 0)
         XCTAssertEqual(newEngine.lastSeekTime, 18)
         XCTAssertEqual(newEngine.temporaryAudioSuppressionValues.last, true)
-
         newEngine.onFirstFrame?(18)
-
         XCTAssertTrue(coordinator.currentActivePlayer() === newPlayer)
         XCTAssertGreaterThanOrEqual(oldEngine.pauseCallCount, 1)
         XCTAssertEqual(newEngine.temporaryAudioSuppressionValues.last, false)
     }
-
-    @MainActor
-    func testExplicitPauseCancelsPendingAppBackgroundPlaybackResume() {
+    @MainActor func testExplicitPauseCancelsPendingAppBackgroundPlaybackResume() {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "系统后台手动暂停测试",
-            referer: "https://www.bilibili.com",
-            isLiveStream: true,
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "系统后台手动暂停测试", referer: "https://www.bilibili.com", isLiveStream: true,
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1615,28 +977,18 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         player.pauseForAppBackground()
         player.pause()
-
         XCTAssertFalse(player.resumePlaybackAfterAppBackgroundIfNeeded())
         XCTAssertEqual(engine.playCallCount, 0)
     }
-
-    @MainActor
-    func testExplicitPlayClearsStaleBackgroundIntentSoNextLockPausesAgain() {
+    @MainActor func testExplicitPlayClearsStaleBackgroundIntentSoNextLockPausesAgain() {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "连续锁屏暂停测试",
-            referer: "https://www.bilibili.com",
-            isLiveStream: true,
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "连续锁屏暂停测试", referer: "https://www.bilibili.com", isLiveStream: true,
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1645,32 +997,21 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertTrue(player.pauseForAppBackground())
         XCTAssertEqual(engine.backgroundPauseCallCount, 1)
-
         player.play()
         XCTAssertTrue(player.wantsAutoplay)
-
         XCTAssertTrue(player.pauseForAppBackground())
         XCTAssertEqual(engine.backgroundPauseCallCount, 2)
         XCTAssertFalse(player.wantsAutoplay)
     }
-
-    @MainActor
-    func testAppBackgroundRecoveryWaitsForFreshRenderedVideoFrame() {
+    @MainActor func testAppBackgroundRecoveryWaitsForFreshRenderedVideoFrame() {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "后台画面恢复测试",
-            referer: "https://www.bilibili.com",
-            isLiveStream: true,
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "后台画面恢复测试", referer: "https://www.bilibili.com", isLiveStream: true,
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1680,43 +1021,31 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertTrue(player.isCurrentPlaybackSurfaceReadyForDisplay)
         XCTAssertTrue(player.pauseForAppBackground())
         XCTAssertFalse(player.isCurrentPlaybackSurfaceReadyForDisplay)
         XCTAssertTrue(player.resumePlaybackAfterAppBackgroundIfNeeded())
         XCTAssertFalse(player.isCurrentPlaybackSurfaceReadyForDisplay)
-
         // A stale AVPlayerLayer readiness callback must not remove the held frame
         // before the video output proves that fresh media is advancing.
         engine.onFirstFrame?(12)
         XCTAssertTrue(player.isAwaitingAppBackgroundSurfaceRecovery)
         XCTAssertFalse(player.isCurrentPlaybackSurfaceReadyForDisplay)
-
         engine.renderedVideoTime = 12
         XCTAssertFalse(player.isAppBackgroundSurfaceRecoveryReadyForReveal())
         engine.renderedVideoTime = 12.04
         XCTAssertTrue(player.isAppBackgroundSurfaceRecoveryReadyForReveal())
-
         player.finishAppBackgroundSurfaceRecoveryReveal()
         XCTAssertTrue(player.isCurrentPlaybackSurfaceReadyForDisplay)
     }
-
-    @MainActor
-    func testAppBackgroundRecoveryRefreshesVideoOutputBeforeMediaRebuild() async throws {
+    @MainActor func testAppBackgroundRecoveryRefreshesVideoOutputBeforeMediaRebuild() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.playerItemRecoveryResult = nil
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "后台分阶段恢复测试",
-            referer: "https://www.bilibili.com",
-            isLiveStream: true,
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "后台分阶段恢复测试", referer: "https://www.bilibili.com", isLiveStream: true,
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1726,35 +1055,24 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertTrue(player.pauseForAppBackground())
         XCTAssertTrue(player.resumePlaybackAfterAppBackgroundIfNeeded())
-
         try await Task.sleep(nanoseconds: 1_100_000_000)
         XCTAssertEqual(engine.videoOutputRefreshCallCount, 1)
         XCTAssertEqual(engine.playerItemRecoveryCallCount, 0)
         XCTAssertEqual(engine.prepareCallCount, 0)
-
         try await Task.sleep(nanoseconds: 1_350_000_000)
         XCTAssertEqual(engine.videoOutputRefreshCallCount, 1)
         XCTAssertEqual(engine.playerItemRecoveryCallCount, 1)
         XCTAssertEqual(engine.prepareCallCount, 1)
     }
-
-    @MainActor
-    func testFreshRenderedFramesAfterVideoOutputRefreshAvoidMediaRebuild() async throws {
+    @MainActor func testFreshRenderedFramesAfterVideoOutputRefreshAvoidMediaRebuild() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "后台软恢复成功测试",
-            referer: "https://www.bilibili.com",
-            isLiveStream: true,
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "后台软恢复成功测试", referer: "https://www.bilibili.com", isLiveStream: true,
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1764,39 +1082,27 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertTrue(player.pauseForAppBackground())
         XCTAssertTrue(player.resumePlaybackAfterAppBackgroundIfNeeded())
-
         try await Task.sleep(nanoseconds: 1_100_000_000)
         XCTAssertEqual(engine.videoOutputRefreshCallCount, 1)
         XCTAssertEqual(engine.prepareCallCount, 0)
-
         engine.renderedVideoTime = 12
         XCTAssertFalse(player.isAppBackgroundSurfaceRecoveryReadyForReveal())
         engine.renderedVideoTime = 12.04
         XCTAssertTrue(player.isAppBackgroundSurfaceRecoveryReadyForReveal())
-
         try await Task.sleep(nanoseconds: 1_350_000_000)
         XCTAssertEqual(engine.videoOutputRefreshCallCount, 1)
         XCTAssertEqual(engine.playerItemRecoveryCallCount, 0)
         XCTAssertEqual(engine.prepareCallCount, 0)
     }
-
-    @MainActor
-    func testFreshRenderedFramesAfterPlayerItemRecoveryAvoidMediaRebuild() async throws {
+    @MainActor func testFreshRenderedFramesAfterPlayerItemRecoveryAvoidMediaRebuild() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "后台 PlayerItem 恢复成功测试",
-            referer: "https://www.bilibili.com",
-            isLiveStream: true,
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "后台 PlayerItem 恢复成功测试", referer: "https://www.bilibili.com",
+            isLiveStream: true, engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1806,39 +1112,27 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertTrue(player.pauseForAppBackground())
         XCTAssertTrue(player.resumePlaybackAfterAppBackgroundIfNeeded())
-
         try await Task.sleep(nanoseconds: 2_500_000_000)
         XCTAssertEqual(engine.videoOutputRefreshCallCount, 1)
         XCTAssertEqual(engine.playerItemRecoveryCallCount, 1)
         XCTAssertEqual(engine.prepareCallCount, 0)
-
         engine.renderedVideoTime = 12
         XCTAssertFalse(player.isAppBackgroundSurfaceRecoveryReadyForReveal())
         engine.renderedVideoTime = 12.04
         XCTAssertTrue(player.isAppBackgroundSurfaceRecoveryReadyForReveal())
-
         try await Task.sleep(nanoseconds: 1_650_000_000)
         XCTAssertEqual(engine.playerItemRecoveryCallCount, 1)
         XCTAssertEqual(engine.prepareCallCount, 0)
     }
-
-    @MainActor
-    func testPlayerItemRecoveryWithoutFreshFramesFallsBackToMediaRebuild() async throws {
+    @MainActor func testPlayerItemRecoveryWithoutFreshFramesFallsBackToMediaRebuild() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
-
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "后台 PlayerItem 兜底测试",
-            referer: "https://www.bilibili.com",
-            isLiveStream: true,
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "后台 PlayerItem 兜底测试", referer: "https://www.bilibili.com",
+            isLiveStream: true, engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -1848,95 +1142,61 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             player.stop()
             coordinator.stopActivePlayback()
         }
-
         XCTAssertTrue(player.pauseForAppBackground())
         XCTAssertTrue(player.resumePlaybackAfterAppBackgroundIfNeeded())
-
         try await Task.sleep(nanoseconds: 2_500_000_000)
         XCTAssertEqual(engine.playerItemRecoveryCallCount, 1)
         XCTAssertEqual(engine.prepareCallCount, 0)
-
         try await Task.sleep(nanoseconds: 1_650_000_000)
         XCTAssertEqual(engine.playerItemRecoveryCallCount, 1)
         XCTAssertEqual(engine.prepareCallCount, 1)
     }
-
-    @MainActor
-    func testPictureInPictureFeatureControlsAutomaticInlinePictureInPicture() {
+    @MainActor func testPictureInPictureFeatureControlsAutomaticInlinePictureInPicture() {
         let surface = VideoSurfaceContainerView()
         let isSupported = AVPictureInPictureController.isPictureInPictureSupported()
-
         surface.setPictureInPictureEnabled(true)
-
         XCTAssertEqual(surface.nativePlayerViewController.allowsPictureInPicturePlayback, isSupported)
-        XCTAssertEqual(
-            surface.nativePlayerViewController.canStartPictureInPictureAutomaticallyFromInline,
-            isSupported
-        )
-
+        XCTAssertEqual(surface.nativePlayerViewController.canStartPictureInPictureAutomaticallyFromInline, isSupported)
         surface.setPictureInPictureEnabled(false)
-
         XCTAssertFalse(surface.nativePlayerViewController.allowsPictureInPicturePlayback)
         XCTAssertFalse(surface.nativePlayerViewController.canStartPictureInPictureAutomaticallyFromInline)
     }
-
-    @MainActor
-    func testDisablingPictureInPictureLeavesNoCustomControllerAndRemainsDisabled() {
+    @MainActor func testDisablingPictureInPictureLeavesNoCustomControllerAndRemainsDisabled() {
         let isSupported = AVPictureInPictureController.isPictureInPictureSupported()
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "画中画开关测试",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "画中画开关测试", referer: "https://www.bilibili.com")
         let surface = VideoSurfaceContainerView()
         defer {
             surface.detachPlayerSurface()
             player.stop()
         }
-
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         player.setPictureInPictureEnabled(true)
         XCTAssertEqual(player.hasConfiguredPictureInPictureControllerForTesting, isSupported)
-
         player.setPictureInPictureEnabled(false)
         player.setPictureInPictureEnabled(false)
-
         XCTAssertFalse(player.isPictureInPictureEnabled)
         XCTAssertFalse(player.hasConfiguredPictureInPictureControllerForTesting)
         XCTAssertFalse(surface.nativePlayerViewController.allowsPictureInPicturePlayback)
         XCTAssertFalse(surface.nativePlayerViewController.canStartPictureInPictureAutomaticallyFromInline)
     }
-
-    @MainActor
-    func testRepeatedPictureInPictureDisableStillStopsEngine() {
+    @MainActor func testRepeatedPictureInPictureDisableStillStopsEngine() {
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.supportsPictureInPicture = true
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "画中画重复关闭测试",
-            referer: "https://www.bilibili.com",
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "画中画重复关闭测试", referer: "https://www.bilibili.com", engine: engine)
         defer { player.stop() }
-
         player.setPictureInPictureEnabled(true)
         player.setPictureInPictureEnabled(false)
         player.stopPictureInPictureIfNeeded()
-
         XCTAssertEqual(engine.pictureInPictureEnabledValues, [true, false])
         XCTAssertEqual(engine.stopPictureInPictureCallCount, 2)
         XCTAssertFalse(player.isPictureInPictureEnabled)
     }
-
-    @MainActor
-    func testBackgroundPlaybackToggleConfiguresAVPlayerBeforeBackgroundEntry() throws {
+    @MainActor func testBackgroundPlaybackToggleConfiguresAVPlayerBeforeBackgroundEntry() throws {
         let engine = AVPlayerHLSBridgeEngine()
         let player = PlayerStateViewModel(
-            videoURL: nil, audioURL: nil, title: "后台策略测试",
-            referer: "https://www.bilibili.com", engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "后台策略测试", referer: "https://www.bilibili.com", engine: engine)
         let controller = AVPlayerViewController()
         engine.attachNativePlaybackController(controller)
         let avPlayer = try XCTUnwrap(controller.player)
@@ -1944,7 +1204,6 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             engine.detachNativePlaybackController(controller)
             player.stop()
         }
-
         XCTAssertEqual(avPlayer.audiovisualBackgroundPlaybackPolicy, .automatic)
         for _ in 0..<2 {
             player.setBackgroundPlaybackEnabled(true)
@@ -1954,15 +1213,11 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             XCTAssertEqual(avPlayer.audiovisualBackgroundPlaybackPolicy, .automatic)
         }
     }
-
-    @MainActor
-    func testAudioOnlyAVPlayerContinuesInBackgroundWithoutVideoOptIn() throws {
+    @MainActor func testAudioOnlyAVPlayerContinuesInBackgroundWithoutVideoOptIn() throws {
         let engine = AVPlayerHLSBridgeEngine()
         let player = PlayerStateViewModel(
-            videoURL: nil, audioURL: URL(string: "https://example.com/audio.m4s"),
-            title: "听视频后台策略测试", referer: "https://www.bilibili.com",
-            playbackContentMode: .audioOnly, engine: engine
-        )
+            videoURL: nil, audioURL: URL(string: "https://example.com/audio.m4s"), title: "听视频后台策略测试",
+            referer: "https://www.bilibili.com", playbackContentMode: .audioOnly, engine: engine)
         let controller = AVPlayerViewController()
         engine.attachNativePlaybackController(controller)
         defer {
@@ -1974,17 +1229,11 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         player.setBackgroundPlaybackEnabled(false)
         XCTAssertEqual(avPlayer.audiovisualBackgroundPlaybackPolicy, .continuesIfPossible)
     }
-
-    @MainActor
-    func testBackgroundPlaybackDetachesVisualSinksOnBackgroundAndRestoresOnForeground() throws {
+    @MainActor func testBackgroundPlaybackDetachesVisualSinksOnBackgroundAndRestoresOnForeground() throws {
         let engine = AVPlayerHLSBridgeEngine()
         let player = PlayerStateViewModel(
-            videoURL: URL(string: "https://example.com/v.m4s"),
-            audioURL: URL(string: "https://example.com/a.m4s"),
-            title: "后台音轨无感切换测试",
-            referer: "https://www.bilibili.com",
-            engine: engine
-        )
+            videoURL: URL(string: "https://example.com/v.m4s"), audioURL: URL(string: "https://example.com/a.m4s"),
+            title: "后台音轨无感切换测试", referer: "https://www.bilibili.com", engine: engine)
         let surface = VideoSurfaceContainerView()
         surface.setPlayerViewModel(player, prefersNativePlaybackControls: true)
         player.attachSurface(surface, prefersNativePlaybackControls: true)
@@ -1995,29 +1244,22 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             ActivePlaybackCoordinator.shared.unregister(player)
             player.stop()
         }
-
         ActivePlaybackCoordinator.shared.activate(player)
         player.setBackgroundPlaybackEnabled(true)
         player.setAutomaticPictureInPictureFromInlineAllowed(false)
-
         XCTAssertFalse(ActivePlaybackCoordinator.shared.pauseActivePlaybackForAppBackground())
         XCTAssertEqual(avPlayer.audiovisualBackgroundPlaybackPolicy, .continuesIfPossible)
         XCTAssertNil(controller.player)
-
         ActivePlaybackCoordinator.shared.restoreActivePlaybackForAppForeground()
         XCTAssertTrue(controller.player === avPlayer)
     }
-
-    @MainActor
-    func testVideoSurfaceContainerCanShowSystemPlaybackControls() {
+    @MainActor func testVideoSurfaceContainerCanShowSystemPlaybackControls() {
         let surface = VideoSurfaceContainerView()
-
         XCTAssertFalse(surface.nativePlayerViewController.showsPlaybackControls)
         surface.setShowsSystemPlaybackControls(true)
         XCTAssertTrue(surface.nativePlayerViewController.showsPlaybackControls)
         XCTAssertTrue(surface.nativePlayerViewController.speeds.isEmpty)
         XCTAssertFalse(surface.nativePlayerViewController.allowsVideoFrameAnalysis)
-
         let engine = AVPlayerHLSBridgeEngine()
         engine.attachNativePlaybackController(surface.nativePlayerViewController)
         XCTAssertTrue(surface.nativePlayerViewController.showsPlaybackControls)
@@ -2025,40 +1267,25 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(surface.nativePlayerViewController.allowsVideoFrameAnalysis)
         engine.detachNativePlaybackController(surface.nativePlayerViewController)
     }
-
-    @MainActor
-    func testNativePlaybackControlsInstallNonCancellingSurfaceGestures() {
+    @MainActor func testNativePlaybackControlsInstallNonCancellingSurfaceGestures() {
         let surface = VideoSurfaceContainerView()
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "原生手势测试",
-            referer: "https://www.bilibili.com"
-        )
+            videoURL: nil, audioURL: nil, title: "原生手势测试", referer: "https://www.bilibili.com")
         defer {
             surface.detachPlayerSurface()
             player.stop()
         }
-
         surface.setPlayerViewModel(player, prefersNativePlaybackControls: true)
         surface.setShowsSystemPlaybackControls(true)
         surface.setNativePlaybackControllerEnabled(true)
-
         let gestureRecognizers =
-            surface.nativePlayerViewController.contentOverlayView?
-            .subviews
-            .flatMap { $0.gestureRecognizers ?? [] }
+            surface.nativePlayerViewController.contentOverlayView?.subviews.flatMap { $0.gestureRecognizers ?? [] }
             ?? []
-        let doubleTapGesture =
-            gestureRecognizers
-            .compactMap { $0 as? UITapGestureRecognizer }
-            .first { $0.numberOfTapsRequired == 2 }
+        let doubleTapGesture = gestureRecognizers.compactMap { $0 as? UITapGestureRecognizer }.first {
+            $0.numberOfTapsRequired == 2
+        }
         let panGesture = gestureRecognizers.first { $0 is UIPanGestureRecognizer }
-        let longPressGesture =
-            gestureRecognizers
-            .compactMap { $0 as? UILongPressGestureRecognizer }
-            .first
-
+        let longPressGesture = gestureRecognizers.compactMap { $0 as? UILongPressGestureRecognizer }.first
         XCTAssertNotNil(doubleTapGesture)
         XCTAssertNotNil(panGesture)
         XCTAssertNotNil(longPressGesture)
@@ -2071,46 +1298,31 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertTrue(longPressGesture?.delaysTouchesEnded ?? false)
         XCTAssertEqual(longPressGesture?.minimumPressDuration ?? 0, 0.28, accuracy: 0.001)
         XCTAssertTrue(surface.nativePlayerViewController.contentOverlayView?.isUserInteractionEnabled == true)
-
         surface.setShowsSystemPlaybackControls(false)
         let recognizersWhenControlsHidden =
-            surface.nativePlayerViewController.contentOverlayView?
-            .subviews
-            .flatMap { $0.gestureRecognizers ?? [] }
+            surface.nativePlayerViewController.contentOverlayView?.subviews.flatMap { $0.gestureRecognizers ?? [] }
             ?? []
         XCTAssertTrue(recognizersWhenControlsHidden.contains { $0 is UIPanGestureRecognizer })
         XCTAssertTrue(
-            recognizersWhenControlsHidden.contains {
-                ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
-            }
-        )
+            recognizersWhenControlsHidden.contains { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 })
         XCTAssertTrue(
             recognizersWhenControlsHidden.contains {
                 ($0 as? UILongPressGestureRecognizer)?.minimumPressDuration == 0.28
-            }
-        )
+            })
         XCTAssertTrue(surface.nativePlayerViewController.contentOverlayView?.isUserInteractionEnabled == true)
     }
-
-    @MainActor
-    func testNativePlaybackControlsLongPressSpeedBoostTogglesTemporaryTwoXRateAndResetsSafely() async throws {
+    @MainActor func testNativePlaybackControlsLongPressSpeedBoostTogglesTemporaryTwoXRateAndResetsSafely() async throws
+    {
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.usesNativePlaybackControls = true
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "原生控件长按二倍速测试",
-            referer: "https://www.bilibili.com",
-            engine: engine
-        )
+            videoURL: nil, audioURL: nil, title: "原生控件长按二倍速测试", referer: "https://www.bilibili.com", engine: engine)
         let surface = VideoSurfaceContainerView()
         let hostVC = UIViewController()
         hostVC.view.frame = CGRect(x: 0, y: 0, width: 390, height: 220)
         surface.frame = hostVC.view.bounds
         hostVC.view.addSubview(surface)
-        let scene = try XCTUnwrap(
-            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .light
@@ -2124,168 +1336,103 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             window.rootViewController = nil
             previousWindow?.makeKey()
         }
-
         surface.setPlayerViewModel(player, prefersNativePlaybackControls: true)
         surface.setShowsSystemPlaybackControls(true)
         player.attachSurface(surface, prefersNativePlaybackControls: true)
         engine.onPlaybackStateChange?(.playing)
         hostVC.view.layoutIfNeeded()
-
         let controller = surface.debugNativeSurfaceGestureController
         XCTAssertEqual(controller.debugLongPressGesture.minimumPressDuration, 0.28, accuracy: 0.001)
         XCTAssertEqual(controller.debugHostingViewController.overrideUserInterfaceStyle, .dark)
         XCTAssertEqual(player.playbackRate, .x10)
         XCTAssertEqual(controller.debugSpeedBoostPhase, .idle)
         XCTAssertFalse(controller.debugIsSpeedBoostIndicatorVisible)
-
         let bounds = CGRect(x: 0, y: 0, width: 390, height: 220)
         XCTAssertFalse(
-            controller.debugShouldBeginLongPress(
-                at: CGPoint(x: 12, y: 110),
-                in: bounds,
-                showsPlaybackControls: true
-            )
-        )
+            controller.debugShouldBeginLongPress(at: CGPoint(x: 12, y: 110), in: bounds, showsPlaybackControls: true))
         XCTAssertFalse(
-            controller.debugShouldBeginLongPress(
-                at: CGPoint(x: 378, y: 110),
-                in: bounds,
-                showsPlaybackControls: true
-            )
-        )
+            controller.debugShouldBeginLongPress(at: CGPoint(x: 378, y: 110), in: bounds, showsPlaybackControls: true))
         XCTAssertFalse(
-            controller.debugShouldBeginLongPress(
-                at: CGPoint(x: 195, y: 185),
-                in: bounds,
-                showsPlaybackControls: true
-            )
-        )
+            controller.debugShouldBeginLongPress(at: CGPoint(x: 195, y: 185), in: bounds, showsPlaybackControls: true))
         XCTAssertTrue(
-            controller.debugShouldBeginLongPress(
-                at: CGPoint(x: 195, y: 185),
-                in: bounds,
-                showsPlaybackControls: false
-            )
-        )
+            controller.debugShouldBeginLongPress(at: CGPoint(x: 195, y: 185), in: bounds, showsPlaybackControls: false))
         XCTAssertTrue(
-            controller.debugShouldBeginLongPress(
-                at: CGPoint(x: 195, y: 110),
-                in: bounds,
-                showsPlaybackControls: true
-            )
-        )
-
+            controller.debugShouldBeginLongPress(at: CGPoint(x: 195, y: 110), in: bounds, showsPlaybackControls: true))
         // Active pan/seek must prevent long-press speed boost from starting.
         controller.debugSimulatePanActive(isSeeking: true)
         XCTAssertFalse(
-            controller.debugShouldBeginLongPress(
-                at: CGPoint(x: 195, y: 110),
-                in: bounds,
-                showsPlaybackControls: true
-            )
-        )
+            controller.debugShouldBeginLongPress(at: CGPoint(x: 195, y: 110), in: bounds, showsPlaybackControls: true))
         controller.debugTriggerLongPress(state: .began)
         XCTAssertEqual(player.playbackRate, .x10)
         XCTAssertEqual(controller.debugSpeedBoostPhase, .idle)
         controller.debugSimulatePanActive(isSeeking: false)
-
         // Begin long-press -> temporary 1.5x default boost & top capsule HUD visible, pan blocked.
-        controller.debugTriggerLongPress(
-            state: .began,
-            location: CGPoint(x: 195, y: 110),
-            containerWidth: bounds.width
-        )
+        controller.debugTriggerLongPress(state: .began, location: CGPoint(x: 195, y: 110), containerWidth: bounds.width)
         XCTAssertEqual(player.playbackRate, .x15)
         XCTAssertEqual(controller.debugSpeedBoostPhase, .boosting)
         XCTAssertEqual(controller.debugSpeedBoostDisplayedRate, .x15)
         XCTAssertTrue(controller.debugIsSpeedBoostIndicatorVisible)
         XCTAssertFalse(controller.gestureRecognizerShouldBegin(controller.debugPanGesture))
-
         // Slide right -> 2.0x; slide left -> 1.25x.
         controller.debugTriggerLongPress(
-            state: .changed,
-            location: CGPoint(x: 255, y: 110),
-            containerWidth: bounds.width
-        )
+            state: .changed, location: CGPoint(x: 255, y: 110), containerWidth: bounds.width)
         XCTAssertEqual(player.playbackRate, .x20)
         XCTAssertEqual(controller.debugSpeedBoostDisplayedRate, .x20)
-
         controller.debugTriggerLongPress(
-            state: .changed,
-            location: CGPoint(x: 135, y: 110),
-            containerWidth: bounds.width
-        )
+            state: .changed, location: CGPoint(x: 135, y: 110), containerWidth: bounds.width)
         XCTAssertEqual(player.playbackRate, .x125)
         XCTAssertEqual(controller.debugSpeedBoostDisplayedRate, .x125)
-
         // End long-press -> restores 1.0x immediately and transitions restoring -> idle.
         controller.debugTriggerLongPress(state: .ended)
         XCTAssertEqual(player.playbackRate, .x10)
         XCTAssertEqual(controller.debugSpeedBoostPhase, .restoring)
         XCTAssertEqual(controller.debugSpeedBoostDisplayedRate, .x10)
-        for _ in 0..<25 where controller.debugSpeedBoostPhase != .idle {
-            try await Task.sleep(for: .milliseconds(40))
-        }
+        for _ in 0..<25 where controller.debugSpeedBoostPhase != .idle { try await Task.sleep(for: .milliseconds(40)) }
         XCTAssertEqual(controller.debugSpeedBoostPhase, .idle)
         XCTAssertFalse(controller.debugIsSpeedBoostIndicatorVisible)
-
         // Slide up to lock, then verify detaching while locked still restores original rate (1.5x).
         player.setPlaybackRate(.x15)
-        controller.debugTriggerLongPress(
-            state: .began,
-            location: CGPoint(x: 195, y: 110),
-            containerWidth: bounds.width
-        )
+        controller.debugTriggerLongPress(state: .began, location: CGPoint(x: 195, y: 110), containerWidth: bounds.width)
         XCTAssertEqual(player.playbackRate, .x20)
         XCTAssertEqual(controller.debugSpeedBoostPhase, .boosting)
         controller.debugTriggerLongPress(
-            state: .changed,
-            location: CGPoint(x: 195, y: 50),
-            containerWidth: bounds.width
-        )
+            state: .changed, location: CGPoint(x: 195, y: 50), containerWidth: bounds.width)
         controller.debugTriggerLongPress(state: .ended)
         XCTAssertEqual(controller.debugSpeedBoostPhase, .locked)
         XCTAssertEqual(player.playbackRate, .x20)
-
         // A rejected edge long-press ending must not disrupt the locked boost.
-        controller.debugTriggerLongPress(
-            state: .began,
-            location: CGPoint(x: 8, y: 110),
-            containerWidth: bounds.width
-        )
+        controller.debugTriggerLongPress(state: .began, location: CGPoint(x: 8, y: 110), containerWidth: bounds.width)
         controller.debugTriggerLongPress(state: .ended)
         XCTAssertEqual(controller.debugSpeedBoostPhase, .locked)
         XCTAssertEqual(player.playbackRate, .x20)
-
         surface.detachPlayerSurface()
         XCTAssertEqual(player.playbackRate, .x15)
         XCTAssertNotEqual(controller.debugSpeedBoostPhase, .boosting)
         XCTAssertNotEqual(controller.debugSpeedBoostPhase, .locked)
     }
-
-    @MainActor
-    func testCoreVideoPlayerManagerUsesAVPlayer() {
+    @MainActor func testCoreVideoPlayerManagerUsesAVPlayer() {
         let manager = CoreVideoPlayerManager()
-
         XCTAssertTrue(manager.makeRenderingEngine() is AVPlayerHLSBridgeEngine)
         XCTAssertTrue(manager.makePlayer() is AVPlayerAdapter)
     }
-
-    @MainActor
-    func testUserSeekKeepsAudioSuppressedUntilTargetVideoAdvancesAndUIReveals() async throws {
+    @MainActor func testUserSeekKeepsAudioSuppressedUntilTargetVideoAdvancesAndUIReveals() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         let metricsID = UUID().uuidString
         engine.snapshotBufferObservationAvailable = true
-        let player = PlayerStateViewModel(videoURL: nil, audioURL: nil,
-            title: "Seek moving-frame reveal", referer: "https://www.bilibili.com", metricsID: metricsID, engine: engine)
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Seek moving-frame reveal", referer: "https://www.bilibili.com",
+            metricsID: metricsID, engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
         player.setPlaybackIntent(true)
         engine.onFirstFrame?(12)
-        defer { player.stop(); coordinator.stopActivePlayback() }
+        defer {
+            player.stop()
+            coordinator.stopActivePlayback()
+        }
         engine.snapshotTime = 30
         engine.renderedVideoTime = 30
         engine.requiresRenderedVideoTimeForRecovery = true
@@ -2310,27 +1457,29 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         let session = try XCTUnwrap(PlayerPerformanceStore.shared.session(for: metricsID))
         let transition = try XCTUnwrap(session.seekMessage)
         let recovery = try XCTUnwrap(session.seekRecoveryMessage)
-        let sampleID = try XCTUnwrap(transition.components(separatedBy: "sampleID=").last?
-            .components(separatedBy: " ").first)
+        let sampleID = try XCTUnwrap(
+            transition.components(separatedBy: "sampleID=").last?.components(separatedBy: " ").first)
         XCTAssertFalse(sampleID.isEmpty)
         XCTAssertTrue(recovery.contains("sampleID=\(sampleID)"))
         XCTAssertTrue(recovery.contains("mode=seekPlaying"))
         XCTAssertTrue(recovery.contains("targetLoadedRange=covered"))
     }
-
-    @MainActor
-    func testUserSeekRevealsWhenVerifiedVideoNaturallyLeavesTargetWindow() async throws {
+    @MainActor func testUserSeekRevealsWhenVerifiedVideoNaturallyLeavesTargetWindow() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
-        let player = PlayerStateViewModel(videoURL: nil, audioURL: nil,
-            title: "Seek advancing beyond target window", referer: "https://www.bilibili.com", engine: engine)
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Seek advancing beyond target window",
+            referer: "https://www.bilibili.com", engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
         player.setPlaybackIntent(true)
         engine.onFirstFrame?(12)
-        defer { player.stop(); coordinator.stopActivePlayback() }
+        defer {
+            player.stop()
+            coordinator.stopActivePlayback()
+        }
         engine.snapshotTime = 30.2667
         engine.renderedVideoTime = 30.2667
         engine.requiresRenderedVideoTimeForRecovery = true
@@ -2342,7 +1491,6 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         engine.renderedVideoTime = 30.3
         engine.onPlaybackStateChange?(.playing)
         XCTAssertTrue(player.isUserSeeking)
-
         // Normal forward motion crosses +0.5s before the settle timer is checked.
         engine.snapshotTime = 30.5602
         engine.renderedVideoTime = 30.5333
@@ -2353,9 +1501,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         player.finishUserSeekVisualReveal()
         XCTAssertEqual(engine.temporaryAudioSuppressionValues.last, false)
     }
-
-    @MainActor
-    func testSeekDeadlineRechecksFreshSnapshotWithoutPeriodicOrEngineCallbacks() async throws {
+    @MainActor func testSeekDeadlineRechecksFreshSnapshotWithoutPeriodicOrEngineCallbacks() async throws {
         let (player, engine, surface) = try await makePlayerWithPendingSeekDeadline()
         defer {
             withExtendedLifetime(surface) { player.stop() }
@@ -2364,14 +1510,13 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         try await waitForSeekDeadlineCondition { engine.recoveryEvents.contains("uiRevealDeadlineCheck") }
         XCTAssertFalse(player.isUserSeeking)
         XCTAssertFalse(player.debugHasPendingUserSeekRevealDeadline)
-        XCTAssertEqual(engine.temporaryAudioSuppressionValues.last, true,
+        XCTAssertEqual(
+            engine.temporaryAudioSuppressionValues.last, true,
             "Deadline reveal must still wait for the visual release callback before restoring audio")
         player.finishUserSeekVisualReveal()
         XCTAssertEqual(engine.temporaryAudioSuppressionValues.last, false)
     }
-
-    @MainActor
-    func testSeekDeadlineRejectsFreshInvalidFrame() async throws {
+    @MainActor func testSeekDeadlineRejectsFreshInvalidFrame() async throws {
         let (player, engine, surface) = try await makePlayerWithPendingSeekDeadline()
         defer {
             withExtendedLifetime(surface) { player.stop() }
@@ -2383,9 +1528,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(player.debugHasPendingUserSeekRevealDeadline)
         XCTAssertEqual(engine.temporaryAudioSuppressionValues.last, true)
     }
-
-    @MainActor
-    func testPauseCancelsPendingSeekDeadline() async throws {
+    @MainActor func testPauseCancelsPendingSeekDeadline() async throws {
         let (player, engine, surface) = try await makePlayerWithPendingSeekDeadline()
         defer {
             withExtendedLifetime(surface) { player.stop() }
@@ -2397,9 +1540,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(engine.recoveryEvents.contains("uiRevealDeadlineCheck"))
         XCTAssertFalse(player.wantsAutoplay)
     }
-
-    @MainActor
-    func testNewSeekToSameTargetCannotConsumeOldDeadline() async throws {
+    @MainActor func testNewSeekToSameTargetCannotConsumeOldDeadline() async throws {
         let (player, engine, surface) = try await makePlayerWithPendingSeekDeadline()
         defer {
             withExtendedLifetime(surface) { player.stop() }
@@ -2415,19 +1556,18 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertTrue(player.isUserSeeking, "The replacement seek still has only a static frame")
         XCTAssertEqual(engine.temporaryAudioSuppressionValues.last, true)
     }
-
-    @MainActor
-    func testSurfaceDetachCancelsPendingSeekDeadline() async throws {
+    @MainActor func testSurfaceDetachCancelsPendingSeekDeadline() async throws {
         let (player, engine, surface) = try await makePlayerWithPendingSeekDeadline()
-        defer { player.stop(); ActivePlaybackCoordinator.shared.stopActivePlayback() }
+        defer {
+            player.stop()
+            ActivePlaybackCoordinator.shared.stopActivePlayback()
+        }
         player.detachSurface(surface)
         XCTAssertFalse(player.debugHasPendingUserSeekRevealDeadline)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertFalse(engine.recoveryEvents.contains("uiRevealDeadlineCheck"))
     }
-
-    @MainActor
-    func testStopCancelsPendingSeekDeadline() async throws {
+    @MainActor func testStopCancelsPendingSeekDeadline() async throws {
         let (player, engine, surface) = try await makePlayerWithPendingSeekDeadline()
         defer {
             withExtendedLifetime(surface) {}
@@ -2439,14 +1579,15 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(engine.recoveryEvents.contains("uiRevealDeadlineCheck"))
         XCTAssertFalse(engine.hasMedia)
     }
-
-    @MainActor
-    private func makePlayerWithPendingSeekDeadline() async throws -> (PlayerStateViewModel, PlayerLifecycleEngineSpy, VideoSurfaceContainerView) {
+    @MainActor private func makePlayerWithPendingSeekDeadline() async throws -> (
+        PlayerStateViewModel, PlayerLifecycleEngineSpy, VideoSurfaceContainerView
+    ) {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
-        let player = PlayerStateViewModel(videoURL: nil, audioURL: nil,
-            title: "Seek deadline recheck", referer: "https://www.bilibili.com", engine: engine)
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Seek deadline recheck", referer: "https://www.bilibili.com",
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         coordinator.activate(player)
@@ -2466,9 +1607,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         player.debugSuspendPeriodicPlaybackRefresh()
         return (player, engine, surface)
     }
-
-    @MainActor
-    private func waitForSeekDeadlineCondition(_ predicate: () -> Bool) async throws {
+    @MainActor private func waitForSeekDeadlineCondition(_ predicate: () -> Bool) async throws {
         let timeout = ContinuousClock.now.advanced(by: .seconds(2))
         while ContinuousClock.now < timeout {
             if predicate() { return }
@@ -2477,21 +1616,23 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTFail("Seek deadline condition did not become true")
         throw NSError(domain: "SeekDeadlineTest", code: 1)
     }
-
-    @MainActor
-    func testSeekResumeUsesNonDestructiveSurfaceRecoveryWithoutRebind() async throws {
+    @MainActor func testSeekResumeUsesNonDestructiveSurfaceRecoveryWithoutRebind() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.usesNativePlaybackControls = true
-        let player = PlayerStateViewModel(videoURL: nil, audioURL: nil,
-            title: "Seek resume without rebind", referer: "https://www.bilibili.com", engine: engine)
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Seek resume without rebind", referer: "https://www.bilibili.com",
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: true)
         coordinator.activate(player)
         player.setPlaybackIntent(true)
         engine.onFirstFrame?(12)
-        defer { player.stop(); coordinator.stopActivePlayback() }
+        defer {
+            player.stop()
+            coordinator.stopActivePlayback()
+        }
         engine.snapshotTime = 30
         engine.renderedVideoTime = 30
         player.beginUserScrubInteraction()
@@ -2503,25 +1644,25 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(player.isBuffering)
         XCTAssertEqual(engine.temporaryAudioSuppressionValues.last, false)
     }
-
-    @MainActor
-    func testNativeSurfaceWatchdogDoesNotReseekWhenPlaybackAdvancesPastTargetWindow() async throws {
+    @MainActor func testNativeSurfaceWatchdogDoesNotReseekWhenPlaybackAdvancesPastTargetWindow() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.usesNativePlaybackControls = true
         let metricsID = UUID().uuidString
-        let player = PlayerStateViewModel(videoURL: nil, audioURL: nil,
-            title: "Native surface watchdog progression", referer: "https://www.bilibili.com",
-            durationHint: 600, metricsID: metricsID, engine: engine)
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Native surface watchdog progression",
+            referer: "https://www.bilibili.com", durationHint: 600, metricsID: metricsID, engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: true)
         coordinator.activate(player)
         player.setPlaybackIntent(true)
         engine.onFirstFrame?(12)
         engine.onPlaybackStateChange?(.playing)
-        defer { player.stop(); coordinator.stopActivePlayback() }
-
+        defer {
+            player.stop()
+            coordinator.stopActivePlayback()
+        }
         engine.snapshotTime = 12
         player.beginUserScrubInteraction()
         player.seekAfterSliderCommit(to: 0.5)
@@ -2533,52 +1674,49 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         engine.snapshotTime = 301.2
         engine.onPlaybackStateChange?(.playing)
         try await waitForSeekDeadlineCondition {
-            PlayerPerformanceStore.shared.session(for: metricsID)?.seekRecoveryMessage?.contains("recovered=true") == true
+            PlayerPerformanceStore.shared.session(for: metricsID)?.seekRecoveryMessage?.contains("recovered=true")
+                == true
         }
         XCTAssertEqual(engine.seekCallCount, 0)
         XCTAssertEqual(engine.recoverSurfaceCallCount, 0)
     }
-
-    @MainActor
-    func testLiveScrubPreviewDispatchesBufferedKeyframesAndCancelsOnCommit() async throws {
+    @MainActor func testLiveScrubPreviewDispatchesBufferedKeyframesAndCancelsOnCommit() async throws {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
         let engine = PlayerLifecycleEngineSpy(isPlaying: true)
         engine.usesNativePlaybackControls = true
         engine.bufferedTimeCheckHandler = { $0 < 30 }
-        let player = PlayerStateViewModel(videoURL: nil, audioURL: nil,
-            title: "Live keyframe scrub", referer: "https://www.bilibili.com", engine: engine)
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Live keyframe scrub", referer: "https://www.bilibili.com",
+            engine: engine)
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: true)
         coordinator.activate(player)
         player.setPlaybackIntent(true)
         engine.onFirstFrame?(12)
         engine.onPlaybackStateChange?(.playing)
-        defer { player.stop(); coordinator.stopActivePlayback() }
-
+        defer {
+            player.stop()
+            coordinator.stopActivePlayback()
+        }
         player.beginUserScrubInteraction()
         player.updateLiveScrubPreview(toProgress: 0.25, horizontalVelocity: 120)
         XCTAssertEqual(engine.liveScrubPreviewProgresses, [0.25])
-
         player.updateLiveScrubPreview(toProgress: 0.85, horizontalVelocity: 320)
         player.seekAfterSliderCommit(to: 0.85)
         try await Task.sleep(nanoseconds: 140_000_000)
         XCTAssertEqual(engine.liveScrubPreviewProgresses, [0.25])
     }
-
     private func makeUserDefaults() -> UserDefaults {
         let suiteName = "cc.bili.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        addTeardownBlock {
-            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        }
+        addTeardownBlock { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         return defaults
     }
 }
 
-@MainActor
-final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
+@MainActor final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
     var hasMedia = true
     var needsMediaRecovery = false
     var playbackErrorMessage: String?
@@ -2595,12 +1733,9 @@ final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
     var onLoadingProgressChange: (@MainActor (Double) -> Void)?
     var onFirstFrame: (@MainActor (TimeInterval) -> Void)?
     #if DEBUG
-    private(set) var recoveryEvents: [String] = []
-    func debugRecoveryEvent(_ name: String, fields: [String: String]) {
-        recoveryEvents.append(name)
-    }
+        private(set) var recoveryEvents: [String] = []
+        func debugRecoveryEvent(_ name: String, fields: [String: String]) { recoveryEvents.append(name) }
     #endif
-
     private var isPlaying: Bool
     var snapshotTime: TimeInterval = 12
     var snapshotBufferObservationAvailable = false
@@ -2635,51 +1770,33 @@ final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
     private(set) var temporaryAudioSuppressionValues: [Bool] = []
     private(set) var pictureInPictureEnabledValues: [Bool] = []
     private(set) var stopPictureInPictureCallCount = 0
-
-    init(isPlaying: Bool) {
-        self.isPlaying = isPlaying
-    }
-
+    init(isPlaying: Bool) { self.isPlaying = isPlaying }
     func attachSurface(_: UIView) {}
     func detachSurface(_: UIView) {}
     func refreshSurfaceLayout() {}
-
-    func recoverSurface() {
-        recoverSurfaceCallCount += 1
-    }
-
-    func recoverSurfaceForSeekResume() {
-        recoverSurfaceForSeekResumeCallCount += 1
-    }
-
+    func recoverSurface() { recoverSurfaceCallCount += 1 }
+    func recoverSurfaceForSeekResume() { recoverSurfaceForSeekResumeCallCount += 1 }
     func scrubLivePreview(toProgress progress: Double, duration _: TimeInterval?) {
         liveScrubPreviewProgresses.append(progress)
     }
-
     func isTimeBuffered(_ time: TimeInterval) -> Bool {
-        if let bufferedTimeCheckHandler {
-            return bufferedTimeCheckHandler(time)
-        }
+        if let bufferedTimeCheckHandler { return bufferedTimeCheckHandler(time) }
         return snapshotBufferedRanges.contains { time >= $0.start && time <= $0.end }
     }
-
     func refreshVideoOutputForPlaybackRecovery() -> Bool {
         videoOutputRefreshCallCount += 1
         recoverSurface()
         return videoOutputRefreshResult
     }
-
     func rebuildPlayerItemForPlaybackRecovery(at time: TimeInterval) -> TimeInterval? {
         playerItemRecoveryCallCount += 1
         lastPlayerItemRecoveryTime = time
         return playerItemRecoveryResult
     }
-
     func warmPausedPlaybackForRecovery() -> Bool {
         pausedPlaybackWarmCallCount += 1
         return pausedPlaybackWarmResult
     }
-
     func setViewModel(_: PlayerStateViewModel?) {}
     func setVideoGravity(_: AVLayerVideoGravity) {}
     func setContentOverlay(_: AnyView?) {}
@@ -2687,99 +1804,71 @@ final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
     func setQualityControls(_: PlayerQualityControls?) {}
     func attachNativePlaybackController(_: AVPlayerViewController) {}
     func detachNativePlaybackController(_: AVPlayerViewController) {}
-
     func prepare(source _: PlayerStreamSource) async throws {
         prepareCallCount += 1
         hasMedia = true
     }
-
     func play() {
         playCallCount += 1
         isPlaying = true
         onPlaybackIntentChange?(true)
         onPlaybackStateChange?(.playing)
     }
-
     func pause() {
         pauseCallCount += 1
         isPlaying = false
         onPlaybackIntentChange?(false)
         onPlaybackStateChange?(.paused)
     }
-
     func pauseForUserScrub() {
         scrubPauseCallCount += 1
         isPlaying = false
     }
-
     func pauseForAppBackground() {
         backgroundPauseCallCount += 1
         isPlaying = false
         onPlaybackIntentChange?(false)
         onPlaybackStateChange?(.paused)
     }
-
-    func pauseForNavigation() {
-        pause()
-    }
-
-    func suspendForNavigation() {
-        pause()
-    }
-
+    func pauseForNavigation() { pause() }
+    func suspendForNavigation() { pause() }
     func stop() {
         stopCallCount += 1
         hasMedia = false
         isPlaying = false
     }
-
     func setPlaybackRate(_: Double) {}
     func setPreferredPeakBitRate(_: Double?) {}
     func setVolume(_ volume: Float) { self.volume = volume }
     func setMuted(_ isMuted: Bool) { self.isMuted = isMuted }
-    func setTemporaryAudioSuppressed(_ isSuppressed: Bool) {
-        temporaryAudioSuppressionValues.append(isSuppressed)
-    }
-    func setPictureInPictureEnabled(_ isEnabled: Bool) {
-        pictureInPictureEnabledValues.append(isEnabled)
-    }
+    func setTemporaryAudioSuppressed(_ isSuppressed: Bool) { temporaryAudioSuppressionValues.append(isSuppressed) }
+    func setPictureInPictureEnabled(_ isEnabled: Bool) { pictureInPictureEnabledValues.append(isEnabled) }
     func seek(toTime time: TimeInterval) -> TimeInterval? {
         seekCallCount += 1
         lastSeekTime = time
         return time
     }
     func seekToLiveEdge() -> TimeInterval? { nil }
-
     func seek(toProgress progress: Double, duration: TimeInterval?) -> TimeInterval? {
         guard let duration else { return nil }
         if let bufferedRangesAfterSeek { snapshotBufferedRanges = bufferedRangesAfterSeek }
         return min(max(progress, 0), 1) * duration
     }
-
     func seek(by interval: TimeInterval, from currentTime: TimeInterval, duration _: TimeInterval?) -> TimeInterval? {
         max(currentTime + interval, 0)
     }
-
     func seekAfterUserScrub(toProgress progress: Double, duration: TimeInterval?) async -> TimeInterval? {
         if let interactiveSeekHandler { return await interactiveSeekHandler(progress, duration) }
         return seek(toProgress: progress, duration: duration)
     }
-
     func snapshot(durationHint: TimeInterval?) -> PlayerPlaybackSnapshot {
         PlayerPlaybackSnapshot(
-            currentTime: snapshotTime,
-            renderedVideoTime: renderedVideoTime,
-            requiresRenderedVideoTimeForRecovery: requiresRenderedVideoTimeForRecovery,
-            duration: durationHint ?? 60,
-            isPlaying: isPlaying,
-            isSeekable: true,
-            bufferedRanges: snapshotBufferedRanges,
-            bufferObservationAvailable: snapshotBufferObservationAvailable
-        )
+            currentTime: snapshotTime, renderedVideoTime: renderedVideoTime,
+            requiresRenderedVideoTimeForRecovery: requiresRenderedVideoTimeForRecovery, duration: durationHint ?? 60,
+            isPlaying: isPlaying, isSeekable: true, bufferedRanges: snapshotBufferedRanges,
+            bufferObservationAvailable: snapshotBufferObservationAvailable)
     }
-
     func recoveryBufferSnapshot() -> PlayerPlaybackSnapshot? { snapshot(durationHint: nil) }
-
     func currentVideoFrameImage() -> UIImage? {
         videoFrameImageReadCount += 1
         return videoFrameImage
@@ -2800,14 +1889,10 @@ final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
 
 private struct ScrubButtonRowUIKitProbe: UIViewRepresentable {
     let identifier: String
-
     func makeUIView(context _: Context) -> UIButton {
         let button = UIButton(type: .system)
         button.accessibilityIdentifier = identifier
         return button
     }
-
-    func updateUIView(_ uiView: UIButton, context _: Context) {
-        uiView.accessibilityIdentifier = identifier
-    }
+    func updateUIView(_ uiView: UIButton, context _: Context) { uiView.accessibilityIdentifier = identifier }
 }

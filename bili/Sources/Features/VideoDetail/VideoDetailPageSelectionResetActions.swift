@@ -36,7 +36,6 @@ extension VideoDetailViewModel {
         sponsorBlockIdentity = nil
         playURLState = .idle
     }
-
     func clearManualPlayVariantSelection() {
         didSelectPlayVariantManually = false
         manuallySelectedPlayVariantQuality = nil

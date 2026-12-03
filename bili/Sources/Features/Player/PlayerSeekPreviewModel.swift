@@ -7,7 +7,6 @@ import UIKit
 nonisolated struct PlayerSeekPreviewContext: Hashable, Sendable {
     let bvid: String
     let cid: Int
-
     init?(bvid: String, cid: Int?) {
         let normalizedBVID = bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedBVID.isEmpty, let cid, cid > 0 else { return nil }
@@ -33,13 +32,8 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
     let imageURLs: [String]
     let index: [Int]
     private let isIndexSortedAscending: Bool
-
     init(
-        imageColumnCount: Int,
-        imageRowCount: Int,
-        imageColumnSize: Double,
-        imageRowSize: Double,
-        imageURLs: [String],
+        imageColumnCount: Int, imageRowCount: Int, imageColumnSize: Double, imageRowSize: Double, imageURLs: [String],
         index: [Int]
     ) {
         self.imageColumnCount = imageColumnCount
@@ -50,7 +44,6 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
         self.index = index
         self.isIndexSortedAscending = Self.isSortedAscending(index)
     }
-
     enum CodingKeys: String, CodingKey {
         case imageColumnCount = "img_x_len"
         case imageRowCount = "img_y_len"
@@ -59,7 +52,6 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
         case imageURLs = "image"
         case index
     }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         imageColumnCount = try container.decodeIfPresent(Int.self, forKey: .imageColumnCount) ?? 0
@@ -71,44 +63,29 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
         index = decodedIndex
         isIndexSortedAscending = Self.isSortedAscending(decodedIndex)
     }
-
     private static func isSortedAscending(_ values: [Int]) -> Bool {
         guard values.count > 1 else { return true }
-        for i in 1..<values.count where values[i] < values[i - 1] {
-            return false
-        }
+        for i in 1..<values.count where values[i] < values[i - 1] { return false }
         return true
     }
-
     private static func upperBoundCount(in values: [Int], seconds: TimeInterval) -> Int {
         var low = 0
         var high = values.count
         while low < high {
             let mid = (low + high) / 2
-            if TimeInterval(values[mid]) <= seconds {
-                low = mid + 1
-            } else {
-                high = mid
-            }
+            if TimeInterval(values[mid]) <= seconds { low = mid + 1 } else { high = mid }
         }
         return low
     }
-
-    var isUsable: Bool {
-        imageColumnCount > 0
-            && imageRowCount > 0
-            && !imageURLs.isEmpty
-            && !index.isEmpty
-    }
-
+    var isUsable: Bool { imageColumnCount > 0 && imageRowCount > 0 && !imageURLs.isEmpty && !index.isEmpty }
     var previewAspectRatio: CGFloat? {
         guard imageColumnSize > 0, imageRowSize > 0 else { return nil }
         return CGFloat(imageColumnSize / imageRowSize)
     }
-
     func tile(for seconds: TimeInterval) -> VideoShotTile? {
         guard isUsable else { return nil }
-        let matchedIndexCount = isIndexSortedAscending
+        let matchedIndexCount =
+            isIndexSortedAscending
             ? Self.upperBoundCount(in: index, seconds: seconds)
             : index.lazy.filter { TimeInterval($0) <= seconds }.count
         let requestedFrame = max(0, matchedIndexCount - 2)
@@ -118,19 +95,12 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
         let frameIndex = min(max(requestedFrame, 0), maximumFrame)
         let imageIndex = frameIndex / framesPerImage
         guard imageURLs.indices.contains(imageIndex) else { return nil }
-        let imageURLString = imageURLs[imageIndex]
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .normalizedBiliURL()
+        let imageURLString = imageURLs[imageIndex].trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL()
         guard let sourceURL = URL(string: imageURLString) else { return nil }
         let frameInImage = frameIndex % framesPerImage
         return VideoShotTile(
-            sourceURL: sourceURL,
-            frameIndex: frameIndex,
-            column: frameInImage % imageColumnCount,
-            row: frameInImage / imageColumnCount,
-            columnCount: imageColumnCount,
-            rowCount: imageRowCount
-        )
+            sourceURL: sourceURL, frameIndex: frameIndex, column: frameInImage % imageColumnCount,
+            row: frameInImage / imageColumnCount, columnCount: imageColumnCount, rowCount: imageRowCount)
     }
 }
 
@@ -141,36 +111,23 @@ struct PlayerSeekPreviewPresentation {
     let imageAspectRatio: CGFloat?
     let isLoading: Bool
     let isCancelPending: Bool
-
-    var currentTime: TimeInterval {
-        min(max(progress, 0), 1) * duration
-    }
+    var currentTime: TimeInterval { min(max(progress, 0), 1) * duration }
 }
 
-@MainActor
-final class PlayerSeekPreviewModelBox: ObservableObject {
-    let model = PlayerSeekPreviewModel()
-}
+@MainActor final class PlayerSeekPreviewModelBox: ObservableObject { let model = PlayerSeekPreviewModel() }
 
-@MainActor
-final class PlayerScrubChromeState: ObservableObject {
+@MainActor final class PlayerScrubChromeState: ObservableObject {
     @Published private(set) var activeSource: PlayerScrubInteractionSource?
-
-    var isScrubbing: Bool {
-        activeSource != nil
-    }
-
+    var isScrubbing: Bool { activeSource != nil }
     func update(source: PlayerScrubInteractionSource?) {
         guard activeSource != source else { return }
         activeSource = source
     }
 }
 
-@MainActor
-final class PlayerSeekPreviewModel: ObservableObject {
+@MainActor final class PlayerSeekPreviewModel: ObservableObject {
     @Published private(set) var presentation: PlayerSeekPreviewPresentation?
     let scrubState = PlayerScrubChromeState()
-
     private enum MetadataState {
         case idle
         case waiting
@@ -178,7 +135,6 @@ final class PlayerSeekPreviewModel: ObservableObject {
         case ready(VideoShotMetadata)
         case unavailable
     }
-
     private let metadataDelayNanoseconds: UInt64 = 120_000_000
     private let maximumCachedFrames = 16
     private var metadataState: MetadataState = .idle
@@ -193,17 +149,12 @@ final class PlayerSeekPreviewModel: ObservableObject {
     private var imageLoadTask: Task<Void, Never>?
     private var metadataLoadGeneration = 0
     private var imageLoadGeneration = 0
-
     deinit {
         metadataLoadTask?.cancel()
         imageLoadTask?.cancel()
     }
-
     func beginScrub(
-        api: BiliAPIClient?,
-        context: PlayerSeekPreviewContext?,
-        source: PlayerScrubInteractionSource,
-        progress: Double,
+        api: BiliAPIClient?, context: PlayerSeekPreviewContext?, source: PlayerScrubInteractionSource, progress: Double,
         duration: TimeInterval
     ) {
         guard duration > 0 else {
@@ -216,11 +167,9 @@ final class PlayerSeekPreviewModel: ObservableObject {
         activeTile = nil
         activeImage = nil
         publish(progress: progress, duration: duration, isCancelPending: false)
-
         guard let context, let api else { return }
         prepareMetadataIfNeeded(api: api, context: context)
     }
-
     func updateScrub(progress: Double, duration: TimeInterval) {
         guard duration > 0, let presentation else { return }
         let clampedProgress = min(max(progress, 0), 1)
@@ -232,26 +181,14 @@ final class PlayerSeekPreviewModel: ObservableObject {
         } else {
             nextTile = nil
         }
-        guard nextRoundedSecond != currentRoundedSecond || nextTile != activeTile else {
-            return
-        }
-        publish(
-            progress: clampedProgress,
-            duration: duration,
-            isCancelPending: presentation.isCancelPending
-        )
+        guard nextRoundedSecond != currentRoundedSecond || nextTile != activeTile else { return }
+        publish(progress: clampedProgress, duration: duration, isCancelPending: presentation.isCancelPending)
         updateFrameIfPossible()
     }
-
     func setCancellationPending(_ isPending: Bool) {
         guard let presentation else { return }
-        publish(
-            progress: presentation.progress,
-            duration: presentation.duration,
-            isCancelPending: isPending
-        )
+        publish(progress: presentation.progress, duration: presentation.duration, isCancelPending: isPending)
     }
-
     func endScrub() {
         if case .waiting = metadataState {
             metadataLoadGeneration &+= 1
@@ -269,7 +206,6 @@ final class PlayerSeekPreviewModel: ObservableObject {
         imageLoadTask?.cancel()
         imageLoadTask = nil
     }
-
     private func prepareMetadataIfNeeded(api: BiliAPIClient, context: PlayerSeekPreviewContext) {
         if metadataContext != context {
             metadataLoadGeneration &+= 1
@@ -283,17 +219,12 @@ final class PlayerSeekPreviewModel: ObservableObject {
             frameCache.removeAll()
             frameCacheOrder.removeAll()
         }
-
         switch metadataState {
-        case .ready:
-            updateFrameIfPossible()
-        case .waiting, .loading, .unavailable:
-            break
-        case .idle:
-            scheduleMetadataLoad(api: api, context: context)
+        case .ready: updateFrameIfPossible()
+        case .waiting, .loading, .unavailable: break
+        case .idle: scheduleMetadataLoad(api: api, context: context)
         }
     }
-
     private func scheduleMetadataLoad(api: BiliAPIClient, context: PlayerSeekPreviewContext) {
         metadataLoadGeneration &+= 1
         let generation = metadataLoadGeneration
@@ -302,23 +233,15 @@ final class PlayerSeekPreviewModel: ObservableObject {
         metadataLoadTask = Task { @MainActor [weak self, api, context] in
             do {
                 try await Task.sleep(nanoseconds: self?.metadataDelayNanoseconds ?? 0)
-                guard let self,
-                      !Task.isCancelled,
-                      self.metadataLoadGeneration == generation,
-                      self.metadataContext == context,
-                      self.activeContext == context,
-                      self.presentation != nil
+                guard let self, !Task.isCancelled, self.metadataLoadGeneration == generation,
+                    self.metadataContext == context, self.activeContext == context, self.presentation != nil
                 else { return }
-
                 self.metadataState = .loading
                 self.refreshPresentation()
                 self.record("preview state=metadataLoading")
                 let metadata = try await api.fetchVideoShot(bvid: context.bvid, cid: context.cid)
-                guard !Task.isCancelled,
-                      self.metadataLoadGeneration == generation,
-                      self.metadataContext == context
+                guard !Task.isCancelled, self.metadataLoadGeneration == generation, self.metadataContext == context
                 else { return }
-
                 self.metadataLoadTask = nil
                 guard metadata.isUsable else {
                     self.metadataState = .unavailable
@@ -330,13 +253,10 @@ final class PlayerSeekPreviewModel: ObservableObject {
                 self.refreshPresentation()
                 self.record("preview state=metadataReady sprites=\(metadata.imageURLs.count)")
                 self.updateFrameIfPossible()
-            } catch is CancellationError {
-                return
-            } catch {
-                guard let self,
-                      self.metadataLoadGeneration == generation,
-                      self.metadataContext == context
-                else { return }
+            } catch is CancellationError { return } catch {
+                guard let self, self.metadataLoadGeneration == generation, self.metadataContext == context else {
+                    return
+                }
                 self.metadataLoadTask = nil
                 self.metadataState = .unavailable
                 self.refreshPresentation()
@@ -344,15 +264,10 @@ final class PlayerSeekPreviewModel: ObservableObject {
             }
         }
     }
-
     private func updateFrameIfPossible() {
-        guard let presentation,
-              let activeContext,
-              activeContext == metadataContext,
-              case .ready(let metadata) = metadataState,
-              let tile = metadata.tile(for: presentation.currentTime)
+        guard let presentation, let activeContext, activeContext == metadataContext,
+            case .ready(let metadata) = metadataState, let tile = metadata.tile(for: presentation.currentTime)
         else { return }
-
         guard activeTile != tile else { return }
         activeTile = tile
         if let cached = frameCache[tile] {
@@ -360,32 +275,19 @@ final class PlayerSeekPreviewModel: ObservableObject {
             refreshPresentation()
             return
         }
-
         activeImage = nil
         refreshPresentation()
         loadFrame(tile, metadata: metadata, context: activeContext)
     }
-
-    private func loadFrame(
-        _ tile: VideoShotTile,
-        metadata: VideoShotMetadata,
-        context: PlayerSeekPreviewContext
-    ) {
+    private func loadFrame(_ tile: VideoShotTile, metadata: VideoShotMetadata, context: PlayerSeekPreviewContext) {
         imageLoadGeneration &+= 1
         let generation = imageLoadGeneration
         imageLoadTask?.cancel()
         imageLoadTask = Task { @MainActor [weak self, tile, metadata, context] in
             let sprite = await RemoteImageCache.shared.load(
-                url: tile.sourceURL,
-                scale: 1,
-                targetPixelSize: nil,
-                priority: .visible
-            )
-            guard let self,
-                  !Task.isCancelled,
-                  self.imageLoadGeneration == generation,
-                  self.activeContext == context,
-                  self.activeTile == tile
+                url: tile.sourceURL, scale: 1, targetPixelSize: nil, priority: .visible)
+            guard let self, !Task.isCancelled, self.imageLoadGeneration == generation, self.activeContext == context,
+                self.activeTile == tile
             else { return }
             self.imageLoadTask = nil
             guard let sprite else {
@@ -396,10 +298,8 @@ final class PlayerSeekPreviewModel: ObservableObject {
             let croppedFrame = await Task.detached(priority: .userInitiated) {
                 PlayerSeekPreviewImageCropper.crop(sprite: sprite, tile: tile)
             }.value
-            guard !Task.isCancelled,
-                  self.imageLoadGeneration == generation,
-                  self.activeContext == context,
-                  self.activeTile == tile
+            guard !Task.isCancelled, self.imageLoadGeneration == generation, self.activeContext == context,
+                self.activeTile == tile
             else { return }
             guard let frame = croppedFrame else {
                 self.refreshPresentation()
@@ -409,10 +309,11 @@ final class PlayerSeekPreviewModel: ObservableObject {
             self.cache(frame, for: tile)
             self.activeImage = frame
             self.refreshPresentation()
-            self.record("preview state=frameReady frame=\(tile.frameIndex) grid=\(metadata.imageColumnCount)x\(metadata.imageRowCount)")
+            self.record(
+                "preview state=frameReady frame=\(tile.frameIndex) grid=\(metadata.imageColumnCount)x\(metadata.imageRowCount)"
+            )
         }
     }
-
     private func cache(_ image: UIImage, for tile: VideoShotTile) {
         frameCache[tile] = image
         frameCacheOrder.removeAll { $0 == tile }
@@ -422,69 +323,39 @@ final class PlayerSeekPreviewModel: ObservableObject {
             frameCache[removed] = nil
         }
     }
-
     private func refreshPresentation() {
         guard let presentation else { return }
         publish(
-            progress: presentation.progress,
-            duration: presentation.duration,
-            isCancelPending: presentation.isCancelPending
-        )
+            progress: presentation.progress, duration: presentation.duration,
+            isCancelPending: presentation.isCancelPending)
     }
-
     private func publish(progress: Double, duration: TimeInterval, isCancelPending: Bool) {
         let metadata: VideoShotMetadata?
-        if case .ready(let value) = metadataState {
-            metadata = value
-        } else {
-            metadata = nil
-        }
+        if case .ready(let value) = metadataState { metadata = value } else { metadata = nil }
         let isLoading: Bool
         switch metadataState {
-        case .loading:
-            isLoading = true
-        case .ready:
-            isLoading = activeTile != nil && activeImage == nil && imageLoadTask != nil
-        case .idle, .waiting, .unavailable:
-            isLoading = false
+        case .loading: isLoading = true
+        case .ready: isLoading = activeTile != nil && activeImage == nil && imageLoadTask != nil
+        case .idle, .waiting, .unavailable: isLoading = false
         }
         presentation = PlayerSeekPreviewPresentation(
-            progress: min(max(progress, 0), 1),
-            duration: duration,
-            image: activeImage,
-            imageAspectRatio: metadata?.previewAspectRatio,
-            isLoading: isLoading,
-            isCancelPending: isCancelPending
-        )
+            progress: min(max(progress, 0), 1), duration: duration, image: activeImage,
+            imageAspectRatio: metadata?.previewAspectRatio, isLoading: isLoading, isCancelPending: isCancelPending)
     }
-
     private func record(_ message: String) {
-        guard let metricsID = activeContext?.bvid ?? metadataContext?.bvid,
-              !metricsID.isEmpty
-        else { return }
-        PlayerMetricsLog.record(
-            .seek,
-            metricsID: metricsID,
-            title: nil,
-            message: message
-        )
+        guard let metricsID = activeContext?.bvid ?? metadataContext?.bvid, !metricsID.isEmpty else { return }
+        PlayerMetricsLog.record(.seek, metricsID: metricsID, title: nil, message: message)
     }
 }
 
 nonisolated private enum PlayerSeekPreviewImageCropper {
     static func crop(sprite: UIImage, tile: VideoShotTile) -> UIImage? {
-        guard let source = sprite.cgImage,
-              tile.columnCount > 0,
-              tile.rowCount > 0
-        else { return nil }
+        guard let source = sprite.cgImage, tile.columnCount > 0, tile.rowCount > 0 else { return nil }
         let cellWidth = CGFloat(source.width) / CGFloat(tile.columnCount)
         let cellHeight = CGFloat(source.height) / CGFloat(tile.rowCount)
         guard cellWidth >= 1, cellHeight >= 1 else { return nil }
         let cropRect = CGRect(
-            x: CGFloat(tile.column) * cellWidth,
-            y: CGFloat(tile.row) * cellHeight,
-            width: cellWidth,
-            height: cellHeight
+            x: CGFloat(tile.column) * cellWidth, y: CGFloat(tile.row) * cellHeight, width: cellWidth, height: cellHeight
         ).integral
         guard let cropped = source.cropping(to: cropRect) else { return nil }
         let image = UIImage(cgImage: cropped, scale: sprite.scale, orientation: .up)

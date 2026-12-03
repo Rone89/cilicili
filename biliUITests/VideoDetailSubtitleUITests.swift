@@ -8,31 +8,20 @@ import XCTest
 /// 因此自动化只覆盖「有字幕轨时按钮出现」；弹窗内容与选轨渲染
 /// 由单元测试与真机验收覆盖。
 final class VideoDetailSubtitleUITests: XCTestCase {
-    override func setUpWithError() throws {
-        continueAfterFailure = false
-    }
-
-    @MainActor
-    private func launchApp() -> XCUIApplication {
+    override func setUpWithError() throws { continueAfterFailure = false }
+    @MainActor private func launchApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
-            "--ui-test-reset-state", "--start-tab", "home",
-            "--start-bvid", "BV1xx411c7mD",
-            "--subtitle-fixture",
+            "--ui-test-reset-state", "--start-tab", "home", "--start-bvid", "BV1xx411c7mD", "--subtitle-fixture",
         ]
         app.launch()
         return app
     }
-
-    @MainActor
-    private func revealControls(in app: XCUIApplication) {
+    @MainActor private func revealControls(in app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
     }
-
-    @MainActor
-    func testSubtitleButtonAppearsWhenTracksAvailable() throws {
+    @MainActor func testSubtitleButtonAppearsWhenTracksAvailable() throws {
         let app = launchApp()
-
         let subtitleButton = app.buttons["ui.player.subtitle.toggle"]
         for _ in 0..<5 where !subtitleButton.exists {
             revealControls(in: app)

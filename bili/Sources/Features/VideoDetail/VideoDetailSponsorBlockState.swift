@@ -12,17 +12,14 @@ extension VideoDetailViewModel {
         get { sponsorBlockState.task }
         set { sponsorBlockState.task = newValue }
     }
-
     var sponsorBlockSegments: [SponsorBlockSegment] {
         get { sponsorBlockState.segments }
         set { sponsorBlockState.segments = newValue }
     }
-
     var sponsorBlockIdentity: String? {
         get { sponsorBlockState.identity }
         set { sponsorBlockState.identity = newValue }
     }
-
     var sponsorBlockGeneration: Int {
         get { sponsorBlockState.generation }
         set { sponsorBlockState.generation = newValue }

@@ -4,17 +4,12 @@ extension PlaybackNetworkDiagnosticsSheet {
     var diagnosticsText: String {
         let runtimeContext = runtimeContext
         return PlaybackNetworkDiagnosticsTextBuilder(
-            diagnosticsStore: diagnosticsStore,
-            libraryStore: libraryStore,
-            variant: runtimeContext.variant,
-            playerViewModel: runtimeContext.playerViewModel,
-            playbackEnvironment: runtimeContext.playbackEnvironment,
+            diagnosticsStore: diagnosticsStore, libraryStore: libraryStore, variant: runtimeContext.variant,
+            playerViewModel: runtimeContext.playerViewModel, playbackEnvironment: runtimeContext.playbackEnvironment,
             performanceSession: runtimeContext.performanceSession,
             currentHostSnapshot: runtimeContext.currentHostSnapshot,
             playbackURLPreferenceSnapshots: sheetState.playbackURLPreferenceSnapshots,
-            hlsBridgeSourceSnapshots: sheetState.hlsBridgeSourceSnapshots,
-            cacheSummary: sheetState.cacheSummary
-        )
-        .text
+            hlsBridgeSourceSnapshots: sheetState.hlsBridgeSourceSnapshots, cacheSummary: sheetState.cacheSummary
+        ).text
     }
 }

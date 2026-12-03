@@ -10,11 +10,8 @@ enum AppManualFontSize: Int, CaseIterable, Identifiable {
     case extraLarge
     case extraExtraLarge
     case accessibility
-
     static let defaultValue: AppManualFontSize = .standard
-
     var id: Int { rawValue }
-
     var title: String {
         switch self {
         case .extraSmall: return "最小"
@@ -27,7 +24,6 @@ enum AppManualFontSize: Int, CaseIterable, Identifiable {
         case .accessibility: return "辅助大字"
         }
     }
-
     var contentSizeCategory: UIContentSizeCategory {
         switch self {
         case .extraSmall: return .extraSmall
@@ -78,159 +74,109 @@ enum AppTypography {
         case settingsRow
         case settingsSubtitle
         case diagnostic
-
         var pointSize: CGFloat {
             switch self {
-            case .pageTitle:
-                return 34
-            case .navigationTitle, .sectionTitle, .videoDetailTitle, .dynamicBody, .messageBody:
-                return 17
-            case .liveRoomTitle, .messageName, .settingsRow, .homeSingleTitle:
-                return 16
-            case .feedVideoTitle, .author, .commentBody:
-                return 15
-            case .compactVideoTitle, .homeCardTitle, .commentAuthor, .liveChatBody, .messagePreview,
-                 .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
+            case .pageTitle: return 34
+            case .navigationTitle, .sectionTitle, .videoDetailTitle, .dynamicBody, .messageBody: return 17
+            case .liveRoomTitle, .messageName, .settingsRow, .homeSingleTitle: return 16
+            case .feedVideoTitle, .author, .commentBody: return 15
+            case .compactVideoTitle, .homeCardTitle, .commentAuthor, .liveChatBody, .messagePreview, .videoDetailBody,
+                .videoDetailEntryValue, .relatedVideoTitle:
                 return 14
             case .liveChatName, .homeCardAuthor, .settingsSubtitle, .commentPreviewAuthor, .videoDetailMetaAuthor:
                 return 13
-            case .compactAuthor, .metadata, .homeCardMeta, .commentMeta, .action, .diagnostic:
-                return 12
-            case .tertiaryMetadata, .badge:
-                return 11
+            case .compactAuthor, .metadata, .homeCardMeta, .commentMeta, .action, .diagnostic: return 12
+            case .tertiaryMetadata, .badge: return 11
             }
         }
-
-        var design: Design {
-            self == .diagnostic ? .monospaced : .default
-        }
-
+        var design: Design { self == .diagnostic ? .monospaced : .default }
         var nativeTextStyle: Font.TextStyle {
             switch self {
-            case .pageTitle:
-                return .largeTitle
-            case .videoDetailTitle, .navigationTitle, .sectionTitle, .feedVideoTitle, .homeSingleTitle, .liveRoomTitle, .messageName:
+            case .pageTitle: return .largeTitle
+            case .videoDetailTitle, .navigationTitle, .sectionTitle, .feedVideoTitle, .homeSingleTitle, .liveRoomTitle,
+                .messageName:
                 return .headline
             case .compactVideoTitle, .homeCardTitle, .commentAuthor, .commentBody, .liveChatBody, .messagePreview,
-                 .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
+                .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
                 return .subheadline
-            case .dynamicBody, .messageBody, .settingsRow:
-                return .body
-            case .author:
-                return .subheadline
-            case .compactAuthor, .homeCardAuthor, .liveChatName, .videoDetailMetaAuthor:
-                return .footnote
-            case .metadata, .commentPreviewAuthor, .settingsSubtitle:
-                return .footnote
-            case .action:
-                return .subheadline
-            case .commentMeta, .homeCardMeta:
-                return .caption
-            case .tertiaryMetadata:
-                return .caption
-            case .badge:
-                return .caption2
-            case .diagnostic:
-                return .caption
+            case .dynamicBody, .messageBody, .settingsRow: return .body
+            case .author: return .subheadline
+            case .compactAuthor, .homeCardAuthor, .liveChatName, .videoDetailMetaAuthor: return .footnote
+            case .metadata, .commentPreviewAuthor, .settingsSubtitle: return .footnote
+            case .action: return .subheadline
+            case .commentMeta, .homeCardMeta: return .caption
+            case .tertiaryMetadata: return .caption
+            case .badge: return .caption2
+            case .diagnostic: return .caption
             }
         }
-
         var nativeUITextStyle: UIFont.TextStyle {
             switch self {
-            case .pageTitle:
-                return .largeTitle
-            case .videoDetailTitle, .navigationTitle, .sectionTitle, .feedVideoTitle, .homeSingleTitle, .liveRoomTitle, .messageName:
+            case .pageTitle: return .largeTitle
+            case .videoDetailTitle, .navigationTitle, .sectionTitle, .feedVideoTitle, .homeSingleTitle, .liveRoomTitle,
+                .messageName:
                 return .headline
             case .compactVideoTitle, .homeCardTitle, .commentAuthor, .commentBody, .liveChatBody, .messagePreview,
-                 .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
+                .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle:
                 return .subheadline
-            case .dynamicBody, .messageBody, .settingsRow:
-                return .body
-            case .author:
-                return .subheadline
-            case .compactAuthor, .homeCardAuthor, .liveChatName, .videoDetailMetaAuthor:
-                return .footnote
-            case .metadata, .commentPreviewAuthor, .settingsSubtitle:
-                return .footnote
-            case .action:
-                return .subheadline
-            case .commentMeta, .homeCardMeta:
-                return .caption1
-            case .tertiaryMetadata:
-                return .caption1
-            case .badge:
-                return .caption2
-            case .diagnostic:
-                return .caption1
+            case .dynamicBody, .messageBody, .settingsRow: return .body
+            case .author: return .subheadline
+            case .compactAuthor, .homeCardAuthor, .liveChatName, .videoDetailMetaAuthor: return .footnote
+            case .metadata, .commentPreviewAuthor, .settingsSubtitle: return .footnote
+            case .action: return .subheadline
+            case .commentMeta, .homeCardMeta: return .caption1
+            case .tertiaryMetadata: return .caption1
+            case .badge: return .caption2
+            case .diagnostic: return .caption1
             }
         }
-
         var nativeWeight: Weight? {
             switch self {
-            case .pageTitle:
-                return .bold
-            case .videoDetailTitle, .compactVideoTitle, .homeCardTitle, .homeSingleTitle,
-                 .commentAuthor, .badge, .videoDetailMetaAuthor:
+            case .pageTitle: return .bold
+            case .videoDetailTitle, .compactVideoTitle, .homeCardTitle, .homeSingleTitle, .commentAuthor, .badge,
+                .videoDetailMetaAuthor:
                 return .semibold
             case .liveChatName, .homeCardAuthor, .commentPreviewAuthor, .videoDetailEntryValue, .relatedVideoTitle:
                 return .medium
-            default:
-                return nil
+            default: return nil
             }
         }
-
         /// Roles whose HIG size sits between system text styles: a fixed base size
         /// scaled by the matching style's `UIFontMetrics`, so Dynamic Type still applies.
         var usesScaledCustomBase: Bool {
             switch self {
-            case .commentAuthor, .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle,
-                 .homeCardTitle, .homeSingleTitle, .homeCardAuthor, .homeCardMeta:
+            case .commentAuthor, .videoDetailBody, .videoDetailEntryValue, .relatedVideoTitle, .homeCardTitle,
+                .homeSingleTitle, .homeCardAuthor, .homeCardMeta:
                 return true
-            default:
-                return false
+            default: return false
             }
         }
-
         func nativeFont() -> Font {
             if let nativeWeight {
-                return .system(
-                    nativeTextStyle,
-                    design: design.swiftUIDesign,
-                    weight: nativeWeight.swiftUIWeight
-                )
+                return .system(nativeTextStyle, design: design.swiftUIDesign, weight: nativeWeight.swiftUIWeight)
             }
             return .system(nativeTextStyle, design: design.swiftUIDesign)
         }
-
         func uiFont(contentSizeCategory: UIContentSizeCategory) -> UIFont {
             let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
             if usesScaledCustomBase {
                 let baseFont = UIFont.systemFont(ofSize: pointSize, weight: (nativeWeight ?? .regular).uiKitWeight)
                 return UIFontMetrics(forTextStyle: nativeUITextStyle).scaledFont(for: baseFont, compatibleWith: traits)
             }
-            let preferredFont = UIFont.preferredFont(
-                forTextStyle: nativeUITextStyle,
-                compatibleWith: traits
-            )
-            let weightedFont = nativeWeight.map {
-                UIFont.systemFont(ofSize: preferredFont.pointSize, weight: $0.uiKitWeight)
-            } ?? preferredFont
-            guard let design = design.uiKitDesign,
-                  let descriptor = weightedFont.fontDescriptor.withDesign(design)
-            else {
-                return weightedFont
-            }
+            let preferredFont = UIFont.preferredFont(forTextStyle: nativeUITextStyle, compatibleWith: traits)
+            let weightedFont =
+                nativeWeight.map { UIFont.systemFont(ofSize: preferredFont.pointSize, weight: $0.uiKitWeight) }
+                ?? preferredFont
+            guard let design = design.uiKitDesign, let descriptor = weightedFont.fontDescriptor.withDesign(design)
+            else { return weightedFont }
             return UIFont(descriptor: descriptor, size: preferredFont.pointSize)
         }
-
     }
-
     enum Weight: Equatable {
         case regular
         case medium
         case semibold
         case bold
-
         var swiftUIWeight: Font.Weight {
             switch self {
             case .regular: return .regular
@@ -239,7 +185,6 @@ enum AppTypography {
             case .bold: return .bold
             }
         }
-
         var uiKitWeight: UIFont.Weight {
             switch self {
             case .regular: return .regular
@@ -249,18 +194,15 @@ enum AppTypography {
             }
         }
     }
-
     enum Design {
         case `default`
         case monospaced
-
         var swiftUIDesign: Font.Design {
             switch self {
             case .default: return .default
             case .monospaced: return .monospaced
             }
         }
-
         var uiKitDesign: UIFontDescriptor.SystemDesign? {
             switch self {
             case .default: return nil
@@ -268,13 +210,11 @@ enum AppTypography {
             }
         }
     }
-
 }
 
 private struct AppTypographyModifier: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let role: AppTypography.Role
-
     func body(content: Content) -> some View {
         if role.usesScaledCustomBase {
             content.font(Font(role.uiFont(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)))
@@ -288,11 +228,7 @@ extension View {
     func appTypography(_ role: AppTypography.Role, fallback _: Font) -> some View {
         modifier(AppTypographyModifier(role: role))
     }
-
-    func appTypography(_ role: AppTypography.Role) -> some View {
-        modifier(AppTypographyModifier(role: role))
-    }
-
+    func appTypography(_ role: AppTypography.Role) -> some View { modifier(AppTypographyModifier(role: role)) }
 }
 
 extension DynamicTypeSize {
@@ -319,10 +255,8 @@ enum FeedTypography {
     static let primaryTextSize: CGFloat = 15
     // Modest extra leading for dynamic bodies, separate from paragraph spacing.
     static let bodyLineSpacing: CGFloat = 3
-
     static let bodyFont: Font = .system(size: primaryTextSize, weight: .regular)
     static let titleFont: Font = .system(size: primaryTextSize, weight: .semibold)
-
     static let bodyUIFont = UIFont.systemFont(ofSize: primaryTextSize, weight: .regular)
     static let titleUIFont = UIFont.systemFont(ofSize: primaryTextSize, weight: .semibold)
 }
@@ -332,39 +266,27 @@ private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
         let leadingMargin: CGFloat
         let trailingChromeClearance: CGFloat
     }
-
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var metrics: Metrics?
     let baseInset: CGFloat?
     let maxContentWidth: CGFloat
-
     func body(content: Content) -> some View {
         let sizeClass = horizontalSizeClass
         let explicitBaseInset = baseInset
         let maxContentWidth = maxContentWidth
         let leadingMargin = metrics?.leadingMargin ?? explicitBaseInset ?? LibraryStore.standardPageHorizontalInset
         let trailingChromeClearance = metrics?.trailingChromeClearance ?? 0
-
-        content
-            .onGeometryChange(for: Metrics.self) { proxy in
-                let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
-                return Metrics(
-                    leadingMargin: AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                        containerSize: safeSize,
-                        horizontalSizeClass: sizeClass,
-                        explicitBaseInset: explicitBaseInset,
-                        maxContentWidth: maxContentWidth,
-                        adaptiveEnabled: true
-                    ),
-                    trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(for: proxy)
-                )
-            } action: { newMetrics in
-                if metrics != newMetrics {
-                    metrics = newMetrics
-                }
-            }
-            .contentMargins(.leading, leadingMargin, for: .scrollContent)
-            .contentMargins(.trailing, leadingMargin + trailingChromeClearance, for: .scrollContent)
+        content.onGeometryChange(for: Metrics.self) { proxy in
+            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+            return Metrics(
+                leadingMargin: AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                    containerSize: safeSize, horizontalSizeClass: sizeClass, explicitBaseInset: explicitBaseInset,
+                    maxContentWidth: maxContentWidth, adaptiveEnabled: true),
+                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(for: proxy))
+        } action: { newMetrics in
+            if metrics != newMetrics { metrics = newMetrics }
+        }.contentMargins(.leading, leadingMargin, for: .scrollContent).contentMargins(
+            .trailing, leadingMargin + trailingChromeClearance, for: .scrollContent)
     }
 }
 
@@ -374,14 +296,8 @@ extension View {
     /// scrolling and edge scroll indicators. Omit the inset to derive the viewport's
     /// adaptive horizontal inset automatically.
     func standardPageHorizontalContentMargins(
-        _ inset: CGFloat? = nil,
-        maxContentWidth: CGFloat = AdaptiveLayoutPolicy.formListMaxWidth
+        _ inset: CGFloat? = nil, maxContentWidth: CGFloat = AdaptiveLayoutPolicy.formListMaxWidth
     ) -> some View {
-        modifier(
-            StandardPageHorizontalContentMarginsModifier(
-                baseInset: inset,
-                maxContentWidth: maxContentWidth
-            )
-        )
+        modifier(StandardPageHorizontalContentMarginsModifier(baseInset: inset, maxContentWidth: maxContentWidth))
     }
 }

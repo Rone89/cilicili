@@ -14,83 +14,54 @@ struct VideoDetailLoadedDetailContentPage: View {
     let onShowCoinPicker: () -> Void
     var showsSummary = true
     var showsRecommendations = true
-
     private var horizontalInset: CGFloat {
         PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
     }
-
     var body: some View {
         let renderPack = renderPack
-
         if showsSummary {
             if detail.isPGCEpisode {
                 VideoDetailPgcEpisodeSection(
-                    detail: detail,
-                    api: viewModel.api,
+                    detail: detail, api: viewModel.api,
                     defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                     selectEpisode: renderPack.actions.selectPgcEpisode
                 ) {
                     VideoDetailSummaryCard(
-                        viewModel: viewModel,
-                        contentWidth: renderPack.contentWidth,
+                        viewModel: viewModel, contentWidth: renderPack.contentWidth,
                         showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
                         showsVideoInfo: false,
                         defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                        onShowFavoriteFolders: onShowFavoriteFolders,
-                        onShowCoinPicker: onShowCoinPicker
-                    )
-                }
-                .padding(.horizontal, horizontalInset)
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker)
+                }.padding(.horizontal, horizontalInset)
             } else {
                 VideoDetailSummaryCard(
-                    viewModel: viewModel,
-                    contentWidth: renderPack.contentWidth,
+                    viewModel: viewModel, contentWidth: renderPack.contentWidth,
                     showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
                     defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
-                    onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                    onShowFavoriteFolders: onShowFavoriteFolders,
+                    onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
                     onShowCoinPicker: onShowCoinPicker
-                )
-                .padding(.horizontal, horizontalInset)
-
+                ).padding(.horizontal, horizontalInset)
                 VideoDetailUgcSeasonSection(
-                    season: detail.ugcSeason,
-                    detail: detail,
-                    selectEpisode: renderPack.actions.selectUgcSeasonEpisode
-                )
-                .padding(.horizontal, horizontalInset)
-
-                VideoDetailPageMenu(
-                    store: renderPack.pageSelectorStore,
-                    selectPage: renderPack.actions.selectPage
-                )
-                .padding(.horizontal, horizontalInset)
+                    season: detail.ugcSeason, detail: detail, selectEpisode: renderPack.actions.selectUgcSeasonEpisode
+                ).padding(.horizontal, horizontalInset)
+                VideoDetailPageMenu(store: renderPack.pageSelectorStore, selectPage: renderPack.actions.selectPage)
+                    .padding(.horizontal, horizontalInset)
             }
-
         }
-
         if showsRecommendations {
             if mountsSecondaryContent {
                 VideoDetailRecommendationsSection(
-                    detail: detail,
-                    relatedStore: renderPack.relatedStore,
-                    layoutWidth: layoutWidth,
-                    runtimeSettings: runtimeSettings,
-                    retryRelated: renderPack.actions.retryRelated
-                )
+                    detail: detail, relatedStore: renderPack.relatedStore, layoutWidth: layoutWidth,
+                    runtimeSettings: runtimeSettings, retryRelated: renderPack.actions.retryRelated)
             } else if !detail.isPGCEpisode {
                 InitialRelatedSection(layoutWidth: layoutWidth)
             }
         }
     }
-
     private var renderPack: VideoDetailLoadedDetailContentPageRenderPack {
         VideoDetailLoadedDetailContentPageRenderPack(
-            viewModel: viewModel,
-            layoutWidth: layoutWidth,
-            horizontalInset: horizontalInset
-        )
+            viewModel: viewModel, layoutWidth: layoutWidth, horizontalInset: horizontalInset)
     }
 }
 
@@ -100,16 +71,11 @@ private struct VideoDetailRecommendationsSection: View {
     let layoutWidth: CGFloat
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
     let retryRelated: () async -> Void
-
-    @ViewBuilder
-    var body: some View {
+    @ViewBuilder var body: some View {
         if !detail.isPGCEpisode {
             VideoDetailRelatedSection(
-                store: relatedStore,
-                layoutWidth: layoutWidth,
-                runtimeSettings: runtimeSettings,
-                retryRelated: retryRelated
-            )
+                store: relatedStore, layoutWidth: layoutWidth, runtimeSettings: runtimeSettings,
+                retryRelated: retryRelated)
         }
     }
 }

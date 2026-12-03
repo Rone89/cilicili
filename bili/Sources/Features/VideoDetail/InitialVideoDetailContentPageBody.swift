@@ -5,22 +5,14 @@ struct InitialVideoDetailContentPageBody: View {
     let layoutWidth: CGFloat
     let tab: VideoDetailContentTab
     let mountsSecondaryContent: Bool
-
     var body: some View {
         switch tab {
-        case .detail:
-            InitialVideoDetailDetailContentPage(
-                seedVideo: seedVideo,
-                layoutWidth: layoutWidth
-            )
-
+        case .detail: InitialVideoDetailDetailContentPage(seedVideo: seedVideo, layoutWidth: layoutWidth)
         case .comments:
             if mountsSecondaryContent {
                 InitialVideoDetailCommentsContentPage()
             } else {
-                Color.clear
-                    .frame(minHeight: 320)
-                    .accessibilityHidden(true)
+                Color.clear.frame(minHeight: 320).accessibilityHidden(true)
             }
         }
     }

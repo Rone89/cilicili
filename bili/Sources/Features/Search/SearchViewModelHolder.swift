@@ -1,12 +1,10 @@
 import Combine
 import Foundation
 
-@MainActor
-final class SearchViewModelHolder: ObservableObject {
+@MainActor final class SearchViewModelHolder: ObservableObject {
     @Published var viewModel: SearchViewModel?
     private var cancellable: AnyCancellable?
     private var lastSnapshot: SearchRenderSnapshot?
-
     func configure(api: BiliAPIClient) {
         if viewModel == nil {
             let viewModel = SearchViewModel(api: api)
@@ -25,15 +23,10 @@ final class SearchViewModelHolder: ObservableObject {
     }
 }
 
-@MainActor
-final class SearchBottomAccessoryStore: ObservableObject {
+@MainActor final class SearchBottomAccessoryStore: ObservableObject {
     @Published private(set) var viewModel: SearchViewModel?
     @Published var isSearchFocused = false
-
-    var usesKeyboardControls: Bool {
-        isSearchFocused
-    }
-
+    var usesKeyboardControls: Bool { isSearchFocused }
     func attach(_ viewModel: SearchViewModel) {
         guard self.viewModel !== viewModel else { return }
         self.viewModel = viewModel
@@ -56,7 +49,6 @@ private struct SearchRenderSnapshot: Equatable {
     let lastResultID: String?
     let resultRevision: Int
     let searchHistory: [String]
-
     init(_ viewModel: SearchViewModel) {
         query = viewModel.query
         showsDiscovery = viewModel.showsDiscovery

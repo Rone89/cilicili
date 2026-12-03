@@ -2,19 +2,14 @@ import SwiftUI
 
 struct CommentsSectionHeader: View {
     @Environment(\.commentSectionHorizontalPadding) private var configuredHorizontalPadding
-
     @ObservedObject var store: VideoDetailCommentsRenderStore
     let style: CommentSectionStyle
     var openCommentComposer: (() -> Void)? = nil
     let selectCommentSort: (CommentSort) -> Void
-
     var body: some View {
         CommentsSectionHeaderContent(
-            selectedSort: store.selectedSort,
-            horizontalPadding: configuredHorizontalPadding ?? style.horizontalPadding,
-            openCommentComposer: openCommentComposer,
-            selectCommentSort: selectCommentSort
-        )
+            selectedSort: store.selectedSort, horizontalPadding: configuredHorizontalPadding ?? style.horizontalPadding,
+            openCommentComposer: openCommentComposer, selectCommentSort: selectCommentSort)
     }
 }
 
@@ -25,13 +20,9 @@ struct CommentsSectionHeaderContent: View {
     let horizontalPadding: CGFloat
     var openCommentComposer: (() -> Void)? = nil
     let selectCommentSort: (CommentSort) -> Void
-
     var body: some View {
         CommentHeaderBar(
-            selectedSort: selectedSort,
-            onOpenCommentComposer: openCommentComposer,
-            selectSort: selectCommentSort
-        )
-        .padding(.horizontal, horizontalPadding)
+            selectedSort: selectedSort, onOpenCommentComposer: openCommentComposer, selectSort: selectCommentSort
+        ).padding(.horizontal, horizontalPadding)
     }
 }

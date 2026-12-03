@@ -11,7 +11,6 @@ extension VideoDetailViewModel {
         stablePlayerFirstFrameCancellable = nil
         syncPlayerIdentityRenderStore()
     }
-
     func resetStablePlayerObserversForNewIdentity(_ identity: String) {
         stablePlayerIdentity = identity
         stablePlayerErrorCancellable = nil

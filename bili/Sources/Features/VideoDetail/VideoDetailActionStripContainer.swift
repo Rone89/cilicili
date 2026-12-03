@@ -9,40 +9,21 @@ struct VideoDetailActionStripContainer: View {
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
-
     var body: some View {
-        VideoDetailActionStrip(
-            model: model,
-            onFollow: onFollow,
-            onLike: onLike,
-            onCoin: onCoin,
-            onFavorite: onFavorite
-        )
-        .equatable()
+        VideoDetailActionStrip(model: model, onFollow: onFollow, onLike: onLike, onCoin: onCoin, onFavorite: onFavorite)
+            .equatable()
     }
-
     private var model: VideoDetailActionStripModel {
         let interaction = store.interactionState
         return VideoDetailActionStripModel(
-            owner: ownerForDisplay,
-            aid: aid,
-            canFavorite: descriptionStore.canFavorite,
-            shareURL: descriptionStore.shareURL,
-            shareSubject: descriptionStore.shareSubject,
-            shareMessage: descriptionStore.shareMessage,
-            contentWidth: contentWidth,
-            isFollowing: interaction.isFollowing,
-            isLiked: interaction.isLiked,
-            isCoined: interaction.isCoined,
-            isFavorited: interaction.isFavorited,
-            coinCount: interaction.coinCount,
-            isMutatingLike: store.isMutatingInteraction,
-            isMutatingCoin: store.isMutatingInteraction,
-            isMutatingFavorite: store.isMutatingInteraction,
-            isMutatingFollow: store.isMutatingInteraction
-        )
+            owner: ownerForDisplay, aid: aid, canFavorite: descriptionStore.canFavorite,
+            shareURL: descriptionStore.shareURL, shareSubject: descriptionStore.shareSubject,
+            shareMessage: descriptionStore.shareMessage, contentWidth: contentWidth,
+            isFollowing: interaction.isFollowing, isLiked: interaction.isLiked, isCoined: interaction.isCoined,
+            isFavorited: interaction.isFavorited, coinCount: interaction.coinCount,
+            isMutatingLike: store.isMutatingInteraction, isMutatingCoin: store.isMutatingInteraction,
+            isMutatingFavorite: store.isMutatingInteraction, isMutatingFollow: store.isMutatingInteraction)
     }
-
     private var ownerForDisplay: VideoOwner? {
         guard let owner = descriptionStore.owner, owner.mid > 0 else { return nil }
         return owner

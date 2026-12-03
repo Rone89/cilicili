@@ -6,42 +6,31 @@ struct VideoCompactListTextColumn: View {
     let authorStyle: VideoCompactListRow.AuthorStyle
     let metadataStyle: VideoCompactListRow.MetadataStyle
     let minHeight: CGFloat
-
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            StableVideoTitleText(display.title, style: .related, lineLimit: 2)
-                .frame(minHeight: titleMinHeight, alignment: .topLeading)
-
-            if metadataStyle == .related {
-                Spacer(minLength: 0)
-            }
-
+            StableVideoTitleText(display.title, style: .related, lineLimit: 2).frame(
+                minHeight: titleMinHeight, alignment: .topLeading)
+            if metadataStyle == .related { Spacer(minLength: 0) }
             VideoCompactAuthorLabel(display: display, authorStyle: authorStyle)
-
             if metadataStyle != .related || !display.publishTimeText.isEmpty {
                 VideoCompactMetadataRow(display: display, metadataStyle: metadataStyle)
             }
-        }
-        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+        }.frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
     }
 }
 
 private struct VideoCompactAuthorLabel: View {
     let display: VideoCardDisplayModel
     let authorStyle: VideoCompactListRow.AuthorStyle
-
     var body: some View {
         switch authorStyle {
         case .plain:
-            Text(display.authorName)
-                .appTypography(.compactAuthor, fallback: .caption2)
-                .foregroundStyle(CommentPalette.previewAuthorName)
-                .lineLimit(1)
+            Text(display.authorName).appTypography(.compactAuthor, fallback: .caption2).foregroundStyle(
+                CommentPalette.previewAuthorName
+            ).lineLimit(1)
         case .icon(let systemImage):
-            Label(display.authorName, systemImage: systemImage)
-                .appTypography(.compactAuthor, fallback: .caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            Label(display.authorName, systemImage: systemImage).appTypography(.compactAuthor, fallback: .caption2)
+                .foregroundStyle(.secondary).lineLimit(1)
         }
     }
 }
@@ -49,25 +38,18 @@ private struct VideoCompactAuthorLabel: View {
 private struct VideoCompactMetadataRow: View {
     let display: VideoCardDisplayModel
     let metadataStyle: VideoCompactListRow.MetadataStyle
-
     var body: some View {
         switch metadataStyle {
         case .related:
             if !display.publishTimeText.isEmpty {
-                Text(display.publishTimeText)
-                    .appTypography(.commentMeta, fallback: .caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(CommentPalette.secondaryMeta)
-                    .lineLimit(1)
+                Text(display.publishTimeText).appTypography(.commentMeta, fallback: .caption2).monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta).lineLimit(1)
             }
         case .search:
             HStack(spacing: 7) {
                 VideoCompactMetadataLabel(text: display.viewText, systemImage: "play.rectangle")
                 VideoCompactMetadataLabel(text: display.publishTimeText, systemImage: "clock")
-            }
-            .appTypography(.tertiaryMetadata, fallback: .caption2)
-            .foregroundStyle(.tertiary)
-            .lineLimit(1)
+            }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.tertiary).lineLimit(1)
         }
     }
 }
@@ -75,11 +57,5 @@ private struct VideoCompactMetadataRow: View {
 private struct VideoCompactMetadataLabel: View {
     let text: String
     let systemImage: String
-
-    var body: some View {
-        if !text.isEmpty {
-            Label(text, systemImage: systemImage)
-                .labelStyle(.titleAndIcon)
-        }
-    }
+    var body: some View { if !text.isEmpty { Label(text, systemImage: systemImage).labelStyle(.titleAndIcon) } }
 }

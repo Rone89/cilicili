@@ -12,11 +12,8 @@ struct DynamicImageThumbnailStrip: View {
     private static let defaultWidth: CGFloat = 330
     private static let singleImageMaxWidthRatio: CGFloat = 0.60
     private static let minSingleImageWidth: CGFloat = 96
-
     init(
-        images: [DynamicImageItem],
-        horizontalBleed: CGFloat = 0,
-        availableWidth: CGFloat? = nil,
+        images: [DynamicImageItem], horizontalBleed: CGFloat = 0, availableWidth: CGFloat? = nil,
         usesDetailSingleImageLayout: Bool = false
     ) {
         self.images = images
@@ -27,123 +24,76 @@ struct DynamicImageThumbnailStrip: View {
         self.displayedImages = displayedImages
         self.previewItems = DynamicImageDisplayItems.previewItems(from: displayedImages)
     }
-
     var body: some View {
         switch displayedImages.count {
-        case 0:
-            EmptyView()
-        case 1:
-            measuredContent {
-                singleImageContent(width: resolvedWidth)
-            }
+        case 0: EmptyView()
+        case 1: measuredContent { singleImageContent(width: resolvedWidth) }
         default:
             DynamicImageGrid(
-                images: images,
-                availableWidth: knownAvailableWidth.map { max($0 + horizontalBleed * 2, 1) }
-            )
-            .padding(.horizontal, -horizontalBleed)
+                images: images, availableWidth: knownAvailableWidth.map { max($0 + horizontalBleed * 2, 1) }
+            ).padding(.horizontal, -horizontalBleed)
         }
     }
-
     private var resolvedWidth: CGFloat {
-        if let knownAvailableWidth {
-            return knownAvailableWidth
-        }
+        if let knownAvailableWidth { return knownAvailableWidth }
         guard availableWidth > 1 else { return Self.defaultWidth }
         return floor(availableWidth)
     }
-
-    @ViewBuilder
-    private func measuredContent<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    @ViewBuilder private func measuredContent<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if knownAvailableWidth != nil {
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
+            content().frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(widthReader)
-                .onPreferenceChange(DynamicImageGridWidthPreferenceKey.self) { width in
-                    updateAvailableWidth(width)
-                }
+            content().frame(maxWidth: .infinity, alignment: .leading).background(widthReader).onPreferenceChange(
+                DynamicImageGridWidthPreferenceKey.self
+            ) { width in updateAvailableWidth(width) }
         }
     }
-
     private var widthReader: some View {
         GeometryReader { proxy in
-            Color.clear
-                .preference(
-                    key: DynamicImageGridWidthPreferenceKey.self,
-                    value: proxy.size.width
-                )
+            Color.clear.preference(key: DynamicImageGridWidthPreferenceKey.self, value: proxy.size.width)
         }
     }
-
     private func updateAvailableWidth(_ width: CGFloat) {
         let roundedWidth = floor(width)
         guard roundedWidth > 1, abs(availableWidth - roundedWidth) > 0.5 else { return }
         availableWidth = roundedWidth
     }
-
-    @ViewBuilder
-    private func singleImageContent(width: CGFloat) -> some View {
+    @ViewBuilder private func singleImageContent(width: CGFloat) -> some View {
         if let item = displayedImages.first {
             let fullWidth = max(width + horizontalBleed * 2, 1)
             let aspectRatio = max(item.aspectRatio, 0.1)
-
             if usesDetailSingleImageLayout {
                 let imageWidth = fullWidth
                 let maxDetailHeight = ceil(imageWidth * 5 / 4)
                 let naturalHeight = ceil(imageWidth / aspectRatio)
-                let imageHeight = (item.isLongImage || naturalHeight > maxDetailHeight)
-                    ? maxDetailHeight
-                    : max(naturalHeight, 150)
+                let imageHeight =
+                    (item.isLongImage || naturalHeight > maxDetailHeight) ? maxDetailHeight : max(naturalHeight, 150)
                 let displayMode: DynamicImageCell.DisplayMode = .detailSingle(
-                    aspectRatio: imageWidth / imageHeight,
-                    cornerRadius: 16,
-                    isLongImage: item.isLongImage
-                )
-
+                    aspectRatio: imageWidth / imageHeight, cornerRadius: 16, isLongImage: item.isLongImage)
                 DynamicImageButton(
-                    image: item.image,
-                    previewItems: previewItems,
-                    previewItemID: item.id,
-                    previewGroup: previewGroup,
+                    image: item.image, previewItems: previewItems, previewItemID: item.id, previewGroup: previewGroup,
                     displayMode: displayMode
-                )
-                .frame(width: imageWidth, height: imageHeight)
-                .accessibilityLabel(accessibilityTitle(for: item.index))
-                .padding(.horizontal, horizontalBleed)
-                .frame(width: fullWidth, height: imageHeight, alignment: .leading)
-                .padding(.horizontal, -horizontalBleed)
+                ).frame(width: imageWidth, height: imageHeight).accessibilityLabel(accessibilityTitle(for: item.index))
+                    .padding(.horizontal, horizontalBleed).frame(
+                        width: fullWidth, height: imageHeight, alignment: .leading
+                    ).padding(.horizontal, -horizontalBleed)
             } else {
                 let imageWidth = floor(max(fullWidth * Self.singleImageMaxWidthRatio, Self.minSingleImageWidth))
-                let displayMode: DynamicImageCell.DisplayMode = item.isLongImage
-                    ? .longImage(cornerRadius: 8)
-                    : .single
-                let imageHeight = item.isLongImage
-                    ? ceil(imageWidth * 16 / 9)
-                    : ceil(imageWidth / aspectRatio)
-
+                let displayMode: DynamicImageCell.DisplayMode = item.isLongImage ? .longImage(cornerRadius: 8) : .single
+                let imageHeight = item.isLongImage ? ceil(imageWidth * 16 / 9) : ceil(imageWidth / aspectRatio)
                 HStack {
                     DynamicImageButton(
-                        image: item.image,
-                        previewItems: previewItems,
-                        previewItemID: item.id,
-                        previewGroup: previewGroup,
-                        displayMode: displayMode
-                    )
-                    .frame(width: imageWidth, height: imageHeight)
-                    .accessibilityLabel(accessibilityTitle(for: item.index))
-
+                        image: item.image, previewItems: previewItems, previewItemID: item.id,
+                        previewGroup: previewGroup, displayMode: displayMode
+                    ).frame(width: imageWidth, height: imageHeight).accessibilityLabel(
+                        accessibilityTitle(for: item.index))
                     Spacer(minLength: 0)
-                }
-                .padding(.horizontal, horizontalBleed)
-                .frame(width: fullWidth, height: imageHeight, alignment: .leading)
-                .padding(.horizontal, -horizontalBleed)
+                }.padding(.horizontal, horizontalBleed).frame(
+                    width: fullWidth, height: imageHeight, alignment: .leading
+                ).padding(.horizontal, -horizontalBleed)
             }
         }
     }
-
     private func accessibilityTitle(for index: Int) -> String {
         images.count > 1 ? "查看第 \(index + 1) 张图片，共 \(images.count) 张" : "查看图片"
     }

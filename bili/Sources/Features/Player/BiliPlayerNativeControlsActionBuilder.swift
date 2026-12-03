@@ -11,18 +11,13 @@ struct BiliPlayerNativeControlsActionBuilder {
     let prepareUserSeekWarmup: (Double, Bool) -> Void
     let resetPreparedScrubProgress: () -> Void
     var isFullscreenActiveOverride: Bool? = nil
-
     var actions: PlayerNativePlaybackControlsActions {
         PlayerNativePlaybackControlsActions(
             onScrubStart: { progress in
                 guard !viewModel.isTerminated else { return }
                 seekPreviewModel.beginScrub(
-                    api: seekPreviewAPI,
-                    context: seekPreviewContext,
-                    source: .nativeProgress,
-                    progress: progress,
-                    duration: resolvedDuration
-                )
+                    api: seekPreviewAPI, context: seekPreviewContext, source: .nativeProgress, progress: progress,
+                    duration: resolvedDuration)
                 visibilityActions.markInteraction(keepsVisible: true)
                 prepareUserSeekWarmup(progress, true)
                 viewModel.beginUserScrubInteraction(source: .nativeProgress)
@@ -44,10 +39,7 @@ struct BiliPlayerNativeControlsActionBuilder {
                 viewModel.seekAfterSliderCommit(to: progress)
                 resetPreparedScrubProgress()
                 visibilityActions.markInteraction()
-            },
-            onScrubCancelled: {
-                seekPreviewModel.endScrub()
-            },
+            }, onScrubCancelled: { seekPreviewModel.endScrub() },
             onTogglePlayback: {
                 guard !viewModel.isTerminated else { return }
                 visibilityActions.markInteraction()
@@ -71,11 +63,7 @@ struct BiliPlayerNativeControlsActionBuilder {
                 } else {
                     configuration.onRequestFullscreen?()
                 }
-            }
-        )
+            })
     }
-
-    private var resolvedDuration: TimeInterval {
-        viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0
-    }
+    private var resolvedDuration: TimeInterval { viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0 }
 }

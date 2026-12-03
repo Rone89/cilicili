@@ -1,113 +1,76 @@
 import Combine
 import XCTest
+
 @testable import bili
 
-@MainActor
-final class LiveRoomPlaybackLifecycleTests: XCTestCase {
+@MainActor final class LiveRoomPlaybackLifecycleTests: XCTestCase {
     func testNavigationStopTerminatesAndUnregistersLivePlayer() {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
         defer { coordinator.stopActivePlayback() }
-
         let defaultsName = "LiveRoomPlaybackLifecycleTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let viewModel = makeViewModel(defaults: defaults, keychainService: defaultsName)
         let player = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "直播生命周期测试",
-            referer: "https://live.bilibili.com/1"
-        )
+            videoURL: nil, audioURL: nil, title: "直播生命周期测试", referer: "https://live.bilibili.com/1")
         let surface = VideoSurfaceContainerView()
         player.attachSurface(surface, prefersNativePlaybackControls: false)
         player.play()
         viewModel.playerViewModel = player
-
         XCTAssertTrue(coordinator.isActive(player))
-
         viewModel.stopPlaybackForNavigation()
-
         XCTAssertNil(viewModel.playerViewModel)
         XCTAssertTrue(player.isTerminated)
         XCTAssertFalse(coordinator.isActive(player))
     }
-
     func testFormalPlaybackSessionFollowsLivePlayerReplacement() {
         let defaultsName = "LiveRoomPlaybackSessionTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let viewModel = makeViewModel(defaults: defaults, keychainService: defaultsName)
         let initialPlayer = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "直播会话初始播放器",
-            referer: "https://live.bilibili.com/1"
-        )
+            videoURL: nil, audioURL: nil, title: "直播会话初始播放器", referer: "https://live.bilibili.com/1")
         let replacementPlayer = PlayerStateViewModel(
-            videoURL: nil,
-            audioURL: nil,
-            title: "直播会话替换播放器",
-            referer: "https://live.bilibili.com/1"
-        )
-
+            videoURL: nil, audioURL: nil, title: "直播会话替换播放器", referer: "https://live.bilibili.com/1")
         viewModel.playerViewModel = initialPlayer
-
         XCTAssertTrue(viewModel.playbackSession.activePlayer === initialPlayer)
-
         viewModel.playerViewModel = replacementPlayer
-
         XCTAssertTrue(viewModel.playbackSession.activePlayer === replacementPlayer)
-
         viewModel.playbackSession.detach()
         initialPlayer.stop(reason: .navigation)
         replacementPlayer.stop(reason: .navigation)
     }
-
     func testPlaybackDiagnosticsPresentationResetsWithNavigation() {
         let defaultsName = "LiveRoomPlaybackDiagnosticsPresentationTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let viewModel = makeViewModel(defaults: defaults, keychainService: defaultsName)
-
         XCTAssertFalse(viewModel.isShowingLivePlaybackDiagnostics)
-
         viewModel.showLivePlaybackDiagnostics()
-
         XCTAssertTrue(viewModel.isShowingLivePlaybackDiagnostics)
-
         viewModel.stopPlaybackForNavigation()
-
         XCTAssertFalse(viewModel.isShowingLivePlaybackDiagnostics)
     }
-
     func testDanmakuSettingsPresentationAndUpdatesResetWithNavigation() {
         let defaultsName = "LiveRoomDanmakuSettingsPresentationTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let viewModel = makeViewModel(defaults: defaults, keychainService: defaultsName)
-
         XCTAssertFalse(viewModel.isShowingLiveDanmakuSettings)
-
         viewModel.showLiveDanmakuSettings()
-
         XCTAssertTrue(viewModel.isShowingLiveDanmakuSettings)
-
         var settings = viewModel.danmakuSettings
         settings.danmakuKit.fontScale = 1.2
         settings.hidesInPortrait = false
         viewModel.updateDanmakuSettings(settings)
-
         XCTAssertEqual(viewModel.danmakuSettings.danmakuKit.fontScale, 1.2, accuracy: 0.001)
         XCTAssertFalse(viewModel.danmakuSettings.hidesInPortrait)
         XCTAssertEqual(viewModel.liveDanmakuRenderStore.settings.danmakuKit.fontScale, 1.2, accuracy: 0.001)
         XCTAssertFalse(viewModel.liveDanmakuRenderStore.settings.hidesInPortrait)
-
         viewModel.stopPlaybackForNavigation()
-
         XCTAssertFalse(viewModel.isShowingLiveDanmakuSettings)
     }
-
     func testDanmakuToggleKeepsPreferenceVideoOverlayAndChatInSync() {
         let defaultsName = "LiveRoomDanmakuToggleTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
@@ -116,106 +79,71 @@ final class LiveRoomPlaybackLifecycleTests: XCTestCase {
         XCTAssertTrue(viewModel.isDanmakuEnabled)
         viewModel.libraryStore.setDanmakuEnabled(false)
         let chat = LiveRoomChatTimelineState(
-            store: viewModel.liveDanmakuRenderStore,
-            rotationState: viewModel.liveRotationSurfaceAlignmentState
-        )
-
+            store: viewModel.liveDanmakuRenderStore, rotationState: viewModel.liveRotationSurfaceAlignmentState)
         for expected in [true, false] {
             chat.setUpdatesDeferred(true)
             viewModel.toggleDanmaku()
             chat.setUpdatesDeferred(false)
-
             XCTAssertEqual(viewModel.libraryStore.danmakuEnabled, expected)
             XCTAssertEqual(viewModel.isDanmakuEnabled, expected)
             XCTAssertEqual(viewModel.liveDanmakuRenderStore.isEnabled, expected)
             XCTAssertEqual(chat.snapshot.isEnabled, expected)
         }
-
         chat.setUpdatesDeferred(true)
         viewModel.setDanmakuEnabled(true)
         viewModel.setDanmakuEnabled(true)
         chat.setUpdatesDeferred(false)
-
         XCTAssertTrue(chat.snapshot.isEnabled)
         XCTAssertTrue(makeViewModel(defaults: defaults, keychainService: defaultsName).isDanmakuEnabled)
     }
-
     func testLiveListenModeToggleRequestsOnlyAudioSwitchesModeAndResetsOnExit() async throws {
         let defaultsName = "LiveRoomListenModeTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
         defer { defaults.removePersistentDomain(forName: defaultsName) }
-
         let lock = NSLock()
         var capturedQueries: [[String: String]] = []
         LiveRoomListenModeStubURLProtocol.requestHandler = { request in
             let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
             let query = Dictionary(
-                (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
-                uniquingKeysWith: { _, new in new }
-            )
+                (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, new in new })
             lock.withLock { capturedQueries.append(query) }
-
             let isAudioOnly = query["only_audio"] == "1"
-            let streamURL = isAudioOnly
-                ? "https://example.com/live-audio-only.m3u8"
-                : "https://example.com/live-video.m3u8"
+            let streamURL =
+                isAudioOnly ? "https://example.com/live-audio-only.m3u8" : "https://example.com/live-video.m3u8"
             let body = """
-            {"code":0,"data":{"playurl_info":{"playurl":{"g_qn_desc":[{"qn":400,"desc":"蓝光"}],"stream":[{"protocol_name":"http_hls","format":[{"format_name":"ts","codec":[{"codec_name":"avc","current_qn":400,"accept_qn":[400],"base_url":"/live.m3u8","url_info":[{"host":"https://example.com","extra":"?mode=\(isAudioOnly ? "audio" : "video")"}]}]}]}]}}}}
-            """
+                {"code":0,"data":{"playurl_info":{"playurl":{"g_qn_desc":[{"qn":400,"desc":"蓝光"}],"stream":[{"protocol_name":"http_hls","format":[{"format_name":"ts","codec":[{"codec_name":"avc","current_qn":400,"accept_qn":[400],"base_url":"/live.m3u8","url_info":[{"host":"https://example.com","extra":"?mode=\(isAudioOnly ? "audio" : "video")"}]}]}]}]}}}}
+                """
             let url = URL(string: streamURL)!
-            let response = HTTPURLResponse(url: request.url ?? url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let response = HTTPURLResponse(
+                url: request.url ?? url, statusCode: 200, httpVersion: nil, headerFields: nil)!
             return (response, Data(body.utf8))
         }
         defer { LiveRoomListenModeStubURLProtocol.requestHandler = nil }
-
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LiveRoomListenModeStubURLProtocol.self]
         let session = URLSession(configuration: config)
         let libraryStore = LibraryStore(userDefaults: defaults)
         let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
         let api = BiliAPIClient(
-            session: session,
-            sessionStore: sessionStore,
-            libraryStore: libraryStore,
-            homeRecommendDiagnosticsStore: .shared
-        )
+            session: session, sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared)
         let room = LiveRoom(
-            roomID: 7788,
-            title: "听直播测试间",
-            uname: "主播甲",
-            uid: 88,
-            face: nil,
-            cover: "https://example.com/cover.jpg",
-            keyframe: nil,
-            online: 500,
-            areaName: "电台",
-            parentAreaName: "娱乐",
-            liveStatus: 1
-        )
+            roomID: 7788, title: "听直播测试间", uname: "主播甲", uid: 88, face: nil, cover: "https://example.com/cover.jpg",
+            keyframe: nil, online: 500, areaName: "电台", parentAreaName: "娱乐", liveStatus: 1)
         let viewModel = LiveRoomViewModel(seedRoom: room, api: api, libraryStore: libraryStore)
         let initialPlayer = PlayerStateViewModel(
-            videoURL: URL(string: "https://example.com/initial.m3u8"),
-            audioURL: nil,
-            title: room.title,
-            referer: "https://live.bilibili.com/7788",
-            isLiveStream: true,
-            isLiveHLS: true
-        )
+            videoURL: URL(string: "https://example.com/initial.m3u8"), audioURL: nil, title: room.title,
+            referer: "https://live.bilibili.com/7788", isLiveStream: true, isLiveHLS: true)
         viewModel.playerViewModel = initialPlayer
         var exitFullscreenCallCount = 0
-        viewModel.onRequestExitFullscreenForListenMode = {
-            exitFullscreenCallCount += 1
-        }
-
+        viewModel.onRequestExitFullscreenForListenMode = { exitFullscreenCallCount += 1 }
         viewModel.toggleLiveListenMode()
         XCTAssertTrue(viewModel.isLiveListenModeEnabled)
         XCTAssertEqual(exitFullscreenCallCount, 1)
-
         let audioDeadline = Date().addingTimeInterval(3)
-        while (viewModel.isSwitchingLiveListenMode || viewModel.playerViewModel === initialPlayer) && Date() < audioDeadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-
+        while (viewModel.isSwitchingLiveListenMode || viewModel.playerViewModel === initialPlayer)
+            && Date() < audioDeadline
+        { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertTrue(initialPlayer.isTerminated)
         let audioPlayer = try XCTUnwrap(viewModel.playerViewModel)
         XCTAssertEqual(audioPlayer.playbackContentMode, .audioOnly)
@@ -226,15 +154,12 @@ final class LiveRoomPlaybackLifecycleTests: XCTestCase {
         XCTAssertTrue(audioPlayer.shouldContinuePlaybackInBackgroundForLifecycle)
         XCTAssertFalse(audioPlayer.isEligibleForExitPictureInPicture)
         XCTAssertTrue(lock.withLock { capturedQueries.contains(where: { $0["only_audio"] == "1" }) })
-
         viewModel.toggleLiveListenMode()
         XCTAssertFalse(viewModel.isLiveListenModeEnabled)
-
         let videoDeadline = Date().addingTimeInterval(3)
-        while (viewModel.isSwitchingLiveListenMode || viewModel.playerViewModel === audioPlayer) && Date() < videoDeadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-
+        while (viewModel.isSwitchingLiveListenMode || viewModel.playerViewModel === audioPlayer)
+            && Date() < videoDeadline
+        { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertTrue(audioPlayer.isTerminated)
         let videoPlayer = try XCTUnwrap(viewModel.playerViewModel)
         XCTAssertEqual(videoPlayer.playbackContentMode, .video)
@@ -242,98 +167,58 @@ final class LiveRoomPlaybackLifecycleTests: XCTestCase {
         XCTAssertNotNil(videoPlayer.videoStreamURL)
         XCTAssertNil(videoPlayer.audioStreamURL)
         XCTAssertTrue(videoPlayer.videoStreamURL?.absoluteString.contains("mode=video") == true)
-
         viewModel.stopPlaybackForNavigation()
         XCTAssertFalse(viewModel.isLiveListenModeEnabled)
         XCTAssertFalse(viewModel.isSwitchingLiveListenMode)
     }
-
     func testLiveRoomViewModelHolderPublishesPortraitPlaybackSettingsPresentationChanges() async {
         let defaultsName = "LiveRoomHolderSettingsSheetTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
         defer { defaults.removePersistentDomain(forName: defaultsName) }
-
         let libraryStore = LibraryStore(userDefaults: defaults)
         let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
         let api = BiliAPIClient(
-            session: URLSession(configuration: .ephemeral),
-            sessionStore: sessionStore,
-            libraryStore: libraryStore,
-            homeRecommendDiagnosticsStore: .shared
-        )
+            session: URLSession(configuration: .ephemeral), sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared)
         let room = LiveRoom(
-            roomID: 99,
-            title: "直播未全屏设置弹窗测试",
-            uname: "测试主播",
-            uid: 1,
-            face: nil,
-            cover: nil,
-            keyframe: nil,
-            online: nil,
-            areaName: nil,
-            parentAreaName: nil,
-            liveStatus: 1
-        )
+            roomID: 99, title: "直播未全屏设置弹窗测试", uname: "测试主播", uid: 1, face: nil, cover: nil, keyframe: nil, online: nil,
+            areaName: nil, parentAreaName: nil, liveStatus: 1)
         let holder = LiveRoomViewModelHolder()
         holder.configure(room: room, api: api, libraryStore: libraryStore)
         let viewModel = try? XCTUnwrap(holder.viewModel)
         XCTAssertNotNil(viewModel)
         guard let viewModel else { return }
-
         var changeCount = 0
-        let cancellable = holder.objectWillChange.sink { _ in
-            changeCount += 1
-        }
+        let cancellable = holder.objectWillChange.sink { _ in changeCount += 1 }
         defer { cancellable.cancel() }
-
         viewModel.isShowingPortraitPlaybackSettings = true
         await Task.yield()
         await Task.yield()
         XCTAssertEqual(changeCount, 1)
         XCTAssertTrue(holder.viewModel?.isShowingPortraitPlaybackSettings == true)
-
         viewModel.isShowingPortraitPlaybackSettings = false
         await Task.yield()
         await Task.yield()
         XCTAssertEqual(changeCount, 2)
         XCTAssertTrue(holder.viewModel?.isShowingPortraitPlaybackSettings == false)
     }
-
     private func makeViewModel(defaults: UserDefaults, keychainService: String) -> LiveRoomViewModel {
         let libraryStore = LibraryStore(userDefaults: defaults)
         let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: keychainService))
         let api = BiliAPIClient(
-            session: URLSession(configuration: .ephemeral),
-            sessionStore: sessionStore,
-            libraryStore: libraryStore,
-            homeRecommendDiagnosticsStore: .shared
-        )
+            session: URLSession(configuration: .ephemeral), sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared)
         return LiveRoomViewModel(
             seedRoom: LiveRoom(
-                roomID: 1,
-                title: "测试直播间",
-                uname: "测试主播",
-                uid: 1,
-                face: nil,
-                cover: nil,
-                keyframe: nil,
-                online: nil,
-                areaName: nil,
-                parentAreaName: nil,
-                liveStatus: 1
-            ),
-            api: api,
-            libraryStore: libraryStore
-        )
+                roomID: 1, title: "测试直播间", uname: "测试主播", uid: 1, face: nil, cover: nil, keyframe: nil, online: nil,
+                areaName: nil, parentAreaName: nil, liveStatus: 1), api: api, libraryStore: libraryStore)
     }
 }
 
 private final class LiveRoomListenModeStubURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
-
     override class func canInit(with _: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
     override func startLoading() {
         guard let handler = Self.requestHandler else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -344,10 +229,7 @@ private final class LiveRoomListenModeStubURLProtocol: URLProtocol, @unchecked S
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
-        }
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
     }
-
     override func stopLoading() {}
 }

@@ -5,33 +5,26 @@ nonisolated struct PgcSeasonRoute: Hashable, Identifiable {
     let episodeID: Int?
     let title: String
     let cover: String?
-
     var id: String { "season:\(seasonID ?? 0):episode:\(episodeID ?? 0)" }
-
     // A known episode can open the player shell before its playable CID is resolved.
     var episodeSeedVideo: VideoItem? {
         guard let episodeID, episodeID > 0 else { return nil }
         return VideoItem(
-            bvid: "ep\(episodeID)", aid: nil, title: title, pic: cover, desc: nil,
-            duration: nil, pubdate: nil, owner: nil, stat: nil, cid: nil,
-            pages: nil, dimension: nil, pgcSeasonID: seasonID, pgcEpisodeID: episodeID
-        )
+            bvid: "ep\(episodeID)", aid: nil, title: title, pic: cover, desc: nil, duration: nil, pubdate: nil,
+            owner: nil, stat: nil, cid: nil, pages: nil, dimension: nil, pgcSeasonID: seasonID, pgcEpisodeID: episodeID)
     }
-
     init(seasonID: Int, title: String, cover: String?) {
         self.seasonID = seasonID
         self.episodeID = nil
         self.title = title
         self.cover = cover?.normalizedBiliURL()
     }
-
     init(episodeID: Int, seasonID: Int?, title: String, cover: String?) {
         self.episodeID = episodeID
         self.seasonID = seasonID
         self.title = title
         self.cover = cover?.normalizedBiliURL()
     }
-
     func playbackEpisode(in season: PgcSeasonInfo) -> PgcEpisode? {
         guard let episodeID else { return season.preferredPlaybackEpisode }
         // An unavailable requested episode must never silently play another episode.
@@ -39,7 +32,6 @@ nonisolated struct PgcSeasonRoute: Hashable, Identifiable {
             ($0.epID ?? $0.idValue) == episodeID && $0.videoItem(in: season) != nil
         }
     }
-
     init?(media: SearchMediaItem) {
         guard let seasonID = media.seasonID else { return nil }
         self.seasonID = seasonID
@@ -51,7 +43,6 @@ nonisolated struct PgcSeasonRoute: Hashable, Identifiable {
 
 enum PgcEpisodePlaybackError: LocalizedError {
     case unavailable
-
     var errorDescription: String? { "该分集不可播放或已失效" }
 }
 
@@ -69,7 +60,6 @@ nonisolated struct PgcSeasonInfo: Decodable, Hashable, Sendable {
     let stat: PgcSeasonStat?
     let upInfo: PgcUpInfo?
     let userStatus: PgcUserStatus?
-
     enum CodingKeys: String, CodingKey {
         case title, subtitle, cover, evaluate, episodes, rating, stat
         case sections = "section"
@@ -79,21 +69,10 @@ nonisolated struct PgcSeasonInfo: Decodable, Hashable, Sendable {
         case upInfo = "up_info"
         case userStatus = "user_status"
     }
-
     init(
-        seasonID: Int?,
-        mediaID: Int?,
-        title: String?,
-        seasonTitle: String?,
-        subtitle: String?,
-        cover: String?,
-        evaluate: String?,
-        episodes: [PgcEpisode],
-        sections: [PgcEpisodeSection],
-        rating: PgcRating?,
-        stat: PgcSeasonStat?,
-        upInfo: PgcUpInfo?,
-        userStatus: PgcUserStatus?
+        seasonID: Int?, mediaID: Int?, title: String?, seasonTitle: String?, subtitle: String?, cover: String?,
+        evaluate: String?, episodes: [PgcEpisode], sections: [PgcEpisodeSection], rating: PgcRating?,
+        stat: PgcSeasonStat?, upInfo: PgcUpInfo?, userStatus: PgcUserStatus?
     ) {
         self.seasonID = seasonID
         self.mediaID = mediaID
@@ -109,7 +88,6 @@ nonisolated struct PgcSeasonInfo: Decodable, Hashable, Sendable {
         self.upInfo = upInfo
         self.userStatus = userStatus
     }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         seasonID = container.pgcDecodeLossyIntIfPresent(forKey: .seasonID)
@@ -126,37 +104,19 @@ nonisolated struct PgcSeasonInfo: Decodable, Hashable, Sendable {
         upInfo = try container.decodeIfPresent(PgcUpInfo.self, forKey: .upInfo)
         userStatus = try container.decodeIfPresent(PgcUserStatus.self, forKey: .userStatus)
     }
-
     var displayTitle: String {
-        seasonTitle?.removingHTMLTags().pgcTrimmedNonEmpty
-            ?? title?.removingHTMLTags().pgcTrimmedNonEmpty
-            ?? "番剧"
+        seasonTitle?.removingHTMLTags().pgcTrimmedNonEmpty ?? title?.removingHTMLTags().pgcTrimmedNonEmpty ?? "番剧"
     }
-
-    var normalizedCover: String? {
-        cover?.normalizedBiliURL()
-    }
-
+    var normalizedCover: String? { cover?.normalizedBiliURL() }
     var owner: VideoOwner? {
         guard let upInfo else { return nil }
-        return VideoOwner(
-            mid: upInfo.mid ?? 0,
-            name: upInfo.name ?? "番剧",
-            face: upInfo.avatar?.normalizedBiliURL()
-        )
+        return VideoOwner(mid: upInfo.mid ?? 0, name: upInfo.name ?? "番剧", face: upInfo.avatar?.normalizedBiliURL())
     }
-
     var continueWatchingEpisode: PgcEpisode? {
         guard let lastEpID = userStatus?.progress?.lastEpID else { return nil }
-        return allPlayableEpisodes.first { episode in
-            episode.epID == lastEpID || episode.idValue == lastEpID
-        }
+        return allPlayableEpisodes.first { episode in episode.epID == lastEpID || episode.idValue == lastEpID }
     }
-
-    var preferredPlaybackEpisode: PgcEpisode? {
-        continueWatchingEpisode ?? allPlayableEpisodes.first
-    }
-
+    var preferredPlaybackEpisode: PgcEpisode? { continueWatchingEpisode ?? allPlayableEpisodes.first }
     var allPlayableEpisodes: [PgcEpisode] {
         var seen = Set<Int>()
         return (episodes + sections.flatMap(\.episodes)).filter { episode in
@@ -164,65 +124,36 @@ nonisolated struct PgcSeasonInfo: Decodable, Hashable, Sendable {
             return seen.insert(episode.id).inserted
         }
     }
-
-    var selectableEpisodes: [PgcEpisode] {
-        episodes.isEmpty ? allPlayableEpisodes : episodes
-    }
-
+    var selectableEpisodes: [PgcEpisode] { episodes.isEmpty ? allPlayableEpisodes : episodes }
     func withFallbackSeasonID(_ fallbackSeasonID: Int) -> PgcSeasonInfo {
         guard seasonID == nil else { return self }
         return PgcSeasonInfo(
-            seasonID: fallbackSeasonID,
-            mediaID: mediaID,
-            title: title,
-            seasonTitle: seasonTitle,
-            subtitle: subtitle,
-            cover: cover,
-            evaluate: evaluate,
-            episodes: episodes,
-            sections: sections,
-            rating: rating,
-            stat: stat,
-            upInfo: upInfo,
-            userStatus: userStatus
-        )
+            seasonID: fallbackSeasonID, mediaID: mediaID, title: title, seasonTitle: seasonTitle, subtitle: subtitle,
+            cover: cover, evaluate: evaluate, episodes: episodes, sections: sections, rating: rating, stat: stat,
+            upInfo: upInfo, userStatus: userStatus)
     }
-
     func relatedEpisodeVideoItems(excluding detail: VideoItem, limit: Int) -> [VideoItem] {
         let currentEpisodeID = detail.pgcEpisodeID
         let currentCID = detail.cid
         let currentBVID = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-        return allPlayableEpisodes
-            .filter { episode in
-                if let currentEpisodeID,
-                   episode.epID == currentEpisodeID || episode.idValue == currentEpisodeID {
-                    return false
-                }
-                if let currentCID, episode.cid == currentCID {
-                    return false
-                }
-                if let bvid = episode.bvid?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !bvid.isEmpty,
-                   bvid == currentBVID {
-                    return false
-                }
-                return true
+        return allPlayableEpisodes.filter { episode in
+            if let currentEpisodeID, episode.epID == currentEpisodeID || episode.idValue == currentEpisodeID {
+                return false
             }
-            .compactMap { episode in
-                episode.videoItem(in: self, recommendReason: "同番剧")
+            if let currentCID, episode.cid == currentCID { return false }
+            if let bvid = episode.bvid?.trimmingCharacters(in: .whitespacesAndNewlines), !bvid.isEmpty,
+                bvid == currentBVID
+            {
+                return false
             }
-            .prefix(limit)
-            .map { $0 }
+            return true
+        }.compactMap { episode in episode.videoItem(in: self, recommendReason: "同番剧") }.prefix(limit).map { $0 }
     }
 }
 
 nonisolated struct PgcEpisodeSection: Decodable, Hashable, Sendable {
     let episodes: [PgcEpisode]
-
-    enum CodingKeys: String, CodingKey {
-        case episodes
-    }
-
+    enum CodingKeys: String, CodingKey { case episodes }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         episodes = try container.decodeIfPresent([PgcEpisode].self, forKey: .episodes) ?? []
@@ -243,7 +174,6 @@ nonisolated struct PgcEpisode: Decodable, Hashable, Identifiable, Sendable {
     let duration: Int?
     let pubTime: Int?
     let dimension: VideoDimension?
-
     enum CodingKeys: String, CodingKey {
         case aid, bvid, cid, title, cover, badge, duration, dimension
         case idValue = "id"
@@ -253,11 +183,7 @@ nonisolated struct PgcEpisode: Decodable, Hashable, Identifiable, Sendable {
         case pubTime = "pub_time"
         case releaseDate = "release_date"
     }
-
-    var id: Int {
-        epID ?? idValue ?? cid ?? aid ?? 0
-    }
-
+    var id: Int { epID ?? idValue ?? cid ?? aid ?? 0 }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         idValue = container.pgcDecodeLossyIntIfPresent(forKey: .idValue)
@@ -271,66 +197,37 @@ nonisolated struct PgcEpisode: Decodable, Hashable, Identifiable, Sendable {
         cover = container.pgcDecodeLossyStringIfPresent(forKey: .cover)
         badge = container.pgcDecodeLossyStringIfPresent(forKey: .badge)
         duration = container.pgcDecodeLossyIntIfPresent(forKey: .duration)
-        pubTime = container.pgcDecodeLossyIntIfPresent(forKey: .pubTime)
+        pubTime =
+            container.pgcDecodeLossyIntIfPresent(forKey: .pubTime)
             ?? container.pgcDecodeLossyIntIfPresent(forKey: .releaseDate)
         dimension = try container.decodeIfPresent(VideoDimension.self, forKey: .dimension)
     }
-
     var displayTitle: String {
         let titleText = title?.removingHTMLTags().pgcTrimmedNonEmpty
         let longTitleText = longTitle?.removingHTMLTags().pgcTrimmedNonEmpty
-        if let titleText, let longTitleText {
-            return "\(titleText) \(longTitleText)"
-        }
-        return longTitleText
-            ?? showTitle?.removingHTMLTags().pgcTrimmedNonEmpty
-            ?? titleText
-            ?? "分集"
+        if let titleText, let longTitleText { return "\(titleText) \(longTitleText)" }
+        return longTitleText ?? showTitle?.removingHTMLTags().pgcTrimmedNonEmpty ?? titleText ?? "分集"
     }
-
     var durationSeconds: Int? {
         guard let duration, duration > 0 else { return nil }
         return duration > 10_000 ? duration / 1000 : duration
     }
-
     func videoItem(in season: PgcSeasonInfo, recommendReason: String? = nil) -> VideoItem? {
         guard let cid, cid > 0 else { return nil }
         let episodeID = epID ?? idValue
         let seasonID = season.seasonID
-        let routeID = bvid?.pgcTrimmedNonEmpty
-            ?? episodeID.map { "ep\($0)" }
-            ?? "pgc-\(seasonID ?? 0)-\(cid)"
+        let routeID = bvid?.pgcTrimmedNonEmpty ?? episodeID.map { "ep\($0)" } ?? "pgc-\(seasonID ?? 0)-\(cid)"
         return VideoItem(
-            bvid: routeID,
-            aid: aid,
-            title: displayTitle,
-            pic: cover?.normalizedBiliURL() ?? season.normalizedCover,
-            desc: season.evaluate?.removingHTMLTags(),
-            duration: durationSeconds,
-            pubdate: pubTime,
-            owner: season.owner,
-            stat: season.stat?.videoStat,
-            cid: cid,
-            pages: [
-                VideoPage(
-                    cid: cid,
-                    page: 1,
-                    part: displayTitle,
-                    duration: durationSeconds,
-                    dimension: dimension
-                )
-            ],
-            dimension: dimension,
-            recommendReason: recommendReason,
-            pgcSeasonID: seasonID,
-            pgcEpisodeID: episodeID
-        )
+            bvid: routeID, aid: aid, title: displayTitle, pic: cover?.normalizedBiliURL() ?? season.normalizedCover,
+            desc: season.evaluate?.removingHTMLTags(), duration: durationSeconds, pubdate: pubTime, owner: season.owner,
+            stat: season.stat?.videoStat, cid: cid,
+            pages: [VideoPage(cid: cid, page: 1, part: displayTitle, duration: durationSeconds, dimension: dimension)],
+            dimension: dimension, recommendReason: recommendReason, pgcSeasonID: seasonID, pgcEpisodeID: episodeID)
     }
 }
 
 nonisolated struct PgcRating: Decodable, Hashable, Sendable {
     let score: Double?
-
     var displayScore: String? {
         guard let score else { return nil }
         return String(format: "%.1f", score)
@@ -343,27 +240,14 @@ nonisolated struct PgcSeasonStat: Decodable, Hashable, Sendable {
     let likes: Int?
     let coins: Int?
     let favorite: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case views, reply, likes, coins, favorite
-    }
-
-    var videoStat: VideoStat {
-        VideoStat(
-            view: views,
-            reply: reply,
-            like: likes,
-            coin: coins,
-            favorite: favorite
-        )
-    }
+    enum CodingKeys: String, CodingKey { case views, reply, likes, coins, favorite }
+    var videoStat: VideoStat { VideoStat(view: views, reply: reply, like: likes, coin: coins, favorite: favorite) }
 }
 
 nonisolated struct PgcUpInfo: Decodable, Hashable, Sendable {
     let mid: Int?
     let name: String?
     let avatar: String?
-
     enum CodingKeys: String, CodingKey {
         case mid, avatar
         case name = "uname"
@@ -377,51 +261,32 @@ nonisolated struct PgcUserStatus: Decodable, Hashable, Sendable {
 
 nonisolated struct PgcUserProgress: Decodable, Hashable, Sendable {
     let lastEpID: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case lastEpID = "last_ep_id"
-    }
+    enum CodingKeys: String, CodingKey { case lastEpID = "last_ep_id" }
 }
 
 nonisolated struct PgcPlayURLResult: Decodable, Sendable {
     let videoInfo: PlayURLData?
-
-    enum CodingKeys: String, CodingKey {
-        case videoInfo = "video_info"
-    }
+    enum CodingKeys: String, CodingKey { case videoInfo = "video_info" }
 }
 
-private extension String {
-    nonisolated var pgcTrimmedNonEmpty: String? {
+extension String {
+    fileprivate nonisolated var pgcTrimmedNonEmpty: String? {
         let value = trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
     }
 }
 
-private extension KeyedDecodingContainer {
-    nonisolated func pgcDecodeLossyIntIfPresent(forKey key: Key) -> Int? {
-        if let value = try? decodeIfPresent(Int.self, forKey: key) {
-            return value
-        }
-        if let value = try? decodeIfPresent(Double.self, forKey: key) {
-            return Int(value)
-        }
-        if let value = try? decodeIfPresent(String.self, forKey: key) {
-            return Int(value)
-        }
+extension KeyedDecodingContainer {
+    fileprivate nonisolated func pgcDecodeLossyIntIfPresent(forKey key: Key) -> Int? {
+        if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(value) }
+        if let value = try? decodeIfPresent(String.self, forKey: key) { return Int(value) }
         return nil
     }
-
-    nonisolated func pgcDecodeLossyStringIfPresent(forKey key: Key) -> String? {
-        if let value = try? decodeIfPresent(String.self, forKey: key) {
-            return value
-        }
-        if let value = try? decodeIfPresent(Int.self, forKey: key) {
-            return String(value)
-        }
-        if let value = try? decodeIfPresent(Double.self, forKey: key) {
-            return String(format: "%.3f", value)
-        }
+    fileprivate nonisolated func pgcDecodeLossyStringIfPresent(forKey key: Key) -> String? {
+        if let value = try? decodeIfPresent(String.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(Int.self, forKey: key) { return String(value) }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return String(format: "%.3f", value) }
         return nil
     }
 }

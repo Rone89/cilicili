@@ -15,23 +15,10 @@ extension HomeFeedCachedVideo {
         recommendReason = video.recommendReason
         recommendationFeedback = video.recommendationFeedback
     }
-
     nonisolated var videoItem: VideoItem {
         VideoItem(
-            bvid: bvid,
-            aid: aid,
-            title: title,
-            pic: pic,
-            desc: desc,
-            duration: duration,
-            pubdate: pubdate,
-            owner: owner?.videoOwner,
-            stat: stat?.videoStat,
-            cid: cid,
-            pages: nil,
-            dimension: nil,
-            recommendReason: recommendReason,
-            recommendationFeedback: recommendationFeedback
-        )
+            bvid: bvid, aid: aid, title: title, pic: pic, desc: desc, duration: duration, pubdate: pubdate,
+            owner: owner?.videoOwner, stat: stat?.videoStat, cid: cid, pages: nil, dimension: nil,
+            recommendReason: recommendReason, recommendationFeedback: recommendationFeedback)
     }
 }

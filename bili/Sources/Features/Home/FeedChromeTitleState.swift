@@ -10,10 +10,8 @@ import SwiftUI
 final class FeedChromeTitleState: ObservableObject {
     static let fadeDistance: CGFloat = 44
     static let slideDistance: CGFloat = 24
-
     @Published private(set) var progress: CGFloat = 0
     private var restingInsetsTop: CGFloat = 0
-
     /// - Parameters:
     ///   - scrollSum: `contentOffset.y + contentInsets.top` (0 at resting top).
     ///   - insetsTop: the scroll view's current top content inset.
@@ -24,9 +22,7 @@ final class FeedChromeTitleState: ObservableObject {
         // as a downward scroll and would flicker the title out. Track the
         // resting inset and treat any inflation above it as refresh activity,
         // freezing the title visible until the inset settles back.
-        if restingInsetsTop == 0 || scrollSum <= 0.5 {
-            restingInsetsTop = insetsTop
-        }
+        if restingInsetsTop == 0 || scrollSum <= 0.5 { restingInsetsTop = insetsTop }
         let insetInflatedByRefresh = insetsTop > restingInsetsTop + 1
         if isRefreshing || insetInflatedByRefresh {
             if progress != 0 { progress = 0 }
@@ -36,20 +32,16 @@ final class FeedChromeTitleState: ObservableObject {
         guard abs(next - progress) >= 0.01 else { return }
         progress = next
     }
-
     func reset() {
         guard progress != 0 else { return }
         progress = 0
     }
-
     static func progress(forContentOffsetY offset: CGFloat) -> CGFloat {
         min(max(offset, 0), fadeDistance) / fadeDistance
     }
 }
 
-private struct FeedChromeTitleStateKey: EnvironmentKey {
-    static let defaultValue: FeedChromeTitleState? = nil
-}
+private struct FeedChromeTitleStateKey: EnvironmentKey { static let defaultValue: FeedChromeTitleState? = nil }
 
 extension EnvironmentValues {
     /// Optional so previews, fixtures and non-feed hosts do not need to
@@ -60,9 +52,7 @@ extension EnvironmentValues {
     }
 }
 
-private struct IsRootTabContentKey: EnvironmentKey {
-    static let defaultValue = false
-}
+private struct IsRootTabContentKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// True when the view is the root of a bottom-tab navigation stack (rather

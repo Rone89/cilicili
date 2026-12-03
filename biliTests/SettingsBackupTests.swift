@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import bili
 
 final class SettingsBackupTests: XCTestCase {
@@ -8,7 +9,6 @@ final class SettingsBackupTests: XCTestCase {
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, suiteName)
     }
-
     func testKeyFilterIncludesPreferencesAndBlocksCredentialsAndCaches() {
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.appearance.mode.v1"))
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.playback.sponsorBlockEnabled.v1"))
@@ -16,7 +16,6 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.playback.cdnProbeRefreshPolicy.v1"))
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.home.blockedUPNames.v1"))
         XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey("cc.bili.content.blockedCommentKeywords.v1"))
-
         XCTAssertFalse(SettingsBackupKeyFilter.isEligibleKey("AppleLanguages"))
         XCTAssertFalse(SettingsBackupKeyFilter.isEligibleKey("cc.bili.auth.cookie.v1"))
         XCTAssertFalse(SettingsBackupKeyFilter.isEligibleKey("cc.bili.account.token"))
@@ -29,7 +28,6 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertFalse(SettingsBackupKeyFilter.isEligibleKey("cc.bili.home.snapshot.recommend.guest-false"))
         XCTAssertFalse(SettingsBackupKeyFilter.isEligibleKey("cc.bili.appearance.tintColorDefaultToneMigration.v2"))
     }
-
     func testRoundTripPreservesAllSupportedTypesIncludingBoolVsInt() throws {
         let (sourceDefaults, sourceSuite) = makeIsolatedDefaults()
         let (destDefaults, destSuite) = makeIsolatedDefaults()
@@ -37,7 +35,6 @@ final class SettingsBackupTests: XCTestCase {
             sourceDefaults.removePersistentDomain(forName: sourceSuite)
             destDefaults.removePersistentDomain(forName: destSuite)
         }
-
         let payloadData = Data([0x01, 0x02, 0xAB])
         sourceDefaults.set(true, forKey: "cc.bili.playback.sponsorBlockEnabled.v1")
         sourceDefaults.set(false, forKey: "cc.bili.privacy.incognitoModeEnabled.v1")
@@ -48,22 +45,15 @@ final class SettingsBackupTests: XCTestCase {
         sourceDefaults.set([10, 20], forKey: "cc.bili.test.intArray.v1")
         sourceDefaults.set(["123": "Tester"], forKey: "cc.bili.home.blockedUPNames.v1")
         sourceDefaults.set(payloadData, forKey: "cc.bili.test.binary.v1")
-
-        let archive = SettingsBackupService.exportArchive(
-            from: sourceDefaults,
-            appVersion: "2.0",
-            buildNumber: "345"
-        )
+        let archive = SettingsBackupService.exportArchive(from: sourceDefaults, appVersion: "2.0", buildNumber: "345")
         XCTAssertEqual(archive.entries["cc.bili.playback.sponsorBlockEnabled.v1"], .bool(true))
         XCTAssertEqual(archive.entries["cc.bili.privacy.incognitoModeEnabled.v1"], .bool(false))
         XCTAssertEqual(archive.entries["cc.bili.playback.preferredVideoQuality.v1"], .int(1))
         XCTAssertEqual(archive.entries["cc.bili.playback.defaultPlaybackRate.v1"], .double(1.25))
         XCTAssertEqual(archive.entries["cc.bili.appearance.mode.v1"], .string("dark"))
-
         let json = try SettingsBackupService.encodeJSON(archive)
         let decoded = try SettingsBackupService.decodeJSON(json)
         let appliedCount = try SettingsBackupService.importArchive(decoded, into: destDefaults)
-
         XCTAssertEqual(appliedCount, 9)
         XCTAssertEqual(destDefaults.object(forKey: "cc.bili.playback.sponsorBlockEnabled.v1") as? Bool, true)
         XCTAssertEqual(destDefaults.object(forKey: "cc.bili.privacy.incognitoModeEnabled.v1") as? Bool, false)
@@ -72,67 +62,49 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(destDefaults.string(forKey: "cc.bili.appearance.mode.v1"), "dark")
         XCTAssertEqual(destDefaults.stringArray(forKey: "cc.bili.content.blockedCommentKeywords.v1"), ["ad", "promo"])
         XCTAssertEqual(destDefaults.array(forKey: "cc.bili.test.intArray.v1") as? [Int], [10, 20])
-        XCTAssertEqual(destDefaults.dictionary(forKey: "cc.bili.home.blockedUPNames.v1") as? [String: String], ["123": "Tester"])
+        XCTAssertEqual(
+            destDefaults.dictionary(forKey: "cc.bili.home.blockedUPNames.v1") as? [String: String], ["123": "Tester"])
         XCTAssertEqual(destDefaults.data(forKey: "cc.bili.test.binary.v1"), payloadData)
     }
-
     func testImportRejectsTamperedCredentialKeysAndUnsupportedSchema() throws {
         let (destDefaults, destSuite) = makeIsolatedDefaults()
         defer { destDefaults.removePersistentDomain(forName: destSuite) }
-
         let tamperedArchive = SettingsBackupArchive(
-            schemaVersion: 1,
-            exportedAt: Date(),
-            appVersion: "2.0",
-            buildNumber: "345",
+            schemaVersion: 1, exportedAt: Date(), appVersion: "2.0", buildNumber: "345",
             entries: [
-                "cc.bili.appearance.mode.v1": .string("light"),
-                "cc.bili.auth.cookie.v1": .string("SESSDATA=evil"),
-            ]
-        )
+                "cc.bili.appearance.mode.v1": .string("light"), "cc.bili.auth.cookie.v1": .string("SESSDATA=evil"),
+            ])
         let applied = try SettingsBackupService.importArchive(tamperedArchive, into: destDefaults)
         XCTAssertEqual(applied, 1)
         XCTAssertEqual(destDefaults.string(forKey: "cc.bili.appearance.mode.v1"), "light")
         XCTAssertNil(destDefaults.object(forKey: "cc.bili.auth.cookie.v1"))
-
         let futureArchive = SettingsBackupArchive(
-            schemaVersion: 999,
-            exportedAt: Date(),
-            appVersion: "9.0",
-            buildNumber: "999",
-            entries: ["cc.bili.appearance.mode.v1": .string("dark")]
-        )
+            schemaVersion: 999, exportedAt: Date(), appVersion: "9.0", buildNumber: "999",
+            entries: ["cc.bili.appearance.mode.v1": .string("dark")])
         XCTAssertThrowsError(try SettingsBackupService.importArchive(futureArchive, into: destDefaults)) { error in
             XCTAssertEqual(error as? SettingsBackupServiceError, .unsupportedSchemaVersion(999))
         }
     }
-
-    @MainActor
-    func testSponsorBlockToggleAndReloadPreferencesFromUserDefaults() throws {
+    @MainActor func testSponsorBlockToggleAndReloadPreferencesFromUserDefaults() throws {
         let (sourceDefaults, sourceSuite) = makeIsolatedDefaults()
         let (destDefaults, destSuite) = makeIsolatedDefaults()
         defer {
             sourceDefaults.removePersistentDomain(forName: sourceSuite)
             destDefaults.removePersistentDomain(forName: destSuite)
         }
-
         let sourceStore = LibraryStore(userDefaults: sourceDefaults)
         XCTAssertTrue(sourceStore.sponsorBlockEnabled)
-
         sourceStore.setSponsorBlockEnabled(false)
         sourceStore.setDefaultPlaybackRate(1.5)
         sourceStore.setIncognitoModeEnabled(true)
         sourceStore.addBlockedCommentKeyword("剧透")
-
         let archive = SettingsBackupService.exportArchive(from: sourceDefaults)
         let destStore = LibraryStore(userDefaults: destDefaults)
         XCTAssertTrue(destStore.sponsorBlockEnabled)
         XCTAssertEqual(destStore.defaultPlaybackRate, 1.0)
         XCTAssertFalse(destStore.incognitoModeEnabled)
-
         try SettingsBackupService.importArchive(archive, into: destDefaults)
         destStore.reloadPreferencesFromUserDefaults()
-
         XCTAssertFalse(destStore.sponsorBlockEnabled)
         XCTAssertEqual(destStore.defaultPlaybackRate, 1.5)
         XCTAssertTrue(destStore.incognitoModeEnabled)

@@ -21,15 +21,9 @@ extension VideoDetailViewModel {
         }
         beginPlayVariantSwitch(for: variant, token: token)
         schedulePlayVariantSwitchTask(
-            to: variant,
-            cid: cid,
-            token: token,
-            initialResumeTime: initialResumeTime,
-            initialShouldResumePlayback: initialShouldResumePlayback,
-            initialPlaybackRate: initialPlaybackRate
-        )
+            to: variant, cid: cid, token: token, initialResumeTime: initialResumeTime,
+            initialShouldResumePlayback: initialShouldResumePlayback, initialPlaybackRate: initialPlaybackRate)
     }
-
     private func resolveAdvertisedPlayVariant(_ variant: PlayVariant) {
         guard let cid = selectedCID else { return }
         let token = beginManualPlayVariantSelection(for: variant)
@@ -37,114 +31,77 @@ extension VideoDetailViewModel {
         let bvid = detail.bvid
         let page = selectedPageNumber
         let requestedQuality = variant.quality
-
         playVariantSwitchTask = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
-            defer {
-                self.clearPlayVariantSwitchIfCurrent(token)
-            }
-
+            defer { self.clearPlayVariantSwitchIfCurrent(token) }
             do {
                 let requestedData = try await self.fetchPlayURLWithTimeout(
                     timeout: self.playURLFullRecoveryTimeoutNanoseconds
                 ) { [self] in
                     try await self.fetchPlayURLForManualQuality(
-                        bvid: bvid,
-                        cid: cid,
-                        page: page,
-                        requestedQuality: requestedQuality
-                    )
+                        bvid: bvid, cid: cid, page: page, requestedQuality: requestedQuality)
                 }
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page),
-                      self.playVariantSwitchToken == token,
-                      self.pendingPlayVariantID == variant.id
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                    self.isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page),
+                    self.playVariantSwitchToken == token, self.pendingPlayVariantID == variant.id
                 else { return }
-
                 let mergedData = self.currentPlayURLData?.mergingPlayableStreams(from: requestedData) ?? requestedData
                 let mergedVariants = self.sortedPlayVariants(self.playVariants(from: mergedData))
-                guard let resolvedVariant = mergedVariants.first(where: {
-                    $0.quality == requestedQuality && $0.isPlayable
-                }) else {
+                guard
+                    let resolvedVariant = mergedVariants.first(where: {
+                        $0.quality == requestedQuality && $0.isPlayable
+                    })
+                else {
                     self.playbackFallbackMessage = "该清晰度当前账号或设备不可用"
                     PlayerMetricsLog.record(
-                        .qualitySupplement,
-                        metricsID: bvid,
-                        title: self.detail.title,
-                        message: "manualAvailability unavailable q\(requestedQuality)"
-                    )
+                        .qualitySupplement, metricsID: bvid, title: self.detail.title,
+                        message: "manualAvailability unavailable q\(requestedQuality)")
                     return
                 }
-
                 self.currentPlayURLData = mergedData
                 self.applyVideoListenAudioVariants(from: mergedData)
                 self.playVariants = mergedVariants
                 PlayerMetricsLog.record(
-                    .qualitySupplement,
-                    metricsID: bvid,
-                    title: self.detail.title,
-                    message: "manualAvailability resolved q\(requestedQuality)"
-                )
+                    .qualitySupplement, metricsID: bvid, title: self.detail.title,
+                    message: "manualAvailability resolved q\(requestedQuality)")
                 self.clearPlayVariantSwitchIfCurrent(token)
                 self.selectPlayVariant(resolvedVariant)
             } catch {
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page),
-                      self.playVariantSwitchToken == token
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                    self.isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page),
+                    self.playVariantSwitchToken == token
                 else { return }
                 self.playbackFallbackMessage = "清晰度加载失败，请稍后重试"
                 PlayerMetricsLog.record(
-                    .qualitySupplement,
-                    metricsID: bvid,
-                    title: self.detail.title,
-                    message: "manualAvailability failed q\(requestedQuality) error=\(error.localizedDescription)"
-                )
+                    .qualitySupplement, metricsID: bvid, title: self.detail.title,
+                    message: "manualAvailability failed q\(requestedQuality) error=\(error.localizedDescription)")
             }
         }
     }
-
     func switchPlayVariantInPlaceIfPossible(_ variant: PlayVariant) -> Bool {
-        if playbackContentMode == .audioOnly,
-           let playerViewModel = stablePlayerViewModel,
-           selectedPlayVariant?.audioURL == variant.audioURL,
-           selectedPlayVariant?.audioStream == variant.audioStream {
+        if playbackContentMode == .audioOnly, let playerViewModel = stablePlayerViewModel,
+            selectedPlayVariant?.audioURL == variant.audioURL, selectedPlayVariant?.audioStream == variant.audioStream
+        {
             selectedPlayVariant = variant
             stablePlayerIdentity = playerIdentity(for: variant)
             playbackFallbackMessage = nil
             observePlaybackErrors(playerViewModel, variant: variant)
-            logSelectedPlayVariant(
-                variant,
-                availableVariants: playVariants,
-                source: "audioOnlyQualitySelection"
-            )
+            logSelectedPlayVariant(variant, availableVariants: playVariants, source: "audioOnlyQualitySelection")
             return true
         }
-
-        guard let playerViewModel = stablePlayerViewModel,
-              playerViewModel.engineDiagnostics.hlsVideoVariantCount > 1,
-              playerViewModel.preferVideoRenditionInCurrentItem(variant)
+        guard let playerViewModel = stablePlayerViewModel, playerViewModel.engineDiagnostics.hlsVideoVariantCount > 1,
+            playerViewModel.preferVideoRenditionInCurrentItem(variant)
         else { return false }
-
         selectedPlayVariant = variant
         stablePlayerIdentity = playerIdentity(for: variant)
         playbackFallbackMessage = nil
         observePlaybackErrors(playerViewModel, variant: variant)
-        logSelectedPlayVariant(
-            variant,
-            availableVariants: playVariants,
-            source: "manualInPlaceQuality"
-        )
+        logSelectedPlayVariant(variant, availableVariants: playVariants, source: "manualInPlaceQuality")
         PlayerMetricsLog.record(
-            .qualitySupplement,
-            metricsID: detail.bvid,
-            title: detail.title,
-            message: "manualInPlaceQuality q\(variant.quality)"
-        )
+            .qualitySupplement, metricsID: detail.bvid, title: detail.title,
+            message: "manualInPlaceQuality q\(variant.quality)")
         return true
     }
-
     func clearPlayVariantSwitchIfCurrent(_ token: UUID) {
         guard playVariantSwitchToken == token else { return }
         playVariantSwitchTask = nil
@@ -152,62 +109,39 @@ extension VideoDetailViewModel {
         pendingPlayVariantID = nil
         isSwitchingPlayQuality = false
     }
-
     /// 手动选择清晰度时的播放地址获取。部分内容（实测《牧神记》107 集）的 PGC
     /// 播放信息或 web playurl 会返回 `-404 啥都木有`，但启动期使用的 target-first WBI
     /// 与 webpage 路径仍能拿到同一 bvid/cid 的可用流，因此按可用性逐级回落。
-    private func fetchPlayURLForManualQuality(
-        bvid: String,
-        cid: Int,
-        page: Int?,
-        requestedQuality: Int
-    ) async throws -> PlayURLData {
+    private func fetchPlayURLForManualQuality(bvid: String, cid: Int, page: Int?, requestedQuality: Int) async throws
+        -> PlayURLData
+    {
         var lastError: Error?
         if detail.isPGCEpisode {
             do {
                 return try await api.fetchPgcPlayURL(
-                    bvid: bvid,
-                    cid: cid,
-                    seasonID: detail.pgcSeasonID,
-                    epID: detail.pgcEpisodeID,
-                    preferredQuality: requestedQuality
-                )
+                    bvid: bvid, cid: cid, seasonID: detail.pgcSeasonID, epID: detail.pgcEpisodeID,
+                    preferredQuality: requestedQuality)
             } catch {
                 guard !Task.isCancelled else { throw error }
                 lastError = error
             }
         }
         do {
-            return try await api.fetchPlayURL(
-                bvid: bvid,
-                cid: cid,
-                page: page,
-                preferredQuality: requestedQuality
-            )
+            return try await api.fetchPlayURL(bvid: bvid, cid: cid, page: page, preferredQuality: requestedQuality)
         } catch {
             guard !Task.isCancelled else { throw error }
             lastError = error
         }
         do {
             return try await api.fetchPiliPlusStyleStartupPlayURL(
-                bvid: bvid,
-                cid: cid,
-                requestedQuality: requestedQuality
-            )
+                bvid: bvid, cid: cid, requestedQuality: requestedQuality)
         } catch {
             guard !Task.isCancelled else { throw error }
             lastError = error
         }
         do {
             return try await api.fetchWebPagePlayURL(
-                bvid: bvid,
-                cid: cid,
-                page: page,
-                preferredQuality: requestedQuality
-            )
-        } catch {
-            throw lastError ?? error
-        }
+                bvid: bvid, cid: cid, page: page, preferredQuality: requestedQuality)
+        } catch { throw lastError ?? error }
     }
-
 }

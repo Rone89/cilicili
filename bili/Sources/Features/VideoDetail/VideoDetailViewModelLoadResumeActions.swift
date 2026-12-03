@@ -8,56 +8,37 @@ extension VideoDetailViewModel {
         scheduleRelatedLoadIfNeeded()
         scheduleUploaderAndInteractionLoadIfNeeded()
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
-        if !hasResolvedDetailMetadata {
-            scheduleFullDetailLoadIfNeeded(
-                priority: .utility,
-                waitsForFirstFrame: false
-            )
-        }
+        if !hasResolvedDetailMetadata { scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: false) }
         guard stablePlayerViewModel == nil else { return }
-
         if selectedPlayVariant?.isPlayable == true {
             restoreStablePlayerForLoadedDetail()
         } else {
             await loadPlayURLIfNeeded()
         }
     }
-
     func restoreStablePlayerForLoadedDetail() {
         let resumeTime = pendingNavigationResumeTime
-        let shouldResumeOverride: Bool? = isAwaitingRelatedVideoReturnPlayback
+        let shouldResumeOverride: Bool? =
+            isAwaitingRelatedVideoReturnPlayback
             ? false
-            : (shouldResumePlaybackAfterCancelledNavigation
-                ? true
-                : (hasPendingNavigationInterruption ? false : nil))
+            : (shouldResumePlaybackAfterCancelledNavigation ? true : (hasPendingNavigationInterruption ? false : nil))
         guard !isPlaybackInvalidatedForNavigation else { return }
-        updateStablePlayerViewModelIfNeeded(
-            resumeTimeOverride: resumeTime,
-            shouldResumePlayback: shouldResumeOverride
-        )
+        updateStablePlayerViewModelIfNeeded(resumeTimeOverride: resumeTime, shouldResumePlayback: shouldResumeOverride)
         pendingNavigationResumeTime = nil
         shouldResumePlaybackAfterCancelledNavigation = false
         hasPendingNavigationInterruption = false
     }
-
     func schedulePlaybackStartupSideLoads() {
         beginCloudHistoryResumeFetchIfNeeded()
         schedulePlayURLLoadIfNeeded()
         scheduleUploaderAndInteractionLoadIfNeeded()
-        scheduleFullDetailLoadIfNeeded(
-            priority: .utility,
-            waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled
-        )
+        scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
     }
-
     func startPlaybackAfterFastStartActivation() async {
         beginCloudHistoryResumeFetchIfNeeded()
         await prioritizeCurrentPlaybackForStartup()
         scheduleUploaderAndInteractionLoadIfNeeded()
-        scheduleFullDetailLoadIfNeeded(
-            priority: .utility,
-            waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled
-        )
+        scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
         await loadPlayURLIfNeeded()
     }
 }

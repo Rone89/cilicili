@@ -17,9 +17,7 @@ struct PlayerSurfaceSnapshot: Equatable {
     var isPictureInPictureActive = false
     var usesNativePlaybackControls = false
     var showsExplicitPlaybackStartControl = false
-
-    @MainActor
-    init(viewModel: PlayerStateViewModel? = nil) {
+    @MainActor init(viewModel: PlayerStateViewModel? = nil) {
         guard let viewModel else { return }
         isPlaying = viewModel.isPlaying
         canSeek = viewModel.canSeek
@@ -39,19 +37,13 @@ struct PlayerSurfaceSnapshot: Equatable {
     }
 }
 
-@MainActor
-final class PlayerSurfaceStateModel: ObservableObject {
+@MainActor final class PlayerSurfaceStateModel: ObservableObject {
     @Published private(set) var snapshot: PlayerSurfaceSnapshot
-
     private weak var viewModel: PlayerStateViewModel?
     private var cancellables = Set<AnyCancellable>()
     private var snapshotRefreshTask: Task<Void, Never>?
     private var snapshotRefreshGeneration = 0
-
-    init(viewModel: PlayerStateViewModel? = nil) {
-        snapshot = PlayerSurfaceSnapshot(viewModel: viewModel)
-    }
-
+    init(viewModel: PlayerStateViewModel? = nil) { snapshot = PlayerSurfaceSnapshot(viewModel: viewModel) }
     var isPlaying: Bool { snapshot.isPlaying }
     var canSeek: Bool { snapshot.canSeek }
     var duration: TimeInterval? { snapshot.duration }
@@ -67,7 +59,6 @@ final class PlayerSurfaceStateModel: ObservableObject {
     var isPictureInPictureActive: Bool { snapshot.isPictureInPictureActive }
     var usesNativePlaybackControls: Bool { snapshot.usesNativePlaybackControls }
     var showsExplicitPlaybackStartControl: Bool { snapshot.showsExplicitPlaybackStartControl }
-
     func bind(viewModel: PlayerStateViewModel) {
         guard self.viewModel !== viewModel else {
             refreshSnapshot(from: viewModel)
@@ -77,126 +68,51 @@ final class PlayerSurfaceStateModel: ObservableObject {
         cancellables.removeAll()
         self.viewModel = viewModel
         refreshSnapshot(from: viewModel)
-
-        let refresh: () -> Void = { [weak self] in
-            self?.scheduleSnapshotRefresh()
-        }
-
-        viewModel.$isPlaying
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isSeekable
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$duration
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isAwaitingInitialManualPlayback
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isAwaitingRelatedVideoReturnPlayback
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$playbackRate
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isPreparing
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isBuffering
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isUserSeeking
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$loadingProgress
-            .removeDuplicates { abs($0 - $1) < 0.01 }
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$errorMessage
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$hasPresentedPlayback
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isCurrentPlaybackSurfaceReadyForDisplay
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isPictureInPictureActive
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$isPictureInPictureEnabled
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
-
-        viewModel.$engineDiagnostics
-            .removeDuplicates()
-            .sink { _ in refresh() }
-            .store(in: &cancellables)
+        let refresh: () -> Void = { [weak self] in self?.scheduleSnapshotRefresh() }
+        viewModel.$isPlaying.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isSeekable.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$duration.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isAwaitingInitialManualPlayback.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isAwaitingRelatedVideoReturnPlayback.removeDuplicates().sink { _ in refresh() }.store(
+            in: &cancellables)
+        viewModel.$playbackRate.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isPreparing.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isBuffering.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isUserSeeking.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$loadingProgress.removeDuplicates { abs($0 - $1) < 0.01 }.sink { _ in refresh() }.store(
+            in: &cancellables)
+        viewModel.$errorMessage.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$hasPresentedPlayback.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isCurrentPlaybackSurfaceReadyForDisplay.removeDuplicates().sink { _ in refresh() }.store(
+            in: &cancellables)
+        viewModel.$isPictureInPictureActive.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$isPictureInPictureEnabled.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
+        viewModel.$engineDiagnostics.removeDuplicates().sink { _ in refresh() }.store(in: &cancellables)
     }
-
     private func scheduleSnapshotRefresh() {
         guard snapshotRefreshTask == nil else { return }
         let generation = advanceSnapshotRefreshGeneration()
         snapshotRefreshTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 16_000_000)
-            guard let self,
-                  !Task.isCancelled,
-                  self.snapshotRefreshGeneration == generation
-            else { return }
+            guard let self, !Task.isCancelled, self.snapshotRefreshGeneration == generation else { return }
             self.snapshotRefreshTask = nil
             guard let viewModel = self.viewModel else { return }
             self.refreshSnapshot(from: viewModel)
         }
     }
-
     private func refreshSnapshot(from viewModel: PlayerStateViewModel) {
         let nextSnapshot = PlayerSurfaceSnapshot(viewModel: viewModel)
         guard snapshot != nextSnapshot else { return }
         snapshot = nextSnapshot
     }
-
-    @discardableResult
-    private func advanceSnapshotRefreshGeneration() -> Int {
+    @discardableResult private func advanceSnapshotRefreshGeneration() -> Int {
         snapshotRefreshGeneration += 1
         return snapshotRefreshGeneration
     }
-
     private func cancelSnapshotRefreshTask() {
         snapshotRefreshTask?.cancel()
         snapshotRefreshTask = nil
         advanceSnapshotRefreshGeneration()
     }
-
-    deinit {
-        snapshotRefreshTask?.cancel()
-    }
+    deinit { snapshotRefreshTask?.cancel() }
 }

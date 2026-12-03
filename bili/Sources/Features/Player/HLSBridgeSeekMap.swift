@@ -5,7 +5,6 @@ struct HLSBridgeSeekMap: Sendable {
     let initialization: HTTPByteRange
     let segments: [HLSBridgeSeekSegment]
     let includeExtraSegment: Bool
-
     nonisolated func alignedSeekTime(near playbackTime: TimeInterval) -> TimeInterval? {
         guard let segment = segment(near: playbackTime) else { return nil }
         let offset = playbackTime - segment.startTime
@@ -14,23 +13,18 @@ struct HLSBridgeSeekMap: Sendable {
         guard offset <= alignmentWindow else { return nil }
         return segment.startTime
     }
-
     nonisolated func warmRanges(around playbackTime: TimeInterval) -> [HTTPByteRange] {
         guard let index = segmentIndex(near: playbackTime) else { return [initialization] }
         let upperBound = min(segments.count, index + 1)
         return [initialization] + segments[index..<upperBound].map(\.range)
     }
-
     private nonisolated func segment(near playbackTime: TimeInterval) -> HLSBridgeSeekSegment? {
         guard let index = segmentIndex(near: playbackTime) else { return nil }
         return segments[safe: index]
     }
-
     private nonisolated func segmentIndex(near playbackTime: TimeInterval) -> Int? {
         guard playbackTime.isFinite, playbackTime >= 0, !segments.isEmpty else { return nil }
-        return segments.lastIndex { segment in
-            segment.startTime <= playbackTime
-        } ?? 0
+        return segments.lastIndex { segment in segment.startTime <= playbackTime } ?? 0
     }
 }
 

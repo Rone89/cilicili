@@ -15,40 +15,22 @@ struct MineView: View {
     @State private var loadedMainAccountCredentialVersion: Int?
     @State private var loadedHistoryAccountCredentialVersion: Int?
     @State private var loadedInteractionAccountCredentialVersion: Int?
-
     var body: some View {
         Group {
-            if let viewModel = holder.viewModel,
-               let accountMessageViewModel = holder.accountMessageViewModel {
+            if let viewModel = holder.viewModel, let accountMessageViewModel = holder.accountMessageViewModel {
                 content(viewModel, accountMessageViewModel: accountMessageViewModel)
             } else {
-                ProgressView()
-                    .task {
-                        holder.configure(
-                            api: dependencies.api,
-                            sessionStore: sessionStore,
-                            accountMessageService: dependencies.accountMessageService
-                        )
-                    }
+                ProgressView().task {
+                    holder.configure(
+                        api: dependencies.api, sessionStore: sessionStore,
+                        accountMessageService: dependencies.accountMessageService)
+                }
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
-        .rootFloatingFeedTitle(
-            AppTab.mine.title,
-            state: titleState,
-            accessibilityID: "mine.feed.title",
-            isEnabled: isRootTabContent
-        )
-        .toolbar {
-            MineTopBar(
-                titleState: titleState,
-                isRootTabContent: isRootTabContent
-            )
-        }
-        .toolbarVisibility(.visible, for: .navigationBar)
-        .toolbarTitleDisplayMode(.inline)
-        .sheet(item: $loginSheet) { sheet in
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).rootFloatingFeedTitle(
+            AppTab.mine.title, state: titleState, accessibilityID: "mine.feed.title", isEnabled: isRootTabContent
+        ).toolbar { MineTopBar(titleState: titleState, isRootTabContent: isRootTabContent) }.toolbarVisibility(
+            .visible, for: .navigationBar
+        ).toolbarTitleDisplayMode(.inline).sheet(item: $loginSheet) { sheet in
             if let viewModel = holder.viewModel {
                 switch sheet {
                 case .web:
@@ -58,38 +40,26 @@ struct MineView: View {
                             loginSheet = nil
                         }
                     }
-                case .qrCode:
-                    QRCodeLoginView(viewModel: viewModel)
-                case .sms:
-                    SMSLoginView(viewModel: viewModel)
+                case .qrCode: QRCodeLoginView(viewModel: viewModel)
+                case .sms: SMSLoginView(viewModel: viewModel)
                 }
             }
         }
     }
-
-    @ViewBuilder
-    private func content(
-        _ viewModel: MineViewModel,
-        accountMessageViewModel: AccountMessageCenterViewModel
+    @ViewBuilder private func content(
+        _ viewModel: MineViewModel, accountMessageViewModel: AccountMessageCenterViewModel
     ) -> some View {
         MineContentView(
-            viewModel: viewModel,
-            accountMessageViewModel: accountMessageViewModel,
-            sessionStore: sessionStore,
-            libraryStore: dependencies.libraryStore,
-            onQRCodeLogin: { loginSheet = .qrCode },
-            onSMSLogin: { loginSheet = .sms },
-            onWebLogin: { loginSheet = .web },
-            onOpenRoute: onOpenRoute,
-            searchText: $searchText,
-            isSearchFocused: isSearchFocused,
-            titleState: titleState
-        )
-        .task(id: MineAccountRefreshTaskID(
-            mainCredentialVersion: sessionStore.playbackCredentialVersion,
-            historyCredentialVersion: sessionStore.historyAccountCredentialVersion,
-            interactionCredentialVersion: sessionStore.interactionAccountCredentialVersion
-        )) {
+            viewModel: viewModel, accountMessageViewModel: accountMessageViewModel, sessionStore: sessionStore,
+            libraryStore: dependencies.libraryStore, onQRCodeLogin: { loginSheet = .qrCode },
+            onSMSLogin: { loginSheet = .sms }, onWebLogin: { loginSheet = .web }, onOpenRoute: onOpenRoute,
+            searchText: $searchText, isSearchFocused: isSearchFocused, titleState: titleState
+        ).task(
+            id: MineAccountRefreshTaskID(
+                mainCredentialVersion: sessionStore.playbackCredentialVersion,
+                historyCredentialVersion: sessionStore.historyAccountCredentialVersion,
+                interactionCredentialVersion: sessionStore.interactionAccountCredentialVersion)
+        ) {
             guard sessionStore.isLoggedIn else {
                 loadedMainAccountCredentialVersion = nil
                 loadedHistoryAccountCredentialVersion = nil
@@ -105,14 +75,12 @@ struct MineView: View {
             loadedMainAccountCredentialVersion = mainCredentialVersion
             loadedHistoryAccountCredentialVersion = historyCredentialVersion
             loadedInteractionAccountCredentialVersion = interactionCredentialVersion
-
             if mainAccountChanged {
                 async let userRefresh: Void = viewModel.refreshUser()
                 async let unreadRefresh: Void = accountMessageViewModel.refreshUnread()
                 _ = await (userRefresh, unreadRefresh)
                 return
             }
-
             let historyNeedsRefresh = historyAccountChanged && viewModel.historyState == .loaded
             let watchLaterNeedsRefresh = historyAccountChanged && viewModel.watchLaterState == .loaded
             let favoritesNeedRefresh = interactionAccountChanged && viewModel.favoriteState == .loaded
@@ -126,10 +94,8 @@ struct MineView: View {
                 async let historyRefresh: Void = historyNeedsRefresh ? viewModel.refreshHistory() : ()
                 async let watchLaterRefresh: Void = watchLaterNeedsRefresh ? viewModel.refreshWatchLater() : ()
                 _ = await (historyRefresh, watchLaterRefresh)
-            case (false, true):
-                await viewModel.refreshFavorites()
-            case (false, false):
-                break
+            case (false, true): await viewModel.refreshFavorites()
+            case (false, false): break
             }
         }
     }
@@ -145,22 +111,15 @@ private enum LoginSheet: Identifiable, Hashable {
     case qrCode
     case sms
     case web
-
     var id: Self { self }
 }
 
-@MainActor
-final class MineViewModelHolder: ObservableObject {
+@MainActor final class MineViewModelHolder: ObservableObject {
     @Published var viewModel: MineViewModel?
     @Published var accountMessageViewModel: AccountMessageCenterViewModel?
     private var cancellable: AnyCancellable?
     private var lastSnapshot: MineRenderSnapshot?
-
-    func configure(
-        api: BiliAPIClient,
-        sessionStore: SessionStore,
-        accountMessageService: AccountMessageService
-    ) {
+    func configure(api: BiliAPIClient, sessionStore: SessionStore, accountMessageService: AccountMessageService) {
         if viewModel == nil {
             let viewModel = MineViewModel(api: api, sessionStore: sessionStore)
             self.viewModel = viewModel
@@ -177,9 +136,7 @@ final class MineViewModelHolder: ObservableObject {
         }
         if accountMessageViewModel == nil {
             accountMessageViewModel = AccountMessageCenterViewModel(
-                service: accountMessageService,
-                sessionStore: sessionStore
-            )
+                service: accountMessageService, sessionStore: sessionStore)
         }
     }
 }
@@ -192,7 +149,6 @@ private struct MineRenderSnapshot: Equatable {
     let favoriteState: LoadingState
     let watchLaterState: LoadingState
     let accountLibraryRevision: Int
-
     init(_ viewModel: MineViewModel) {
         state = viewModel.state
         loginMessage = viewModel.loginMessage

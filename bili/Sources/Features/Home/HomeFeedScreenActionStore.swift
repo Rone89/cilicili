@@ -1,7 +1,6 @@
 import Foundation
 
-@MainActor
-struct HomeFeedScreenActionStore {
+@MainActor struct HomeFeedScreenActionStore {
     let preload = HomeFeedPreloadActions()
     let detailOpen = HomeFeedDetailOpenActions()
     let lifecycle = HomeFeedLifecycleActions()

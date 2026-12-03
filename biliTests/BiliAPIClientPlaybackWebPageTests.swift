@@ -7,12 +7,8 @@ final class BiliAPIClientPlaybackWebPageTests: XCTestCase {
         let source = #"""
             prefix {"message":"literal { brace } and escaped quote \\\" stay in string","nested":{"value":true}} suffix
             """#
-
         let json = try XCTUnwrap(BiliAPIClient.extractBalancedJSONObject(from: source[...]))
-
         XCTAssertEqual(
-            json,
-            #"{"message":"literal { brace } and escaped quote \\\" stay in string","nested":{"value":true}}"#
-        )
+            json, #"{"message":"literal { brace } and escaped quote \\\" stay in string","nested":{"value":true}}"#)
     }
 }

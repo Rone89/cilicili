@@ -3,8 +3,7 @@ import XCTest
 
 @testable import bili
 
-@MainActor
-final class DynamicFeedCategoriesTests: XCTestCase {
+@MainActor final class DynamicFeedCategoriesTests: XCTestCase {
     func testPromotionRemovesOldPreferenceWithoutChangingOtherSettings() {
         for previouslyEnabled in [false, true] {
             let suite = "DynamicFeedCategoriesTests.\(UUID().uuidString)"
@@ -20,7 +19,6 @@ final class DynamicFeedCategoriesTests: XCTestCase {
             XCTAssertFalse(MineSearchCatalog.search("动态分类").contains { $0.route == .developerDiagnostics })
         }
     }
-
     func testCategoryAndUPCachesKeepSeparateScrollPositionsAndEvictOldUP() throws {
         let suite = "DynamicFeedCategoriesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -63,7 +61,6 @@ final class DynamicFeedCategoriesTests: XCTestCase {
         XCTAssertEqual(all.savedScrollOffset, 0)
         XCTAssertEqual(article.savedScrollOffset, 0)
     }
-
     func testStableScrollContainerKeepsOffsetsWhenChangingFeedOrUP() {
         let suite = "DynamicFeedCategoriesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -95,16 +92,18 @@ final class DynamicFeedCategoriesTests: XCTestCase {
         state.save()
         XCTAssertEqual(all.savedScrollOffset, 0, "Root-tab reselection persists the reset")
     }
-
     func testArticleMetadataAndOrdinaryOpusClassification() throws {
-        let items = try JSONDecoder.bili.decode([DynamicFeedItem].self, from: Data(#"""
-        [
-          {"id_str":"legacy","type":"DYNAMIC_TYPE_ARTICLE","modules":{"module_dynamic":{"major":{"article":{"id":123,"title":"专栏标题","desc":"摘要","covers":["//i0.hdslb.com/cover.jpg"],"jump_url":"bilibili://article/123"}}}}},
-          {"id_str":"100","type":"DYNAMIC_TYPE_ARTICLE","modules":{"module_dynamic":{"major":{"opus":{"opus_id":"200","title":"新版专栏","summary":{"text":"内容"},"jump_url":"//www.bilibili.com/opus/200"}}}}},
-          {"id_str":"photo","type":"DYNAMIC_TYPE_DRAW","modules":{"module_dynamic":{"major":{"opus":{"title":"普通图文","summary":{"text":"图文内容"}}}}}},
-          {"id_str":"pgc","type":"DYNAMIC_TYPE_PGC","modules":{"module_dynamic":{"major":{"pgc":{"title":"番剧","epid":101}}}}}
-        ]
-        """#.utf8))
+        let items = try JSONDecoder.bili.decode(
+            [DynamicFeedItem].self,
+            from: Data(
+                #"""
+                [
+                  {"id_str":"legacy","type":"DYNAMIC_TYPE_ARTICLE","modules":{"module_dynamic":{"major":{"article":{"id":123,"title":"专栏标题","desc":"摘要","covers":["//i0.hdslb.com/cover.jpg"],"jump_url":"bilibili://article/123"}}}}},
+                  {"id_str":"100","type":"DYNAMIC_TYPE_ARTICLE","modules":{"module_dynamic":{"major":{"opus":{"opus_id":"200","title":"新版专栏","summary":{"text":"内容"},"jump_url":"//www.bilibili.com/opus/200"}}}}},
+                  {"id_str":"photo","type":"DYNAMIC_TYPE_DRAW","modules":{"module_dynamic":{"major":{"opus":{"title":"普通图文","summary":{"text":"图文内容"}}}}}},
+                  {"id_str":"pgc","type":"DYNAMIC_TYPE_PGC","modules":{"module_dynamic":{"major":{"pgc":{"title":"番剧","epid":101}}}}}
+                ]
+                """#.utf8))
         let legacy = try XCTUnwrap(items[0].article)
         XCTAssertEqual(legacy.title, "专栏标题")
         XCTAssertEqual(legacy.summary, "摘要")
@@ -120,6 +119,7 @@ final class DynamicFeedCategoriesTests: XCTestCase {
         let store = LibraryStore(userDefaults: defaults)
         let filter = DynamicFeedContentFilter(libraryStore: store)
         XCTAssertEqual(filter.displayable(items).map(\.id), items.map(\.id))
-        XCTAssertEqual(filter.uniqueAppendItems([items[0], items[1], items[1]], to: [items[0]]).map(\.id), ["legacy", "100"])
+        XCTAssertEqual(
+            filter.uniqueAppendItems([items[0], items[1], items[1]], to: [items[0]]).map(\.id), ["legacy", "100"])
     }
 }

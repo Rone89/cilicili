@@ -1,8 +1,7 @@
 import Foundation
 
 extension VideoDetailViewModel {
-    @discardableResult
-    func addCoin(count requestedCount: Int = 1, like: Bool = true) async -> Bool {
+    @discardableResult func addCoin(count requestedCount: Int = 1, like: Bool = true) async -> Bool {
         guard let aid = detail.aid else {
             interactionMessage = "没有找到视频 AV 号，无法投币"
             return false
@@ -21,35 +20,24 @@ extension VideoDetailViewModel {
         let expectedCoinCount = previousCoinCount + requestedCount
         var confirmedLike = interactionState.isLiked
         let succeeded = await performInteractionMutation(
-            .coin,
-            isCurrent: { isCurrentVideoContext(aid: aid, bvid: bvid) }
+            .coin, isCurrent: { isCurrentVideoContext(aid: aid, bvid: bvid) }
         ) {
             do {
-                let likedByCoin = try await api.addVideoCoin(
-                    aid: aid,
-                    multiply: requestedCount,
-                    selectLike: like
-                )
+                let likedByCoin = try await api.addVideoCoin(aid: aid, multiply: requestedCount, selectLike: like)
                 guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
                 confirmedLike = confirmedLike || likedByCoin == true
                 interactionState.coinCount = min(2, max(interactionState.coinCount, expectedCoinCount))
                 if confirmedLike { interactionState.isLiked = true }
             } catch {
                 guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
-                guard await recoverAmbiguousCoinMutationIfNeeded(
-                    error,
-                    expectedCoinCount: expectedCoinCount,
-                    aid: aid,
-                    bvid: bvid
-                ) else {
-                    throw error
-                }
+                guard
+                    await recoverAmbiguousCoinMutationIfNeeded(
+                        error, expectedCoinCount: expectedCoinCount, aid: aid, bvid: bvid)
+                else { throw error }
                 confirmedLike = confirmedLike || interactionState.isLiked
             }
         }
-        if succeeded, confirmedLike, isCurrentVideoContext(aid: aid, bvid: bvid) {
-            interactionState.isLiked = true
-        }
+        if succeeded, confirmedLike, isCurrentVideoContext(aid: aid, bvid: bvid) { interactionState.isLiked = true }
         return succeeded
     }
 }

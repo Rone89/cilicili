@@ -5,10 +5,8 @@ import UIKit
 /// Coordinates keeping a playing `PlayerStateViewModel` alive in system
 /// Picture-in-Picture after the user exits `VideoDetailView`, and handing that
 /// live session back seamlessly when the user restores or re-opens the video.
-@MainActor
-final class SystemMiniPlayerCoordinator {
+@MainActor final class SystemMiniPlayerCoordinator {
     static let shared = SystemMiniPlayerCoordinator()
-
     struct RetainedSession {
         let video: VideoItem
         let selectedCID: Int?
@@ -26,43 +24,32 @@ final class SystemMiniPlayerCoordinator {
         var isRestoringUserInterface = false
         var hasPictureInPictureStarted = false
     }
-
     private struct RetiringSession {
         let playerViewModel: PlayerStateViewModel
         let fallbackTask: Task<Void, Never>
     }
-
     private let stagingHostView = SystemMiniPlayerStagingView()
     private(set) var activeSession: RetainedSession?
     private var retiringSession: RetiringSession?
-
-    var supportsPictureInPicture: () -> Bool = {
-        AVPictureInPictureController.isPictureInPictureSupported()
-    }
-
+    var supportsPictureInPicture: () -> Bool = { AVPictureInPictureController.isPictureInPictureSupported() }
     var onStartPictureInPicture: ((PlayerStateViewModel, @escaping @MainActor () -> Void) -> Void)?
     var onAttachStagingSurface: ((SystemMiniPlayerStagingView, PlayerStateViewModel, CGRect?, Bool) -> Void)?
     var onDetachStagingSurface: ((SystemMiniPlayerStagingView, PlayerStateViewModel?) -> Void)?
-
     private init() {}
-
     func hasRetainedSession(for targetVideo: VideoItem) -> Bool {
         guard let session = activeSession, session.liveRoom == nil else { return false }
         return Self.matches(session: session, targetVideo: targetVideo)
     }
-
     func hasRetainedLiveSession(for roomID: Int) -> Bool {
         guard let session = activeSession, let liveRoom = session.liveRoom else { return false }
         return liveRoom.roomID == roomID
     }
-
     func claimLiveSessionIfMatching(roomID: Int) -> RetainedSession? {
         guard let session = activeSession else { return nil }
         guard session.liveRoom?.roomID == roomID else {
             stopActiveMiniPlayer()
             return nil
         }
-
         activeSession = nil
         let player = session.playerViewModel
         player.onPictureInPictureDidStart = nil
@@ -72,39 +59,27 @@ final class SystemMiniPlayerCoordinator {
         detachStagingContainer(for: player, waitsForAdoptedSurfaceAttachment: true)
         return session
     }
-
     func canStartMiniPlayer(for playerViewModel: PlayerStateViewModel?) -> Bool {
         guard let playerViewModel else { return false }
         guard supportsPictureInPicture() else { return false }
         return playerViewModel.isEligibleForExitPictureInPicture
     }
-
-    @discardableResult
-    func beginMiniPlayer(
-        with session: RetainedSession,
-        preferredFrameInWindow: CGRect? = nil,
-        preferredWindow: UIWindow? = nil
+    @discardableResult func beginMiniPlayer(
+        with session: RetainedSession, preferredFrameInWindow: CGRect? = nil, preferredWindow: UIWindow? = nil
     ) -> Bool {
         guard canStartMiniPlayer(for: session.playerViewModel) else { return false }
         stopActiveMiniPlayer()
-
         let player = session.playerViewModel
         activeSession = session
-
         let allowsAutoInline = session.libraryStore.pictureInPictureEnabled
         if let onAttachStagingSurface {
             onAttachStagingSurface(stagingHostView, player, preferredFrameInWindow, allowsAutoInline)
         } else {
             attachDefaultStagingSurface(
-                for: player,
-                preferredFrameInWindow: preferredFrameInWindow,
-                preferredWindow: preferredWindow,
-                allowsAutomaticInline: allowsAutoInline
-            )
+                for: player, preferredFrameInWindow: preferredFrameInWindow, preferredWindow: preferredWindow,
+                allowsAutomaticInline: allowsAutoInline)
         }
-
         configureRetainedCallbacks(for: player)
-
         if let onStartPictureInPicture {
             onStartPictureInPicture(player) { [weak self, weak player] in
                 guard let self, let player else { return }
@@ -118,7 +93,6 @@ final class SystemMiniPlayerCoordinator {
         }
         return true
     }
-
     /// Claims an active mini-player session if it matches `targetVideo`.
     /// If another video is currently playing in the mini-player, it is stopped so
     /// opening a different video never leaves overlapping audio or a stale PiP window.
@@ -128,7 +102,6 @@ final class SystemMiniPlayerCoordinator {
             stopActiveMiniPlayer()
             return nil
         }
-
         activeSession = nil
         let player = session.playerViewModel
         player.onPictureInPictureDidStart = nil
@@ -138,21 +111,14 @@ final class SystemMiniPlayerCoordinator {
         detachStagingContainer(for: player, waitsForAdoptedSurfaceAttachment: true)
         return session
     }
-
     func prepareForOpeningVideo(_ targetVideo: VideoItem) {
         guard let session = activeSession else { return }
-        if !Self.matches(session: session, targetVideo: targetVideo) {
-            stopActiveMiniPlayer()
-        }
+        if !Self.matches(session: session, targetVideo: targetVideo) { stopActiveMiniPlayer() }
     }
-
     func prepareForOpeningLiveRoom(_ targetRoom: LiveRoom) {
         guard let session = activeSession else { return }
-        if session.liveRoom?.roomID != targetRoom.roomID {
-            stopActiveMiniPlayer()
-        }
+        if session.liveRoom?.roomID != targetRoom.roomID { stopActiveMiniPlayer() }
     }
-
     func stopActiveMiniPlayer() {
         finalizeRetiringSessionImmediately()
         guard let session = activeSession else {
@@ -170,7 +136,6 @@ final class SystemMiniPlayerCoordinator {
         player.restoreUserInterfaceForPictureInPictureStop = nil
         flushPlaybackHistoryIfNeeded(for: session)
         player.stopPictureInPictureIfNeeded()
-
         if player.isPictureInPictureActive {
             // Keep the staging AVPlayerLayer and window attachment alive while AVKit
             // animates PiP closed, instead of tearing down the layer synchronously and
@@ -187,22 +152,16 @@ final class SystemMiniPlayerCoordinator {
                 guard let self, let player, !Task.isCancelled else { return }
                 self.finalizeRetiringSessionIfMatching(player)
             }
-            retiringSession = RetiringSession(
-                playerViewModel: player,
-                fallbackTask: fallbackTask
-            )
+            retiringSession = RetiringSession(playerViewModel: player, fallbackTask: fallbackTask)
             return
         }
-
         player.stop(reason: .navigation)
         detachStagingContainer(for: player)
     }
-
     private func finalizeRetiringSessionIfMatching(_ player: PlayerStateViewModel) {
         guard let retiringSession, retiringSession.playerViewModel === player else { return }
         finalizeRetiringSessionImmediately()
     }
-
     private func finalizeRetiringSessionImmediately() {
         guard let retiringSession else { return }
         self.retiringSession = nil
@@ -212,21 +171,15 @@ final class SystemMiniPlayerCoordinator {
         player.stop(reason: .navigation)
         detachStagingContainer(for: player)
     }
-
     private func stopMiniPlayer(ifCurrentPlayer player: PlayerStateViewModel) {
-        guard let session = activeSession,
-              session.playerViewModel === player
-        else { return }
+        guard let session = activeSession, session.playerViewModel === player else { return }
         stopActiveMiniPlayer()
     }
-
     private func configureRetainedCallbacks(for player: PlayerStateViewModel) {
         player.onPictureInPictureDidStart = { [weak self, weak player] in
-            guard let self,
-                  let player,
-                  var session = self.activeSession,
-                  session.playerViewModel === player
-            else { return }
+            guard let self, let player, var session = self.activeSession, session.playerViewModel === player else {
+                return
+            }
             session.hasPictureInPictureStarted = true
             self.activeSession = session
             PlayerMetricsLog.diagnostic("miniPlayer pipDidStart id=\(session.video.bvid)")
@@ -235,34 +188,25 @@ final class SystemMiniPlayerCoordinator {
                 self.stagingHostView.superview?.sendSubviewToBack(self.stagingHostView)
             }
         }
-
         player.restoreUserInterfaceForPictureInPictureStop = { [weak self, weak player] in
-            guard let self,
-                  let player,
-                  var session = self.activeSession,
-                  session.playerViewModel === player
-            else {
+            guard let self, let player, var session = self.activeSession, session.playerViewModel === player else {
                 PlayerMetricsLog.diagnostic("miniPlayer restoreUIIgnoredNoMatchingSession")
                 return false
             }
-
-            PlayerMetricsLog.diagnostic("miniPlayer restoreUIRequested id=\(session.video.bvid) started=\(session.hasPictureInPictureStarted) pipActive=\(player.isPictureInPictureActive)")
+            PlayerMetricsLog.diagnostic(
+                "miniPlayer restoreUIRequested id=\(session.video.bvid) started=\(session.hasPictureInPictureStarted) pipActive=\(player.isPictureInPictureActive)"
+            )
             guard session.hasPictureInPictureStarted else {
                 PlayerMetricsLog.diagnostic("miniPlayer restoreUISkippedBeforeStart id=\(session.video.bvid)")
                 Task { @MainActor [weak self, weak player] in
                     await Task.yield()
-                    guard let self,
-                          let player,
-                          let current = self.activeSession,
-                          current.playerViewModel === player,
-                          !current.hasPictureInPictureStarted,
-                          !player.isPictureInPictureActive
+                    guard let self, let player, let current = self.activeSession, current.playerViewModel === player,
+                        !current.hasPictureInPictureStarted, !player.isPictureInPictureActive
                     else { return }
                     self.stopMiniPlayer(ifCurrentPlayer: player)
                 }
                 return false
             }
-
             session.isRestoringUserInterface = true
             self.activeSession = session
             let didRestore: Bool
@@ -271,7 +215,8 @@ final class SystemMiniPlayerCoordinator {
             } else {
                 didRestore = await PictureInPictureRestoreCoordinator.shared.restorePlaybackUI(for: session.video)
             }
-            PlayerMetricsLog.diagnostic("miniPlayer restoreUICompleted id=\(session.video.bvid) didRestore=\(didRestore)")
+            PlayerMetricsLog.diagnostic(
+                "miniPlayer restoreUICompleted id=\(session.video.bvid) didRestore=\(didRestore)")
             if !didRestore {
                 if var latest = self.activeSession, latest.playerViewModel === player {
                     latest.isRestoringUserInterface = false
@@ -281,26 +226,20 @@ final class SystemMiniPlayerCoordinator {
             }
             return didRestore
         }
-
         player.onPictureInPictureDidStop = { [weak self, weak player] in
             guard let self, let player else { return }
-            guard let session = self.activeSession,
-                  session.playerViewModel === player,
-                  !session.isRestoringUserInterface
+            guard let session = self.activeSession, session.playerViewModel === player,
+                !session.isRestoringUserInterface
             else { return }
             self.stopMiniPlayer(ifCurrentPlayer: player)
         }
-
         player.onPictureInPictureFailedToStart = { [weak self, weak player] in
             guard let self, let player else { return }
             self.stopMiniPlayer(ifCurrentPlayer: player)
         }
     }
-
     private func attachDefaultStagingSurface(
-        for player: PlayerStateViewModel,
-        preferredFrameInWindow: CGRect?,
-        preferredWindow: UIWindow?,
+        for player: PlayerStateViewModel, preferredFrameInWindow: CGRect?, preferredWindow: UIWindow?,
         allowsAutomaticInline: Bool
     ) {
         if let targetWindow = preferredWindow ?? activeKeyWindow() {
@@ -312,9 +251,7 @@ final class SystemMiniPlayerCoordinator {
                 hostParent.bringSubviewToFront(stagingHostView)
             }
             let targetFrame: CGRect
-            if let preferredFrameInWindow,
-               preferredFrameInWindow.width > 16,
-               preferredFrameInWindow.height > 16 {
+            if let preferredFrameInWindow, preferredFrameInWindow.width > 16, preferredFrameInWindow.height > 16 {
                 targetFrame = targetWindow.convert(preferredFrameInWindow, to: hostParent)
             } else {
                 let width = max(hostParent.bounds.width, 320)
@@ -331,7 +268,6 @@ final class SystemMiniPlayerCoordinator {
                 stagingHostView.layoutIfNeeded()
             }
         }
-
         player.beginSurfaceMigrationHold()
         player.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticInline)
         player.setPictureInPictureEnabled(true)
@@ -341,19 +277,15 @@ final class SystemMiniPlayerCoordinator {
         stagingHostView.surfaceView.setShowsSystemPlaybackControls(false)
         stagingHostView.surfaceView.setPlayerViewModel(player, prefersNativePlaybackControls: false)
         player.attachSurface(
-            stagingHostView.surfaceView,
-            prefersNativePlaybackControls: false,
-            preservesReadinessDuringSurfaceHandoff: true
-        )
+            stagingHostView.surfaceView, prefersNativePlaybackControls: false,
+            preservesReadinessDuringSurfaceHandoff: true)
         player.endSurfaceMigrationHold()
         stagingHostView.surfaceView.setNeedsLayout()
         stagingHostView.surfaceView.invalidateVideoLayout()
         stagingHostView.layoutIfNeeded()
     }
-
     private func detachStagingContainer(
-        for player: PlayerStateViewModel?,
-        waitsForAdoptedSurfaceAttachment: Bool = false
+        for player: PlayerStateViewModel?, waitsForAdoptedSurfaceAttachment: Bool = false
     ) {
         if let onDetachStagingSurface {
             onDetachStagingSurface(stagingHostView, player)
@@ -376,46 +308,31 @@ final class SystemMiniPlayerCoordinator {
                 await Task.yield()
                 guard self.activeSession == nil else { return }
                 let stillBound = player.map { staging.surfaceView.isBound(to: $0) } ?? false
-                let hasPlayerLayer = staging.surfaceView.drawableView.layer.sublayers?.contains(where: { $0 is AVPlayerLayer }) == true
-                if !stillBound && !hasPlayerLayer {
-                    break
-                }
+                let hasPlayerLayer =
+                    staging.surfaceView.drawableView.layer.sublayers?.contains(where: { $0 is AVPlayerLayer }) == true
+                if !stillBound && !hasPlayerLayer { break }
                 try? await Task.sleep(nanoseconds: 16_000_000)
             }
             guard self.activeSession == nil else { return }
-            if let player,
-               !player.isTerminated,
-               staging.surfaceView.isBound(to: player) {
+            if let player, !player.isTerminated, staging.surfaceView.isBound(to: player) {
                 player.detachSurface(staging.surfaceView, preservesReadinessDuringSurfaceHandoff: true)
             }
             staging.alpha = 1.0
             staging.removeFromSuperview()
         }
     }
-
     private func flushPlaybackHistoryIfNeeded(for session: RetainedSession) {
         guard session.recordsPlaybackHistory else { return }
         VideoDetailViewModel.flushPlaybackHistoryProgress(
-            video: session.video,
-            cid: session.selectedCID ?? session.video.cid,
-            resumeTime: session.playerViewModel.currentTime,
-            libraryStore: session.libraryStore,
-            api: session.api
-        )
+            video: session.video, cid: session.selectedCID ?? session.video.cid,
+            resumeTime: session.playerViewModel.currentTime, libraryStore: session.libraryStore, api: session.api)
     }
-
     private func activeKeyWindow() -> UIWindow? {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
-            ?? UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap(\.windows)
-                .first
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.filter {
+            $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
+        }.flatMap(\.windows).first(where: \.isKeyWindow)
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first
     }
-
     static func matches(session: RetainedSession, targetVideo: VideoItem) -> Bool {
         if !targetVideo.bvid.isEmpty || !session.video.bvid.isEmpty {
             guard targetVideo.bvid == session.video.bvid else { return false }
@@ -424,28 +341,22 @@ final class SystemMiniPlayerCoordinator {
         } else {
             return targetVideo.id == session.video.id
         }
-
-        if let targetCID = targetVideo.cid, let sessionCID = session.selectedCID {
-            return targetCID == sessionCID
-        }
+        if let targetCID = targetVideo.cid, let sessionCID = session.selectedCID { return targetCID == sessionCID }
         return true
     }
-
-#if DEBUG
-    func resetForTesting() {
-        stopActiveMiniPlayer()
-        supportsPictureInPicture = { AVPictureInPictureController.isPictureInPictureSupported() }
-        onStartPictureInPicture = nil
-        onAttachStagingSurface = nil
-        onDetachStagingSurface = nil
-    }
-#endif
+    #if DEBUG
+        func resetForTesting() {
+            stopActiveMiniPlayer()
+            supportsPictureInPicture = { AVPictureInPictureController.isPictureInPictureSupported() }
+            onStartPictureInPicture = nil
+            onAttachStagingSurface = nil
+            onDetachStagingSurface = nil
+        }
+    #endif
 }
 
-@MainActor
-final class SystemMiniPlayerStagingView: UIView {
+@MainActor final class SystemMiniPlayerStagingView: UIView {
     let surfaceView = VideoSurfaceContainerView()
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
@@ -454,10 +365,7 @@ final class SystemMiniPlayerStagingView: UIView {
         clipsToBounds = true
         surfaceView.backgroundColor = .black
         surfaceView.disablesImplicitLayoutAnimations = true
-        surfaceView.configureSurfaceHandoff(
-            usesLiveSurfaceDuringLayoutTransition: true,
-            isLayoutTransitioning: true
-        )
+        surfaceView.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: true, isLayoutTransitioning: true)
         surfaceView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(surfaceView)
         NSLayoutConstraint.activate([
@@ -467,9 +375,5 @@ final class SystemMiniPlayerStagingView: UIView {
             surfaceView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }

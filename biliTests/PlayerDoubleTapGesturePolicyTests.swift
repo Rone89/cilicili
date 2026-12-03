@@ -1,5 +1,6 @@
 import CoreGraphics
 import XCTest
+
 @testable import bili
 
 final class PlayerDoubleTapGesturePolicyTests: XCTestCase {
@@ -9,12 +10,10 @@ final class PlayerDoubleTapGesturePolicyTests: XCTestCase {
         XCTAssertTrue(PlayerDoubleTapGesturePolicy.shouldTogglePlayback(locationX: 399, width: 400))
         XCTAssertTrue(PlayerDoubleTapGesturePolicy.shouldTogglePlayback(locationX: 400, width: 400))
     }
-
     func testIgnoresTapOutsideVideoSurface() {
         XCTAssertFalse(PlayerDoubleTapGesturePolicy.shouldTogglePlayback(locationX: -1, width: 400))
         XCTAssertFalse(PlayerDoubleTapGesturePolicy.shouldTogglePlayback(locationX: 401, width: 400))
     }
-
     func testIgnoresTapWithoutUsableWidth() {
         XCTAssertFalse(PlayerDoubleTapGesturePolicy.shouldTogglePlayback(locationX: 10, width: 0))
     }

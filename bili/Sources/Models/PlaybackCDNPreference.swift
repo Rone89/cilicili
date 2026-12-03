@@ -3,24 +3,17 @@ import Foundation
 enum PlaybackCDNProbeRefreshPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
     case interval
     case appLaunch
-
     nonisolated var id: String { rawValue }
-
     nonisolated var title: String {
         switch self {
-        case .interval:
-            return "按间隔自动测速"
-        case .appLaunch:
-            return "每次打开 App 自动测速"
+        case .interval: return "按间隔自动测速"
+        case .appLaunch: return "每次打开 App 自动测速"
         }
     }
-
     nonisolated var detail: String {
         switch self {
-        case .interval:
-            return "测速结果过期后自动刷新，可自定义间隔。"
-        case .appLaunch:
-            return "App 启动或回到前台时自动刷新 CDN 参考；没有真实播放地址时不会更新推荐。"
+        case .interval: return "测速结果过期后自动刷新，可自定义间隔。"
+        case .appLaunch: return "App 启动或回到前台时自动刷新 CDN 参考；没有真实播放地址时不会更新推荐。"
         }
     }
 }
@@ -28,42 +21,29 @@ enum PlaybackCDNProbeRefreshPolicy: String, CaseIterable, Identifiable, Codable,
 enum PlaybackStreamSourcePreference: String, CaseIterable, Identifiable, Codable, Sendable {
     case web
     case app
-
     nonisolated var id: String { rawValue }
-
     nonisolated var title: String {
         switch self {
-        case .web:
-            return "网页端"
-        case .app:
-            return "App 端"
+        case .web: return "网页端"
+        case .app: return "App 端"
         }
     }
-
     nonisolated var detail: String {
         switch self {
-        case .web:
-            return "使用网页播放接口参数，兼容性最好。"
-        case .app:
-            return "使用移动端播放参数和移动端 User-Agent 请求播放源。"
+        case .web: return "使用网页播放接口参数，兼容性最好。"
+        case .app: return "使用移动端播放参数和移动端 User-Agent 请求播放源。"
         }
     }
-
     nonisolated var playURLPlatform: String {
         switch self {
-        case .web:
-            return "pc"
-        case .app:
-            return "iphone"
+        case .web: return "pc"
+        case .app: return "iphone"
         }
     }
-
     nonisolated var cachePlatform: String {
         switch self {
-        case .web:
-            return "web-pc"
-        case .app:
-            return "app-iphone"
+        case .web: return "web-pc"
+        case .app: return "app-iphone"
         }
     }
 }
@@ -71,24 +51,17 @@ enum PlaybackStreamSourcePreference: String, CaseIterable, Identifiable, Codable
 enum HomeRecommendFeedSourcePreference: String, CaseIterable, Identifiable, Codable, Sendable {
     case web
     case app
-
     nonisolated var id: String { rawValue }
-
     nonisolated var title: String {
         switch self {
-        case .web:
-            return "网页端"
-        case .app:
-            return "App 端"
+        case .web: return "网页端"
+        case .app: return "App 端"
         }
     }
-
     nonisolated var detail: String {
         switch self {
-        case .web:
-            return "使用网页推荐接口，稳定且兼容性最好。"
-        case .app:
-            return "使用移动端推荐接口，更接近官方 App 推荐流。"
+        case .web: return "使用网页推荐接口，稳定且兼容性最好。"
+        case .app: return "使用移动端推荐接口，更接近官方 App 推荐流。"
         }
     }
 }
@@ -96,15 +69,11 @@ enum HomeRecommendFeedSourcePreference: String, CaseIterable, Identifiable, Coda
 enum PlaybackNetworkAddressFamily: String, Codable, CaseIterable, Identifiable, Sendable, Hashable {
     case ipv4
     case ipv6
-
     nonisolated var id: String { rawValue }
-
     nonisolated var title: String {
         switch self {
-        case .ipv4:
-            return "IPv4"
-        case .ipv6:
-            return "IPv6"
+        case .ipv4: return "IPv4"
+        case .ipv6: return "IPv6"
         }
     }
 }
@@ -113,39 +82,26 @@ enum PlaybackNetworkAddressFamilyPreference: String, CaseIterable, Identifiable,
     case automatic
     case ipv4Only
     case ipv6Only
-
     nonisolated var id: String { rawValue }
-
     nonisolated var title: String {
         switch self {
-        case .automatic:
-            return "自动"
-        case .ipv4Only:
-            return "仅 IPv4"
-        case .ipv6Only:
-            return "仅 IPv6"
+        case .automatic: return "自动"
+        case .ipv4Only: return "仅 IPv4"
+        case .ipv6Only: return "仅 IPv6"
         }
     }
-
     nonisolated var detail: String {
         switch self {
-        case .automatic:
-            return "由系统网络栈自动选择可用协议族。"
-        case .ipv4Only:
-            return "CDN 测速只选择支持 IPv4 的线路，适合 IPv4-only 设备。"
-        case .ipv6Only:
-            return "CDN 测速只选择支持 IPv6 的线路，适合 IPv6 网络环境。"
+        case .automatic: return "由系统网络栈自动选择可用协议族。"
+        case .ipv4Only: return "CDN 测速只选择支持 IPv4 的线路，适合 IPv4-only 设备。"
+        case .ipv6Only: return "CDN 测速只选择支持 IPv6 的线路，适合 IPv6 网络环境。"
         }
     }
-
     nonisolated var requiredFamily: PlaybackNetworkAddressFamily? {
         switch self {
-        case .automatic:
-            return nil
-        case .ipv4Only:
-            return .ipv4
-        case .ipv6Only:
-            return .ipv6
+        case .automatic: return nil
+        case .ipv4Only: return .ipv4
+        case .ipv6Only: return .ipv6
         }
     }
 }
@@ -161,11 +117,7 @@ struct PlaybackURLPreferenceSnapshot: Identifiable, Equatable, Sendable {
     let failureCount: Int
     let lastUpdatedAt: Date
     let rankScore: Double
-
-    nonisolated var attemptCount: Int {
-        successCount + failureCount
-    }
-
+    nonisolated var attemptCount: Int { successCount + failureCount }
     nonisolated var failureRatePercent: Int {
         guard attemptCount > 0 else { return 0 }
         return Int((Double(failureCount) / Double(attemptCount) * 100).rounded())
@@ -177,32 +129,21 @@ enum PlaybackCDNGroup: String, CaseIterable, Identifiable, Sendable {
     case domestic
     case overseas
     case custom
-
     nonisolated var id: String { rawValue }
-
     nonisolated var title: String {
         switch self {
-        case .smart:
-            return "智能与默认"
-        case .domestic:
-            return "国内主流线路"
-        case .overseas:
-            return "海外与跨境线路"
-        case .custom:
-            return "自定义线路"
+        case .smart: return "智能与默认"
+        case .domestic: return "国内主流线路"
+        case .overseas: return "海外与跨境线路"
+        case .custom: return "自定义线路"
         }
     }
-
     nonisolated var footer: String {
         switch self {
-        case .smart:
-            return "自动选择与备用 URL 均会自动避开 PCDN / MCDN 节点；基础 URL 保留接口原始顺序。"
-        case .domestic:
-            return "建议优先在国内常用镜像中测速选线；末尾的 b / 08ct 线路适合主线路拥堵时作为备选。"
-        case .overseas:
-            return "适合海外或跨境网络。Akamai 线路会原样保留接口下发的签名链接，不会跨 Host 改写。"
-        case .custom:
-            return "仅替换可安全改写的媒体播放域名，不会修改接口域名。"
+        case .smart: return "自动选择与备用 URL 均会自动避开 PCDN / MCDN 节点；基础 URL 保留接口原始顺序。"
+        case .domestic: return "建议优先在国内常用镜像中测速选线；末尾的 b / 08ct 线路适合主线路拥堵时作为备选。"
+        case .overseas: return "适合海外或跨境网络。Akamai 线路会原样保留接口下发的签名链接，不会跨 Host 改写。"
+        case .custom: return "仅替换可安全改写的媒体播放域名，不会修改接口域名。"
         }
     }
 }
@@ -231,279 +172,155 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
     case cosov
     case hwov
     case hkBCache
-
     nonisolated static let customHostStorageKey = "cc.bili.playback.customCDNHost.v1"
-
     nonisolated var id: String { rawValue }
-
     nonisolated var title: String {
         switch self {
-        case .automatic:
-            return "自动选择"
-        case .baseURL:
-            return "基础 URL"
-        case .backupURL:
-            return "备用 URL"
+        case .automatic: return "自动选择"
+        case .baseURL: return "基础 URL"
+        case .backupURL: return "备用 URL"
         case .custom:
-            if let host = Self.customHost {
-                return "自定义 \(host)"
-            }
+            if let host = Self.customHost { return "自定义 \(host)" }
             return "自定义 CDN"
-        case .ali:
-            return "阿里云 ali"
-        case .alib:
-            return "阿里云 alib"
-        case .alio1:
-            return "阿里云 alio1"
-        case .cos:
-            return "腾讯云 cos"
-        case .cosb:
-            return "腾讯云 cosb"
-        case .coso1:
-            return "腾讯云 coso1"
-        case .hw:
-            return "华为云 hw"
-        case .hwb:
-            return "华为云 hwb"
-        case .hwo1:
-            return "华为云 hwo1"
-        case .hw08c:
-            return "华为云 08c"
-        case .hw08h:
-            return "华为云 08h"
-        case .hw08ct:
-            return "华为云 08ct"
-        case .tfHW:
-            return "华为云 tf_hw"
-        case .tfTX:
-            return "腾讯云 tf_tx"
-        case .akamai:
-            return "Akamai 海外"
-        case .aliov:
-            return "阿里云海外 aliov"
-        case .cosov:
-            return "腾讯云海外 cosov"
-        case .hwov:
-            return "华为云海外 hwov"
-        case .hkBCache:
-            return "Bilibili 香港"
+        case .ali: return "阿里云 ali"
+        case .alib: return "阿里云 alib"
+        case .alio1: return "阿里云 alio1"
+        case .cos: return "腾讯云 cos"
+        case .cosb: return "腾讯云 cosb"
+        case .coso1: return "腾讯云 coso1"
+        case .hw: return "华为云 hw"
+        case .hwb: return "华为云 hwb"
+        case .hwo1: return "华为云 hwo1"
+        case .hw08c: return "华为云 08c"
+        case .hw08h: return "华为云 08h"
+        case .hw08ct: return "华为云 08ct"
+        case .tfHW: return "华为云 tf_hw"
+        case .tfTX: return "腾讯云 tf_tx"
+        case .akamai: return "Akamai 海外"
+        case .aliov: return "阿里云海外 aliov"
+        case .cosov: return "腾讯云海外 cosov"
+        case .hwov: return "华为云海外 hwov"
+        case .hkBCache: return "Bilibili 香港"
         }
     }
-
     nonisolated var detail: String {
         switch self {
-        case .automatic:
-            return "自动避开 PCDN / MCDN，并结合测速与历史表现优选"
-        case .baseURL:
-            return "保留接口原始地址顺序（不推荐，可能命中 PCDN）"
-        case .backupURL:
-            return "跳过 PCDN / MCDN，优先使用接口下发的纯净官方镜像"
-        case .custom:
-            return "将可安全改写的媒体播放地址切换到自定义 CDN Host，接口地址不会被替换"
-        case .ali, .alib, .alio1:
-            return "阿里云 CDN"
-        case .cos, .cosb, .coso1, .tfTX:
-            return "腾讯云 CDN"
-        case .hw, .hwb, .hwo1, .hw08c, .hw08h, .hw08ct, .tfHW:
-            return "华为云 CDN"
-        case .akamai:
-            return "Akamai 海外（原样使用接口签名链接，不跨 Host 改写）"
-        case .aliov, .cosov, .hwov, .hkBCache:
-            return "海外或跨境 CDN"
+        case .automatic: return "自动避开 PCDN / MCDN，并结合测速与历史表现优选"
+        case .baseURL: return "保留接口原始地址顺序（不推荐，可能命中 PCDN）"
+        case .backupURL: return "跳过 PCDN / MCDN，优先使用接口下发的纯净官方镜像"
+        case .custom: return "将可安全改写的媒体播放地址切换到自定义 CDN Host，接口地址不会被替换"
+        case .ali, .alib, .alio1: return "阿里云 CDN"
+        case .cos, .cosb, .coso1, .tfTX: return "腾讯云 CDN"
+        case .hw, .hwb, .hwo1, .hw08c, .hw08h, .hw08ct, .tfHW: return "华为云 CDN"
+        case .akamai: return "Akamai 海外（原样使用接口签名链接，不跨 Host 改写）"
+        case .aliov, .cosov, .hwov, .hkBCache: return "海外或跨境 CDN"
         }
     }
-
     nonisolated var host: String? {
         switch self {
-        case .automatic, .baseURL, .backupURL:
-            return nil
-        case .custom:
-            return Self.customHost
-        case .ali:
-            return "upos-sz-mirrorali.bilivideo.com"
-        case .alib:
-            return "upos-sz-mirroralib.bilivideo.com"
-        case .alio1:
-            return "upos-sz-mirroralio1.bilivideo.com"
-        case .cos:
-            return "upos-sz-mirrorcos.bilivideo.com"
-        case .cosb:
-            return "upos-sz-mirrorcosb.bilivideo.com"
-        case .coso1:
-            return "upos-sz-mirrorcoso1.bilivideo.com"
-        case .hw:
-            return "upos-sz-mirrorhw.bilivideo.com"
-        case .hwb:
-            return "upos-sz-mirrorhwb.bilivideo.com"
-        case .hwo1:
-            return "upos-sz-mirrorhwo1.bilivideo.com"
-        case .hw08c:
-            return "upos-sz-mirror08c.bilivideo.com"
-        case .hw08h:
-            return "upos-sz-mirror08h.bilivideo.com"
-        case .hw08ct:
-            return "upos-sz-mirror08ct.bilivideo.com"
-        case .tfHW:
-            return "upos-tf-all-hw.bilivideo.com"
-        case .tfTX:
-            return "upos-tf-all-tx.bilivideo.com"
-        case .akamai:
-            return "upos-hz-mirrorakam.akamaized.net"
-        case .aliov:
-            return "upos-sz-mirroraliov.bilivideo.com"
-        case .cosov:
-            return "upos-sz-mirrorcosov.bilivideo.com"
-        case .hwov:
-            return "upos-sz-mirrorhwov.bilivideo.com"
-        case .hkBCache:
-            return "cn-hk-eq-bcache-01.bilivideo.com"
+        case .automatic, .baseURL, .backupURL: return nil
+        case .custom: return Self.customHost
+        case .ali: return "upos-sz-mirrorali.bilivideo.com"
+        case .alib: return "upos-sz-mirroralib.bilivideo.com"
+        case .alio1: return "upos-sz-mirroralio1.bilivideo.com"
+        case .cos: return "upos-sz-mirrorcos.bilivideo.com"
+        case .cosb: return "upos-sz-mirrorcosb.bilivideo.com"
+        case .coso1: return "upos-sz-mirrorcoso1.bilivideo.com"
+        case .hw: return "upos-sz-mirrorhw.bilivideo.com"
+        case .hwb: return "upos-sz-mirrorhwb.bilivideo.com"
+        case .hwo1: return "upos-sz-mirrorhwo1.bilivideo.com"
+        case .hw08c: return "upos-sz-mirror08c.bilivideo.com"
+        case .hw08h: return "upos-sz-mirror08h.bilivideo.com"
+        case .hw08ct: return "upos-sz-mirror08ct.bilivideo.com"
+        case .tfHW: return "upos-tf-all-hw.bilivideo.com"
+        case .tfTX: return "upos-tf-all-tx.bilivideo.com"
+        case .akamai: return "upos-hz-mirrorakam.akamaized.net"
+        case .aliov: return "upos-sz-mirroraliov.bilivideo.com"
+        case .cosov: return "upos-sz-mirrorcosov.bilivideo.com"
+        case .hwov: return "upos-sz-mirrorhwov.bilivideo.com"
+        case .hkBCache: return "cn-hk-eq-bcache-01.bilivideo.com"
         }
     }
-
-    nonisolated var isManualHost: Bool {
-        host != nil
-    }
-
+    nonisolated var isManualHost: Bool { host != nil }
     nonisolated var group: PlaybackCDNGroup {
         switch self {
-        case .automatic, .baseURL, .backupURL:
-            return .smart
-        case .custom:
-            return .custom
-        case .akamai, .aliov, .cosov, .hwov, .hkBCache:
-            return .overseas
+        case .automatic, .baseURL, .backupURL: return .smart
+        case .custom: return .custom
+        case .akamai, .aliov, .cosov, .hwov, .hkBCache: return .overseas
         case .ali, .alib, .alio1, .cos, .cosb, .coso1, .hw, .hwb, .hwo1, .hw08c, .hw08h, .hw08ct, .tfHW, .tfTX:
             return .domestic
         }
     }
-
-    nonisolated var isOverseas: Bool {
-        group == .overseas
-    }
-
-    nonisolated var isPrimaryDomesticProbeCandidate: Bool {
-        Self.primaryDomesticProbeCandidates.contains(self)
-    }
-
+    nonisolated var isOverseas: Bool { group == .overseas }
+    nonisolated var isPrimaryDomesticProbeCandidate: Bool { Self.primaryDomesticProbeCandidates.contains(self) }
     /// Akamai URLs carry host-bound signatures (e.g. `hdnts=...`).
     /// Rewriting another mirror's URL onto the Akamai host produces HTTP 403.
-    nonisolated var requiresIntactSignedHost: Bool {
-        self == .akamai
-    }
-
+    nonisolated var requiresIntactSignedHost: Bool { self == .akamai }
     nonisolated static func preferences(in group: PlaybackCDNGroup) -> [PlaybackCDNPreference] {
         switch group {
-        case .smart:
-            return [.automatic, .backupURL, .baseURL]
+        case .smart: return [.automatic, .backupURL, .baseURL]
         case .domestic:
-            return [
-                .ali, .alio1,
-                .cos, .coso1,
-                .hw, .hwo1, .hw08c, .hw08h,
-                .tfHW, .tfTX,
-                .alib, .cosb, .hwb, .hw08ct
-            ]
-        case .overseas:
-            return [.hkBCache, .aliov, .cosov, .hwov, .akamai]
-        case .custom:
-            return [.custom]
+            return [.ali, .alio1, .cos, .coso1, .hw, .hwo1, .hw08c, .hw08h, .tfHW, .tfTX, .alib, .cosb, .hwb, .hw08ct]
+        case .overseas: return [.hkBCache, .aliov, .cosov, .hwov, .akamai]
+        case .custom: return [.custom]
         }
     }
-
     nonisolated var cacheKey: String {
         guard self == .custom else { return rawValue }
         return [rawValue, host ?? "-"].joined(separator: ":")
     }
-
     nonisolated static var customHost: String? {
         normalizedCustomHost(UserDefaults.standard.string(forKey: customHostStorageKey))
     }
-
     nonisolated static let primaryDomesticProbeCandidates: [PlaybackCDNPreference] = [
-        .ali, .alio1,
-        .cos, .coso1,
-        .hw, .hwo1, .hw08c, .hw08h,
-        .tfHW, .tfTX
+        .ali, .alio1, .cos, .coso1, .hw, .hwo1, .hw08c, .hw08h, .tfHW, .tfTX,
     ]
-
     nonisolated static let quickProbeCandidates: [PlaybackCDNPreference] = [
-        .ali, .alio1,
-        .cos, .coso1,
-        .hw, .hwo1,
-        .hkBCache, .cosov
+        .ali, .alio1, .cos, .coso1, .hw, .hwo1, .hkBCache, .cosov,
     ]
-
     nonisolated static var manualProbeCandidates: [PlaybackCDNPreference] {
         let orderedGroups: [PlaybackCDNGroup] = [.domestic, .overseas, .custom]
-        return orderedGroups
-            .flatMap { preferences(in: $0) }
-            .filter(\.isManualHost)
+        return orderedGroups.flatMap { preferences(in: $0) }.filter(\.isManualHost)
     }
-
     nonisolated static var domesticProbeCandidates: [PlaybackCDNPreference] {
         var candidates = preferences(in: .domestic).filter(\.isManualHost)
-        if custom.isManualHost {
-            candidates.append(.custom)
-        }
+        if custom.isManualHost { candidates.append(.custom) }
         return candidates
     }
-
     nonisolated static func normalizedCustomHost(_ rawHost: String?) -> String? {
-        guard var host = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !host.isEmpty
-        else { return nil }
+        guard var host = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty else { return nil }
         if let url = URL(string: host), let parsedHost = url.host {
             host = parsedHost
         } else if let url = URL(string: "https://\(host)"), let parsedHost = url.host {
             host = parsedHost
         }
-        host = host
-            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            .lowercased()
-        guard !host.isEmpty,
-              host.count <= 253,
-              host.contains(".")
-        else { return nil }
+        host = host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        guard !host.isEmpty, host.count <= 253, host.contains(".") else { return nil }
         let allowedCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-.")
         guard host.unicodeScalars.allSatisfy({ allowedCharacters.contains($0) }) else { return nil }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count >= 2 else { return nil }
         for label in labels {
-            guard !label.isEmpty,
-                  label.count <= 63,
-                  label.first != "-",
-                  label.last != "-"
-            else { return nil }
+            guard !label.isEmpty, label.count <= 63, label.first != "-", label.last != "-" else { return nil }
         }
         return host
     }
-
     nonisolated func preferredURLs(primary: URL?, backups: [URL]) -> (primary: URL?, backups: [URL]) {
         preferredURLs(
-            primary: primary,
-            backups: backups,
-            isCellularNetwork: CellularBiliTrafficCompatibility.currentState.isCellularNetwork
-        )
+            primary: primary, backups: backups,
+            isCellularNetwork: CellularBiliTrafficCompatibility.currentState.isCellularNetwork)
     }
-
-    nonisolated func preferredURLs(
-        primary: URL?,
-        backups: [URL],
-        isCellularNetwork: Bool
-    ) -> (primary: URL?, backups: [URL]) {
+    nonisolated func preferredURLs(primary: URL?, backups: [URL], isCellularNetwork: Bool) -> (
+        primary: URL?, backups: [URL]
+    ) {
         let candidates = ([primary].compactMap { $0 } + backups).removingDuplicateURLs()
         guard !candidates.isEmpty else { return (primary, backups) }
-
         let ordered: [URL]
         switch self {
-        case .automatic:
-            ordered = Self.automaticCleanOrderedURLs(candidates: candidates)
-        case .baseURL:
-            ordered = candidates
-        case .backupURL:
-            ordered = Self.cleanBackupURLs(primary: primary, backups: backups, candidates: candidates)
-        case .akamai:
-            ordered = Self.intactSignedHostURLs(host: Self.akamai.host, candidates: candidates)
+        case .automatic: ordered = Self.automaticCleanOrderedURLs(candidates: candidates)
+        case .baseURL: ordered = candidates
+        case .backupURL: ordered = Self.cleanBackupURLs(primary: primary, backups: backups, candidates: candidates)
+        case .akamai: ordered = Self.intactSignedHostURLs(host: Self.akamai.host, candidates: candidates)
         default:
             if let host {
                 ordered = Self.manualHostURLs(host: host, candidates: candidates)
@@ -511,92 +328,67 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
                 ordered = candidates
             }
         }
-
         let compatibleOrder: [URL]
         if let explicitHost = host?.lowercased(),
-           CellularBiliTrafficCompatibility.classify(host: explicitHost) == .external {
+            CellularBiliTrafficCompatibility.classify(host: explicitHost) == .external
+        {
             // Respect an explicit user-selected external CDN (.akamai or external .custom)
             // even on cellular networks, while still prioritizing Bili domains in fallbacks.
             let explicitMatches = ordered.filter { $0.host?.lowercased() == explicitHost }
             let fallbackTail = ordered.filter { $0.host?.lowercased() != explicitHost }
             let prioritizedTail = CellularBiliTrafficCompatibility.prioritizedURLs(
-                fallbackTail,
-                isCellularNetwork: isCellularNetwork
-            )
+                fallbackTail, isCellularNetwork: isCellularNetwork)
             compatibleOrder = (explicitMatches + prioritizedTail).removingDuplicateURLs()
         } else {
             compatibleOrder = CellularBiliTrafficCompatibility.prioritizedURLs(
-                ordered,
-                isCellularNetwork: isCellularNetwork
-            )
+                ordered, isCellularNetwork: isCellularNetwork)
         }
         return (compatibleOrder.first, Array(compatibleOrder.dropFirst()))
     }
-
     nonisolated private static func automaticCleanOrderedURLs(candidates: [URL]) -> [URL] {
         let cleanCandidates = candidates.filter { !$0.isPCDNOrMCDNURL }
         let pcdnCandidates = candidates.filter(\.isPCDNOrMCDNURL)
-
         if !cleanCandidates.isEmpty {
             let orderedClean = PlaybackURLPreferenceStore.shared.orderedURLs(cleanCandidates)
             let orderedPCDN = PlaybackURLPreferenceStore.shared.orderedURLs(pcdnCandidates)
             return (orderedClean + orderedPCDN).removingDuplicateURLs()
         }
-
         let orderedPCDN = PlaybackURLPreferenceStore.shared.orderedURLs(candidates)
         if let fallbackHost = PlaybackCDNPreference.ali.host,
-           let rescued = pcdnRescueURL(from: orderedPCDN, fallbackHost: fallbackHost) {
+            let rescued = pcdnRescueURL(from: orderedPCDN, fallbackHost: fallbackHost)
+        {
             return ([rescued] + orderedPCDN).removingDuplicateURLs()
         }
         return orderedPCDN
     }
-
-    nonisolated private static func cleanBackupURLs(
-        primary: URL?,
-        backups: [URL],
-        candidates: [URL]
-    ) -> [URL] {
+    nonisolated private static func cleanBackupURLs(primary: URL?, backups: [URL], candidates: [URL]) -> [URL] {
         let uniqueBackups = backups.removingDuplicateURLs()
         let primaryList = [primary].compactMap { $0 }
         let backupFirst = (uniqueBackups + primaryList).removingDuplicateURLs()
-
         let cleanMirrorBackups = uniqueBackups.filter(\.isCleanBiliMirrorURL)
         let cleanMirrorPrimary = primaryList.filter(\.isCleanBiliMirrorURL)
         let cleanOtherBackups = uniqueBackups.filter { !$0.isCleanBiliMirrorURL && !$0.isPCDNOrMCDNURL }
         let cleanOtherPrimary = primaryList.filter { !$0.isCleanBiliMirrorURL && !$0.isPCDNOrMCDNURL }
-        let nonPCDNOrdered = (
-            cleanMirrorBackups
-                + cleanMirrorPrimary
-                + cleanOtherBackups
-                + cleanOtherPrimary
-        ).removingDuplicateURLs()
-
-        if !nonPCDNOrdered.isEmpty {
-            return (nonPCDNOrdered + backupFirst).removingDuplicateURLs()
-        }
-
+        let nonPCDNOrdered = (cleanMirrorBackups + cleanMirrorPrimary + cleanOtherBackups + cleanOtherPrimary)
+            .removingDuplicateURLs()
+        if !nonPCDNOrdered.isEmpty { return (nonPCDNOrdered + backupFirst).removingDuplicateURLs() }
         if let fallbackHost = PlaybackCDNPreference.ali.host,
-           let rescued = pcdnRescueURL(from: backupFirst, fallbackHost: fallbackHost) {
+            let rescued = pcdnRescueURL(from: backupFirst, fallbackHost: fallbackHost)
+        {
             return ([rescued] + backupFirst).removingDuplicateURLs()
         }
         return backupFirst
     }
-
-    nonisolated private static func intactSignedHostURLs(
-        host: String?,
-        candidates: [URL]
-    ) -> [URL] {
+    nonisolated private static func intactSignedHostURLs(host: String?, candidates: [URL]) -> [URL] {
         guard let targetHost = host?.lowercased() else { return candidates }
         let matched = candidates.filter { $0.host?.lowercased() == targetHost }
         guard !matched.isEmpty else { return candidates }
         return (matched + candidates).removingDuplicateURLs()
     }
-
     nonisolated private static func manualHostURLs(host: String, candidates: [URL]) -> [URL] {
         var akamaiMirrorFallbackURL: URL?
         var mcdnResourceURL: URL?
         var upgcxcodeFallbackURL: URL?
-
         for url in candidates {
             if url.isRewritableBiliMirrorURL {
                 if url.hasMCDNQuery {
@@ -607,158 +399,96 @@ enum PlaybackCDNPreference: String, CaseIterable, Identifiable, Codable, Sendabl
                     akamaiMirrorFallbackURL = akamaiMirrorFallbackURL ?? url
                     continue
                 }
-                if let rewritten = url.rewritingHost(host) {
-                    return ([rewritten] + candidates).removingDuplicateURLs()
-                }
+                if let rewritten = url.rewritingHost(host) { return ([rewritten] + candidates).removingDuplicateURLs() }
             }
-
             if url.isMCDNResourceURL {
                 mcdnResourceURL = mcdnResourceURL ?? url
                 continue
             }
-
             if url.isUPGCXCodeURL {
                 upgcxcodeFallbackURL = upgcxcodeFallbackURL ?? url
                 continue
             }
-
-            if url.isSZBDYDURL,
-               let rewritten = url.rewritingSZBDYDURL(fallbackHost: host) {
+            if url.isSZBDYDURL, let rewritten = url.rewritingSZBDYDURL(fallbackHost: host) {
                 return ([rewritten] + candidates).removingDuplicateURLs()
             }
         }
-
-        if let upgcxcodeFallbackURL,
-           let rewritten = upgcxcodeFallbackURL.rewritingHost(host) {
+        if let upgcxcodeFallbackURL, let rewritten = upgcxcodeFallbackURL.rewritingHost(host) {
             return ([rewritten] + candidates).removingDuplicateURLs()
         }
-
-        if let mcdnResourceURL,
-           let proxied = mcdnResourceURL.proxiedTFURL {
+        if let mcdnResourceURL, let proxied = mcdnResourceURL.proxiedTFURL {
             return ([proxied] + candidates).removingDuplicateURLs()
         }
-
-        if let akamaiMirrorFallbackURL,
-           let rewritten = akamaiMirrorFallbackURL.rewritingHost(host) {
+        if let akamaiMirrorFallbackURL, let rewritten = akamaiMirrorFallbackURL.rewritingHost(host) {
             return ([rewritten] + candidates).removingDuplicateURLs()
         }
-
         return candidates
     }
-
-    nonisolated private static func pcdnRescueURL(
-        from candidates: [URL],
-        fallbackHost: String
-    ) -> URL? {
+    nonisolated private static func pcdnRescueURL(from candidates: [URL], fallbackHost: String) -> URL? {
         var upgcxcodeFallbackURL: URL?
         var mcdnResourceURL: URL?
-
         for url in candidates {
-            if url.isSZBDYDURL,
-               let rewritten = url.rewritingSZBDYDURL(fallbackHost: fallbackHost) {
-                return rewritten
-            }
+            if url.isSZBDYDURL, let rewritten = url.rewritingSZBDYDURL(fallbackHost: fallbackHost) { return rewritten }
             if url.isMCDNResourceURL {
                 mcdnResourceURL = mcdnResourceURL ?? url
                 continue
             }
-            if url.isUPGCXCodeURL {
-                upgcxcodeFallbackURL = upgcxcodeFallbackURL ?? url
-            }
+            if url.isUPGCXCodeURL { upgcxcodeFallbackURL = upgcxcodeFallbackURL ?? url }
         }
-
-        if let upgcxcodeFallbackURL,
-           let rewritten = upgcxcodeFallbackURL.rewritingHost(fallbackHost) {
+        if let upgcxcodeFallbackURL, let rewritten = upgcxcodeFallbackURL.rewritingHost(fallbackHost) {
             return rewritten
         }
-        if let mcdnResourceURL,
-           let proxied = mcdnResourceURL.proxiedTFURL {
-            return proxied
-        }
+        if let mcdnResourceURL, let proxied = mcdnResourceURL.proxiedTFURL { return proxied }
         return nil
     }
 }
 
-private extension URL {
-    nonisolated var isUPGCXCodeURL: Bool {
-        path.contains("/upgcxcode/")
-    }
-
-    nonisolated var isAkamaiHost: Bool {
-        host?.lowercased() == PlaybackCDNPreference.akamai.host
-    }
-
-    nonisolated var isCleanBiliMirrorURL: Bool {
-        isRewritableBiliMirrorURL && !hasMCDNQuery
-    }
-
-    nonisolated var isMCDNHost: Bool {
+extension URL {
+    fileprivate nonisolated var isUPGCXCodeURL: Bool { path.contains("/upgcxcode/") }
+    fileprivate nonisolated var isAkamaiHost: Bool { host?.lowercased() == PlaybackCDNPreference.akamai.host }
+    fileprivate nonisolated var isCleanBiliMirrorURL: Bool { isRewritableBiliMirrorURL && !hasMCDNQuery }
+    fileprivate nonisolated var isMCDNHost: Bool {
         guard let host = host?.lowercased() else { return false }
-        return host.contains(".mcdn.bilivideo.")
-            || host.hasSuffix(".edge.mountaintoys.cn")
+        return host.contains(".mcdn.bilivideo.") || host.hasSuffix(".edge.mountaintoys.cn")
             || host.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil
     }
-
-    nonisolated var isPCDNOrMCDNURL: Bool {
-        isMCDNResourceURL
-            || isMCDNHost
-            || hasMCDNQuery
-            || isSZBDYDURL
-    }
-
-    nonisolated var isRewritableBiliMirrorURL: Bool {
-        guard isUPGCXCodeURL,
-              let host = host?.lowercased()
-        else { return false }
-        if host.hasPrefix("upos-"), !host.contains("-302.") {
-            return host.isKnownBiliMediaCDNHost
-        }
-        if host.hasPrefix("upos-tf-") || host.hasPrefix("proxy-tf-") {
-            return host.isKnownBiliMediaCDNHost
-        }
+    fileprivate nonisolated var isPCDNOrMCDNURL: Bool { isMCDNResourceURL || isMCDNHost || hasMCDNQuery || isSZBDYDURL }
+    fileprivate nonisolated var isRewritableBiliMirrorURL: Bool {
+        guard isUPGCXCodeURL, let host = host?.lowercased() else { return false }
+        if host.hasPrefix("upos-"), !host.contains("-302.") { return host.isKnownBiliMediaCDNHost }
+        if host.hasPrefix("upos-tf-") || host.hasPrefix("proxy-tf-") { return host.isKnownBiliMediaCDNHost }
         return false
     }
-
-    nonisolated var isMCDNResourceURL: Bool {
+    fileprivate nonisolated var isMCDNResourceURL: Bool {
         guard let host = host?.lowercased() else { return false }
-        let isMCDNHost = host.contains(".mcdn.bilivideo.")
+        let isMCDNHost =
+            host.contains(".mcdn.bilivideo.")
             || host.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil
         guard isMCDNHost else { return false }
         return path.range(of: #"^/v\d+/resource"#, options: .regularExpression) != nil
     }
-
-    nonisolated var isSZBDYDURL: Bool {
-        host?.localizedCaseInsensitiveContains("szbdyd.com") == true
-    }
-
-    nonisolated var hasMCDNQuery: Bool {
+    fileprivate nonisolated var isSZBDYDURL: Bool { host?.localizedCaseInsensitiveContains("szbdyd.com") == true }
+    fileprivate nonisolated var hasMCDNQuery: Bool {
         guard let components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return false }
         return components.queryItems?.contains {
             $0.name.localizedCaseInsensitiveCompare("os") == .orderedSame
                 && $0.value?.localizedCaseInsensitiveCompare("mcdn") == .orderedSame
         } == true
     }
-
-    nonisolated var proxiedTFURL: URL? {
+    fileprivate nonisolated var proxiedTFURL: URL? {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "proxy-tf-all-ws.bilivideo.com"
         components.queryItems = [URLQueryItem(name: "url", value: absoluteString)]
         return components.url
     }
-
-    nonisolated func rewritingHost(_ host: String) -> URL? {
-        guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else {
-            return nil
-        }
+    fileprivate nonisolated func rewritingHost(_ host: String) -> URL? {
+        guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return nil }
         components.host = host
         return components.url
     }
-
-    nonisolated func rewritingSZBDYDURL(fallbackHost: String) -> URL? {
-        guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else {
-            return nil
-        }
+    fileprivate nonisolated func rewritingSZBDYDURL(fallbackHost: String) -> URL? {
+        guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return nil }
         let sourceHost = components.queryItems?.first {
             $0.name.localizedCaseInsensitiveCompare("xy_usource") == .orderedSame
         }?.value
@@ -769,27 +499,22 @@ private extension URL {
     }
 }
 
-private extension String {
-    nonisolated var isKnownBiliMediaCDNHost: Bool {
-        contains(".bilivideo.")
-            || contains(".acgvideo.")
-            || contains(".akamaized.")
+extension String {
+    fileprivate nonisolated var isKnownBiliMediaCDNHost: Bool {
+        contains(".bilivideo.") || contains(".acgvideo.") || contains(".akamaized.")
             || hasSuffix(".edge.mountaintoys.cn")
     }
 }
 
-private extension Array where Element == URL {
-    nonisolated func removingDuplicateURLs() -> [URL] {
+extension Array where Element == URL {
+    fileprivate nonisolated func removingDuplicateURLs() -> [URL] {
         var seen = Set<String>()
-        return filter { url in
-            seen.insert(url.absoluteString).inserted
-        }
+        return filter { url in seen.insert(url.absoluteString).inserted }
     }
 }
 
 nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
     static let shared = PlaybackURLPreferenceStore()
-
     private let lock = NSLock()
     private let ttl: TimeInterval = 24 * 60 * 60
     private let maxScoreCount = 256
@@ -798,73 +523,54 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
     private var hasLoadedStore = false
     private var persistTask: Task<Void, Never>?
     private var persistDirty = false
-
     private init() {
-        storeURL = FileManager.default
-            .urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PlaybackURLPreferenceScores.json")
+        storeURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(
+            "PlaybackURLPreferenceScores.json")
     }
-
     func orderedURLs(_ urls: [URL]) -> [URL] {
         let urls = urls.removingDuplicateURLs()
         guard urls.count > 1 else { return urls }
         loadStoreIfNeeded()
         let scoredURLs = lock.withLock {
             urls.enumerated().map { index, url -> (index: Int, url: URL, score: Double?) in
-                guard let host = url.host,
-                      let score = scores[scoreKey(for: host)],
-                      score.isUsefulForAutomaticOrdering
-                else {
-                    return (index, url, nil)
-                }
+                guard let host = url.host, let score = scores[scoreKey(for: host)], score.isUsefulForAutomaticOrdering
+                else { return (index, url, nil) }
                 return (index, url, score.rankScore)
             }
         }
         let scoredCount = scoredURLs.filter { $0.score != nil }.count
         let shouldDemotePrimary = lock.withLock { () -> Bool in
-            guard let primaryHost = urls.first?.host,
-                  let score = scores[scoreKey(for: primaryHost)]
-            else { return false }
+            guard let primaryHost = urls.first?.host, let score = scores[scoreKey(for: primaryHost)] else {
+                return false
+            }
             return score.shouldDemoteInAutomaticOrdering
         }
         guard scoredCount >= 2 || shouldDemotePrimary else { return urls }
-        return scoredURLs
-            .sorted { lhs, rhs in
-                switch (lhs.score, rhs.score) {
-                case let (left?, right?):
-                    if abs(left - right) > 60 {
-                        return left < right
-                    }
-                    return lhs.index < rhs.index
-                case (.some, .none):
-                    guard lhs.index == 0, shouldDemotePrimary else {
-                        return lhs.index < rhs.index
-                    }
-                    return false
-                case (.none, .some):
-                    guard rhs.index == 0, shouldDemotePrimary else {
-                        return lhs.index < rhs.index
-                    }
-                    return true
-                case (.none, .none):
-                    return lhs.index < rhs.index
-                }
+        return scoredURLs.sorted { lhs, rhs in
+            switch (lhs.score, rhs.score) {
+            case (let left?, let right?):
+                if abs(left - right) > 60 { return left < right }
+                return lhs.index < rhs.index
+            case (.some, .none):
+                guard lhs.index == 0, shouldDemotePrimary else { return lhs.index < rhs.index }
+                return false
+            case (.none, .some):
+                guard rhs.index == 0, shouldDemotePrimary else { return lhs.index < rhs.index }
+                return true
+            case (.none, .none): return lhs.index < rhs.index
             }
-            .map(\.url)
+        }.map(\.url)
     }
-
-    func record(url: URL, elapsedMilliseconds: Double, bytes: Int64, succeeded: Bool, networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass) {
+    func record(
+        url: URL, elapsedMilliseconds: Double, bytes: Int64, succeeded: Bool,
+        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
+    ) {
         guard let host = url.host else { return }
         loadStoreIfNeeded()
         lock.withLock {
             let key = "\(networkClass.cacheKey)|\(host.lowercased())"
             var score = scores[key] ?? HostScore()
-            score.record(
-                elapsedMilliseconds: elapsedMilliseconds,
-                bytes: bytes,
-                succeeded: succeeded,
-                date: Date()
-            )
+            score.record(elapsedMilliseconds: elapsedMilliseconds, bytes: bytes, succeeded: succeeded, date: Date())
             scores[key] = score
             trimExpiredLocked()
             trimIfNeededLocked()
@@ -872,13 +578,8 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
         }
         schedulePersist()
     }
-
     func recordPlaybackFeedback(
-        url: URL,
-        observedKilobitsPerSecond: Int,
-        transferMilliseconds: Int,
-        bytes: Int64,
-        stallCount: Int,
+        url: URL, observedKilobitsPerSecond: Int, transferMilliseconds: Int, bytes: Int64, stallCount: Int,
         networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
     ) {
         guard let host = url.host else { return }
@@ -888,13 +589,10 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             syntheticBytes = bytes
         } else if observedKilobitsPerSecond > 0, transferMilliseconds > 0 {
             syntheticBytes = Int64(
-                (Double(observedKilobitsPerSecond) * 1_000 / 8)
-                    * max(Double(transferMilliseconds) / 1_000, 0.001)
-            )
+                (Double(observedKilobitsPerSecond) * 1_000 / 8) * max(Double(transferMilliseconds) / 1_000, 0.001))
         } else {
             syntheticBytes = 0
         }
-
         guard syntheticBytes > 0 || stallCount > 0 else { return }
         loadStoreIfNeeded()
         lock.withLock {
@@ -903,21 +601,13 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             let now = Date()
             if syntheticBytes > 0 {
                 score.record(
-                    elapsedMilliseconds: boundedTransferMilliseconds,
-                    bytes: syntheticBytes,
-                    succeeded: true,
-                    date: now
-                )
+                    elapsedMilliseconds: boundedTransferMilliseconds, bytes: syntheticBytes, succeeded: true, date: now)
             }
             if stallCount > 0 {
-                let stallPenaltyMilliseconds = min(max(boundedTransferMilliseconds + Double(stallCount) * 900, 900), 8_000)
+                let stallPenaltyMilliseconds = min(
+                    max(boundedTransferMilliseconds + Double(stallCount) * 900, 900), 8_000)
                 for _ in 0..<min(stallCount, 4) {
-                    score.record(
-                        elapsedMilliseconds: stallPenaltyMilliseconds,
-                        bytes: 0,
-                        succeeded: false,
-                        date: now
-                    )
+                    score.record(elapsedMilliseconds: stallPenaltyMilliseconds, bytes: 0, succeeded: false, date: now)
                 }
             }
             scores[key] = score
@@ -927,7 +617,6 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
         }
         schedulePersist()
     }
-
     func rankedSnapshots(limit: Int = 8, currentNetworkOnly: Bool = true) -> [PlaybackURLPreferenceSnapshot] {
         loadStoreIfNeeded()
         let currentNetworkKey = PlaybackEnvironment.current.networkClass.cacheKey
@@ -940,20 +629,14 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             }
         }
         return Array(
-            snapshots
-                .sorted { lhs, rhs in
-                    if abs(lhs.rankScore - rhs.rankScore) > 0.01 {
-                        return lhs.rankScore < rhs.rankScore
-                    }
-                    if lhs.failureRatePercent != rhs.failureRatePercent {
-                        return lhs.failureRatePercent < rhs.failureRatePercent
-                    }
-                    return lhs.lastUpdatedAt > rhs.lastUpdatedAt
+            snapshots.sorted { lhs, rhs in
+                if abs(lhs.rankScore - rhs.rankScore) > 0.01 { return lhs.rankScore < rhs.rankScore }
+                if lhs.failureRatePercent != rhs.failureRatePercent {
+                    return lhs.failureRatePercent < rhs.failureRatePercent
                 }
-                .prefix(max(limit, 0))
-        )
+                return lhs.lastUpdatedAt > rhs.lastUpdatedAt
+            }.prefix(max(limit, 0)))
     }
-
     func snapshot(forHost host: String) -> PlaybackURLPreferenceSnapshot? {
         loadStoreIfNeeded()
         let key = scoreKey(for: host)
@@ -962,45 +645,29 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             return snapshot(for: key, score: score)
         }
     }
-
     private func scoreKey(for host: String) -> String {
         "\(PlaybackEnvironment.current.networkClass.cacheKey)|\(host.lowercased())"
     }
-
     private func snapshot(for key: String, score: HostScore) -> PlaybackURLPreferenceSnapshot? {
         let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return nil }
         let networkKey = parts[0]
         let host = parts[1]
         return PlaybackURLPreferenceSnapshot(
-            id: key,
-            host: host,
-            networkKey: networkKey,
-            networkTitle: Self.networkTitle(for: networkKey),
+            id: key, host: host, networkKey: networkKey, networkTitle: Self.networkTitle(for: networkKey),
             averageMilliseconds: Int(score.averageMilliseconds.rounded()),
-            averageKilobytesPerSecond: Int(score.averageKilobytesPerSecond.rounded()),
-            successCount: score.successCount,
-            failureCount: score.failureCount,
-            lastUpdatedAt: score.date,
-            rankScore: score.rankScore
-        )
+            averageKilobytesPerSecond: Int(score.averageKilobytesPerSecond.rounded()), successCount: score.successCount,
+            failureCount: score.failureCount, lastUpdatedAt: score.date, rankScore: score.rankScore)
     }
-
     private static func networkTitle(for key: String) -> String {
         switch key {
-        case "wifi":
-            return "Wi-Fi"
-        case "cellular":
-            return "蜂窝网络"
-        case "constrained":
-            return "受限网络"
-        case "unknown":
-            return "未知网络"
-        default:
-            return key
+        case "wifi": return "Wi-Fi"
+        case "cellular": return "蜂窝网络"
+        case "constrained": return "受限网络"
+        case "unknown": return "未知网络"
+        default: return key
         }
     }
-
     private func loadStoreIfNeeded() {
         var shouldLoad = false
         lock.withLock {
@@ -1012,7 +679,8 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
         guard shouldLoad else { return }
         let persistedScores: [String: HostScore]
         if let data = try? Data(contentsOf: storeURL),
-           let decodedScores = try? JSONDecoder().decode([String: HostScore].self, from: data) {
+            let decodedScores = try? JSONDecoder().decode([String: HostScore].self, from: data)
+        {
             persistedScores = decodedScores
         } else {
             persistedScores = [:]
@@ -1023,7 +691,6 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             trimIfNeededLocked()
         }
     }
-
     private func schedulePersist() {
         let shouldSchedule = lock.withLock { () -> Bool in
             guard persistTask == nil else { return false }
@@ -1037,65 +704,45 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             let snapshot = store.persistenceSnapshot()
             do {
                 try FileManager.default.createDirectory(
-                    at: storeURL.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
+                    at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let data = try JSONEncoder().encode(snapshot)
                 try data.write(to: storeURL, options: .atomic)
             } catch {}
             store.completePersist()
         }
-        lock.withLock {
-            persistTask = task
-        }
+        lock.withLock { persistTask = task }
     }
-
     private func persistenceSnapshot() -> [String: HostScore] {
         lock.withLock {
             persistDirty = false
             return scores
         }
     }
-
     private func completePersist() {
         let needsReschedule = lock.withLock { () -> Bool in
             persistTask = nil
             return persistDirty
         }
-        if needsReschedule {
-            schedulePersist()
-        }
+        if needsReschedule { schedulePersist() }
     }
-
     private func trimExpiredLocked() {
         let expiry = Date().addingTimeInterval(-ttl)
         scores = scores.filter { $0.value.date >= expiry }
     }
-
     private func trimIfNeededLocked() {
         guard scores.count > maxScoreCount else { return }
-        let keptKeys = Set(
-            scores
-                .sorted { $0.value.date > $1.value.date }
-                .prefix(maxScoreCount)
-                .map(\.key)
-        )
+        let keptKeys = Set(scores.sorted { $0.value.date > $1.value.date }.prefix(maxScoreCount).map(\.key))
         scores = scores.filter { keptKeys.contains($0.key) }
     }
-
     private struct HostScore: Codable, Sendable {
         var averageMilliseconds: Double
         var averageKilobytesPerSecond: Double
         var successCount: Int
         var failureCount: Int
         var date: Date
-
         init(
-            averageMilliseconds: Double = 900,
-            averageKilobytesPerSecond: Double = 0,
-            successCount: Int = 0,
-            failureCount: Int = 0,
-            date: Date = .distantPast
+            averageMilliseconds: Double = 900, averageKilobytesPerSecond: Double = 0, successCount: Int = 0,
+            failureCount: Int = 0, date: Date = .distantPast
         ) {
             self.averageMilliseconds = averageMilliseconds
             self.averageKilobytesPerSecond = averageKilobytesPerSecond
@@ -1103,7 +750,6 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             self.failureCount = failureCount
             self.date = date
         }
-
         var rankScore: Double {
             let attempts = max(successCount + failureCount, 1)
             let failureRate = Double(failureCount) / Double(attempts)
@@ -1111,31 +757,17 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             let repeatedFailurePenalty = Double(min(failureCount, 8)) * 85
             return averageMilliseconds + failureRate * 1_200 + repeatedFailurePenalty - throughputBonus
         }
-
-        var attemptCount: Int {
-            successCount + failureCount
-        }
-
+        var attemptCount: Int { successCount + failureCount }
         var failureRate: Double {
             guard attemptCount > 0 else { return 0 }
             return Double(failureCount) / Double(attemptCount)
         }
-
-        var isUsefulForAutomaticOrdering: Bool {
-            attemptCount >= 2 || failureCount > 0
-        }
-
+        var isUsefulForAutomaticOrdering: Bool { attemptCount >= 2 || failureCount > 0 }
         var shouldDemoteInAutomaticOrdering: Bool {
             guard attemptCount >= 2 else { return false }
             return failureRate >= 0.45 || (failureCount >= 2 && successCount == 0)
         }
-
-        mutating func record(
-            elapsedMilliseconds: Double,
-            bytes: Int64,
-            succeeded: Bool,
-            date: Date
-        ) {
+        mutating func record(elapsedMilliseconds: Double, bytes: Int64, succeeded: Bool, date: Date) {
             let boundedElapsed = min(max(elapsedMilliseconds, 10), 8_000)
             let alpha = successCount + failureCount == 0 ? 1.0 : 0.28
             averageMilliseconds = averageMilliseconds * (1 - alpha) + boundedElapsed * alpha
@@ -1144,7 +776,8 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
                 if bytes > 0, boundedElapsed > 0 {
                     let kbps = (Double(bytes) / 1024.0) / max(boundedElapsed / 1000.0, 0.001)
                     let throughputAlpha = averageKilobytesPerSecond <= 0 ? 1.0 : 0.24
-                    averageKilobytesPerSecond = averageKilobytesPerSecond * (1 - throughputAlpha) + kbps * throughputAlpha
+                    averageKilobytesPerSecond =
+                        averageKilobytesPerSecond * (1 - throughputAlpha) + kbps * throughputAlpha
                 }
             } else {
                 failureCount += 1
@@ -1158,23 +791,19 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
     }
 }
 
-private extension PlaybackEnvironment.NetworkClass {
-    nonisolated var cacheKey: String {
+extension PlaybackEnvironment.NetworkClass {
+    fileprivate nonisolated var cacheKey: String {
         switch self {
-        case .wifi:
-            return "wifi"
-        case .cellular:
-            return "cellular"
-        case .constrained:
-            return "constrained"
-        case .unknown:
-            return "unknown"
+        case .wifi: return "wifi"
+        case .cellular: return "cellular"
+        case .constrained: return "constrained"
+        case .unknown: return "unknown"
         }
     }
 }
 
-private extension NSLock {
-    nonisolated func withLock<T>(_ body: () -> T) -> T {
+extension NSLock {
+    fileprivate nonisolated func withLock<T>(_ body: () -> T) -> T {
         lock()
         defer { unlock() }
         return body()

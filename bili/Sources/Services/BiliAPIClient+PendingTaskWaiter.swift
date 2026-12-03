@@ -4,7 +4,6 @@ nonisolated final class PendingTaskWaiter<Value: Sendable>: @unchecked Sendable 
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value, Error>?
     private var result: Result<Value, Error>?
-
     func value() async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
             lock.lock()
@@ -17,15 +16,8 @@ nonisolated final class PendingTaskWaiter<Value: Sendable>: @unchecked Sendable 
             lock.unlock()
         }
     }
-
-    func succeed(_ value: Value) {
-        complete(.success(value))
-    }
-
-    func fail(_ error: Error) {
-        complete(.failure(error))
-    }
-
+    func succeed(_ value: Value) { complete(.success(value)) }
+    func fail(_ error: Error) { complete(.failure(error)) }
     private func complete(_ result: Result<Value, Error>) {
         lock.lock()
         guard self.result == nil else {
@@ -41,17 +33,9 @@ nonisolated final class PendingTaskWaiter<Value: Sendable>: @unchecked Sendable 
 }
 
 extension BiliAPIClient {
-    nonisolated static func awaitSharedTask<Value: Sendable>(
-        _ task: Task<Value, Error>
-    ) async throws -> Value {
+    nonisolated static func awaitSharedTask<Value: Sendable>(_ task: Task<Value, Error>) async throws -> Value {
         let waiter = PendingTaskWaiter<Value>()
-        Task(priority: .utility) {
-            do {
-                waiter.succeed(try await task.value)
-            } catch {
-                waiter.fail(error)
-            }
-        }
+        Task(priority: .utility) { do { waiter.succeed(try await task.value) } catch { waiter.fail(error) } }
         return try await withTaskCancellationHandler {
             try await waiter.value()
         } onCancel: {

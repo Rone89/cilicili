@@ -7,19 +7,12 @@ extension VideoDetailViewModel {
         guard mid > 0 || aid > 0 else { return nil }
         return "\(mid)-\(aid)"
     }
-
     func fetchCurrentFullDetail() async throws -> VideoItem {
-        if detail.bvid.hasPrefix("av"),
-           let aid = detail.aid,
-           aid > 0 {
+        if detail.bvid.hasPrefix("av"), let aid = detail.aid, aid > 0 {
             return try await api.fetchVideoDetail(aid: aid)
         }
-        if !detail.bvid.isEmpty {
-            return try await api.fetchVideoDetail(bvid: detail.bvid)
-        }
-        if let aid = detail.aid, aid > 0 {
-            return try await api.fetchVideoDetail(aid: aid)
-        }
+        if !detail.bvid.isEmpty { return try await api.fetchVideoDetail(bvid: detail.bvid) }
+        if let aid = detail.aid, aid > 0 { return try await api.fetchVideoDetail(aid: aid) }
         throw BiliAPIError.missingPayload
     }
 }

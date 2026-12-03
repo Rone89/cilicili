@@ -11,36 +11,33 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
 }
 
 /// Rich session recovery with debounced, account-scoped text/emote persistence.
-@MainActor
-final class ScopedCommentDraftCache: ObservableObject {
+@MainActor final class ScopedCommentDraftCache: ObservableObject {
     static let shared: ScopedCommentDraftCache = {
         #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--ui-test-fixture") {
-            guard arguments.contains("--ui-test-persistent-comment-drafts") else {
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--ui-test-fixture") {
+                guard arguments.contains("--ui-test-persistent-comment-drafts") else {
+                    return ScopedCommentDraftCache()
+                }
+                return ScopedCommentDraftCache(
+                    persistence: CommentDraftDiskStore(
+                        directory: FileManager.default.temporaryDirectory.appendingPathComponent("UITestCommentDrafts"),
+                        resetsBeforeLoading: arguments.contains("--ui-test-clear-comment-drafts")))
+            }
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
                 return ScopedCommentDraftCache()
             }
-            return ScopedCommentDraftCache(persistence: CommentDraftDiskStore(
-                directory: FileManager.default.temporaryDirectory.appendingPathComponent("UITestCommentDrafts"),
-                resetsBeforeLoading: arguments.contains("--ui-test-clear-comment-drafts")
-            ))
-        }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-            return ScopedCommentDraftCache()
-        }
         #endif
-        return ScopedCommentDraftCache(persistence: CommentDraftDiskStore(
-            directory: URL.applicationSupportDirectory.appendingPathComponent("CommentDrafts", isDirectory: true)
-        ))
+        return ScopedCommentDraftCache(
+            persistence: CommentDraftDiskStore(
+                directory: URL.applicationSupportDirectory.appendingPathComponent("CommentDrafts", isDirectory: true)))
     }()
-
     private struct Entry {
         let draft: RichCommentDraft
         let updatedAt: Date
         let sequence: UInt64
         let bytes: Int
     }
-
     @Published private var entries: [ScopedCommentDraftKey: Entry] = [:]
     @Published private(set) var persistenceError: String?
     private var sequence: UInt64 = 0
@@ -55,13 +52,9 @@ final class ScopedCommentDraftCache: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var changedBeforeLoad = Set<ScopedCommentDraftKey>()
     private var removedAccountsBeforeLoad = Set<Int>()
-
     init(
-        maximumEntries: Int = 64,
-        byteBudget: Int = 32 * 1024 * 1024,
-        retention: TimeInterval = 24 * 60 * 60,
-        now: @escaping () -> Date = Date.init,
-        persistence: CommentDraftDiskStore? = nil
+        maximumEntries: Int = 64, byteBudget: Int = 32 * 1024 * 1024, retention: TimeInterval = 24 * 60 * 60,
+        now: @escaping () -> Date = Date.init, persistence: CommentDraftDiskStore? = nil
     ) {
         self.maximumEntries = max(1, maximumEntries)
         self.byteBudget = max(1, byteBudget)
@@ -69,12 +62,10 @@ final class ScopedCommentDraftCache: ObservableObject {
         self.now = now
         self.persistence = persistence
     }
-
     func draft(for key: ScopedCommentDraftKey) -> RichCommentDraft? {
         guard let entry = entries[key], now().timeIntervalSince(entry.updatedAt) < retention else { return nil }
         return entry.draft
     }
-
     func set(_ draft: RichCommentDraft, for key: ScopedCommentDraftKey) {
         saveRevision &+= 1
         if !didLoad { changedBeforeLoad.insert(key) }
@@ -90,16 +81,17 @@ final class ScopedCommentDraftCache: ObservableObject {
         entries = next
         scheduleSave()
     }
-
     func remove(accountMID: Int) {
         saveRevision &+= 1
         if !didLoad { removedAccountsBeforeLoad.insert(accountMID) }
         entries = entries.filter { $0.key.accountMID != accountMID }
         scheduleSave(immediate: true)
     }
-
     func load() async {
-        guard !didLoad, let persistence else { didLoad = true; return }
+        guard !didLoad, let persistence else {
+            didLoad = true
+            return
+        }
         if loadTask == nil { loadTask = Task { try await persistence.load() } }
         do {
             let stored = try await loadTask!.value
@@ -107,26 +99,25 @@ final class ScopedCommentDraftCache: ObservableObject {
             var next = entries
             let date = now()
             for record in stored.sorted(by: { $0.updatedAt < $1.updatedAt }) {
-                guard record.key.accountMID > 0, !record.key.oid.isEmpty,
-                      !changedBeforeLoad.contains(record.key),
-                      !removedAccountsBeforeLoad.contains(record.key.accountMID),
-                      date.timeIntervalSince(record.updatedAt) >= 0,
-                      date.timeIntervalSince(record.updatedAt) < retention,
-                      record.parts.allSatisfy({ $0.kind == "text" || $0.kind == "emote" }) else { continue }
+                guard record.key.accountMID > 0, !record.key.oid.isEmpty, !changedBeforeLoad.contains(record.key),
+                    !removedAccountsBeforeLoad.contains(record.key.accountMID),
+                    date.timeIntervalSince(record.updatedAt) >= 0, date.timeIntervalSince(record.updatedAt) < retention,
+                    record.parts.allSatisfy({ $0.kind == "text" || $0.kind == "emote" })
+                else { continue }
                 let parts: [RichCommentDraftElement] = record.parts.map {
                     $0.kind == "emote" ? .emote($0.value) : .text($0.value)
                 }
                 var draft = RichCommentDraft(
                     elements: parts,
                     replyTarget: record.key.rootID == nil && record.key.parentID == nil && record.authorName == nil
-                        ? nil : DynamicCommentComposerTarget(
-                            rootID: record.key.rootID, parentID: record.key.parentID, authorName: record.authorName
-                        ),
-                    unavailableImageCount: min(max(record.imageCount, 0), 9)
-                )
-                if let location = record.selectionLocation, let length = record.selectionLength,
-                   location >= 0, length >= 0, location <= draft.displayText.utf16.count,
-                   length <= draft.displayText.utf16.count - location {
+                        ? nil
+                        : DynamicCommentComposerTarget(
+                            rootID: record.key.rootID, parentID: record.key.parentID, authorName: record.authorName),
+                    unavailableImageCount: min(max(record.imageCount, 0), 9))
+                if let location = record.selectionLocation, let length = record.selectionLength, location >= 0,
+                    length >= 0, location <= draft.displayText.utf16.count,
+                    length <= draft.displayText.utf16.count - location
+                {
                     draft.selection = RichCommentSelection(NSRange(location: location, length: length))
                 }
                 guard draft.hasContent else { continue }
@@ -150,7 +141,6 @@ final class ScopedCommentDraftCache: ObservableObject {
         changedBeforeLoad.removeAll()
         removedAccountsBeforeLoad.removeAll()
     }
-
     /// Composer dismissal/backgrounding bypasses the debounce.
     func flush() async {
         saveTask?.cancel()
@@ -167,13 +157,9 @@ final class ScopedCommentDraftCache: ObservableObject {
                     case .text(let value): return .init(kind: "text", value: value)
                     case .emote(let value): return .init(kind: "emote", value: value)
                     }
-                },
-                selectionLocation: value.draft.selection?.location,
-                selectionLength: value.draft.selection?.length,
+                }, selectionLocation: value.draft.selection?.location, selectionLength: value.draft.selection?.length,
                 authorName: value.draft.replyTarget?.authorName,
-                imageCount: value.draft.images.count + value.draft.unavailableImageCount,
-                updatedAt: value.updatedAt
-            )
+                imageCount: value.draft.images.count + value.draft.unavailableImageCount, updatedAt: value.updatedAt)
         }
         let revision = saveRevision
         do {
@@ -184,31 +170,26 @@ final class ScopedCommentDraftCache: ObservableObject {
             persistenceError = "草稿暂未保存到本机，请保留此页面并稍后重试"
         }
     }
-
     private func scheduleSave(immediate: Bool = false) {
         guard persistence != nil else { return }
         saveTask?.cancel()
         saveTask = Task { @MainActor [weak self] in
-            if !immediate {
-                do { try await Task.sleep(for: .milliseconds(500)) }
-                catch { return }
-            }
+            if !immediate { do { try await Task.sleep(for: .milliseconds(500)) } catch { return } }
             guard !Task.isCancelled else { return }
             await self?.flush()
         }
     }
-
     private func entry(_ draft: RichCommentDraft, date: Date) -> Entry {
         Entry(
             draft: draft, updatedAt: date, sequence: sequence,
-            bytes: draft.serializedMessage.utf8.count + draft.images.reduce(0) { $0 + $1.data.count }
-        )
+            bytes: draft.serializedMessage.utf8.count + draft.images.reduce(0) { $0 + $1.data.count })
     }
-
     private func trim(_ next: inout [ScopedCommentDraftKey: Entry], preserving key: ScopedCommentDraftKey?) {
         var bytes = next.values.reduce(0) { $0 + $1.bytes }
         while next.count > maximumEntries || (bytes > byteBudget && next.count > 1) {
-            guard let oldest = next.filter({ $0.key != key }).min(by: { $0.value.sequence < $1.value.sequence }) else { break }
+            guard let oldest = next.filter({ $0.key != key }).min(by: { $0.value.sequence < $1.value.sequence }) else {
+                break
+            }
             bytes -= oldest.value.bytes
             next[oldest.key] = nil
         }
@@ -232,9 +213,12 @@ struct ScopedRichCommentComposerView: View {
     let horizontalPadding: CGFloat
     var extras: RichCommentComposerExtras? = nil
     let submit: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
-    var submitWithMetadata: ((DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws -> Void)? = nil
+    var submitWithMetadata:
+        (
+            (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws
+                -> Void
+        )? = nil
     let onDismiss: () -> Void
-
     var body: some View {
         let snapshot = api.requestSnapshot(purpose: .interaction)
         let key = draftKey(snapshot)
@@ -243,10 +227,7 @@ struct ScopedRichCommentComposerView: View {
                 ProgressView("正在恢复草稿")
             } else {
                 RichCommentComposerView(
-                    draft: scopedBinding(key: key, snapshot: snapshot),
-                    target: target,
-                    api: api,
-                    extras: extras,
+                    draft: scopedBinding(key: key, snapshot: snapshot), target: target, api: api, extras: extras,
                     submit: { target, message, pictures in
                         if key != nil, !isCurrent(snapshot) { throw CancellationError() }
                         try await submit(target, message, pictures)
@@ -256,39 +237,29 @@ struct ScopedRichCommentComposerView: View {
                             if key != nil, !isCurrent(snapshot) { throw CancellationError() }
                             try await handler(target, message, pictures, metadata)
                         }
-                    },
-                    horizontalPadding: horizontalPadding,
-                    onDismiss: onDismiss
-                )
-                .id(ScopedCommentDraftPresentationID(key: key, credentialVersion: snapshot.playbackCredentialVersion))
+                    }, horizontalPadding: horizontalPadding, onDismiss: onDismiss
+                ).id(ScopedCommentDraftPresentationID(key: key, credentialVersion: snapshot.playbackCredentialVersion))
             }
-        }
-        .task { await cache.load() }
-        .onDisappear { Task { await cache.flush() } }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { Task { await cache.flush() } }
-        }
-        .overlay(alignment: .top) {
+        }.task { await cache.load() }.onDisappear { Task { await cache.flush() } }.onChange(of: scenePhase) {
+            _, phase in if phase != .active { Task { await cache.flush() } }
+        }.overlay(alignment: .top) {
             if let error = cache.persistenceError {
                 Text(error).font(.footnote).padding(8).background(.regularMaterial, in: .rect(cornerRadius: 12))
                     .accessibilityIdentifier("comment.draft.persistenceError")
             }
         }
     }
-
     private func draftKey(_ snapshot: BiliAPIClient.RequestSnapshot) -> ScopedCommentDraftKey? {
         guard snapshot.isLoggedIn, snapshot.isAccountPurposeEnabled, !snapshot.guestModeEnabled,
-              let mid = snapshot.currentUserMID, mid > 0, let contentTarget else { return nil }
+            let mid = snapshot.currentUserMID, mid > 0, let contentTarget
+        else { return nil }
         return ScopedCommentDraftKey(
-            accountMID: mid, commentType: contentTarget.type, oid: contentTarget.oid,
-            rootID: target.rootID, parentID: target.parentID
-        )
+            accountMID: mid, commentType: contentTarget.type, oid: contentTarget.oid, rootID: target.rootID,
+            parentID: target.parentID)
     }
-
-    private func scopedBinding(
-        key: ScopedCommentDraftKey?,
-        snapshot: BiliAPIClient.RequestSnapshot
-    ) -> Binding<RichCommentDraft> {
+    private func scopedBinding(key: ScopedCommentDraftKey?, snapshot: BiliAPIClient.RequestSnapshot) -> Binding<
+        RichCommentDraft
+    > {
         guard let key else { return $localDraft }
         return Binding(
             get: {
@@ -298,10 +269,8 @@ struct ScopedRichCommentComposerView: View {
             set: { value in
                 guard isCurrent(snapshot) else { return }
                 cache.set(value, for: key)
-            }
-        )
+            })
     }
-
     private func isCurrent(_ snapshot: BiliAPIClient.RequestSnapshot) -> Bool {
         let current = api.requestSnapshot(purpose: .interaction)
         return current.isLoggedIn && current.isAccountPurposeEnabled && !current.guestModeEnabled

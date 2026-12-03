@@ -1,24 +1,16 @@
 import XCTest
 
-@MainActor
-final class DynamicSpacingUITests: XCTestCase {
-    func testProductionSpacingAndDetailFullText() {
-        verifySpacing(accessibility: false)
-    }
-
-    func testSpacingWithAccessibilityDynamicType() {
-        verifySpacing(accessibility: true)
-    }
-
+@MainActor final class DynamicSpacingUITests: XCTestCase {
+    func testProductionSpacingAndDetailFullText() { verifySpacing(accessibility: false) }
+    func testSpacingWithAccessibilityDynamicType() { verifySpacing(accessibility: true) }
     private func verifySpacing(accessibility: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-test-fixture", "dynamicSpacing"]
-            + (accessibility ? ["--spacing-accessibility"] : [])
+        app.launchArguments =
+            ["--ui-test-fixture", "dynamicSpacing"] + (accessibility ? ["--spacing-accessibility"] : [])
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["spacing.detail"].waitForExistence(timeout: 5))
-
         let firstHeight = height("A", in: app)
         if !accessibility { XCTAssertEqual(firstHeight, 51, accuracy: 1) }
         XCTAssertFalse(app.otherElements["spacing.card.A"].buttons["展开"].exists)
@@ -35,7 +27,6 @@ final class DynamicSpacingUITests: XCTestCase {
         XCTAssertGreaterThan(height("comment", in: app), 0)
         returnToStart(app)
         XCTAssertEqual(height("A", in: app), firstHeight, accuracy: 1)
-
         app.buttons["spacing.detail"].tap()
         XCTAssertTrue(app.scrollViews["dynamic.detail.scroll"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["展开"].exists)
@@ -48,9 +39,7 @@ final class DynamicSpacingUITests: XCTestCase {
         }
         capture(app, name: "Detail-full-text")
     }
-
     private enum Direction { case up, down }
-
     private func height(_ id: String, in app: XCUIApplication, direction: Direction = .up) -> Double {
         let text = app.staticTexts["spacing.height.\(id)"]
         let scroll = app.scrollViews.firstMatch
@@ -59,13 +48,11 @@ final class DynamicSpacingUITests: XCTestCase {
             if direction == .up { scroll.swipeUp() } else { scroll.swipeDown() }
         }
         XCTAssertTrue(text.isHittable, id)
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            (Double(text.label) ?? 0) > 0
-        }, object: nil)
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in (Double(text.label) ?? 0) > 0 }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, id)
         return Double(text.label) ?? -1
     }
-
     private func returnToStart(_ app: XCUIApplication) {
         let first = app.staticTexts["spacing.height.A"]
         for _ in 0..<35 {
@@ -74,7 +61,6 @@ final class DynamicSpacingUITests: XCTestCase {
         }
         XCTAssertTrue(first.isHittable)
     }
-
     private func capture(_ app: XCUIApplication, name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

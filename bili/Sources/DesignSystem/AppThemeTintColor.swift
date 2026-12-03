@@ -6,44 +6,26 @@ enum AppThemeTintColor {
     nonisolated static let previousDefaultHex = "#EE719E"
     nonisolated static let legacyDefaultHexes = ["#007AFF", "#FF2D55"]
     nonisolated static let toneHexes = [
-        "#FB7299", "#FF2D55", "#AF52DE", "#5856D6",
-        "#007AFF", "#5AC8FA", "#34C759", "#FF9500"
+        "#FB7299", "#FF2D55", "#AF52DE", "#5856D6", "#007AFF", "#5AC8FA", "#34C759", "#FF9500",
     ]
-
     static func normalizedHex(_ rawValue: String?) -> String? {
         guard let rawValue else { return nil }
-        let trimmed = rawValue
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-        guard trimmed.count == 6,
-              trimmed.allSatisfy(\.isHexDigit)
-        else { return nil }
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard trimmed.count == 6, trimmed.allSatisfy(\.isHexDigit) else { return nil }
         return "#\(trimmed.uppercased())"
     }
-
-    static func color(for hex: String) -> Color {
-        Color(hexRGB: normalizedHex(hex) ?? defaultHex) ?? .pink
-    }
-
+    static func color(for hex: String) -> Color { Color(hexRGB: normalizedHex(hex) ?? defaultHex) ?? .pink }
     static func uiColor(for hex: String) -> UIColor {
         UIColor(Color(hexRGB: normalizedHex(hex) ?? defaultHex) ?? .pink)
     }
-
     static func hexString(from color: Color) -> String? {
         let uiColor = UIColor(color)
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0
         var alpha: CGFloat = 0
-        guard uiColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else {
-            return nil
-        }
-        return String(
-            format: "#%02X%02X%02X",
-            Int(round(red * 255)),
-            Int(round(green * 255)),
-            Int(round(blue * 255))
-        )
+        guard uiColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
+        return String(format: "#%02X%02X%02X", Int(round(red * 255)), Int(round(green * 255)), Int(round(blue * 255)))
     }
 }
 

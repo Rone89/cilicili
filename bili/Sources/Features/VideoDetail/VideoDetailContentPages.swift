@@ -14,49 +14,24 @@ struct VideoDetailContentPage: View {
     var showsSummary = true
     var onComposeReply: ((Comment) -> Void)? = nil
     var onOpenCommentComposer: (() -> Void)? = nil
-
     var body: some View {
         PlaybackDetailContentPage(
-            layoutWidth: layoutWidth,
-            topPadding: PlaybackDetailContentMetrics.topPadding,
-            spacing: PlaybackDetailContentMetrics.spacing,
-            background: VideoDetailTheme.background
+            layoutWidth: layoutWidth, topPadding: PlaybackDetailContentMetrics.topPadding,
+            spacing: PlaybackDetailContentMetrics.spacing, background: VideoDetailTheme.background
         ) { _ in
             VideoDetailContentPageBody(
-                viewModel: viewModel,
-                layoutWidth: layoutWidth,
-                tab: tab,
-                mountsSecondaryContent: mountsSecondaryContent,
-                runtimeSettings: runtimeSettings,
-                onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                onShowFavoriteFolders: onShowFavoriteFolders,
-                onShowCoinPicker: onShowCoinPicker,
-                onReply: onReply,
-                onReplyInThread: onReplyInThread,
-                showsSummary: showsSummary,
-                onComposeReply: onComposeReply,
-                onOpenCommentComposer: onOpenCommentComposer
+                viewModel: viewModel, layoutWidth: layoutWidth, tab: tab,
+                mountsSecondaryContent: mountsSecondaryContent, runtimeSettings: runtimeSettings,
+                onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
+                onShowCoinPicker: onShowCoinPicker, onReply: onReply, onReplyInThread: onReplyInThread,
+                showsSummary: showsSummary, onComposeReply: onComposeReply, onOpenCommentComposer: onOpenCommentComposer
             )
-        }
-        .commentLikeTarget(
-            oid: viewModel.commentTarget?.oid,
-            type: viewModel.commentTarget?.type,
-            referer: videoReferer
-        )
-        .environment(
-            \.commentTimestampJumpContext,
-            viewModel.commentTimestampJumpContext
-        )
-        .environment(
-            \.commentModerationContext,
-            viewModel.makeCommentModerationContext()
-        )
-        .environment(
-            \.commentActionCoordinator,
-            viewModel.commentActionCoordinator
-        )
+        }.commentLikeTarget(
+            oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: videoReferer
+        ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
+            \.commentModerationContext, viewModel.makeCommentModerationContext()
+        ).environment(\.commentActionCoordinator, viewModel.commentActionCoordinator)
     }
-
     private var videoReferer: String {
         let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         return bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"

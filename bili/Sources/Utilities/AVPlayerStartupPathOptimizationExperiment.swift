@@ -1,32 +1,21 @@
 import Foundation
 
 nonisolated enum AVPlayerStartupPathOptimizationExperiment {
-    static func stored() -> Bool {
-        true
-    }
-
-    static func playerCreationWarmupWait(normalBudget _: TimeInterval) -> TimeInterval {
-        0
-    }
-
+    static func stored() -> Bool { true }
+    static func playerCreationWarmupWait(normalBudget _: TimeInterval) -> TimeInterval { 0 }
     static func diagnosticStateTitle(for isEnabled: Bool?) -> String {
         guard let isEnabled else { return "unknown" }
         return isEnabled ? "on" : "off"
     }
-
     static func sampleGroupStateTitle(for isEnabled: Bool?) -> String {
         guard let isEnabled else { return "启动链路：旧样本未知" }
         return isEnabled ? "启动链路：已启用" : "启动链路：未启用"
     }
-
     static func playerCreationMode(_ rawValue: String?) -> (key: String, title: String) {
         switch rawValue {
-        case "immediateCreate", "immediateCreateExperiment":
-            return ("immediateCreate", "播放器：即时创建")
-        case "packetGate":
-            return ("packetGate", "播放器：40ms 预热门槛")
-        default:
-            return ("unknown", "播放器：旧样本未知")
+        case "immediateCreate", "immediateCreateExperiment": return ("immediateCreate", "播放器：即时创建")
+        case "packetGate": return ("packetGate", "播放器：40ms 预热门槛")
+        default: return ("unknown", "播放器：旧样本未知")
         }
     }
 }
@@ -34,40 +23,25 @@ nonisolated enum AVPlayerStartupPathOptimizationExperiment {
 nonisolated enum PiliPlusStylePlayURLSelectionExperiment {
     static let currentStrategyKey = "piliPlusTargetFirstCompatibilityRescueV18"
     static let webpageHedgeDelayNanoseconds: UInt64 = 280_000_000
-
-    static func stored() -> Bool {
-        true
-    }
-
+    static func stored() -> Bool { true }
     static func diagnosticStateTitle(for isEnabled: Bool?) -> String {
         guard let isEnabled else { return "unknown" }
         return isEnabled ? "on" : "off"
     }
-
     static func sampleGroupStateTitle(for isEnabled: Bool?) -> String {
         guard let isEnabled else { return "PiliPlus AV1 取流：旧样本未知" }
         return isEnabled ? "PiliPlus AV1 取流：已启用" : "PiliPlus AV1 取流：未启用"
     }
-
-    static func sampleGroupStrategy(
-        startupSchedulerMessage: String?,
-        isEnabled: Bool?
-    ) -> (key: String, title: String) {
+    static func sampleGroupStrategy(startupSchedulerMessage: String?, isEnabled: Bool?) -> (key: String, title: String)
+    {
         guard isEnabled == true else {
-            return isEnabled == false
-                ? ("disabled", "取流策略：非 PiliPlus")
-                : ("unknown", "取流策略：旧样本未知")
+            return isEnabled == false ? ("disabled", "取流策略：非 PiliPlus") : ("unknown", "取流策略：旧样本未知")
         }
         let message = startupSchedulerMessage ?? ""
         if message.contains("fallbackDeadline=on") {
-            return (
-                PlayableFallbackDeadlineExperiment.strategyKey,
-                "取流策略：V18 + 降级限时实验"
-            )
+            return (PlayableFallbackDeadlineExperiment.strategyKey, "取流策略：V18 + 降级限时实验")
         }
-        if message.contains("strategy=\(currentStrategyKey)") {
-            return (currentStrategyKey, "取流策略：V18")
-        }
+        if message.contains("strategy=\(currentStrategyKey)") { return (currentStrategyKey, "取流策略：V18") }
         if message.contains("strategy=piliPlusConditionalWBIRescueV17") {
             return ("piliPlusConditionalWBIRescueV17", "取流策略：V17")
         }
@@ -89,9 +63,7 @@ nonisolated enum PiliPlusStylePlayURLSelectionExperiment {
         if message.contains("strategy=piliPlusStreamingWebpagePlayInfoV11") {
             return ("piliPlusStreamingWebpagePlayInfoV11", "取流策略：V11")
         }
-        if message.contains("strategy=piliPlusScopedWBIHealthV10") {
-            return ("piliPlusScopedWBIHealthV10", "取流策略：V10")
-        }
+        if message.contains("strategy=piliPlusScopedWBIHealthV10") { return ("piliPlusScopedWBIHealthV10", "取流策略：V10") }
         if message.contains("strategy=piliPlusCancellableWebpageHedgeV9") {
             return ("piliPlusCancellableWebpageHedgeV9", "取流策略：V9")
         }
@@ -101,24 +73,14 @@ nonisolated enum PiliPlusStylePlayURLSelectionExperiment {
         if message.contains("strategy=piliPlusStandardWBIWebpageRaceV7") {
             return ("piliPlusStandardWBIWebpageRaceV7", "取流策略：V7")
         }
-        if message.contains("strategy=piliPlusStandardWBIRaceV6") {
-            return ("piliPlusStandardWBIRaceV6", "取流策略：V6")
-        }
+        if message.contains("strategy=piliPlusStandardWBIRaceV6") { return ("piliPlusStandardWBIRaceV6", "取流策略：V6") }
         if message.contains("strategy=piliPlusLegacyFirstFallbackV5") {
             return ("piliPlusLegacyFirstFallbackV5", "取流策略：V5")
         }
-        if message.contains("strategy=piliPlusStaggeredRescueV4") {
-            return ("piliPlusStaggeredRescueV4", "取流策略：V4")
-        }
-        if message.contains("strategy=piliPlusTargetRescueV3") {
-            return ("piliPlusTargetRescueV3", "取流策略：V3")
-        }
-        if message.contains("route=singleWBITargetQ") {
-            return ("piliPlusTargetRaceV2", "取流策略：V2")
-        }
-        if message.contains("route=singleWBIBaseQ80") {
-            return ("piliPlusSingleResponseV1", "取流策略：V1")
-        }
+        if message.contains("strategy=piliPlusStaggeredRescueV4") { return ("piliPlusStaggeredRescueV4", "取流策略：V4") }
+        if message.contains("strategy=piliPlusTargetRescueV3") { return ("piliPlusTargetRescueV3", "取流策略：V3") }
+        if message.contains("route=singleWBITargetQ") { return ("piliPlusTargetRaceV2", "取流策略：V2") }
+        if message.contains("route=singleWBIBaseQ80") { return ("piliPlusSingleResponseV1", "取流策略：V1") }
         return ("piliPlusUnknown", "取流策略：旧样本未知")
     }
 }
@@ -128,11 +90,9 @@ nonisolated enum PlayableFallbackDeadlineExperiment {
     static let defaultIsEnabled = false
     static let strategyKey = "piliPlusPlayableFallbackDeadlineV1"
     static let fullFallbackGraceNanoseconds: UInt64 = 650_000_000
-
     static func stored(in userDefaults: UserDefaults = .standard) -> Bool {
         userDefaults.object(forKey: storageKey) as? Bool ?? defaultIsEnabled
     }
-
     static func allowsEarlyReturn(isEnabled: Bool, hasPlayableFallback: Bool) -> Bool {
         isEnabled && hasPlayableFallback
     }
@@ -141,27 +101,16 @@ nonisolated enum PlayableFallbackDeadlineExperiment {
 nonisolated struct HLSStartupPacketWarmupResult: Equatable, Sendable {
     let videoReady: Bool
     let audioReady: Bool
-
-    var isReady: Bool {
-        videoReady && audioReady
-    }
-
-    var diagnosticState: String {
-        "video=\(videoReady ? "ready" : "skip") audio=\(audioReady ? "ready" : "skip")"
-    }
+    var isReady: Bool { videoReady && audioReady }
+    var diagnosticState: String { "video=\(videoReady ? "ready" : "skip") audio=\(audioReady ? "ready" : "skip")" }
 }
 
 nonisolated enum PendingTaskDeadline {
-    static func finishes<Value: Sendable, Failure: Error>(
-        _ task: Task<Value, Failure>,
-        within nanoseconds: UInt64
-    ) async -> Bool {
+    static func finishes<Value: Sendable, Failure: Error>(_ task: Task<Value, Failure>, within nanoseconds: UInt64)
+        async -> Bool
+    {
         guard nanoseconds > 0 else { return false }
-
-        let (stream, continuation) = AsyncStream.makeStream(
-            of: Bool.self,
-            bufferingPolicy: .bufferingOldest(1)
-        )
+        let (stream, continuation) = AsyncStream.makeStream(of: Bool.self, bufferingPolicy: .bufferingOldest(1))
         let completionWaiter = Task {
             _ = await task.result
             guard !Task.isCancelled else { return }
@@ -174,7 +123,6 @@ nonisolated enum PendingTaskDeadline {
             continuation.yield(false)
             continuation.finish()
         }
-
         var iterator = stream.makeAsyncIterator()
         let didFinish = await iterator.next() ?? false
         completionWaiter.cancel()
@@ -182,16 +130,11 @@ nonisolated enum PendingTaskDeadline {
         continuation.finish()
         return didFinish
     }
-
     static func value<Value: Sendable>(
-        within nanoseconds: UInt64,
-        operation: @escaping @Sendable () async throws -> Value
+        within nanoseconds: UInt64, operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value? {
         guard nanoseconds > 0 else { return nil }
-
-        let operationTask = Task {
-            try await operation()
-        }
+        let operationTask = Task { try await operation() }
         guard await finishes(operationTask, within: nanoseconds) else {
             operationTask.cancel()
             return nil
@@ -200,33 +143,23 @@ nonisolated enum PendingTaskDeadline {
     }
 }
 
-
 nonisolated enum NativePlaybackControlsOverlayMode: String, CaseIterable, Identifiable, Sendable {
     case customOverlay
     case systemControls
     case gestureOnly
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
-        case .customOverlay:
-            return "原生底座 + 自绘控件"
-        case .systemControls:
-            return "系统原生控制栏"
-        case .gestureOnly:
-            return "纯净手势（无控制栏）"
+        case .customOverlay: return "原生底座 + 自绘控件"
+        case .systemControls: return "系统原生控制栏"
+        case .gestureOnly: return "纯净手势（无控制栏）"
         }
     }
-
     var shortTitle: String {
         switch self {
-        case .customOverlay:
-            return "自绘控件"
-        case .systemControls:
-            return "系统原生"
-        case .gestureOnly:
-            return "纯净手势"
+        case .customOverlay: return "自绘控件"
+        case .systemControls: return "系统原生"
+        case .gestureOnly: return "纯净手势"
         }
     }
 }
@@ -235,63 +168,30 @@ nonisolated enum NativePlaybackControlsExperiment {
     static let storageKey = "cc.bili.playback.nativePlaybackControlsExperimentEnabled.v1"
     static let primaryDefaultMigrationKey = "cc.bili.playback.nativePlaybackControlsPrimaryDefaultMigration.v2"
     static let overlayModeStorageKey = "cc.bili.playback.nativePlaybackControlsOverlayMode.v1"
-    static let customOverlayDefaultMigrationKey =
-        "cc.bili.playback.nativeSurfaceCustomOverlayDefaultMigration.v1"
+    static let customOverlayDefaultMigrationKey = "cc.bili.playback.nativeSurfaceCustomOverlayDefaultMigration.v1"
     static let speedsStorageKey = "cc.bili.playback.nativePlaybackControlsSpeedsEnabled.v1"
     static let showsPlaybackControlsStorageKey = "cc.bili.playback.nativePlaybackControlsShowsPlaybackControls.v1"
     static let allowsPictureInPicturePlaybackStorageKey =
         "cc.bili.playback.nativePlaybackControlsAllowsPictureInPicturePlayback.v1"
-
     static let retiredKeys: [String] = [
-        storageKey,
-        primaryDefaultMigrationKey,
-        overlayModeStorageKey,
-        customOverlayDefaultMigrationKey,
-        speedsStorageKey,
-        showsPlaybackControlsStorageKey,
-        allowsPictureInPicturePlaybackStorageKey,
+        storageKey, primaryDefaultMigrationKey, overlayModeStorageKey, customOverlayDefaultMigrationKey,
+        speedsStorageKey, showsPlaybackControlsStorageKey, allowsPictureInPicturePlaybackStorageKey,
     ]
-
     static let defaultIsEnabled = true
     static let defaultOverlayMode: NativePlaybackControlsOverlayMode = .customOverlay
     static let defaultSpeedsEnabled = true
     static let defaultShowsPlaybackControls = false
     static let defaultAllowsPictureInPicturePlayback = false
-
-    static func stored(in _: UserDefaults = .standard) -> Bool {
-        true
-    }
-
-    static func storedOverlayMode(
-        in _: UserDefaults = .standard
-    ) -> NativePlaybackControlsOverlayMode {
+    static func stored(in _: UserDefaults = .standard) -> Bool { true }
+    static func storedOverlayMode(in _: UserDefaults = .standard) -> NativePlaybackControlsOverlayMode {
         .customOverlay
     }
-
-    static func storedSpeedsEnabled(in _: UserDefaults = .standard) -> Bool {
-        true
-    }
-
-    static func storedShowsPlaybackControls(in _: UserDefaults = .standard) -> Bool {
-        false
-    }
-
-    static func usesSystemPlaybackControlsUI(in _: UserDefaults = .standard) -> Bool {
-        false
-    }
-
-    static func usesCustomControlsOverlay(in _: UserDefaults = .standard) -> Bool {
-        true
-    }
-
-    static func usesNativeSurfaceGestureController(in _: UserDefaults = .standard) -> Bool {
-        false
-    }
-
-    static func storedAllowsPictureInPicturePlayback(
-        in _: UserDefaults = .standard,
-        fallback: Bool? = nil
-    ) -> Bool {
+    static func storedSpeedsEnabled(in _: UserDefaults = .standard) -> Bool { true }
+    static func storedShowsPlaybackControls(in _: UserDefaults = .standard) -> Bool { false }
+    static func usesSystemPlaybackControlsUI(in _: UserDefaults = .standard) -> Bool { false }
+    static func usesCustomControlsOverlay(in _: UserDefaults = .standard) -> Bool { true }
+    static func usesNativeSurfaceGestureController(in _: UserDefaults = .standard) -> Bool { false }
+    static func storedAllowsPictureInPicturePlayback(in _: UserDefaults = .standard, fallback: Bool? = nil) -> Bool {
         fallback ?? defaultAllowsPictureInPicturePlayback
     }
 }

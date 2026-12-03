@@ -25,7 +25,6 @@ extension VideoDetailViewModel {
             commentsRenderStore.updateComments(newValue)
         }
     }
-
     var commentState: LoadingState {
         get { commentListState.state }
         set {
@@ -33,7 +32,6 @@ extension VideoDetailViewModel {
             commentsRenderStore.updateState(newValue)
         }
     }
-
     var commentLoadMoreState: LoadingState {
         get { commentListState.loadMoreState }
         set {
@@ -41,7 +39,6 @@ extension VideoDetailViewModel {
             commentsRenderStore.updateLoadMoreState(newValue)
         }
     }
-
     var didCompleteInitialCommentLoad: Bool {
         get { commentListState.didCompleteInitialLoad }
         set {
@@ -49,7 +46,6 @@ extension VideoDetailViewModel {
             commentsRenderStore.updateDidCompleteInitialLoad(newValue)
         }
     }
-
     var selectedCommentSort: CommentSort {
         get { commentListState.selectedSort }
         set {
@@ -57,12 +53,10 @@ extension VideoDetailViewModel {
             commentsRenderStore.updateSelectedSort(newValue)
         }
     }
-
     var commentCursor: String {
         get { commentListState.cursor }
         set { commentListState.cursor = newValue }
     }
-
     var commentsEnd: Bool {
         get { commentListState.end }
         set {
@@ -70,29 +64,21 @@ extension VideoDetailViewModel {
             commentsRenderStore.updateHasMoreComments(!newValue)
         }
     }
-
     var commentFoldCard: CommentFoldCard? {
         get { commentListState.foldCard }
         set {
             commentListState.foldCard = newValue
             commentsRenderStore.updateFoldState(
-                foldCard: newValue,
-                isLoadingFoldedComments: commentListState.isLoadingFoldedComments
-            )
+                foldCard: newValue, isLoadingFoldedComments: commentListState.isLoadingFoldedComments)
         }
     }
-
     var isLoadingFoldedComments: Bool {
         get { commentListState.isLoadingFoldedComments }
         set {
             commentListState.isLoadingFoldedComments = newValue
-            commentsRenderStore.updateFoldState(
-                foldCard: commentListState.foldCard,
-                isLoadingFoldedComments: newValue
-            )
+            commentsRenderStore.updateFoldState(foldCard: commentListState.foldCard, isLoadingFoldedComments: newValue)
         }
     }
-
     var commentPageLoadGeneration: Int {
         get { commentListState.pageLoadGeneration }
         set { commentListState.pageLoadGeneration = newValue }

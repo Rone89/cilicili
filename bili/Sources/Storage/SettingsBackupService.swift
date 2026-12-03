@@ -12,7 +12,6 @@ nonisolated enum SettingsBackupValue: Codable, Equatable, Sendable {
     case intArray([Int])
     case stringDictionary([String: String])
     case data(Data)
-
     init?(userDefaultsObject object: Any) {
         if let number = object as? NSNumber {
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
@@ -48,32 +47,22 @@ nonisolated enum SettingsBackupValue: Codable, Equatable, Sendable {
         }
         return nil
     }
-
     var userDefaultsObject: Any {
         switch self {
-        case .bool(let value):
-            return value
-        case .int(let value):
-            return value
-        case .double(let value):
-            return value
-        case .string(let value):
-            return value
-        case .stringArray(let value):
-            return value
-        case .intArray(let value):
-            return value
-        case .stringDictionary(let value):
-            return value
-        case .data(let value):
-            return value
+        case .bool(let value): return value
+        case .int(let value): return value
+        case .double(let value): return value
+        case .string(let value): return value
+        case .stringArray(let value): return value
+        case .intArray(let value): return value
+        case .stringDictionary(let value): return value
+        case .data(let value): return value
         }
     }
 }
 
 nonisolated struct SettingsBackupArchive: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
-
     let schemaVersion: Int
     let exportedAt: Date
     let appVersion: String
@@ -84,31 +73,11 @@ nonisolated struct SettingsBackupArchive: Codable, Equatable, Sendable {
 nonisolated enum SettingsBackupKeyFilter {
     private static let forbiddenTokens = [
         // 账号、登录态与敏感凭证
-        "cookie",
-        "token",
-        "session",
-        "credential",
-        "account",
-        "auth",
-        "buvid",
-        "accesskey",
-        "wbi",
-        "deviceid",
-        "draft",
+        "cookie", "token", "session", "credential", "account", "auth", "buvid", "accesskey", "wbi", "deviceid", "draft",
         // 临时缓存、播放进度、诊断与迁移标记
-        "cdnprobesnapshot",
-        "progressbybvid",
-        "watchlater",
-        "warmcache",
-        "snapshot",
-        "selftest",
-        "cursor",
-        "exposure",
-        "migration",
-        "performance.sessions",
-        "ui-tests",
+        "cdnprobesnapshot", "progressbybvid", "watchlater", "warmcache", "snapshot", "selftest", "cursor", "exposure",
+        "migration", "performance.sessions", "ui-tests",
     ]
-
     static func isEligibleKey(_ key: String) -> Bool {
         guard key.hasPrefix("cc.bili.") else { return false }
         let lower = key.lowercased()
@@ -120,15 +89,11 @@ nonisolated enum SettingsBackupServiceError: LocalizedError, Equatable {
     case unsupportedSchemaVersion(Int)
     case emptyBackup
     case invalidJSON(String)
-
     var errorDescription: String? {
         switch self {
-        case .unsupportedSchemaVersion(let version):
-            return "不支持的备份格式版本（v\(version)），请更新应用后再试。"
-        case .emptyBackup:
-            return "备份文件中没有可恢复的有效设置项。"
-        case .invalidJSON(let message):
-            return "备份文件格式无效：\(message)"
+        case .unsupportedSchemaVersion(let version): return "不支持的备份格式版本（v\(version)），请更新应用后再试。"
+        case .emptyBackup: return "备份文件中没有可恢复的有效设置项。"
+        case .invalidJSON(let message): return "备份文件格式无效：\(message)"
         }
     }
 }
@@ -143,39 +108,28 @@ nonisolated enum SettingsBackupService {
         var entries: [String: SettingsBackupValue] = [:]
         for (key, value) in userDefaults.dictionaryRepresentation() {
             guard SettingsBackupKeyFilter.isEligibleKey(key),
-                  let backupValue = SettingsBackupValue(userDefaultsObject: value)
-            else {
-                continue
-            }
+                let backupValue = SettingsBackupValue(userDefaultsObject: value)
+            else { continue }
             entries[key] = backupValue
         }
         return SettingsBackupArchive(
-            schemaVersion: SettingsBackupArchive.currentSchemaVersion,
-            exportedAt: exportedAt,
-            appVersion: appVersion,
-            buildNumber: buildNumber,
-            entries: entries
-        )
+            schemaVersion: SettingsBackupArchive.currentSchemaVersion, exportedAt: exportedAt, appVersion: appVersion,
+            buildNumber: buildNumber, entries: entries)
     }
-
     static func exportableEntryCount(in userDefaults: UserDefaults = .standard) -> Int {
         exportArchive(from: userDefaults).entries.count
     }
-
     static func encodeJSON(_ archive: SettingsBackupArchive) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(archive)
     }
-
     static func decodeJSON(_ data: Data) throws -> SettingsBackupArchive {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let archive: SettingsBackupArchive
-        do {
-            archive = try decoder.decode(SettingsBackupArchive.self, from: data)
-        } catch {
+        do { archive = try decoder.decode(SettingsBackupArchive.self, from: data) } catch {
             throw SettingsBackupServiceError.invalidJSON(error.localizedDescription)
         }
         guard (1...SettingsBackupArchive.currentSchemaVersion).contains(archive.schemaVersion) else {
@@ -183,11 +137,8 @@ nonisolated enum SettingsBackupService {
         }
         return archive
     }
-
-    @discardableResult
-    static func importArchive(
-        _ archive: SettingsBackupArchive,
-        into userDefaults: UserDefaults = .standard
+    @discardableResult static func importArchive(
+        _ archive: SettingsBackupArchive, into userDefaults: UserDefaults = .standard
     ) throws -> Int {
         guard (1...SettingsBackupArchive.currentSchemaVersion).contains(archive.schemaVersion) else {
             throw SettingsBackupServiceError.unsupportedSchemaVersion(archive.schemaVersion)
@@ -197,12 +148,9 @@ nonisolated enum SettingsBackupService {
             userDefaults.set(value.userDefaultsObject, forKey: key)
             appliedCount += 1
         }
-        guard appliedCount > 0 else {
-            throw SettingsBackupServiceError.emptyBackup
-        }
+        guard appliedCount > 0 else { throw SettingsBackupServiceError.emptyBackup }
         return appliedCount
     }
-
     static func defaultExportFilename(date: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -213,17 +161,9 @@ nonisolated enum SettingsBackupService {
 
 struct SettingsBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }
-
     let data: Data
-
-    init(data: Data) {
-        self.data = data
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        self.data = configuration.file.regularFileContents ?? Data()
-    }
-
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { self.data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
     }

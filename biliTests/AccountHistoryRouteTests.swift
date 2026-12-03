@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import bili
 
 final class AccountHistoryRouteTests: XCTestCase {
@@ -23,18 +24,14 @@ final class AccountHistoryRouteTests: XCTestCase {
                 }
               }]
             }
-            """
-        )
-
+            """)
         let entry = try XCTUnwrap(payload.accountVideoEntries.first)
-
         XCTAssertEqual(entry.pgcEpisodeID, 987654)
         XCTAssertTrue(entry.videoItem.isPGCEpisode)
         XCTAssertEqual(entry.videoItem.pgcEpisodeID, 987654)
         XCTAssertEqual(entry.videoItem.historyCID, 654321)
         XCTAssertEqual(entry.videoItem.historyResumeTime, 120)
     }
-
     func testRegularHistoryEntryRemainsRegularVideo() throws {
         let payload = try decodePayload(
             """
@@ -53,16 +50,12 @@ final class AccountHistoryRouteTests: XCTestCase {
                 }
               }]
             }
-            """
-        )
-
+            """)
         let entry = try XCTUnwrap(payload.accountVideoEntries.first)
-
         XCTAssertNil(entry.pgcSeasonID)
         XCTAssertNil(entry.pgcEpisodeID)
         XCTAssertFalse(entry.videoItem.isPGCEpisode)
     }
-
     func testPGCHistoryIgnoresZeroEpisodeIDAndUsesRouteEpisode() throws {
         let payload = try decodePayload(
             """
@@ -80,15 +73,11 @@ final class AccountHistoryRouteTests: XCTestCase {
                 }
               }]
             }
-            """
-        )
-
+            """)
         let entry = try XCTUnwrap(payload.accountVideoEntries.first)
-
         XCTAssertEqual(entry.pgcEpisodeID, 246810)
         XCTAssertTrue(entry.videoItem.isPGCEpisode)
     }
-
     func testPGCHistoryUsesOIDAsEpisodeIDWhenTheAPIOmitsEPIDAndBVID() throws {
         let payload = try decodePayload(
             """
@@ -106,18 +95,14 @@ final class AccountHistoryRouteTests: XCTestCase {
                 }
               }]
             }
-            """
-        )
-
+            """)
         let entry = try XCTUnwrap(payload.accountVideoEntries.first)
-
         XCTAssertEqual(entry.pgcSeasonID, 13579)
         XCTAssertEqual(entry.pgcEpisodeID, 246810)
         XCTAssertEqual(entry.videoItem.bvid, "ep246810")
         XCTAssertTrue(entry.videoItem.isPGCEpisode)
         XCTAssertNil(entry.videoItem.aid)
     }
-
     private func decodePayload(_ json: String) throws -> DynamicJSONValue {
         try JSONDecoder().decode(DynamicJSONValue.self, from: Data(json.utf8))
     }

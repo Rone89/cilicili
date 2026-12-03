@@ -12,16 +12,11 @@ extension VideoDetailViewModel {
         get { stablePlayerState.identity }
         set { stablePlayerState.identity = newValue }
     }
-
-    var playbackSession: PlaybackSession {
-        stablePlayerState.playbackSession
-    }
-
+    var playbackSession: PlaybackSession { stablePlayerState.playbackSession }
     var stablePlayerErrorCancellable: AnyCancellable? {
         get { stablePlayerState.errorCancellable }
         set { stablePlayerState.errorCancellable = newValue }
     }
-
     var stablePlayerFirstFrameCancellable: AnyCancellable? {
         get { stablePlayerState.firstFrameCancellable }
         set { stablePlayerState.firstFrameCancellable = newValue }

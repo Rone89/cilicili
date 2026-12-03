@@ -11,26 +11,16 @@ struct VideoDetailRelatedRenderSnapshot: Equatable {
     private var relatedSignature = VideoDetailRelatedListSignature([])
     var state: LoadingState = .idle
     var lastLoadTimedOut = false
-
     init() {}
-
-    init(
-        related: [VideoItem],
-        state: LoadingState,
-        lastLoadTimedOut: Bool
-    ) {
+    init(related: [VideoItem], state: LoadingState, lastLoadTimedOut: Bool) {
         self.related = related
         relatedItems = related.map(VideoDetailRelatedDisplayItem.init(video:))
         relatedSignature = VideoDetailRelatedListSignature(related)
         self.state = state
         self.lastLoadTimedOut = lastLoadTimedOut
     }
-
     var changeSignature: VideoDetailRelatedRenderChangeSignature {
         VideoDetailRelatedRenderChangeSignature(
-            relatedSignature: relatedSignature,
-            state: state,
-            lastLoadTimedOut: lastLoadTimedOut
-        )
+            relatedSignature: relatedSignature, state: state, lastLoadTimedOut: lastLoadTimedOut)
     }
 }

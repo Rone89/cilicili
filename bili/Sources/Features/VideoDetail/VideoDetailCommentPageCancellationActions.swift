@@ -7,7 +7,6 @@ extension VideoDetailViewModel {
         } else {
             commentState = .loaded
         }
-        commentLoadMoreState = wasLoadingMore
-            ? .failed("评论加载已中断，点击重试") : .idle
+        commentLoadMoreState = wasLoadingMore ? .failed("评论加载已中断，点击重试") : .idle
     }
 }

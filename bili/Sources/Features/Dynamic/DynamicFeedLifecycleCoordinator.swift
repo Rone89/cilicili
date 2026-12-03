@@ -1,7 +1,6 @@
 import Foundation
 
-@MainActor
-final class DynamicFeedLifecycleCoordinator {
+@MainActor final class DynamicFeedLifecycleCoordinator {
     private let api: BiliAPIClient
     private let sessionStore: SessionStore
     private let libraryStore: LibraryStore
@@ -16,23 +15,12 @@ final class DynamicFeedLifecycleCoordinator {
     private var hasMore = true
     private var seenCursors = Set<String>()
     private var topUploaderStripTask: Task<Void, Never>?
-
-    var isLoggedIn: Bool {
-        sessionStore.isLoggedIn
-    }
-
-    var hasMoreItems: Bool {
-        hasMore
-    }
-
+    var isLoggedIn: Bool { sessionStore.isLoggedIn }
+    var hasMoreItems: Bool { hasMore }
     init(
-        api: BiliAPIClient,
-        sessionStore: SessionStore,
-        libraryStore: LibraryStore,
-        contentFilter: DynamicFeedContentFilter,
-        resourcePrefetchCoordinator: DynamicFeedResourcePrefetchCoordinator,
-        feedKind: DynamicFeedKind = .all,
-        hostMID: Int? = nil
+        api: BiliAPIClient, sessionStore: SessionStore, libraryStore: LibraryStore,
+        contentFilter: DynamicFeedContentFilter, resourcePrefetchCoordinator: DynamicFeedResourcePrefetchCoordinator,
+        feedKind: DynamicFeedKind = .all, hostMID: Int? = nil
     ) {
         self.api = api
         self.sessionStore = sessionStore
@@ -41,13 +29,10 @@ final class DynamicFeedLifecycleCoordinator {
         self.resourcePrefetchCoordinator = resourcePrefetchCoordinator
         self.feedKind = feedKind
         self.hostMID = hostMID
-        accountIdentity = sessionStore.accountCacheIdentityKey(for: .dynamicFeed, multiAccountEnabled: libraryStore.multiAccountEnabled)
+        accountIdentity = sessionStore.accountCacheIdentityKey(
+            for: .dynamicFeed, multiAccountEnabled: libraryStore.multiAccountEnabled)
     }
-
-    deinit {
-        topUploaderStripTask?.cancel()
-    }
-
+    deinit { topUploaderStripTask?.cancel() }
     func prepareLoggedOutState() {
         requestGeneration &+= 1
         topUploaderStripTask?.cancel()
@@ -57,7 +42,6 @@ final class DynamicFeedLifecycleCoordinator {
         offset = ""
         hasMore = false
     }
-
     func loadInitialPage() async throws -> [DynamicFeedItem] {
         resetPagination()
         let generation = requestGeneration
@@ -70,79 +54,56 @@ final class DynamicFeedLifecycleCoordinator {
         try validate(generation)
         return try await applyBatch(first: page, appending: false, generation: generation)
     }
-
     func cachedInitialPage() async -> [DynamicFeedItem]? {
         guard feedKind == .all else { return nil }
         resetPagination()
         let generation = requestGeneration
-        guard let page = await DynamicFeedWarmCache.shared.cachedPage(identityKey: cacheIdentityKey) else {
-            return nil
-        }
+        guard let page = await DynamicFeedWarmCache.shared.cachedPage(identityKey: cacheIdentityKey) else { return nil }
         guard (try? validate(generation)) != nil else { return nil }
         return apply(page: page, prefetchDelay: 0)
     }
-
     func refreshPage() async throws -> [DynamicFeedItem] {
         requestGeneration &+= 1
         let generation = requestGeneration
         let identityKey = cacheIdentityKey
         let page = try await api.fetchDynamicFeed(kind: feedKind, hostMID: hostMID, bypassCache: true)
         try validate(generation)
-        if feedKind == .all {
-            await DynamicFeedWarmCache.shared.store(page, identityKey: identityKey)
-        }
+        if feedKind == .all { await DynamicFeedWarmCache.shared.store(page, identityKey: identityKey) }
         return try await applyBatch(first: page, appending: false, generation: generation)
     }
-
     func loadMorePage() async throws -> [DynamicFeedItem] {
         let generation = requestGeneration
         let page = try await api.fetchDynamicFeed(offset: offset, kind: feedKind, hostMID: hostMID)
         try validate(generation)
         return try await applyBatch(first: page, appending: true, generation: generation)
     }
-
     func filteredCurrentItems() -> [DynamicFeedItem] {
         contentFilter.filtered(rawItems.filter { feedKind.includes($0) })
     }
-
     func refreshTopUploaderStripItems(setItems: @escaping ([DynamicTopUploaderStripItem]) -> Void) {
         topUploaderStripTask?.cancel()
         topUploaderStripTask = Task { [api] in
             let portal = try? await api.fetchDynamicPortal()
             guard !Task.isCancelled else { return }
-
-            let items = Self.makeTopUploaderStripItems(
-                portal: portal,
-                limit: 10
-            )
-            await MainActor.run {
-                setItems(items)
-            }
+            let items = Self.makeTopUploaderStripItems(portal: portal, limit: 10)
+            await MainActor.run { setItems(items) }
         }
     }
-
     private func resetPagination() {
         requestGeneration &+= 1
         offset = ""
         hasMore = true
         seenCursors = []
     }
-
     private var cacheIdentityKey: String {
-        sessionStore.accountCacheIdentityKey(
-            for: .dynamicFeed,
-            multiAccountEnabled: libraryStore.multiAccountEnabled
-        )
+        sessionStore.accountCacheIdentityKey(for: .dynamicFeed, multiAccountEnabled: libraryStore.multiAccountEnabled)
     }
-
     private func validate(_ generation: Int) throws {
         try Task.checkCancellation()
-        guard generation == requestGeneration, cacheIdentityKey == accountIdentity else {
-            throw CancellationError()
-        }
+        guard generation == requestGeneration, cacheIdentityKey == accountIdentity else { throw CancellationError() }
     }
-
-    private func applyBatch(first: DynamicFeedData, appending: Bool, generation: Int) async throws -> [DynamicFeedItem] {
+    private func applyBatch(first: DynamicFeedData, appending: Bool, generation: Int) async throws -> [DynamicFeedItem]
+    {
         // Commit a batch atomically: a failed continuation leaves the previous
         // cursor and list intact so retry cannot skip unseen content.
         let base = appending ? rawItems : []
@@ -160,7 +121,8 @@ final class DynamicFeedLifecycleCoordinator {
             let next = page.offset ?? ""
             more = page.hasMore == true && !next.isEmpty && visited.insert(next).inserted
             cursor = next
-            let visibleNew = contentFilter.filtered(accumulated.filter { !baseIDs.contains($0.id) && feedKind.includes($0) })
+            let visibleNew = contentFilter.filtered(
+                accumulated.filter { !baseIDs.contains($0.id) && feedKind.includes($0) })
             guard visibleNew.isEmpty, more, attempt < 2 else { break }
             page = try await api.fetchDynamicFeed(offset: cursor, kind: feedKind, hostMID: hostMID)
         }
@@ -175,42 +137,34 @@ final class DynamicFeedLifecycleCoordinator {
         if !visible.isEmpty { StageOneBaselineMetricsStore.shared.markDynamicFirstData() }
         return visible
     }
-
     private func apply(page: DynamicFeedData, prefetchDelay: TimeInterval) -> [DynamicFeedItem] {
         let displayable = contentFilter.displayable(page.items)
         rawItems = contentFilter.uniqueAppendItems(displayable, to: [])
         let filteredItems = filteredCurrentItems()
-        if !filteredItems.isEmpty {
-            StageOneBaselineMetricsStore.shared.markDynamicFirstData()
-        }
+        if !filteredItems.isEmpty { StageOneBaselineMetricsStore.shared.markDynamicFirstData() }
         resourcePrefetchCoordinator.scheduleResourcePrefetch(for: filteredItems, initialDelay: prefetchDelay)
         offset = page.offset ?? ""
         hasMore = page.hasMore == true && !offset.isEmpty
         seenCursors = offset.isEmpty ? [] : [offset]
         return filteredItems
     }
-
-    private nonisolated static func makeTopUploaderStripItems(
-        portal: DynamicPortalData?,
-        limit: Int
-    ) -> [DynamicTopUploaderStripItem] {
+    private nonisolated static func makeTopUploaderStripItems(portal: DynamicPortalData?, limit: Int)
+        -> [DynamicTopUploaderStripItem]
+    {
         var items: [DynamicTopUploaderStripItem] = []
         var usedMIDs = Set<Int>()
-
         for liveUser in portal?.liveUsers?.items ?? [] {
             let owner = liveUser.owner
             guard owner.mid <= 0 || usedMIDs.insert(owner.mid).inserted else { continue }
             items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: liveUser.liveRoom))
             guard items.count < limit else { return items }
         }
-
         for upItem in portal?.upList?.items ?? [] {
             let owner = upItem.owner
             guard owner.mid > 0, usedMIDs.insert(owner.mid).inserted else { continue }
             items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: nil))
             guard items.count < limit else { break }
         }
-
         return items
     }
 }

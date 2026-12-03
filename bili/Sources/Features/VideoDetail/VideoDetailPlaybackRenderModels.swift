@@ -18,25 +18,13 @@ struct VideoDetailPlaybackRenderSnapshot: Equatable {
     var qualityButtonSystemImage = "slider.horizontal.3"
     var qualityMenuItems: [VideoDetailPlaybackQualityMenuItem] = []
     var isSwitchingPlayQuality = false
-
     init(
-        historyVideo: VideoItem? = nil,
-        historyCID: Int? = nil,
-        duration: TimeInterval? = nil,
-        pages: [VideoPage] = [],
-        coverDisplay: VideoCardDisplayModel? = nil,
-        selectedCID: Int? = nil,
-        playURLState: LoadingState = .idle,
-        selectedPlayVariant: PlayVariant? = nil,
-        isDetailLoading: Bool = false,
-        isDetailLoaded: Bool = false,
-        failedMessage: String? = nil,
-        isDanmakuEnabled: Bool = true,
-        qualityInlineButtonTitle: String = "清晰度",
-        qualityAccessoryButtonTitle: String = "清晰度",
-        qualityButtonSystemImage: String = "slider.horizontal.3",
-        qualityMenuItems: [VideoDetailPlaybackQualityMenuItem] = [],
-        isSwitchingPlayQuality: Bool = false
+        historyVideo: VideoItem? = nil, historyCID: Int? = nil, duration: TimeInterval? = nil, pages: [VideoPage] = [],
+        coverDisplay: VideoCardDisplayModel? = nil, selectedCID: Int? = nil, playURLState: LoadingState = .idle,
+        selectedPlayVariant: PlayVariant? = nil, isDetailLoading: Bool = false, isDetailLoaded: Bool = false,
+        failedMessage: String? = nil, isDanmakuEnabled: Bool = true, qualityInlineButtonTitle: String = "清晰度",
+        qualityAccessoryButtonTitle: String = "清晰度", qualityButtonSystemImage: String = "slider.horizontal.3",
+        qualityMenuItems: [VideoDetailPlaybackQualityMenuItem] = [], isSwitchingPlayQuality: Bool = false
     ) {
         self.historyVideo = historyVideo
         self.historyCID = historyCID
@@ -56,7 +44,6 @@ struct VideoDetailPlaybackRenderSnapshot: Equatable {
         self.qualityMenuItems = qualityMenuItems
         self.isSwitchingPlayQuality = isSwitchingPlayQuality
     }
-
     init(viewModel: VideoDetailViewModel) {
         self = VideoDetailPlaybackRenderSnapshotFactory(viewModel: viewModel).snapshot
     }

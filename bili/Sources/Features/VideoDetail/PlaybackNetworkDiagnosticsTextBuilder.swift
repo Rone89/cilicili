@@ -1,7 +1,6 @@
 import Foundation
 
-@MainActor
-struct PlaybackNetworkDiagnosticsTextBuilder {
+@MainActor struct PlaybackNetworkDiagnosticsTextBuilder {
     let diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore
     let libraryStore: LibraryStore
     let variant: PlayVariant?
@@ -12,7 +11,6 @@ struct PlaybackNetworkDiagnosticsTextBuilder {
     let playbackURLPreferenceSnapshots: [PlaybackURLPreferenceSnapshot]
     let hlsBridgeSourceSnapshots: [HLSBridgeSourceDiagnosticsSnapshot]
     let cacheSummary: ResourceCacheSummary?
-
     var text: String {
         var lines = [String]()
         appendHeaderLines(to: &lines)

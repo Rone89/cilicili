@@ -7,10 +7,7 @@ struct VideoDetailCommentThreadRepliesSnapshot: Equatable {
     let hasMoreReplies: Bool
     let foldCard: CommentFoldCard?
     let isLoadingFoldedReplies: Bool
-
-    var hasLoadedReplies: Bool {
-        !replies.isEmpty
-    }
+    var hasLoadedReplies: Bool { !replies.isEmpty }
 }
 
 struct VideoDetailCommentThreadDialogSnapshot: Equatable {
@@ -29,16 +26,11 @@ struct VideoDetailCommentThreadRenderSnapshot: Equatable {
     var dialogThreads: [String: [Comment]]
     var dialogThreadStates: [String: LoadingState]
     var dialogThreadHasMore: [String: Bool]
-
     init(
-        replyThreads: [Int: [Comment]] = [:],
-        replyThreadStates: [Int: LoadingState] = [:],
-        replyThreadHasMore: [Int: Bool] = [:],
-        replyThreadSorts: [Int: CommentSort] = [:],
-        replyThreadFoldCards: [Int: CommentFoldCard] = [:],
-        replyThreadLoadingFoldIDs: Set<Int> = [],
-        dialogThreads: [String: [Comment]] = [:],
-        dialogThreadStates: [String: LoadingState] = [:],
+        replyThreads: [Int: [Comment]] = [:], replyThreadStates: [Int: LoadingState] = [:],
+        replyThreadHasMore: [Int: Bool] = [:], replyThreadSorts: [Int: CommentSort] = [:],
+        replyThreadFoldCards: [Int: CommentFoldCard] = [:], replyThreadLoadingFoldIDs: Set<Int> = [],
+        dialogThreads: [String: [Comment]] = [:], dialogThreadStates: [String: LoadingState] = [:],
         dialogThreadHasMore: [String: Bool] = [:]
     ) {
         self.replyThreads = replyThreads
@@ -51,19 +43,14 @@ struct VideoDetailCommentThreadRenderSnapshot: Equatable {
         self.dialogThreadStates = dialogThreadStates
         self.dialogThreadHasMore = dialogThreadHasMore
     }
-
     var changeSignature: VideoDetailCommentThreadRenderChangeSignature {
         VideoDetailCommentThreadRenderChangeSignature(
             replyThreads: replyThreads.mapValues(VideoDetailCommentListSignature.init),
-            replyThreadStates: replyThreadStates,
-            replyThreadHasMore: replyThreadHasMore,
-            replyThreadSorts: replyThreadSorts,
-            replyThreadFoldCards: replyThreadFoldCards,
+            replyThreadStates: replyThreadStates, replyThreadHasMore: replyThreadHasMore,
+            replyThreadSorts: replyThreadSorts, replyThreadFoldCards: replyThreadFoldCards,
             replyThreadLoadingFoldIDs: replyThreadLoadingFoldIDs,
             dialogThreads: dialogThreads.mapValues(VideoDetailCommentListSignature.init),
-            dialogThreadStates: dialogThreadStates,
-            dialogThreadHasMore: dialogThreadHasMore
-        )
+            dialogThreadStates: dialogThreadStates, dialogThreadHasMore: dialogThreadHasMore)
     }
 }
 

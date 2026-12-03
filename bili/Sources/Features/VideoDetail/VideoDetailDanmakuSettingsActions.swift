@@ -10,13 +10,11 @@ extension VideoDetailViewModel {
             resetDanmakuLoad(clearItems: false)
         }
     }
-
     func updateDanmakuSettings(_ settings: DanmakuSettings) {
         let normalizedSettings = settings.normalized
         danmakuSettings = normalizedSettings
         libraryStore.setDanmakuSettings(normalizedSettings)
     }
-
     var effectiveDanmakuSettings: DanmakuSettings {
         var settings = danmakuSettings
         settings.loadFactor = 1.0

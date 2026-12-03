@@ -9,7 +9,6 @@ nonisolated struct VideoDetailRelatedItemSignature: Equatable {
     let ownerName: String?
     let viewCount: Int?
     let pubdate: Int?
-
     init(_ video: VideoItem) {
         id = video.id
         title = video.title

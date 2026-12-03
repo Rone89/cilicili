@@ -15,20 +15,17 @@ extension VideoDetailViewModel {
         state.artworkPrefetchTask = nil
         state.artworkPrefetchGeneration += 1
     }
-
     nonisolated static func tearDownUploaderInteractionLoad(_ state: inout VideoDetailUploaderInteractionLoadState) {
         state.task?.cancel()
         state.task = nil
         state.identity = nil
         state.generation += 1
     }
-
     nonisolated static func tearDownSponsorBlock(_ state: inout VideoDetailSponsorBlockState) {
         state.task?.cancel()
         state.task = nil
         state.generation += 1
     }
-
     nonisolated static func tearDownDanmakuTasks(_ state: inout VideoDetailDanmakuLoadingState) {
         state.fullLoadTask?.cancel()
         state.fullLoadTask = nil

@@ -5,34 +5,20 @@ struct DynamicLiveRouteLink<Label: View>: View {
     @ViewBuilder let label: () -> Label
     @Environment(\.openLiveRoomAction) private var openLiveRoom
     @State private var selectedRoom: LiveRoom?
-
-    @ViewBuilder
-    var body: some View {
+    @ViewBuilder var body: some View {
         if let openLiveRoom {
             Button {
-                if let room {
-                    openLiveRoom(room)
-                }
+                if let room { openLiveRoom(room) }
             } label: {
                 label()
-            }
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-            .disabled(room == nil)
-            .opacity(room == nil ? 0.72 : 1)
+            }.buttonStyle(.plain).contentShape(Rectangle()).disabled(room == nil).opacity(room == nil ? 0.72 : 1)
         } else {
             Button {
                 selectedRoom = room
             } label: {
                 label()
-            }
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-            .disabled(room == nil)
-            .opacity(room == nil ? 0.72 : 1)
-            .navigationDestination(item: $selectedRoom) { room in
-                LiveRoomDetailView(seedRoom: room)
-            }
+            }.buttonStyle(.plain).contentShape(Rectangle()).disabled(room == nil).opacity(room == nil ? 0.72 : 1)
+                .navigationDestination(item: $selectedRoom) { room in LiveRoomDetailView(seedRoom: room) }
         }
     }
 }

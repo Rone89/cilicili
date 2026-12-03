@@ -4,11 +4,7 @@ enum PlaybackDetailContentMetrics {
     static let horizontalPadding: CGFloat = 20
     static let spacing: CGFloat = 10
     static let topPadding: CGFloat = 8
-
-    static func horizontalPadding(for standardInset: CGFloat) -> CGFloat {
-        standardInset
-    }
-
+    static func horizontalPadding(for standardInset: CGFloat) -> CGFloat { standardInset }
     static func contentWidth(for layoutWidth: CGFloat, horizontalInset: CGFloat? = nil) -> CGFloat {
         let inset = horizontalInset ?? horizontalPadding
         return max(layoutWidth - inset * 2, 0)
@@ -23,14 +19,9 @@ struct PlaybackDetailContentPage<Content: View>: View {
     let spacing: CGFloat
     let background: Color
     let content: (CGFloat) -> Content
-
     init(
-        layoutWidth: CGFloat,
-        horizontalPadding: CGFloat = 0,
-        topPadding: CGFloat,
-        bottomPadding: CGFloat = 0,
-        spacing: CGFloat,
-        background: Color = Color(.systemGroupedBackground),
+        layoutWidth: CGFloat, horizontalPadding: CGFloat = 0, topPadding: CGFloat, bottomPadding: CGFloat = 0,
+        spacing: CGFloat, background: Color = Color(.systemGroupedBackground),
         @ViewBuilder content: @escaping (CGFloat) -> Content
     ) {
         self.layoutWidth = layoutWidth
@@ -41,19 +32,10 @@ struct PlaybackDetailContentPage<Content: View>: View {
         self.background = background
         self.content = content
     }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: spacing) {
-            content(contentWidth)
-                .padding(.horizontal, horizontalPadding)
-        }
-        .padding(.top, topPadding)
-        .padding(.bottom, bottomPadding)
-        .frame(width: layoutWidth, alignment: .top)
-        .background(background)
+        VStack(alignment: .leading, spacing: spacing) { content(contentWidth).padding(.horizontal, horizontalPadding) }
+            .padding(.top, topPadding).padding(.bottom, bottomPadding).frame(width: layoutWidth, alignment: .top)
+            .background(background)
     }
-
-    private var contentWidth: CGFloat {
-        max(layoutWidth - horizontalPadding * 2, 0)
-    }
+    private var contentWidth: CGFloat { max(layoutWidth - horizontalPadding * 2, 0) }
 }

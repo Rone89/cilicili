@@ -13,7 +13,6 @@ extension VideoDetailViewModel {
         get { detailPresentationState.displayMetrics }
         set { detailPresentationState.displayMetrics = newValue }
     }
-
     var uploaderProfile: UploaderProfile? {
         get { detailPresentationState.uploaderProfile }
         set {
@@ -21,7 +20,6 @@ extension VideoDetailViewModel {
             refreshUploaderFanCountText()
         }
     }
-
     var uploaderFanCountText: String {
         get { detailPresentationState.uploaderFanCountText }
         set {
@@ -29,12 +27,10 @@ extension VideoDetailViewModel {
             scheduleRenderStoreSync(.description)
         }
     }
-
     var didRecordDetailLoadedEvent: Bool {
         get { detailPresentationState.didRecordDetailLoadedEvent }
         set { detailPresentationState.didRecordDetailLoadedEvent = newValue }
     }
-
     var hasResolvedDetailMetadata: Bool {
         get { detailPresentationState.hasResolvedDetailMetadata }
         set {

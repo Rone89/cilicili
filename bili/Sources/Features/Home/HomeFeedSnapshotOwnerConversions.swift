@@ -6,8 +6,5 @@ extension HomeFeedCachedOwner {
         name = owner.name
         face = owner.face
     }
-
-    nonisolated var videoOwner: VideoOwner {
-        VideoOwner(mid: mid, name: name, face: face)
-    }
+    nonisolated var videoOwner: VideoOwner { VideoOwner(mid: mid, name: name, face: face) }
 }

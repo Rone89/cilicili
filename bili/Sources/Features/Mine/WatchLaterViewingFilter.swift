@@ -4,9 +4,7 @@ nonisolated enum WatchLaterViewingFilter: String, CaseIterable, Identifiable {
     case all
     case resumable
     case completed
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .all: "全部"
@@ -14,7 +12,6 @@ nonisolated enum WatchLaterViewingFilter: String, CaseIterable, Identifiable {
         case .completed: "已看完"
         }
     }
-
     var emptyTitle: String {
         switch self {
         case .all: "已加载的稍后再看中没有匹配结果"
@@ -22,7 +19,6 @@ nonisolated enum WatchLaterViewingFilter: String, CaseIterable, Identifiable {
         case .completed: "已加载的内容中没有已看完的视频"
         }
     }
-
     func includes(_ entry: AccountVideoEntry) -> Bool {
         switch self {
         case .all: true

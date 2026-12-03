@@ -6,9 +6,7 @@ struct VideoDetailQualityControlRenderSnapshot: Equatable {
     var qualityButtonSystemImage = "slider.horizontal.3"
     var qualityMenuItems: [VideoDetailPlaybackQualityMenuItem] = []
     var isSwitchingPlayQuality = false
-
     init() {}
-
     init(playback: VideoDetailPlaybackRenderSnapshot) {
         qualityInlineButtonTitle = playback.qualityInlineButtonTitle
         qualityAccessoryButtonTitle = playback.qualityAccessoryButtonTitle

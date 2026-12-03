@@ -1,22 +1,19 @@
-import os
 import QuartzCore
 import UIKit
+import os
 
 /// 视频播放期间的 UI 帧率 / 卡顿诊断探针。
 ///
 /// 仅在开启播放器性能诊断浮层或 `--hitch-self-test` 诊断自测时运行，每 5 秒把一窗口的
 /// 帧间隔统计写入 `Documents/player-diagnostics.log`（事件类型 `卡顿`），避免日常播放
 /// 常驻主线程 `CADisplayLink` 造成额外唤醒与功耗。
-@MainActor
-final class PlaybackHitchMonitor: NSObject {
+@MainActor final class PlaybackHitchMonitor: NSObject {
     static let shared = PlaybackHitchMonitor()
-
     private struct Context {
         let metricsID: String
         let quality: Int?
         let dynamicRange: String
     }
-
     private let windowDuration: CFTimeInterval = 5
     private var displayLink: CADisplayLink?
     private var lastTimestamp: CFTimeInterval?
@@ -31,45 +28,23 @@ final class PlaybackHitchMonitor: NSObject {
     private var networkSnapshotProvider: (() -> (bytes: Int, active: Int, peak: Int))?
     private var lastNetworkBytes = 0
     private var context: Context?
-
-    var isMonitoringActive: Bool {
-        displayLink != nil
-    }
-
-    static func shouldMonitor(
-        isPerformanceOverlayEnabled: Bool,
-        isSelfTestRequested: Bool
-    ) -> Bool {
+    var isMonitoringActive: Bool { displayLink != nil }
+    static func shouldMonitor(isPerformanceOverlayEnabled: Bool, isSelfTestRequested: Bool) -> Bool {
         isPerformanceOverlayEnabled || isSelfTestRequested
     }
-
-    private override init() {
-        super.init()
-    }
-
+    private override init() { super.init() }
     func start(
-        owner: AnyObject,
-        metricsID: String,
-        quality: Int?,
-        dynamicRange: BiliVideoDynamicRange,
-        userDefaults: UserDefaults = .standard,
-        isSelfTestRequested: Bool = PlaybackHitchSelfTest.isRequested
+        owner: AnyObject, metricsID: String, quality: Int?, dynamicRange: BiliVideoDynamicRange,
+        userDefaults: UserDefaults = .standard, isSelfTestRequested: Bool = PlaybackHitchSelfTest.isRequested
     ) {
         let isOverlayEnabled = userDefaults.bool(forKey: LibraryStore.playerPerformanceOverlayEnabledKey)
-        guard Self.shouldMonitor(
-            isPerformanceOverlayEnabled: isOverlayEnabled,
-            isSelfTestRequested: isSelfTestRequested
-        ) else {
-            if ownerID == ObjectIdentifier(owner) {
-                stop(owner: owner)
-            }
+        guard
+            Self.shouldMonitor(isPerformanceOverlayEnabled: isOverlayEnabled, isSelfTestRequested: isSelfTestRequested)
+        else {
+            if ownerID == ObjectIdentifier(owner) { stop(owner: owner) }
             return
         }
-        let nextContext = Context(
-            metricsID: metricsID,
-            quality: quality,
-            dynamicRange: dynamicRange.rawValue
-        )
+        let nextContext = Context(metricsID: metricsID, quality: quality, dynamicRange: dynamicRange.rawValue)
         let nextOwnerID = ObjectIdentifier(owner)
         if displayLink != nil {
             // 清晰度切换时旧播放器可能晚于新播放器执行 teardown；所有权移交到新播放器，
@@ -93,41 +68,29 @@ final class PlaybackHitchMonitor: NSObject {
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
-
     func stopIfMonitoringDisabled(
-        userDefaults: UserDefaults = .standard,
-        isSelfTestRequested: Bool = PlaybackHitchSelfTest.isRequested
+        userDefaults: UserDefaults = .standard, isSelfTestRequested: Bool = PlaybackHitchSelfTest.isRequested
     ) {
         let isOverlayEnabled = userDefaults.bool(forKey: LibraryStore.playerPerformanceOverlayEnabledKey)
-        guard !Self.shouldMonitor(
-            isPerformanceOverlayEnabled: isOverlayEnabled,
-            isSelfTestRequested: isSelfTestRequested
-        ) else {
-            return
-        }
+        guard
+            !Self.shouldMonitor(isPerformanceOverlayEnabled: isOverlayEnabled, isSelfTestRequested: isSelfTestRequested)
+        else { return }
         stopAll()
     }
-
     /// 弹幕叠加层在窗口/开关变化时更新，用于把掉帧与弹幕密度关联起来。
     func updateDanmakuContext(itemCount: Int, isEnabled: Bool) {
         danmakuItemCount = itemCount
         danmakuEnabled = isEnabled
     }
-
-    func setSelfTestPhase(_ phase: String) {
-        selfTestPhase = phase
-    }
-
+    func setSelfTestPhase(_ phase: String) { selfTestPhase = phase }
     func setNetworkSnapshotProvider(_ provider: (() -> (bytes: Int, active: Int, peak: Int))?) {
         networkSnapshotProvider = provider
         lastNetworkBytes = 0
     }
-
     func stop(owner: AnyObject) {
         guard ownerID == ObjectIdentifier(owner) else { return }
         stopAll()
     }
-
     private func stopAll() {
         displayLink?.invalidate()
         displayLink = nil
@@ -138,7 +101,6 @@ final class PlaybackHitchMonitor: NSObject {
         ownerID = nil
         context = nil
     }
-
     @objc private func tick(_ link: CADisplayLink) {
         let timestamp = link.timestamp
         // ProMotion 会按内容把刷新率降到 48/40/30Hz；用系统给出的下一帧预期间隔
@@ -152,11 +114,7 @@ final class PlaybackHitchMonitor: NSObject {
         if let lastTimestamp {
             let interval = timestamp - lastTimestamp
             // 超过 0.5s 的间隔视为窗口外断裂（切页面/系统弹层），单列统计。
-            if interval > 0.5 {
-                longGapCount += 1
-            } else {
-                intervals.append(interval)
-            }
+            if interval > 0.5 { longGapCount += 1 } else { intervals.append(interval) }
         }
         lastTimestamp = timestamp
         guard timestamp - windowStart >= windowDuration else { return }
@@ -166,14 +124,12 @@ final class PlaybackHitchMonitor: NSObject {
         }
         publish(at: timestamp)
     }
-
     private func resetWindow(at timestamp: CFTimeInterval) {
         lastTimestamp = nil
         windowStart = timestamp
         intervals.removeAll(keepingCapacity: true)
         longGapCount = 0
     }
-
     private func publish(at timestamp: CFTimeInterval) {
         guard let context else { return }
         let sorted = intervals.sorted()
@@ -190,62 +146,40 @@ final class PlaybackHitchMonitor: NSObject {
         let potentialEDRHeadroom = screen.map { String(format: "%.2f", $0.potentialEDRHeadroom) } ?? "-"
         let networkSnapshot = networkSnapshotProvider?()
         let downloadedBytes = max((networkSnapshot?.bytes ?? 0) - lastNetworkBytes, 0)
-        if let networkSnapshot {
-            lastNetworkBytes = networkSnapshot.bytes
-        }
+        if let networkSnapshot { lastNetworkBytes = networkSnapshot.bytes }
         let message =
-            "hdrPlaybackHitch q=\(context.quality.map(String.init) ?? "-")"
-            + " range=\(context.dynamicRange)"
-            + " fps=\(String(format: "%.1f", framesPerSecond))"
-            + " frames=\(count)"
-            + " longGaps=\(longGapCount)"
+            "hdrPlaybackHitch q=\(context.quality.map(String.init) ?? "-")" + " range=\(context.dynamicRange)"
+            + " fps=\(String(format: "%.1f", framesPerSecond))" + " frames=\(count)" + " longGaps=\(longGapCount)"
             + " avgMs=\(String(format: "%.1f", averageMilliseconds))"
-            + " p95Ms=\(String(format: "%.1f", p95Milliseconds))"
-            + " maxMs=\(String(format: "%.1f", maxMilliseconds))"
-            + " hitches=\(hitchCount)"
-            + " targetMs=\(String(format: "%.1f", targetSeconds * 1_000))"
-            + " edr=\(edrHeadroom) potentialEDR=\(potentialEDRHeadroom)"
-            + " dlBytes=\(downloadedBytes)"
+            + " p95Ms=\(String(format: "%.1f", p95Milliseconds))" + " maxMs=\(String(format: "%.1f", maxMilliseconds))"
+            + " hitches=\(hitchCount)" + " targetMs=\(String(format: "%.1f", targetSeconds * 1_000))"
+            + " edr=\(edrHeadroom) potentialEDR=\(potentialEDRHeadroom)" + " dlBytes=\(downloadedBytes)"
             + " netActive=\(networkSnapshot?.active ?? -1) netPeak=\(networkSnapshot?.peak ?? -1)"
-            + " danmaku=\(danmakuItemCount) danmakuOn=\(danmakuEnabled)"
-            + " phase=\(selfTestPhase)"
-            + " memMB=\(availableMemoryMegabytes())"
-            + " thermal=\(thermalTitle(ProcessInfo.processInfo.thermalState))"
+            + " danmaku=\(danmakuItemCount) danmakuOn=\(danmakuEnabled)" + " phase=\(selfTestPhase)"
+            + " memMB=\(availableMemoryMegabytes())" + " thermal=\(thermalTitle(ProcessInfo.processInfo.thermalState))"
         PlayerMetricsLog.record(.playbackHitch, metricsID: context.metricsID, message: message)
         resetWindow(at: timestamp)
     }
-
     private func expectedFrameDuration() -> Double {
-        if currentTargetSeconds > 0.001 {
-            return currentTargetSeconds
-        }
+        if currentTargetSeconds > 0.001 { return currentTargetSeconds }
         let maximumFramesPerSecond = activeScreen()?.maximumFramesPerSecond ?? 60
         return 1.0 / Double(max(maximumFramesPerSecond, 60))
     }
-
     private func activeScreen() -> UIScreen? {
-        UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.screen }
-            .first
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
     }
-
     private func availableMemoryMegabytes() -> Int {
         let bytes = os_proc_available_memory()
         guard bytes > 0 else { return -1 }
         return Int(bytes / (1024 * 1024))
     }
-
-    private func thermalTitle(_ state: ProcessInfo.ThermalState) -> String {        switch state {
-        case .nominal:
-            return "nominal"
-        case .fair:
-            return "fair"
-        case .serious:
-            return "serious"
-        case .critical:
-            return "critical"
-        @unknown default:
-            return "unknown"
+    private func thermalTitle(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "unknown"
         }
     }
 }

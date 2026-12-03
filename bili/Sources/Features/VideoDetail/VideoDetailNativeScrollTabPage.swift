@@ -13,30 +13,16 @@ struct VideoDetailNativeScrollTabPage<Content: View>: View {
     var scrollAdjustment: VideoDetailScrollAdjustment?
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     let content: (VideoDetailContentTab) -> Content
-
     var body: some View {
         PlaybackDetailScrollPage(
-            layoutWidth: layoutWidth,
-            topInset: topInset,
-            background: VideoDetailTheme.background,
+            layoutWidth: layoutWidth, topInset: topInset, background: VideoDetailTheme.background,
             scrollAdjustment: pageScrollAdjustment,
-            onScrollOffsetChange: onScrollOffsetChange.map { action in
-                { offset in action(tab, offset) }
-            },
-            content: {
-                content(tab)
-            }
-        )
-        .defersRemoteImageLoadsDuringFastScroll()
+            onScrollOffsetChange: onScrollOffsetChange.map { action in { offset in action(tab, offset) } },
+            content: { content(tab) }
+        ).defersRemoteImageLoadsDuringFastScroll()
     }
-
     private var pageScrollAdjustment: PlaybackDetailScrollAdjustment? {
-        guard let scrollAdjustment, scrollAdjustment.tab == tab else {
-            return nil
-        }
-        return PlaybackDetailScrollAdjustment(
-            offset: scrollAdjustment.offset,
-            token: scrollAdjustment.token
-        )
+        guard let scrollAdjustment, scrollAdjustment.tab == tab else { return nil }
+        return PlaybackDetailScrollAdjustment(offset: scrollAdjustment.offset, token: scrollAdjustment.token)
     }
 }

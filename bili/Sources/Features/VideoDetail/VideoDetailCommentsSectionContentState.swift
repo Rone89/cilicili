@@ -7,11 +7,7 @@ enum CommentsSectionContentState: Equatable {
     case reloadPrompt
     case spacer
     case loaded
-
-    init(
-        store: VideoDetailCommentsRenderStore,
-        shouldShowLoadingPlaceholder: Bool
-    ) {
+    init(store: VideoDetailCommentsRenderStore, shouldShowLoadingPlaceholder: Bool) {
         if store.comments.isEmpty && shouldShowLoadingPlaceholder {
             self = .loading
         } else if store.comments.isEmpty, case .failed(let message) = store.state {

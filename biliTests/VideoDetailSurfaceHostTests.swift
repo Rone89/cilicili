@@ -3,18 +3,25 @@ import QuartzCore
 import SwiftUI
 import UIKit
 import XCTest
+
 @testable import bili
 
-@MainActor
-final class VideoDetailSurfaceHostTests: XCTestCase {
+@MainActor final class VideoDetailSurfaceHostTests: XCTestCase {
     // A deterministic local-media probe. This measures layout work, not the
     // duration of a system rotation animation or visible black-frame duration.
     func testProductionSurfaceAcrossTwentyGeometryCycles() async throws {
         let mediaURL = try await makeLocalVideo()
         defer { try? FileManager.default.removeItem(at: mediaURL) }
         let engine = AVPlayerHLSBridgeEngine()
-        let player = PlayerStateViewModel(videoURL: mediaURL, audioURL: nil, title: "Surface probe", referer: "https://www.bilibili.com", engine: engine)
-        try await engine.prepare(source: PlayerStreamSource(metricsID: UUID().uuidString, videoURL: mediaURL, audioURL: nil, videoStream: nil, audioStream: nil, alternateVideoRenditions: [], referer: "https://www.bilibili.com", httpHeaders: [:], title: "Surface probe", durationHint: 20, isLiveStream: false, isLiveHLS: false, liveHLSFormat: nil, resumeTime: 0, dynamicRange: .sdr, cdnPreference: .automatic))
+        let player = PlayerStateViewModel(
+            videoURL: mediaURL, audioURL: nil, title: "Surface probe", referer: "https://www.bilibili.com",
+            engine: engine)
+        try await engine.prepare(
+            source: PlayerStreamSource(
+                metricsID: UUID().uuidString, videoURL: mediaURL, audioURL: nil, videoStream: nil, audioStream: nil,
+                alternateVideoRenditions: [], referer: "https://www.bilibili.com", httpHeaders: [:],
+                title: "Surface probe", durationHint: 20, isLiveStream: false, isLiveHLS: false, liveHLSFormat: nil,
+                resumeTime: 0, dynamicRange: .sdr, cdnPreference: .automatic))
         var attaches = 0
         var detaches = 0
         player.onVideoDetailPlaybackDiagnosticSurfaceEvent = { event in
@@ -23,18 +30,21 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
             case .detached: detaches += 1
             }
         }
-        let host = DirectUIKitPlayerSurfaceHostView(viewModel: player,
-            isPictureInPictureEnabled: false,
-            prefersNativePlaybackSurface: false)
+        let host = DirectUIKitPlayerSurfaceHostView(
+            viewModel: player, isPictureInPictureEnabled: false, prefersNativePlaybackSurface: false)
         let parent = UIViewController()
         parent.loadViewIfNeeded()
-        let previousWindow = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first { $0.isKeyWindow }
+        let previousWindow = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            .first { $0.isKeyWindow }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = parent
         window.makeKeyAndVisible()
-        defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKey() }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
         parent.view.addSubview(host)
         host.frame = CGRect(x: 0, y: 0, width: 402, height: 226)
         host.refreshLayoutImmediately()
@@ -65,7 +75,10 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
                 while !layerMatchesSurface(surface, size: size), ContinuousClock.now < layoutDeadline {
                     try await Task.sleep(for: .milliseconds(5))
                 }
-                XCTAssertTrue(layerMatchesSurface(surface, size: size), "expected=\(size) surface=\(surface.bounds) drawable=\(surface.drawableView.bounds) layers=\(surface.drawableView.layer.sublayers ?? [])")
+                XCTAssertTrue(
+                    layerMatchesSurface(surface, size: size),
+                    "expected=\(size) surface=\(surface.bounds) drawable=\(surface.drawableView.bounds) layers=\(surface.drawableView.layer.sublayers ?? [])"
+                )
                 XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(findSurface(in: host))), surfaceID)
                 XCTAssertEqual(player.debugAVPlayerIdentity, playerID)
                 XCTAssertEqual(player.debugAVPlayerItemIdentity, itemID)
@@ -76,7 +89,8 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertEqual(attaches, initialAttaches)
         XCTAssertEqual(detaches, initialDetaches)
         XCTAssertEqual(parent.children.count, 0)
-        let result = "SurfaceHostProbe geometryUpdates=40 immediateCorrect=\(immediateCorrect) passiveImmediateCorrect=\(passiveImmediateCorrect) synchronousLayoutTotalMs=\(elapsed) children=\(parent.children.count) rotationAttach=\(attaches - initialAttaches) rotationDetach=\(detaches - initialDetaches) itemStable=true decodedFrames=unavailable"
+        let result =
+            "SurfaceHostProbe geometryUpdates=40 immediateCorrect=\(immediateCorrect) passiveImmediateCorrect=\(passiveImmediateCorrect) synchronousLayoutTotalMs=\(elapsed) children=\(parent.children.count) rotationAttach=\(attaches - initialAttaches) rotationDetach=\(detaches - initialDetaches) itemStable=true decodedFrames=unavailable"
         print(result)
         let attachment = XCTAttachment(string: result)
         attachment.name = "Production surface probe"
@@ -88,7 +102,6 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertTrue(parent.children.isEmpty)
         player.stop()
     }
-
     func testDirectSurfaceRebindAndIdempotentTeardown() throws {
         let first = makePlayer()
         let second = makePlayer()
@@ -106,40 +119,31 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         first.stop()
         second.stop()
     }
-
     func testSynchronousBoundsRefreshCancelsPendingDeferredRefresh() async throws {
         let player = makePlayer()
-        let host = DirectUIKitPlayerSurfaceHostView(
-            viewModel: player,
-            isPictureInPictureEnabled: false
-        )
+        let host = DirectUIKitPlayerSurfaceHostView(viewModel: player, isPictureInPictureEnabled: false)
         defer {
             host.tearDown()
             player.stop()
         }
-
         host.frame = CGRect(x: 0, y: 0, width: 402, height: 226)
         host.setNeedsLayout()
         host.layoutIfNeeded()
         let surface = try XCTUnwrap(findSurface(in: host))
         let refreshCountAfterSynchronousLayout = surface.debugBoundSurfaceLayoutRefreshCount
         XCTAssertGreaterThan(refreshCountAfterSynchronousLayout, 0)
-
         try await Task.sleep(for: .milliseconds(25))
         XCTAssertEqual(
-            surface.debugBoundSurfaceLayoutRefreshCount,
-            refreshCountAfterSynchronousLayout,
-            "A synchronous bounds refresh should satisfy and cancel the pending deferred refresh."
-        )
+            surface.debugBoundSurfaceLayoutRefreshCount, refreshCountAfterSynchronousLayout,
+            "A synchronous bounds refresh should satisfy and cancel the pending deferred refresh.")
     }
-
     func testShellKeepsOverlayIdentityAndReleasesProductionHost() async throws {
         let dependencies = AppDependencies()
         let store = dependencies.libraryStore
-        let video = try JSONDecoder.bili.decode(VideoItem.self,
-            from: Data(#"{"bvid":"BVSurfaceProbe","title":"Surface probe","cid":1}"#.utf8))
-        let detail = VideoDetailViewModel(seedVideo: video, api: dependencies.api,
-            libraryStore: store, sessionStore: dependencies.sessionStore,
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"bvid":"BVSurfaceProbe","title":"Surface probe","cid":1}"#.utf8))
+        let detail = VideoDetailViewModel(
+            seedVideo: video, api: dependencies.api, libraryStore: store, sessionStore: dependencies.sessionStore,
             sponsorBlockService: dependencies.sponsorBlockService)
         let runtime = VideoDetailRuntimeSettingsStore()
         runtime.bind(store)
@@ -148,17 +152,19 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         parent.loadViewIfNeeded()
         weak var releasedHost: VideoDetailShellSurfaceHost?
         do {
-            let host = VideoDetailShellSurfaceHost(playerViewModel: player,
-                detailViewModel: detail, dependencies: dependencies, runtimeSettings: runtime,
+            let host = VideoDetailShellSurfaceHost(
+                playerViewModel: player, detailViewModel: detail, dependencies: dependencies, runtimeSettings: runtime,
                 rotationCoordinator: PlaybackRotationCoordinator(), onShowMoreControls: { _ in },
-                onDismissMoreControls: {}, onRequestFullscreen: {}, onExitFullscreen: {},
-                onToggleDanmaku: {}, onShowDanmakuSettings: {})
+                onDismissMoreControls: {}, onRequestFullscreen: {}, onExitFullscreen: {}, onToggleDanmaku: {},
+                onShowDanmakuSettings: {})
             releasedHost = host
             parent.view.addSubview(host)
             host.attach(to: parent)
             XCTAssertEqual(parent.children.count, 1)
             let overlay = try XCTUnwrap(parent.children.last)
-            for size in [CGSize(width: 402, height: 226), CGSize(width: 874, height: 402), CGSize(width: 402, height: 54)] {
+            for size in [
+                CGSize(width: 402, height: 226), CGSize(width: 874, height: 402), CGSize(width: 402, height: 54),
+            ] {
                 host.frame.size = size
                 host.refreshLayoutImmediately()
                 XCTAssertTrue(parent.children.contains { $0 === overlay })
@@ -173,7 +179,6 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertNil(releasedHost)
         player.stop()
     }
-
     func testQualityTransitionFrameCoversRebindAndTracksGeometry() async throws {
         let dependencies = AppDependencies()
         let store = dependencies.libraryStore
@@ -192,7 +197,11 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.rootViewController = parent
         window.makeKeyAndVisible()
-        defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKey() }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
         parent.view.addSubview(host)
         host.attach(to: parent)
         defer {
@@ -212,11 +221,8 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         let imageView = try XCTUnwrap(host.subviews.compactMap { $0 as? UIImageView }.first)
         XCTAssertTrue(imageView.isHidden)
         let snapshot = makeTransitionSnapshot(color: .red)
-        detail.playerIdentityRenderStore.update(.init(
-            playerViewModel: second,
-            transitionSnapshot: snapshot,
-            transitionPlayerOpacity: 1
-        ))
+        detail.playerIdentityRenderStore.update(
+            .init(playerViewModel: second, transitionSnapshot: snapshot, transitionPlayerOpacity: 1))
         // A synchronous publication must cover the old drawable BEFORE rebind.
         XCTAssertFalse(imageView.isHidden)
         XCTAssertTrue(imageView.image === snapshot.image)
@@ -237,27 +243,22 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         host.setVideoGravity(.resizeAspect)
         XCTAssertEqual(imageView.contentMode, .scaleAspectFit)
         let nextSnapshot = makeTransitionSnapshot(color: .blue)
-        detail.playerIdentityRenderStore.update(.init(
-            playerViewModel: second, transitionSnapshot: nextSnapshot, transitionPlayerOpacity: 1
-        ))
+        detail.playerIdentityRenderStore.update(
+            .init(playerViewModel: second, transitionSnapshot: nextSnapshot, transitionPlayerOpacity: 1))
         XCTAssertTrue(imageView.image === nextSnapshot.image)
         detail.playerIdentityRenderStore.update(.init(playerViewModel: second))
         XCTAssertTrue(imageView.isHidden)
         XCTAssertNil(imageView.image)
         // An unavailable image must never introduce an opaque black mask.
-        detail.playerIdentityRenderStore.update(.init(
-            playerViewModel: second, transitionPlayerOpacity: 1
-        ))
+        detail.playerIdentityRenderStore.update(.init(playerViewModel: second, transitionPlayerOpacity: 1))
         XCTAssertTrue(imageView.isHidden)
         host.tearDown()
-        detail.playerIdentityRenderStore.update(.init(
-            playerViewModel: second, transitionSnapshot: nextSnapshot, transitionPlayerOpacity: 1
-        ))
+        detail.playerIdentityRenderStore.update(
+            .init(playerViewModel: second, transitionSnapshot: nextSnapshot, transitionPlayerOpacity: 1))
         XCTAssertNil(imageView.image)
         XCTAssertNil(imageView.superview)
         detail.playerIdentityRenderStore.update(.init())
     }
-
     func testQualityTransitionReleaseIgnoresStaleFirstFrameDuringRapidReplacement() async throws {
         let dependencies = AppDependencies()
         let detail = try makeDetail(dependencies: dependencies)
@@ -317,7 +318,6 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertTrue(second.isTerminated)
         XCTAssertFalse(third.isTerminated)
     }
-
     func testPlayerLayerFrameResyncsAfterStaleCoordinatorWrite() async throws {
         let player = makePlayer()
         let surface = VideoSurfaceContainerView()
@@ -333,7 +333,6 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         surface.layoutIfNeeded()
         let layer = try XCTUnwrap(surface.drawableView.layer.sublayers?.compactMap { $0 as? AVPlayerLayer }.first)
         XCTAssertEqual(layer.frame.size, CGSize(width: 402, height: 226))
-
         surface.frame.size = CGSize(width: 874, height: 402)
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
@@ -344,19 +343,16 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertEqual(layer.frame.size, CGSize(width: 874, height: 402))
         // Let any pending deferred refresh drain before injecting the stale frame.
         try await Task.sleep(for: .milliseconds(30))
-
         // Simulate a coordinator write that landed on the pre-rotation geometry:
         // bounds are already final, so no bounds-change callback will fire again.
         layer.frame = CGRect(x: 0, y: 0, width: 402, height: 226)
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
         XCTAssertEqual(
-            layer.frame,
-            CGRect(origin: .zero, size: surface.drawableView.bounds.size),
+            layer.frame, CGRect(origin: .zero, size: surface.drawableView.bounds.size),
             "Every surface layout pass must resync stale AVPlayerLayer frames without waiting for a coordinator callback."
         )
     }
-
     func testShellHostReconcilesSwappedFullscreenBoundsOnlyAfterTransition() async throws {
         let dependencies = AppDependencies()
         let detail = try makeDetail(dependencies: dependencies)
@@ -364,8 +360,9 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         runtime.bind(dependencies.libraryStore)
         let player = makePlayer()
         let coordinator = PlaybackRotationCoordinator()
-        let host = makeShellHost(player: player, detail: detail, dependencies: dependencies,
-                                 runtime: runtime, rotationCoordinator: coordinator)
+        let host = makeShellHost(
+            player: player, detail: detail, dependencies: dependencies, runtime: runtime,
+            rotationCoordinator: coordinator)
         let parent = UIViewController()
         parent.loadViewIfNeeded()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -373,7 +370,11 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.rootViewController = parent
         window.makeKeyAndVisible()
-        defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKey() }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
         parent.view.addSubview(host)
         host.attach(to: parent)
         defer {
@@ -384,58 +385,50 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         let windowSize = window.bounds.size
         XCTAssertNotEqual(windowSize.width, windowSize.height, "Probe needs a non-square window.")
         let staleSize = CGSize(width: windowSize.height, height: windowSize.width)
-
         // SwiftUI proposal lagged behind the rotation: host keeps the swapped size.
         host.frame = CGRect(origin: .zero, size: staleSize)
         coordinator.beginSystemTransition(toLandscape: true)
         host.setNeedsLayout()
         host.layoutIfNeeded()
-        XCTAssertEqual(host.bounds.size, staleSize, "Reconciliation must not interrupt an in-flight rotation transition.")
-
+        XCTAssertEqual(
+            host.bounds.size, staleSize, "Reconciliation must not interrupt an in-flight rotation transition.")
         _ = coordinator.finishSystemTransition(toLandscape: true, currentOrientation: .landscapeRight)
         let reconcileDeadline = ContinuousClock.now + .seconds(2)
         while host.bounds.size != windowSize, ContinuousClock.now < reconcileDeadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTAssertEqual(host.frame, CGRect(origin: .zero, size: windowSize),
-                       "After the transition ends the host must reconcile to the real window bounds.")
-
+        XCTAssertEqual(
+            host.frame, CGRect(origin: .zero, size: windowSize),
+            "After the transition ends the host must reconcile to the real window bounds.")
         // A stale proposal re-applied after the transition is corrected by the
         // next layout pass alone, without another transition event.
         host.frame.size = staleSize
         host.setNeedsLayout()
         host.layoutIfNeeded()
         XCTAssertEqual(host.bounds.size, windowSize)
-
         // Inline player sizes never satisfy the swapped-size criterion.
         let inlineSize = CGSize(width: windowSize.width, height: 226)
         host.frame.size = inlineSize
         host.setNeedsLayout()
         host.layoutIfNeeded()
-        XCTAssertEqual(host.bounds.size, inlineSize, "Inline layout must not be rewritten by the fullscreen reconciliation.")
-
+        XCTAssertEqual(
+            host.bounds.size, inlineSize, "Inline layout must not be rewritten by the fullscreen reconciliation.")
         host.frame.size = windowSize
         host.setNeedsLayout()
         host.layoutIfNeeded()
         XCTAssertEqual(host.bounds.size, windowSize)
     }
-
     func testPortraitFullscreenConstrainsControlsAndDanmakuToCenteredNineSixteenArea() async throws {
         let dependencies = AppDependencies()
         let detail = try makeDetail(dependencies: dependencies)
         let runtime = VideoDetailRuntimeSettingsStore()
         runtime.bind(dependencies.libraryStore)
-
         let player = makePlayer()
         let coordinator = PlaybackRotationCoordinator()
         coordinator.activate(isLandscape: false)
         let host = makeShellHost(
-            player: player,
-            detail: detail,
-            dependencies: dependencies,
-            runtime: runtime,
-            rotationCoordinator: coordinator
-        )
+            player: player, detail: detail, dependencies: dependencies, runtime: runtime,
+            rotationCoordinator: coordinator)
         let parent = UIViewController()
         parent.loadViewIfNeeded()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -446,7 +439,11 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         window.rootViewController = parent
         window.makeKeyAndVisible()
         window.frame = CGRect(origin: .zero, size: portraitSize)
-        defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKey() }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
         parent.view.frame = window.bounds
         parent.view.addSubview(host)
         host.attach(to: parent)
@@ -455,17 +452,14 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
             host.removeFromSuperview()
             player.stop()
         }
-
         host.frame = window.bounds
         host.setVideoAspectRatio(9.0 / 16.0)
         coordinator.setPortraitFullscreen(true)
         host.setNeedsLayout()
         host.layoutIfNeeded()
-
         let nineSixteenHeight = portraitSize.width * 16.0 / 9.0
         let nineSixteenMinY = (portraitSize.height - nineSixteenHeight) / 2
         let nineSixteenMaxY = portraitSize.height - nineSixteenMinY
-
         let deadline = ContinuousClock.now + .seconds(3)
         var moreButtonFrameInWindow: CGRect?
         var danmakuContentFrameInWindow: CGRect?
@@ -474,41 +468,33 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
             host.layoutIfNeeded()
             if let moreButton = findView(withIdentifier: "ui.player.more", in: host) {
                 let converted = moreButton.convert(moreButton.bounds, to: window)
-                if converted.height > 1, converted.maxY <= nineSixteenMaxY {
-                    moreButtonFrameInWindow = converted
-                }
+                if converted.height > 1, converted.maxY <= nineSixteenMaxY { moreButtonFrameInWindow = converted }
             }
             if let danmakuHost = findDanmakuHost(in: host) {
                 if let syncView = danmakuHost.subviews.first as? DanmakuSynchronizedLayerView,
-                   let contentFrame = syncView.debugContentFrame,
-                   contentFrame.height > 1 {
+                    let contentFrame = syncView.debugContentFrame, contentFrame.height > 1
+                {
                     let converted = syncView.convert(contentFrame, to: window)
                     if converted.minY >= nineSixteenMinY, converted.maxY <= nineSixteenMaxY {
                         danmakuContentFrameInWindow = converted
                     }
                 }
             }
-            if moreButtonFrameInWindow != nil, danmakuContentFrameInWindow != nil {
-                break
-            }
+            if moreButtonFrameInWindow != nil, danmakuContentFrameInWindow != nil { break }
             try await Task.sleep(for: .milliseconds(15))
         }
-
         let buttonFrame = try XCTUnwrap(
             moreButtonFrameInWindow,
             "Portrait fullscreen bottom controls must sit inside the centered 9:16 region instead of the bottom letterbox bar."
         )
         XCTAssertGreaterThanOrEqual(buttonFrame.minY, nineSixteenMinY)
         XCTAssertLessThanOrEqual(buttonFrame.maxY, nineSixteenMaxY)
-
         let danmakuFrame = try XCTUnwrap(
-            danmakuContentFrameInWindow,
-            "Portrait fullscreen danmaku canvas must stay inside the centered 9:16 region."
+            danmakuContentFrameInWindow, "Portrait fullscreen danmaku canvas must stay inside the centered 9:16 region."
         )
         XCTAssertGreaterThanOrEqual(danmakuFrame.minY, nineSixteenMinY + 7.5)
         XCTAssertLessThanOrEqual(danmakuFrame.maxY, nineSixteenMaxY - 83.5)
     }
-
     func testShellHostReconcilesShiftedAndInlineResidueBoundsInLandscapeFullscreen() async throws {
         let dependencies = AppDependencies()
         let detail = try makeDetail(dependencies: dependencies)
@@ -517,12 +503,8 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         let player = makePlayer()
         let coordinator = PlaybackRotationCoordinator()
         let host = makeShellHost(
-            player: player,
-            detail: detail,
-            dependencies: dependencies,
-            runtime: runtime,
-            rotationCoordinator: coordinator
-        )
+            player: player, detail: detail, dependencies: dependencies, runtime: runtime,
+            rotationCoordinator: coordinator)
         let parent = UIViewController()
         parent.loadViewIfNeeded()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -534,7 +516,11 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         window.makeKeyAndVisible()
         window.frame = CGRect(origin: .zero, size: landscapeSize)
         XCTAssertEqual(window.bounds.size, landscapeSize)
-        defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKey() }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
         parent.view.frame = window.bounds
         parent.view.addSubview(host)
         host.attach(to: parent)
@@ -543,22 +529,18 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
             host.removeFromSuperview()
             player.stop()
         }
-
         coordinator.beginSystemTransition(toLandscape: true)
         _ = coordinator.finishSystemTransition(toLandscape: true, currentOrientation: .landscapeRight)
-
         // 1) Inline portrait residue caused by pre-rotation chrome/safe-area update.
         host.frame = CGRect(x: 0, y: 59, width: 402, height: 226)
         host.setNeedsLayout()
         host.layoutIfNeeded()
         XCTAssertEqual(host.frame, CGRect(origin: .zero, size: landscapeSize))
-
         // 2) Safe-area cropped or origin-drifted frame after rotation completes.
         host.frame = CGRect(x: 0, y: 44, width: 874, height: 358)
         host.setNeedsLayout()
         host.layoutIfNeeded()
         XCTAssertEqual(host.frame, CGRect(origin: .zero, size: landscapeSize))
-
         // 3) Stale CoreAnimation animation left on host layer.
         let staleAnim = CABasicAnimation(keyPath: "position")
         staleAnim.duration = 0.35
@@ -569,7 +551,6 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertEqual(host.frame, CGRect(origin: .zero, size: landscapeSize))
         XCTAssertTrue(host.layer.animationKeys()?.isEmpty ?? true)
     }
-
     func testSurfaceContainerStripsLayerAnimationsWhenResyncingPlayerLayerFrame() async throws {
         let player = makePlayer()
         let surface = VideoSurfaceContainerView()
@@ -581,67 +562,45 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
             surface.detachPlayerSurface()
             player.stop()
         }
-
         let targetSize = CGSize(width: 874, height: 402)
         surface.frame = CGRect(origin: .zero, size: targetSize)
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
-
         let layer = try XCTUnwrap(surface.drawableView.layer.sublayers?.compactMap { $0 as? AVPlayerLayer }.first)
         let staleAnimation = CABasicAnimation(keyPath: "position")
         staleAnimation.duration = 0.5
         layer.add(staleAnimation, forKey: "position")
         layer.frame = CGRect(x: 0, y: 120, width: 402, height: 226)
-
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
-
         XCTAssertEqual(layer.frame, CGRect(origin: .zero, size: targetSize))
         XCTAssertTrue(layer.animationKeys()?.isEmpty ?? true)
     }
-
     func testPausedHeaderFadeCoverTracksSlidingPlayerBoundsAndResolvesLightPageColorScheme() throws {
         let dependencies = AppDependencies()
         let runtime = VideoDetailRuntimeSettingsStore()
         let detail = try makeDetail(dependencies: dependencies)
         let player = PlayerStateViewModel(
-            videoURL: URL(string: "https://example.com/fade-probe.mp4")!,
-            audioURL: nil,
-            title: "Fade probe",
-            referer: "https://www.bilibili.com"
-        )
-        let host = makeShellHost(
-            player: player,
-            detail: detail,
-            dependencies: dependencies,
-            runtime: runtime
-        )
+            videoURL: URL(string: "https://example.com/fade-probe.mp4")!, audioURL: nil, title: "Fade probe",
+            referer: "https://www.bilibili.com")
+        let host = makeShellHost(player: player, detail: detail, dependencies: dependencies, runtime: runtime)
         host.frame = CGRect(x: 0, y: 0, width: 440, height: 248)
         // Simulate `.environment(\.colorScheme, .dark)` applied around `VideoDetailShellSurfaceRepresentable`.
         host.overrideUserInterfaceStyle = .dark
         host.setPageColorScheme(.light)
         host.layoutIfNeeded()
-
-        let expectedLightBg = UIColor(VideoDetailTheme.background)
-            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
-        let expectedDarkBg = UIColor(VideoDetailTheme.background)
-            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        let expectedLightBg = UIColor(VideoDetailTheme.background).resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: .light))
+        let expectedDarkBg = UIColor(VideoDetailTheme.background).resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: .dark))
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.backgroundColor, expectedLightBg)
-
         host.setPageColorScheme(.dark)
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.backgroundColor, expectedDarkBg)
         host.setPageColorScheme(.light)
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.backgroundColor, expectedLightBg)
-
         let config = VideoDetailContentSheetConfiguration(
-            restingTopY: 248,
-            minimumTopY: 54,
-            standardPlayerHeight: 248,
-            topSafeArea: 62,
-            isPausedCoverMode: true,
-            isCompactStacked: true
-        )
-
+            restingTopY: 248, minimumTopY: 54, standardPlayerHeight: 248, topSafeArea: 62, isPausedCoverMode: true,
+            isCompactStacked: true)
         // Ratio 0.90 (slide = 174.6pt): fade cover moves 1:1 with sliding player and never extends over content below.
         let offset90 = config.maxTravel * 0.90
         host.applyPausedHeaderState(outerOffset: offset90, configuration: config)
@@ -650,17 +609,11 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertGreaterThan(host.pausedHeaderFadeCoverForTesting.alpha, 0.5)
         XCTAssertLessThan(host.pausedHeaderFadeCoverForTesting.alpha, 0.99)
         XCTAssertEqual(
-            host.pausedHeaderFadeCoverForTesting.frame.maxY,
-            host.pausedHeaderContentContainerForTesting.frame.maxY,
+            host.pausedHeaderFadeCoverForTesting.frame.maxY, host.pausedHeaderContentContainerForTesting.frame.maxY,
             accuracy: 0.5,
             "fade cover must track playerContentContainerView so it never dims or flashes content rows below the sliding video"
         )
-        XCTAssertEqual(
-            host.pausedHeaderFadeCoverForTesting.frame.maxY,
-            248 - offset90,
-            accuracy: 0.5
-        )
-
+        XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.frame.maxY, 248 - offset90, accuracy: 0.5)
         // Ratio 0.98: fade cover reaches exact opaque page background before top bar handoff.
         let offset98 = config.maxTravel * 0.98
         host.applyPausedHeaderState(outerOffset: offset98, configuration: config)
@@ -668,41 +621,37 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertFalse(host.pausedHeaderFadeCoverForTesting.isHidden)
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
         XCTAssertEqual(
-            host.pausedHeaderFadeCoverForTesting.frame.maxY,
-            host.pausedHeaderContentContainerForTesting.frame.maxY,
-            accuracy: 0.5
-        )
-
+            host.pausedHeaderFadeCoverForTesting.frame.maxY, host.pausedHeaderContentContainerForTesting.frame.maxY,
+            accuracy: 0.5)
         // Ratio 1.00 (live scroll): clip container hides cleanly while fade cover stays primed at alpha 1 for pull-down.
         host.applyPausedHeaderState(outerOffset: config.maxTravel, configuration: config)
         XCTAssertTrue(host.pausedHeaderClipContainerForTesting.isHidden)
         XCTAssertFalse(host.pausedHeaderFadeCoverForTesting.isHidden)
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
-
         // Animated collapse step must not snap clip container hidden on animation frame 0.
         host.applyPausedHeaderState(outerOffset: offset90, configuration: config)
         host.animatePausedHeaderStep(outerOffset: config.maxTravel, configuration: config)
         XCTAssertFalse(host.pausedHeaderClipContainerForTesting.isHidden)
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
     }
-
     private func makeDetail(dependencies: AppDependencies) throws -> VideoDetailViewModel {
-        let video = try JSONDecoder.bili.decode(VideoItem.self,
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
             from: Data(#"{"bvid":"BVQualityTransitionProbe","title":"Quality transition probe","cid":1}"#.utf8))
-        return VideoDetailViewModel(seedVideo: video, api: dependencies.api,
-            libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
-            sponsorBlockService: dependencies.sponsorBlockService)
+        return VideoDetailViewModel(
+            seedVideo: video, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
     }
-
-    private func makeShellHost(player: PlayerStateViewModel, detail: VideoDetailViewModel,
-                               dependencies: AppDependencies, runtime: VideoDetailRuntimeSettingsStore,
-                               rotationCoordinator: PlaybackRotationCoordinator = PlaybackRotationCoordinator()) -> VideoDetailShellSurfaceHost {
-        VideoDetailShellSurfaceHost(playerViewModel: player, detailViewModel: detail,
-            dependencies: dependencies, runtimeSettings: runtime, rotationCoordinator: rotationCoordinator,
-            onShowMoreControls: { _ in }, onDismissMoreControls: {}, onRequestFullscreen: {}, onExitFullscreen: {},
-            onToggleDanmaku: {}, onShowDanmakuSettings: {})
+    private func makeShellHost(
+        player: PlayerStateViewModel, detail: VideoDetailViewModel, dependencies: AppDependencies,
+        runtime: VideoDetailRuntimeSettingsStore,
+        rotationCoordinator: PlaybackRotationCoordinator = PlaybackRotationCoordinator()
+    ) -> VideoDetailShellSurfaceHost {
+        VideoDetailShellSurfaceHost(
+            playerViewModel: player, detailViewModel: detail, dependencies: dependencies, runtimeSettings: runtime,
+            rotationCoordinator: rotationCoordinator, onShowMoreControls: { _ in }, onDismissMoreControls: {},
+            onRequestFullscreen: {}, onExitFullscreen: {}, onToggleDanmaku: {}, onShowDanmakuSettings: {})
     }
-
     private func makeTransitionSnapshot(color: UIColor) -> PlaybackTransitionSnapshot {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 18)).image { context in
             color.setFill()
@@ -710,16 +659,18 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         }
         return PlaybackTransitionSnapshot(image: image)
     }
-
     private func makeLocalVideo() async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
-            sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
-                kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180])
+        let input = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180,
+            ])
         writer.add(input)
         XCTAssertTrue(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
@@ -727,13 +678,16 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
             let deadline = ContinuousClock.now + .seconds(5)
             while !input.isReadyForMoreMediaData {
                 guard ContinuousClock.now < deadline else {
-                    throw NSError(domain: "SurfaceProbeVideoWriter", code: 1,
+                    throw NSError(
+                        domain: "SurfaceProbeVideoWriter", code: 1,
                         userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for video writer"])
                 }
                 try await Task.sleep(for: .milliseconds(5))
             }
             var buffer: CVPixelBuffer?
-            XCTAssertEqual(CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer), kCVReturnSuccess)
+            XCTAssertEqual(
+                CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer),
+                kCVReturnSuccess)
             let pixelBuffer = try XCTUnwrap(buffer)
             CVPixelBufferLockBaseAddress(pixelBuffer, [])
             let bytes = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixelBuffer)).assumingMemoryBound(to: UInt8.self)
@@ -755,32 +709,26 @@ final class VideoDetailSurfaceHostTests: XCTestCase {
         XCTAssertEqual(writer.status, .completed)
         return url
     }
-
     private func makePlayer() -> PlayerStateViewModel {
-        PlayerStateViewModel(videoURL: nil, audioURL: nil, title: "Surface geometry probe",
-            referer: "https://www.bilibili.com", engine: AVPlayerHLSBridgeEngine())
+        PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Surface geometry probe", referer: "https://www.bilibili.com",
+            engine: AVPlayerHLSBridgeEngine())
     }
-
     private func findSurface(in view: UIView) -> VideoSurfaceContainerView? {
         if let surface = view as? VideoSurfaceContainerView { return surface }
         return view.subviews.lazy.compactMap { self.findSurface(in: $0) }.first
     }
-
     private func findDanmakuHost(in view: UIView) -> DanmakuRendererHostView? {
         if let host = view as? DanmakuRendererHostView { return host }
         return view.subviews.lazy.compactMap { self.findDanmakuHost(in: $0) }.first
     }
-
     private func findView(withIdentifier identifier: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == identifier { return view }
-        return view.subviews.lazy.compactMap {
-            self.findView(withIdentifier: identifier, in: $0)
-        }.first
+        return view.subviews.lazy.compactMap { self.findView(withIdentifier: identifier, in: $0) }.first
     }
-
     private func layerMatchesSurface(_ surface: VideoSurfaceContainerView, size: CGSize) -> Bool {
         let layer = surface.drawableView.layer.sublayers?.compactMap { $0 as? AVPlayerLayer }.first
-        return surface.bounds.size == size && surface.drawableView.bounds.size == size
-            && layer?.frame.size == size && layer?.videoGravity == .resizeAspect
+        return surface.bounds.size == size && surface.drawableView.bounds.size == size && layer?.frame.size == size
+            && layer?.videoGravity == .resizeAspect
     }
 }

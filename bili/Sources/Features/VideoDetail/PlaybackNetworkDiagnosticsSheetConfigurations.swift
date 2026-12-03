@@ -4,36 +4,24 @@ extension PlaybackNetworkDiagnosticsSheet {
     var formConfiguration: PlaybackNetworkDiagnosticsFormConfiguration {
         let runtimeContext = runtimeContext
         return PlaybackNetworkDiagnosticsFormConfiguration(
-            runtimeContext: runtimeContext,
-            copiedMessage: sheetState.copiedMessage,
-            isProbingPlaybackCDN: sheetState.isProbingPlaybackCDN,
-            probeMessage: sheetState.probeMessage,
+            runtimeContext: runtimeContext, copiedMessage: sheetState.copiedMessage,
+            isProbingPlaybackCDN: sheetState.isProbingPlaybackCDN, probeMessage: sheetState.probeMessage,
             cacheSummary: sheetState.cacheSummary,
             playbackURLPreferenceSnapshots: sheetState.playbackURLPreferenceSnapshots,
-            hlsBridgeSourceSnapshots: sheetState.hlsBridgeSourceSnapshots,
-            onCopyDiagnostics: copyDiagnostics,
-            onProbePlaybackCDN: probePlaybackCDN
-        )
+            hlsBridgeSourceSnapshots: sheetState.hlsBridgeSourceSnapshots, onCopyDiagnostics: copyDiagnostics,
+            onProbePlaybackCDN: probePlaybackCDN)
     }
-
     var lifecycleConfiguration: PlaybackNetworkDiagnosticsLifecycleConfiguration {
         PlaybackNetworkDiagnosticsLifecycleConfiguration(
-            metricsID: diagnosticsStore.metricsID,
-            variantID: runtimeContext.variant?.id,
+            metricsID: diagnosticsStore.metricsID, variantID: runtimeContext.variant?.id,
             refreshInitialDiagnostics: refreshInitialDiagnostics,
-            refreshHLSBridgeSources: refreshHLSBridgeSourceSnapshots,
-            updatePerformanceContext: updatePerformanceContext
+            refreshHLSBridgeSources: refreshHLSBridgeSourceSnapshots, updatePerformanceContext: updatePerformanceContext
         )
     }
-
     var stateActions: PlaybackNetworkDiagnosticsActionHandler.StateActions {
         PlaybackNetworkDiagnosticsActionHandler.StateActions(
-            setCopiedMessage: setCopiedMessage,
-            setIsProbing: setIsProbingPlaybackCDN,
-            setProbeMessage: setProbeMessage,
+            setCopiedMessage: setCopiedMessage, setIsProbing: setIsProbingPlaybackCDN, setProbeMessage: setProbeMessage,
             setPlaybackURLPreferenceSnapshots: setPlaybackURLPreferenceSnapshots,
-            setHLSBridgeSourceSnapshots: setHLSBridgeSourceSnapshots,
-            setCacheSummary: setCacheSummary
-        )
+            setHLSBridgeSourceSnapshots: setHLSBridgeSourceSnapshots, setCacheSummary: setCacheSummary)
     }
 }

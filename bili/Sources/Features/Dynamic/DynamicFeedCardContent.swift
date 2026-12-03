@@ -12,125 +12,73 @@ struct DynamicStandardFeedCardContent: View {
     let onOpenOriginalDetail: ((DynamicOriginalItem) -> Void)?
     let showsActionBar: Bool
     var article: DynamicArticle? = nil
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 10) {
-                authorHeader
-                    .padding(.horizontal, horizontalContentInset)
-
-                if article == nil || (display.topLevelDisplayText != article?.summary && display.topLevelDisplayText != article?.title) {
+                authorHeader.padding(.horizontal, horizontalContentInset)
+                if article == nil
+                    || (display.topLevelDisplayText != article?.summary
+                        && display.topLevelDisplayText != article?.title)
+                {
                     DynamicFeedCardTextSection(
-                        display: display,
-                        preferredWidth: textWidth,
-                        onOpenDetail: onOpenDetail,
-                        allowsTextCollapsing: allowsTextCollapsing,
-                        isTextExpanded: $isTextExpanded
-                    )
-                    .padding(.horizontal, horizontalContentInset)
+                        display: display, preferredWidth: textWidth, onOpenDetail: onOpenDetail,
+                        allowsTextCollapsing: allowsTextCollapsing, isTextExpanded: $isTextExpanded
+                    ).padding(.horizontal, horizontalContentInset)
                 }
-
                 if let pgc = display.pgc {
-                    DynamicPGCRouteLink(pgc: pgc)
-                        .padding(.horizontal, horizontalContentInset)
+                    DynamicPGCRouteLink(pgc: pgc).padding(.horizontal, horizontalContentInset)
                 } else if let paidContent = display.paidContent, display.paidContentRendersAsTextOnly {
                     DynamicPaidArticleTextRouteLink(content: paidContent, chargeURL: display.paidChargeURL) {
                         DynamicPaidArticleTextPreview(content: paidContent)
-                    }
-                    .padding(.horizontal, horizontalContentInset)
+                    }.padding(.horizontal, horizontalContentInset)
                 } else if let paidContent = display.paidContent {
                     DynamicPaidContentRouteLink(content: paidContent, video: display.paidVideo) {
                         DynamicPaidContentPreview(content: paidContent, style: .large)
                     }
                 } else if let article {
-                    DynamicArticlePreview(article: article, item: item)
-                        .padding(.horizontal, horizontalContentInset)
+                    DynamicArticlePreview(article: article, item: item).padding(.horizontal, horizontalContentInset)
                 } else if let video = display.video {
-                    VideoRouteLink(video) {
-                        DynamicArchivePreview(video: video, style: .large, showsHeader: false)
-                    }
+                    VideoRouteLink(video) { DynamicArchivePreview(video: video, style: .large, showsHeader: false) }
                 }
-
                 if let live = display.live {
-                    DynamicLiveRouteLink(room: display.liveRoom) {
-                        DynamicLivePreview(live: live, style: .large)
-                    }
+                    DynamicLiveRouteLink(room: display.liveRoom) { DynamicLivePreview(live: live, style: .large) }
                 }
-
                 if article == nil && !display.imageItems.isEmpty {
                     DynamicImageThumbnailStrip(
-                        images: display.imageItems,
-                        availableWidth: contentWidth,
-                        usesDetailSingleImageLayout: !allowsTextCollapsing
-                    )
+                        images: display.imageItems, availableWidth: contentWidth,
+                        usesDetailSingleImageLayout: !allowsTextCollapsing)
                 }
-
                 if let original = item.original {
                     DynamicOriginalPreview(
-                        item: original,
-                        parentID: item.id,
-                        contentWidth: textWidth,
+                        item: original, parentID: item.id, contentWidth: textWidth,
                         maxTextLines: allowsTextCollapsing ? 5 : nil,
-                        onOpenDetail: onOpenOriginalDetail.map { action in
-                            { action(original) }
-                        }
-                    )
-                    .padding(.horizontal, horizontalContentInset)
+                        onOpenDetail: onOpenOriginalDetail.map { action in { action(original) } }
+                    ).padding(.horizontal, horizontalContentInset)
                 } else if item.isForward {
-                    DynamicForwardUnavailableView()
-                        .padding(.horizontal, horizontalContentInset)
+                    DynamicForwardUnavailableView().padding(.horizontal, horizontalContentInset)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dynamicDetailTapAction(
-                onOpenDetail,
-                identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content"
-            )
-
+            }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
+                onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content")
             if showsActionBar {
-                DynamicFeedCardActionSection(
-                    item: item,
-                    display: display,
-                    onShowComments: onShowComments
-                )
+                DynamicFeedCardActionSection(item: item, display: display, onShowComments: onShowComments)
             }
-        }
-        .padding(.top, 5)
-        .padding(.bottom, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.top, 5).padding(.bottom, 7).frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    private var authorHeader: some View {
-        DynamicFeedAuthorHeader(display: display)
-    }
-
-    private var textWidth: CGFloat? {
-        contentWidth
-    }
-
-    private var horizontalContentInset: CGFloat {
-        usesExternalHorizontalInsets ? 0 : 12
-    }
+    private var authorHeader: some View { DynamicFeedAuthorHeader(display: display) }
+    private var textWidth: CGFloat? { contentWidth }
+    private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
 }
 
 extension View {
-    @ViewBuilder
-    func dynamicDetailTapAction(
-        _ action: (() -> Void)?,
-        identifier: String,
-        accessibilityLabel: String = "查看动态详情"
+    @ViewBuilder func dynamicDetailTapAction(
+        _ action: (() -> Void)?, identifier: String, accessibilityLabel: String = "查看动态详情"
     ) -> some View {
         if let action {
             background {
-                Button(action: action) {
-                    Color.clear
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(accessibilityLabel)
-                .accessibilityIdentifier(identifier)
-            }
-            .accessibilityAction(named: Text(accessibilityLabel), action)
+                Button(action: action) { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(
+                    accessibilityLabel
+                ).accessibilityIdentifier(identifier)
+            }.accessibilityAction(named: Text(accessibilityLabel), action)
         } else {
             self
         }

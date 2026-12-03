@@ -11,7 +11,6 @@ extension VideoDetailViewModel {
         }
         captureVideoListenPlaybackIntentForContentSwitch()
         saveCurrentPlaybackProgressBeforeContentSwitch()
-
         isPlaybackInvalidatedForNavigation = false
         cancelBackgroundTasks()
         detail = video
@@ -26,25 +25,18 @@ extension VideoDetailViewModel {
         resetInlineStateForContentSwitch()
         syncCommentsRenderStore()
         syncRelatedRenderStore()
-
         pageLoadingTask?.cancel()
         let token = UUID()
         pageLoadingToken = token
         pageLoadingTask = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
-            defer {
-                self.clearPageLoadingTaskIfCurrent(token)
-            }
-            guard !Task.isCancelled,
-                  !self.isPlaybackInvalidatedForNavigation,
-                  self.pageLoadingToken == token,
-                  self.detail.bvid == video.bvid,
-                  self.selectedCID == (video.cid ?? video.pages?.first?.cid)
+            defer { self.clearPageLoadingTaskIfCurrent(token) }
+            guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.pageLoadingToken == token,
+                self.detail.bvid == video.bvid, self.selectedCID == (video.cid ?? video.pages?.first?.cid)
             else { return }
             await self.loadPlayURL()
         }
     }
-
     func resetInlineStateForContentSwitch() {
         comments = []
         commentCursor = ""
@@ -62,31 +54,18 @@ extension VideoDetailViewModel {
         favoriteFolderState = .idle
         uploaderProfile = nil
     }
-
     func saveCurrentPlaybackProgressBeforeContentSwitch() {
         guard playbackOptions.recordsPlaybackHistory else { return }
         guard !libraryStore.incognitoModeEnabled else { return }
         let time = currentPlaybackResumeTime()
-        guard time.isFinite,
-              time >= TimeInterval(libraryStore.playbackHistorySyncThresholdSeconds)
-        else { return }
+        guard time.isFinite, time >= TimeInterval(libraryStore.playbackHistorySyncThresholdSeconds) else { return }
         let previousDetail = detail
         let cid = selectedCID ?? previousDetail.cid
         let duration = previousDetail.duration.map(TimeInterval.init)
-        libraryStore.recordPlaybackProgress(
-            video: previousDetail,
-            cid: cid,
-            progress: time,
-            duration: duration
-        )
+        libraryStore.recordPlaybackProgress(video: previousDetail, cid: cid, progress: time, duration: duration)
         Task {
             try? await api.reportVideoHistory(
-                aid: previousDetail.aid,
-                cid: cid,
-                progress: time,
-                duration: duration,
-                bvid: previousDetail.bvid
-            )
+                aid: previousDetail.aid, cid: cid, progress: time, duration: duration, bvid: previousDetail.bvid)
         }
     }
 }

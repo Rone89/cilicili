@@ -25,14 +25,12 @@ extension VideoDetailViewModel {
         state.cloudHistoryResumeTask = nil
         state.cloudHistoryResumeTaskAid = nil
     }
-
     nonisolated static func tearDownRenderStoreSync(_ state: inout VideoDetailRenderStoreSyncState) {
         state.task?.cancel()
         state.task = nil
         state.pending = []
         state.generation += 1
     }
-
     nonisolated static func releasePlaybackStartupWaiters(_ state: inout VideoDetailPlaybackStartupWaitState) {
         let startupWaiters = state.waiters
         state.waiters.removeAll()

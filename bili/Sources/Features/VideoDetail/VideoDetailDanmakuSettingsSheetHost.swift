@@ -1,16 +1,12 @@
 import SwiftUI
 
-@MainActor
-struct VideoDetailDanmakuSettingsSheetHost: View {
+@MainActor struct VideoDetailDanmakuSettingsSheetHost: View {
     @ObservedObject var viewModel: VideoDetailViewModel
     let actions: VideoDetailDanmakuSheetActions
-
     var body: some View {
         DanmakuSettingsSheet(
-            store: viewModel.danmakuSettingsRenderStore,
-            toggleDanmaku: actions.toggleDanmaku,
+            store: viewModel.danmakuSettingsRenderStore, toggleDanmaku: actions.toggleDanmaku,
             updateDanmakuSettings: actions.updateDanmakuSettings
-        )
-        .videoDetailBelowPlayerSheetDetents(fallback: [.medium])
+        ).videoDetailBelowPlayerSheetDetents(fallback: [.medium])
     }
 }

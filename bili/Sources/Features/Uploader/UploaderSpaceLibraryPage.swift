@@ -1,5 +1,5 @@
-import SwiftUI
 import Combine
+import SwiftUI
 
 enum UploaderSpaceLibraryKind: String {
     case favorites, bangumi
@@ -13,24 +13,21 @@ struct UploaderSpaceLibraryPage: View {
     @EnvironmentObject private var libraryStore: LibraryStore
     let owner: VideoOwner
     let kind: UploaderSpaceLibraryKind
-
     var body: some View {
         let _ = sessionStore.accountConfigurationVersion
         let _ = libraryStore.guestModeEnabled
-        UploaderSpaceLibraryContent(owner: owner, kind: kind, api: dependencies.api)
-            .id(UploaderSpaceRequestIdentity(dependencies.api.requestSnapshot()))
+        UploaderSpaceLibraryContent(owner: owner, kind: kind, api: dependencies.api).id(
+            UploaderSpaceRequestIdentity(dependencies.api.requestSnapshot()))
     }
 }
 
 private struct UploaderSpaceLibraryContent: View {
     let kind: UploaderSpaceLibraryKind
     @StateObject private var model: UploaderSpaceLibraryViewModel
-
     init(owner: VideoOwner, kind: UploaderSpaceLibraryKind, api: BiliAPIClient) {
         self.kind = kind
         _model = StateObject(wrappedValue: UploaderSpaceLibraryViewModel(owner: owner, kind: kind, api: api))
     }
-
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -50,8 +47,8 @@ private struct UploaderSpaceLibraryContent: View {
                 } else if case .failed(let message) = model.state {
                     ErrorStateView(title: "\(kind.title)加载失败", message: message) { Task { await model.refresh() } }
                 } else if model.folders.isEmpty && model.bangumi.isEmpty {
-                    EmptyStateView(title: "暂无\(kind.title)", systemImage: "rectangle.stack", message: "下拉刷新后再试。")
-                        .frame(maxWidth: .infinity)
+                    EmptyStateView(title: "暂无\(kind.title)", systemImage: "rectangle.stack", message: "下拉刷新后再试。").frame(
+                        maxWidth: .infinity)
                 }
                 if model.loadMoreState.isLoading {
                     InlineLoadingStateView(title: "正在加载更多追番")
@@ -60,37 +57,28 @@ private struct UploaderSpaceLibraryContent: View {
                 } else if model.hasMore {
                     Button("加载更多追番") { Task { await model.loadMore() } }.frame(maxWidth: .infinity)
                 }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            .task(id: model.folders.map { $0.folder.id }) {
+            }.padding(.horizontal, 20).padding(.vertical, 14).task(id: model.folders.map { $0.folder.id }) {
                 await model.previewModel.loadFavoriteFolderPreviews(folderIDs: model.folders.map { $0.folder.id })
             }
-        }
-        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
-        .navigationTitle(kind.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }
-                    .disabled(model.state.isLoading || model.loadMoreState.isLoading)
-                    .tint(.primary)
-            }
-        }
-        .task { if model.state == .idle { await model.refresh() } }
-        .refreshable { await refresh() }
+        }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).navigationTitle(kind.title)
+            .navigationBarTitleDisplayMode(.inline).toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(
+                        model.state.isLoading || model.loadMoreState.isLoading
+                    ).tint(.primary)
+                }
+            }.task { if model.state == .idle { await model.refresh() } }.refreshable { await refresh() }
     }
-
     private func refresh() async {
         await model.refresh()
         if kind == .favorites {
-            await model.previewModel.loadFavoriteFolderPreviews(folderIDs: model.folders.map { $0.folder.id }, force: true)
+            await model.previewModel.loadFavoriteFolderPreviews(
+                folderIDs: model.folders.map { $0.folder.id }, force: true)
         }
     }
 }
 
-@MainActor
-final class UploaderSpaceLibraryViewModel: ObservableObject {
+@MainActor final class UploaderSpaceLibraryViewModel: ObservableObject {
     @Published private(set) var folders: [UploaderSpaceFavoritePreview] = []
     @Published private(set) var bangumi: [UploaderSpaceVideoPreview] = []
     @Published private(set) var state: LoadingState = .idle
@@ -102,7 +90,6 @@ final class UploaderSpaceLibraryViewModel: ObservableObject {
     private let kind: UploaderSpaceLibraryKind
     private let snapshot: BiliAPIClient.RequestSnapshot
     private var page = 1
-
     init(owner: VideoOwner, kind: UploaderSpaceLibraryKind, api: BiliAPIClient) {
         mid = owner.mid
         self.kind = kind
@@ -110,11 +97,10 @@ final class UploaderSpaceLibraryViewModel: ObservableObject {
         snapshot = api.requestSnapshot()
         previewModel = UploaderViewModel(seedOwner: owner, api: api)
     }
-
     private var mayApply: Bool {
-        !Task.isCancelled && UploaderSpaceRequestIdentity(snapshot) == UploaderSpaceRequestIdentity(api.requestSnapshot())
+        !Task.isCancelled
+            && UploaderSpaceRequestIdentity(snapshot) == UploaderSpaceRequestIdentity(api.requestSnapshot())
     }
-
     func refresh() async {
         guard mayApply, !state.isLoading, !loadMoreState.isLoading else { return }
         state = .loading
@@ -140,7 +126,6 @@ final class UploaderSpaceLibraryViewModel: ObservableObject {
             state = .failed(error.localizedDescription)
         }
     }
-
     func loadMore() async {
         guard mayApply, kind == .bangumi, hasMore, !state.isLoading, !loadMoreState.isLoading else { return }
         loadMoreState = .loading

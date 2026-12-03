@@ -4,18 +4,15 @@ struct UploaderSpaceHeaderView: View {
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     var horizontalInset: CGFloat = 20
-
     private var card: UploaderCard? { viewModel.profile?.card }
     private var overview: UploaderSpaceOverview? { viewModel.spaceOverview }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 16) {
                     AvatarRemoteImage(urlString: card?.face ?? owner.face, pixelSize: 240) {
                         Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-                    }
-                    .frame(width: 80, height: 80).clipShape(Circle())
+                    }.frame(width: 80, height: 80).clipShape(Circle())
                     VStack(alignment: .leading, spacing: 8) {
                         Text(card?.name ?? owner.name).font(.title2.weight(.bold))
                         if viewModel.isOwnSpace {
@@ -24,13 +21,16 @@ struct UploaderSpaceHeaderView: View {
                             Button {
                                 Task { await viewModel.loadViewerRelation(force: true) }
                             } label: {
-                                if viewModel.viewerRelationState.isLoading { ProgressView() }
-                                else { Text("重新获取关注状态").font(.caption) }
-                            }
-                            .disabled(viewModel.viewerRelationState.isLoading)
+                                if viewModel.viewerRelationState.isLoading {
+                                    ProgressView()
+                                } else {
+                                    Text("重新获取关注状态").font(.caption)
+                                }
+                            }.disabled(viewModel.viewerRelationState.isLoading)
                         } else {
-                            UploaderFollowButton(owner: owner, viewModel: viewModel)
-                                .disabled(!viewModel.canChangeRelation || viewModel.profile?.following == nil || viewModel.profileState.isLoading)
+                            UploaderFollowButton(owner: owner, viewModel: viewModel).disabled(
+                                !viewModel.canChangeRelation || viewModel.profile?.following == nil
+                                    || viewModel.profileState.isLoading)
                         }
                     }
                     Spacer(minLength: 0)
@@ -39,26 +39,19 @@ struct UploaderSpaceHeaderView: View {
                     HStack(spacing: 8) { badges }
                     VStack(alignment: .leading, spacing: 6) { badges }
                 }
-                Text("UID: \(owner.mid)")
-                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text("UID: \(owner.mid)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 UploaderSignatureText(sign: card?.sign)
                 if let verification = overview?.verification, !verification.isEmpty {
-                    Label(verification, systemImage: "checkmark.seal")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Label(verification, systemImage: "checkmark.seal").font(.caption).foregroundStyle(.secondary)
                 }
-            }
-            .padding(.horizontal, horizontalInset)
-            UploaderStatsRow(viewModel: viewModel, card: card)
-                .padding(.horizontal, horizontalInset)
-            Divider()
-                .padding(.horizontal, horizontalInset)
-            UploaderFollowMessage(message: viewModel.followMessage, isFollowing: viewModel.isFollowing)
-                .padding(.horizontal, horizontalInset)
-            UploaderProfileStatusMessage(state: viewModel.profileState)
-                .padding(.horizontal, horizontalInset)
+            }.padding(.horizontal, horizontalInset)
+            UploaderStatsRow(viewModel: viewModel, card: card).padding(.horizontal, horizontalInset)
+            Divider().padding(.horizontal, horizontalInset)
+            UploaderFollowMessage(message: viewModel.followMessage, isFollowing: viewModel.isFollowing).padding(
+                .horizontal, horizontalInset)
+            UploaderProfileStatusMessage(state: viewModel.profileState).padding(.horizontal, horizontalInset)
         }
     }
-
     @ViewBuilder private var badges: some View {
         if let level = overview?.level { Text("LV\(level)").font(.caption.weight(.semibold)) }
         if let vip = overview?.vipLabel, !vip.isEmpty { Text(vip).font(.caption.weight(.semibold)) }

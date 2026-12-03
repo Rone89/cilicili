@@ -6,9 +6,7 @@ nonisolated enum LibraryVideoOrder: String, CaseIterable, Identifiable {
     case titleAscending
     case shortestFirst
     case longestFirst
-
     var id: String { rawValue }
-
     var title: String {
         switch self {
         case .original: "默认顺序"
@@ -17,7 +15,6 @@ nonisolated enum LibraryVideoOrder: String, CaseIterable, Identifiable {
         case .longestFirst: "时长从长到短"
         }
     }
-
     func arrange(_ entries: [AccountVideoEntry], query: String = "") -> [AccountVideoEntry] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = entries.enumerated().filter { _, item in
@@ -28,8 +25,7 @@ nonisolated enum LibraryVideoOrder: String, CaseIterable, Identifiable {
         guard self != .original else { return matches.map(\.element) }
         return matches.sorted { lhs, rhs in
             switch self {
-            case .original:
-                return lhs.offset < rhs.offset
+            case .original: return lhs.offset < rhs.offset
             case .titleAscending:
                 let comparison = lhs.element.title.localizedStandardCompare(rhs.element.title)
                 return comparison == .orderedSame ? lhs.offset < rhs.offset : comparison == .orderedAscending
@@ -53,20 +49,13 @@ nonisolated enum LibraryVideoOrder: String, CaseIterable, Identifiable {
 struct LibraryVideoSortMenu: View {
     @Binding var order: LibraryVideoOrder
     let identifier: String
-
     var body: some View {
         Menu {
             Picker("排序", selection: $order) {
-                ForEach(LibraryVideoOrder.allCases) { option in
-                    Text(option.title).tag(option)
-                }
+                ForEach(LibraryVideoOrder.allCases) { option in Text(option.title).tag(option) }
             }
         } label: {
-            Label("排序", systemImage: "arrow.up.arrow.down")
-                .labelStyle(.iconOnly)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityIdentifier(identifier)
-        .accessibilityValue(order.title)
+            Label("排序", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+        }.buttonStyle(.borderless).accessibilityIdentifier(identifier).accessibilityValue(order.title)
     }
 }

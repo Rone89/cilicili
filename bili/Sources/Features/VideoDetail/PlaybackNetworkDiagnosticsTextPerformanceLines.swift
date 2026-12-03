@@ -1,11 +1,12 @@
 import Foundation
 
-@MainActor
-extension PlaybackNetworkDiagnosticsTextBuilder {
+@MainActor extension PlaybackNetworkDiagnosticsTextBuilder {
     func appendPerformanceSessionLines(to lines: inout [String]) {
         guard let session = performanceSession else { return }
-        lines.append("总首帧：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(session.firstFrameTotalMilliseconds))")
-        lines.append("播放器首帧：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(session.firstFramePlayerMilliseconds))")
+        lines.append(
+            "总首帧：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(session.firstFrameTotalMilliseconds))")
+        lines.append(
+            "播放器首帧：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(session.firstFramePlayerMilliseconds))")
         lines.append("启动取流来源：\(PlaybackNetworkDiagnosticFormat.startupPlayURLTitle(for: session))")
         lines.append("启动档位：\(PlaybackNetworkDiagnosticFormat.startupQualityTitle(session.startupQuality))")
         lines.append("目标档位：\(PlaybackNetworkDiagnosticFormat.startupQualityTitle(session.startupTargetQuality))")
@@ -29,12 +30,11 @@ extension PlaybackNetworkDiagnosticsTextBuilder {
             lines.append("续播验证：\(session.resumeRecoveryCount) 次，慢 \(session.resumeRecoverySlowCount) 次")
         }
         if let lastResumeRecoveryMilliseconds = session.lastResumeRecoveryMilliseconds {
-            lines.append("续播落点：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(lastResumeRecoveryMilliseconds))")
+            lines.append(
+                "续播落点：\(PlaybackNetworkDiagnosticFormat.formattedMilliseconds(lastResumeRecoveryMilliseconds))")
         }
         lines.append("Seek 次数：\(session.seekCount)")
-        if session.seekRecoveryCount > 0 {
-            lines.append("Seek 恢复：\(session.seekRecoveryCount) 次")
-        }
+        if session.seekRecoveryCount > 0 { lines.append("Seek 恢复：\(session.seekRecoveryCount) 次") }
         if session.playbackRecoveryCount > 0 {
             lines.append("播放恢复：\(session.playbackRecoveryCount) 次，失败 \(session.playbackRecoveryFailureCount) 次")
         }

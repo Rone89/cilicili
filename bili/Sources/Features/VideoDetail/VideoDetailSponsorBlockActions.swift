@@ -7,51 +7,38 @@ extension VideoDetailViewModel {
             resetSponsorBlockSegments()
             return
         }
-
         let bvid = detail.bvid
         let identity = sponsorBlockIdentity(for: bvid, cid: cid)
         if sponsorBlockIdentity == identity {
             applySponsorBlockSegmentsToPlayer()
             return
         }
-
         cancelSponsorBlockTask(advancesGeneration: false)
         let generation = advanceSponsorBlockGeneration()
         sponsorBlockTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
-            defer {
-                self.clearSponsorBlockTaskIfCurrent(generation: generation)
-            }
-            guard !self.isPlaybackInvalidatedForNavigation,
-                  self.sponsorBlockGeneration == generation,
-                  self.selectedCID == cid,
-                  self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
+            defer { self.clearSponsorBlockTaskIfCurrent(generation: generation) }
+            guard !self.isPlaybackInvalidatedForNavigation, self.sponsorBlockGeneration == generation,
+                self.selectedCID == cid, self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
             else { return }
             guard let release = await self.waitForPlaybackStartupRelease(acceptsFailure: false),
-                  case .firstFrame = release,
-                  !Task.isCancelled,
-                  !self.isPlaybackInvalidatedForNavigation,
-                  self.sponsorBlockGeneration == generation,
-                  self.selectedCID == cid,
-                  self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
+                case .firstFrame = release, !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                self.sponsorBlockGeneration == generation, self.selectedCID == cid,
+                self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
             else { return }
             do {
                 let segments = try await self.sponsorBlockService.fetchSkipSegments(bvid: bvid, cid: cid)
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.sponsorBlockGeneration == generation,
-                      self.selectedCID == cid,
-                      self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                    self.sponsorBlockGeneration == generation, self.selectedCID == cid,
+                    self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
                 else { return }
                 self.sponsorBlockIdentity = identity
                 self.sponsorBlockSegments = segments
                 self.applySponsorBlockSegmentsToPlayer()
             } catch {
-                guard !Task.isCancelled,
-                      !self.isPlaybackInvalidatedForNavigation,
-                      self.sponsorBlockGeneration == generation,
-                      self.selectedCID == cid,
-                      self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                    self.sponsorBlockGeneration == generation, self.selectedCID == cid,
+                    self.sponsorBlockIdentity(for: self.detail.bvid, cid: cid) == identity
                 else { return }
                 // A failed lookup is not a confirmed empty result; allow a later retry.
                 self.sponsorBlockIdentity = nil
@@ -60,8 +47,5 @@ extension VideoDetailViewModel {
             }
         }
     }
-
-    private func sponsorBlockIdentity(for bvid: String, cid: Int) -> String {
-        "\(bvid)-\(cid)"
-    }
+    private func sponsorBlockIdentity(for bvid: String, cid: Int) -> String { "\(bvid)-\(cid)" }
 }

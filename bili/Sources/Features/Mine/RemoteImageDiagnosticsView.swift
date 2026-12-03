@@ -10,7 +10,6 @@ struct RemoteImageDiagnosticsView: View {
     @State private var cdnStatistics: RemoteImageCDNDiagnosticsSnapshot?
     @State private var isLoading = false
     @State private var didCopy = false
-
     var body: some View {
         Form {
             if libraryStore.remoteImageDiagnosticsEnabled {
@@ -21,96 +20,65 @@ struct RemoteImageDiagnosticsView: View {
                 degradedNodeSection
                 actionsSection
             } else {
-                Section {
-                    Text("图片加载诊断已关闭。图片会照常加载；回到“开发者与诊断”打开“记录图片加载诊断”后，新的统计会从零开始。")
-                        .foregroundStyle(.secondary)
-                }
+                Section { Text("图片加载诊断已关闭。图片会照常加载；回到“开发者与诊断”打开“记录图片加载诊断”后，新的统计会从零开始。").foregroundStyle(.secondary) }
             }
-        }
-        .tint(libraryStore.appTintColor)
-        .formStyle(.grouped)
-        .standardPageHorizontalContentMargins()
-        .nativeTopScrollEdgeEffect()
-        .navigationTitle("图片加载诊断")
-        .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task {
-                        await reload()
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
+        }.tint(libraryStore.appTintColor).formStyle(.grouped).standardPageHorizontalContentMargins()
+            .nativeTopScrollEdgeEffect().navigationTitle("图片加载诊断").toolbarTitleDisplayMode(.inline).toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }.disabled(isLoading || !libraryStore.remoteImageDiagnosticsEnabled).accessibilityLabel("刷新图片加载诊断")
                 }
-                .disabled(isLoading || !libraryStore.remoteImageDiagnosticsEnabled)
-                .accessibilityLabel("刷新图片加载诊断")
+            }.task { await reload() }.onChange(of: libraryStore.remoteImageDiagnosticsEnabled) { _, isEnabled in
+                if isEnabled { Task { await reload() } } else { clearVisibleStatistics() }
             }
-        }
-        .task {
-            await reload()
-        }
-        .onChange(of: libraryStore.remoteImageDiagnosticsEnabled) { _, isEnabled in
-            if isEnabled {
-                Task {
-                    await reload()
-                }
-            } else {
-                clearVisibleStatistics()
-            }
-        }
     }
-
     private var actionsSection: some View {
         Section {
             Button {
                 copyDiagnostics()
             } label: {
                 Label(didCopy ? "已复制" : "复制测试数据", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-            }
-            .disabled(
-                isLoading
-                    || cacheStatistics == nil
-                    || displayCacheStatistics == nil
-                    || scrollStatistics == nil
-                    || cdnStatistics == nil
-            )
-
+            }.disabled(
+                isLoading || cacheStatistics == nil || displayCacheStatistics == nil || scrollStatistics == nil
+                    || cdnStatistics == nil)
             Button(role: .destructive) {
-                Task {
-                    await resetDiagnostics()
-                }
+                Task { await resetDiagnostics() }
             } label: {
                 Label("重置诊断数据", systemImage: "arrow.counterclockwise")
-            }
-            .disabled(isLoading)
+            }.disabled(isLoading)
         } footer: {
             Text("只统计数量和 CDN 节点名，不记录图片地址、图片内容或账号信息。重置不会清理图片缓存，也不会改变当前节点降级状态。")
         }
     }
-
     private var cacheSection: some View {
         Section("缓存") {
             if let cacheStatistics, let displayCacheStatistics {
                 LabeledContent("显示缓存命中", value: displayCacheStatistics.hits.formatted())
                 LabeledContent("显示缓存未命中", value: displayCacheStatistics.misses.formatted())
-                LabeledContent("显示缓存命中率", value: cacheHitRate(hits: displayCacheStatistics.hits, misses: displayCacheStatistics.misses))
+                LabeledContent(
+                    "显示缓存命中率",
+                    value: cacheHitRate(hits: displayCacheStatistics.hits, misses: displayCacheStatistics.misses))
                 LabeledContent("图片内存命中", value: cacheStatistics.hits.formatted())
                 LabeledContent("图片内存未命中", value: cacheStatistics.misses.formatted())
-                LabeledContent("图片内存命中率", value: cacheHitRate(hits: cacheStatistics.hits, misses: cacheStatistics.misses))
+                LabeledContent(
+                    "图片内存命中率", value: cacheHitRate(hits: cacheStatistics.hits, misses: cacheStatistics.misses))
                 LabeledContent("复用进行中加载", value: cacheStatistics.inFlightReuseCount.formatted())
                 LabeledContent("新建图片加载任务", value: cacheStatistics.loadTaskCount.formatted())
                 LabeledContent("内存条目", value: cacheStatistics.memoryEntryCount.formatted())
                 LabeledContent("正在加载", value: cacheStatistics.inFlightCount.formatted())
                 LabeledContent(
                     "磁盘占用",
-                    value: "\(ResourceCacheByteFormatter.bytes(cacheStatistics.diskUsage)) / \(ResourceCacheByteFormatter.bytes(cacheStatistics.diskCapacity))"
+                    value:
+                        "\(ResourceCacheByteFormatter.bytes(cacheStatistics.diskUsage)) / \(ResourceCacheByteFormatter.bytes(cacheStatistics.diskCapacity))"
                 )
             } else {
                 loadingRow
             }
         }
     }
-
     private var cdnSection: some View {
         Section("B站图片 CDN") {
             LabeledContent("自动切换", value: "已启用")
@@ -128,7 +96,6 @@ struct RemoteImageDiagnosticsView: View {
             }
         }
     }
-
     private var scrollSection: some View {
         Section("滚动图片调度") {
             LabeledContent("快速滚动负载抑制", value: "已启用")
@@ -141,17 +108,15 @@ struct RemoteImageDiagnosticsView: View {
             }
         }
     }
-
     private var nodeSection: some View {
         Section("CDN 节点") {
             if let cdnStatistics {
                 ForEach(cdnStatistics.hosts) { node in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(node.host)
-                            .font(.body.monospaced())
-                        Text("请求 \(node.requestCount) · 成功 \(node.successCount) · 瞬时失败 \(node.transientFailureCount) · HTTP失败 \(node.httpFailureCount)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        Text(node.host).font(.body.monospaced())
+                        Text(
+                            "请求 \(node.requestCount) · 成功 \(node.successCount) · 瞬时失败 \(node.transientFailureCount) · HTTP失败 \(node.httpFailureCount)"
+                        ).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
             } else {
@@ -159,19 +124,14 @@ struct RemoteImageDiagnosticsView: View {
             }
         }
     }
-
     private var degradedNodeSection: some View {
         Section("当前降级节点") {
             if let cdnStatistics {
                 if cdnStatistics.degradedHosts.isEmpty {
-                    Text("无")
-                        .foregroundStyle(.secondary)
+                    Text("无").foregroundStyle(.secondary)
                 } else {
                     ForEach(cdnStatistics.degradedHosts) { node in
-                        LabeledContent(
-                            node.host,
-                            value: "剩余 \(Int(node.remainingTime.rounded(.up))) 秒"
-                        )
+                        LabeledContent(node.host, value: "剩余 \(Int(node.remainingTime.rounded(.up))) 秒")
                     }
                 }
             } else {
@@ -179,24 +139,19 @@ struct RemoteImageDiagnosticsView: View {
             }
         }
     }
-
     private var loadingRow: some View {
         HStack {
             Text("读取中")
             Spacer(minLength: 8)
-            ProgressView()
-                .controlSize(.small)
+            ProgressView().controlSize(.small)
         }
     }
-
     private func cacheHitRate(hits: Int, misses: Int) -> String {
         let total = hits + misses
         guard total > 0 else { return "-" }
         return "\(Int((Double(hits) / Double(total) * 100).rounded()))%"
     }
-
-    @MainActor
-    private func reload() async {
+    @MainActor private func reload() async {
         guard !isLoading else { return }
         guard libraryStore.remoteImageDiagnosticsEnabled else {
             clearVisibleStatistics()
@@ -209,43 +164,29 @@ struct RemoteImageDiagnosticsView: View {
         cdnStatistics = RemoteImageCDNHealthMemory.shared.diagnostics()
         isLoading = false
     }
-
-    @MainActor
-    private func resetDiagnostics() async {
+    @MainActor private func resetDiagnostics() async {
         RemoteImageDisplayMemoryCache.shared.resetDiagnostics()
         await RemoteImageCache.shared.resetDiagnostics()
         await RemoteImageLoadSuppressionGate.shared.resetDiagnostics()
         clearVisibleStatistics()
         await reload()
     }
-
-    @MainActor
-    private func copyDiagnostics() {
-        guard let cacheStatistics,
-              let displayCacheStatistics,
-              let scrollStatistics,
-              let cdnStatistics,
-              libraryStore.remoteImageDiagnosticsEnabled
+    @MainActor private func copyDiagnostics() {
+        guard let cacheStatistics, let displayCacheStatistics, let scrollStatistics, let cdnStatistics,
+            libraryStore.remoteImageDiagnosticsEnabled
         else { return }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
         UIPasteboard.general.string = RemoteImageDiagnosticsTextFormatter.makeText(
-            cache: cacheStatistics,
-            displayCache: displayCacheStatistics,
-            scroll: scrollStatistics,
-            cdn: cdnStatistics,
-            isDiagnosticsEnabled: libraryStore.remoteImageDiagnosticsEnabled,
-            version: version,
-            build: build,
-            generatedAt: Date.now.formatted(date: .numeric, time: .standard)
-        )
+            cache: cacheStatistics, displayCache: displayCacheStatistics, scroll: scrollStatistics, cdn: cdnStatistics,
+            isDiagnosticsEnabled: libraryStore.remoteImageDiagnosticsEnabled, version: version, build: build,
+            generatedAt: Date.now.formatted(date: .numeric, time: .standard))
         didCopy = true
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             didCopy = false
         }
     }
-
     private func clearVisibleStatistics() {
         cacheStatistics = nil
         displayCacheStatistics = nil
@@ -256,62 +197,32 @@ struct RemoteImageDiagnosticsView: View {
 
 nonisolated enum RemoteImageDiagnosticsTextFormatter {
     static func makeText(
-        cache: RemoteImageCacheStatistics,
-        displayCache: RemoteImageDisplayCacheStatistics,
-        scroll: RemoteImageScrollLoadSuppressionStatistics = .empty,
-        cdn: RemoteImageCDNDiagnosticsSnapshot,
-        isDiagnosticsEnabled: Bool = true,
-        version: String,
-        build: String,
-        generatedAt: String
+        cache: RemoteImageCacheStatistics, displayCache: RemoteImageDisplayCacheStatistics,
+        scroll: RemoteImageScrollLoadSuppressionStatistics = .empty, cdn: RemoteImageCDNDiagnosticsSnapshot,
+        isDiagnosticsEnabled: Bool = true, version: String, build: String, generatedAt: String
     ) -> String {
         var lines = [
-            "CiliCili 图片加载诊断",
-            "generated: \(generatedAt)",
-            "version: \(version) (\(build))",
-            "图片加载诊断: \(isDiagnosticsEnabled ? "已开启" : "已关闭")",
-            "",
-            "显示内存缓存",
-            "  命中: \(displayCache.hits)",
+            "CiliCili 图片加载诊断", "generated: \(generatedAt)", "version: \(version) (\(build))",
+            "图片加载诊断: \(isDiagnosticsEnabled ? "已开启" : "已关闭")", "", "显示内存缓存", "  命中: \(displayCache.hits)",
             "  未命中: \(displayCache.misses)",
             "  命中率: \(percentage(numerator: displayCache.hits, denominator: displayCache.hits + displayCache.misses))",
-            "",
-            "图片内存缓存",
-            "  命中: \(cache.hits)",
-            "  未命中: \(cache.misses)",
+            "", "图片内存缓存", "  命中: \(cache.hits)", "  未命中: \(cache.misses)",
             "  命中率: \(percentage(numerator: cache.hits, denominator: cache.hits + cache.misses))",
-            "  复用进行中加载: \(cache.inFlightReuseCount)",
-            "  新建图片加载任务: \(cache.loadTaskCount)",
-            "  内存条目: \(cache.memoryEntryCount)",
-            "  正在加载: \(cache.inFlightCount)",
-            "  磁盘占用: \(byteCount(cache.diskUsage)) / \(byteCount(cache.diskCapacity))",
-            "",
-            "滚动图片调度",
-            "  快速滚动负载抑制: 已启用",
-            "  滚动中可见请求放行: \(scroll.visibleBypassCount)",
-            "  滚动中后台预取延后: \(scroll.deferredPrefetchCount)",
-            "  当前抑制滚动容器: \(scroll.activeScopeCount)",
-            "",
-            "B站图片 CDN",
-            "  自动切换: 已启用",
-            "  加载任务: \(cdn.requestCount)",
-            "  成功响应: \(cdn.successCount)",
-            "  瞬时失败: \(cdn.transientFailureCount)",
-            "  HTTP 非瞬时失败: \(cdn.httpFailureCount)",
-            "  图片解码失败: \(cdn.decodeFailureCount)",
-            "  其他网络失败: \(cdn.otherFailureCount)",
-            "  取消: \(cdn.cancellationCount)",
-            "  自动切换: \(cdn.automaticSwitchCount)",
-            "",
-            "CDN 节点"
+            "  复用进行中加载: \(cache.inFlightReuseCount)", "  新建图片加载任务: \(cache.loadTaskCount)",
+            "  内存条目: \(cache.memoryEntryCount)", "  正在加载: \(cache.inFlightCount)",
+            "  磁盘占用: \(byteCount(cache.diskUsage)) / \(byteCount(cache.diskCapacity))", "", "滚动图片调度", "  快速滚动负载抑制: 已启用",
+            "  滚动中可见请求放行: \(scroll.visibleBypassCount)", "  滚动中后台预取延后: \(scroll.deferredPrefetchCount)",
+            "  当前抑制滚动容器: \(scroll.activeScopeCount)", "", "B站图片 CDN", "  自动切换: 已启用", "  加载任务: \(cdn.requestCount)",
+            "  成功响应: \(cdn.successCount)", "  瞬时失败: \(cdn.transientFailureCount)",
+            "  HTTP 非瞬时失败: \(cdn.httpFailureCount)", "  图片解码失败: \(cdn.decodeFailureCount)",
+            "  其他网络失败: \(cdn.otherFailureCount)", "  取消: \(cdn.cancellationCount)",
+            "  自动切换: \(cdn.automaticSwitchCount)", "", "CDN 节点",
         ]
-
         cdn.hosts.forEach { host in
             lines.append(
                 "  \(host.host): 请求 \(host.requestCount) · 成功 \(host.successCount) · 瞬时失败 \(host.transientFailureCount) · HTTP失败 \(host.httpFailureCount) · 解码失败 \(host.decodeFailureCount) · 其他失败 \(host.otherFailureCount) · 取消 \(host.cancellationCount)"
             )
         }
-
         lines.append("")
         lines.append("当前降级节点")
         if cdn.degradedHosts.isEmpty {
@@ -325,12 +236,10 @@ nonisolated enum RemoteImageDiagnosticsTextFormatter {
         lines.append("隐私: 仅包含统计数字和 CDN 节点名，不包含图片链接、图片内容、账号或 Cookie。")
         return lines.joined(separator: "\n")
     }
-
     private static func percentage(numerator: Int, denominator: Int) -> String {
         guard denominator > 0 else { return "-" }
         return "\(Int((Double(numerator) / Double(denominator) * 100).rounded()))%"
     }
-
     private static func byteCount(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }

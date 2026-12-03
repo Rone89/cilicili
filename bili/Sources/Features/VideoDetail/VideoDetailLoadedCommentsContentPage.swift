@@ -6,15 +6,10 @@ struct VideoDetailLoadedCommentsContentPage: View {
     var onReplyInThread: ((Comment, Comment) -> Void)? = nil
     let onComposeReply: ((Comment) -> Void)?
     var onOpenCommentComposer: (() -> Void)? = nil
-
     var body: some View {
         VideoDetailEmbeddedCommentsSection(
-            viewModel: viewModel,
-            onReply: onReply,
-            onReplyInThread: onReplyInThread,
-            onComposeReply: onComposeReply,
+            viewModel: viewModel, onReply: onReply, onReplyInThread: onReplyInThread, onComposeReply: onComposeReply,
             onOpenCommentComposer: onOpenCommentComposer
-        )
-        .padding(.top, 0)
+        ).padding(.top, 0)
     }
 }

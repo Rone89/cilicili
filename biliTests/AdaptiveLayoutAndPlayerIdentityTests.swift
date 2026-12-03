@@ -2,192 +2,97 @@ import AVFoundation
 import SwiftUI
 import UIKit
 import XCTest
+
 @testable import bili
 
-@MainActor
-final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
+@MainActor final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
     func testAdaptiveLayoutPolicyBreakpointsAndExperimentFallback() {
         XCTAssertEqual(
-            AdaptiveLayoutPolicy.widthTier(containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact),
-            .compact
-        )
-        XCTAssertEqual(
-            AdaptiveLayoutPolicy.widthTier(containerSize: CGSize(width: 956, height: 440), horizontalSizeClass: .compact),
-            .compact
-        )
-        XCTAssertEqual(
-            AdaptiveLayoutPolicy.widthTier(containerSize: CGSize(width: 680, height: 800), horizontalSizeClass: .regular),
-            .medium
-        )
-        XCTAssertEqual(
-            AdaptiveLayoutPolicy.widthTier(containerSize: CGSize(width: 1024, height: 1366), horizontalSizeClass: .regular),
-            .expanded
-        )
-        XCTAssertEqual(
-            AdaptiveLayoutPolicy.widthTier(containerSize: CGSize(width: 1366, height: 1024), horizontalSizeClass: .regular),
-            .wide
-        )
+            AdaptiveLayoutPolicy.widthTier(
+                containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact), .compact)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.widthTier(
-                containerSize: CGSize(width: 1366, height: 1024),
-                horizontalSizeClass: .regular,
-                adaptiveEnabled: false
-            ),
-            .compact
-        )
+                containerSize: CGSize(width: 956, height: 440), horizontalSizeClass: .compact), .compact)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.widthTier(
+                containerSize: CGSize(width: 680, height: 800), horizontalSizeClass: .regular), .medium)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.widthTier(
+                containerSize: CGSize(width: 1024, height: 1366), horizontalSizeClass: .regular), .expanded)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.widthTier(
+                containerSize: CGSize(width: 1366, height: 1024), horizontalSizeClass: .regular), .wide)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.widthTier(
+                containerSize: CGSize(width: 1366, height: 1024), horizontalSizeClass: .regular, adaptiveEnabled: false),
+            .compact)
     }
-
     func testHomeFeedLayoutMetricsAdaptsColumnsWithoutAffectingCompact() {
         for mode in [HomeFeedLayout.doubleColumn, .borderedDoubleColumn] {
             let compact = HomeFeedLayoutMetrics(
-                mode: mode,
-                containerWidth: 390,
-                viewportHeight: 844,
-                horizontalSizeClass: .compact
-            )
+                mode: mode, containerWidth: 390, viewportHeight: 844, horizontalSizeClass: .compact)
             XCTAssertEqual(compact.doubleColumns.count, 2)
             XCTAssertEqual(compact.feedHorizontalPadding, 16)
             XCTAssertNil(compact.maxContentWidth)
-
             let largePhone = HomeFeedLayoutMetrics(
-                mode: mode,
-                containerWidth: 440,
-                viewportHeight: 956,
-                horizontalSizeClass: .compact
-            )
+                mode: mode, containerWidth: 440, viewportHeight: 956, horizontalSizeClass: .compact)
             XCTAssertEqual(largePhone.doubleColumns.count, 2)
             XCTAssertEqual(largePhone.feedHorizontalPadding, 16)
         }
         XCTAssertEqual(
-            AdaptiveLayoutPolicy.horizontalInset(
-                for: 844,
-                horizontalSizeClass: .compact,
-                containerHeight: 390
-            ),
-            16
-        )
+            AdaptiveLayoutPolicy.horizontalInset(for: 844, horizontalSizeClass: .compact, containerHeight: 390), 16)
         XCTAssertEqual(
-            AdaptiveLayoutPolicy.horizontalInset(
-                for: 956,
-                horizontalSizeClass: .compact,
-                containerHeight: 440
-            ),
-            16
-        )
-
+            AdaptiveLayoutPolicy.horizontalInset(for: 956, horizontalSizeClass: .compact, containerHeight: 440), 16)
         let duoFolded = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 466,
-            viewportHeight: 678,
-            horizontalSizeClass: .compact
-        )
+            mode: .doubleColumn, containerWidth: 466, viewportHeight: 678, horizontalSizeClass: .compact)
         XCTAssertEqual(duoFolded.doubleColumns.count, 2)
         XCTAssertEqual(duoFolded.feedHorizontalPadding, 16)
-
         let duoInnerPortrait = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 669,
-            viewportHeight: 951,
-            horizontalSizeClass: .regular
-        )
+            mode: .doubleColumn, containerWidth: 669, viewportHeight: 951, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerPortrait.doubleColumns.count, 3)
         XCTAssertEqual(duoInnerPortrait.feedHorizontalPadding, 24)
-
         let duoInnerPortraitBordered = HomeFeedLayoutMetrics(
-            mode: .borderedDoubleColumn,
-            containerWidth: 669,
-            viewportHeight: 951,
-            horizontalSizeClass: .regular
-        )
+            mode: .borderedDoubleColumn, containerWidth: 669, viewportHeight: 951, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerPortraitBordered.doubleColumns.count, 3)
-
         let duoInnerLandscape = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 951,
-            viewportHeight: 669,
-            horizontalSizeClass: .regular
-        )
+            mode: .doubleColumn, containerWidth: 951, viewportHeight: 669, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerLandscape.doubleColumns.count, 4)
         XCTAssertEqual(duoInnerLandscape.feedHorizontalPadding, 28)
-
         let duoInnerLandscapeBordered = HomeFeedLayoutMetrics(
-            mode: .borderedDoubleColumn,
-            containerWidth: 951,
-            viewportHeight: 669,
-            horizontalSizeClass: .regular
-        )
+            mode: .borderedDoubleColumn, containerWidth: 951, viewportHeight: 669, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerLandscapeBordered.doubleColumns.count, 4)
-
         let ipadMiniPortrait = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 744,
-            viewportHeight: 1133,
-            horizontalSizeClass: .regular
-        )
+            mode: .doubleColumn, containerWidth: 744, viewportHeight: 1133, horizontalSizeClass: .regular)
         XCTAssertEqual(ipadMiniPortrait.doubleColumns.count, 3)
         XCTAssertEqual(ipadMiniPortrait.feedHorizontalPadding, 24)
-
         let ipad11Landscape = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 1194,
-            viewportHeight: 834,
-            horizontalSizeClass: .regular
-        )
+            mode: .doubleColumn, containerWidth: 1194, viewportHeight: 834, horizontalSizeClass: .regular)
         XCTAssertEqual(ipad11Landscape.doubleColumns.count, 4)
-
         let ipadLandscape = HomeFeedLayoutMetrics(
-            mode: .doubleColumn,
-            containerWidth: 1366,
-            viewportHeight: 1024,
-            horizontalSizeClass: .regular
-        )
+            mode: .doubleColumn, containerWidth: 1366, viewportHeight: 1024, horizontalSizeClass: .regular)
         XCTAssertEqual(ipadLandscape.doubleColumns.count, 5)
         XCTAssertEqual(ipadLandscape.feedHorizontalPadding, 32)
         XCTAssertEqual(ipadLandscape.maxContentWidth, AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
     }
-
     func testVideoDetailShellLayoutResolvesTwoColumnSplitAndRevertsToCompact() {
         let compact = VideoDetailShellLayout.resolve(
-            bounds: CGRect(x: 0, y: 0, width: 390, height: 844),
-            safeAreaTop: 59,
-            safeAreaBottom: 34,
-            videoAspectRatio: 16.0 / 9.0,
-            currentPlayerHeight: nil,
-            isPlaybackActive: true,
-            isLandscape: false,
-            isPortraitFullscreen: false,
-            horizontalSizeClass: .compact
-        )
+            bounds: CGRect(x: 0, y: 0, width: 390, height: 844), safeAreaTop: 59, safeAreaBottom: 34,
+            videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: false, horizontalSizeClass: .compact)
         XCTAssertEqual(compact.adaptiveMode, .compactStacked)
         XCTAssertEqual(compact.playerFrame.width, 390)
         XCTAssertEqual(compact.contentFrame.minX, 0)
         XCTAssertGreaterThan(compact.contentTopInset ?? 0, 200)
-
         let ipadPortrait = VideoDetailShellLayout.resolve(
-            bounds: CGRect(x: 0, y: 0, width: 1024, height: 1366),
-            safeAreaTop: 24,
-            safeAreaBottom: 20,
-            videoAspectRatio: 16.0 / 9.0,
-            currentPlayerHeight: nil,
-            isPlaybackActive: true,
-            isLandscape: false,
-            isPortraitFullscreen: false,
-            horizontalSizeClass: .regular
-        )
+            bounds: CGRect(x: 0, y: 0, width: 1024, height: 1366), safeAreaTop: 24, safeAreaBottom: 20,
+            videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: false, horizontalSizeClass: .regular)
         XCTAssertEqual(ipadPortrait.adaptiveMode, .compactStacked)
         XCTAssertEqual(ipadPortrait.playerFrame.width, 1024)
-
         let split = VideoDetailShellLayout.resolve(
-            bounds: CGRect(x: 0, y: 0, width: 1366, height: 1024),
-            safeAreaTop: 24,
-            safeAreaBottom: 20,
-            videoAspectRatio: 16.0 / 9.0,
-            currentPlayerHeight: nil,
-            isPlaybackActive: true,
-            isLandscape: false,
-            isPortraitFullscreen: false,
-            horizontalSizeClass: .regular
-        )
+            bounds: CGRect(x: 0, y: 0, width: 1366, height: 1024), safeAreaTop: 24, safeAreaBottom: 20,
+            videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: false, horizontalSizeClass: .regular)
         XCTAssertEqual(split.adaptiveMode, .twoColumnSplit)
         XCTAssertFalse(split.usesFullscreenLayout)
         XCTAssertEqual(split.contentTopInset, 0)
@@ -198,152 +103,72 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(split.contentFrame.minX, split.playerFrame.width, accuracy: 0.5)
         XCTAssertEqual(split.contentFrame.width, 460, accuracy: 0.5)
         XCTAssertEqual(split.danmakuCanvasSize, split.playerFrame.size)
-
         let duoInnerLandscape = VideoDetailShellLayout.resolve(
-            bounds: CGRect(x: 0, y: 0, width: 951, height: 669),
-            safeAreaTop: 0,
-            safeAreaBottom: 20,
-            videoAspectRatio: 16.0 / 9.0,
-            currentPlayerHeight: nil,
-            isPlaybackActive: true,
-            isLandscape: false,
-            isPortraitFullscreen: false,
-            horizontalSizeClass: .regular
-        )
+            bounds: CGRect(x: 0, y: 0, width: 951, height: 669), safeAreaTop: 0, safeAreaBottom: 20,
+            videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: false, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerLandscape.adaptiveMode, .twoColumnSplit)
         XCTAssertEqual(duoInnerLandscape.contentFrame.minY, 0)
         XCTAssertEqual(duoInnerLandscape.contentFrame.height, 669)
         XCTAssertEqual(duoInnerLandscape.contentFrame.width, 380, accuracy: 0.5)
-
         let narrowSplit = VideoDetailShellLayout.resolve(
-            bounds: CGRect(x: 0, y: 0, width: 500, height: 1024),
-            safeAreaTop: 24,
-            safeAreaBottom: 20,
-            videoAspectRatio: 16.0 / 9.0,
-            currentPlayerHeight: nil,
-            isPlaybackActive: true,
-            isLandscape: false,
-            isPortraitFullscreen: false,
-            horizontalSizeClass: .compact
-        )
+            bounds: CGRect(x: 0, y: 0, width: 500, height: 1024), safeAreaTop: 24, safeAreaBottom: 20,
+            videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: false, horizontalSizeClass: .compact)
         XCTAssertEqual(narrowSplit.adaptiveMode, .compactStacked)
     }
-
     func testVideoDetailContainerPreservesPlayerAndSurfaceIdentityAcrossContinuousResizing() async throws {
         let mediaURL = try await makeLocalTestVideo()
         defer { try? FileManager.default.removeItem(at: mediaURL) }
-
         let dependencies = AppDependencies()
-
-        let video = try JSONDecoder.bili.decode(VideoItem.self, from: Data("""
-            {"bvid":"BVAdaptiveIdentityProbe","title":"Adaptive identity probe","cid":101,"dimension":{"width":1920,"height":1080,"rotate":0}}
-            """.utf8))
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                """
+                {"bvid":"BVAdaptiveIdentityProbe","title":"Adaptive identity probe","cid":101,"dimension":{"width":1920,"height":1080,"rotate":0}}
+                """.utf8))
         let detailVM = VideoDetailViewModel(
-            seedVideo: video,
-            api: dependencies.api,
-            libraryStore: dependencies.libraryStore,
-            sessionStore: dependencies.sessionStore,
-            sponsorBlockService: dependencies.sponsorBlockService
-        )
-
+            seedVideo: video, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
         let engine = AVPlayerHLSBridgeEngine()
         let playerVM = PlayerStateViewModel(
-            videoURL: mediaURL,
-            audioURL: nil,
-            title: video.title,
-            referer: "https://www.bilibili.com",
-            engine: engine
-        )
+            videoURL: mediaURL, audioURL: nil, title: video.title, referer: "https://www.bilibili.com", engine: engine)
         let variant = PlayVariant(
-            quality: 80,
-            title: "1080P",
-            videoURL: mediaURL,
-            audioURL: nil,
-            videoStream: nil,
-            audioStream: nil,
-            codec: "AVC",
-            resolution: nil,
-            frameRate: "24",
-            bandwidth: 2_000_000,
-            isHDR: false,
-            badge: nil
-        )
+            quality: 80, title: "1080P", videoURL: mediaURL, audioURL: nil, videoStream: nil, audioStream: nil,
+            codec: "AVC", resolution: nil, frameRate: "24", bandwidth: 2_000_000, isHDR: false, badge: nil)
         detailVM.playVariants = [variant]
         detailVM.selectedPlayVariant = variant
         detailVM.state = .loaded
         detailVM.playURLState = .loaded
         detailVM.installStablePlayerViewModel(
-            playerVM,
-            variant: variant,
+            playerVM, variant: variant,
             resumeCandidate: PlaybackResumeCandidate(time: 0, sourceTitle: "test", reason: "test", cid: 101),
-            resumeTime: 0,
-            playbackRate: .x10,
-            shouldAutoplay: true,
-            playbackHandoffSource: nil
-        )
-
-        try await engine.prepare(source: PlayerStreamSource(
-            metricsID: UUID().uuidString,
-            videoURL: mediaURL,
-            audioURL: nil,
-            videoStream: nil,
-            audioStream: nil,
-            alternateVideoRenditions: [],
-            referer: "https://www.bilibili.com",
-            httpHeaders: [:],
-            title: video.title,
-            durationHint: 12,
-            isLiveStream: false,
-            isLiveHLS: false,
-            liveHLSFormat: nil,
-            resumeTime: 0,
-            dynamicRange: .sdr,
-            cdnPreference: .automatic
-        ))
+            resumeTime: 0, playbackRate: .x10, shouldAutoplay: true, playbackHandoffSource: nil)
+        try await engine.prepare(
+            source: PlayerStreamSource(
+                metricsID: UUID().uuidString, videoURL: mediaURL, audioURL: nil, videoStream: nil, audioStream: nil,
+                alternateVideoRenditions: [], referer: "https://www.bilibili.com", httpHeaders: [:], title: video.title,
+                durationHint: 12, isLiveStream: false, isLiveHLS: false, liveHLSFormat: nil, resumeTime: 0,
+                dynamicRange: .sdr, cdnPreference: .automatic))
         playerVM.play()
-
         let runtime = VideoDetailRuntimeSettingsStore()
         runtime.bind(dependencies.libraryStore)
         let coordinator = PlaybackRotationCoordinator()
         let containerModel = VideoDetailSwiftUIContainerModel(
-            viewModel: detailVM,
-            initialVideo: video,
-            runtimeSettings: runtime,
-            rotationCoordinator: coordinator,
-            initialContentTab: .detail
-        )
-
+            viewModel: detailVM, initialVideo: video, runtimeSettings: runtime, rotationCoordinator: coordinator,
+            initialContentTab: .detail)
         let root = VideoDetailSwiftUIContainer(
-            viewModel: detailVM,
-            model: containerModel,
-            runtimeSettings: runtime,
-            rotationCoordinator: coordinator,
-            selectedContentTab: .constant(.detail),
-            sheetRoute: .constant(nil),
-            splitColumnOverlay: VideoDetailSplitColumnOverlayController(),
-            submitReply: { _, _, _ in },
-            dependencies: dependencies,
-            onShowNetworkDiagnostics: {},
-            onShowFavoriteFolders: {},
-            onShowCoinPicker: {},
-            onOpenCommentComposer: { _ in },
-            onReply: { _ in },
-            openVideoOwnerRoute: nil,
-            onShowMoreControls: { _ in },
-            onDismissMoreControls: {},
-            onRequestFullscreen: { coordinator.setInPlaceFullscreen(true) },
-            onExitFullscreen: { coordinator.setInPlaceFullscreen(false) },
-            onToggleDanmaku: {},
-            onShowDanmakuSettings: {},
-            onNavigateBack: {}
-        )
-
+            viewModel: detailVM, model: containerModel, runtimeSettings: runtime, rotationCoordinator: coordinator,
+            selectedContentTab: .constant(.detail), sheetRoute: .constant(nil),
+            splitColumnOverlay: VideoDetailSplitColumnOverlayController(), submitReply: { _, _, _ in },
+            dependencies: dependencies, onShowNetworkDiagnostics: {}, onShowFavoriteFolders: {}, onShowCoinPicker: {},
+            onOpenCommentComposer: { _ in }, onReply: { _ in }, openVideoOwnerRoute: nil, onShowMoreControls: { _ in },
+            onDismissMoreControls: {}, onRequestFullscreen: { coordinator.setInPlaceFullscreen(true) },
+            onExitFullscreen: { coordinator.setInPlaceFullscreen(false) }, onToggleDanmaku: {},
+            onShowDanmakuSettings: {}, onNavigateBack: {})
         let controller = UIHostingController(
-            rootView: root
-                .environmentObject(dependencies)
-                .environmentObject(dependencies.libraryStore)
-                .environmentObject(dependencies.sessionStore)
-        )
+            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore)
+                .environmentObject(dependencies.sessionStore))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousKey = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
@@ -356,7 +181,6 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             previousKey?.makeKey()
             playerVM.stop()
         }
-
         let initialSurfaceHost = try await waitForSurfaceHost(in: window)
         for _ in 0..<40 {
             if playerVM.isPlaying { break }
@@ -367,18 +191,16 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         let initialPlayerVMID = ObjectIdentifier(playerVM)
         let initialAVPlayerID = try XCTUnwrap(playerVM.debugAVPlayerIdentity)
         let initialAVPlayerItemID = try XCTUnwrap(playerVM.debugAVPlayerItemIdentity)
-
         let sizes: [(CGSize, Bool)] = [
-            (CGSize(width: 680, height: 800), false),   // Duo unfolded narrow portrait
-            (CGSize(width: 780, height: 760), false),   // Duo unfolded wide split
-            (CGSize(width: 1024, height: 1366), false), // iPad 13" portrait split
-            (CGSize(width: 1366, height: 1024), false), // iPad 13" landscape split
+            (CGSize(width: 680, height: 800), false),  // Duo unfolded narrow portrait
+            (CGSize(width: 780, height: 760), false),  // Duo unfolded wide split
+            (CGSize(width: 1024, height: 1366), false),  // iPad 13" portrait split
+            (CGSize(width: 1366, height: 1024), false),  // iPad 13" landscape split
             (CGSize(width: 1366, height: 1024), true),  // iPad in-place fullscreen
-            (CGSize(width: 1366, height: 1024), false), // Exit fullscreen back to split
+            (CGSize(width: 1366, height: 1024), false),  // Exit fullscreen back to split
             (CGSize(width: 400, height: 1024), false),  // Narrow Slide Over / Duo cover
             (CGSize(width: 834, height: 1194), false),  // Re-expand to split
         ]
-
         for (index, entry) in sizes.enumerated() {
             if index == 2 {
                 _ = engine.seek(toTime: 4)
@@ -392,14 +214,17 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(80))
-
             let currentSurfaceHost = try XCTUnwrap(findSurfaceHost(in: window))
-            XCTAssertEqual(ObjectIdentifier(currentSurfaceHost), initialSurfaceHostID, "Surface host recreated at step \(index) size=\(entry.0)")
+            XCTAssertEqual(
+                ObjectIdentifier(currentSurfaceHost), initialSurfaceHostID,
+                "Surface host recreated at step \(index) size=\(entry.0)")
             XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(containerModel.surfacePlayerViewModel)), initialPlayerVMID)
             XCTAssertEqual(playerVM.debugAVPlayerIdentity, initialAVPlayerID, "AVPlayer recreated at step \(index)")
-            XCTAssertEqual(playerVM.debugAVPlayerItemIdentity, initialAVPlayerItemID, "AVPlayerItem recreated at step \(index)")
+            XCTAssertEqual(
+                playerVM.debugAVPlayerItemIdentity, initialAVPlayerItemID, "AVPlayerItem recreated at step \(index)")
             if index == 4 || index == 5 {
-                XCTAssertFalse(playerVM.isPlaying, "Paused intent should stay paused across layout change at step \(index)")
+                XCTAssertFalse(
+                    playerVM.isPlaying, "Paused intent should stay paused across layout change at step \(index)")
             } else {
                 if index == 6 {
                     for _ in 0..<20 {
@@ -411,7 +236,6 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             }
         }
     }
-
     func testOrientationLockAllowsLandscapeOnRegularOrPadWindowAndLocksCompactPhone() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let compactWindow = UIWindow(windowScene: scene)
@@ -420,14 +244,12 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         compactWindow.traitOverrides.userInterfaceIdiom = .phone
         XCTAssertFalse(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: compactWindow))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: compactWindow), .portrait)
-
         let regularPhoneWindow = UIWindow(windowScene: scene)
         regularPhoneWindow.frame = CGRect(x: 0, y: 0, width: 780, height: 760)
         regularPhoneWindow.traitOverrides.horizontalSizeClass = .regular
         regularPhoneWindow.traitOverrides.userInterfaceIdiom = .phone
         XCTAssertTrue(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: regularPhoneWindow))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: regularPhoneWindow), .allButUpsideDown)
-
         let landscapeMaxPhoneWindow = UIWindow(windowScene: scene)
         landscapeMaxPhoneWindow.frame = CGRect(x: 0, y: 0, width: 956, height: 440)
         landscapeMaxPhoneWindow.traitOverrides.horizontalSizeClass = .regular
@@ -435,7 +257,6 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         landscapeMaxPhoneWindow.traitOverrides.userInterfaceIdiom = .phone
         XCTAssertFalse(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: landscapeMaxPhoneWindow))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: landscapeMaxPhoneWindow), .portrait)
-
         let padWindow = UIWindow(windowScene: scene)
         padWindow.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
         padWindow.traitOverrides.horizontalSizeClass = .regular
@@ -443,210 +264,130 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertTrue(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: padWindow))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: padWindow), .all)
     }
-
     func testVerticalTrailingChromeRailDetectsDuoCoverPortraitOnly() {
         // iPhone Duo cover display (portrait)
         XCTAssertTrue(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 466, height: 678),
-                safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)
-            )
-        )
+                safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)))
         // iPhone Duo unfolded inner display (landscape uses twoColumnSplit with right-column horizontal toolbar)
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 951, height: 669),
-                safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84)
-            )
-        )
+                safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84)))
         // Standard iPhone portrait
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 440, height: 956),
-                safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
-            )
-        )
+                safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)))
         // iPhone Duo unfolded inner display (portrait)
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 669, height: 951),
-                safeAreaInsets: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)
-            )
-        )
+                safeAreaInsets: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)))
         // Standard iPhone landscape (symmetric horizontal safe areas)
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 956, height: 440),
-                safeAreaInsets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
-            )
-        )
+                safeAreaInsets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)))
         // iPad landscape
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 1366, height: 1024),
-                safeAreaInsets: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)
-            )
-        )
+                safeAreaInsets: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)))
     }
-
     func testIsDuoUnfoldedInnerDisplayDetectsUnfoldedPhoneOnly() {
         XCTAssertTrue(
             AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: CGSize(width: 669, height: 951),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone))
         XCTAssertTrue(
             AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: CGSize(width: 951, height: 669),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 951, height: 669), userInterfaceIdiom: .phone))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: CGSize(width: 466, height: 678),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 466, height: 678), userInterfaceIdiom: .phone))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: CGSize(width: 440, height: 956),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 440, height: 956), userInterfaceIdiom: .phone))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: CGSize(width: 956, height: 440),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 956, height: 440), userInterfaceIdiom: .phone))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: CGSize(width: 1024, height: 1366),
-                userInterfaceIdiom: .pad
-            )
-        )
+                containerSize: CGSize(width: 1024, height: 1366), userInterfaceIdiom: .pad))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: CGSize(width: 1366, height: 1024),
-                userInterfaceIdiom: .pad
-            )
-        )
+                containerSize: CGSize(width: 1366, height: 1024), userInterfaceIdiom: .pad))
     }
-
     func testReadableHorizontalContentMarginCapsLargeScreensWithoutShrinkingPhones() {
         // Standard iPhone (390pt) and Duo cover (466pt) keep their base inset unchanged.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.readableHorizontalContentMargin(
-                containerWidth: 390,
-                baseInset: 20,
-                maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth,
-                adaptiveEnabled: true
-            ),
-            20
-        )
+                containerWidth: 390, baseInset: 20, maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth,
+                adaptiveEnabled: true), 20)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.readableHorizontalContentMargin(
-                containerWidth: 466,
-                baseInset: 20,
-                maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth,
-                adaptiveEnabled: true
-            ),
-            20
-        )
-
+                containerWidth: 466, baseInset: 20, maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth,
+                adaptiveEnabled: true), 20)
         // Duo unfolded inner landscape (951pt) centers readable 760pt content: (951 - 760) / 2 = 95.5 -> 95.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.readableHorizontalContentMargin(
-                containerWidth: 951,
-                baseInset: 20,
-                maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth,
-                adaptiveEnabled: true
-            ),
-            95
-        )
-
+                containerWidth: 951, baseInset: 20, maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth,
+                adaptiveEnabled: true), 95)
         // iPad 13" landscape (1366pt) centers 680pt form lists: (1366 - 680) / 2 = 343.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.readableHorizontalContentMargin(
-                containerWidth: 1366,
-                baseInset: 20,
-                maxContentWidth: AdaptiveLayoutPolicy.formListMaxWidth,
-                adaptiveEnabled: true
-            ),
-            343
-        )
-
+                containerWidth: 1366, baseInset: 20, maxContentWidth: AdaptiveLayoutPolicy.formListMaxWidth,
+                adaptiveEnabled: true), 343)
         // Disabling adaptive large-screen layout falls back to base inset.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.readableHorizontalContentMargin(
-                containerWidth: 1366,
-                baseInset: 20,
-                maxContentWidth: AdaptiveLayoutPolicy.formListMaxWidth,
-                adaptiveEnabled: false
-            ),
-            20
-        )
+                containerWidth: 1366, baseInset: 20, maxContentWidth: AdaptiveLayoutPolicy.formListMaxWidth,
+                adaptiveEnabled: false), 20)
     }
-
     func testDynamicWaterfallColumnCountAdaptsAcrossPhoneDuoAndIPadWidths() {
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 390), 2)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 466), 2)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
-                containerWidth: 956,
-                containerHeight: 440,
-                horizontalSizeClass: .compact
-            ),
-            2
-        )
+                containerWidth: 956, containerHeight: 440, horizontalSizeClass: .compact), 2)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
-                containerWidth: 669,
-                containerHeight: 951,
-                horizontalSizeClass: .regular
-            ),
-            3
-        )
+                containerWidth: 669, containerHeight: 951, horizontalSizeClass: .regular), 3)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
-                containerWidth: 951,
-                containerHeight: 669,
-                horizontalSizeClass: .regular
-            ),
-            4
-        )
+                containerWidth: 951, containerHeight: 669, horizontalSizeClass: .regular), 4)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1024), 4)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1194), 4)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1366), 5)
     }
-
     func testDynamicWaterfallLayoutPlannerPreservesColumnAssignmentsAcrossLoadMore() throws {
-        func makeItem(id: String, width: Int? = nil, height: Int? = nil, text: String = "测试动态") throws -> DynamicFeedItem {
+        func makeItem(id: String, width: Int? = nil, height: Int? = nil, text: String = "测试动态") throws
+            -> DynamicFeedItem
+        {
             let drawJSON: String
             if let width, let height {
                 drawJSON = """
-                "major":{"type":"MAJOR_TYPE_DRAW","draw":{"id":1,"items":[{"src":"https://i0.hdslb.com/bfs/new_dyn/\(id).jpg","width":\(width),"height":\(height)}]}}
-                """
+                    "major":{"type":"MAJOR_TYPE_DRAW","draw":{"id":1,"items":[{"src":"https://i0.hdslb.com/bfs/new_dyn/\(id).jpg","width":\(width),"height":\(height)}]}}
+                    """
             } else {
                 drawJSON = "\"major\":null"
             }
             let json = """
-            {
-              "id_str": "\(id)",
-              "type": "DYNAMIC_TYPE_DRAW",
-              "modules": {
-                "module_author": {"mid": 1001, "name": "Tester", "face": "https://i0.hdslb.com/bfs/face/test.jpg", "pub_time": "1分钟前"},
-                "module_dynamic": {
-                  "desc": {"text": "\(text)", "rich_text_nodes": [{"type": "RICH_TEXT_NODE_TYPE_TEXT", "text": "\(text)"}]},
-                  \(drawJSON)
+                {
+                  "id_str": "\(id)",
+                  "type": "DYNAMIC_TYPE_DRAW",
+                  "modules": {
+                    "module_author": {"mid": 1001, "name": "Tester", "face": "https://i0.hdslb.com/bfs/face/test.jpg", "pub_time": "1分钟前"},
+                    "module_dynamic": {
+                      "desc": {"text": "\(text)", "rich_text_nodes": [{"type": "RICH_TEXT_NODE_TYPE_TEXT", "text": "\(text)"}]},
+                      \(drawJSON)
+                    }
+                  }
                 }
-              }
-            }
-            """
+                """
             return try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(json.utf8))
         }
-
         let planner = DynamicWaterfallLayoutPlanner()
         let firstBatch = [
             try makeItem(id: "dyn-1", width: 800, height: 1200, text: "长图"),
@@ -657,19 +398,16 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         let initialColumns = planner.columns(for: firstBatch, columnCount: 2, cardWidth: 180)
         XCTAssertEqual(initialColumns.count, 2)
         XCTAssertEqual(initialColumns.flatMap { $0 }.count, 4)
-
         var initialColumnByID: [String: Int] = [:]
         for (colIdx, colItems) in initialColumns.enumerated() {
-            for item in colItems {
-                initialColumnByID[item.id] = colIdx
-            }
+            for item in colItems { initialColumnByID[item.id] = colIdx }
         }
-
         // Appending next page must keep every previously placed item in its exact column.
-        let secondBatch = firstBatch + [
-            try makeItem(id: "dyn-5", width: 800, height: 1000, text: "第二页1"),
-            try makeItem(id: "dyn-6", width: 1000, height: 800, text: "第二页2"),
-        ]
+        let secondBatch =
+            firstBatch + [
+                try makeItem(id: "dyn-5", width: 800, height: 1000, text: "第二页1"),
+                try makeItem(id: "dyn-6", width: 1000, height: 800, text: "第二页2"),
+            ]
         let expandedColumns = planner.columns(for: secondBatch, columnCount: 2, cardWidth: 180)
         XCTAssertEqual(expandedColumns.flatMap { $0 }.count, 6)
         for (colIdx, colItems) in expandedColumns.enumerated() {
@@ -679,43 +417,31 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
                 }
             }
         }
-
         // Changing columnCount (e.g. rotating to 4 columns) rebalances cleanly across all columns.
         let fourColumns = planner.columns(for: secondBatch, columnCount: 4, cardWidth: 210)
         XCTAssertEqual(fourColumns.count, 4)
         XCTAssertEqual(fourColumns.flatMap { $0 }.count, 6)
         XCTAssertTrue(fourColumns.allSatisfy { !$0.isEmpty })
     }
-
     func testVideoDetailSplitColumnOverlayControllerManagesOwnershipAndDismissesOnExit() {
         let overlay = VideoDetailSplitColumnOverlayController()
         let ownerA = NSObject()
         let ownerB = NSObject()
         var dismissedCount = 0
-
         overlay.setSplitColumnMode(true)
         XCTAssertTrue(overlay.isSplitColumnMode)
         XCTAssertFalse(overlay.hasActiveOverlay)
-
         overlay.selectionSheet = VideoDetailSplitSelectionSheetPayload(
-            sectionTitle: "分P",
-            items: [],
-            selectItem: { _ in }
-        )
+            sectionTitle: "分P", items: [], selectItem: { _ in })
         XCTAssertTrue(overlay.hasActiveOverlay)
         overlay.presentInlineComposer(
-            ownerID: ObjectIdentifier(ownerA),
-            targetID: "root-1",
-            content: AnyView(EmptyView()),
-            onDismiss: { dismissedCount += 1 }
-        )
+            ownerID: ObjectIdentifier(ownerA), targetID: "root-1", content: AnyView(EmptyView()),
+            onDismiss: { dismissedCount += 1 })
         XCTAssertNotNil(overlay.selectionSheet)
         XCTAssertEqual(overlay.inlineComposer?.targetID, "root-1")
-
         // Unrelated owner must not dismiss ownerA's composer.
         overlay.dismissInlineComposerIfOwned(by: ObjectIdentifier(ownerB))
         XCTAssertNotNil(overlay.inlineComposer)
-
         // Exiting split column mode clears all split overlays and invokes composer onDismiss.
         overlay.setSplitColumnMode(false)
         XCTAssertFalse(overlay.isSplitColumnMode)
@@ -725,7 +451,6 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertNil(overlay.inlineComposer)
         XCTAssertEqual(dismissedCount, 1)
     }
-
     func testHomeFeedLayoutTitlesReflectAdaptiveNaming() {
         XCTAssertEqual(LibraryStore.defaultHomeFeedLayout, .doubleColumn)
         XCTAssertEqual(HomeRuntimeSettingsSnapshot().homeFeedLayout, .doubleColumn)
@@ -733,124 +458,76 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(HomeFeedLayout.borderedDoubleColumn.title, "有边框自适应布局")
         XCTAssertEqual(HomeFeedLayout.singleColumn.title, "单列")
         XCTAssertEqual(HomeFeedLayout.borderedSingleColumn.title, "有边框单列")
-
         let suite = "AdaptiveLayoutAndPlayerIdentityTests.homeLayout.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-
         let store = LibraryStore(userDefaults: defaults)
         XCTAssertEqual(store.homeFeedLayout, .doubleColumn)
         store.setHomeFeedLayout(.singleColumn)
         XCTAssertEqual(store.homeFeedLayout, .singleColumn)
         XCTAssertEqual(LibraryStore(userDefaults: defaults).homeFeedLayout, .singleColumn)
     }
-
     func testHomeFeedLayoutRestrictsSingleColumnOptionsOnDuoAndIPad() {
         // Standard iPhones keep all four Home layout options.
         XCTAssertFalse(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 390, height: 844),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 390, height: 844), userInterfaceIdiom: .phone))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 440, height: 956),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 440, height: 956), userInterfaceIdiom: .phone))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 956, height: 440),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 956, height: 440), userInterfaceIdiom: .phone))
         XCTAssertEqual(
             AdaptiveLayoutPolicy.availableHomeFeedLayouts(restrictsToAdaptiveGrid: false),
-            [.doubleColumn, .borderedDoubleColumn, .borderedSingleColumn, .singleColumn]
-        )
+            [.doubleColumn, .borderedDoubleColumn, .borderedSingleColumn, .singleColumn])
         XCTAssertEqual(
-            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.singleColumn, restrictsToAdaptiveGrid: false),
-            .singleColumn
-        )
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.singleColumn, restrictsToAdaptiveGrid: false), .singleColumn)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.borderedSingleColumn, restrictsToAdaptiveGrid: false),
-            .borderedSingleColumn
-        )
-
+            .borderedSingleColumn)
         // iPhone Duo (both folded cover and unfolded inner display) restricts Home layout to adaptive grid options.
         XCTAssertTrue(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
                 containerSize: CGSize(width: 466, height: 678),
-                safeAreaInsets: EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 84),
-                userInterfaceIdiom: .phone
-            )
-        )
+                safeAreaInsets: EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 84), userInterfaceIdiom: .phone))
         XCTAssertTrue(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 466, height: 678),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 466, height: 678), userInterfaceIdiom: .phone))
         XCTAssertTrue(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 678, height: 466),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 678, height: 466), userInterfaceIdiom: .phone))
         XCTAssertTrue(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 669, height: 951),
-                userInterfaceIdiom: .phone
-            )
-        )
+                containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone))
         XCTAssertTrue(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 951, height: 669),
-                userInterfaceIdiom: .phone
-            )
-        )
-
+                containerSize: CGSize(width: 951, height: 669), userInterfaceIdiom: .phone))
         // All iPads (including compact Split View width) restrict Home layout to adaptive grid options.
         XCTAssertTrue(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 375, height: 1024),
-                userInterfaceIdiom: .pad
-            )
-        )
+                containerSize: CGSize(width: 375, height: 1024), userInterfaceIdiom: .pad))
         XCTAssertTrue(
             AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                containerSize: CGSize(width: 1024, height: 1366),
-                userInterfaceIdiom: .pad
-            )
-        )
+                containerSize: CGSize(width: 1024, height: 1366), userInterfaceIdiom: .pad))
         XCTAssertEqual(
             AdaptiveLayoutPolicy.availableHomeFeedLayouts(restrictsToAdaptiveGrid: true),
-            [.doubleColumn, .borderedDoubleColumn]
-        )
+            [.doubleColumn, .borderedDoubleColumn])
         XCTAssertEqual(
-            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.singleColumn, restrictsToAdaptiveGrid: true),
-            .doubleColumn
-        )
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.singleColumn, restrictsToAdaptiveGrid: true), .doubleColumn)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.borderedSingleColumn, restrictsToAdaptiveGrid: true),
-            .borderedDoubleColumn
-        )
+            .borderedDoubleColumn)
         XCTAssertEqual(
-            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.doubleColumn, restrictsToAdaptiveGrid: true),
-            .doubleColumn
-        )
+            AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.doubleColumn, restrictsToAdaptiveGrid: true), .doubleColumn)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.effectiveHomeFeedLayout(.borderedDoubleColumn, restrictsToAdaptiveGrid: true),
-            .borderedDoubleColumn
-        )
+            .borderedDoubleColumn)
     }
-
     func testSplitDetailLandscapeRotationAutoFullscreenPolicyAndPersistence() {
         let suite = "AdaptiveLayoutAndPlayerIdentityTests.landscapeAutoFS.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-
         let store = LibraryStore(userDefaults: defaults)
         XCTAssertTrue(LibraryStore.defaultVideoDetailLandscapeRotationAutoFullscreenEnabled)
         XCTAssertTrue(store.videoDetailLandscapeRotationAutoFullscreenEnabled)
@@ -858,127 +535,69 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertFalse(store.videoDetailLandscapeRotationAutoFullscreenEnabled)
         XCTAssertFalse(LibraryStore(userDefaults: defaults).videoDetailLandscapeRotationAutoFullscreenEnabled)
         XCTAssertTrue(MineSearchCatalog.search("竖屏转横屏自动全屏").contains { $0.id == "playback-settings" })
-
         // Duo unfolded portrait -> landscape enters in-place fullscreen when enabled.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 669, height: 951),
-                to: CGSize(width: 951, height: 669),
-                isCurrentlyInPlaceFullscreen: false,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: true
-            ),
-            .enterInPlaceFullscreen
-        )
+                from: CGSize(width: 669, height: 951), to: CGSize(width: 951, height: 669),
+                isCurrentlyInPlaceFullscreen: false, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: true), .enterInPlaceFullscreen)
         // iPad portrait -> landscape enters in-place fullscreen when enabled.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 1024, height: 1366),
-                to: CGSize(width: 1366, height: 1024),
-                isCurrentlyInPlaceFullscreen: false,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: true
-            ),
-            .enterInPlaceFullscreen
-        )
+                from: CGSize(width: 1024, height: 1366), to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: false, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: true), .enterInPlaceFullscreen)
         // Disabled setting preserves landscape split layout on portrait -> landscape rotation.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 1024, height: 1366),
-                to: CGSize(width: 1366, height: 1024),
-                isCurrentlyInPlaceFullscreen: false,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: false
-            ),
-            .keepCurrent
-        )
+                from: CGSize(width: 1024, height: 1366), to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: false, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: false), .keepCurrent)
         // Rotating back from landscape in-place fullscreen -> portrait exits in-place fullscreen.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 951, height: 669),
-                to: CGSize(width: 669, height: 951),
-                isCurrentlyInPlaceFullscreen: true,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: true
-            ),
-            .exitInPlaceFullscreen
-        )
+                from: CGSize(width: 951, height: 669), to: CGSize(width: 669, height: 951),
+                isCurrentlyInPlaceFullscreen: true, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: true), .exitInPlaceFullscreen)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 1366, height: 1024),
-                to: CGSize(width: 1024, height: 1366),
-                isCurrentlyInPlaceFullscreen: true,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: false
-            ),
-            .exitInPlaceFullscreen
-        )
+                from: CGSize(width: 1366, height: 1024), to: CGSize(width: 1024, height: 1366),
+                isCurrentlyInPlaceFullscreen: true, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: false), .exitInPlaceFullscreen)
         // Flipping 180 degrees while already in landscape split does not re-enter fullscreen.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 1366, height: 1024),
-                to: CGSize(width: 1366, height: 1024),
-                isCurrentlyInPlaceFullscreen: false,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: true
-            ),
-            .keepCurrent
-        )
+                from: CGSize(width: 1366, height: 1024), to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: false, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: true), .keepCurrent)
         // Portrait-to-portrait resize or already in-place fullscreen stays untouched.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 669, height: 951),
-                to: CGSize(width: 744, height: 1133),
-                isCurrentlyInPlaceFullscreen: false,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: true
-            ),
-            .keepCurrent
-        )
+                from: CGSize(width: 669, height: 951), to: CGSize(width: 744, height: 1133),
+                isCurrentlyInPlaceFullscreen: false, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: true), .keepCurrent)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 1024, height: 1366),
-                to: CGSize(width: 1366, height: 1024),
-                isCurrentlyInPlaceFullscreen: true,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: true,
-                autoFullscreenEnabled: true
-            ),
-            .keepCurrent
-        )
+                from: CGSize(width: 1024, height: 1366), to: CGSize(width: 1366, height: 1024),
+                isCurrentlyInPlaceFullscreen: true, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: true), .keepCurrent)
         // Standard compact iPhone uses the standard phone rotation path, not split-detail in-place fullscreen.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
-                from: CGSize(width: 440, height: 956),
-                to: CGSize(width: 956, height: 440),
-                isCurrentlyInPlaceFullscreen: false,
-                isCurrentlyPortraitFullscreen: false,
-                targetTreatsLandscapeAsSplitDetail: false,
-                autoFullscreenEnabled: true
-            ),
-            .keepCurrent
-        )
+                from: CGSize(width: 440, height: 956), to: CGSize(width: 956, height: 440),
+                isCurrentlyInPlaceFullscreen: false, isCurrentlyPortraitFullscreen: false,
+                targetTreatsLandscapeAsSplitDetail: false, autoFullscreenEnabled: true), .keepCurrent)
     }
-
     func testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle() {
         let suite = "AdaptiveLayoutAndPlayerIdentityTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-
         let store = LibraryStore(userDefaults: defaults)
         XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .uniformGrid)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .uniformGrid)
         XCTAssertEqual(DynamicFeedLayoutMode.list.title, "经典列表")
         XCTAssertEqual(DynamicFeedLayoutMode.waterfall.title, "瀑布流")
         XCTAssertEqual(DynamicFeedLayoutMode.uniformGrid.title, "等高网格")
-
         // Temporary in-page switch only changes the active session layout and does not overwrite the persisted default.
         store.setDynamicFeedLayoutMode(.waterfall)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
@@ -986,117 +605,71 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedDefaultLayoutMode, .uniformGrid)
         XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedLayoutMode, .uniformGrid)
         XCTAssertTrue(DynamicFeedLayoutMode.waterfall.usesMultiColumnFeed)
-
         // Staying on the Dynamic tab or switching while a pushed detail view is active preserves the temporary layout.
-        store.syncDynamicFeedLayoutModeOnTabSelectionChange(from: .dynamic, to: .dynamic, isDynamicDetailPresented: false)
+        store.syncDynamicFeedLayoutModeOnTabSelectionChange(
+            from: .dynamic, to: .dynamic, isDynamicDetailPresented: false)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
         store.syncDynamicFeedLayoutModeOnTabSelectionChange(from: .home, to: .dynamic, isDynamicDetailPresented: true)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
-
         // Switching back to the Dynamic tab root restores the configured default style.
         store.syncDynamicFeedLayoutModeOnTabSelectionChange(from: .home, to: .dynamic, isDynamicDetailPresented: false)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .uniformGrid)
-
         // Updating the default layout persists across restarts and immediately updates the active layout.
         store.setDynamicFeedDefaultLayoutMode(.waterfall)
         XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .waterfall)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
         XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedDefaultLayoutMode, .waterfall)
         XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedLayoutMode, .waterfall)
-
         store.setDynamicFeedDefaultLayoutMode(.list)
         XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .list)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
         XCTAssertEqual(LibraryStore(userDefaults: defaults).dynamicFeedDefaultLayoutMode, .list)
         XCTAssertTrue(DynamicFeedLayoutMode.uniformGrid.usesMultiColumnFeed)
         XCTAssertFalse(DynamicFeedLayoutMode.list.usesMultiColumnFeed)
-
         store.setDynamicFeedLayoutMode(.uniformGrid)
         XCTAssertEqual(store.dynamicFeedLayoutMode, .uniformGrid)
         store.resetDynamicFeedLayoutModeToDefault()
         XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
-
         let compactGrid = DynamicFeedLayoutGeometry.resolve(
-            containerSize: CGSize(width: 440, height: 956),
-            horizontalSizeClass: .compact,
-            layoutMode: .uniformGrid
-        )
+            containerSize: CGSize(width: 440, height: 956), horizontalSizeClass: .compact, layoutMode: .uniformGrid)
         XCTAssertEqual(compactGrid.horizontalInset, 16)
         XCTAssertEqual(compactGrid.contentWidth, 408)
         XCTAssertEqual(compactGrid.columnCount, 2)
-
         let compactList = DynamicFeedLayoutGeometry.resolve(
-            containerSize: CGSize(width: 440, height: 956),
-            horizontalSizeClass: .compact,
-            layoutMode: .list
-        )
+            containerSize: CGSize(width: 440, height: 956), horizontalSizeClass: .compact, layoutMode: .list)
         XCTAssertEqual(compactList.horizontalInset, 16)
         XCTAssertEqual(compactList.contentWidth, 408)
-
         let narrowWaterfall = DynamicFeedLayoutGeometry.resolve(
-            containerSize: CGSize(width: 390, height: 844),
-            horizontalSizeClass: .compact,
-            layoutMode: .waterfall
-        )
+            containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact, layoutMode: .waterfall)
         XCTAssertEqual(narrowWaterfall.horizontalInset, 16)
         XCTAssertEqual(narrowWaterfall.contentWidth, 358)
-
         let duoFoldedSafeWidth = AdaptiveLayoutPolicy.safeContentWidth(
             containerSize: CGSize(width: 466, height: 678),
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84)
-        )
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84))
         let duoFoldedDynamic = DynamicFeedLayoutGeometry.resolve(
-            containerSize: CGSize(width: duoFoldedSafeWidth, height: 678),
-            horizontalSizeClass: .compact,
-            layoutMode: .uniformGrid
-        )
+            containerSize: CGSize(width: duoFoldedSafeWidth, height: 678), horizontalSizeClass: .compact,
+            layoutMode: .uniformGrid)
         XCTAssertEqual(duoFoldedDynamic.horizontalInset, 16)
         XCTAssertEqual(duoFoldedDynamic.contentWidth, 349)
-
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                containerSize: CGSize(width: 390, height: 844),
-                horizontalSizeClass: .compact
-            ),
-            16
-        )
+                containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact), 16)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                containerSize: CGSize(width: 390, height: 844),
-                horizontalSizeClass: .compact,
-                maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
-            ),
-            16
-        )
+                containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact,
+                maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth), 16)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                containerSize: CGSize(width: 669, height: 951),
-                horizontalSizeClass: .regular
-            ),
-            24
-        )
+                containerSize: CGSize(width: 669, height: 951), horizontalSizeClass: .regular), 24)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                containerSize: CGSize(width: 844, height: 390),
-                horizontalSizeClass: .compact
-            ),
-            16
-        )
+                containerSize: CGSize(width: 844, height: 390), horizontalSizeClass: .compact), 16)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                containerSize: CGSize(width: 956, height: 440),
-                horizontalSizeClass: .compact
-            ),
-            16
-        )
+                containerSize: CGSize(width: 956, height: 440), horizontalSizeClass: .compact), 16)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                containerSize: CGSize(width: 1366, height: 1024),
-                horizontalSizeClass: .regular
-            ),
-            343
-        )
-
+                containerSize: CGSize(width: 1366, height: 1024), horizontalSizeClass: .regular), 343)
         for (size, sizeClass, expectedInset, expectedReadingWidth) in [
             (CGSize(width: 390, height: 844), UserInterfaceSizeClass.compact, CGFloat(16), CGFloat(358)),
             (CGSize(width: 440, height: 956), UserInterfaceSizeClass.compact, CGFloat(16), CGFloat(408)),
@@ -1105,47 +678,27 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             (CGSize(width: 1024, height: 1366), UserInterfaceSizeClass.regular, CGFloat(28), CGFloat(664)),
         ] {
             let inset = AdaptiveLayoutPolicy.horizontalInset(
-                for: size.width,
-                horizontalSizeClass: sizeClass,
-                containerHeight: size.height
-            )
+                for: size.width, horizontalSizeClass: sizeClass, containerHeight: size.height)
             let readingWidth = AdaptiveLayoutPolicy.centeredContentWidth(
-                containerWidth: size.width,
-                maxContentWidth: AdaptiveLayoutPolicy.readingColumnMaxWidth,
-                horizontalInset: inset
-            )
+                containerWidth: size.width, maxContentWidth: AdaptiveLayoutPolicy.readingColumnMaxWidth,
+                horizontalInset: inset)
             XCTAssertEqual(inset, expectedInset)
             XCTAssertEqual(readingWidth, expectedReadingWidth)
         }
-
         // SearchLoadingList and SearchListView share the same 1280pt cap and column count on wide iPad.
         let iPadWideInset = AdaptiveLayoutPolicy.horizontalInset(
-            for: 1366,
-            horizontalSizeClass: .regular,
-            containerHeight: 1024
-        )
+            for: 1366, horizontalSizeClass: .regular, containerHeight: 1024)
         XCTAssertEqual(iPadWideInset, 32)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.listCardColumnCount(
-                containerWidth: 1366,
-                containerHeight: 1024,
-                horizontalSizeClass: .regular
-            ),
-            3
-        )
+                containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular), 3)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.centeredContentWidth(
-                containerWidth: 1366,
-                maxContentWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth,
-                horizontalInset: iPadWideInset
-            ),
-            1216
-        )
-
+                containerWidth: 1366, maxContentWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth,
+                horizontalInset: iPadWideInset), 1216)
         XCTAssertTrue(MineSearchCatalog.search("动态页默认样式").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("经典列表").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("等高网格").contains { $0.route == .homeAndSearchSettings })
-
         // Uniform grid locks preview media to 16:9 and matches text-only card height
         // exactly to video card media + 2-line headline area.
         let cardWidth: CGFloat = 240
@@ -1154,40 +707,26 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(
             DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: cardWidth, dynamicTypeSize: .large),
             mediaHeight + DynamicGridCardMetrics.coverToTitleSpacing
-                + DynamicGridCardMetrics.headlineLineAreaHeight(for: .large)
-        )
+                + DynamicGridCardMetrics.headlineLineAreaHeight(for: .large))
     }
-
     private func waitForSurfaceHost(in root: UIView) async throws -> DirectUIKitPlayerSurfaceHostView {
         let deadline = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < deadline {
-            if let found = findSurfaceHost(in: root) {
-                return found
-            }
+            if let found = findSurfaceHost(in: root) { return found }
             try await Task.sleep(for: .milliseconds(30))
         }
         return try XCTUnwrap(findSurfaceHost(in: root))
     }
-
     private func findSurfaceHost(in view: UIView) -> DirectUIKitPlayerSurfaceHostView? {
-        if let host = view as? DirectUIKitPlayerSurfaceHostView {
-            return host
-        }
-        for subview in view.subviews {
-            if let found = findSurfaceHost(in: subview) {
-                return found
-            }
-        }
+        if let host = view as? DirectUIKitPlayerSurfaceHostView { return host }
+        for subview in view.subviews { if let found = findSurfaceHost(in: subview) { return found } }
         return nil
     }
-
     func testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry() async throws {
         final class ReplyProbeURLProtocol: URLProtocol, @unchecked Sendable {
             nonisolated(unsafe) static var requestCount = 0
-
             override class func canInit(with request: URLRequest) -> Bool { true }
             override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
             override func startLoading() {
                 Self.requestCount += 1
                 let attempt = Self.requestCount
@@ -1200,340 +739,216 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
                     return
                 }
                 let payload = """
-                {
-                  "code": 0,
-                  "message": "0",
-                  "data": {
-                    "page": {"num": 1, "size": 20, "count": 1},
-                    "replies": [
-                      {
-                        "rpid": 2002,
-                        "oid": 12345,
-                        "type": 1,
-                        "mid": 88,
-                        "root": 1001,
-                        "parent": 1001,
-                        "rcount": 0,
-                        "like": 3,
-                        "ctime": 1700000000,
-                        "member": {"mid": "88", "uname": "测试回复者"},
-                        "content": {"message": "自动加载成功"}
+                    {
+                      "code": 0,
+                      "message": "0",
+                      "data": {
+                        "page": {"num": 1, "size": 20, "count": 1},
+                        "replies": [
+                          {
+                            "rpid": 2002,
+                            "oid": 12345,
+                            "type": 1,
+                            "mid": 88,
+                            "root": 1001,
+                            "parent": 1001,
+                            "rcount": 0,
+                            "like": 3,
+                            "ctime": 1700000000,
+                            "member": {"mid": "88", "uname": "测试回复者"},
+                            "content": {"message": "自动加载成功"}
+                          }
+                        ]
                       }
-                    ]
-                  }
-                }
-                """
+                    }
+                    """
                 let response = HTTPURLResponse(
-                    url: url,
-                    statusCode: 200,
-                    httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/json"]
-                )!
+                    url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"])!
                 client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
                 client?.urlProtocol(self, didLoad: Data(payload.utf8))
                 client?.urlProtocolDidFinishLoading(self)
             }
-
             override func stopLoading() {}
         }
-
         ReplyProbeURLProtocol.requestCount = 0
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ReplyProbeURLProtocol.self]
         let session = URLSession(configuration: config)
         let dependencies = AppDependencies()
         let api = BiliAPIClient(
-            session: session,
-            sessionStore: dependencies.sessionStore,
-            libraryStore: dependencies.libraryStore,
-            homeRecommendDiagnosticsStore: .shared
-        )
-
-        let video = try JSONDecoder.bili.decode(VideoItem.self, from: Data("""
-            {"bvid":"BVReplyCancelProbe","aid":12345,"title":"Reply probe"}
-            """.utf8))
-        let rootComment = try JSONDecoder.bili.decode(Comment.self, from: Data("""
-            {
-              "rpid": 1001,
-              "oid": 12345,
-              "type": 1,
-              "mid": 77,
-              "root": 0,
-              "parent": 0,
-              "rcount": 1,
-              "like": 10,
-              "ctime": 1700000000,
-              "member": {"mid": "77", "uname": "主评论"},
-              "content": {"message": "这是一条主评论"}
-            }
-            """.utf8))
-
+            session: session, sessionStore: dependencies.sessionStore, libraryStore: dependencies.libraryStore,
+            homeRecommendDiagnosticsStore: .shared)
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                """
+                {"bvid":"BVReplyCancelProbe","aid":12345,"title":"Reply probe"}
+                """.utf8))
+        let rootComment = try JSONDecoder.bili.decode(
+            Comment.self,
+            from: Data(
+                """
+                {
+                  "rpid": 1001,
+                  "oid": 12345,
+                  "type": 1,
+                  "mid": 77,
+                  "root": 0,
+                  "parent": 0,
+                  "rcount": 1,
+                  "like": 10,
+                  "ctime": 1700000000,
+                  "member": {"mid": "77", "uname": "主评论"},
+                  "content": {"message": "这是一条主评论"}
+                }
+                """.utf8))
         let viewModel = VideoDetailViewModel(
-            seedVideo: video,
-            api: api,
-            libraryStore: dependencies.libraryStore,
-            sessionStore: dependencies.sessionStore,
-            sponsorBlockService: dependencies.sponsorBlockService
-        )
-
+            seedVideo: video, api: api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
         // First attempt gets cancelled (simulating SwiftUI .task cancellation during sheet transition).
         await viewModel.loadReplies(for: rootComment)
         XCTAssertEqual(viewModel.replyState(for: rootComment), .idle)
         XCTAssertNil(viewModel.replyThreads[rootComment.id])
-
         // Second automatic loadReplies call (e.g. re-appearing sheet .task) must NOT be skipped.
         await viewModel.loadReplies(for: rootComment)
         XCTAssertEqual(viewModel.replyState(for: rootComment), .loaded)
         XCTAssertEqual(viewModel.replies(for: rootComment).map(\.rpid), [2002])
     }
-
     func testVideoDetailSheetHeightPolicyStaysBelowVideoAcrossAspectRatiosAndPreservesDynamicFallback() {
         // iPhone 18 Pro Max portrait (440x956, top 62, bottom 34), 16:9 video (playerHeight=248 -> bottom=310)
         let phone16x9 = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
-            containerHeight: 956,
-            playerBottomY: 310,
-            bottomSafeAreaInset: 34
-        )
+            containerHeight: 956, playerBottomY: 310, bottomSafeAreaInset: 34)
         XCTAssertEqual(phone16x9, 612)
-
         // 4:3 video on same phone (playerHeight=330 -> bottom=392): shorter than 70% so it never covers video
         let phone4x3 = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
-            containerHeight: 956,
-            playerBottomY: 392,
-            bottomSafeAreaInset: 34
-        )
+            containerHeight: 956, playerBottomY: 392, bottomSafeAreaInset: 34)
         XCTAssertEqual(phone4x3, 530)
         XCTAssertLessThan(phone4x3 ?? .greatestFiniteMagnitude, 956 * 0.7)
-
         // Vertical 9:16 video (playerHeight=621 -> bottom=683): strictly below video
         let phoneVertical = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
-            containerHeight: 956,
-            playerBottomY: 683,
-            bottomSafeAreaInset: 34
-        )
+            containerHeight: 956, playerBottomY: 683, bottomSafeAreaInset: 34)
         XCTAssertEqual(phoneVertical, 239)
-
         // Dynamic page (videoDetailMaxHeight == nil) defaults to 72% with .large expansion
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
-                limitsMaxHeight: true,
-                verticalSizeClass: .regular,
-                videoDetailMaxHeight: nil
-            ).detents,
-            [.fraction(CommentInteractionSettings.limitedSheetDetentFraction), .large]
-        )
-
+                limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: nil
+            ).detents, [.fraction(CommentInteractionSettings.limitedSheetDetentFraction), .large])
         // Video detail page uses the computed below-video height plus .large
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
-                limitsMaxHeight: true,
-                verticalSizeClass: .regular,
-                videoDetailMaxHeight: phone4x3
-            ).detents,
-            [.height(530), .large]
-        )
-
+                limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: phone4x3
+            ).detents, [.height(530), .large])
         // Disabling height limit restores [.medium, .large]
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
-                limitsMaxHeight: false,
-                verticalSizeClass: .regular,
-                videoDetailMaxHeight: phone4x3
-            ).detents,
-            [.medium, .large]
-        )
+                limitsMaxHeight: false, verticalSizeClass: .regular, videoDetailMaxHeight: phone4x3
+            ).detents, [.medium, .large])
     }
-
     func testDuoFoldedContentHorizontalBoundsConstrainsDisplayToLeft16By9Strip() {
         // iPhone Duo folded cover display (466x678pt) with ~84pt trailing vertical chrome rail:
         // left 9:16 portrait strip = floor(678 * 9 / 16) = 381pt.
         let duoFoldedBounds = CGRect(x: 0, y: 0, width: 466, height: 678)
         let duoFoldedInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84)
         let resolved = AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
-            containerBounds: duoFoldedBounds,
-            safeAreaInsets: duoFoldedInsets
-        )
+            containerBounds: duoFoldedBounds, safeAreaInsets: duoFoldedInsets)
         XCTAssertEqual(resolved?.minX, 0)
         XCTAssertEqual(resolved?.width, 381)
-
         // If trailing rail is wider than 466 - 381 (e.g. 92pt), clamp to safeWidth (374pt)
         // so elements still never overlap the trailing controls.
         let widerRail = AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
-            containerBounds: duoFoldedBounds,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 92)
-        )
+            containerBounds: duoFoldedBounds, safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 92))
         XCTAssertEqual(widerRail?.width, 374)
-
         // VideoDetailShellLayout constrains player + content to the left 381pt strip while
         // keeping full-width container bounds for the extended background.
         let detailLayout = VideoDetailShellLayout.resolve(
-            bounds: duoFoldedBounds,
-            safeAreaTop: 0,
-            safeAreaBottom: 0,
-            safeAreaLeading: 0,
-            safeAreaTrailing: 84,
-            videoAspectRatio: 16.0 / 9.0,
-            currentPlayerHeight: nil,
-            isPlaybackActive: true,
-            isLandscape: false,
-            isPortraitFullscreen: false,
-            horizontalSizeClass: .compact
-        )
+            bounds: duoFoldedBounds, safeAreaTop: 0, safeAreaBottom: 0, safeAreaLeading: 0, safeAreaTrailing: 84,
+            videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: false, horizontalSizeClass: .compact)
         XCTAssertEqual(detailLayout.adaptiveMode, .compactStacked)
         XCTAssertTrue(detailLayout.usesDuoFoldedHorizontalBounds)
         XCTAssertEqual(detailLayout.playerFrame.minX, 0)
         XCTAssertEqual(detailLayout.playerFrame.width, 381)
-        XCTAssertEqual(detailLayout.playerFrame.height, 214) // round(381 * 9 / 16)
+        XCTAssertEqual(detailLayout.playerFrame.height, 214)  // round(381 * 9 / 16)
         XCTAssertEqual(detailLayout.contentFrame.minX, 0)
         XCTAssertEqual(detailLayout.contentFrame.width, 381)
         XCTAssertEqual(detailLayout.contentFrame.height, 678)
-
         // Fullscreen playback on Duo cover still fills full bounds.
         let fullscreenLayout = VideoDetailShellLayout.resolve(
-            bounds: duoFoldedBounds,
-            safeAreaTop: 0,
-            safeAreaBottom: 0,
-            safeAreaLeading: 0,
-            safeAreaTrailing: 84,
-            videoAspectRatio: 16.0 / 9.0,
-            currentPlayerHeight: nil,
-            isPlaybackActive: true,
-            isLandscape: false,
-            isPortraitFullscreen: true,
-            horizontalSizeClass: .compact
-        )
+            bounds: duoFoldedBounds, safeAreaTop: 0, safeAreaBottom: 0, safeAreaLeading: 0, safeAreaTrailing: 84,
+            videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: true, horizontalSizeClass: .compact)
         XCTAssertFalse(fullscreenLayout.usesDuoFoldedHorizontalBounds)
         XCTAssertEqual(fullscreenLayout.playerFrame.width, 466)
-
         // Standard iPhone portrait (393x852pt, no trailing chrome rail) is unaffected.
         XCTAssertNil(
             AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
                 containerBounds: CGRect(x: 0, y: 0, width: 393, height: 852),
-                safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)
-            )
-        )
-
+                safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)))
         // ScrollView GeometryProxy on Duo folded cover may report full 466pt width
         // (with or without horizontal safeAreaInsets); safeContentWidth must resolve
         // to the 381pt left 9:16 strip without double-subtracting.
         XCTAssertEqual(
-            AdaptiveLayoutPolicy.safeContentWidth(
-                containerSize: duoFoldedBounds.size,
-                safeAreaInsets: duoFoldedInsets
-            ),
-            381
-        )
+            AdaptiveLayoutPolicy.safeContentWidth(containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets),
+            381)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.safeContentWidth(
-                containerSize: duoFoldedBounds.size,
-                safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size,
-                windowSafeAreaInsets: duoFoldedInsets
-            ),
-            381
-        )
+                containerSize: duoFoldedBounds.size, safeAreaInsets: EdgeInsets(),
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 381)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.safeContentWidth(
-                containerSize: CGSize(width: 382, height: 678),
-                safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size,
-                windowSafeAreaInsets: duoFoldedInsets
-            ),
-            381
-        )
+                containerSize: CGSize(width: 382, height: 678), safeAreaInsets: EdgeInsets(),
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 381)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.safeContentWidth(
-                containerSize: CGSize(width: 382, height: 678),
-                safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: duoFoldedBounds.size,
-                windowSafeAreaInsets: duoFoldedInsets
-            ),
-            381
-        )
-
+                containerSize: CGSize(width: 382, height: 678), safeAreaInsets: duoFoldedInsets,
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 381)
         // Form/List horizontal contentMargins must only add the delta beyond `safeAreaInsets.trailing`
         // so the ~84pt right chrome rail is never double-subtracted, while reserving full clearance
         // when `safeAreaInsets.trailing` is 0.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
-                containerSize: duoFoldedBounds.size,
-                safeAreaInsets: duoFoldedInsets
-            ),
-            1
-        )
+                containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets), 1)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
-                containerSize: duoFoldedBounds.size,
-                safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size,
-                windowSafeAreaInsets: duoFoldedInsets
-            ),
-            85
-        )
+                containerSize: duoFoldedBounds.size, safeAreaInsets: EdgeInsets(),
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 85)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
-                containerSize: CGSize(width: 382, height: 678),
-                safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: duoFoldedBounds.size,
-                windowSafeAreaInsets: duoFoldedInsets
-            ),
-            1
-        )
+                containerSize: CGSize(width: 382, height: 678), safeAreaInsets: duoFoldedInsets,
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 1)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
                 containerSize: CGSize(width: 393, height: 852),
-                safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)
-            ),
-            0
-        )
+                safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)), 0)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
-                containerSize: duoFoldedBounds.size,
-                safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: duoFoldedBounds.size,
-                windowSafeAreaInsets: duoFoldedInsets
-            ),
-            85
-        )
+                containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets,
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 85)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
-                containerSize: CGSize(width: 382, height: 678),
-                safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size,
-                windowSafeAreaInsets: duoFoldedInsets
-            ),
-            1
-        )
+                containerSize: CGSize(width: 382, height: 678), safeAreaInsets: EdgeInsets(),
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 1)
     }
-
     func testSplitColumnSheetDismissRemovesOverlayContainerAndNotifiesVisibilityChange() async throws {
         let dependencies = AppDependencies()
-        let video = try JSONDecoder.bili.decode(VideoItem.self, from: Data("""
-            {"bvid":"BVSplitSheetProbe","aid":54321,"title":"Split sheet probe"}
-            """.utf8))
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                """
+                {"bvid":"BVSplitSheetProbe","aid":54321,"title":"Split sheet probe"}
+                """.utf8))
         let viewModel = VideoDetailViewModel(
-            seedVideo: video,
-            api: dependencies.api,
-            libraryStore: dependencies.libraryStore,
-            sessionStore: dependencies.sessionStore,
-            sponsorBlockService: dependencies.sponsorBlockService
-        )
+            seedVideo: video, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
         let overlay = VideoDetailSplitColumnOverlayController()
         overlay.isSplitColumnMode = true
-
         let container = VideoDetailSplitColumnSheetContainerController(
-            overlay: overlay,
-            viewModel: viewModel,
-            dependencies: dependencies,
-            submitReply: { _, _, _ in },
-            onDismissCommentThreadRoute: {}
-        )
+            overlay: overlay, viewModel: viewModel, dependencies: dependencies, submitReply: { _, _, _ in },
+            onDismissCommentThreadRoute: {})
         var visibilityEvents: [Bool] = []
         container.onOverlayVisibilityChange = { visibilityEvents.append($0) }
-
-        let scene = try XCTUnwrap(
-            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let host = UIViewController()
         window.rootViewController = host
@@ -1542,119 +957,83 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-
         host.addChild(container)
         container.view.frame = CGRect(x: 0, y: 0, width: 669, height: 600)
         host.view.addSubview(container.view)
         container.didMove(toParent: host)
         container.view.layoutIfNeeded()
-        XCTAssertFalse(
-            container.view.isUserInteractionEnabled,
-            "无内嵌弹窗时容器视图应关闭交互，避免拦截底层简介与评论滚动"
-        )
-
-        overlay.utilitySheet = VideoDetailSplitUtilitySheetPayload(
-            content: AnyView(Text("Test Sheet")),
-            onDismiss: {}
-        )
+        XCTAssertFalse(container.view.isUserInteractionEnabled, "无内嵌弹窗时容器视图应关闭交互，避免拦截底层简介与评论滚动")
+        overlay.utilitySheet = VideoDetailSplitUtilitySheetPayload(content: AnyView(Text("Test Sheet")), onDismiss: {})
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(container.hasVisibleOverlay)
         XCTAssertTrue(container.view.isUserInteractionEnabled)
         XCTAssertEqual(visibilityEvents, [true])
         XCTAssertEqual(container.view.subviews.count, 1)
-
         // Dismiss immediately releases the presenter reference; container interaction
         // must turn off right away and completion teardown must remove containerView.
         overlay.utilitySheet = nil
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(container.hasVisibleOverlay)
-        XCTAssertFalse(
-            container.view.isUserInteractionEnabled,
-            "关闭内嵌弹窗后容器视图必须立即停止接收触摸，保证简介与评论均可滑动"
-        )
+        XCTAssertFalse(container.view.isUserInteractionEnabled, "关闭内嵌弹窗后容器视图必须立即停止接收触摸，保证简介与评论均可滑动")
         XCTAssertEqual(visibilityEvents, [true, false])
-        XCTAssertTrue(
-            container.view.subviews.isEmpty,
-            "关闭内嵌弹窗后必须彻底移除透明容器视图，否则会持续拦截底层评论区滚动事件"
-        )
+        XCTAssertTrue(container.view.subviews.isEmpty, "关闭内嵌弹窗后必须彻底移除透明容器视图，否则会持续拦截底层评论区滚动事件")
     }
-
-    @MainActor
-    func testVideoDetailContainerNotifiesOuterBottomToolbarHiddenForUnfoldedPortraitInlineOverlay() throws {
+    @MainActor func testVideoDetailContainerNotifiesOuterBottomToolbarHiddenForUnfoldedPortraitInlineOverlay() throws {
         let dependencies = AppDependencies()
-        let video = try JSONDecoder.bili.decode(VideoItem.self, from: Data("""
-            {"bvid":"BV1outerbar1","aid":901,"cid":902,"title":"Outer Bottom Toolbar Sync Test"}
-            """.utf8))
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                """
+                {"bvid":"BV1outerbar1","aid":901,"cid":902,"title":"Outer Bottom Toolbar Sync Test"}
+                """.utf8))
         let viewModel = VideoDetailViewModel(
-            seedVideo: video,
-            api: dependencies.api,
-            libraryStore: dependencies.libraryStore,
-            sessionStore: dependencies.sessionStore,
-            sponsorBlockService: dependencies.sponsorBlockService
-        )
+            seedVideo: video, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
         let runtimeSettings = VideoDetailRuntimeSettingsStore()
         let rotationCoordinator = PlaybackRotationCoordinator()
         let model = VideoDetailSwiftUIContainerModel(
-            viewModel: viewModel,
-            initialVideo: video,
-            runtimeSettings: runtimeSettings,
-            rotationCoordinator: rotationCoordinator,
-            initialContentTab: .detail
-        )
+            viewModel: viewModel, initialVideo: video, runtimeSettings: runtimeSettings,
+            rotationCoordinator: rotationCoordinator, initialContentTab: .detail)
         var outerToolbarEvents: [Bool] = []
         model.onInlineOverlayBottomToolbarHiddenChange = { outerToolbarEvents.append($0) }
-
         // Unfolded Duo / iPad portrait (`compactStacked` + `.regular`, no folded horizontal bounds).
         let unfoldedPortraitLayout = model.layout(
-            in: CGSize(width: 760, height: 1024),
-            safeAreaTop: 24,
-            safeAreaBottom: 20,
-            horizontalSizeClass: .regular,
-            rotationCoordinator: rotationCoordinator
-        )
+            in: CGSize(width: 760, height: 1024), safeAreaTop: 24, safeAreaBottom: 20, horizontalSizeClass: .regular,
+            rotationCoordinator: rotationCoordinator)
         model.synchronize(layout: unfoldedPortraitLayout)
         XCTAssertEqual(unfoldedPortraitLayout.adaptiveMode, VideoDetailAdaptiveMode.compactStacked)
         XCTAssertFalse(unfoldedPortraitLayout.usesDuoFoldedHorizontalBounds)
         XCTAssertEqual(outerToolbarEvents, [])
-
         model.setHasActiveInlineOverlay(true)
         XCTAssertTrue(model.contentState.hidesBottomToolbar)
         XCTAssertEqual(outerToolbarEvents, [true])
-
         model.setHasActiveInlineOverlay(false)
         XCTAssertFalse(model.contentState.hidesBottomToolbar)
         XCTAssertEqual(outerToolbarEvents, [true, false])
     }
-
     func testDynamicGridPreviewAdaptsToHomeTitleTypography() {
         let large = DynamicGridCardMetrics.headlineLineAreaHeight(for: .large)
         let accessibility = DynamicGridCardMetrics.headlineLineAreaHeight(for: .accessibility2)
         XCTAssertEqual(large, StableVideoTitleText.minimumTwoLineHeight(for: .homeCompact, dynamicTypeSize: .large))
         XCTAssertGreaterThan(accessibility, large)
-
         let defaultPreview = DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: 195, dynamicTypeSize: .large)
-        let accessiblePreview = DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: 195, dynamicTypeSize: .accessibility2)
+        let accessiblePreview = DynamicGridCardMetrics.textOnlyBodyHeight(
+            forCardWidth: 195, dynamicTypeSize: .accessibility2)
         XCTAssertEqual(accessiblePreview - defaultPreview, accessibility - large)
         XCTAssertGreaterThan(
             DynamicGridCardMetrics.metadataRowHeight(for: .accessibility2),
-            DynamicGridCardMetrics.metadataRowHeight(for: .large)
-        )
+            DynamicGridCardMetrics.metadataRowHeight(for: .large))
     }
-
     func testTopScrollEdgePolicySeparatesSheetSoftBlurFromRootAutomaticChrome() {
         XCTAssertFalse(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages must stay on `.automatic` top scroll edge"
-        )
+            "Root and pushed full-screen pages must stay on `.automatic` top scroll edge")
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
-            "Root and pushed full-screen pages must keep `.toolbarBackground(.hidden, for: .navigationBar)`"
-        )
-
+            "Root and pushed full-screen pages must keep `.toolbarBackground(.hidden, for: .navigationBar)`")
         XCTAssertTrue(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true),
-            "Modal sheets and embedded sheet containers must restore system `.soft` top progressive blur"
-        )
+            "Modal sheets and embedded sheet containers must restore system `.soft` top progressive blur")
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true),
             "Modal sheets keep `.toolbarBackground(.hidden, for: .navigationBar)` uniformly while relying on `.soft` for top progressive blur"
@@ -1665,34 +1044,28 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             "Floating split-sheet headers must clear the grabber hit region when scroll content extends to the top edge"
         )
     }
-
     private func makeLocalTestVideo() async throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("adaptive-layout-probe-\(UUID().uuidString).mov")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "adaptive-layout-probe-\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: 320,
-            AVVideoHeightKey: 180,
-        ])
+        let input = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
-                kCVPixelBufferWidthKey as String: 320,
-                kCVPixelBufferHeightKey as String: 180,
-            ]
-        )
+                kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180,
+            ])
         writer.add(input)
         XCTAssertTrue(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
-
         for index in 0...20 {
-            while !input.isReadyForMoreMediaData {
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
             var buffer: CVPixelBuffer?
-            XCTAssertEqual(CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer), kCVReturnSuccess)
+            XCTAssertEqual(
+                CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer),
+                kCVReturnSuccess)
             let pixelBuffer = try XCTUnwrap(buffer)
             CVPixelBufferLockBaseAddress(pixelBuffer, [])
             CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
@@ -1703,72 +1076,56 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         XCTAssertEqual(writer.status, .completed)
         return url
     }
-
     func testRootFloatingFeedTitleLayoutAdaptsForDuoFoldedCoverDisplay() {
         let standardPhone = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 390, height: 844),
-            safeAreaInsets: EdgeInsets(top: 103, leading: 0, bottom: 34, trailing: 0)
-        )
+            safeAreaInsets: EdgeInsets(top: 103, leading: 0, bottom: 34, trailing: 0))
         XCTAssertFalse(standardPhone.usesInlineTopChrome)
         XCTAssertEqual(standardPhone.titleOffsetY, -50)
         XCTAssertEqual(standardPhone.extraTopSafeAreaPadding, 0)
-
         let duoFoldedCover = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 466, height: 678),
-            safeAreaInsets: EdgeInsets(top: 25, leading: 0, bottom: 20, trailing: 84)
-        )
+            safeAreaInsets: EdgeInsets(top: 25, leading: 0, bottom: 20, trailing: 84))
         XCTAssertTrue(duoFoldedCover.usesInlineTopChrome)
         XCTAssertEqual(duoFoldedCover.titleOffsetY, 0)
         XCTAssertEqual(duoFoldedCover.extraTopSafeAreaPadding, 48)
-
         let duoFoldedInsetContainer = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 382, height: 678),
             safeAreaInsets: EdgeInsets(top: 25, leading: 0, bottom: 20, trailing: 0),
             windowBoundsSize: CGSize(width: 466, height: 678),
-            windowSafeAreaInsets: EdgeInsets(top: 25, leading: 0, bottom: 20, trailing: 84)
-        )
+            windowSafeAreaInsets: EdgeInsets(top: 25, leading: 0, bottom: 20, trailing: 84))
         XCTAssertTrue(duoFoldedInsetContainer.usesInlineTopChrome)
         XCTAssertEqual(duoFoldedInsetContainer.titleOffsetY, 0)
         XCTAssertEqual(duoFoldedInsetContainer.extraTopSafeAreaPadding, 48)
-
         let duoInnerPortrait = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 669, height: 951),
-            safeAreaInsets: EdgeInsets(top: 76, leading: 0, bottom: 20, trailing: 0)
-        )
+            safeAreaInsets: EdgeInsets(top: 76, leading: 0, bottom: 20, trailing: 0))
         XCTAssertFalse(duoInnerPortrait.usesInlineTopChrome)
         XCTAssertEqual(duoInnerPortrait.titleOffsetY, -50)
         XCTAssertEqual(duoInnerPortrait.extraTopSafeAreaPadding, 0)
-
         let duoInnerLandscape = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 951, height: 669),
-            safeAreaInsets: EdgeInsets(top: 76, leading: 0, bottom: 20, trailing: 0)
-        )
+            safeAreaInsets: EdgeInsets(top: 76, leading: 0, bottom: 20, trailing: 0))
         XCTAssertFalse(duoInnerLandscape.usesInlineTopChrome)
         XCTAssertEqual(duoInnerLandscape.titleOffsetY, -50)
         XCTAssertEqual(duoInnerLandscape.extraTopSafeAreaPadding, 0)
-
         let compactThinNavbar = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 844, height: 390),
-            safeAreaInsets: EdgeInsets(top: 36, leading: 0, bottom: 21, trailing: 0)
-        )
+            safeAreaInsets: EdgeInsets(top: 36, leading: 0, bottom: 21, trailing: 0))
         XCTAssertFalse(compactThinNavbar.usesInlineTopChrome)
         XCTAssertEqual(compactThinNavbar.titleOffsetY, -32)
         XCTAssertEqual(compactThinNavbar.extraTopSafeAreaPadding, 0)
     }
-
     func testDuoCoverDisplayLocksRootOrientationToPortraitAndAllowsPlaybackLandscape() throws {
         defer { AppOrientationLock.update(to: .portrait, in: nil) }
         AppOrientationLock.update(to: .portrait, in: nil)
-
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-
         let duoCoverPortrait = UIWindow(windowScene: scene)
         duoCoverPortrait.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
         duoCoverPortrait.traitOverrides.horizontalSizeClass = .compact
         duoCoverPortrait.traitOverrides.userInterfaceIdiom = .phone
         XCTAssertFalse(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: duoCoverPortrait))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: duoCoverPortrait), .portrait)
-
         let duoCoverLandscape = UIWindow(windowScene: scene)
         duoCoverLandscape.frame = CGRect(x: 0, y: 0, width: 678, height: 466)
         duoCoverLandscape.traitOverrides.horizontalSizeClass = .compact
@@ -1776,66 +1133,43 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
         duoCoverLandscape.traitOverrides.userInterfaceIdiom = .phone
         XCTAssertFalse(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: duoCoverLandscape))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: duoCoverLandscape), .portrait)
-
         let duoInnerPortrait = UIWindow(windowScene: scene)
         duoInnerPortrait.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
         duoInnerPortrait.traitOverrides.horizontalSizeClass = .regular
         duoInnerPortrait.traitOverrides.userInterfaceIdiom = .phone
         XCTAssertTrue(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: duoInnerPortrait))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: duoInnerPortrait), .allButUpsideDown)
-
         let duoInnerLandscape = UIWindow(windowScene: scene)
         duoInnerLandscape.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
         duoInnerLandscape.traitOverrides.horizontalSizeClass = .regular
         duoInnerLandscape.traitOverrides.userInterfaceIdiom = .phone
         XCTAssertTrue(AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: duoInnerLandscape))
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: duoInnerLandscape), .allButUpsideDown)
-
         // When video/live playback unlocks landscape, Duo cover still allows landscape fullscreen.
         AppOrientationLock.update(to: .allButUpsideDown, in: nil)
         XCTAssertEqual(AppOrientationLock.resolvedSupportedOrientations(for: duoCoverPortrait), .allButUpsideDown)
-
         // Fold-to-cover display transition helper checks.
         XCTAssertTrue(
             AppOrientationLock.shouldSnapSceneToPortraitOnDisplayTransition(
-                supportedOrientations: .portrait,
-                allowsUnrestrictedRootOrientation: false,
-                isScenePortrait: false
-            )
-        )
+                supportedOrientations: .portrait, allowsUnrestrictedRootOrientation: false, isScenePortrait: false))
         XCTAssertFalse(
             AppOrientationLock.shouldSnapSceneToPortraitOnDisplayTransition(
-                supportedOrientations: .allButUpsideDown,
-                allowsUnrestrictedRootOrientation: false,
-                isScenePortrait: false
-            )
-        )
+                supportedOrientations: .allButUpsideDown, allowsUnrestrictedRootOrientation: false,
+                isScenePortrait: false))
         XCTAssertFalse(
             AppOrientationLock.shouldSnapSceneToPortraitOnDisplayTransition(
-                supportedOrientations: .portrait,
-                allowsUnrestrictedRootOrientation: true,
-                isScenePortrait: false
-            )
-        )
+                supportedOrientations: .portrait, allowsUnrestrictedRootOrientation: true, isScenePortrait: false))
         XCTAssertFalse(
             AppOrientationLock.shouldSnapSceneToPortraitOnDisplayTransition(
-                supportedOrientations: .portrait,
-                allowsUnrestrictedRootOrientation: false,
-                isScenePortrait: true
-            )
-        )
+                supportedOrientations: .portrait, allowsUnrestrictedRootOrientation: false, isScenePortrait: true))
     }
-
-    @MainActor
-    func testInlineQualityAndSubtitleSheetsAvoidNestedNavigationStackAndPreservePushedRoute() async throws {
+    @MainActor func testInlineQualityAndSubtitleSheetsAvoidNestedNavigationStackAndPreservePushedRoute() async throws {
         let qualityStore = VideoDetailQualityControlRenderStore()
         let subtitleStore = VideoDetailSubtitleStore()
-
         let rootVC = UIViewController()
         let destinationVC = UIViewController()
         let navController = UINavigationController(rootViewController: rootVC)
         navController.pushViewController(destinationVC, animated: false)
-
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousKey = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
@@ -1847,85 +1181,49 @@ final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
             window.rootViewController = nil
             previousKey?.makeKey()
         }
-
         func containsNavigationController(in controller: UIViewController) -> Bool {
-            if controller is UINavigationController {
-                return true
-            }
+            if controller is UINavigationController { return true }
             return controller.children.contains { containsNavigationController(in: $0) }
         }
-
         let inlineQualityHost = UIHostingController(
             rootView: AnyView(
-                VideoDetailQuickQualitySelectionSheet(
-                    store: qualityStore,
-                    selectPlayVariant: { _ in },
-                    close: {}
-                )
-                .environment(\.videoDetailSplitSheetDismiss, {})
-            )
-        )
+                VideoDetailQuickQualitySelectionSheet(store: qualityStore, selectPlayVariant: { _ in }, close: {})
+                    .environment(\.videoDetailSplitSheetDismiss, {})))
         destinationVC.addChild(inlineQualityHost)
         inlineQualityHost.view.frame = CGRect(x: 0, y: 400, width: 669, height: 551)
         destinationVC.view.addSubview(inlineQualityHost.view)
         inlineQualityHost.didMove(toParent: destinationVC)
         destinationVC.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
-
         XCTAssertFalse(containsNavigationController(in: inlineQualityHost))
         XCTAssertEqual(navController.viewControllers.count, 2)
-
         inlineQualityHost.willMove(toParent: nil)
         inlineQualityHost.view.removeFromSuperview()
         inlineQualityHost.removeFromParent()
-
         let inlineSubtitleHost = UIHostingController(
             rootView: AnyView(
-                VideoDetailSubtitleSelectionSheet(
-                    store: subtitleStore,
-                    onSelect: { _ in },
-                    close: {}
-                )
-                .environment(\.videoDetailSplitSheetDismiss, {})
-            )
-        )
+                VideoDetailSubtitleSelectionSheet(store: subtitleStore, onSelect: { _ in }, close: {}).environment(
+                    \.videoDetailSplitSheetDismiss, {})))
         destinationVC.addChild(inlineSubtitleHost)
         inlineSubtitleHost.view.frame = CGRect(x: 0, y: 400, width: 669, height: 551)
         destinationVC.view.addSubview(inlineSubtitleHost.view)
         inlineSubtitleHost.didMove(toParent: destinationVC)
         destinationVC.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
-
         XCTAssertFalse(containsNavigationController(in: inlineSubtitleHost))
         XCTAssertEqual(navController.viewControllers.count, 2)
-
         inlineSubtitleHost.willMove(toParent: nil)
         inlineSubtitleHost.view.removeFromSuperview()
         inlineSubtitleHost.removeFromParent()
-
         let modalQualityHost = UIHostingController(
             rootView: AnyView(
-                VideoDetailQuickQualitySelectionSheet(
-                    store: qualityStore,
-                    selectPlayVariant: { _ in },
-                    close: {}
-                )
-            )
-        )
+                VideoDetailQuickQualitySelectionSheet(store: qualityStore, selectPlayVariant: { _ in }, close: {})))
         let modalSubtitleHost = UIHostingController(
-            rootView: AnyView(
-                VideoDetailSubtitleSelectionSheet(
-                    store: subtitleStore,
-                    onSelect: { _ in },
-                    close: {}
-                )
-            )
-        )
+            rootView: AnyView(VideoDetailSubtitleSelectionSheet(store: subtitleStore, onSelect: { _ in }, close: {})))
         window.rootViewController = modalQualityHost
         modalQualityHost.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertTrue(containsNavigationController(in: modalQualityHost))
-
         window.rootViewController = modalSubtitleHost
         modalSubtitleHost.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(80))

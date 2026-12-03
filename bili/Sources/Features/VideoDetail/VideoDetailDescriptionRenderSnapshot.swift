@@ -16,13 +16,10 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var shareMessage = "来自哔哩哔哩的视频"
     var isFollowing = false
     var isMutatingInteraction = false
-
     init() {}
-
     init(viewModel: VideoDetailViewModel) {
         let detail = viewModel.detail
         let trimmedTitle = detail.title.trimmingCharacters(in: .whitespacesAndNewlines)
-
         videoIdentity = Self.videoIdentity(for: detail)
         titleText = detail.title
         owner = detail.owner
@@ -40,18 +37,12 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
         isFollowing = viewModel.interactionState.isFollowing
         isMutatingInteraction = viewModel.isMutatingFollow
     }
-
     private static func videoIdentity(for video: VideoItem) -> String {
         let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !bvid.isEmpty {
-            return bvid
-        }
-        if let aid = video.aid, aid > 0 {
-            return "aid:\(aid)"
-        }
+        if !bvid.isEmpty { return bvid }
+        if let aid = video.aid, aid > 0 { return "aid:\(aid)" }
         return ""
     }
-
     private static func videoShareURL(for video: VideoItem) -> URL? {
         let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !bvid.isEmpty else { return nil }

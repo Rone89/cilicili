@@ -6,19 +6,13 @@ struct DynamicFeedCardTextSection: View {
     let onOpenDetail: (() -> Void)?
     var allowsTextCollapsing: Bool = true
     @Binding var isTextExpanded: Bool
-
     var body: some View {
         if let text = display.topLevelDisplayText, !text.isEmpty {
             DynamicFeedTextContent(
-                collapsedInput: display.collapsedTextInput,
-                expandedInput: display.expandedTextInput,
-                copyText: text,
-                preferredWidth: preferredWidth,
-                onOpenDetail: onOpenDetail,
-                allowsCollapsing: allowsTextCollapsing,
+                collapsedInput: display.collapsedTextInput, expandedInput: display.expandedTextInput, copyText: text,
+                preferredWidth: preferredWidth, onOpenDetail: onOpenDetail, allowsCollapsing: allowsTextCollapsing,
                 isExpanded: $isTextExpanded
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
+            ).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -27,13 +21,9 @@ struct DynamicFeedCardActionSection: View {
     let item: DynamicFeedItem
     let display: DynamicFeedCardDisplayModel
     let onShowComments: () -> Void
-
     var body: some View {
         DynamicFeedActionBar(
-            display: display,
-            initialIsLiked: item.isLiked,
-            initialLikeCount: display.initialLikeCount,
-            onShowComments: onShowComments
-        )
+            display: display, initialIsLiked: item.isLiked, initialLikeCount: display.initialLikeCount,
+            onShowComments: onShowComments)
     }
 }

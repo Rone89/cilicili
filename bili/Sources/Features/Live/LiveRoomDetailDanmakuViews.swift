@@ -7,7 +7,6 @@ struct LiveDanmakuOverlaySnapshot: Equatable {
     var playbackTime: TimeInterval
     var isEnabled: Bool
     var settings: DanmakuSettings
-
     init(store: LiveDanmakuRenderStore) {
         items = store.items
         itemsRevision = store.itemsRevision
@@ -19,46 +18,25 @@ struct LiveDanmakuOverlaySnapshot: Equatable {
 
 /// Keeps high-frequency live-danmaku mutations out of the system rotation
 /// transaction, while retaining the rendered layer and its active animations.
-@MainActor
-final class LiveDanmakuOverlayState: ObservableObject {
+@MainActor final class LiveDanmakuOverlayState: ObservableObject {
     @Published private(set) var snapshot: LiveDanmakuOverlaySnapshot
-
     private let store: LiveDanmakuRenderStore
     private let rotationState: LiveRotationSurfaceAlignmentState
     private var cancellables = Set<AnyCancellable>()
     private var publishTask: Task<Void, Never>?
     private var defersUpdates = false
     private var hasDeferredSnapshotUpdate = false
-
-    init(
-        store: LiveDanmakuRenderStore,
-        rotationState: LiveRotationSurfaceAlignmentState
-    ) {
+    init(store: LiveDanmakuRenderStore, rotationState: LiveRotationSurfaceAlignmentState) {
         self.store = store
         self.rotationState = rotationState
         self.snapshot = LiveDanmakuOverlaySnapshot(store: store)
-
-        store.$items
-            .sink { [weak self] _ in self?.schedulePublish() }
-            .store(in: &cancellables)
-        store.$itemsRevision
-            .sink { [weak self] _ in self?.schedulePublish() }
-            .store(in: &cancellables)
-        store.$playbackTime
-            .sink { [weak self] _ in self?.schedulePublish() }
-            .store(in: &cancellables)
-        store.$isEnabled
-            .sink { [weak self] _ in self?.schedulePublish() }
-            .store(in: &cancellables)
-        store.$settings
-            .sink { [weak self] _ in self?.schedulePublish() }
-            .store(in: &cancellables)
+        store.$items.sink { [weak self] _ in self?.schedulePublish() }.store(in: &cancellables)
+        store.$itemsRevision.sink { [weak self] _ in self?.schedulePublish() }.store(in: &cancellables)
+        store.$playbackTime.sink { [weak self] _ in self?.schedulePublish() }.store(in: &cancellables)
+        store.$isEnabled.sink { [weak self] _ in self?.schedulePublish() }.store(in: &cancellables)
+        store.$settings.sink { [weak self] _ in self?.schedulePublish() }.store(in: &cancellables)
     }
-
-    deinit {
-        publishTask?.cancel()
-    }
-
+    deinit { publishTask?.cancel() }
     func setUpdatesDeferred(_ deferred: Bool) {
         guard defersUpdates != deferred else { return }
         defersUpdates = deferred
@@ -68,7 +46,6 @@ final class LiveDanmakuOverlayState: ObservableObject {
             publishCurrentSnapshot()
         }
     }
-
     private func schedulePublish() {
         // Retain only the fact that an update occurred. Building a full snapshot
         // copies the live item list and is unnecessary while it cannot render.
@@ -84,7 +61,6 @@ final class LiveDanmakuOverlayState: ObservableObject {
             self.publishCurrentSnapshot()
         }
     }
-
     private func publishCurrentSnapshot() {
         let nextSnapshot = LiveDanmakuOverlaySnapshot(store: store)
         guard nextSnapshot != snapshot else {
@@ -95,15 +71,11 @@ final class LiveDanmakuOverlayState: ObservableObject {
             markDeferredSnapshotUpdateIfNeeded()
             return
         }
-
         let hadDeferredSnapshotUpdate = hasDeferredSnapshotUpdate
         hasDeferredSnapshotUpdate = false
         snapshot = nextSnapshot
-        if hadDeferredSnapshotUpdate {
-            rotationState.recordOverlayFlush()
-        }
+        if hadDeferredSnapshotUpdate { rotationState.recordOverlayFlush() }
     }
-
     private func markDeferredSnapshotUpdateIfNeeded() {
         guard !hasDeferredSnapshotUpdate else { return }
         hasDeferredSnapshotUpdate = true
@@ -117,49 +89,30 @@ struct LiveDanmakuOverlay: View {
     let usesLandscapeChrome: Bool
     let isLayoutTransitioning: Bool
     let videoAspectRatio: CGFloat
-
     var body: some View {
         let snapshot = state.snapshot
         let shouldDriveLiveDanmaku = playerViewModel.isPlaying || playerViewModel.wantsAutoplay
         let isVisibleInCurrentOrientation = usesLandscapeChrome || !snapshot.settings.hidesInPortrait
-
         GeometryReader { proxy in
             DanmakuOverlayView(
-                items: snapshot.items,
-                itemsRevision: snapshot.itemsRevision,
-                currentTime: snapshot.playbackTime,
-                isPlaying: shouldDriveLiveDanmaku,
-                playbackRate: 1,
+                items: snapshot.items, itemsRevision: snapshot.itemsRevision, currentTime: snapshot.playbackTime,
+                isPlaying: shouldDriveLiveDanmaku, playbackRate: 1,
                 isEnabled: snapshot.isEnabled && isVisibleInCurrentOrientation,
                 hasPresentedPlayback: playerViewModel.hasPresentedPlayback || shouldDriveLiveDanmaku,
-                isLoadShedding: false,
-                settings: snapshot.settings,
-                topInset: usesLandscapeChrome ? 28 : 8,
-                bottomInset: usesLandscapeChrome ? 84 : 54,
-                isLayoutTransitioning: isLayoutTransitioning,
-                playbackClock: nil,
-                onPlaybackTime: nil,
-                clockMode: .standalone
-            )
-            .padding(videoContentInsets(in: proxy.size))
-            .padding(.horizontal, usesLandscapeChrome ? 18 : 4)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
+                isLoadShedding: false, settings: snapshot.settings, topInset: usesLandscapeChrome ? 28 : 8,
+                bottomInset: usesLandscapeChrome ? 84 : 54, isLayoutTransitioning: isLayoutTransitioning,
+                playbackClock: nil, onPlaybackTime: nil, clockMode: .standalone
+            ).padding(videoContentInsets(in: proxy.size)).padding(.horizontal, usesLandscapeChrome ? 18 : 4)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
     }
-
     private func videoContentInsets(in size: CGSize) -> EdgeInsets {
-        guard size.width > 1, size.height > 1, videoAspectRatio > 0.1 else {
-            return EdgeInsets()
-        }
-
+        guard size.width > 1, size.height > 1, videoAspectRatio > 0.1 else { return EdgeInsets() }
         let containerAspectRatio = size.width / size.height
         if videoAspectRatio > containerAspectRatio {
             let fittedHeight = size.width / videoAspectRatio
             let verticalInset = max(0, (size.height - fittedHeight) / 2)
             return EdgeInsets(top: verticalInset, leading: 0, bottom: verticalInset, trailing: 0)
         }
-
         let fittedWidth = size.height * videoAspectRatio
         let horizontalInset = max(0, (size.width - fittedWidth) / 2)
         return EdgeInsets(top: 0, leading: horizontalInset, bottom: 0, trailing: horizontalInset)
@@ -169,43 +122,26 @@ struct LiveDanmakuOverlay: View {
 struct LiveDanmakuSettingsSheet: View {
     @ObservedObject var viewModel: LiveRoomViewModel
     @Environment(\.dismiss) private var dismiss
-
     var body: some View {
         NavigationStack {
             ScrollView {
                 DanmakuSettingsUnifiedContent(
-                    isDanmakuEnabled: viewModel.isDanmakuEnabled,
-                    settings: viewModel.danmakuSettings,
-                    hidesDanmakuInPortrait: hidesInPortraitBinding,
-                    style: .sheet,
-                    toggleDanmaku: viewModel.toggleDanmaku,
-                    updateSettings: viewModel.updateDanmakuSettings
-                )
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .navigationTitle("弹幕设置")
-            .toolbarTitleDisplayMode(.inline)
-            .toolbar {
+                    isDanmakuEnabled: viewModel.isDanmakuEnabled, settings: viewModel.danmakuSettings,
+                    hidesDanmakuInPortrait: hidesInPortraitBinding, style: .sheet,
+                    toggleDanmaku: viewModel.toggleDanmaku, updateSettings: viewModel.updateDanmakuSettings
+                ).padding(.horizontal, 16).padding(.vertical, 12)
+            }.navigationTitle("弹幕设置").toolbarTitleDisplayMode(.inline).toolbar {
                 VideoDetailDoneToolbar(finish: { dismiss() })
             }
         }
     }
-
     private var settingsSummary: String {
-        if viewModel.isDanmakuEnabled {
-            return viewModel.danmakuSettings.danmakuKit.summaryDescription
-        }
+        if viewModel.isDanmakuEnabled { return viewModel.danmakuSettings.danmakuKit.summaryDescription }
         return "弹幕已关闭，直播画面不会显示滚动评论。"
     }
-
     private var hidesInPortraitBinding: Binding<Bool> {
-        Binding(
-            get: { viewModel.danmakuSettings.hidesInPortrait },
-            set: { updateSettings(hidesInPortrait: $0) }
-        )
+        Binding(get: { viewModel.danmakuSettings.hidesInPortrait }, set: { updateSettings(hidesInPortrait: $0) })
     }
-
     private func updateSettings(hidesInPortrait: Bool) {
         var settings = viewModel.danmakuSettings
         settings.hidesInPortrait = hidesInPortrait

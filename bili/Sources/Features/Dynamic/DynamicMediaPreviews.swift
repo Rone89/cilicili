@@ -2,9 +2,7 @@ import SwiftUI
 
 struct DynamicOriginalPreview: View {
     @Environment(\.appThemeTintColor) private var appTintColor
-
     private let maxTextLines: Int?
-
     let item: DynamicOriginalItem
     let parentID: String
     let contentWidth: CGFloat?
@@ -21,12 +19,8 @@ struct DynamicOriginalPreview: View {
     private let textSegments: [DynamicTextSegment]
     private let textInput: DynamicAttributedTextInput
     private let topLevelDisplayText: String?
-
     init(
-        item: DynamicOriginalItem,
-        parentID: String,
-        contentWidth: CGFloat? = nil,
-        maxTextLines: Int? = 5,
+        item: DynamicOriginalItem, parentID: String, contentWidth: CGFloat? = nil, maxTextLines: Int? = 5,
         onOpenDetail: (() -> Void)? = nil
     ) {
         self.maxTextLines = maxTextLines
@@ -44,45 +38,29 @@ struct DynamicOriginalPreview: View {
         self.authorOwner = item.author?.owner
         self.imageItems = item.imageItems.filter { $0.normalizedURL != nil }
         self.textSegments = item.textSegments
-        self.textInput = .dynamicFeedBody(
-            segments: item.textSegments,
-            emoteSize: 20,
-            maxLines: maxTextLines
-        )
+        self.textInput = .dynamicFeedBody(segments: item.textSegments, emoteSize: 20, maxLines: maxTextLines)
         self.topLevelDisplayText = DynamicTextSegment.displayText(from: item.textSegments)
     }
-
     var body: some View {
-        originalContent
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground).opacity(0.78))
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(appTintColor.opacity(0.58))
-                .frame(width: 3)
-                .padding(.vertical, 10)
-                .padding(.leading, 6)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color(.separator).opacity(0.10), lineWidth: 0.5)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .dynamicDetailTapAction(
-            onOpenDetail,
-            identifier: "dynamic.feed.originalDetailTapArea.\(parentID).\(item.idStr)",
-            accessibilityLabel: "查看原动态详情"
-        )
+        originalContent.padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground).opacity(0.78)).overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(appTintColor.opacity(0.58)).frame(width: 3)
+                    .padding(.vertical, 10).padding(.leading, 6)
+            }.overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                    Color(.separator).opacity(0.10), lineWidth: 0.5)
+            }.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).dynamicDetailTapAction(
+                onOpenDetail, identifier: "dynamic.feed.originalDetailTapArea.\(parentID).\(item.idStr)",
+                accessibilityLabel: "查看原动态详情")
     }
-
-    @ViewBuilder
-    private var originalContent: some View {
+    @ViewBuilder private var originalContent: some View {
         let pgc = item.pgc
         let segments = pgc != nil ? (item.modules?.moduleDynamic?.desc?.segments ?? []) : textSegments
         let bodyText = pgc != nil ? DynamicTextSegment.displayText(from: segments) : topLevelDisplayText
-        let bodyInput = pgc != nil ? DynamicAttributedTextInput.dynamicFeedBody(segments: segments, emoteSize: 20, maxLines: maxTextLines) : textInput
+        let bodyInput =
+            pgc != nil
+            ? DynamicAttributedTextInput.dynamicFeedBody(segments: segments, emoteSize: 20, maxLines: maxTextLines)
+            : textInput
         let bodyImages = pgc?.bodyImages(from: imageItems) ?? imageItems
         if item.visible == false || (!item.hasDisplayableContent && pgc == nil) {
             DynamicForwardUnavailableView()
@@ -90,24 +68,16 @@ struct DynamicOriginalPreview: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let author = item.author {
                     if let authorOwner, authorOwner.mid > 0 {
-                        VideoOwnerRouteLink(owner: authorOwner) {
-                            DynamicOriginalAuthorIdentity(author: author)
-                        }
+                        VideoOwnerRouteLink(owner: authorOwner) { DynamicOriginalAuthorIdentity(author: author) }
                     } else {
                         DynamicOriginalAuthorIdentity(author: author)
                     }
                 }
-
                 if bodyText?.isEmpty == false {
                     DynamicRichTextView(
-                        input: bodyInput,
-                        preferredWidth: originalContentWidth,
-                        onNonLinkTap: onOpenDetail
-                    )
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .dynamicCopyableText(bodyText)
+                        input: bodyInput, preferredWidth: originalContentWidth, onNonLinkTap: onOpenDetail
+                    ).frame(maxWidth: .infinity, alignment: .leading).dynamicCopyableText(bodyText)
                 }
-
                 if let pgc {
                     DynamicPGCRouteLink(pgc: pgc, compact: true)
                 } else if let paidContent, paidContentRendersAsTextOnly {
@@ -120,31 +90,15 @@ struct DynamicOriginalPreview: View {
                     }
                 } else if let video {
                     VideoRouteLink(video) {
-                        DynamicArchivePreview(
-                            video: video,
-                            style: .compact,
-                            showsCoverBadges: false
-                        )
+                        DynamicArchivePreview(video: video, style: .compact, showsCoverBadges: false)
                     }
                 }
-
-                if let live {
-                    DynamicLiveRouteLink(room: liveRoom) {
-                        DynamicLivePreview(live: live, style: .compact)
-                    }
-                }
-
+                if let live { DynamicLiveRouteLink(room: liveRoom) { DynamicLivePreview(live: live, style: .compact) } }
                 if !bodyImages.isEmpty {
-                    DynamicImageThumbnailStrip(
-                        images: bodyImages,
-                        availableWidth: originalContentWidth
-                    )
+                    DynamicImageThumbnailStrip(images: bodyImages, availableWidth: originalContentWidth)
                 }
             }
         }
     }
-
-    private var originalContentWidth: CGFloat? {
-        contentWidth.map { max(floor($0 - 24), 0) }
-    }
+    private var originalContentWidth: CGFloat? { contentWidth.map { max(floor($0 - 24), 0) } }
 }

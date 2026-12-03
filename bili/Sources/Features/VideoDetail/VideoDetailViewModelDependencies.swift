@@ -8,19 +8,8 @@ struct VideoDetailViewModelDependencies {
 }
 
 extension VideoDetailViewModel {
-    var api: BiliAPIClient {
-        serviceDependencies.api
-    }
-
-    var libraryStore: LibraryStore {
-        serviceDependencies.libraryStore
-    }
-
-    var sessionStore: SessionStore {
-        serviceDependencies.sessionStore
-    }
-
-    var sponsorBlockService: SponsorBlockService {
-        serviceDependencies.sponsorBlockService
-    }
+    var api: BiliAPIClient { serviceDependencies.api }
+    var libraryStore: LibraryStore { serviceDependencies.libraryStore }
+    var sessionStore: SessionStore { serviceDependencies.sessionStore }
+    var sponsorBlockService: SponsorBlockService { serviceDependencies.sponsorBlockService }
 }

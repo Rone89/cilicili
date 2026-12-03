@@ -1,9 +1,9 @@
 import Foundation
 import XCTest
+
 @testable import bili
 
-@MainActor
-final class PlaybackProgressStorageTests: XCTestCase {
+@MainActor final class PlaybackProgressStorageTests: XCTestCase {
     func testEncodingRunsOffMainAndWritesKeepSubmissionOrderAcrossStores() async throws {
         let suite = "PlaybackProgressStorageTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -17,14 +17,13 @@ final class PlaybackProgressStorageTests: XCTestCase {
         for time in 1...120 { storage.save(["BV1": progress(time: Double(time))]) }
         replacement.save(["BV1": progress(time: 999)])
         await replacement.waitForPendingOperations()
-        let restored = try JSONDecoder().decode([String: StoredPlaybackProgress].self,
-            from: XCTUnwrap(defaults.data(forKey: key)))
+        let restored = try JSONDecoder().decode(
+            [String: StoredPlaybackProgress].self, from: XCTUnwrap(defaults.data(forKey: key)))
         XCTAssertEqual(restored["BV1"]?.playbackTime, 999)
         replacement.save([:])
         await replacement.waitForPendingOperations()
         XCTAssertNil(defaults.data(forKey: key))
     }
-
     func testEncodingFailureKeepsPreviousSavedProgress() async throws {
         let suite = "PlaybackProgressStorageTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -37,7 +36,6 @@ final class PlaybackProgressStorageTests: XCTestCase {
         await storage.waitForPendingOperations()
         XCTAssertEqual(defaults.data(forKey: "progress"), original)
     }
-
     func testLibraryResumeRemainsImmediateAndPersistenceRestoresLatestProgress() async throws {
         let suite = "PlaybackProgressStorageTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -51,9 +49,7 @@ final class PlaybackProgressStorageTests: XCTestCase {
         XCTAssertEqual(restored.localPlaybackResumeTime(for: video, cid: 123, duration: 300), 45)
         XCTAssertNil(restored.localPlaybackResumeTime(for: video, cid: 456, duration: 300))
     }
-
     private func progress(time: TimeInterval) -> StoredPlaybackProgress {
-        StoredPlaybackProgress(bvid: "BV1", cid: 123, playbackTime: time,
-                               playbackDuration: 3000, updatedAt: Date())
+        StoredPlaybackProgress(bvid: "BV1", cid: 123, playbackTime: time, playbackDuration: 3000, updatedAt: Date())
     }
 }

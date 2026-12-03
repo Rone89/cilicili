@@ -12,7 +12,6 @@ struct DynamicImageGridLayout {
     let eightImageRows: [DynamicImageGridRow]
     private let twoColumnRows: [DynamicImageGridRow]
     private let threeColumnRows: [DynamicImageGridRow]
-
     init(displayedImages: [DynamicImageDisplayItem]) {
         primaryTile = displayedImages.first
         topTiles = Self.slice(displayedImages, from: 0, count: 2)
@@ -23,31 +22,20 @@ struct DynamicImageGridLayout {
         twoColumnRows = Self.chunked(displayedImages, columns: 2)
         threeColumnRows = Self.chunked(displayedImages, columns: 3)
     }
-
-    func rows(for columns: Int) -> [DynamicImageGridRow] {
-        columns == 2 ? twoColumnRows : threeColumnRows
-    }
-
-    private static func slice(
-        _ items: [DynamicImageDisplayItem],
-        from startIndex: Int,
-        count: Int
-    ) -> [DynamicImageDisplayItem] {
+    func rows(for columns: Int) -> [DynamicImageGridRow] { columns == 2 ? twoColumnRows : threeColumnRows }
+    private static func slice(_ items: [DynamicImageDisplayItem], from startIndex: Int, count: Int)
+        -> [DynamicImageDisplayItem]
+    {
         guard startIndex < items.count, count > 0 else { return [] }
         let endIndex = min(startIndex + count, items.count)
         return Array(items[startIndex..<endIndex])
     }
-
-    private static func chunked(
-        _ items: [DynamicImageDisplayItem],
-        columns: Int
-    ) -> [DynamicImageGridRow] {
+    private static func chunked(_ items: [DynamicImageDisplayItem], columns: Int) -> [DynamicImageGridRow] {
         let columnCount = max(columns, 1)
         return stride(from: 0, to: items.count, by: columnCount).map { startIndex in
             DynamicImageGridRow(
                 id: startIndex / columnCount,
-                items: Array(items[startIndex..<min(startIndex + columnCount, items.count)])
-            )
+                items: Array(items[startIndex..<min(startIndex + columnCount, items.count)]))
         }
     }
 }

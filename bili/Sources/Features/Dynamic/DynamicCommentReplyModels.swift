@@ -5,10 +5,7 @@ struct DynamicCommentRepliesSnapshot: Equatable {
     let hasMoreReplies: Bool
     let foldCard: CommentFoldCard?
     let isLoadingFoldedReplies: Bool
-
-    var hasLoadedReplies: Bool {
-        !replies.isEmpty
-    }
+    var hasLoadedReplies: Bool { !replies.isEmpty }
 }
 
 struct DynamicCommentDialogSnapshot: Equatable {
@@ -30,20 +27,13 @@ struct DynamicCommentReplyStoreSnapshot {
     var dialogStates: [String: LoadingState] = [:]
     var dialogOffsets: [String: String] = [:]
     var dialogHasMore: [String: Bool] = [:]
-
     var changeSignature: DynamicCommentReplyStoreChangeSignature {
         DynamicCommentReplyStoreChangeSignature(
-            replyThreadSignatures: replyThreads.mapValues(DynamicCommentListSignature.init),
-            replyStates: replyStates,
-            replyPages: replyPages,
-            replyHasMore: replyHasMore,
-            replySorts: replySorts,
-            replyFoldCards: replyFoldCards,
+            replyThreadSignatures: replyThreads.mapValues(DynamicCommentListSignature.init), replyStates: replyStates,
+            replyPages: replyPages, replyHasMore: replyHasMore, replySorts: replySorts, replyFoldCards: replyFoldCards,
             replyLoadingFoldIDs: replyLoadingFoldIDs,
             dialogThreadSignatures: dialogThreads.mapValues(DynamicCommentListSignature.init),
-            dialogStates: dialogStates,
-            dialogHasMore: dialogHasMore
-        )
+            dialogStates: dialogStates, dialogHasMore: dialogHasMore)
     }
 }
 
@@ -65,22 +55,16 @@ struct DynamicCommentReplyItem: Identifiable, Equatable {
     let reply: Comment
     let display: DynamicCommentRowDisplayModel
     let canShowDialog: Bool
-
     init(reply: Comment, rootComment: Comment) {
         id = reply.id
         self.reply = reply
         display = DynamicCommentRowDisplayModel(comment: reply)
         canShowDialog = Self.canShowDialog(for: reply, rootComment: rootComment)
     }
-
     private static func canShowDialog(for reply: Comment, rootComment: Comment) -> Bool {
         guard reply.id != rootComment.id else { return false }
-        if let dialogID = reply.dialogID, dialogID > 0 {
-            return true
-        }
-        if let parentID = reply.parentID, parentID > 0, parentID != rootComment.rpid {
-            return true
-        }
+        if let dialogID = reply.dialogID, dialogID > 0 { return true }
+        if let parentID = reply.parentID, parentID > 0, parentID != rootComment.rpid { return true }
         return DynamicCommentTextBuilder.hasReplyTarget(in: reply.content?.message)
     }
 }
@@ -89,7 +73,6 @@ struct DynamicCommentDialogItem: Identifiable, Equatable {
     let id: Int
     let reply: Comment
     let display: DynamicCommentRowDisplayModel
-
     init(reply: Comment) {
         id = reply.id
         self.reply = reply
@@ -100,18 +83,15 @@ struct DynamicCommentDialogItem: Identifiable, Equatable {
 nonisolated struct DynamicCommentReplyItemSignature: Equatable {
     let rootID: Int
     let replies: [Reply]
-
     init(rootComment: Comment, replies: [Comment]) {
         rootID = rootComment.id
         self.replies = replies.map(Reply.init)
     }
-
     struct Reply: Equatable {
         let id: Int
         let parentID: Int?
         let dialogID: Int?
         let message: String?
-
         init(_ reply: Comment) {
             id = reply.id
             parentID = reply.parentID

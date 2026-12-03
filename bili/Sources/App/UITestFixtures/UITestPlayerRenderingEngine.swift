@@ -3,40 +3,23 @@ import AVKit
 import Combine
 import UIKit
 
-@MainActor
-final class UITestPlayerFixtureController: ObservableObject {
+@MainActor final class UITestPlayerFixtureController: ObservableObject {
     let engine: UITestPlayerRenderingEngine
     let player: PlayerStateViewModel
     @Published private(set) var didSuspendForNavigation = false
-
     init() {
         let engine = UITestPlayerRenderingEngine()
         self.engine = engine
         self.player = PlayerStateViewModel(
-            videoURL: URL(string: "https://ui-test.invalid/video.mp4"),
-            audioURL: nil,
-            title: "UI Test Player",
-            referer: "https://ui-test.invalid",
-            durationHint: 120,
-            startupResumePolicy: .immediate,
-            engine: engine
-        )
-        engine.onNavigationSuspended = { [weak self] in
-            self?.didSuspendForNavigation = true
-        }
+            videoURL: URL(string: "https://ui-test.invalid/video.mp4"), audioURL: nil, title: "UI Test Player",
+            referer: "https://ui-test.invalid", durationHint: 120, startupResumePolicy: .immediate, engine: engine)
+        engine.onNavigationSuspended = { [weak self] in self?.didSuspendForNavigation = true }
     }
-
-    func simulateFailure() {
-        engine.simulateFailure()
-    }
-
-    func retry() {
-        player.play()
-    }
+    func simulateFailure() { engine.simulateFailure() }
+    func retry() { player.play() }
 }
 
-@MainActor
-final class UITestPlayerRenderingEngine: PlayerRenderingEngine {
+@MainActor final class UITestPlayerRenderingEngine: PlayerRenderingEngine {
     var onNavigationSuspended: (() -> Void)?
     private(set) var hasMedia = true
     private(set) var isPlaying = false
@@ -54,7 +37,6 @@ final class UITestPlayerRenderingEngine: PlayerRenderingEngine {
     var onPlaybackIntentChange: (@MainActor (Bool) -> Void)?
     var onLoadingProgressChange: (@MainActor (Double) -> Void)?
     var onFirstFrame: (@MainActor (TimeInterval) -> Void)?
-
     func attachSurface(_: UIView) {}
     func detachSurface(_: UIView) {}
     func refreshSurfaceLayout() {}
@@ -63,12 +45,10 @@ final class UITestPlayerRenderingEngine: PlayerRenderingEngine {
     func setVideoGravity(_: AVLayerVideoGravity) {}
     func attachNativePlaybackController(_: AVPlayerViewController) {}
     func detachNativePlaybackController(_: AVPlayerViewController) {}
-
     func prepare(source _: PlayerStreamSource) async throws {
         hasMedia = true
         onPlaybackStateChange?(.ready)
     }
-
     func play() {
         isPlaying = true
         playbackErrorMessage = nil
@@ -76,24 +56,20 @@ final class UITestPlayerRenderingEngine: PlayerRenderingEngine {
         onPlaybackStateChange?(.playing)
         onFirstFrame?(0)
     }
-
     func pause() {
         isPlaying = false
         onPlaybackIntentChange?(false)
         onPlaybackStateChange?(.paused)
     }
-
     func pauseForNavigation() {
         onNavigationSuspended?()
         pause()
     }
-
     func stop() {
         isPlaying = false
         onPlaybackIntentChange?(false)
         onPlaybackStateChange?(.idle)
     }
-
     func setPlaybackRate(_: Double) {}
     func setPreferredPeakBitRate(_: Double?) {}
     func setVolume(_ volume: Float) { self.volume = volume }
@@ -112,17 +88,11 @@ final class UITestPlayerRenderingEngine: PlayerRenderingEngine {
     }
     func snapshot(durationHint: TimeInterval?) -> PlayerPlaybackSnapshot {
         PlayerPlaybackSnapshot(
-            currentTime: 0,
-            duration: durationHint,
-            isPlaying: isPlaying,
-            isSeekable: true,
-            bufferedRanges: []
-        )
+            currentTime: 0, duration: durationHint, isPlaying: isPlaying, isSeekable: true, bufferedRanges: [])
     }
     func pictureInPictureContentSource() -> AVPictureInPictureController.ContentSource? { nil }
     func togglePictureInPicture() {}
     func invalidatePictureInPicturePlaybackState() {}
-
     func simulateFailure() {
         isPlaying = false
         let message = "UI Test Playback Failed"

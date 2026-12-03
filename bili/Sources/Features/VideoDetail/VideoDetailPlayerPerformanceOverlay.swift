@@ -6,15 +6,10 @@ struct VideoDetailPerformanceOverlayContainer: View {
     @ObservedObject var experimentState: VideoDetailPerformanceExperimentState
     let panelWidth: CGFloat
     let maximumHeight: CGFloat
-
     var body: some View {
         PlayerPerformanceOverlay(
-            diagnosticsStore: store,
-            playerViewModel: store.playerViewModel,
-            experimentSnapshot: experimentState.snapshot,
-            panelWidth: panelWidth,
-            maximumHeight: maximumHeight
-        )
+            diagnosticsStore: store, playerViewModel: store.playerViewModel,
+            experimentSnapshot: experimentState.snapshot, panelWidth: panelWidth, maximumHeight: maximumHeight)
     }
 }
 
@@ -25,13 +20,10 @@ struct PlayerPerformanceOverlay: View {
     let experimentSnapshot: VideoDetailPerformanceExperimentSnapshot
     let panelWidth: CGFloat
     let maximumHeight: CGFloat
-
     init(
-        diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore,
-        playerViewModel: PlayerStateViewModel?,
+        diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore, playerViewModel: PlayerStateViewModel?,
         experimentSnapshot: VideoDetailPerformanceExperimentSnapshot = VideoDetailPerformanceExperimentSnapshot(),
-        panelWidth: CGFloat = 300,
-        maximumHeight: CGFloat = 420
+        panelWidth: CGFloat = 300, maximumHeight: CGFloat = 420
     ) {
         self.diagnosticsStore = diagnosticsStore
         self.playerViewModel = playerViewModel
@@ -39,27 +31,14 @@ struct PlayerPerformanceOverlay: View {
         self.panelWidth = panelWidth
         self.maximumHeight = maximumHeight
         _sessionObserver = StateObject(
-            wrappedValue: PlayerPerformanceSessionObserver(metricsID: diagnosticsStore.metricsID)
-        )
+            wrappedValue: PlayerPerformanceSessionObserver(metricsID: diagnosticsStore.metricsID))
     }
-
-    private var session: PlayerPerformanceSession? {
-        sessionObserver.session
-    }
-
+    private var session: PlayerPerformanceSession? { sessionObserver.session }
     var body: some View {
         PlayerPerformanceOverlayContent(
-            diagnosticsStore: diagnosticsStore,
-            metricsID: diagnosticsStore.metricsID,
-            session: session,
-            playerViewModel: playerViewModel,
-            experimentSnapshot: experimentSnapshot,
-            panelWidth: panelWidth,
+            diagnosticsStore: diagnosticsStore, metricsID: diagnosticsStore.metricsID, session: session,
+            playerViewModel: playerViewModel, experimentSnapshot: experimentSnapshot, panelWidth: panelWidth,
             maximumHeight: maximumHeight
-        )
-        .playerPerformanceOverlayLifecycle(
-            metricsID: diagnosticsStore.metricsID,
-            sessionObserver: sessionObserver
-        )
+        ).playerPerformanceOverlayLifecycle(metricsID: diagnosticsStore.metricsID, sessionObserver: sessionObserver)
     }
 }

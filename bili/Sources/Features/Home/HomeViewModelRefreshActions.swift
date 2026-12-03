@@ -16,43 +16,29 @@ extension HomeViewModel {
         let revision = requestRevision
         isRefreshing = true
         state = .loading
-        defer {
-            if revision == requestRevision {
-                isRefreshing = false
-            }
-        }
+        defer { if revision == requestRevision { isRefreshing = false } }
         if shouldResetCursor || usesNativeAppRecommend || shouldPreserveExistingRecommendations {
             pageCoordinator.resetCursor(for: mode)
         } else {
             pageCoordinator.advanceRefreshCursor(for: mode)
         }
         do {
-            let userRefreshRecommendationLimit = preservesExistingRecommendations ? Self.userRefreshRecommendationCount : nil
+            let userRefreshRecommendationLimit =
+                preservesExistingRecommendations ? Self.userRefreshRecommendationCount : nil
             let refreshedVideos = try await pageCoordinator.fetchFreshPage(
-                for: mode,
-                replacing: previousIDs,
-                minimumFreshCount: userRefreshRecommendationLimit,
-                maximumFreshCount: userRefreshRecommendationLimit
-            )
+                for: mode, replacing: previousIDs, minimumFreshCount: userRefreshRecommendationLimit,
+                maximumFreshCount: userRefreshRecommendationLimit)
             guard revision == requestRevision else { return }
             guard !refreshedVideos.isEmpty else {
-                if previousVideos.isEmpty {
-                    await restoreCachedVideosIfAvailable()
-                }
+                if previousVideos.isEmpty { await restoreCachedVideosIfAvailable() }
                 guard revision == requestRevision, !Task.isCancelled else { return }
                 state = videos.isEmpty ? .failed("暂无内容") : .loaded
                 return
             }
             replaceVideos(
-                refreshedVideos,
-                previousVideos: previousVideos,
-                preservingExistingRecommendations: preservesExistingRecommendations
-            )
-            snapshotCoordinator.save(
-                videos: videos,
-                mode: mode,
-                lastSeenMarkerIndex: lastSeenMarkerIndex
-            )
+                refreshedVideos, previousVideos: previousVideos,
+                preservingExistingRecommendations: preservesExistingRecommendations)
+            snapshotCoordinator.save(videos: videos, mode: mode, lastSeenMarkerIndex: lastSeenMarkerIndex)
             state = .loaded
         } catch {
             guard revision == requestRevision else { return }
@@ -62,9 +48,7 @@ extension HomeViewModel {
                 state = .loaded
                 return
             }
-            if videos.isEmpty {
-                await restoreCachedVideosIfAvailable()
-            }
+            if videos.isEmpty { await restoreCachedVideosIfAvailable() }
             guard revision == requestRevision, !Task.isCancelled else { return }
             state = videos.isEmpty ? .failed(error.localizedDescription) : .loaded
         }

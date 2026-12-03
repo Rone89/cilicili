@@ -1,8 +1,7 @@
 import QuartzCore
 
 /// 自动化诊断用的播放显示/弹幕策略开关；正常启动时保持默认值。
-@MainActor
-enum PlaybackDiagnosticsExperiment {
+@MainActor enum PlaybackDiagnosticsExperiment {
     /// HDR 播放时把输出动态范围限制到 constrainedHigh（保留 HDR，降低合成开销）。
     static var constrainedHighHDR = false
     /// 弹幕叠加层强制进入 load shedding（30fps + 降低数量）。
@@ -13,7 +12,6 @@ enum PlaybackDiagnosticsExperiment {
     nonisolated(unsafe) static var forceNonStreamingRanges = false
     /// 显示策略变化时由引擎重新应用到当前播放层。
     static var onDisplayPolicyChange: (() -> Void)?
-
     static func reset() {
         constrainedHighHDR = false
         forceDanmakuLoadShedding = false

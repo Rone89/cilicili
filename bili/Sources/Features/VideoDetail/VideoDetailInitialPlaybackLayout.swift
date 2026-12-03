@@ -4,15 +4,11 @@ import UIKit
 struct VideoDetailInitialPlaybackLayout {
     let width: CGFloat
     let playerHeight: CGFloat
-
     init(proxy: GeometryProxy, videoAspectRatio: CGFloat) {
         let fullscreenSize = proxy.fullscreenContainerGeometry.size
         width = PlaybackDetailStableLayout.portraitWidth(
-            containerSize: proxy.size,
-            fullscreenSize: fullscreenSize,
-            windowSize: UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size
-        )
-
+            containerSize: proxy.size, fullscreenSize: fullscreenSize,
+            windowSize: UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size)
         let standardHeight = PlaybackDetailPlayerMetrics.standardHeight(for: width)
         if VideoDetailShellLayout.usesFullWidthAspectRatioVideo(videoAspectRatio: videoAspectRatio) {
             playerHeight = width / videoAspectRatio

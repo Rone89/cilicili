@@ -14,7 +14,6 @@ extension VideoDetailViewModel {
         }
         captureVideoListenPlaybackIntentForContentSwitch()
         saveCurrentPlaybackProgressBeforeContentSwitch()
-
         isPlaybackInvalidatedForNavigation = false
         cancelBackgroundTasks()
         detail = video
@@ -34,24 +33,17 @@ extension VideoDetailViewModel {
             scheduleUploaderAndInteractionLoadIfNeeded()
             beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
         }
-
         pageLoadingTask?.cancel()
         let token = UUID()
         pageLoadingToken = token
         pageLoadingTask = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
-            defer {
-                self.clearPageLoadingTaskIfCurrent(token)
-            }
-            guard !Task.isCancelled,
-                  !self.isPlaybackInvalidatedForNavigation,
-                  self.pageLoadingToken == token,
-                  self.detail.bvid == video.bvid,
-                  self.selectedCID == (video.cid ?? video.pages?.first?.cid)
+            defer { self.clearPageLoadingTaskIfCurrent(token) }
+            guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.pageLoadingToken == token,
+                self.detail.bvid == video.bvid, self.selectedCID == (video.cid ?? video.pages?.first?.cid)
             else { return }
             await self.loadPlayURL()
         }
-
         let switchedBVID = video.bvid
         Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }

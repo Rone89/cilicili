@@ -7,15 +7,9 @@ struct HomeFeedContentSection: View {
     let isLoadingMore: Bool
     let actions: HomeFeedContentActions
     var viewportHeight: CGFloat? = nil
-
     var body: some View {
         HomeFeedContentSectionResolver(
-            metrics: metrics,
-            cells: cells,
-            lastSeenMarkerIndex: lastSeenMarkerIndex,
-            isLoadingMore: isLoadingMore,
-            actions: actions,
-            viewportHeight: viewportHeight
-        )
+            metrics: metrics, cells: cells, lastSeenMarkerIndex: lastSeenMarkerIndex, isLoadingMore: isLoadingMore,
+            actions: actions, viewportHeight: viewportHeight)
     }
 }

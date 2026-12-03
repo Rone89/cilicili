@@ -5,7 +5,6 @@ struct MinePlaybackSettingsView: View {
         case user
         case developer
     }
-
     @ObservedObject var libraryStore: LibraryStore
     let api: BiliAPIClient
     let mode: Mode
@@ -19,56 +18,40 @@ struct MinePlaybackSettingsView: View {
     @State var playbackURLPreferenceSnapshots: [PlaybackURLPreferenceSnapshot] = []
     @State var isShowingPlaybackURLPreferenceDetails = false
     @State var playbackCustomCDNHostDraft = ""
-
     init(libraryStore: LibraryStore, api: BiliAPIClient, mode: Mode = .user) {
         self.libraryStore = libraryStore
         self.api = api
         self.mode = mode
     }
-
     var body: some View {
         Form {
             MinePlaybackPreferenceSection(
-                libraryStore: libraryStore,
-                api: api,
-                showsBasicPreferences: mode == .user,
+                libraryStore: libraryStore, api: api, showsBasicPreferences: mode == .user,
                 showsAdvancedPreferences: mode == .developer,
                 playbackPreferenceSummary: AnyView(playbackPreferenceSummary),
                 playbackCDNProbeRefreshIntervalTitle: playbackCDNProbeRefreshIntervalTitle,
-                isProbingPlaybackCDN: isProbingPlaybackCDN,
-                playbackCDNProbeMessage: playbackCDNProbeMessage,
-                probePlaybackCDN: probePlaybackCDN,
-                showsAdvancedPlaybackSettings: $showsAdvancedPlaybackSettings,
+                isProbingPlaybackCDN: isProbingPlaybackCDN, playbackCDNProbeMessage: playbackCDNProbeMessage,
+                probePlaybackCDN: probePlaybackCDN, showsAdvancedPlaybackSettings: $showsAdvancedPlaybackSettings,
                 playbackCustomCDNHostDraft: $playbackCustomCDNHostDraft,
                 commitPlaybackCustomCDNHost: commitPlaybackCustomCDNHost
             ) {
                 playbackCDNProbeSummary
                 playbackURLPreferenceSummary
             }
-
             MinePlaybackToolsSection(mode: mode, libraryStore: libraryStore)
-        }
-        .tint(libraryStore.appTintColor)
-        .formStyle(.grouped)
-        .standardPageHorizontalContentMargins()
-        .nativeTopScrollEdgeEffect()
-        .hiddenInlineNavigationTitle()
-        .task {
-            guard mode == .developer else { return }
-            playbackCustomCDNHostDraft = libraryStore.playbackCustomCDNHost ?? ""
-            refreshPlaybackURLPreferenceSnapshots()
-            refreshPlaybackCDNProbeIfNeeded()
-        }
-        .onChange(of: libraryStore.playbackCustomCDNHost) { _, host in
-            playbackCustomCDNHostDraft = host ?? ""
-        }
-        .onDisappear {
-            playbackCDNProbeTask?.cancel()
-            playbackCDNProbeTask = nil
-            isProbingPlaybackCDN = false
-        }
+        }.tint(libraryStore.appTintColor).formStyle(.grouped).standardPageHorizontalContentMargins()
+            .nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().task {
+                guard mode == .developer else { return }
+                playbackCustomCDNHostDraft = libraryStore.playbackCustomCDNHost ?? ""
+                refreshPlaybackURLPreferenceSnapshots()
+                refreshPlaybackCDNProbeIfNeeded()
+            }.onChange(of: libraryStore.playbackCustomCDNHost) { _, host in playbackCustomCDNHostDraft = host ?? "" }
+            .onDisappear {
+                playbackCDNProbeTask?.cancel()
+                playbackCDNProbeTask = nil
+                isProbingPlaybackCDN = false
+            }
     }
-
 }
 
 extension MinePlaybackSettingsView {
@@ -79,9 +62,7 @@ extension MinePlaybackSettingsView {
             libraryStore.setPlaybackCustomCDNHost(nil)
             return
         }
-        guard let normalizedHost = PlaybackCDNPreference.normalizedCustomHost(trimmedHost) else {
-            return
-        }
+        guard let normalizedHost = PlaybackCDNPreference.normalizedCustomHost(trimmedHost) else { return }
         playbackCustomCDNHostDraft = normalizedHost
         libraryStore.setPlaybackCustomCDNHost(normalizedHost)
         libraryStore.setPlaybackCDNPreference(.custom)

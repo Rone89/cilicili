@@ -10,18 +10,12 @@ struct VideoDetailCommentsSectionActions {
     let openCommentComposer: (() -> Void)?
     let showAllComments: (() -> Void)?
     let hydrateReplyPreviews: ((Comment) -> Void)?
-
     init(
-        beginInitialCommentsLoad: @escaping () -> Void,
-        selectCommentSort: @escaping (CommentSort) async -> Void,
-        retryComments: @escaping () async -> Void,
-        loadMoreComments: @escaping () async -> Void,
-        loadFoldedComments: @escaping () async -> Void = {},
-        showReplies: @escaping (Comment) -> Void,
-        showReplyInThread: ((Comment, Comment) -> Void)? = nil,
-        replyToComment: ((Comment) -> Void)?,
-        openCommentComposer: (() -> Void)?,
-        showAllComments: (() -> Void)?,
+        beginInitialCommentsLoad: @escaping () -> Void, selectCommentSort: @escaping (CommentSort) async -> Void,
+        retryComments: @escaping () async -> Void, loadMoreComments: @escaping () async -> Void,
+        loadFoldedComments: @escaping () async -> Void = {}, showReplies: @escaping (Comment) -> Void,
+        showReplyInThread: ((Comment, Comment) -> Void)? = nil, replyToComment: ((Comment) -> Void)?,
+        openCommentComposer: (() -> Void)?, showAllComments: (() -> Void)?,
         hydrateReplyPreviews: ((Comment) -> Void)? = nil
     ) {
         self.beginInitialCommentsLoad = beginInitialCommentsLoad
@@ -36,33 +30,11 @@ struct VideoDetailCommentsSectionActions {
         self.showAllComments = showAllComments
         self.hydrateReplyPreviews = hydrateReplyPreviews
     }
-
-    @MainActor
-    func showReply(_ rootComment: Comment, targetReply: Comment) {
-        if let showReplyInThread {
-            showReplyInThread(rootComment, targetReply)
-        } else {
-            showReplies(rootComment)
-        }
+    @MainActor func showReply(_ rootComment: Comment, targetReply: Comment) {
+        if let showReplyInThread { showReplyInThread(rootComment, targetReply) } else { showReplies(rootComment) }
     }
-
-    @MainActor
-    func selectCommentSortAction(_ sort: CommentSort) {
-        Task { await selectCommentSort(sort) }
-    }
-
-    @MainActor
-    func retryCommentsAction() {
-        Task { await retryComments() }
-    }
-
-    @MainActor
-    func loadMoreCommentsAction() {
-        Task { await loadMoreComments() }
-    }
-
-    @MainActor
-    func loadFoldedCommentsAction() {
-        Task { await loadFoldedComments() }
-    }
+    @MainActor func selectCommentSortAction(_ sort: CommentSort) { Task { await selectCommentSort(sort) } }
+    @MainActor func retryCommentsAction() { Task { await retryComments() } }
+    @MainActor func loadMoreCommentsAction() { Task { await loadMoreComments() } }
+    @MainActor func loadFoldedCommentsAction() { Task { await loadFoldedComments() } }
 }

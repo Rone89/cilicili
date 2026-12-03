@@ -21,53 +21,29 @@ extension HomeViewModel {
                 isRefreshing = false
             }
         }
-
         await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .home)
         guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else { return }
-
         // Cold start always shows skeleton placeholders until fresh recommendations arrive
         // instead of flashing the previous session's disk snapshot.
         do {
             let refreshedVideos = try await pageCoordinator.fetchFreshPage(
-                for: requestedMode,
-                replacing: [],
-                minimumFreshCount: nil,
-                maximumFreshCount: nil
-            )
-            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else {
-                return
-            }
-
+                for: requestedMode, replacing: [], minimumFreshCount: nil, maximumFreshCount: nil)
+            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else { return }
             let filteredFresh = filteredIncomingVideos(refreshedVideos, for: requestedMode)
             guard !filteredFresh.isEmpty else {
                 state = .failed("暂无内容")
                 return
             }
-
             clearColdStartPendingState()
-            replaceVideos(
-                filteredFresh,
-                previousVideos: [],
-                preservingExistingRecommendations: false
-            )
-            snapshotCoordinator.save(
-                videos: videos,
-                mode: requestedMode,
-                lastSeenMarkerIndex: lastSeenMarkerIndex
-            )
+            replaceVideos(filteredFresh, previousVideos: [], preservingExistingRecommendations: false)
+            snapshotCoordinator.save(videos: videos, mode: requestedMode, lastSeenMarkerIndex: lastSeenMarkerIndex)
             state = .loaded
         } catch {
-            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else {
-                return
-            }
+            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else { return }
             state = .failed(error.localizedDescription)
         }
     }
-
-    func switchMode(
-        _ newMode: HomeFeedMode,
-        using nativeRefreshAction: RefreshAction? = nil
-    ) async {
+    func switchMode(_ newMode: HomeFeedMode, using nativeRefreshAction: RefreshAction? = nil) async {
         guard mode != newMode else { return }
         requestRevision += 1
         let revision = requestRevision
@@ -89,18 +65,13 @@ extension HomeViewModel {
             state = .loading
             await restoreCachedVideosIfAvailable()
         }
-
         guard revision == requestRevision, mode == newMode, !Task.isCancelled else { return }
-        guard newMode.requiresRefreshAfterSwitch(
-            from: previousMode,
-            restoredContent: !videos.isEmpty
-        ) else {
+        guard newMode.requiresRefreshAfterSwitch(from: previousMode, restoredContent: !videos.isEmpty) else {
             modeSwitchRefreshPending = false
             isRefreshing = false
             isUserRefreshing = false
             return
         }
-
         guard !Task.isCancelled else { return }
         if let nativeRefreshAction {
             modeSwitchRefreshPending = true
@@ -108,10 +79,8 @@ extension HomeViewModel {
             await nativeRefreshAction()
             return
         }
-
         await refresh(resetCursor: true)
     }
-
     func reloadForRecommendContextChange() async {
         hiddenRecommendationIDs.removeAll()
         retainedRecommendVideos.removeAll()

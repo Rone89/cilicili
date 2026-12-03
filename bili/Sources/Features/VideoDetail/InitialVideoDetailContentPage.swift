@@ -5,19 +5,13 @@ struct InitialVideoDetailContentPage: View {
     let layoutWidth: CGFloat
     let tab: VideoDetailContentTab
     let mountsSecondaryContent: Bool
-
     var body: some View {
         PlaybackDetailContentPage(
-            layoutWidth: layoutWidth,
-            topPadding: PlaybackDetailContentMetrics.topPadding,
-            spacing: PlaybackDetailContentMetrics.spacing,
-            background: VideoDetailTheme.background
+            layoutWidth: layoutWidth, topPadding: PlaybackDetailContentMetrics.topPadding,
+            spacing: PlaybackDetailContentMetrics.spacing, background: VideoDetailTheme.background
         ) { _ in
             InitialVideoDetailContentPageBody(
-                seedVideo: seedVideo,
-                layoutWidth: layoutWidth,
-                tab: tab,
-                mountsSecondaryContent: mountsSecondaryContent
+                seedVideo: seedVideo, layoutWidth: layoutWidth, tab: tab, mountsSecondaryContent: mountsSecondaryContent
             )
         }
     }

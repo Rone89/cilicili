@@ -12,7 +12,6 @@ extension VideoDetailViewModel {
         state.recentSeekWarmupKeys.removeAll()
         state.recentSeekWarmupKeyOrder.removeAll()
     }
-
     nonisolated static func tearDownPlaybackRecoveryTasks(_ state: inout VideoDetailPlaybackRecoveryState) {
         state.playbackRecoveryReloadTask?.cancel()
         state.playbackRecoveryReloadTask = nil
@@ -21,7 +20,6 @@ extension VideoDetailViewModel {
         state.bufferingCDNRefreshTask = nil
         state.bufferingCDNRefreshGeneration += 1
     }
-
     nonisolated static func tearDownPlaybackTransition(_ state: inout VideoDetailPlaybackTransitionState) {
         state.releaseTask?.cancel()
         state.releaseTask = nil
@@ -30,8 +28,6 @@ extension VideoDetailViewModel {
         state.snapshot = nil
         state.fallbackCoverURL = nil
         state.opacity = 0
-        Task { @MainActor in
-            VideoDetailRotationWindowMask.remove()
-        }
+        Task { @MainActor in VideoDetailRotationWindowMask.remove() }
     }
 }

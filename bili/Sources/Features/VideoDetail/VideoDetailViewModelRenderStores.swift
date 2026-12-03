@@ -23,56 +23,17 @@ extension VideoDetailViewModel {
         renderStores.description.setUpdatesDeferred(deferred)
         renderStores.playback.pageSelectorStore.setUpdatesDeferred(deferred)
     }
-
-    func setPlaybackRenderUpdatesDeferred(_ deferred: Bool) {
-        renderStores.playback.setUpdatesDeferred(deferred)
-    }
-
-    var commentsRenderStore: VideoDetailCommentsRenderStore {
-        renderStores.comments
-    }
-
-    var relatedRenderStore: VideoDetailRelatedRenderStore {
-        renderStores.related
-    }
-
-    var interactionRenderStore: VideoDetailInteractionRenderStore {
-        renderStores.interaction
-    }
-
-    var playbackRenderStore: VideoDetailPlaybackRenderStore {
-        renderStores.playback
-    }
-
-    var commentThreadRenderStore: VideoDetailCommentThreadRenderStore {
-        renderStores.commentThread
-    }
-
-    var favoriteFolderRenderStore: VideoDetailFavoriteFolderRenderStore {
-        renderStores.favoriteFolder
-    }
-
-    var danmakuSettingsRenderStore: VideoDetailDanmakuSettingsRenderStore {
-        renderStores.danmakuSettings
-    }
-
-    var danmakuRenderStore: VideoDetailDanmakuRenderStore {
-        renderStores.danmaku
-    }
-
-    var subtitleRenderStore: VideoDetailSubtitleStore {
-        renderStores.subtitle
-    }
-
-    var networkDiagnosticsRenderStore: VideoDetailNetworkDiagnosticsRenderStore {
-        renderStores.networkDiagnostics
-    }
-
-    var descriptionRenderStore: VideoDetailDescriptionRenderStore {
-        renderStores.description
-    }
-
-    var playerIdentityRenderStore: VideoDetailPlayerIdentityRenderStore {
-        renderStores.playerIdentity
-    }
+    func setPlaybackRenderUpdatesDeferred(_ deferred: Bool) { renderStores.playback.setUpdatesDeferred(deferred) }
+    var commentsRenderStore: VideoDetailCommentsRenderStore { renderStores.comments }
+    var relatedRenderStore: VideoDetailRelatedRenderStore { renderStores.related }
+    var interactionRenderStore: VideoDetailInteractionRenderStore { renderStores.interaction }
+    var playbackRenderStore: VideoDetailPlaybackRenderStore { renderStores.playback }
+    var commentThreadRenderStore: VideoDetailCommentThreadRenderStore { renderStores.commentThread }
+    var favoriteFolderRenderStore: VideoDetailFavoriteFolderRenderStore { renderStores.favoriteFolder }
+    var danmakuSettingsRenderStore: VideoDetailDanmakuSettingsRenderStore { renderStores.danmakuSettings }
+    var danmakuRenderStore: VideoDetailDanmakuRenderStore { renderStores.danmaku }
+    var subtitleRenderStore: VideoDetailSubtitleStore { renderStores.subtitle }
+    var networkDiagnosticsRenderStore: VideoDetailNetworkDiagnosticsRenderStore { renderStores.networkDiagnostics }
+    var descriptionRenderStore: VideoDetailDescriptionRenderStore { renderStores.description }
+    var playerIdentityRenderStore: VideoDetailPlayerIdentityRenderStore { renderStores.playerIdentity }
 }

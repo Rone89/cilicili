@@ -1,21 +1,15 @@
 import Foundation
 import SwiftUI
 
-@MainActor
-final class VideoDetailMoreControlsSheetPresentation: Identifiable {
+@MainActor final class VideoDetailMoreControlsSheetPresentation: Identifiable {
     let id = UUID()
     let playerViewModel: PlayerStateViewModel
     private let onDismiss: () -> Void
     private var hasFinished = false
-
-    init(
-        playerViewModel: PlayerStateViewModel,
-        onDismiss: @escaping () -> Void
-    ) {
+    init(playerViewModel: PlayerStateViewModel, onDismiss: @escaping () -> Void) {
         self.playerViewModel = playerViewModel
         self.onDismiss = onDismiss
     }
-
     func finish() {
         guard !hasFinished else { return }
         hasFinished = true
@@ -31,17 +25,13 @@ struct VideoDetailCommentThreadSheetPresentation: Identifiable {
     var opensDialogDirectly: Bool = true
 }
 
-@MainActor
-enum VideoDetailSheetRoute: Identifiable {
+@MainActor enum VideoDetailSheetRoute: Identifiable {
     case commentThread(VideoDetailCommentThreadSheetPresentation)
     case moreControls(VideoDetailMoreControlsSheetPresentation)
-
     var id: UUID {
         switch self {
-        case .commentThread(let presentation):
-            presentation.id
-        case .moreControls(let presentation):
-            presentation.id
+        case .commentThread(let presentation): presentation.id
+        case .moreControls(let presentation): presentation.id
         }
     }
 }

@@ -16,18 +16,13 @@ nonisolated enum VideoDetailPlaybackHistorySelectionPolicy {
 nonisolated struct VideoDetailInteractionMutationConfirmation: Equatable, Sendable {
     let kind: VideoDetailInteractionMutationKind
     let state: VideoInteractionState
-
     func reconciling(_ refreshedState: VideoInteractionState) -> VideoInteractionState {
         var reconciledState = refreshedState
         switch kind {
-        case .like:
-            reconciledState.isLiked = state.isLiked
-        case .coin:
-            reconciledState.coinCount = max(refreshedState.coinCount, state.coinCount)
-        case .favorite:
-            reconciledState.isFavorited = state.isFavorited
-        case .follow:
-            reconciledState.isFollowing = state.isFollowing
+        case .like: reconciledState.isLiked = state.isLiked
+        case .coin: reconciledState.coinCount = max(refreshedState.coinCount, state.coinCount)
+        case .favorite: reconciledState.isFavorited = state.isFavorited
+        case .follow: reconciledState.isFollowing = state.isFollowing
         }
         return reconciledState
     }
@@ -35,33 +30,20 @@ nonisolated struct VideoDetailInteractionMutationConfirmation: Equatable, Sendab
 
 nonisolated enum VideoDetailInteractionReliabilityPolicy {
     static func shouldVerifyAmbiguousMutationResult(after error: Error) -> Bool {
-        if error is DecodingError {
-            return true
-        }
+        if error is DecodingError { return true }
         if let apiError = error as? BiliAPIError {
             switch apiError {
-            case .emptyData, .missingPayload:
-                return true
-            case .api(let code, _):
-                return code == -500 || (500...599).contains(code)
-            default:
-                return false
+            case .emptyData, .missingPayload: return true
+            case .api(let code, _): return code == -500 || (500...599).contains(code)
+            default: return false
             }
         }
         guard let urlError = error as? URLError else { return false }
         switch urlError.code {
-        case .timedOut,
-             .cannotFindHost,
-             .cannotConnectToHost,
-             .dnsLookupFailed,
-             .networkConnectionLost,
-             .notConnectedToInternet,
-             .cannotLoadFromNetwork,
-             .badServerResponse,
-             .resourceUnavailable:
+        case .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .networkConnectionLost,
+            .notConnectedToInternet, .cannotLoadFromNetwork, .badServerResponse, .resourceUnavailable:
             return true
-        default:
-            return false
+        default: return false
         }
     }
 }

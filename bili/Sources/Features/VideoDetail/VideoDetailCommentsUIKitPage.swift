@@ -4,8 +4,7 @@ import SwiftUI
 ///
 /// 评论页整页由 `UITableView` 承载，列表自身就是滚动容器，因此需要外壳把播放器
 /// 收缩所需的留白、底部安全区与滚动回调一并传进来。
-@MainActor
-struct VideoDetailCommentsPageContext {
+@MainActor struct VideoDetailCommentsPageContext {
     let tab: VideoDetailContentTab
     /// 内容顶部留白 = 播放器展开高度（对应原滚动容器里的首段占位）。
     let topInset: CGFloat
@@ -32,8 +31,7 @@ struct VideoDetailCommentsPageContext {
 /// - 内存里只保留可视区域附近的少量行；
 /// - 分页由 `UIScrollViewDelegate` 的距底阈值触发，不再依赖 SwiftUI 几何回调；
 /// - 行视图仍复用 SwiftUI 实现，点赞、图片、长按菜单、回复预览等交互不变。
-@MainActor
-struct VideoDetailCommentsUIKitPage: View {
+@MainActor struct VideoDetailCommentsUIKitPage: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.appThemeTintColor) private var appTintColor
@@ -42,69 +40,42 @@ struct VideoDetailCommentsUIKitPage: View {
     @Environment(\.commentModerationContext) private var commentModerationContext
     @Environment(\.commentActionCoordinator) private var commentActionCoordinator
     @Environment(\.openAppURLAction) private var openAppURL
-
     let viewModel: VideoDetailViewModel
     let onReply: (Comment) -> Void
     var onReplyInThread: ((Comment, Comment) -> Void)? = nil
     let onComposeReply: ((Comment) -> Void)?
     var onOpenCommentComposer: (() -> Void)? = nil
     let context: VideoDetailCommentsPageContext
-
     var body: some View {
         let renderPack = VideoDetailEmbeddedCommentsSectionRenderPack(
-            viewModel: viewModel,
-            onReply: onReply,
-            onReplyInThread: onReplyInThread,
-            onComposeReply: onComposeReply,
-            onOpenCommentComposer: onOpenCommentComposer
-        )
-
+            viewModel: viewModel, onReply: onReply, onReplyInThread: onReplyInThread, onComposeReply: onComposeReply,
+            onOpenCommentComposer: onOpenCommentComposer)
         VideoDetailCommentsTableViewHost(
-            store: renderPack.store,
-            actions: renderPack.actions,
-            style: .plain,
-            horizontalPadding: context.standardHorizontalInset,
-            ownerMID: viewModel.detail.owner?.mid,
+            store: renderPack.store, actions: renderPack.actions, style: .plain,
+            horizontalPadding: context.standardHorizontalInset, ownerMID: viewModel.detail.owner?.mid,
             diagnosticsMetricsID: viewModel.detail.bvid,
             cellEnvironment: VideoDetailCommentsCellEnvironment(
-                dependencies: dependencies,
-                libraryStore: libraryStore,
-                appTintColor: appTintColor,
+                dependencies: dependencies, libraryStore: libraryStore, appTintColor: appTintColor,
                 commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,
                 commentInlineReplyExpandThreshold: libraryStore.commentInlineReplyExpandThreshold,
-                commentLikeTarget: commentLikeTarget,
-                commentTimestampJumpContext: commentTimestampJumpContext,
-                commentModerationContext: commentModerationContext,
-                commentActionCoordinator: commentActionCoordinator,
-                openAppURL: openAppURL
-            ),
-            context: context
-        )
-        .background {
+                commentLikeTarget: commentLikeTarget, commentTimestampJumpContext: commentTimestampJumpContext,
+                commentModerationContext: commentModerationContext, commentActionCoordinator: commentActionCoordinator,
+                openAppURL: openAppURL), context: context
+        ).background {
             VideoDetailCommentsLifecycleObserver(
-                store: renderPack.store,
-                beginInitialCommentsLoad: renderPack.actions.beginInitialCommentsLoad
-            )
+                store: renderPack.store, beginInitialCommentsLoad: renderPack.actions.beginInitialCommentsLoad)
         }
     }
 }
 
-@MainActor
-private struct VideoDetailCommentsLifecycleObserver: View {
+@MainActor private struct VideoDetailCommentsLifecycleObserver: View {
     @ObservedObject var store: VideoDetailCommentsRenderStore
     let beginInitialCommentsLoad: () -> Void
-
     var body: some View {
-        Color.clear
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .commentsSectionLifecycle(
-                taskID: store.commentsLoadTaskID(autoLoads: true),
-                actions: CommentsSectionLifecycleActionsBuilder(
-                    autoLoads: true,
-                    beginInitialCommentsLoad: beginInitialCommentsLoad
-                )
-                .actions
-            )
+        Color.clear.allowsHitTesting(false).accessibilityHidden(true).commentsSectionLifecycle(
+            taskID: store.commentsLoadTaskID(autoLoads: true),
+            actions: CommentsSectionLifecycleActionsBuilder(
+                autoLoads: true, beginInitialCommentsLoad: beginInitialCommentsLoad
+            ).actions)
     }
 }

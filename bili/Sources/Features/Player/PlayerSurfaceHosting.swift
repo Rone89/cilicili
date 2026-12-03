@@ -5,11 +5,9 @@ import UIKit
 ///
 /// 视频详情、番剧和直播可以保留各自的 SwiftUI 控件与弹幕叠层，只共享
 /// surface 的挂载、播放器替换、布局和转场冻结行为。
-@MainActor
-protocol PlayerSurfaceHosting: AnyObject {
+@MainActor protocol PlayerSurfaceHosting: AnyObject {
     var surfaceView: UIView { get }
     var isRotationChromePrewarmed: Bool { get }
-
     func attach(to parent: UIViewController)
     func setPlayerViewModel(_ playerViewModel: PlayerStateViewModel)
     func setVideoGravity(_ gravity: AVLayerVideoGravity)

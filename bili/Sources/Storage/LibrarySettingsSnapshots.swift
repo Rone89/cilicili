@@ -13,9 +13,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
     var commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit
     var commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
-
-    @MainActor
-    init(libraryStore: LibraryStore) {
+    @MainActor init(libraryStore: LibraryStore) {
         self.appearanceMode = libraryStore.appearanceMode
         self.minimizesTabBarOnScroll = libraryStore.minimizesTabBarOnScroll
         self.visibleRootTabs = libraryStore.visibleRootTabs
@@ -28,17 +26,13 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         self.commentBodyCollapseLineLimit = libraryStore.commentBodyCollapseLineLimit
         self.commentInlineReplyExpandThreshold = libraryStore.commentInlineReplyExpandThreshold
     }
-
     init(
-        appearanceMode: AppAppearanceMode = .system,
-        minimizesTabBarOnScroll: Bool = true,
+        appearanceMode: AppAppearanceMode = .system, minimizesTabBarOnScroll: Bool = true,
         visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs,
-        appTintColorHex: String = LibraryStore.defaultAppTintColorHex,
-        appIconPreference: AppIconPreference = .system,
+        appTintColorHex: String = LibraryStore.defaultAppTintColorHex, appIconPreference: AppIconPreference = .system,
         videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain,
         showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled,
-        showsVideoCoverStats: Bool = false,
-        visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder,
+        showsVideoCoverStats: Bool = false, visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder,
         commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit,
         commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
     ) {
@@ -54,18 +48,13 @@ struct RootRuntimeSettingsSnapshot: Equatable {
         self.commentBodyCollapseLineLimit = commentBodyCollapseLineLimit
         self.commentInlineReplyExpandThreshold = commentInlineReplyExpandThreshold
     }
-
-    var appTintColor: Color {
-        AppThemeTintColor.color(for: appTintColorHex)
-    }
+    var appTintColor: Color { AppThemeTintColor.color(for: appTintColorHex) }
 }
 
-@MainActor
-final class RootRuntimeSettingsStore: ObservableObject {
+@MainActor final class RootRuntimeSettingsStore: ObservableObject {
     @Published private(set) var snapshot = RootRuntimeSettingsSnapshot()
     private weak var libraryStore: LibraryStore?
     private var cancellable: AnyCancellable?
-
     var isBound: Bool { libraryStore != nil }
     var appearanceMode: AppAppearanceMode { snapshot.appearanceMode }
     var minimizesTabBarOnScroll: Bool { snapshot.minimizesTabBarOnScroll }
@@ -77,11 +66,9 @@ final class RootRuntimeSettingsStore: ObservableObject {
     var showsVideoCoverStats: Bool { snapshot.showsVideoCoverStats }
     var visibleDynamicFeedKinds: [DynamicFeedKind] { snapshot.visibleDynamicFeedKinds }
     var commentInlineReplyExpandThreshold: Int { snapshot.commentInlineReplyExpandThreshold }
-
     func currentSnapshot(fallback libraryStore: LibraryStore) -> RootRuntimeSettingsSnapshot {
         self.libraryStore != nil ? snapshot : RootRuntimeSettingsSnapshot(libraryStore: libraryStore)
     }
-
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
             refresh()
@@ -89,13 +76,9 @@ final class RootRuntimeSettingsStore: ObservableObject {
         }
         self.libraryStore = libraryStore
         refresh()
-        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.refresh()
-            }
+        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() }
         }
     }
-
     private func refresh() {
         guard let libraryStore else { return }
         let next = RootRuntimeSettingsSnapshot(libraryStore: libraryStore)
@@ -107,13 +90,10 @@ final class RootRuntimeSettingsStore: ObservableObject {
 struct DynamicRuntimeSettingsSnapshot: Equatable {
     var dynamicFeedLayoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
-
-    @MainActor
-    init(libraryStore: LibraryStore) {
+    @MainActor init(libraryStore: LibraryStore) {
         self.dynamicFeedLayoutMode = libraryStore.dynamicFeedLayoutMode
         self.visibleDynamicFeedKinds = libraryStore.visibleDynamicFeedKinds
     }
-
     init(
         dynamicFeedLayoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode,
         visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
@@ -123,15 +103,12 @@ struct DynamicRuntimeSettingsSnapshot: Equatable {
     }
 }
 
-@MainActor
-final class DynamicRuntimeSettingsStore: ObservableObject {
+@MainActor final class DynamicRuntimeSettingsStore: ObservableObject {
     @Published private(set) var snapshot: DynamicRuntimeSettingsSnapshot
     private weak var libraryStore: LibraryStore?
     private var cancellable: AnyCancellable?
-
     var dynamicFeedLayoutMode: DynamicFeedLayoutMode { snapshot.dynamicFeedLayoutMode }
     var visibleDynamicFeedKinds: [DynamicFeedKind] { snapshot.visibleDynamicFeedKinds }
-
     init(libraryStore: LibraryStore? = nil) {
         if let libraryStore {
             self.snapshot = DynamicRuntimeSettingsSnapshot(libraryStore: libraryStore)
@@ -140,7 +117,6 @@ final class DynamicRuntimeSettingsStore: ObservableObject {
             self.snapshot = DynamicRuntimeSettingsSnapshot()
         }
     }
-
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
             refresh()
@@ -148,13 +124,9 @@ final class DynamicRuntimeSettingsStore: ObservableObject {
         }
         self.libraryStore = libraryStore
         refresh()
-        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.refresh()
-            }
+        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() }
         }
     }
-
     private func refresh() {
         guard let libraryStore else { return }
         let next = DynamicRuntimeSettingsSnapshot(libraryStore: libraryStore)
@@ -178,14 +150,11 @@ struct HomeRuntimeSettingsSnapshot: Equatable {
     var homeFeedLayout: HomeFeedLayout = LibraryStore.defaultHomeFeedLayout
 }
 
-@MainActor
-final class HomeRuntimeSettingsStore: ObservableObject {
+@MainActor final class HomeRuntimeSettingsStore: ObservableObject {
     @Published private(set) var snapshot = HomeRuntimeSettingsSnapshot()
     private weak var libraryStore: LibraryStore?
     private var cancellable: AnyCancellable?
-
     var homeFeedLayout: HomeFeedLayout { snapshot.homeFeedLayout }
-
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
             refresh()
@@ -193,18 +162,12 @@ final class HomeRuntimeSettingsStore: ObservableObject {
         }
         self.libraryStore = libraryStore
         refresh()
-        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.refresh()
-            }
+        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() }
         }
     }
-
     private func refresh() {
         guard let libraryStore else { return }
-        let next = HomeRuntimeSettingsSnapshot(
-            homeFeedLayout: libraryStore.homeFeedLayout
-        )
+        let next = HomeRuntimeSettingsSnapshot(homeFeedLayout: libraryStore.homeFeedLayout)
         guard next != snapshot else { return }
         snapshot = next
     }
@@ -230,12 +193,10 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var commentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.defaultThreshold
 }
 
-@MainActor
-final class VideoDetailRuntimeSettingsStore: ObservableObject {
+@MainActor final class VideoDetailRuntimeSettingsStore: ObservableObject {
     @Published private(set) var snapshot = VideoDetailRuntimeSettingsSnapshot()
     private weak var libraryStore: LibraryStore?
     private var cancellable: AnyCancellable?
-
     var playerPerformanceOverlayEnabled: Bool { snapshot.playerPerformanceOverlayEnabled }
     var videoRotationFrameReportOverlayEnabled: Bool { snapshot.videoRotationFrameReportOverlayEnabled }
     var pictureInPictureEnabled: Bool { snapshot.pictureInPictureEnabled }
@@ -256,7 +217,6 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
     var usesCustomPlaybackControlsOverlay: Bool { snapshot.usesCustomPlaybackControlsOverlay }
     var commentBodyCollapseLineLimit: Int { snapshot.commentBodyCollapseLineLimit }
     var commentInlineReplyExpandThreshold: Int { snapshot.commentInlineReplyExpandThreshold }
-
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
             refresh()
@@ -264,13 +224,9 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
         }
         self.libraryStore = libraryStore
         refresh()
-        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.refresh()
-            }
+        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() }
         }
     }
-
     private func refresh() {
         guard let libraryStore else { return }
         let next = VideoDetailRuntimeSettingsSnapshot(
@@ -278,20 +234,17 @@ final class VideoDetailRuntimeSettingsStore: ObservableObject {
             videoRotationFrameReportOverlayEnabled: libraryStore.videoRotationFrameReportOverlayEnabled,
             pictureInPictureEnabled: libraryStore.pictureInPictureEnabled,
             autoPictureInPictureOnExitEnabled: libraryStore.autoPictureInPictureOnExitEnabled,
-            appTintColorHex: libraryStore.appTintColorHex,
-            defaultPlaybackRate: libraryStore.defaultPlaybackRate,
+            appTintColorHex: libraryStore.appTintColorHex, defaultPlaybackRate: libraryStore.defaultPlaybackRate,
             showsNetworkDiagnosticsButton: libraryStore.showsVideoDetailNetworkDiagnosticsButton,
             showsPinnedProgressBar: libraryStore.showsVideoDetailPinnedProgressBar,
             preferredVideoQuality: libraryStore.effectivePreferredVideoQuality,
             effectivePlaybackCDNPreference: libraryStore.effectivePlaybackCDNPreference,
-            minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
-            defersVideoDetailSecondaryContent: true,
+            minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll, defersVideoDetailSecondaryContent: true,
             defaultExpandDescriptionEnabled: libraryStore.videoDetailDefaultExpandDescriptionEnabled,
             swipeTabSwitchEnabled: libraryStore.videoDetailSwipeTabSwitchEnabled,
             usesCustomPlaybackControlsOverlay: libraryStore.usesCustomPlaybackControlsOverlay,
             commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,
-            commentInlineReplyExpandThreshold: libraryStore.commentInlineReplyExpandThreshold
-        )
+            commentInlineReplyExpandThreshold: libraryStore.commentInlineReplyExpandThreshold)
         guard next != snapshot else { return }
         snapshot = next
     }
@@ -303,27 +256,20 @@ struct DynamicCommentsRuntimeSettingsSnapshot: Equatable {
     var blockedAtMentionLimit = 0
     var blockedCommentKeywords: [String] = []
     var blockedCommentAuthorMIDs: Set<Int64> = []
-
     var filterPolicy: BiliCommentFilterPolicy {
         BiliCommentFilterPolicy(
-            blocksGoodsComments: blocksGoodsComments,
-            blocksAtOnlyComments: blocksAtOnlyComments,
-            blockedAtMentionLimit: blockedAtMentionLimit,
-            blockedKeywords: blockedCommentKeywords,
-            blockedAuthorMIDs: blockedCommentAuthorMIDs
-        )
+            blocksGoodsComments: blocksGoodsComments, blocksAtOnlyComments: blocksAtOnlyComments,
+            blockedAtMentionLimit: blockedAtMentionLimit, blockedKeywords: blockedCommentKeywords,
+            blockedAuthorMIDs: blockedCommentAuthorMIDs)
     }
 }
 
-@MainActor
-final class DynamicCommentsRuntimeSettingsStore: ObservableObject {
+@MainActor final class DynamicCommentsRuntimeSettingsStore: ObservableObject {
     @Published private(set) var snapshot = DynamicCommentsRuntimeSettingsSnapshot()
     private weak var libraryStore: LibraryStore?
     private var cancellable: AnyCancellable?
-
     var blocksGoodsComments: Bool { snapshot.blocksGoodsComments }
     var filterPolicy: BiliCommentFilterPolicy { snapshot.filterPolicy }
-
     func bind(_ libraryStore: LibraryStore) {
         guard self.libraryStore !== libraryStore else {
             refresh()
@@ -331,13 +277,9 @@ final class DynamicCommentsRuntimeSettingsStore: ObservableObject {
         }
         self.libraryStore = libraryStore
         refresh()
-        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.refresh()
-            }
+        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() }
         }
     }
-
     private func refresh() {
         guard let libraryStore else { return }
         let next = DynamicCommentsRuntimeSettingsSnapshot(
@@ -345,8 +287,7 @@ final class DynamicCommentsRuntimeSettingsStore: ObservableObject {
             blocksAtOnlyComments: libraryStore.blocksAtOnlyComments,
             blockedAtMentionLimit: libraryStore.blockedCommentAtLimit,
             blockedCommentKeywords: libraryStore.blockedCommentKeywords,
-            blockedCommentAuthorMIDs: libraryStore.blockedCommentAuthorMIDs
-        )
+            blockedCommentAuthorMIDs: libraryStore.blockedCommentAuthorMIDs)
         guard next != snapshot else { return }
         snapshot = next
     }

@@ -2,9 +2,7 @@ import SwiftUI
 
 struct PlaybackNetworkBaselineSessionMessageRows: View {
     let session: PlayerPerformanceSession
-
-    @ViewBuilder
-    var body: some View {
+    @ViewBuilder var body: some View {
         PlaybackNetworkOptionalMultilineRow(title: "最近 Seek", value: session.seekMessage)
         PlaybackNetworkOptionalMultilineRow(title: "最近续播验证", value: session.resumeRecoveryMessage)
         PlaybackNetworkOptionalMultilineRow(title: "最近恢复", value: session.seekRecoveryMessage)
@@ -15,9 +13,7 @@ struct PlaybackNetworkBaselineSessionMessageRows: View {
         PlaybackNetworkOptionalMultilineRow(title: "质量补充", value: session.qualitySupplementMessage)
         if !session.timeline.isEmpty {
             PlaybackNetworkDiagnosticMultilineRow(
-                title: "播放时间线",
-                value: session.timeline.suffix(8).map(\.compactDescription).joined(separator: "\n")
-            )
+                title: "播放时间线", value: session.timeline.suffix(8).map(\.compactDescription).joined(separator: "\n"))
         }
     }
 }

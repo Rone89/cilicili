@@ -1,11 +1,9 @@
 import Combine
 import Foundation
 
-@MainActor
-final class VideoDetailDescriptionRenderStore: ObservableObject {
+@MainActor final class VideoDetailDescriptionRenderStore: ObservableObject {
     @Published private var snapshot = VideoDetailDescriptionRenderSnapshot()
     private var deferredSnapshot = VideoDetailDeferredValue<VideoDetailDescriptionRenderSnapshot>()
-
     var videoIdentity: String { snapshot.videoIdentity }
     var titleText: String { snapshot.titleText }
     var owner: VideoOwner? { snapshot.owner }
@@ -21,14 +19,10 @@ final class VideoDetailDescriptionRenderStore: ObservableObject {
     var shareMessage: String { snapshot.shareMessage }
     var isFollowing: Bool { snapshot.isFollowing }
     var isMutatingInteraction: Bool { snapshot.isMutatingInteraction }
-
     func update(_ next: VideoDetailDescriptionRenderSnapshot) {
-        guard let next = deferredSnapshot.submit(next, current: snapshot, isEquivalent: ==) else {
-            return
-        }
+        guard let next = deferredSnapshot.submit(next, current: snapshot, isEquivalent: ==) else { return }
         snapshot = next
     }
-
     func setUpdatesDeferred(_ deferred: Bool) {
         guard let pending = deferredSnapshot.setDeferred(deferred), pending != snapshot else { return }
         snapshot = pending

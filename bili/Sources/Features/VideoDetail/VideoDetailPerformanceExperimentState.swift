@@ -15,21 +15,12 @@ struct VideoDetailPerformanceExperimentSnapshot: Equatable {
     var lastBareSurfaceDurationMilliseconds = 0
     var totalBareSurfaceDurationMilliseconds = 0
     var lastEvent = "运行中"
-
     nonisolated init(
-        directUIKitSurfaceEnabled: Bool = false,
-        narrowPlayerOverlayObservationEnabled: Bool = false,
-        isBareSurfaceTransitionActive: Bool = false,
-        overlayPublishCount: Int = 0,
-        overlayDeferredCount: Int = 0,
-        overlayFlushCount: Int = 0,
-        playerStatePublishCount: Int = 0,
-        settingsStatePublishCount: Int = 0,
-        playerRebindCount: Int = 0,
-        rotationTransitionCount: Int = 0,
-        lastBareSurfaceDurationMilliseconds: Int = 0,
-        totalBareSurfaceDurationMilliseconds: Int = 0,
-        lastEvent: String = "运行中"
+        directUIKitSurfaceEnabled: Bool = false, narrowPlayerOverlayObservationEnabled: Bool = false,
+        isBareSurfaceTransitionActive: Bool = false, overlayPublishCount: Int = 0, overlayDeferredCount: Int = 0,
+        overlayFlushCount: Int = 0, playerStatePublishCount: Int = 0, settingsStatePublishCount: Int = 0,
+        playerRebindCount: Int = 0, rotationTransitionCount: Int = 0, lastBareSurfaceDurationMilliseconds: Int = 0,
+        totalBareSurfaceDurationMilliseconds: Int = 0, lastEvent: String = "运行中"
     ) {
         self.directUIKitSurfaceEnabled = directUIKitSurfaceEnabled
         self.narrowPlayerOverlayObservationEnabled = narrowPlayerOverlayObservationEnabled
@@ -45,27 +36,19 @@ struct VideoDetailPerformanceExperimentSnapshot: Equatable {
         self.totalBareSurfaceDurationMilliseconds = totalBareSurfaceDurationMilliseconds
         self.lastEvent = lastEvent
     }
-
 }
 
-@MainActor
-final class VideoDetailPerformanceExperimentState: ObservableObject {
+@MainActor final class VideoDetailPerformanceExperimentState: ObservableObject {
     @Published private(set) var snapshot: VideoDetailPerformanceExperimentSnapshot
     private var bareSurfaceTransitionBeganAt: Date?
     private var pendingPlayerStatePublishCount = 0
     private var pendingSettingsStatePublishCount = 0
     private var observationCountFlushTask: Task<Void, Never>?
-
-    init(
-        directUIKitSurfaceEnabled: Bool = false,
-        narrowPlayerOverlayObservationEnabled: Bool = false
-    ) {
+    init(directUIKitSurfaceEnabled: Bool = false, narrowPlayerOverlayObservationEnabled: Bool = false) {
         snapshot = VideoDetailPerformanceExperimentSnapshot(
             directUIKitSurfaceEnabled: directUIKitSurfaceEnabled,
-            narrowPlayerOverlayObservationEnabled: narrowPlayerOverlayObservationEnabled
-        )
+            narrowPlayerOverlayObservationEnabled: narrowPlayerOverlayObservationEnabled)
     }
-
     func setBareSurfaceTransitionActive(_ active: Bool) {
         let now = Date()
         update { snapshot in
@@ -76,9 +59,8 @@ final class VideoDetailPerformanceExperimentState: ObservableObject {
                 snapshot.rotationTransitionCount += 1
                 snapshot.lastEvent = "旋转中：冻结叠层刷新"
             } else {
-                let elapsedMilliseconds = bareSurfaceTransitionBeganAt
-                    .map { max(0, Int((now.timeIntervalSince($0) * 1_000).rounded())) }
-                    ?? 0
+                let elapsedMilliseconds =
+                    bareSurfaceTransitionBeganAt.map { max(0, Int((now.timeIntervalSince($0) * 1_000).rounded())) } ?? 0
                 bareSurfaceTransitionBeganAt = nil
                 if elapsedMilliseconds > 0 {
                     snapshot.lastBareSurfaceDurationMilliseconds = elapsedMilliseconds
@@ -88,40 +70,34 @@ final class VideoDetailPerformanceExperimentState: ObservableObject {
             }
         }
     }
-
     func recordOverlayPublish() {
         update { snapshot in
             snapshot.overlayPublishCount += 1
             snapshot.lastEvent = "叠层快照已发布"
         }
     }
-
     func recordOverlayDeferred() {
         update { snapshot in
             snapshot.overlayDeferredCount += 1
             snapshot.lastEvent = "旋转中暂存叠层更新"
         }
     }
-
     func recordOverlayFlush() {
         update { snapshot in
             snapshot.overlayFlushCount += 1
             snapshot.lastEvent = "恢复后合并发布叠层更新"
         }
     }
-
     func recordPlayerStatePublish() {
         guard snapshot.narrowPlayerOverlayObservationEnabled else { return }
         pendingPlayerStatePublishCount += 1
         scheduleObservationCountFlush()
     }
-
     func recordSettingsStatePublish() {
         guard snapshot.narrowPlayerOverlayObservationEnabled else { return }
         pendingSettingsStatePublishCount += 1
         scheduleObservationCountFlush()
     }
-
     func recordPlayerRebind() {
         guard snapshot.narrowPlayerOverlayObservationEnabled else { return }
         update { snapshot in
@@ -129,7 +105,6 @@ final class VideoDetailPerformanceExperimentState: ObservableObject {
             snapshot.lastEvent = "播放器已原位重绑"
         }
     }
-
     private func scheduleObservationCountFlush() {
         guard observationCountFlushTask == nil else { return }
         observationCountFlushTask = Task { @MainActor [weak self] in
@@ -139,7 +114,6 @@ final class VideoDetailPerformanceExperimentState: ObservableObject {
             self.flushObservationCounts()
         }
     }
-
     private func flushObservationCounts() {
         let playerCount = pendingPlayerStatePublishCount
         let settingsCount = pendingSettingsStatePublishCount
@@ -151,15 +125,11 @@ final class VideoDetailPerformanceExperimentState: ObservableObject {
             snapshot.settingsStatePublishCount += settingsCount
         }
     }
-
     private func update(_ transform: (inout VideoDetailPerformanceExperimentSnapshot) -> Void) {
         var next = snapshot
         transform(&next)
         guard next != snapshot else { return }
         snapshot = next
     }
-
-    deinit {
-        observationCountFlushTask?.cancel()
-    }
+    deinit { observationCountFlushTask?.cancel() }
 }

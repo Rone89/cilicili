@@ -1,11 +1,7 @@
 import Foundation
 
-@MainActor
-struct CommentRepliesContentStateActions {
+@MainActor struct CommentRepliesContentStateActions {
     let rootComment: Comment
     let reloadReplies: (Comment) async -> Void
-
-    func reloadRepliesAction() {
-        Task { await reloadReplies(rootComment) }
-    }
+    func reloadRepliesAction() { Task { await reloadReplies(rootComment) } }
 }

@@ -10,7 +10,6 @@ extension VideoDetailViewModel {
             detailLoadElapsedMilliseconds = nil
         }
     }
-
     func applyLoadedNetworkDetail(_ fullDetail: VideoItem, clearsCurrentDetailTask: Bool) {
         detail = detail.mergingFilledValues(from: fullDetail)
         hasResolvedDetailMetadata = true
@@ -25,19 +24,12 @@ extension VideoDetailViewModel {
         beginCloudHistoryResumeFetchIfNeeded()
         schedulePlayURLLoadIfNeeded()
         scheduleUploaderAndInteractionLoadIfNeeded()
-        if clearsCurrentDetailTask {
-            detailLoadingTask = nil
-        }
+        if clearsCurrentDetailTask { detailLoadingTask = nil }
     }
-
     func applyFailedNetworkDetailLoad(_ error: Error, clearsCurrentDetailTask: Bool) {
-        if clearsCurrentDetailTask {
-            detailLoadingTask = nil
-        }
+        if clearsCurrentDetailTask { detailLoadingTask = nil }
         detailLoadElapsedMilliseconds = elapsedMilliseconds(since: detailLoadStartTime)
-        if state != .loaded {
-            state = .failed(error.localizedDescription)
-        }
+        if state != .loaded { state = .failed(error.localizedDescription) }
         hasResolvedDetailMetadata = true
     }
 }

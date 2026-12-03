@@ -1,9 +1,6 @@
 nonisolated struct DynamicCommentListSignature: Equatable {
     let items: [DynamicCommentSignature]
-
-    init(_ comments: [Comment]) {
-        items = comments.map(DynamicCommentSignature.init)
-    }
+    init(_ comments: [Comment]) { items = comments.map(DynamicCommentSignature.init) }
 }
 
 nonisolated struct DynamicCommentSignature: Equatable {
@@ -19,7 +16,6 @@ nonisolated struct DynamicCommentSignature: Equatable {
     let likeState: Int?
     let pictureURLs: [String]
     let replyPreviews: [DynamicCommentReplyPreviewSignature]
-
     init(_ comment: Comment) {
         id = comment.id
         parentID = comment.parentID
@@ -32,9 +28,8 @@ nonisolated struct DynamicCommentSignature: Equatable {
         replyCount = comment.replyCount
         likeState = comment.likeState
         pictureURLs = (comment.content?.pictures ?? []).map(\.url)
-        replyPreviews = (comment.replies ?? [])
-            .prefix(CommentInlineReplyExpandPolicy.maximumEmbeddedPreviewCount)
-            .map(DynamicCommentReplyPreviewSignature.init)
+        replyPreviews = (comment.replies ?? []).prefix(CommentInlineReplyExpandPolicy.maximumEmbeddedPreviewCount).map(
+            DynamicCommentReplyPreviewSignature.init)
     }
 }
 
@@ -42,7 +37,6 @@ nonisolated struct DynamicCommentReplyPreviewSignature: Equatable {
     let id: Int
     let authorName: String?
     let message: String?
-
     init(_ comment: Comment) {
         id = comment.id
         authorName = comment.member?.uname

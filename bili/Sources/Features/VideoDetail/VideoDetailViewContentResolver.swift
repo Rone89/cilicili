@@ -28,157 +28,93 @@ struct VideoDetailViewContentResolver: View {
     @State private var danmakuToastTask: Task<Void, Never>?
     @StateObject private var commentComposerDrafts = RichCommentDraftStore()
     @StateObject private var splitColumnOverlay = VideoDetailSplitColumnOverlayController()
-
     var body: some View {
         VideoDetailShellRepresentable(
-            seedVideo: seedVideo,
-            viewModel: viewModel,
-            runtimeSettings: runtimeSettings,
-            selectedContentTab: $selectedContentTab,
-            sheetRoute: $sheetRoute,
-            hidesSystemChrome: $hidesSystemChrome,
+            seedVideo: seedVideo, viewModel: viewModel, runtimeSettings: runtimeSettings,
+            selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute, hidesSystemChrome: $hidesSystemChrome,
             hidesBottomToolbarForInlineOverlay: $hidesBottomToolbarForInlineOverlay,
             usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
             isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
-            isShowingDanmakuSettings: $isShowingDanmakuSettings,
-            isShowingFavoriteFolders: $isShowingFavoriteFolders,
-            isShowingCoinPicker: $isShowingCoinPicker,
-            isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
-            collapsedHeaderBridge: collapsedHeaderBridge,
-            splitColumnOverlay: splitColumnOverlay,
-            submitReply: videoCommentSubmitAction,
-            onOpenCommentComposer: openCommentComposer(for:),
-            onOpenDanmakuComposer: openDanmakuComposer,
-            onNavigateBack: onNavigateBack
-        )
-        .ignoresSafeArea()
-        .onChange(of: danmakuComposerRequestID) { _, _ in
-            openDanmakuComposer()
-        }
-        .onChange(of: viewModel.transientFeedbackToast) { _, toast in
+            isShowingDanmakuSettings: $isShowingDanmakuSettings, isShowingFavoriteFolders: $isShowingFavoriteFolders,
+            isShowingCoinPicker: $isShowingCoinPicker, isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
+            collapsedHeaderBridge: collapsedHeaderBridge, splitColumnOverlay: splitColumnOverlay,
+            submitReply: videoCommentSubmitAction, onOpenCommentComposer: openCommentComposer(for:),
+            onOpenDanmakuComposer: openDanmakuComposer, onNavigateBack: onNavigateBack
+        ).ignoresSafeArea().onChange(of: danmakuComposerRequestID) { _, _ in openDanmakuComposer() }.onChange(
+            of: viewModel.transientFeedbackToast
+        ) { _, toast in
             guard let toast else { return }
             showDanmakuToast(toast.message)
-        }
-        .overlay(alignment: .top) {
+        }.overlay(alignment: .top) {
             if let danmakuToastMessage {
-                Text(danmakuToastMessage)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .biliGlassEffect(interactive: false, in: Capsule())
-                    .padding(.top, 58)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("video.detail.danmaku.toast")
+                Text(danmakuToastMessage).font(.footnote.weight(.medium)).foregroundStyle(.primary).padding(
+                    .horizontal, 14
+                ).padding(.vertical, 8).biliGlassEffect(interactive: false, in: Capsule()).padding(.top, 58).transition(
+                    .move(edge: .top).combined(with: .opacity)
+                ).allowsHitTesting(false).accessibilityIdentifier("video.detail.danmaku.toast")
             }
-        }
-        .animation(.snappy(duration: 0.22), value: danmakuToastMessage)
-        .alert(
+        }.animation(.snappy(duration: 0.22), value: danmakuToastMessage).alert(
             "无法发送弹幕",
             isPresented: Binding(
-                get: { danmakuBlockedAlertMessage != nil },
-                set: { if !$0 { danmakuBlockedAlertMessage = nil } }
-            )
+                get: { danmakuBlockedAlertMessage != nil }, set: { if !$0 { danmakuBlockedAlertMessage = nil } })
         ) {
-            Button("好", role: .cancel) {
-                danmakuBlockedAlertMessage = nil
-            }
+            Button("好", role: .cancel) { danmakuBlockedAlertMessage = nil }
         } message: {
             Text(danmakuBlockedAlertMessage ?? "")
-        }
-        .videoDetailSheets(
-            viewModel: viewModel,
-            libraryStore: dependencies.libraryStore,
-            splitColumnOverlay: splitColumnOverlay,
+        }.videoDetailSheets(
+            viewModel: viewModel, libraryStore: dependencies.libraryStore, splitColumnOverlay: splitColumnOverlay,
             sheetState: VideoDetailSheetState(
-                route: $sheetRoute,
-                isShowingFavoriteFolders: $isShowingFavoriteFolders,
-                isShowingCoinPicker: $isShowingCoinPicker,
-                isShowingDanmakuSettings: $isShowingDanmakuSettings,
-                isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics
-            ),
-            submitReply: videoCommentSubmitAction,
+                route: $sheetRoute, isShowingFavoriteFolders: $isShowingFavoriteFolders,
+                isShowingCoinPicker: $isShowingCoinPicker, isShowingDanmakuSettings: $isShowingDanmakuSettings,
+                isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics), submitReply: videoCommentSubmitAction,
             submitReplyWithMetadata: videoCommentSubmitWithMetadataAction
-        )
-        .commentActionModals(
-            coordinator: viewModel.commentActionCoordinator,
-            libraryStore: dependencies.libraryStore,
+        ).commentActionModals(
+            coordinator: viewModel.commentActionCoordinator, libraryStore: dependencies.libraryStore,
             onToast: showDanmakuToast
-        )
-        .background {
+        ).background {
             ZStack {
                 RichCommentComposerPresenter(
-                    target: $commentComposerTarget,
-                    draft: commentComposerDraftBinding,
-                    api: dependencies.api,
+                    target: $commentComposerTarget, draft: commentComposerDraftBinding, api: dependencies.api,
                     horizontalPadding: dependencies.libraryStore.standardPageHorizontalInset,
                     contentTarget: CommentLikeTarget(
-                        oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: ""
-                    ),
+                        oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: ""),
                     extras: viewModel.makeRichCommentComposerExtras(),
                     submit: { target, message, pictures in
-                        try await submitComment(
-                            target: target,
-                            message: message,
-                            pictures: pictures,
-                            metadata: .empty
-                        )
+                        try await submitComment(target: target, message: message, pictures: pictures, metadata: .empty)
                     },
                     submitWithMetadata: { target, message, pictures, metadata in
                         try await submitComment(
-                            target: target,
-                            message: message,
-                            pictures: pictures,
-                            metadata: metadata
-                        )
-                    }
-                )
-
+                            target: target, message: message, pictures: pictures, metadata: metadata)
+                    })
                 VideoDetailDanmakuComposerPresenter(
-                    target: $danmakuComposerTarget,
-                    style: danmakuSendStyleBinding,
+                    target: $danmakuComposerTarget, style: danmakuSendStyleBinding,
                     initialDraft: viewModel.danmakuDraft(for: danmakuComposerTarget?.cid ?? viewModel.selectedCID),
-                    isVIPAccount: sessionStore.isInteractionAccountVIP,
-                    isLoggedIn: sessionStore.isLoggedIn,
+                    isVIPAccount: sessionStore.isInteractionAccountVIP, isLoggedIn: sessionStore.isLoggedIn,
                     horizontalPadding: dependencies.libraryStore.standardPageHorizontalInset,
                     onDraftChange: { text in
                         viewModel.updateDanmakuDraft(text, for: danmakuComposerTarget?.cid ?? viewModel.selectedCID)
                     },
                     onSubmit: { message, style in
-                        let progress = danmakuComposerTarget?.progressMilliseconds
+                        let progress =
+                            danmakuComposerTarget?.progressMilliseconds
                             ?? max(0, Int(((viewModel.stablePlayerViewModel?.currentTime ?? 0) * 1_000).rounded()))
                         _ = try await viewModel.sendVideoDanmaku(
-                            message: message,
-                            progressMilliseconds: progress,
-                            style: style
-                        )
-                    },
-                    onDismiss: handleDanmakuComposerDismiss
-                )
-            }
-            .environment(\.videoDetailSplitColumnOverlay, splitColumnOverlay)
-            .allowsHitTesting(false)
-        }
-        .onDisappear {
+                            message: message, progressMilliseconds: progress, style: style)
+                    }, onDismiss: handleDanmakuComposerDismiss)
+            }.environment(\.videoDetailSplitColumnOverlay, splitColumnOverlay).allowsHitTesting(false)
+        }.onDisappear {
             danmakuToastTask?.cancel()
             danmakuToastTask = nil
-        }
-        .task(id: "\(viewModel.detail.aid ?? 0)-\(libraryStore.accountFavoriteChangeRevision)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.accountConfigurationVersion)") {
-            await viewModel.loadFavoriteFoldersForCurrentVideo(forceRefresh: true)
-        }
-        .task(id: commentAnchorTaskID) {
+        }.task(
+            id:
+                "\(viewModel.detail.aid ?? 0)-\(libraryStore.accountFavoriteChangeRevision)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.accountConfigurationVersion)"
+        ) { await viewModel.loadFavoriteFoldersForCurrentVideo(forceRefresh: true) }.task(id: commentAnchorTaskID) {
             await presentPendingCommentIfPossible()
         }
     }
-
     private var danmakuSendStyleBinding: Binding<DanmakuSendStylePreference> {
-        Binding(
-            get: { libraryStore.danmakuSendStyle },
-            set: { libraryStore.setDanmakuSendStyle($0) }
-        )
+        Binding(get: { libraryStore.danmakuSendStyle }, set: { libraryStore.setDanmakuSendStyle($0) })
     }
-
     private func openDanmakuComposer() {
         guard danmakuComposerTarget == nil else { return }
         guard !viewModel.isVideoListenModeEnabled else { return }
@@ -190,33 +126,19 @@ struct VideoDetailViewContentResolver: View {
         let player = viewModel.stablePlayerViewModel
         let wasPlaying = player?.isPlaying == true
         let progressMilliseconds = max(0, Int(((player?.currentTime ?? 0) * 1_000).rounded()))
-        if wasPlaying {
-            player?.pause()
-        }
+        if wasPlaying { player?.pause() }
         danmakuComposerTarget = VideoDetailDanmakuComposerTarget(
-            cid: cid,
-            bvid: viewModel.detail.bvid,
-            progressMilliseconds: progressMilliseconds,
-            wasPlayingBeforeOpen: wasPlaying
-        )
+            cid: cid, bvid: viewModel.detail.bvid, progressMilliseconds: progressMilliseconds,
+            wasPlayingBeforeOpen: wasPlaying)
     }
-
-    private func handleDanmakuComposerDismiss(
-        _ dismissedTarget: VideoDetailDanmakuComposerTarget,
-        didSend: Bool
-    ) {
-        if dismissedTarget.wasPlayingBeforeOpen {
-            viewModel.stablePlayerViewModel?.play()
-        }
+    private func handleDanmakuComposerDismiss(_ dismissedTarget: VideoDetailDanmakuComposerTarget, didSend: Bool) {
+        if dismissedTarget.wasPlayingBeforeOpen { viewModel.stablePlayerViewModel?.play() }
         if didSend {
             let isLandscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
-            let message = (!isLandscape && libraryStore.danmakuSettings.hidesInPortrait)
-                ? "弹幕已发送（竖屏已开启隐藏弹幕）"
-                : "弹幕已发送"
+            let message = (!isLandscape && libraryStore.danmakuSettings.hidesInPortrait) ? "弹幕已发送（竖屏已开启隐藏弹幕）" : "弹幕已发送"
             showDanmakuToast(message)
         }
     }
-
     private func showDanmakuToast(_ message: String) {
         danmakuToastTask?.cancel()
         danmakuToastMessage = message
@@ -227,7 +149,6 @@ struct VideoDetailViewContentResolver: View {
             danmakuToastTask = nil
         }
     }
-
     private func openCommentComposer(for comment: Comment?) {
         guard viewModel.commentTarget != nil else { return }
         if let control = viewModel.commentListState.subjectControl, control.inputDisable {
@@ -236,86 +157,49 @@ struct VideoDetailViewContentResolver: View {
         }
         commentComposerTarget = comment.map { .reply(root: $0, parent: $0) } ?? .dynamic
     }
-
     private var videoCommentSubmitAction:
-        (
-            DynamicCommentComposerTarget,
-            String,
-            [DynamicCommentImage]?
-        ) async throws -> Void
+        (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
     {
         { target, message, pictures in
             try await submitComment(target: target, message: message, pictures: pictures, metadata: .empty)
         }
     }
-
     private var videoCommentSubmitWithMetadataAction:
-        (
-            DynamicCommentComposerTarget,
-            String,
-            [DynamicCommentImage]?,
-            RichCommentSubmissionMetadata
-        ) async throws -> Void
+        (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws ->
+            Void
     {
         { target, message, pictures, metadata in
             try await submitComment(target: target, message: message, pictures: pictures, metadata: metadata)
         }
     }
-
-    private func commentComposerDraftBinding(
-        for target: DynamicCommentComposerTarget
-    ) -> Binding<RichCommentDraft> {
+    private func commentComposerDraftBinding(for target: DynamicCommentComposerTarget) -> Binding<RichCommentDraft> {
         commentComposerDrafts.binding(for: target)
     }
-
     private func submitComment(
-        target composerTarget: DynamicCommentComposerTarget,
-        message: String,
-        pictures: [DynamicCommentImage]?,
+        target composerTarget: DynamicCommentComposerTarget, message: String, pictures: [DynamicCommentImage]?,
         metadata: RichCommentSubmissionMetadata
     ) async throws {
         try await viewModel.submitCommentDraft(
-            target: composerTarget,
-            message: message,
-            pictures: pictures,
-            metadata: metadata
-        )
+            target: composerTarget, message: message, pictures: pictures, metadata: metadata)
     }
-
     private var commentAnchorTaskID: String {
         guard let pendingCommentAnchor else { return "none" }
         return [
-            String(pendingCommentAnchor.rootID),
-            pendingCommentAnchor.secondaryID.map(String.init) ?? "-",
+            String(pendingCommentAnchor.rootID), pendingCommentAnchor.secondaryID.map(String.init) ?? "-",
             viewModel.commentTarget?.contextKey ?? "pending-detail",
         ].joined(separator: "|")
     }
-
-    @MainActor
-    private func presentPendingCommentIfPossible() async {
-        guard let pendingCommentAnchor,
-            viewModel.commentTarget != nil
-        else {
-            return
-        }
-
+    @MainActor private func presentPendingCommentIfPossible() async {
+        guard let pendingCommentAnchor, viewModel.commentTarget != nil else { return }
         let anchor = pendingCommentAnchor
         let loadedThread = await viewModel.loadCommentRoot(for: anchor)
-        guard !Task.isCancelled,
-            self.pendingCommentAnchor == anchor
-        else {
-            return
-        }
-
+        guard !Task.isCancelled, self.pendingCommentAnchor == anchor else { return }
         self.pendingCommentAnchor = nil
         selectedContentTab = .comments
         guard let loadedThread else { return }
         sheetRoute = .commentThread(
             VideoDetailCommentThreadSheetPresentation(
-                rootComment: loadedThread.rootComment,
-                secondaryID: loadedThread.focusedReplyID
-            )
-        )
+                rootComment: loadedThread.rootComment, secondaryID: loadedThread.focusedReplyID))
     }
 }
 
@@ -326,26 +210,15 @@ struct VideoDetailInitialContentResolver: View {
     @Binding var selectedContentTab: VideoDetailContentTab
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
     let lifecycleActions: VideoDetailViewContentLifecycleActions
-
     var body: some View {
-        initialContent
-            .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar)
-            .task { lifecycleActions.configureInitialViewModelIfNeeded() }
+        initialContent.playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task {
+            lifecycleActions.configureInitialViewModelIfNeeded()
+        }
     }
-
     private var initialContent: some View {
         VideoDetailInitialContent(
-            seedVideo: seedVideo,
-            selectedContentTab: $selectedContentTab,
-            runtimeSettings: runtimeSettings
-        )
-        .environment(
-            \.videoDetailStandardHorizontalInset,
-            dependencies.libraryStore.standardPageHorizontalInset
-        )
-        .environment(
-            \.videoDetailActionButtonStyle,
-            dependencies.libraryStore.videoDetailActionButtonStyle
-        )
+            seedVideo: seedVideo, selectedContentTab: $selectedContentTab, runtimeSettings: runtimeSettings
+        ).environment(\.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset)
+            .environment(\.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)
     }
 }

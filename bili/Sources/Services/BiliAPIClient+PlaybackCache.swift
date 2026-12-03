@@ -4,24 +4,15 @@ import QuartzCore
 
 extension BiliAPIClient {
     nonisolated func logPlayURLStage(
-        _ stage: String,
-        bvid: String,
-        cid: Int,
-        start: CFTimeInterval,
-        data: PlayURLData? = nil,
-        error: Error? = nil
+        _ stage: String, bvid: String, cid: Int, start: CFTimeInterval, data: PlayURLData? = nil, error: Error? = nil
     ) {
         let elapsed = PlayerMetricsLog.elapsedMilliseconds(since: start)
         let variants = data?.playVariants ?? []
         let playableVariants = variants.filter(\.isPlayable)
-        let qualities =
-            playableVariants
-            .map { "\($0.quality)\($0.audioURL == nil ? "p" : "d")" }
-            .joined(separator: ",")
+        let qualities = playableVariants.map { "\($0.quality)\($0.audioURL == nil ? "p" : "d")" }.joined(separator: ",")
         let qualitySummary = qualities.isEmpty ? "-" : qualities
         let rawSummary = data?.rawPlayURLSummary ?? "-"
         let errorMessage = error?.localizedDescription ?? ""
-
         if error != nil {
             PlayerMetricsLog.logger.error(
                 "playURLStage stage=\(stage, privacy: .public) bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) elapsedMs=\(elapsed, format: .fixed(precision: 1), privacy: .public) error=\(errorMessage, privacy: .public)"
@@ -32,60 +23,27 @@ extension BiliAPIClient {
             )
         }
     }
-
-    func clearCachedPlayURLFailures(bvid: String) async {
-        await state.clearPlayURLFailuresAndTasks(containing: bvid)
-    }
-
+    func clearCachedPlayURLFailures(bvid: String) async { await state.clearPlayURLFailuresAndTasks(containing: bvid) }
     func clearPlaybackPerformanceTestState(bvid: String) async {
         await state.clearPlayURLFailuresAndTasks(containing: bvid)
         await state.clearVideoDetailTasks(containing: bvid)
     }
-
     func cachedPlayablePlayURLFallback(bvid: String, cid: Int) async -> PlayURLData? {
         let context = await playbackAPIRequestContext()
         let scope = PlayURLCacheLoginScope(
-            isLoggedIn: context.isLoggedIn,
-            userMID: context.currentUserMID,
-            guestModeEnabled: context.guestModeEnabled,
-            credentialVersion: context.playbackCredentialVersion
-        )
-        guard
-            let data = await playURLCache.playableFallback(
-                bvid: bvid,
-                cid: cid,
-                platform: nil,
-                scope: scope
-            )
-        else { return nil }
-        return await applyingConfiguredHistoryAccount(
-            to: data,
-            playbackUserMID: context.currentUserMID
-        )
+            isLoggedIn: context.isLoggedIn, userMID: context.currentUserMID, guestModeEnabled: context.guestModeEnabled,
+            credentialVersion: context.playbackCredentialVersion)
+        guard let data = await playURLCache.playableFallback(bvid: bvid, cid: cid, platform: nil, scope: scope) else {
+            return nil
+        }
+        return await applyingConfiguredHistoryAccount(to: data, playbackUserMID: context.currentUserMID)
     }
-
-    func cachedPlayURL(
-        for key: PlayURLCacheKey,
-        scope: PlayURLCacheLoginScope,
-        requiredQuality: Int
-    ) async -> PlayURLData? {
-        await playURLCache.value(
-            for: key,
-            scope: scope,
-            requiredQuality: requiredQuality
-        )
-    }
-
+    func cachedPlayURL(for key: PlayURLCacheKey, scope: PlayURLCacheLoginScope, requiredQuality: Int) async
+        -> PlayURLData?
+    { await playURLCache.value(for: key, scope: scope, requiredQuality: requiredQuality) }
     func fetchPlayURLWithPendingRequest(
-        cacheKey: PlayURLCacheKey,
-        scope: PlayURLCacheLoginScope,
-        bvid: String,
-        cid: Int,
-        requestedQuality: Int,
-        source: String,
-        cachePlatform: String,
-        isStartup: Bool,
-        operation: @escaping () async throws -> PlayURLData
+        cacheKey: PlayURLCacheKey, scope: PlayURLCacheLoginScope, bvid: String, cid: Int, requestedQuality: Int,
+        source: String, cachePlatform: String, isStartup: Bool, operation: @escaping () async throws -> PlayURLData
     ) async throws -> PlayURLData {
         let coordinatorStart = CACurrentMediaTime()
         let pendingKey = PendingPlayURLRequestKey(cacheKey: cacheKey, scope: scope)
@@ -94,18 +52,10 @@ extension BiliAPIClient {
                 "playURLRequestJoined source=\(source, privacy: .public) bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) qn=\(requestedQuality, privacy: .public)"
             )
             return try await awaitPendingPlayURLRequest(
-                existingRequest.task,
-                role: "joined",
-                source: source,
-                bvid: bvid,
-                cid: cid,
-                requestID: existingRequest.id,
-                requestedQuality: requestedQuality,
-                isStartup: isStartup,
-                coordinatorStart: coordinatorStart
-            )
+                existingRequest.task, role: "joined", source: source, bvid: bvid, cid: cid,
+                requestID: existingRequest.id, requestedQuality: requestedQuality, isStartup: isStartup,
+                coordinatorStart: coordinatorStart)
         }
-
         let requestID = UUID()
         let startGate = PendingPlayURLRequestStartGate()
         let task = Task<PlayURLData, Error>(priority: .userInitiated) {
@@ -117,32 +67,19 @@ extension BiliAPIClient {
                 if data.hasPlayableMediaQuality(requestedQuality) {
                     storageKey = cacheKey
                 } else if let actualQuality = Self.startupCandidateQuality(
-                    in: data,
-                    requestedQuality: requestedQuality
-                ), actualQuality < requestedQuality {
-                    if isStartup,
-                        PiliPlusStylePlayURLSelectionExperiment.stored(),
+                    in: data, requestedQuality: requestedQuality), actualQuality < requestedQuality
+                {
+                    if isStartup, PiliPlusStylePlayURLSelectionExperiment.stored(),
                         Self.canUseUnavailablePreferredStartupFallback(
-                            data,
-                            requestedQuality: requestedQuality,
-                            isAuthoritativeSource: true
-                        )
+                            data, requestedQuality: requestedQuality, isAuthoritativeSource: true)
                     {
                         storageKey = cacheKey
                     } else {
                         storageKey = PlayURLCacheKey(
-                            bvid: bvid,
-                            cid: cid,
-                            requestedQuality: actualQuality,
-                            audioLanguage: cacheKey.audioLanguage,
-                            fnval: cacheKey.fnval,
-                            fnver: cacheKey.fnver,
+                            bvid: bvid, cid: cid, requestedQuality: actualQuality,
+                            audioLanguage: cacheKey.audioLanguage, fnval: cacheKey.fnval, fnver: cacheKey.fnver,
                             platform: Self.playURLCachePlatform(
-                                cachePlatform,
-                                requestedQuality: actualQuality,
-                                isStartup: isStartup
-                            )
-                        )
+                                cachePlatform, requestedQuality: actualQuality, isStartup: isStartup))
                     }
                 } else {
                     storageKey = cacheKey
@@ -163,146 +100,68 @@ extension BiliAPIClient {
                 "playURLRequestJoinedAfterRace source=\(source, privacy: .public) bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) qn=\(requestedQuality, privacy: .public)"
             )
             return try await awaitPendingPlayURLRequest(
-                existingRequest.task,
-                role: "raceJoined",
-                source: source,
-                bvid: bvid,
-                cid: cid,
-                requestID: existingRequest.id,
-                requestedQuality: requestedQuality,
-                isStartup: isStartup,
-                coordinatorStart: coordinatorStart
-            )
+                existingRequest.task, role: "raceJoined", source: source, bvid: bvid, cid: cid,
+                requestID: existingRequest.id, requestedQuality: requestedQuality, isStartup: isStartup,
+                coordinatorStart: coordinatorStart)
         }
-
         await startGate.open()
         return try await awaitPendingPlayURLRequest(
-            task,
-            role: "owner",
-            source: source,
-            bvid: bvid,
-            cid: cid,
-            requestID: requestID,
-            requestedQuality: requestedQuality,
-            isStartup: isStartup,
-            coordinatorStart: coordinatorStart
-        )
+            task, role: "owner", source: source, bvid: bvid, cid: cid, requestID: requestID,
+            requestedQuality: requestedQuality, isStartup: isStartup, coordinatorStart: coordinatorStart)
     }
-
     private func awaitPendingPlayURLRequest(
-        _ task: Task<PlayURLData, Error>,
-        role: String,
-        source: String,
-        bvid: String,
-        cid: Int,
-        requestID: UUID,
-        requestedQuality: Int,
-        isStartup: Bool,
-        coordinatorStart: CFTimeInterval
+        _ task: Task<PlayURLData, Error>, role: String, source: String, bvid: String, cid: Int, requestID: UUID,
+        requestedQuality: Int, isStartup: Bool, coordinatorStart: CFTimeInterval
     ) async throws -> PlayURLData {
         let lookupMilliseconds = Int(PlayerMetricsLog.elapsedMilliseconds(since: coordinatorStart).rounded())
         let waitStart = CACurrentMediaTime()
         do {
             let data = try await Self.awaitSharedTask(task)
             recordPendingPlayURLRequestDiagnostic(
-                role: role,
-                source: source,
-                bvid: bvid,
-                cid: cid,
-                requestID: requestID,
-                requestedQuality: requestedQuality,
-                isStartup: isStartup,
-                result: "success",
-                lookupMilliseconds: lookupMilliseconds,
-                waitStart: waitStart,
-                coordinatorStart: coordinatorStart
-            )
+                role: role, source: source, bvid: bvid, cid: cid, requestID: requestID,
+                requestedQuality: requestedQuality, isStartup: isStartup, result: "success",
+                lookupMilliseconds: lookupMilliseconds, waitStart: waitStart, coordinatorStart: coordinatorStart)
             return data
         } catch {
             let result =
-                error is CancellationError
-                    || (error as? URLError)?.code == .cancelled
-                ? "cancelled"
-                : "failure"
+                error is CancellationError || (error as? URLError)?.code == .cancelled ? "cancelled" : "failure"
             recordPendingPlayURLRequestDiagnostic(
-                role: role,
-                source: source,
-                bvid: bvid,
-                cid: cid,
-                requestID: requestID,
-                requestedQuality: requestedQuality,
-                isStartup: isStartup,
-                result: result,
-                lookupMilliseconds: lookupMilliseconds,
-                waitStart: waitStart,
-                coordinatorStart: coordinatorStart
-            )
+                role: role, source: source, bvid: bvid, cid: cid, requestID: requestID,
+                requestedQuality: requestedQuality, isStartup: isStartup, result: result,
+                lookupMilliseconds: lookupMilliseconds, waitStart: waitStart, coordinatorStart: coordinatorStart)
             throw error
         }
     }
-
     private func recordPendingPlayURLRequestDiagnostic(
-        role: String,
-        source: String,
-        bvid: String,
-        cid: Int,
-        requestID: UUID,
-        requestedQuality: Int,
-        isStartup: Bool,
-        result: String,
-        lookupMilliseconds: Int,
-        waitStart: CFTimeInterval,
-        coordinatorStart: CFTimeInterval
+        role: String, source: String, bvid: String, cid: Int, requestID: UUID, requestedQuality: Int, isStartup: Bool,
+        result: String, lookupMilliseconds: Int, waitStart: CFTimeInterval, coordinatorStart: CFTimeInterval
     ) {
         guard isStartup else { return }
         let waitMilliseconds = Int(PlayerMetricsLog.elapsedMilliseconds(since: waitStart).rounded())
         let totalMilliseconds = Int(PlayerMetricsLog.elapsedMilliseconds(since: coordinatorStart).rounded())
         let message =
             "playURLPending source=\(source) role=\(role) request=\(requestID.uuidString.prefix(8)) cid=\(cid) result=\(result) q=\(requestedQuality) lookup=\(lookupMilliseconds)ms wait=\(waitMilliseconds)ms total=\(totalMilliseconds)ms"
-        Task(priority: .utility) { [self] in
-            await recordStartupSchedulerMessage(message, bvid: bvid)
-        }
+        Task(priority: .utility) { [self] in await recordStartupSchedulerMessage(message, bvid: bvid) }
     }
-
-    func hasCachedStartupPlayURL(
-        bvid: String,
-        cid: Int,
-        preferredQuality: Int? = nil
-    ) async -> Bool {
+    func hasCachedStartupPlayURL(bvid: String, cid: Int, preferredQuality: Int? = nil) async -> Bool {
         let context = await playbackAPIRequestContext()
         let configuredQuality = preferredQuality ?? context.effectivePreferredVideoQuality
         let requestedQuality = configuredQuality ?? LibraryStore.defaultPreferredVideoQuality
         let key = PlayURLCacheKey(
-            bvid: bvid,
-            cid: cid,
-            requestedQuality: requestedQuality,
-            audioLanguage: "default",
-            fnval: "4048",
+            bvid: bvid, cid: cid, requestedQuality: requestedQuality, audioLanguage: "default", fnval: "4048",
             fnver: "0",
             platform: Self.playURLCachePlatform(
-                context.playbackStreamSourcePreference.cachePlatform,
-                requestedQuality: requestedQuality,
-                isStartup: true
-            )
-        )
+                context.playbackStreamSourcePreference.cachePlatform, requestedQuality: requestedQuality,
+                isStartup: true))
         let scope = PlayURLCacheLoginScope(
-            isLoggedIn: context.isLoggedIn,
-            userMID: context.currentUserMID,
-            guestModeEnabled: context.guestModeEnabled,
-            credentialVersion: context.playbackCredentialVersion
-        )
+            isLoggedIn: context.isLoggedIn, userMID: context.currentUserMID, guestModeEnabled: context.guestModeEnabled,
+            credentialVersion: context.playbackCredentialVersion)
         return await playURLCache.contains(
-            key,
-            scope: scope,
-            requiredQuality: requestedQuality,
-            allowsVerifiedLowerQualityFallback: PiliPlusStylePlayURLSelectionExperiment.stored()
-        )
+            key, scope: scope, requiredQuality: requestedQuality,
+            allowsVerifiedLowerQualityFallback: PiliPlusStylePlayURLSelectionExperiment.stored())
     }
-
     nonisolated static func playURLCachePlatform(
-        _ basePlatform: String,
-        requestedQuality: Int?,
-        isStartup: Bool = false
+        _ basePlatform: String, requestedQuality: Int?, isStartup: Bool = false
     ) -> String {
         let base = isStartup ? "startup-\(basePlatform)" : basePlatform
         let selectionStrategy: String
@@ -313,7 +172,6 @@ extension BiliAPIClient {
         }
         return "\(base)-\(selectionStrategy)-\(playURLCodecCachePolicyToken(requestedQuality: requestedQuality))"
     }
-
     nonisolated static func playURLCodecCachePolicyToken(requestedQuality: Int?) -> String {
         let preference = VideoCodecPreference.stored()
         let policy: String
@@ -326,25 +184,12 @@ extension BiliAPIClient {
         }
         return "codec-\(preference.rawValue)-\(policy)"
     }
-
     func runCachedPlayURLStage(
-        _ stage: String,
-        bvid: String,
-        cid: Int,
-        qn: Int,
-        cookieMode: String,
-        credentialVersion: Int,
-        start: CFTimeInterval,
-        operation: @escaping () async throws -> PlayURLData
+        _ stage: String, bvid: String, cid: Int, qn: Int, cookieMode: String, credentialVersion: Int,
+        start: CFTimeInterval, operation: @escaping () async throws -> PlayURLData
     ) async throws -> PlayURLData {
         let cacheKey = Self.playURLFailureCacheKey(
-            stage: stage,
-            bvid: bvid,
-            cid: cid,
-            qn: qn,
-            cookieMode: cookieMode,
-            credentialVersion: credentialVersion
-        )
+            stage: stage, bvid: bvid, cid: cid, qn: qn, cookieMode: cookieMode, credentialVersion: credentialVersion)
         if let cachedFailure = await state.cachedPlayURLFailure(for: cacheKey) {
             logPlayURLStage("\(stage)CachedFailure", bvid: bvid, cid: cid, start: start, error: cachedFailure)
             throw cachedFailure
@@ -353,7 +198,6 @@ extension BiliAPIClient {
             logPlayURLStage("\(stage)Joined", bvid: bvid, cid: cid, start: start)
             return try await Self.awaitSharedTask(existingTask.task)
         }
-
         let requestID = UUID()
         let startGate = PendingPlayURLRequestStartGate()
         let task = Task<PlayURLData, Error>(priority: .userInitiated) {
@@ -381,37 +225,21 @@ extension BiliAPIClient {
         }
         return try await Self.awaitSharedTask(task)
     }
-
     nonisolated static func playURLFailureCacheKey(
-        stage: String,
-        bvid: String,
-        cid: Int,
-        qn: Int,
-        cookieMode: String,
-        credentialVersion: Int
-    ) -> String {
-        "\(stage)|\(bvid)|\(cid)|\(qn)|\(cookieMode)|credential=\(credentialVersion)"
-    }
-
+        stage: String, bvid: String, cid: Int, qn: Int, cookieMode: String, credentialVersion: Int
+    ) -> String { "\(stage)|\(bvid)|\(cid)|\(qn)|\(cookieMode)|credential=\(credentialVersion)" }
     nonisolated static func cacheablePlayURLFailure(_ error: Error) -> BiliAPIError? {
         guard !(error is CancellationError), let biliError = error as? BiliAPIError else { return nil }
-
         switch biliError {
-        case .api(let code, _) where code == -351:
-            return biliError
-        default:
-            return nil
+        case .api(let code, _) where code == -351: return biliError
+        default: return nil
         }
     }
-
     nonisolated static func playURLFailureTTL(for error: BiliAPIError) -> CFTimeInterval {
         switch error {
-        case .api(let code, _) where code == -351:
-            return 45
-        case .emptyPlayURL:
-            return 10
-        default:
-            return 6
+        case .api(let code, _) where code == -351: return 45
+        case .emptyPlayURL: return 10
+        default: return 6
         }
     }
 }
@@ -419,25 +247,17 @@ extension BiliAPIClient {
 private actor PendingPlayURLRequestStartGate {
     private var isOpen = false
     private var waiters = [CheckedContinuation<Void, Never>]()
-
     func wait() async {
         guard !isOpen else { return }
         await withCheckedContinuation { continuation in
-            if isOpen {
-                continuation.resume()
-            } else {
-                waiters.append(continuation)
-            }
+            if isOpen { continuation.resume() } else { waiters.append(continuation) }
         }
     }
-
     func open() {
         guard !isOpen else { return }
         isOpen = true
         let pendingWaiters = waiters
         waiters.removeAll()
-        for waiter in pendingWaiters {
-            waiter.resume()
-        }
+        for waiter in pendingWaiters { waiter.resume() }
     }
 }

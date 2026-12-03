@@ -28,7 +28,6 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
     let onOpenCommentComposer: (Comment?) -> Void
     let onOpenDanmakuComposer: () -> Void
     let onNavigateBack: () -> Void
-
     func makeUIViewController(context: Context) -> VideoDetailRotationBridgeViewController {
         // 新路径绕过 PlaybackScene，需自己 bind runtimeSettings，
         // 否则内容区设置（诊断按钮/进度条等）取默认值。
@@ -38,32 +37,20 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
         let adaptiveStatusBarStyle = $usesAdaptiveStatusBarStyle
         let pausedCollapsedToolbarVisible = $isPausedCollapsedToolbarVisible
         let controller = VideoDetailRotationBridgeViewController(
-            initialVideo: seedVideo,
-            viewModel: viewModel,
-            runtimeSettings: runtimeSettings,
-            dependencies: dependencies,
-            openVideoOwnerRoute: openVideoOwnerRoute,
-            selectedContentTab: $selectedContentTab,
-            sheetRoute: $sheetRoute,
-            splitColumnOverlay: splitColumnOverlay,
-            submitReply: submitReply,
+            initialVideo: seedVideo, viewModel: viewModel, runtimeSettings: runtimeSettings, dependencies: dependencies,
+            openVideoOwnerRoute: openVideoOwnerRoute, selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute,
+            splitColumnOverlay: splitColumnOverlay, submitReply: submitReply,
             onShowNetworkDiagnostics: { isShowingNetworkDiagnostics = true },
             onShowFavoriteFolders: { isShowingFavoriteFolders = true },
-            onShowCoinPicker: { isShowingCoinPicker = true },
-            onOpenCommentComposer: onOpenCommentComposer,
-            onOpenDanmakuComposer: onOpenDanmakuComposer,
-            onShowDanmakuSettings: { isShowingDanmakuSettings = true },
+            onShowCoinPicker: { isShowingCoinPicker = true }, onOpenCommentComposer: onOpenCommentComposer,
+            onOpenDanmakuComposer: onOpenDanmakuComposer, onShowDanmakuSettings: { isShowingDanmakuSettings = true },
             onPresentPlayerMoreControls: { playerViewModel, onDismiss in
                 guard sheetRoute == nil else {
                     onDismiss()
                     return
                 }
                 sheetRoute = .moreControls(
-                    VideoDetailMoreControlsSheetPresentation(
-                        playerViewModel: playerViewModel,
-                        onDismiss: onDismiss
-                    )
-                )
+                    VideoDetailMoreControlsSheetPresentation(playerViewModel: playerViewModel, onDismiss: onDismiss))
             },
             onDismissPlayerMoreControls: {
                 guard case .some(.moreControls(let presentation)) = sheetRoute else { return }
@@ -73,29 +60,16 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
             onReply: { comment in
                 guard sheetRoute == nil else { return }
                 sheetRoute = .commentThread(
-                    VideoDetailCommentThreadSheetPresentation(
-                        rootComment: comment,
-                        secondaryID: nil
-                    )
-                )
+                    VideoDetailCommentThreadSheetPresentation(rootComment: comment, secondaryID: nil))
             },
             onReplyInThread: { rootComment, targetReply in
                 guard sheetRoute == nil else { return }
                 sheetRoute = .commentThread(
                     VideoDetailCommentThreadSheetPresentation(
-                        rootComment: rootComment,
-                        secondaryID: targetReply.id,
-                        targetReply: targetReply,
+                        rootComment: rootComment, secondaryID: targetReply.id, targetReply: targetReply,
                         opensDialogDirectly: VideoDetailCommentReplyDialogEligibility.canShowDialog(
-                            for: targetReply,
-                            rootComment: rootComment
-                        )
-                    )
-                )
-            },
-            onSystemChromeVisibilityChange: { isHidden in
-                systemChromeVisibility.wrappedValue = isHidden
-            },
+                            for: targetReply, rootComment: rootComment)))
+            }, onSystemChromeVisibilityChange: { isHidden in systemChromeVisibility.wrappedValue = isHidden },
             onInlineOverlayBottomToolbarHiddenChange: { isHidden in
                 DispatchQueue.main.async {
                     guard inlineOverlayBottomToolbarHidden.wrappedValue != isHidden else { return }
@@ -113,29 +87,18 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
                     guard pausedCollapsedToolbarVisible.wrappedValue != isVisible else { return }
                     pausedCollapsedToolbarVisible.wrappedValue = isVisible
                 }
-            },
-            collapsedHeaderBridge: collapsedHeaderBridge,
-            usesTransparentNavigationBar: usesTransparentNavigationBar,
-            onNavigateBack: onNavigateBack
-        )
+            }, collapsedHeaderBridge: collapsedHeaderBridge, usesTransparentNavigationBar: usesTransparentNavigationBar,
+            onNavigateBack: onNavigateBack)
         controller.updateNavigationHistory(navigationHistory)
         return controller
     }
-
-    func updateUIViewController(
-        _ controller: VideoDetailRotationBridgeViewController,
-        context _: Context
-    ) {
+    func updateUIViewController(_ controller: VideoDetailRotationBridgeViewController, context _: Context) {
         controller.updateNavigateBackAction(onNavigateBack)
         controller.updateSelectedContentTab($selectedContentTab)
         controller.updateSheetRoute($sheetRoute)
         controller.scheduleNavigationHistoryUpdate(navigationHistory)
     }
-
     static func dismantleUIViewController(
-        _ uiViewController: VideoDetailRotationBridgeViewController,
-        coordinator _: Void
-    ) {
-        uiViewController.prepareForDismantle()
-    }
+        _ uiViewController: VideoDetailRotationBridgeViewController, coordinator _: Void
+    ) { uiViewController.prepareForDismantle() }
 }

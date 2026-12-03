@@ -10,11 +10,7 @@ struct VideoDetailSubtitleControlButton: UIViewRepresentable {
     @ObservedObject var store: VideoDetailSubtitleStore
     let metrics: PlayerNativeControlMetrics
     let onSelect: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onSelect: onSelect)
-    }
-
+    func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(primaryAction: context.coordinator.primaryAction)
         button.accessibilityLabel = "字幕"
@@ -23,48 +19,31 @@ struct VideoDetailSubtitleControlButton: UIViewRepresentable {
         button.imageView?.contentMode = .center
         return button
     }
-
     func updateUIView(_ button: UIButton, context: Context) {
         context.coordinator.onSelect = onSelect
         let symbolName = store.selectedLan == nil ? "captions.bubble" : "captions.bubble.fill"
         if context.coordinator.lastSymbolName != symbolName || context.coordinator.lastIconSize != metrics.iconSize {
             context.coordinator.lastSymbolName = symbolName
             context.coordinator.lastIconSize = metrics.iconSize
-            button.configuration = Self.configuration(
-                symbolName: symbolName,
-                metrics: metrics
-            )
+            button.configuration = Self.configuration(symbolName: symbolName, metrics: metrics)
         }
     }
-
-    static func configuration(
-        symbolName: String,
-        metrics: PlayerNativeControlMetrics
-    ) -> UIButton.Configuration {
+    static func configuration(symbolName: String, metrics: PlayerNativeControlMetrics) -> UIButton.Configuration {
         var configuration = UIButton.Configuration.plain()
         configuration.baseForegroundColor = .white
         configuration.contentInsets = .zero
         // 气泡字形比齿轮/全屏更饱满，同字号会显得更大；用 iconSize 使其视觉等高。
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-            pointSize: metrics.iconSize,
-            weight: .semibold
-        )
+            pointSize: metrics.iconSize, weight: .semibold)
         configuration.image = UIImage(systemName: symbolName)
         return configuration
     }
-
-    @MainActor
-    final class Coordinator {
+    @MainActor final class Coordinator {
         var onSelect: () -> Void
         var lastSymbolName: String?
         var lastIconSize: CGFloat?
-        lazy var primaryAction = UIAction { [weak self] _ in
-            self?.onSelect()
-        }
-
-        init(onSelect: @escaping () -> Void) {
-            self.onSelect = onSelect
-        }
+        lazy var primaryAction = UIAction { [weak self] _ in self?.onSelect() }
+        init(onSelect: @escaping () -> Void) { self.onSelect = onSelect }
     }
 }
 
@@ -75,11 +54,7 @@ struct VideoDetailSubtitleMenuButton: UIViewRepresentable {
     let metrics: PlayerNativeControlMetrics
     let onMenuWillOpen: () -> Void
     let onSelect: (String?) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onMenuWillOpen: onMenuWillOpen, onSelect: onSelect)
-    }
-
+    func makeCoordinator() -> Coordinator { Coordinator(onMenuWillOpen: onMenuWillOpen, onSelect: onSelect) }
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(primaryAction: nil)
         button.accessibilityLabel = "字幕"
@@ -90,7 +65,6 @@ struct VideoDetailSubtitleMenuButton: UIViewRepresentable {
         button.addAction(context.coordinator.menuWillOpenAction, for: .menuActionTriggered)
         return button
     }
-
     func updateUIView(_ button: UIButton, context: Context) {
         context.coordinator.onMenuWillOpen = onMenuWillOpen
         context.coordinator.onSelect = onSelect
@@ -99,51 +73,39 @@ struct VideoDetailSubtitleMenuButton: UIViewRepresentable {
             context.coordinator.lastSymbolName = symbolName
             context.coordinator.lastIconSize = metrics.iconSize
             button.configuration = VideoDetailSubtitleControlButton.configuration(
-                symbolName: symbolName,
-                metrics: metrics
-            )
+                symbolName: symbolName, metrics: metrics)
         }
-        if context.coordinator.lastTracks != store.tracks || context.coordinator.lastSelectedLan != store.selectedLan || button.menu == nil {
+        if context.coordinator.lastTracks != store.tracks || context.coordinator.lastSelectedLan != store.selectedLan
+            || button.menu == nil
+        {
             context.coordinator.lastTracks = store.tracks
             context.coordinator.lastSelectedLan = store.selectedLan
             button.menu = context.coordinator.makeMenu(store: store)
         }
     }
-
-    @MainActor
-    final class Coordinator {
+    @MainActor final class Coordinator {
         var onMenuWillOpen: () -> Void
         var onSelect: (String?) -> Void
         var lastSymbolName: String?
         var lastIconSize: CGFloat?
         var lastTracks: [VideoSubtitleTrack]?
         var lastSelectedLan: String?
-        lazy var menuWillOpenAction = UIAction { [weak self] _ in
-            self?.onMenuWillOpen()
-        }
-
+        lazy var menuWillOpenAction = UIAction { [weak self] _ in self?.onMenuWillOpen() }
         init(onMenuWillOpen: @escaping () -> Void, onSelect: @escaping (String?) -> Void) {
             self.onMenuWillOpen = onMenuWillOpen
             self.onSelect = onSelect
         }
-
         func makeMenu(store: VideoDetailSubtitleStore) -> UIMenu {
             var actions: [UIMenuElement] = store.tracks.map { track in
                 UIAction(
                     title: track.isAI ? "\(track.lanDoc)（AI）" : track.lanDoc,
                     state: store.selectedLan == track.lan ? .on : .off
-                ) { [weak self] _ in
-                    self?.onSelect(track.lan)
-                }
+                ) { [weak self] _ in self?.onSelect(track.lan) }
             }
             actions.append(
-                UIAction(
-                    title: "关闭字幕",
-                    state: store.selectedLan == nil ? .on : .off
-                ) { [weak self] _ in
+                UIAction(title: "关闭字幕", state: store.selectedLan == nil ? .on : .off) { [weak self] _ in
                     self?.onSelect(nil)
-                }
-            )
+                })
             return UIMenu(title: "字幕", children: actions)
         }
     }
@@ -156,33 +118,22 @@ struct VideoDetailSubtitleSelectionRow: View {
     let isSelected: Bool
     let accessibilityIdentifier: String
     let action: () -> Void
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Text(title)
-                    .foregroundStyle(.primary)
+                Text(title).foregroundStyle(.primary)
                 if isAI {
-                    Text("AI")
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .foregroundStyle(Color.accentColor)
+                    Text("AI").font(.caption2.weight(.bold)).padding(.horizontal, 4).padding(.vertical, 1).background(
+                        Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    ).foregroundStyle(Color.accentColor)
                 }
                 Spacer(minLength: 0)
                 if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                    Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(
+                        Color.accentColor)
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(accessibilityIdentifier)
+            }.padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier(accessibilityIdentifier)
     }
 }
 
@@ -192,76 +143,44 @@ struct VideoDetailSubtitleSelectionSheet: View {
     @ObservedObject var store: VideoDetailSubtitleStore
     let onSelect: (String?) -> Void
     let close: () -> Void
-
-    private func closeSheet() {
-        if let splitSheetDismiss {
-            splitSheetDismiss()
-        } else {
-            close()
-        }
-    }
-
+    private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { close() } }
     var body: some View {
         Group {
             if splitSheetDismiss != nil {
-                subtitleList
-                    .scrollContentBackground(.hidden)
-                    .background(.clear)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        inlineSplitHeader
-                    }
-                    .softTopScrollEdgeContainer()
-                    .background(.clear)
+                subtitleList.scrollContentBackground(.hidden).background(.clear).frame(
+                    maxWidth: .infinity, maxHeight: .infinity
+                ).safeAreaInset(edge: .top, spacing: 0) { inlineSplitHeader }.softTopScrollEdgeContainer().background(
+                    .clear)
             } else {
                 NavigationStack {
-                    subtitleList
-                        .navigationTitle("字幕")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("完成", action: closeSheet)
-                            }
-                        }
+                    subtitleList.navigationTitle("字幕").navigationBarTitleDisplayMode(.inline).toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成", action: closeSheet) }
+                    }
                 }
             }
         }
     }
-
     private var inlineSplitHeader: some View {
         ZStack {
-            Text("字幕")
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
+            Text("字幕").font(.headline).foregroundStyle(.primary).lineLimit(1).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("ui.player.subtitle.title")
-
             HStack {
                 Spacer(minLength: 0)
-                Button("完成", action: closeSheet)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .contentShape(Capsule())
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                Button("完成", action: closeSheet).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).padding(
+                    .horizontal, 14
+                ).frame(height: 36).contentShape(Capsule()).buttonStyle(.plain).glassEffect(
+                    .regular.interactive(), in: .capsule)
             }
-        }
-        .padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding)
-        .padding(.top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding)
-        .padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
+        }.padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding).padding(
+            .top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding
+        ).padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
     }
-
     private var subtitleList: some View {
         List {
             Section {
                 ForEach(store.tracks) { track in
                     VideoDetailSubtitleSelectionRow(
-                        title: track.lanDoc,
-                        isAI: track.isAI,
-                        isSelected: store.selectedLan == track.lan,
+                        title: track.lanDoc, isAI: track.isAI, isSelected: store.selectedLan == track.lan,
                         accessibilityIdentifier: "ui.player.subtitle.track.\(track.lan)"
                     ) {
                         onSelect(track.lan)
@@ -269,25 +188,17 @@ struct VideoDetailSubtitleSelectionSheet: View {
                     }
                 }
             }
-
             Section {
                 VideoDetailSubtitleSelectionRow(
-                    title: "关闭字幕",
-                    isAI: false,
-                    isSelected: store.selectedLan == nil,
+                    title: "关闭字幕", isAI: false, isSelected: store.selectedLan == nil,
                     accessibilityIdentifier: "ui.player.subtitle.track.off"
                 ) {
                     onSelect(nil)
                     closeSheet()
                 }
             }
-
             if let message = store.loadErrorMessage {
-                Section {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
             }
         }
     }

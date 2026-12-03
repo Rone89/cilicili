@@ -4,5 +4,5 @@
         "spaces": 4
     },
     "lineLength": 120,
-    "respectsExistingLineBreaks": true
+    "respectsExistingLineBreaks": false
 }

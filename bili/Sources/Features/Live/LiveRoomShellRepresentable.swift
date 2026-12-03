@@ -8,28 +8,21 @@ struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
     @ObservedObject var viewModel: LiveRoomViewModel
     let usesTransparentNavigationBar: Bool
     @Binding var hidesSystemChrome: Bool
-
     func makeUIViewController(context _: Context) -> LiveRoomShellViewController {
         let chromeVisibility = $hidesSystemChrome
         return LiveRoomShellViewController(
-            viewModel: viewModel,
-            dependencies: dependencies,
+            viewModel: viewModel, dependencies: dependencies,
             usesTransparentNavigationBar: usesTransparentNavigationBar,
-            onSystemChromeVisibilityChange: { isHidden in
-                chromeVisibility.wrappedValue = isHidden
-            },
+            onSystemChromeVisibilityChange: { isHidden in chromeVisibility.wrappedValue = isHidden },
             onOpenAnchorProfile: { owner in
                 if let openVideoOwnerRoute {
                     openVideoOwnerRoute(owner)
                 } else {
                     navigationHistory?.path.wrappedValue.append(owner)
                 }
-            }
-        )
+            })
     }
-
     func updateUIViewController(_: LiveRoomShellViewController, context _: Context) {}
-
     static func dismantleUIViewController(_ controller: LiveRoomShellViewController, coordinator _: Void) {
         controller.dismantleSurfaceHostIfNeeded()
         controller.restoreNavigationBarInteraction()

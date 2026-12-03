@@ -17,7 +17,6 @@ extension VideoDetailViewModel {
         get { navigationState.isExitingVideoDetailRoute }
         set { navigationState.isExitingVideoDetailRoute = newValue }
     }
-
     var didTransferToSystemMiniPlayer: Bool {
         get { navigationState.didTransferToSystemMiniPlayer }
         set { navigationState.didTransferToSystemMiniPlayer = newValue }
@@ -26,26 +25,21 @@ extension VideoDetailViewModel {
         get { navigationState.isPlaybackInvalidatedForNavigation }
         set { navigationState.isPlaybackInvalidatedForNavigation = newValue }
     }
-
     var isPlaybackTerminatedForNavigation: Bool {
         get { navigationState.isPlaybackTerminatedForNavigation }
         set { navigationState.isPlaybackTerminatedForNavigation = newValue }
     }
-
     var canActivatePlaybackAfterNavigation: Bool {
         !isPlaybackTerminatedForNavigation && !isPlaybackInvalidatedForNavigation
     }
-
     var shouldResumePlaybackAfterCancelledNavigation: Bool {
         get { navigationState.shouldResumePlaybackAfterCancelledNavigation }
         set { navigationState.shouldResumePlaybackAfterCancelledNavigation = newValue }
     }
-
     var pendingNavigationResumeTime: TimeInterval? {
         get { navigationState.pendingNavigationResumeTime }
         set { navigationState.pendingNavigationResumeTime = newValue }
     }
-
     var hasPendingNavigationInterruption: Bool {
         get { navigationState.hasPendingNavigationInterruption }
         set { navigationState.hasPendingNavigationInterruption = newValue }

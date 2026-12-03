@@ -5,7 +5,6 @@ nonisolated struct StoredCommentDraft: Codable, Sendable {
         let kind: String
         let value: String
     }
-
     let key: ScopedCommentDraftKey
     let parts: [Part]
     let selectionLocation: Int?
@@ -22,25 +21,20 @@ actor CommentDraftDiskStore {
         let version: Int
         let drafts: [StoredCommentDraft]
     }
-
     private let directory: URL
     private let maximumBytes: Int
     private var resetsBeforeLoading: Bool
     private var latestRevision: UInt64 = 0
-
     init(directory: URL, maximumBytes: Int = 1024 * 1024, resetsBeforeLoading: Bool = false) {
         self.directory = directory
         self.maximumBytes = maximumBytes
         self.resetsBeforeLoading = resetsBeforeLoading
     }
-
     func load() throws -> [StoredCommentDraft] {
         let manager = FileManager.default
         if resetsBeforeLoading {
             resetsBeforeLoading = false
-            if manager.fileExists(atPath: directory.path) {
-                try manager.removeItem(at: directory)
-            }
+            if manager.fileExists(atPath: directory.path) { try manager.removeItem(at: directory) }
         }
         let file = directory.appendingPathComponent("drafts-v1.json")
         guard manager.fileExists(atPath: file.path) else { return [] }
@@ -52,7 +46,6 @@ actor CommentDraftDiskStore {
         guard archive.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
         return archive.drafts
     }
-
     func save(_ drafts: [StoredCommentDraft], revision: UInt64 = 0) throws {
         guard revision >= latestRevision else { return }
         // Reject older requests even if this newest write fails; the same

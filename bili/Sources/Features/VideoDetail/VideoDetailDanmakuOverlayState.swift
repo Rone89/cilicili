@@ -1,10 +1,8 @@
 import Combine
 import Foundation
 
-@MainActor
-final class VideoDetailDanmakuOverlayState: ObservableObject {
+@MainActor final class VideoDetailDanmakuOverlayState: ObservableObject {
     @Published private(set) var snapshot = VideoDetailDanmakuOverlaySnapshot()
-
     private weak var store: VideoDetailDanmakuRenderStore?
     private weak var playerViewModel: PlayerStateViewModel?
     var cancellables = Set<AnyCancellable>()
@@ -17,13 +15,10 @@ final class VideoDetailDanmakuOverlayState: ObservableObject {
     let normalWindowLookBehind: TimeInterval = 12
     let normalWindowLookAhead: TimeInterval = 32
     let windowRecenterInterval: TimeInterval = 8
-
     var isEffectivelyVisible: Bool {
-        snapshot.isEnabled
-            && (usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait)
+        snapshot.isEnabled && (usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait)
             && !snapshot.isPictureInPictureActive
     }
-
     func setUsesLandscapePlaybackChrome(_ usesLandscape: Bool) {
         guard usesLandscapePlaybackChrome != usesLandscape else { return }
         let wasVisible = isEffectivelyVisible
@@ -32,7 +27,6 @@ final class VideoDetailDanmakuOverlayState: ObservableObject {
             updateWindow(around: playerViewModel.playbackClock.currentTime, force: true)
         }
     }
-
     func bind(store: VideoDetailDanmakuRenderStore, playerViewModel: PlayerStateViewModel) {
         guard !playerViewModel.isTerminated else {
             unbind()
@@ -42,7 +36,6 @@ final class VideoDetailDanmakuOverlayState: ObservableObject {
         cancellables.removeAll()
         self.store = store
         self.playerViewModel = playerViewModel
-
         let renderSnapshot = store.snapshot
         allItems = renderSnapshot.items
         sourceItemsRevision = renderSnapshot.itemsRevision
@@ -51,13 +44,11 @@ final class VideoDetailDanmakuOverlayState: ObservableObject {
         lastWindowCenterBucket = nil
         updateWindow(around: playerViewModel.playbackClock.currentTime, force: true)
         refreshSnapshot(renderSnapshot: renderSnapshot, playerViewModel: playerViewModel)
-
         bindRenderStoreUpdates(store: store, playerViewModel: playerViewModel)
         bindPlaybackClock(playerViewModel: playerViewModel)
         bindPlaybackFlags(playerViewModel: playerViewModel)
         bindLoadSheddingState(playerViewModel: playerViewModel)
     }
-
     func unbind() {
         cancellables.removeAll()
         store = nil
@@ -75,17 +66,14 @@ final class VideoDetailDanmakuOverlayState: ObservableObject {
             $0.isLoadShedding = false
         }
     }
-
     func updateSnapshot(_ transform: (inout VideoDetailDanmakuOverlaySnapshot) -> Void) {
         var next = snapshot
         transform(&next)
         guard next != snapshot else { return }
         snapshot = next
     }
-
     static func canRenderDanmaku(for playerViewModel: PlayerStateViewModel) -> Bool {
-        playerViewModel.hasPresentedPlayback
-            && playerViewModel.isCurrentPlaybackSurfaceReadyForDisplay
+        playerViewModel.hasPresentedPlayback && playerViewModel.isCurrentPlaybackSurfaceReadyForDisplay
             && !playerViewModel.isPictureInPictureActive
     }
 }

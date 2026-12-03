@@ -2,13 +2,9 @@ import SwiftUI
 
 struct UploaderSignatureText: View {
     let sign: String?
-
     var body: some View {
         if let sign, !sign.isEmpty {
-            Text(sign)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(sign).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -16,11 +12,9 @@ struct UploaderSignatureText: View {
 struct UploaderFollowMessage: View {
     let message: String?
     let isFollowing: Bool
-
     var body: some View {
         if let message, !message.isEmpty {
-            Label(message, systemImage: isFollowing ? "checkmark.circle" : "info.circle")
-                .font(.caption)
+            Label(message, systemImage: isFollowing ? "checkmark.circle" : "info.circle").font(.caption)
                 .foregroundStyle(isFollowing ? Color.pink : Color.secondary)
         }
     }
@@ -28,12 +22,9 @@ struct UploaderFollowMessage: View {
 
 struct UploaderProfileStatusMessage: View {
     let state: LoadingState
-
     var body: some View {
         if case .failed(let message) = state {
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -41,39 +32,25 @@ struct UploaderProfileStatusMessage: View {
 struct UploaderStatsRow: View {
     @ObservedObject var viewModel: UploaderViewModel
     let card: UploaderCard?
-
     var body: some View {
         HStack(spacing: 0) {
-            UploaderStatItem(title: "粉丝", value: viewModel.followerCount ?? card?.fans,
-                             alignment: .center)
-            UploaderStatItem(title: "关注", value: viewModel.followingCount ?? card?.attention,
-                             alignment: .center)
-            UploaderStatItem(title: "获赞", value: viewModel.likeCount,
-                             alignment: .center)
-            UploaderStatItem(title: "投稿", value: viewModel.archiveCount ?? loadedVideoCount,
-                             alignment: .center)
+            UploaderStatItem(title: "粉丝", value: viewModel.followerCount ?? card?.fans, alignment: .center)
+            UploaderStatItem(title: "关注", value: viewModel.followingCount ?? card?.attention, alignment: .center)
+            UploaderStatItem(title: "获赞", value: viewModel.likeCount, alignment: .center)
+            UploaderStatItem(title: "投稿", value: viewModel.archiveCount ?? loadedVideoCount, alignment: .center)
         }
     }
-
-    private var loadedVideoCount: Int? {
-        viewModel.videos.isEmpty ? nil : viewModel.videos.count
-    }
+    private var loadedVideoCount: Int? { viewModel.videos.isEmpty ? nil : viewModel.videos.count }
 }
 
 private struct UploaderStatItem: View {
     let title: String
     let value: Int?
     let alignment: HorizontalAlignment
-
     var body: some View {
         VStack(alignment: alignment, spacing: 4) {
-            Text(BiliFormatters.compactCount(value))
-                .font(.subheadline.weight(.bold))
-
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
+            Text(BiliFormatters.compactCount(value)).font(.subheadline.weight(.bold))
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
     }
 }

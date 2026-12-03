@@ -19,54 +19,32 @@ struct VideoDetailViewContent: View {
     let collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge
     let onNavigateBack: () -> Void
     let lifecycleActions: VideoDetailViewContentLifecycleActions
-
     var body: some View {
-        PlaybackDetailLoadedStatePage(
-            holder.viewModel,
-            performanceContext: .video(seedVideo)
-        ) { viewModel in
+        PlaybackDetailLoadedStatePage(holder.viewModel, performanceContext: .video(seedVideo)) { viewModel in
             VideoDetailViewContentResolver(
-                seedVideo: seedVideo,
-                runtimeSettings: runtimeSettings,
-                viewModel: viewModel,
-                selectedContentTab: $selectedContentTab,
-                sheetRoute: $sheetRoute,
-                pendingCommentAnchor: $pendingCommentAnchor,
-                hidesSystemChrome: $hidesSystemChrome,
+                seedVideo: seedVideo, runtimeSettings: runtimeSettings, viewModel: viewModel,
+                selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute,
+                pendingCommentAnchor: $pendingCommentAnchor, hidesSystemChrome: $hidesSystemChrome,
                 hidesBottomToolbarForInlineOverlay: $hidesBottomToolbarForInlineOverlay,
                 usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
                 isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
                 isShowingDanmakuSettings: $isShowingDanmakuSettings,
-                isShowingFavoriteFolders: $isShowingFavoriteFolders,
-                isShowingCoinPicker: $isShowingCoinPicker,
-                isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
-                collapsedHeaderBridge: collapsedHeaderBridge,
-                danmakuComposerRequestID: danmakuComposerRequestID,
-                onNavigateBack: onNavigateBack
-            )
+                isShowingFavoriteFolders: $isShowingFavoriteFolders, isShowingCoinPicker: $isShowingCoinPicker,
+                isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics, collapsedHeaderBridge: collapsedHeaderBridge,
+                danmakuComposerRequestID: danmakuComposerRequestID, onNavigateBack: onNavigateBack)
         } initialContent: {
             VideoDetailInitialContentResolver(
-                seedVideo: seedVideo,
-                selectedContentTab: $selectedContentTab,
-                runtimeSettings: runtimeSettings.snapshot,
-                lifecycleActions: lifecycleActions
-            )
-        }
-        .environment(\.videoDetailHasOuterBottomBar, true)
-        .modifier(VideoDetailBottomToolbarModifier(
-            isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
-            isPausedCollapsedToolbarVisible: isPausedCollapsedToolbarVisible && !hidesSystemChrome,
-            selection: $selectedContentTab,
-            onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
-            collapsedToolbarTitleStore: holder.viewModel?.descriptionRenderStore,
-            collapsedToolbarFallbackTitle: seedVideo.title,
-            onResumeFromCollapsedToolbar: {
-                collapsedHeaderBridge.onResumePlayback?()
-            },
-            onExpandFromCollapsedToolbar: {
-                collapsedHeaderBridge.onExpandPausedPlayer?()
-            }
-        ))
-        .environment(\.navigationHistoryBackAction, onNavigateBack)
+                seedVideo: seedVideo, selectedContentTab: $selectedContentTab,
+                runtimeSettings: runtimeSettings.snapshot, lifecycleActions: lifecycleActions)
+        }.environment(\.videoDetailHasOuterBottomBar, true).modifier(
+            VideoDetailBottomToolbarModifier(
+                isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
+                isPausedCollapsedToolbarVisible: isPausedCollapsedToolbarVisible && !hidesSystemChrome,
+                selection: $selectedContentTab, onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
+                collapsedToolbarTitleStore: holder.viewModel?.descriptionRenderStore,
+                collapsedToolbarFallbackTitle: seedVideo.title,
+                onResumeFromCollapsedToolbar: { collapsedHeaderBridge.onResumePlayback?() },
+                onExpandFromCollapsedToolbar: { collapsedHeaderBridge.onExpandPausedPlayer?() })
+        ).environment(\.navigationHistoryBackAction, onNavigateBack)
     }
 }

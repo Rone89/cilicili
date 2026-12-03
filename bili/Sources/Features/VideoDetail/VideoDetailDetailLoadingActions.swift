@@ -7,15 +7,10 @@ extension VideoDetailViewModel {
         let detailIdentity = detailLoadIdentity
         let signpostState = PlayerMetricsLog.beginSignpostedInterval(
             "VideoDetailDetailLoad",
-            message: "\(detailIdentity.metricsMessage) priority=\(String(describing: priority))"
-        )
+            message: "\(detailIdentity.metricsMessage) priority=\(String(describing: priority))")
         var signpostMessage = "\(detailIdentity.metricsMessage) loading"
         defer {
-            PlayerMetricsLog.endSignpostedInterval(
-                "VideoDetailDetailLoad",
-                signpostState,
-                message: signpostMessage
-            )
+            PlayerMetricsLog.endSignpostedInterval("VideoDetailDetailLoad", signpostState, message: signpostMessage)
         }
         let isCurrentDetailTask = detailLoadingTask != nil
         beginNetworkDetailLoadIfNeeded()
@@ -23,9 +18,7 @@ extension VideoDetailViewModel {
             let fullDetail = try await PlayerMetricsLog.withSignpostedInterval(
                 "VideoDetailDetailFetch",
                 message: "\(detailIdentity.metricsMessage) priority=\(String(describing: priority))"
-            ) {
-                try await fetchFullDetail(identity: detailIdentity, priority: priority)
-            }
+            ) { try await fetchFullDetail(identity: detailIdentity, priority: priority) }
             guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation else {
                 signpostMessage = "\(detailIdentity.metricsMessage) cancelled"
                 return

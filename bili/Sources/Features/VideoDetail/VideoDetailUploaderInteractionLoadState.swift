@@ -11,12 +11,10 @@ extension VideoDetailViewModel {
         get { uploaderInteractionLoadState.task }
         set { uploaderInteractionLoadState.task = newValue }
     }
-
     var uploaderInteractionLoadIdentity: String? {
         get { uploaderInteractionLoadState.identity }
         set { uploaderInteractionLoadState.identity = newValue }
     }
-
     var uploaderInteractionLoadGeneration: Int {
         get { uploaderInteractionLoadState.generation }
         set { uploaderInteractionLoadState.generation = newValue }

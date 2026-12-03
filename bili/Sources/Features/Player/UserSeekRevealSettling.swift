@@ -9,7 +9,6 @@ nonisolated struct UserSeekRevealSettling {
     private var firstRenderedAt: TimeInterval?
     private var lastRenderedVideoTime: TimeInterval?
     private(set) var hasAdvancingRenderedFrames = false
-
     mutating func reset() {
         readySince = nil
         hasVerifiedRenderedFrame = false
@@ -18,55 +17,35 @@ nonisolated struct UserSeekRevealSettling {
         lastRenderedVideoTime = nil
         hasAdvancingRenderedFrames = false
     }
-
     /// Target-window validation is required first. During settling, normal forward
     /// playback may leave that window; keep the evidence only while the frame stays
     /// consistent with the playhead and elapsed time at the configured rate.
     func canContinueAdvancingFrame(
-        renderedVideoTime: TimeInterval?,
-        currentTime: TimeInterval?,
-        isPlaying: Bool,
-        playbackRate: Double,
+        renderedVideoTime: TimeInterval?, currentTime: TimeInterval?, isPlaying: Bool, playbackRate: Double,
         at now: TimeInterval
     ) -> Bool {
-        guard readySince != nil, hasAdvancingRenderedFrames,
-              isPlaying, playbackRate.isFinite, playbackRate > 0,
-              now.isFinite, let firstRenderedAt, now >= firstRenderedAt,
-              let firstRenderedVideoTime, let lastRenderedVideoTime,
-              let frame = renderedVideoTime, frame.isFinite, frame >= 0,
-              let playhead = currentTime, playhead.isFinite, playhead >= 0
+        guard readySince != nil, hasAdvancingRenderedFrames, isPlaying, playbackRate.isFinite, playbackRate > 0,
+            now.isFinite, let firstRenderedAt, now >= firstRenderedAt, let firstRenderedVideoTime,
+            let lastRenderedVideoTime, let frame = renderedVideoTime, frame.isFinite, frame >= 0,
+            let playhead = currentTime, playhead.isFinite, playhead >= 0
         else { return false }
         return frame >= lastRenderedVideoTime
             && frame <= firstRenderedVideoTime + (now - firstRenderedAt) * playbackRate + 0.5
             && abs(playhead - frame) <= 0.5
     }
-
     static func canContinueMissingSample(
-        renderedVideoTime: TimeInterval?,
-        requiresRenderedVideoTime: Bool,
-        isPlaying: Bool,
-        currentTime: TimeInterval?,
+        renderedVideoTime: TimeInterval?, requiresRenderedVideoTime: Bool, isPlaying: Bool, currentTime: TimeInterval?,
         playbackTimeNearTarget: Bool
     ) -> Bool {
-        renderedVideoTime == nil
-            && requiresRenderedVideoTime
-            && isPlaying
-            && currentTime.map { $0.isFinite && $0 >= 0 } == true
-            && playbackTimeNearTarget
+        renderedVideoTime == nil && requiresRenderedVideoTime && isPlaying
+            && currentTime.map { $0.isFinite && $0 >= 0 } == true && playbackTimeNearTarget
     }
-
     mutating func observe(
-        frameReady: Bool,
-        renderedVideoTime: TimeInterval?,
-        missingSampleCanContinue: Bool,
-        requiresAdvancingVideo: Bool = false,
-        at now: TimeInterval,
-        settleDelay: TimeInterval
+        frameReady: Bool, renderedVideoTime: TimeInterval?, missingSampleCanContinue: Bool,
+        requiresAdvancingVideo: Bool = false, at now: TimeInterval, settleDelay: TimeInterval
     ) -> Bool {
-        let preservingVerifiedFrame = !frameReady
-            && renderedVideoTime == nil
-            && missingSampleCanContinue
-            && hasVerifiedRenderedFrame
+        let preservingVerifiedFrame =
+            !frameReady && renderedVideoTime == nil && missingSampleCanContinue && hasVerifiedRenderedFrame
         guard frameReady || preservingVerifiedFrame else {
             reset()
             return false

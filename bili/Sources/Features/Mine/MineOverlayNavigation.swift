@@ -15,7 +15,6 @@ enum MineOverlayRoute: Hashable {
     case developerDiagnostics
     case contentFilterSettings
     case privacySettings
-
     var navigationDisplayTitle: String {
         switch self {
         case .accountMessages: "通知"
@@ -34,15 +33,13 @@ enum MineOverlayRoute: Hashable {
         case .privacySettings: "隐私设置"
         }
     }
-
     var isSettingsRoute: Bool {
         switch self {
-        case .interfaceSettings, .homeAndSearchSettings, .detailAndCommentSettings,
-             .playbackSettings, .contentFilterSettings,
-             .privacySettings, .cacheSettings, .settingsBackup, .developerDiagnostics, .accountManagement:
+        case .interfaceSettings, .homeAndSearchSettings, .detailAndCommentSettings, .playbackSettings,
+            .contentFilterSettings, .privacySettings, .cacheSettings, .settingsBackup, .developerDiagnostics,
+            .accountManagement:
             true
-        case .accountMessages, .history, .favorites, .watchLater:
-            false
+        case .accountMessages, .history, .favorites, .watchLater: false
         }
     }
 }
@@ -50,26 +47,18 @@ enum MineOverlayRoute: Hashable {
 struct MineOverlayNavigationButton<Label: View>: View {
     let action: () -> Void
     @ViewBuilder let label: () -> Label
-
     init(_ action: @escaping () -> Void, @ViewBuilder label: @escaping () -> Label) {
         self.action = action
         self.label = label
     }
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 label()
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isLink)
+            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(.isLink)
     }
 }

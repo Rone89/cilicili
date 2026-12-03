@@ -1,10 +1,12 @@
 import XCTest
+
 @testable import bili
 
 final class PlaybackRecoveryVideoObservationTests: XCTestCase {
     func testStaticTimestampDoesNotBecomeAdvancement() {
         var observation = RecoveryVideoObservation()
-        XCTAssertEqual(observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1), "targetVideoAvailable")
+        XCTAssertEqual(
+            observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1), "targetVideoAvailable")
         XCTAssertNil(observation.observe(frameTime: 50, qualifies: true, origin: .debugPoll, at: 1.1))
         XCTAssertNil(observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1.2))
         XCTAssertNil(observation.observe(frameTime: nil, qualifies: false, origin: .snapshot, at: 1.3))
@@ -13,17 +15,18 @@ final class PlaybackRecoveryVideoObservationTests: XCTestCase {
         XCTAssertEqual(observation.fields["snapshotMissing"], "1")
         XCTAssertEqual(observation.fields["advancingAt"], "-")
     }
-
     func testExistingReadersCanContributeIndependentEvidenceOnce() {
         var observation = RecoveryVideoObservation()
-        XCTAssertEqual(observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1), "targetVideoAvailable")
-        XCTAssertEqual(observation.observe(frameTime: 50.04, qualifies: true, origin: .debugPoll, at: 1.2), "targetVideoAdvanceObserved")
+        XCTAssertEqual(
+            observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1), "targetVideoAvailable")
+        XCTAssertEqual(
+            observation.observe(frameTime: 50.04, qualifies: true, origin: .debugPoll, at: 1.2),
+            "targetVideoAdvanceObserved")
         XCTAssertNil(observation.observe(frameTime: 50.08, qualifies: true, origin: .frameImage, at: 1.3))
         XCTAssertEqual(observation.firstAvailable?.origin, .snapshot)
         XCTAssertEqual(observation.firstAdvancing?.origin, .debugPoll)
         XCTAssertEqual(observation.firstAdvancing?.at, 1.2)
     }
-
     func testOutOfTargetAndInvalidSamplesCannotSupplyMotion() {
         var observation = RecoveryVideoObservation()
         XCTAssertNil(observation.observe(frameTime: 4, qualifies: false, origin: .debugPoll, at: 1))
@@ -31,22 +34,23 @@ final class PlaybackRecoveryVideoObservationTests: XCTestCase {
         XCTAssertNil(observation.observe(frameTime: -1, qualifies: true, origin: .debugPoll, at: 1.2))
         XCTAssertNil(observation.firstAvailable)
         XCTAssertEqual(observation.fields["debugPollRejected"], "3")
-        XCTAssertEqual(observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1.3), "targetVideoAvailable")
+        XCTAssertEqual(
+            observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1.3), "targetVideoAvailable")
         XCTAssertNil(observation.firstAdvancing)
     }
-
     func testRegressionReseedsComparisonAndNewTraceStartsEmpty() {
         var observation = RecoveryVideoObservation()
         _ = observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1)
         XCTAssertNil(observation.observe(frameTime: 49.9, qualifies: true, origin: .snapshot, at: 1.1))
         XCTAssertNil(observation.firstAdvancing)
-        XCTAssertEqual(observation.observe(frameTime: 49.94, qualifies: true, origin: .snapshot, at: 1.2), "targetVideoAdvanceObserved")
+        XCTAssertEqual(
+            observation.observe(frameTime: 49.94, qualifies: true, origin: .snapshot, at: 1.2),
+            "targetVideoAdvanceObserved")
         observation = RecoveryVideoObservation()
         XCTAssertNil(observation.firstAvailable)
         XCTAssertNil(observation.firstAdvancing)
         XCTAssertEqual(observation.fields["snapshotReads"], "-")
     }
-
     func testReaderGapsAreSeparateAndNonMonotonicCallsAreRejected() {
         var observation = RecoveryVideoObservation()
         _ = observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1)
@@ -60,7 +64,6 @@ final class PlaybackRecoveryVideoObservationTests: XCTestCase {
         XCTAssertEqual(observation.fields["snapshotReads"], "2")
         XCTAssertEqual(observation.firstAdvancing?.mediaTime, 50.04)
     }
-
     func testSummarySeparatesVideoEvidenceFromUIConfirmationAndSettle() {
         var observation = RecoveryVideoObservation()
         _ = observation.observe(frameTime: 50, qualifies: true, origin: .snapshot, at: 1.2)
@@ -80,7 +83,6 @@ final class PlaybackRecoveryVideoObservationTests: XCTestCase {
         XCTAssertTrue(record.summary.contains("videoAvailableOrigin=snapshot"))
         XCTAssertTrue(record.summary.contains("videoAdvancingOrigin=debugPoll"))
     }
-
     func testSummaryDoesNotInventEvidenceWhenMissingOrAfterReveal() {
         var record = RecoveryTraceRecord(id: "s", type: "userSeek", metricsID: nil, startedAt: 1)
         record.record(name: "seekRequested", at: 1)
@@ -94,7 +96,6 @@ final class PlaybackRecoveryVideoObservationTests: XCTestCase {
         XCTAssertTrue(record.summary.contains("targetVideoAvailableToAdvance=600.0ms"))
         XCTAssertEqual(RecoveryVideoObservation().fields["debugPollMaxGapMs"], "-")
     }
-
     func testSummaryExportsWorkAndRevealScheduleSeparately() {
         var work = RecoveryWorkTiming()
         work.record(startedAt: 1, completedAt: 1.01)
@@ -113,7 +114,6 @@ final class PlaybackRecoveryVideoObservationTests: XCTestCase {
         XCTAssertTrue(record.summary.contains("settleDeadlineToUIReveal=150.0ms"))
         XCTAssertTrue(record.summary.contains("uiRevealObservation=seekStateClearedNotDisplayPresentation"))
     }
-
     func testSummaryKeepsUnobservedAndResetDeadlineMissing() {
         var record = RecoveryTraceRecord(id: "s", type: "userSeek", metricsID: nil, startedAt: 1)
         XCTAssertTrue(record.summary.contains("frameImageConvertTotalMs=-"))
@@ -127,7 +127,6 @@ final class PlaybackRecoveryVideoObservationTests: XCTestCase {
         XCTAssertTrue(record.summary.contains("settleDeadlineToUIReveal=-"))
         XCTAssertTrue(record.summary.contains("settleDeadlineOvershootMs=-"))
     }
-
     func testManualResumeSummaryIncludesReadWorkWithoutInventingUIEvidence() {
         var work = RecoveryWorkTiming()
         work.record(startedAt: 1, completedAt: 1.002)

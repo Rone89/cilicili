@@ -6,11 +6,8 @@ struct CommentDialogContent: View {
     @ObservedObject var store: VideoDetailCommentThreadRenderStore
     let reloadDialog: (Comment, Comment) async -> Void
     let loadMoreDialog: (Comment, Comment) async -> Void
-
     init(
-        rootComment: Comment,
-        focusReply: Comment,
-        store: VideoDetailCommentThreadRenderStore,
+        rootComment: Comment, focusReply: Comment, store: VideoDetailCommentThreadRenderStore,
         reloadDialog: @escaping (Comment, Comment) async -> Void,
         loadMoreDialog: @escaping (Comment, Comment) async -> Void = { _, _ in }
     ) {
@@ -20,19 +17,11 @@ struct CommentDialogContent: View {
         self.reloadDialog = reloadDialog
         self.loadMoreDialog = loadMoreDialog
     }
-
     var body: some View {
         let snapshot = store.dialogSnapshot(for: rootComment, reply: focusReply)
-
         CommentDialogStateContent(
-            snapshot: snapshot,
-            focusReplyID: focusReply.id,
-            reloadDialog: {
-                await reloadDialog(rootComment, focusReply)
-            },
-            loadMoreDialog: {
-                await loadMoreDialog(rootComment, focusReply)
-            }
-        )
+            snapshot: snapshot, focusReplyID: focusReply.id,
+            reloadDialog: { await reloadDialog(rootComment, focusReply) },
+            loadMoreDialog: { await loadMoreDialog(rootComment, focusReply) })
     }
 }

@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 import OSLog
 import QuartzCore
 import UIKit
@@ -9,8 +9,7 @@ struct VideoDetailTransientToast: Equatable {
     let message: String
 }
 
-@MainActor
-final class VideoDetailViewModel: ObservableObject {
+@MainActor final class VideoDetailViewModel: ObservableObject {
     @Published var detail: VideoItem {
         didSet {
             refreshDetailDisplayMetrics()
@@ -19,9 +18,7 @@ final class VideoDetailViewModel: ObservableObject {
     }
     @Published var playVariants: [PlayVariant] = [] { didSet { scheduleRenderStoreSync(.playback) } }
     @Published var selectedPlayVariant: PlayVariant? {
-        didSet {
-            scheduleRenderStoreSync([.playback, .networkDiagnostics])
-        }
+        didSet { scheduleRenderStoreSync([.playback, .networkDiagnostics]) }
     }
     let renderStores = VideoDetailViewModelRenderStores()
     var detailPresentationState = VideoDetailPresentationState()
@@ -29,9 +26,7 @@ final class VideoDetailViewModel: ObservableObject {
     var commentListState = VideoDetailCommentListState()
     let replyPreviewHydrator = CommentReplyPreviewHydrator()
     @Published var selectedCID: Int? { didSet { scheduleRenderStoreSync(.playback) } }
-    @Published var state: LoadingState = .idle {
-        didSet { scheduleRenderStoreSync(.playback) }
-    }
+    @Published var state: LoadingState = .idle { didSet { scheduleRenderStoreSync(.playback) } }
     @Published var playURLState: LoadingState = .idle {
         didSet {
             scheduleRenderStoreSync(.playback)
@@ -47,9 +42,7 @@ final class VideoDetailViewModel: ObservableObject {
     @Published var playbackContentMode: PlayerPlaybackContentMode = .video {
         didSet { scheduleRenderStoreSync([.playback, .networkDiagnostics, .danmaku]) }
     }
-    @Published var isSwitchingVideoListenMode = false {
-        didSet { scheduleRenderStoreSync(.playback) }
-    }
+    @Published var isSwitchingVideoListenMode = false { didSet { scheduleRenderStoreSync(.playback) } }
     /// 字幕选轨弹窗由详情页最外层 SwiftUI sheet 宿主呈现（与评论弹窗同款路由）。
     @Published var isShowingSubtitleSelection = false
     /// 竖屏快捷清晰度列表由详情页最外层 sheet 宿主呈现。
@@ -75,26 +68,16 @@ final class VideoDetailViewModel: ObservableObject {
     let videoListenPlaybackSessionStore: VideoListenPlaybackSessionStore
     var pendingVideoListenPlaybackSessionState: VideoListenPlaybackSessionState?
     @Published var interactionState = VideoInteractionState() {
-        didSet {
-            scheduleRenderStoreSync([.interaction, .description])
-        }
+        didSet { scheduleRenderStoreSync([.interaction, .description]) }
     }
-    @Published var interactionMessage: String? {
-        didSet { scheduleRenderStoreSync(.interaction) }
-    }
+    @Published var interactionMessage: String? { didSet { scheduleRenderStoreSync(.interaction) } }
     @Published var isMutatingInteraction = false {
-        didSet {
-            scheduleRenderStoreSync([.interaction, .favoriteFolder, .description])
-        }
+        didSet { scheduleRenderStoreSync([.interaction, .favoriteFolder, .description]) }
     }
     var interactionMutationState = VideoDetailInteractionMutationState()
     var interactionMutationRevision = 0
-    @Published var favoriteFolders: [FavoriteFolder] = [] {
-        didSet { scheduleRenderStoreSync(.favoriteFolder) }
-    }
-    @Published var favoriteFolderState: LoadingState = .idle {
-        didSet { scheduleRenderStoreSync(.favoriteFolder) }
-    }
+    @Published var favoriteFolders: [FavoriteFolder] = [] { didSet { scheduleRenderStoreSync(.favoriteFolder) } }
+    @Published var favoriteFolderState: LoadingState = .idle { didSet { scheduleRenderStoreSync(.favoriteFolder) } }
     @Published var stablePlayerViewModel: PlayerStateViewModel? {
         didSet {
             stablePlayerState.playbackSession.replaceActivePlayer(with: stablePlayerViewModel)
@@ -103,41 +86,28 @@ final class VideoDetailViewModel: ObservableObject {
         }
     }
     @Published var playbackFallbackMessage: String? {
-        didSet {
-            scheduleRenderStoreSync([.interaction, .networkDiagnostics])
-        }
+        didSet { scheduleRenderStoreSync([.interaction, .networkDiagnostics]) }
     }
     @Published var transientFeedbackToast: VideoDetailTransientToast?
     @Published var danmakuItems: [DanmakuItem] = []
     @Published var danmakuItemsRevision = 0
     @Published var danmakuState: LoadingState = .idle
     @Published var isDanmakuEnabled = true {
-        didSet {
-            scheduleRenderStoreSync([.playback, .danmakuSettings, .danmaku])
-        }
+        didSet { scheduleRenderStoreSync([.playback, .danmakuSettings, .danmaku]) }
     }
     @Published var danmakuSettings: DanmakuSettings = .default {
         didSet { scheduleRenderStoreSync([.danmakuSettings, .danmaku]) }
     }
-    @Published var detailLoadElapsedMilliseconds: Int? {
-        didSet { scheduleRenderStoreSync(.networkDiagnostics) }
-    }
-    @Published var playURLElapsedMilliseconds: Int? {
-        didSet { scheduleRenderStoreSync(.networkDiagnostics) }
-    }
-    @Published var relatedElapsedMilliseconds: Int? {
-        didSet { scheduleRenderStoreSync(.networkDiagnostics) }
-    }
-    @Published var lastPlayURLSource: String? {
-        didSet { scheduleRenderStoreSync(.networkDiagnostics) }
-    }
+    @Published var detailLoadElapsedMilliseconds: Int? { didSet { scheduleRenderStoreSync(.networkDiagnostics) } }
+    @Published var playURLElapsedMilliseconds: Int? { didSet { scheduleRenderStoreSync(.networkDiagnostics) } }
+    @Published var relatedElapsedMilliseconds: Int? { didSet { scheduleRenderStoreSync(.networkDiagnostics) } }
+    @Published var lastPlayURLSource: String? { didSet { scheduleRenderStoreSync(.networkDiagnostics) } }
     var currentPlayURLData: PlayURLData?
     @Published var resumeDiagnostics: PlaybackResumeDiagnostics = .none {
         didSet { scheduleRenderStoreSync(.networkDiagnostics) }
     }
     var commentThreadState = VideoDetailCommentThreadState()
     let commentActionCoordinator = CommentActionCoordinator()
-
     let serviceDependencies: VideoDetailViewModelDependencies
     let playbackOptions: VideoDetailPlaybackOptions
     var coreTaskState = VideoDetailCoreTaskState()
@@ -166,33 +136,23 @@ final class VideoDetailViewModel: ObservableObject {
     var playerWindowFrameProvider: (() -> (frame: CGRect?, window: UIWindow?))?
     private var cleanupStablePlaybackBeforeDeinit: (@Sendable () -> Void)?
     let relatedLoadTimeoutNanoseconds: UInt64 = 5_000_000_000
-
     init(
-        seedVideo: VideoItem,
-        api: BiliAPIClient,
-        libraryStore: LibraryStore,
-        sessionStore: SessionStore,
+        seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
         sponsorBlockService: SponsorBlockService,
         playbackOptions: VideoDetailPlaybackOptions = VideoDetailPlaybackOptions(),
         videoListenPlaybackSessionStore: VideoListenPlaybackSessionStore? = nil
     ) {
-        let resolvedVideoListenPlaybackSessionStore = videoListenPlaybackSessionStore
-            ?? VideoListenPlaybackSessionStore()
+        let resolvedVideoListenPlaybackSessionStore =
+            videoListenPlaybackSessionStore ?? VideoListenPlaybackSessionStore()
         self.detail = seedVideo
         self.selectedCID = seedVideo.historyCID ?? seedVideo.cid ?? seedVideo.pages?.first?.cid
         self.videoListenQueueSession = VideoListenQueueSession(seedVideo: seedVideo)
         self.videoListenPlaybackSessionStore = resolvedVideoListenPlaybackSessionStore
         self.pendingVideoListenPlaybackSessionState = nil
         self.serviceDependencies = VideoDetailViewModelDependencies(
-            api: api,
-            libraryStore: libraryStore,
-            sessionStore: sessionStore,
-            sponsorBlockService: sponsorBlockService
-        )
+            api: api, libraryStore: libraryStore, sessionStore: sessionStore, sponsorBlockService: sponsorBlockService)
         self.playbackOptions = playbackOptions
-        if playbackOptions.resumesPlaybackHistory,
-           let resumeTime = seedVideo.historyResumeTime,
-           resumeTime > 0.25 {
+        if playbackOptions.resumesPlaybackHistory, let resumeTime = seedVideo.historyResumeTime, resumeTime > 0.25 {
             pendingPlaybackHistoryResumeTime = resumeTime
             pendingPlaybackHistoryResumeCID = seedVideo.historyCID ?? selectedCID
         }
@@ -205,7 +165,6 @@ final class VideoDetailViewModel: ObservableObject {
         configureLifecycleBindings()
         syncAllRenderStores()
     }
-
     deinit {
         videoListenQueueTask?.cancel()
         videoListenContentSwitchTask?.cancel()
@@ -213,22 +172,13 @@ final class VideoDetailViewModel: ObservableObject {
         playbackCompletionTask?.cancel()
         cleanupStablePlaybackBeforeDeinit?()
         Self.stopPlaybackBeforeDeinit(
-            playbackTransitionState: &playbackTransitionState,
-            navigationState: &navigationState
-        )
+            playbackTransitionState: &playbackTransitionState, navigationState: &navigationState)
         Self.tearDownBeforeDeinit(
-            coreTaskState: &coreTaskState,
-            playbackWarmupTaskState: &playbackWarmupTaskState,
-            playbackRecoveryState: &playbackRecoveryState,
-            playbackTransitionState: &playbackTransitionState,
-            renderStoreSyncState: &renderStoreSyncState,
-            playbackStartupWaitState: &playbackStartupWaitState,
-            relatedTaskState: &relatedTaskState,
-            uploaderInteractionLoadState: &uploaderInteractionLoadState,
-            sponsorBlockState: &sponsorBlockState,
-            danmakuLoadingState: &danmakuLoadingState
-        )
+            coreTaskState: &coreTaskState, playbackWarmupTaskState: &playbackWarmupTaskState,
+            playbackRecoveryState: &playbackRecoveryState, playbackTransitionState: &playbackTransitionState,
+            renderStoreSyncState: &renderStoreSyncState, playbackStartupWaitState: &playbackStartupWaitState,
+            relatedTaskState: &relatedTaskState, uploaderInteractionLoadState: &uploaderInteractionLoadState,
+            sponsorBlockState: &sponsorBlockState, danmakuLoadingState: &danmakuLoadingState)
         Self.cancelMediaWarmupsPreservingCache()
     }
-
 }

@@ -15,9 +15,7 @@ struct VideoDetailFavoriteFolderRenderSnapshot: Equatable {
     var favoriteFolders: [FavoriteFolder] = []
     var favoriteFolderState: LoadingState = .idle
     var isMutatingInteraction = false
-
     init() {}
-
     init(viewModel: VideoDetailViewModel) {
         favoriteFolders = viewModel.favoriteFolders
         favoriteFolderState = viewModel.favoriteFolderState
@@ -32,9 +30,7 @@ struct VideoDetailDisplayMetrics: Equatable {
     var coinTitle = "-"
     var favoriteTitle = "-"
     var canFavorite = false
-
     init() {}
-
     init(video: VideoItem) {
         publishDateText = BiliFormatters.publishDate(video.pubdate)
         publishDateSubtitleText = publishDateText == "-" ? nil : "投稿于 \(publishDateText)"

@@ -3,7 +3,6 @@ import UIKit
 
 struct DynamicCopyableTextModifier: ViewModifier {
     let text: String?
-
     func body(content: Content) -> some View {
         if let copyText {
             content.contextMenu {
@@ -17,7 +16,6 @@ struct DynamicCopyableTextModifier: ViewModifier {
             content
         }
     }
-
     private var copyText: String? {
         let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
@@ -25,7 +23,5 @@ struct DynamicCopyableTextModifier: ViewModifier {
 }
 
 extension View {
-    func dynamicCopyableText(_ text: String?) -> some View {
-        modifier(DynamicCopyableTextModifier(text: text))
-    }
+    func dynamicCopyableText(_ text: String?) -> some View { modifier(DynamicCopyableTextModifier(text: text)) }
 }

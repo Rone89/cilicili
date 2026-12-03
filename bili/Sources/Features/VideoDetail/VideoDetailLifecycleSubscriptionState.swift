@@ -10,7 +10,6 @@ extension VideoDetailViewModel {
         get { lifecycleSubscriptionState.filterCancellable }
         set { lifecycleSubscriptionState.filterCancellable = newValue }
     }
-
     var sponsorBlockCancellable: AnyCancellable? {
         get { lifecycleSubscriptionState.sponsorBlockCancellable }
         set { lifecycleSubscriptionState.sponsorBlockCancellable = newValue }

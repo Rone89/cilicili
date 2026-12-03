@@ -2,7 +2,6 @@ import SwiftUI
 
 struct PlaybackNetworkBaselineStartupMessageRows: View {
     let session: PlayerPerformanceSession
-
     var body: some View {
         PlaybackNetworkOptionalMultilineRow(title: "播放反馈", value: session.networkMessage)
         PlaybackNetworkOptionalMultilineRow(title: "首帧分段", value: session.startupBreakdownMessage)
