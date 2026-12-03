@@ -216,14 +216,16 @@ extension RootTabView {
         withTransaction(transaction) {
             appendActiveRootRoute(room)
         }
-        for _ in 0..<20 {
+        for _ in 0..<35 {
+            await Task.yield()
             if activeRootNavigationPathCount >= targetCount,
                !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID) {
                 return true
             }
-            try? await Task.sleep(for: .milliseconds(25))
+            try? await Task.sleep(nanoseconds: 12_000_000)
         }
         return !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
+            && activeRootNavigationPathCount >= targetCount
     }
 
     func restoreVideoPlaybackUIForPictureInPicture(_ video: VideoItem) async -> Bool {

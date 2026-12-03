@@ -6543,3 +6543,26 @@
   - `make device-install` 完成 Release `2.0.1 (326)` 编译与签名校验（构建日志 `build/logs/device-install-Release-20261203-143746.log`），首次传输阶段因 CoreDevice XPC 连接断开失败；随后通过 `make device-resign`（`SKIP_BUILD=1`，SHA-256 `6c3d09905b1ebecf71e5319699a7963badf650880430e05a31e3bc212789fd18`）成功安装至真机 `00008160-001C311028434036`，`xcrun devicectl device info apps` 已核验 `app.bamboo2779.brussels691` 为 `2.0.1 (326)`，暂存安装包二进制已核实包含 `bili.search.recentHistory` 与 `search.history.clear`；自动拉起阶段因设备锁屏返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`。
 - **待真机验收**：
   - 解锁真机后打开 `cilicili` 实测：① 直播间「立即小窗」、开启「应用内小窗」后退出自动系统画中画及小窗还原后的房间信息与弹幕显示；② 直播设置「听直播」切换音频流与封面层展示、切回视频模式及后台连续听播；③ 搜索页提交一次搜索并清空搜索框回到发现页后，「搜索历史」胶囊展示、点击直搜、长按删除与清空交互。
+
+## 2026-12-03 直播「立即小窗」防抢占、应用内画中画防抖与小窗返回闪退修复（Build 331）
+
+- **分支与基线**：`main`（基线 `0fe1108c`），版本 `2.0.1 (331)`（6 个配置同步）。本轮代码、单元测试、状态文档与真机安装记录随本提交本地保存（不推送远端）。
+- **真机诊断根因与对应改动**：
+  1. **开启直播应用内画中画后严重卡顿（`surface attach` 主线程风暴）及从小窗返回直播间约 10s 看门狗强杀闪退**：
+     - 真机日志（`Documents/player-diagnostics.log`）实测开启 `autoPictureInPictureOnExitEnabled` 或从小窗 `restoreUICompleted` 返回后，`LiveRoomSurfaceHost` 内部嵌套的 SwiftUI `UIKitPlayerSurfaceHostView`（`VideoSurfaceView` 持有 `@ObservedObject var viewModel: PlayerStateViewModel`）在 `isPictureInPictureEnabled` / PiP 恢复周期内触发高频 `updateUIView -> attachSurface(isNew=false)` 反馈循环（实测 `06:49:52Z–58Z` 达 425 次、`06:50:12Z–19Z` 达 85 次），饱和主线程导致卡顿与恢复后看门狗强杀。
+     - 将 [LiveRoomSurfaceCoordinatorView.swift](bili/Sources/Features/Live/LiveRoomSurfaceCoordinatorView.swift) 中的 `LiveRoomSurfaceHost` 从 `UIKitPlayerSurfaceHostView` 迁移至纯 UIKit 的 `DirectUIKitPlayerSurfaceHostView`（与视频详情页对齐），补充 `isTornDown` / `didTransferToSystemMiniPlayer` 保护与 `tearDown()` 销毁链路，并在 [PlayerSurfaceHosting.swift](bili/Sources/Features/Player/PlayerSurfaceHosting.swift) 增加 `tearDown()` 默认协议方法。
+  2. **直播「立即小窗」不生效 / 启动即中止**：
+     - 真机日志实测 `06:50:35Z` `SystemMiniPlayerStagingView` 挂载后，旧直播 `VideoSurfaceContainerView` 紧随其后再次 `attachSurface` 抢走播放器，导致 `miniPlayer stop ... started=false`；同时设置面板关闭使用固定 `180ms` 延迟与 `.sheet` 收起竞态。
+     - 在 [PlayerSurfaceController.swift](bili/Sources/Features/VideoDetail/UIKitShell/PlayerSurfaceController.swift) 新增 `tearDownAndReleaseHost(lockForTransfer:)` 与 `isLockedForMiniPlayerTransfer` 阻断迁移后重建/重绑；在 [LiveRoomShellViewController.swift](bili/Sources/Features/Live/LiveRoomShellViewController.swift) 与 [LiveRoomShellRepresentable.swift](bili/Sources/Features/Live/LiveRoomShellRepresentable.swift) 绑定 `prepareForSystemMiniPlayerTransfer()` 与 `dismantleSurfaceHostIfNeeded()`；在 [LiveRoomViewModelHolder.swift](bili/Sources/Features/Live/LiveRoomViewModelHolder.swift) 调整为先冻结快照并同步销毁/锁定原直播视频层，再调用 `SystemMiniPlayerCoordinator.beginMiniPlayer`。
+     - 在 [LiveRoomViewModel.swift](bili/Sources/Features/Live/LiveRoomViewModel.swift)、[LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift) 与 [LiveRoomShellContentView.swift](bili/Sources/Features/Live/LiveRoomShellContentView.swift) 中改用 `.sheet(..., onDismiss:)` + `pendingInAppMiniPlayerAfterSettingsDismiss` 替代固定 `180ms` 延迟，并保留全屏退出闭包至交接完成后执行。
+  3. **小窗恢复进入直播间链路对齐**：
+     - 在 [LiveRoomViewModel.swift](bili/Sources/Features/Live/LiveRoomViewModel.swift) `adoptRetainedPlayerViewModel(_:isRestoringUserInterface:)` 中同步重置 `didTransferToSystemMiniPlayer`、补齐 `restoreUserInterfaceForPictureInPictureStop`、PiP 开关配置及 `beginSurfaceMigrationHold()`；在 [RootTabSupport.swift](bili/Sources/App/RootTabSupport.swift) 为 `navigationDestination(for: LiveRoom.self)` 补齐 `.id(room.id)`，并在 [RootTabViewActions.swift](bili/Sources/App/RootTabViewActions.swift) 的 `restoreLiveRoomPlaybackUIForPictureInPicture` 中补齐 `Task.yield()` 轮询与目标栈深度检查。
+- **模拟器验证结论（Build 330，iPhone 18 Pro Max / iOS 27.0 模拟器）**：
+  - 全部 4 组测试合计 **104/104 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_15-16-58-+0800.xcresult`）：
+    - `SystemMiniPlayerCoordinatorTests`：26/26 通过（含新增 [testLiveRoomNavigationStackMiniPlayerHandoffAndRestoreProbe](biliTests/SystemMiniPlayerCoordinatorTests.swift) 与 [testLiveRoomHolderTearsDownSurfaceBeforeStartingMiniPlayerAndClearsPortraitSettingsPendingFlag](biliTests/SystemMiniPlayerCoordinatorTests.swift)，实测开启 `pictureInPictureEnabled` 与 `autoPictureInPictureOnExitEnabled` 后 `attachDelta == 0`、退场后 `stagingHost.surfaceView` 保持唯一绑定、恢复入栈后保持 `attachDelta == 0`）。
+    - `PlaybackDetailSharedLayoutTests`：55/55 通过；`LiveDanmakuRenderStoreTests`：16/16 通过；`LiveRoomPlaybackLifecycleTests`：7/7 通过。
+  - 注：以上测试使用模拟 `NavigationStack` 宿主与测试媒体/替身覆盖核心状态流与表面宿主，未覆盖真机真实 `AVPictureInPictureController` 系统手势与渲染器交互。
+- **已验证真机安装（Build 331）**：
+  - `make device-install` 完成 Release `2.0.1 (331)` 编译与签名校验（构建日志 `build/logs/device-install-Release-20261203-152042.log`），传输阶段遇到 CoreDevice XPC 连接中断；随后通过 `make device-resign`（`SKIP_BUILD=1`，SHA-256 `cba06995435c51b7de05842bd2f1cc7ca4702bdf5b858a8dd897a6207f5c00d0`）成功安装到真机 `00008160-001C311028434036`，`xcrun devicectl device info apps` 已核验 `app.bamboo2779.brussels691` 为 `2.0.1 (331)`；自动拉起阶段因真机锁屏返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`。
+- **待真机验收**：
+  - 解锁真机打开 `cilicili`（2.0.1 / 331）实测：① 开启「应用内画中画 / 退出时自动小窗」后直播间流畅度，确认不再触发主线程卡顿；② 从竖屏设置弹窗「立即小窗」、更多菜单与全屏菜单「应用内小窗」退出直播间时系统小窗稳定拉起；③ 从直播系统小窗点击还原按钮返回直播间稳定恢复画面、弹幕与交互，不再闪退。

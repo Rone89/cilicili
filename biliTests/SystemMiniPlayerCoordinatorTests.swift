@@ -693,6 +693,235 @@ final class SystemMiniPlayerCoordinatorTests: XCTestCase {
         )
     }
 
+    func testLiveRoomNavigationStackMiniPlayerHandoffAndRestoreProbe() async throws {
+        final class Driver: ObservableObject {
+            @Published var path = NavigationPath()
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            @ObservedObject var libraryStore: LibraryStore
+            let dependencies: AppDependencies
+            var body: some View {
+                TabView {
+                    Tab("直播", systemImage: "dot.radiowaves.left.and.right") {
+                        NavigationStack(path: $driver.path) {
+                            ScrollView { Text("Live Root").frame(height: 1200) }
+                                .videoDestinations(usesTransparentNavigationBar: true)
+                        }
+                        .coordinatesRootTabBarTransitions(
+                            isDetailPresented: !driver.path.isEmpty,
+                            hidesRootTabBar: false
+                        )
+                        .navigationHistoryStack(path: $driver.path, rootTitle: "直播")
+                        .nativeBottomScrollEdgeBlur()
+                    }
+                }
+                .environmentObject(dependencies)
+                .environmentObject(dependencies.sessionStore)
+                .environmentObject(libraryStore)
+                .environmentObject(dependencies.homeRecommendDiagnosticsStore)
+            }
+        }
+
+        let mediaURL = try await makeLocalTestVideoURL()
+        defer { try? FileManager.default.removeItem(at: mediaURL) }
+
+        let deps = AppDependencies()
+        let prevAutoExit = deps.libraryStore.autoPictureInPictureOnExitEnabled
+        let prevPiP = deps.libraryStore.pictureInPictureEnabled
+        deps.libraryStore.setAutoPictureInPictureOnExitEnabled(true)
+        deps.libraryStore.setPictureInPictureEnabled(false)
+        defer {
+            deps.libraryStore.setAutoPictureInPictureOnExitEnabled(prevAutoExit)
+            deps.libraryStore.setPictureInPictureEnabled(prevPiP)
+        }
+
+        let room = makeLiveRoom(roomID: 991924)
+        let placeholderVideo = VideoItem(
+            bvid: "LIVE-\(room.roomID)",
+            aid: nil,
+            title: room.title,
+            pic: room.cover,
+            desc: nil,
+            duration: nil,
+            pubdate: nil,
+            owner: nil,
+            stat: nil,
+            cid: nil,
+            pages: nil,
+            dimension: nil,
+            isChargingExclusive: false
+        )
+        let engine = AVPlayerHLSBridgeEngine()
+        let player = PlayerStateViewModel(
+            videoURL: mediaURL,
+            audioURL: nil,
+            title: room.title,
+            authorName: room.uname,
+            referer: "https://live.bilibili.com/\(room.roomID)",
+            durationHint: 4,
+            isLiveStream: true,
+            isLiveHLS: true,
+            engine: engine
+        )
+        let setupSurface = VideoSurfaceContainerView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+        player.attachSurface(setupSurface, prefersNativePlaybackControls: false)
+        try await engine.prepare(source: PlayerStreamSource(
+            metricsID: "live-\(room.roomID)",
+            videoURL: mediaURL,
+            audioURL: nil,
+            videoStream: nil,
+            audioStream: nil,
+            alternateVideoRenditions: [],
+            referer: "https://live.bilibili.com/\(room.roomID)",
+            httpHeaders: [:],
+            title: room.title,
+            durationHint: 4,
+            isLiveStream: true,
+            isLiveHLS: true,
+            liveHLSFormat: "fmp4",
+            resumeTime: 0,
+            dynamicRange: .sdr,
+            cdnPreference: .automatic
+        ))
+        player.play()
+        let readyDeadline = Date().addingTimeInterval(3.0)
+        while !player.isEligibleForExitPictureInPicture && Date() < readyDeadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertTrue(player.isEligibleForExitPictureInPicture)
+
+        var events: [(isAttach: Bool, surfaceID: ObjectIdentifier)] = []
+        player.onVideoDetailPlaybackDiagnosticSurfaceEvent = { event in
+            switch event {
+            case .attached(let surfaceID, _, _):
+                events.append((true, surfaceID))
+            case .detached(let surfaceID, _, _):
+                events.append((false, surfaceID))
+            }
+        }
+
+        let coordinator = SystemMiniPlayerCoordinator.shared
+        coordinator.supportsPictureInPicture = { true }
+        var startPiPCalls = 0
+        coordinator.onStartPictureInPicture = { player, _ in
+            startPiPCalls += 1
+        }
+
+        let didSeed = coordinator.beginMiniPlayer(
+            with: .init(
+                video: placeholderVideo,
+                selectedCID: nil,
+                playVariants: [],
+                selectedPlayVariant: nil,
+                currentPlayURLData: nil,
+                isDanmakuEnabled: true,
+                hasResolvedDetailMetadata: true,
+                stablePlayerIdentity: "live-\(room.roomID)",
+                playerViewModel: player,
+                recordsPlaybackHistory: false,
+                api: deps.api,
+                libraryStore: deps.libraryStore,
+                liveRoom: room,
+                isRestoringUserInterface: true
+            )
+        )
+        XCTAssertTrue(didSeed)
+
+        let driver = Driver()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let hostVC = UIHostingController(rootView: Host(driver: driver, libraryStore: deps.libraryStore, dependencies: deps))
+        window.rootViewController = hostVC
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            coordinator.resetForTesting()
+            player.stop()
+        }
+
+        try await Task.sleep(for: .milliseconds(200))
+        driver.path.append(room)
+        let claimDeadline = Date().addingTimeInterval(3.0)
+        while coordinator.hasRetainedLiveSession(for: room.roomID) && Date() < claimDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTAssertFalse(coordinator.hasRetainedLiveSession(for: room.roomID))
+        try await Task.sleep(for: .milliseconds(400))
+
+        // Verify DirectUIKitPlayerSurfaceHostView produces ZERO attach storm when PiP is enabled
+        let attachBaseline = events.filter(\.isAttach).count
+        deps.libraryStore.setPictureInPictureEnabled(true)
+        try await Task.sleep(for: .milliseconds(300))
+        deps.libraryStore.setAutoPictureInPictureOnExitEnabled(true)
+        try await Task.sleep(for: .milliseconds(500))
+        let attachDelta = events.filter(\.isAttach).count - attachBaseline
+        XCTAssertEqual(attachDelta, 0, "Live surface host must not enter a SwiftUI updateUIView attach loop when PiP settings are active")
+
+        // Pop detail route (exit to SystemMiniPlayer) and verify staging remains sole owner
+        let prePopEventCount = events.count
+        driver.path.removeLast()
+        let exitDeadline = Date().addingTimeInterval(3.0)
+        while coordinator.activeSession == nil && Date() < exitDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNotNil(coordinator.activeSession)
+        let stagingHost = try XCTUnwrap(window.subviews.compactMap { $0 as? SystemMiniPlayerStagingView }.first)
+        let stagingID = ObjectIdentifier(stagingHost.surfaceView)
+        let postPopAttaches = events.dropFirst(prePopEventCount).filter(\.isAttach)
+        XCTAssertTrue(postPopAttaches.contains(where: { $0.surfaceID == stagingID }))
+        XCTAssertEqual(postPopAttaches.last?.surfaceID, stagingID)
+        XCTAssertTrue(stagingHost.surfaceView.isBound(to: player))
+
+        // Restore into a second pushed LiveRoomDetailView and verify clean mount + zero storm
+        driver.path.append(room)
+        let restoreDeadline = Date().addingTimeInterval(3.0)
+        while coordinator.hasRetainedLiveSession(for: room.roomID) && Date() < restoreDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTAssertFalse(coordinator.hasRetainedLiveSession(for: room.roomID))
+        XCTAssertEqual(driver.path.count, 1)
+        let postRestoreBaseline = events.filter(\.isAttach).count
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(events.filter(\.isAttach).count - postRestoreBaseline, 0)
+        XCTAssertNotNil(player.restoreUserInterfaceForPictureInPictureStop)
+    }
+
+    func testLiveRoomHolderTearsDownSurfaceBeforeStartingMiniPlayerAndClearsPortraitSettingsPendingFlag() throws {
+        let coordinator = SystemMiniPlayerCoordinator.shared
+        coordinator.supportsPictureInPicture = { true }
+        var callSequence: [String] = []
+        coordinator.onAttachStagingSurface = { _, _, _, _ in
+            callSequence.append("attachStaging")
+        }
+        coordinator.onStartPictureInPicture = { _, _ in
+            callSequence.append("startPiP")
+        }
+
+        let room = makeLiveRoom(roomID: 991925)
+        let (holder, viewModel, engine, player, surface) = makePlayingLiveRoomHolder(room: room)
+        _ = surface
+        defer { player.stop() }
+
+        viewModel.onPrepareSurfaceForMiniPlayerTransfer = {
+            callSequence.append("tearDownLiveSurface")
+        }
+
+        XCTAssertTrue(
+            holder.transferToMiniPlayerIfPossible(
+                room: room,
+                api: viewModel.api,
+                libraryStore: libraryStore,
+                force: true
+            )
+        )
+        XCTAssertTrue(viewModel.didTransferToSystemMiniPlayer)
+        XCTAssertEqual(callSequence, ["tearDownLiveSurface", "attachStaging", "startPiP"])
+        XCTAssertEqual(engine.stopCallCount, 0)
+    }
+
     @MainActor
     func testRestoreUserInterfaceBeforePictureInPictureStartsIsIgnored() async {
         libraryStore.setAutoPictureInPictureOnExitEnabled(true)

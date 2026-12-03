@@ -54,7 +54,7 @@ final class LiveRoomSurfaceCoordinatorViewController: UIViewController {
             parentViewController: self,
             containerView: playerContainer,
             makeHost: { [weak self] playerViewModel in
-                guard let self else { return nil }
+                guard let self, !self.viewModel.didTransferToSystemMiniPlayer else { return nil }
                 return LiveRoomSurfaceHost(
                     playerViewModel: playerViewModel,
                     viewModel: self.viewModel,
@@ -116,6 +116,13 @@ final class LiveRoomSurfaceCoordinatorViewController: UIViewController {
     }
 
     private func bindSurface() {
+        viewModel.onPrepareSurfaceForMiniPlayerTransfer = { [weak self] in
+            self?.surfaceController.tearDownAndReleaseHost(lockForTransfer: true)
+        }
+        guard !viewModel.didTransferToSystemMiniPlayer else {
+            surfaceController.tearDownAndReleaseHost(lockForTransfer: true)
+            return
+        }
         let layout = PlayerSurfaceLayout(
             frame: playerContainer.bounds,
             videoAspectRatio: 16.0 / 9.0,
@@ -155,18 +162,21 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
     }
 
     private let state: State
+    private weak var liveViewModel: LiveRoomViewModel?
     private let rotationStabilityState: LiveRotationSurfaceAlignmentState
     private let danmakuOverlayState: LiveDanmakuOverlayState
     private var videoGravity: AVLayerVideoGravity = .resizeAspect
-    // Keep the decoded video layer out of the SwiftUI player tree. The live
-    // overlay may change during rotation, but the surface itself stays owned by UIKit.
-    private let surfaceHostView: UIKitPlayerSurfaceHostView
+    // Keep the decoded video layer inside pure UIKit (`DirectUIKitPlayerSurfaceHostView`).
+    // Avoid hosting SwiftUI `VideoSurfaceView` here so PiP / PlayerStateViewModel
+    // state updates can never trigger an infinite `updateUIView -> attachSurface` loop.
+    private let surfaceHostView: DirectUIKitPlayerSurfaceHostView
     private let overlayHostingController: UIHostingController<LiveRoomSurfaceRoot>
     private var cancellables = Set<AnyCancellable>()
     private var rotationChromePrewarmGeneration = 0
     private var isRotationChromePrewarming = false
     private var rotationChromePrewarmOriginalLandscape: Bool?
     private var allowsAutomaticInlinePictureInPicture = false
+    private var isTornDown = false
 
     init(
         playerViewModel: PlayerStateViewModel,
@@ -182,12 +192,25 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
             store: viewModel.liveDanmakuRenderStore,
             rotationState: rotationStabilityState
         )
+        let usesNativeSurface = dependencies.libraryStore.usesNativePlaybackSurface
+        let isAudioOnly = viewModel.isLiveListenModeEnabled || playerViewModel.isAudioOnlyPlayback
+        let allowsPiPController = dependencies.libraryStore.allowsPictureInPictureController && !isAudioOnly
+        let allowsAutoInlinePiP = dependencies.libraryStore.pictureInPictureEnabled && !isAudioOnly
         self.state = state
+        self.liveViewModel = viewModel
         self.rotationStabilityState = rotationStabilityState
         self.danmakuOverlayState = danmakuOverlayState
-        self.surfaceHostView = UIKitPlayerSurfaceHostView(
+        self.allowsAutomaticInlinePictureInPicture = allowsAutoInlinePiP
+        self.surfaceHostView = DirectUIKitPlayerSurfaceHostView(
             viewModel: playerViewModel,
-            isPictureInPictureEnabled: dependencies.libraryStore.allowsPictureInPictureController && !viewModel.isLiveListenModeEnabled
+            isPictureInPictureEnabled: allowsPiPController,
+            allowsAutomaticPictureInPictureFromInline: allowsAutoInlinePiP,
+            prefersNativePlaybackSurface: usesNativeSurface,
+            showsNativePlaybackControls: false,
+            showsNativePlaybackSpeeds: false,
+            enablesNativeSurfaceGestures: false,
+            nativeAllowsPictureInPicturePlayback: nil,
+            bindsSurfaceImmediately: !viewModel.didTransferToSystemMiniPlayer
         )
         self.overlayHostingController = UIHostingController(
             rootView: LiveRoomSurfaceRoot(
@@ -232,24 +255,29 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
         .map { ($0 || $1, $0, $2) }
         .removeDuplicates { $0 == $1 }
         .receive(on: RunLoop.main)
-        .sink { [weak self] allowsPiPController, allowsAutomaticInline, isListenMode in
-            guard let self else { return }
-            let effectiveInline = allowsAutomaticInline && !isListenMode
+        .sink { [weak self, weak viewModel] allowsPiPController, allowsAutomaticInline, isListenMode in
+            guard let self,
+                  !self.isTornDown,
+                  viewModel?.didTransferToSystemMiniPlayer != true
+            else { return }
+            let audioOnly = isListenMode || self.state.playerViewModel.isAudioOnlyPlayback
+            let effectiveController = allowsPiPController && !audioOnly
+            let effectiveInline = allowsAutomaticInline && !audioOnly
             self.allowsAutomaticInlinePictureInPicture = effectiveInline
-            self.surfaceHostView.setPictureInPictureEnabled(allowsPiPController && !isListenMode)
-            self.state.playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(effectiveInline)
+            self.surfaceHostView.setPictureInPictureEnabled(
+                effectiveController,
+                allowsAutomaticInline: effectiveInline
+            )
         }
         .store(in: &cancellables)
 
-        viewModel.surfaceWindowPlacementProvider = { [weak surfaceHostView = self.surfaceHostView] in
-            guard let surfaceHostView,
-                  let window = surfaceHostView.window,
-                  surfaceHostView.bounds.width > 16
+        viewModel.surfaceWindowPlacementProvider = { [weak self] in
+            guard let self,
+                  !self.isTornDown,
+                  let window = self.window,
+                  self.bounds.width > 16
             else { return (nil, nil) }
-            return (surfaceHostView.convert(surfaceHostView.bounds, to: window), window)
-        }
-        viewModel.onPrepareSurfaceForMiniPlayerTransfer = { [weak surfaceHostView = self.surfaceHostView] in
-            surfaceHostView?.prepareForMiniPlayerTransfer()
+            return (self.convert(self.bounds, to: window), window)
         }
         viewModel.onRequestExitFullscreenForListenMode = { [weak state = self.state] in
             guard let state, state.isPortraitFullscreen || state.usesLandscapeChrome else { return }
@@ -266,26 +294,31 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
     var surfaceView: UIView { self }
 
     func attach(to parent: UIViewController) {
-        surfaceHostView.attach(to: parent)
+        guard !isTornDown, overlayHostingController.parent == nil else { return }
         parent.addChild(overlayHostingController)
         overlayHostingController.didMove(toParent: parent)
     }
 
     func setPlayerViewModel(_ playerViewModel: PlayerStateViewModel) {
+        guard !isTornDown, liveViewModel?.didTransferToSystemMiniPlayer != true else { return }
         guard state.playerViewModel !== playerViewModel else { return }
         state.playerViewModel = playerViewModel
         surfaceHostView.setPlayerViewModel(playerViewModel)
         playerViewModel.setVideoGravity(videoGravity)
-        playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticInlinePictureInPicture)
+        playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(
+            allowsAutomaticInlinePictureInPicture && !playerViewModel.isAudioOnlyPlayback
+        )
     }
 
     func setVideoGravity(_ gravity: AVLayerVideoGravity) {
+        guard !isTornDown, liveViewModel?.didTransferToSystemMiniPlayer != true else { return }
         guard videoGravity != gravity else { return }
         videoGravity = gravity
         surfaceHostView.setVideoGravity(gravity)
     }
 
     func setVideoAspectRatio(_ aspectRatio: CGFloat) {
+        guard !isTornDown else { return }
         guard aspectRatio > 0.1,
               abs(state.videoAspectRatio - aspectRatio) > 0.001
         else { return }
@@ -293,16 +326,19 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
     }
 
     func setLandscape(_ landscape: Bool) {
+        guard !isTornDown else { return }
         guard state.usesLandscapeChrome != landscape else { return }
         state.usesLandscapeChrome = landscape
     }
 
     func setPortraitFullscreen(_ active: Bool) {
+        guard !isTornDown else { return }
         guard state.isPortraitFullscreen != active else { return }
         state.isPortraitFullscreen = active
     }
 
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
+        guard !isTornDown else { return }
         cancelRotationChromePrewarm()
         if active {
             // Keeping an invisible SwiftUI tree in the compositor still costs
@@ -322,6 +358,20 @@ final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
                 overlayHostingController.view.isUserInteractionEnabled = true
             }
         }
+    }
+
+    func tearDown() {
+        guard !isTornDown else { return }
+        isTornDown = true
+        cancelRotationChromePrewarm()
+        cancellables.removeAll()
+        surfaceHostView.tearDown()
+        surfaceHostView.removeFromSuperview()
+        if overlayHostingController.parent != nil {
+            overlayHostingController.willMove(toParent: nil)
+            overlayHostingController.removeFromParent()
+        }
+        overlayHostingController.view.removeFromSuperview()
     }
 
     func prewarmRotationChrome() {

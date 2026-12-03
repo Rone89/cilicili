@@ -961,11 +961,8 @@ private struct LiveRoomQuickActionsGrid: View {
                 isDisabled: viewModel.playerViewModel == nil || viewModel.isLiveListenModeEnabled
             ) {
                 guard !viewModel.isLiveListenModeEnabled else { return }
+                viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = true
                 onDismiss()
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(180))
-                    viewModel.requestInAppMiniPlayer()
-                }
             }
 
             quickTile(
@@ -1138,11 +1135,8 @@ private struct LiveRoomPictureInPictureAndBackgroundPage: View {
 
                 if viewModel.playerViewModel != nil, !viewModel.isLiveListenModeEnabled {
                     Button {
+                        viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = true
                         closeSheet()
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(180))
-                            viewModel.requestInAppMiniPlayer()
-                        }
                     } label: {
                         Label("应用内小窗（缩成小窗并返回）", systemImage: "rectangle.inset.bottomright.filled")
                     }
@@ -1313,11 +1307,8 @@ struct LiveRoomPlaybackSettingsPanel: View {
                         systemImage: "rectangle.inset.bottomright.filled",
                         value: "缩成小窗并返回"
                     ) {
+                        viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = true
                         onDismiss()
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(180))
-                            viewModel.requestInAppMiniPlayer()
-                        }
                     }
                     Divider().overlay(style.dividerColor)
                 }

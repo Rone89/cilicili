@@ -59,6 +59,7 @@ extension View {
         }
         .navigationDestination(for: LiveRoom.self) { room in
             LiveRoomDetailView(seedRoom: room, usesTransparentNavigationBar: usesTransparentNavigationBar)
+                .id(room.id)
                 .navigationHistoryTitle(room.title)
         }
         .navigationDestination(for: ArticleRoute.self) { route in

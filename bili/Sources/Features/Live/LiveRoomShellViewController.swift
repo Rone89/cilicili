@@ -58,7 +58,7 @@ final class LiveRoomShellViewController: UIViewController {
             parentViewController: self,
             containerView: playerContainer,
             makeHost: { [weak self] playerViewModel in
-                guard let self else { return nil }
+                guard let self, !self.viewModel.didTransferToSystemMiniPlayer else { return nil }
                 return LiveRoomSurfaceHost(
                     playerViewModel: playerViewModel,
                     viewModel: self.viewModel,
@@ -586,12 +586,37 @@ final class LiveRoomShellViewController: UIViewController {
     }
 
     private func bindPlayerSurface() {
+        viewModel.onPrepareSurfaceForMiniPlayerTransfer = { [weak self] in
+            self?.prepareForSystemMiniPlayerTransfer()
+        }
+        guard !viewModel.didTransferToSystemMiniPlayer else {
+            playerSurfaceController.tearDownAndReleaseHost(lockForTransfer: true)
+            return
+        }
         playerSurfaceController.bind(
             to: viewModel.playbackSession,
             layout: currentSurfaceLayout(
                 usesLandscapeChrome: usesLandscapeLiveFullscreen
             )
         )
+    }
+
+    func prepareForSystemMiniPlayerTransfer() {
+        activePlayerPresentationSizeCancellable = nil
+        if let snapshot = viewModel.playerViewModel?.makePlaybackTransitionSnapshot() {
+            let freezeView = UIImageView(image: snapshot.image)
+            freezeView.contentMode = .scaleAspectFit
+            freezeView.backgroundColor = .black
+            freezeView.clipsToBounds = true
+            freezeView.frame = playerContainer.bounds
+            freezeView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            playerContainer.addSubview(freezeView)
+        }
+        playerSurfaceController.tearDownAndReleaseHost(lockForTransfer: true)
+    }
+
+    func dismantleSurfaceHostIfNeeded() {
+        playerSurfaceController.tearDownAndReleaseHost(lockForTransfer: viewModel.didTransferToSystemMiniPlayer)
     }
 
     private func currentSurfaceLayout(usesLandscapeChrome: Bool) -> PlayerSurfaceLayout {

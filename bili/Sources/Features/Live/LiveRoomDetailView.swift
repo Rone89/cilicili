@@ -71,7 +71,16 @@ struct LiveRoomDetailView: View {
                 viewModel.isShowingPortraitPlaybackSettings = isShowing
             }
         }
-        .sheet(isPresented: $isShowingPortraitPlaybackSettings) {
+        .sheet(
+            isPresented: $isShowingPortraitPlaybackSettings,
+            onDismiss: {
+                guard let viewModel = holder.viewModel,
+                      viewModel.pendingInAppMiniPlayerAfterSettingsDismiss
+                else { return }
+                viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = false
+                viewModel.requestInAppMiniPlayer()
+            }
+        ) {
             if let viewModel = holder.viewModel {
                 LiveRoomPortraitPlaybackSettings(viewModel: viewModel)
                     .softTopScrollEdgeContainer()
@@ -126,9 +135,10 @@ struct LiveRoomDetailView: View {
             libraryStore: dependencies.libraryStore
         )
         holder.viewModel?.onRequestInAppMiniPlayer = {
+            let exitFullscreen = holder.viewModel?.onRequestExitFullscreenForListenMode
             holder.requestInAppMiniPlayerOnExit = true
             _ = performMiniPlayerHandoffIfNeeded(force: true)
-            holder.viewModel?.onRequestExitFullscreenForListenMode?()
+            exitFullscreen?()
             AppOrientationLock.restorePortrait()
             dismiss()
         }

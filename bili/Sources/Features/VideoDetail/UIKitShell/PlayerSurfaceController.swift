@@ -19,6 +19,7 @@ final class PlayerSurfaceController {
     private var appliedLayout: PlayerSurfaceLayout?
     private var rotationChromePrewarmCancellable: AnyCancellable?
     private var rotationChromePrewarmedPlayerID: ObjectIdentifier?
+    private var isLockedForMiniPlayerTransfer = false
 
     /// Surface 的播放器替换会回传给详情页，用来维持仅与布局有关的状态订阅。
     var onActivePlayerChange: ((PlayerStateViewModel?) -> Void)?
@@ -59,7 +60,17 @@ final class PlayerSurfaceController {
         return host
     }
 
+    func tearDownAndReleaseHost(lockForTransfer: Bool = false) {
+        if lockForTransfer {
+            isLockedForMiniPlayerTransfer = true
+        }
+        guard let releasedHost = releaseHost() else { return }
+        releasedHost.tearDown()
+        releasedHost.surfaceView.removeFromSuperview()
+    }
+
     func bind(_ playerViewModel: PlayerStateViewModel, layout: PlayerSurfaceLayout) {
+        guard !isLockedForMiniPlayerTransfer else { return }
         unbindPlaybackSession()
         latestLayout = layout
         bindActivePlayer(playerViewModel, layout: layout)
@@ -68,6 +79,7 @@ final class PlayerSurfaceController {
     /// 让 surface 直接跟随稳定播放会话。清晰度切换导致 player 实例替换时，
     /// 详情页无需再做一次中转订阅。
     func bind(to playbackSession: PlaybackSession, layout: PlayerSurfaceLayout) {
+        guard !isLockedForMiniPlayerTransfer else { return }
         latestLayout = layout
         let nextSessionID = ObjectIdentifier(playbackSession)
         guard playbackSessionID != nextSessionID else {
@@ -154,7 +166,7 @@ final class PlayerSurfaceController {
         _ playerViewModel: PlayerStateViewModel?,
         from sessionID: ObjectIdentifier
     ) {
-        guard playbackSessionID == sessionID else { return }
+        guard !isLockedForMiniPlayerTransfer, playbackSessionID == sessionID else { return }
         guard let playerViewModel else {
             updateActivePlayer(nil)
             return
@@ -167,6 +179,7 @@ final class PlayerSurfaceController {
         _ playerViewModel: PlayerStateViewModel,
         layout: PlayerSurfaceLayout
     ) {
+        guard !isLockedForMiniPlayerTransfer else { return }
         let isNewPlayer = updateActivePlayer(playerViewModel)
         if let host {
             host.setPlayerViewModel(playerViewModel)

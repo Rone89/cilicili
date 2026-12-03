@@ -52,6 +52,8 @@ final class LiveRoomViewModel: ObservableObject {
     var liveListenModeSwitchTask: Task<Void, Never>?
     var cachedVideoStreamCandidates: [LiveStreamURLCandidate] = []
     var needsAdoptedSessionRefresh = false
+    var didTransferToSystemMiniPlayer = false
+    var pendingInAppMiniPlayerAfterSettingsDismiss = false
     var liveDanmakuService: LiveDanmakuService?
     var liveDanmakuClockTask: Task<Void, Never>?
     var liveDanmakuHistoryTask: Task<Void, Never>?
@@ -168,8 +170,18 @@ final class LiveRoomViewModel: ObservableObject {
         onRequestInAppMiniPlayer?()
     }
 
-    func adoptRetainedPlayerViewModel(_ player: PlayerStateViewModel) {
+    func prepareForSystemMiniPlayerTransfer() {
+        guard !didTransferToSystemMiniPlayer else { return }
+        didTransferToSystemMiniPlayer = true
+        onPrepareSurfaceForMiniPlayerTransfer?()
+    }
+
+    func adoptRetainedPlayerViewModel(
+        _ player: PlayerStateViewModel,
+        isRestoringUserInterface: Bool = false
+    ) {
         let adoptionGeneration = loadGeneration
+        didTransferToSystemMiniPlayer = false
         player.onPlaybackFailure = { [weak self] message in
             self?.handlePlaybackFailure(message: message, generation: adoptionGeneration)
         }
@@ -181,13 +193,37 @@ final class LiveRoomViewModel: ObservableObject {
             else { return }
             self.refreshLiveDanmakuDiagnosticsRenderState()
         }
-        player.setBackgroundPlaybackEnabled(isBackgroundPlaybackEnabled || player.isAudioOnlyPlayback)
+        player.restoreUserInterfaceForPictureInPictureStop = { [weak self, weak player] in
+            guard let self,
+                  let player,
+                  self.playerViewModel === player
+            else { return false }
+            if !self.didTransferToSystemMiniPlayer {
+                return true
+            }
+            return await PictureInPictureRestoreCoordinator.shared.restoreLiveRoomUI(for: self.seedRoom)
+        }
+        let isAudioOnly = player.isAudioOnlyPlayback
+        player.setBackgroundPlaybackEnabled(isBackgroundPlaybackEnabled || isAudioOnly)
+        player.setAutomaticPictureInPictureFromInlineAllowed(
+            libraryStore.pictureInPictureEnabled && !isAudioOnly
+        )
+        player.setPictureInPictureEnabled(
+            libraryStore.allowsPictureInPictureController && !isAudioOnly
+        )
+        player.beginSurfaceMigrationHold()
         playerViewModel = player
-        isLiveListenModeEnabled = player.isAudioOnlyPlayback
+        isLiveListenModeEnabled = isAudioOnly
         isSwitchingLiveListenMode = false
         needsAdoptedSessionRefresh = true
         state = .loaded
         refreshMetadataAndStreamsForAdoptedSession()
+        if !isRestoringUserInterface {
+            Task { @MainActor [weak player] in
+                await Task.yield()
+                player?.stopPictureInPictureIfNeeded()
+            }
+        }
     }
 
     func detachPlaybackForMiniPlayerTransfer() {

@@ -31,6 +31,7 @@ struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_: LiveRoomShellViewController, context _: Context) {}
 
     static func dismantleUIViewController(_ controller: LiveRoomShellViewController, coordinator _: Void) {
+        controller.dismantleSurfaceHostIfNeeded()
         controller.restoreNavigationBarInteraction()
     }
 }

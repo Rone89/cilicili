@@ -20,10 +20,12 @@ protocol PlayerSurfaceHosting: AnyObject {
     func prewarmRotationChrome()
     func cancelRotationChromePrewarm()
     func refreshLayoutImmediately()
+    func tearDown()
 }
 
 extension PlayerSurfaceHosting {
     var isRotationChromePrewarmed: Bool { false }
+    func tearDown() {}
 }
 
 /// UIKit 容器提交给视频层的展示状态。后续直播宿主接入时复用同一份几何描述。

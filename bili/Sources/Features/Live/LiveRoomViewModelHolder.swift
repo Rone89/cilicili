@@ -20,7 +20,10 @@ final class LiveRoomViewModelHolder: ObservableObject {
         let retainedSession = SystemMiniPlayerCoordinator.shared.claimLiveSessionIfMatching(roomID: room.roomID)
         let viewModel = LiveRoomViewModel(seedRoom: room, api: api, libraryStore: libraryStore)
         if let retainedSession {
-            viewModel.adoptRetainedPlayerViewModel(retainedSession.playerViewModel)
+            viewModel.adoptRetainedPlayerViewModel(
+                retainedSession.playerViewModel,
+                isRestoringUserInterface: retainedSession.isRestoringUserInterface
+            )
         }
         self.viewModel = viewModel
         cleanupPlayback = { [weak self, viewModel] in
@@ -101,11 +104,17 @@ final class LiveRoomViewModelHolder: ObservableObject {
         let resolvedFrame = preferredFrameInWindow ?? placement?.frameInWindow
         let resolvedWindow = preferredWindow ?? placement?.window
 
+        // Tear down and lock the live room surface host BEFORE starting the mini-player,
+        // so the outgoing detail surface cannot re-attach and hijack AVPictureInPictureController.
+        surfaceTransferPrepareHandler?()
+        viewModel.prepareForSystemMiniPlayerTransfer()
+
         guard SystemMiniPlayerCoordinator.shared.beginMiniPlayer(
             with: session,
             preferredFrameInWindow: resolvedFrame,
             preferredWindow: resolvedWindow
         ) else {
+            viewModel.didTransferToSystemMiniPlayer = false
             return false
         }
         if force,
@@ -114,8 +123,6 @@ final class LiveRoomViewModelHolder: ObservableObject {
             playerViewModel.play()
         }
         transferredToMiniPlayer = true
-        surfaceTransferPrepareHandler?()
-        viewModel.onPrepareSurfaceForMiniPlayerTransfer?()
         surfacePlacementProvider = nil
         surfaceTransferPrepareHandler = nil
         viewModel.detachPlaybackForMiniPlayerTransfer()
