@@ -15,7 +15,7 @@ struct DynamicTopBar: View {
     var body: some View {
         HStack(spacing: 10) {
             if titleState.progress <= 0.9 {
-                DynamicTopBarTitle(state: titleState)
+                DynamicTopBarTitle(title: currentKind.pageTitle, state: titleState)
             }
             Spacer(minLength: 8)
             if let onSelectLayoutMode {
@@ -57,11 +57,12 @@ enum DynamicTopBarLayout {
 }
 
 struct DynamicTopBarTitle: View {
+    let title: String
     @ObservedObject var state: FeedChromeTitleState
 
     var body: some View {
         let progress = state.progress
-        Text(AppTab.dynamic.title)
+        Text(title)
             .appTypography(.pageTitle, fallback: .largeTitle.bold())
             .foregroundStyle(.primary)
             .lineLimit(1)
@@ -75,69 +76,38 @@ struct DynamicTopBarTitle: View {
     }
 }
 
-/// Liquid-glass capsule showing the current feed kind; tapping opens a native
-/// menu whose selected kind carries a trailing checkmark.
+/// Liquid-glass circular icon button showing the current feed kind; tapping opens
+/// a native menu whose selected kind carries a trailing checkmark.
 private struct DynamicFeedKindMenu: View {
     let kinds: [DynamicFeedKind]
     let current: DynamicFeedKind
     let onSelect: (DynamicFeedKind) -> Void
 
     var body: some View {
-        DynamicFeedKindMenuButton(kinds: kinds, current: current, onSelect: onSelect)
-            .frame(width: DynamicTopBarLayout.controlHeight, height: DynamicTopBarLayout.controlHeight)
-            .glassEffect(.regular.interactive(), in: Circle())
-    }
-}
-
-struct DynamicFeedKindMenuButton: UIViewRepresentable {
-    let kinds: [DynamicFeedKind]
-    let current: DynamicFeedKind
-    let onSelect: (DynamicFeedKind) -> Void
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
-        button.showsMenuAsPrimaryAction = true
-        button.tintColor = .label
-        button.accessibilityIdentifier = "dynamic.feedPicker"
-        button.accessibilityLabel = "切换动态选项"
-        applyConfiguration(to: button)
-        button.menu = makeMenu()
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        applyConfiguration(to: button)
-        button.accessibilityValue = current.title
-        button.menu = makeMenu()
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        CGSize(width: DynamicTopBarLayout.controlHeight, height: DynamicTopBarLayout.controlHeight)
-    }
-
-    private func applyConfiguration(to button: UIButton) {
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: current.systemImage)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-            pointSize: 16,
-            weight: .medium
-        )
-        configuration.baseForegroundColor = .label
-        configuration.contentInsets = .zero
-        button.configuration = configuration
-    }
-
-    private func makeMenu() -> UIMenu {
-        let actions = kinds.map { kind in
-            UIAction(
-                title: kind.title,
-                image: UIImage(systemName: kind.systemImage),
-                state: kind == current ? .on : .off
-            ) { _ in
-                guard kind != current else { return }
-                onSelect(kind)
+        Menu {
+            Picker(
+                "切换动态选项",
+                selection: Binding(
+                    get: { current },
+                    set: { nextKind in
+                        guard nextKind != current else { return }
+                        onSelect(nextKind)
+                    }
+                )
+            ) {
+                ForEach(kinds, id: \.self) { kind in
+                    Label(kind.title, systemImage: kind.systemImage)
+                        .tag(kind)
+                }
             }
+        } label: {
+            Image(systemName: current.systemImage)
+                .frame(width: DynamicTopBarLayout.controlHeight, height: DynamicTopBarLayout.controlHeight)
         }
-        return UIMenu(title: "", options: .singleSelection, children: actions)
+        .tint(.primary)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .accessibilityLabel("切换动态选项")
+        .accessibilityValue(current.title)
+        .accessibilityIdentifier("dynamic.feedPicker")
     }
 }

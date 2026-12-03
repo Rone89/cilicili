@@ -123,7 +123,7 @@ struct DynamicContentRoot: View {
         )
         .toolbarTitleDisplayMode(.inline)
         .rootFloatingFeedTitle(
-            AppTab.dynamic.title,
+            selectedFeed.pageTitle,
             state: titleState,
             accessibilityID: "dynamic.feed.title",
             isEnabled: usesRootNavigationToolbar
@@ -155,11 +155,23 @@ struct DynamicContentRoot: View {
             }
             if usesRootNavigationToolbar && visibleFeedKinds.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
-                    DynamicFeedKindMenuButton(
-                        kinds: visibleFeedKinds,
-                        current: selectedFeed,
-                        onSelect: { selectedFeed = $0 }
-                    )
+                    Menu {
+                        Picker(
+                            "切换动态选项",
+                            selection: $selectedFeed
+                        ) {
+                            ForEach(visibleFeedKinds, id: \.self) { kind in
+                                Label(kind.title, systemImage: kind.systemImage)
+                                    .tag(kind)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: selectedFeed.systemImage)
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel("切换动态选项")
+                    .accessibilityValue(selectedFeed.title)
+                    .accessibilityIdentifier("dynamic.feedPicker")
                 }
             }
         }

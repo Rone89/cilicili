@@ -6759,3 +6759,11 @@
   - 在 [BiliAPIClient+Dynamic.swift](bili/Sources/Services/BiliAPIClient+Dynamic.swift) 为 `DynamicFeedKind` 新增 `systemImage`（全部 `line.3.horizontal.decrease`、投稿 `play.rectangle`、番剧 `tv`、专栏 `doc.richtext`、UP `person.crop.circle`）。
   - 在 [DynamicTopBar.swift](bili/Sources/Features/Dynamic/DynamicTopBar.swift) 将 `DynamicFeedKindMenu` / `DynamicFeedKindMenuButton` 改为 44pt 圆形纯图标按钮（`.label` 主色，与相邻布局切换按钮一致），弹出菜单同步显示各分类图标。
 - **构建验证**：模拟器 Debug 编译通过（`** BUILD SUCCEEDED **`）；真机/Duo 实机视觉待验收。
+
+## 2026-12-04 动态页主标题随分类切换并安装 Duo 模拟器（Build 352）
+
+- **分支与基线**：`main`，版本 `2.0.1 (352)`（6 个配置同步）。
+- **已实现**：
+  - 在 [BiliAPIClient+Dynamic.swift](bili/Sources/Services/BiliAPIClient+Dynamic.swift) 为 `DynamicFeedKind` 新增 `pageTitle`（全部为 `动态`，其余分别为 `投稿` / `番剧` / `专栏` / `UP`）。
+  - 在 [DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift) 与 [DynamicTopBar.swift](bili/Sources/Features/Dynamic/DynamicTopBar.swift) 中将动态主标题联动绑定到 `selectedFeed.pageTitle` / `currentKind.pageTitle`，并将分类切换按钮统一为原生 SwiftUI `Menu` + `Picker` 圆形图标按钮。
+- **模拟器安装**：已编译 Debug 包并安装拉起至 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，PID `29221`）。

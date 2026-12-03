@@ -22,6 +22,16 @@ nonisolated enum DynamicFeedKind: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    var pageTitle: String {
+        switch self {
+        case .all: "动态"
+        case .video: "投稿"
+        case .pgc: "番剧"
+        case .article: "专栏"
+        case .up: "UP"
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .all: "line.3.horizontal.decrease"
