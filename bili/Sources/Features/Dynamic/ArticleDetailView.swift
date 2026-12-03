@@ -8,11 +8,18 @@ struct ArticleDetailDestination: View {
     @State private var detail: ArticleDetail?
     @State private var loadErrorMessage: String?
     @State private var isLoading = false
+    @State private var isNavigationTitleHidden = false
 
     var body: some View {
         Group {
             if let detail {
-                ArticleDetailView(route: route, detail: detail, api: dependencies.api)
+                ArticleDetailView(
+                    route: route,
+                    detail: detail,
+                    api: dependencies.api,
+                    isNavigationTitleHidden: $isNavigationTitleHidden,
+                    onRefresh: { await loadDetail() }
+                )
             } else if let loadErrorMessage {
                 ErrorStateView(
                     title: "专栏加载失败",
@@ -39,26 +46,54 @@ struct ArticleDetailDestination: View {
                 }
             }
         }
-        .navigationTitle(detail?.title ?? route.title)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let owner = resolvedAuthorOwner {
-                ToolbarItem(placement: .topBarTrailing) {
-                    VideoOwnerRouteLink(owner: owner) {
-                        AvatarRemoteImage(urlString: owner.face, pixelSize: 96) {
-                            Image(systemName: "person.crop.circle.fill")
-                                .foregroundStyle(.primary)
-                        }
-                        .frame(width: 28, height: 28)
-                        .clipShape(Circle())
+            ToolbarItem(placement: .principal) {
+                ZStack(alignment: .center) {
+                    Text("专栏详情")
+                        .font(.headline)
+                        .opacity(isNavigationTitleHidden ? 0 : 1)
+                        .accessibilityHidden(isNavigationTitleHidden)
+
+                    if let owner = resolvedAuthorOwner {
+                        stickyAuthorContext(for: owner)
+                            .opacity(isNavigationTitleHidden ? 1 : 0)
+                            .allowsHitTesting(isNavigationTitleHidden)
+                            .accessibilityHidden(!isNavigationTitleHidden)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("查看作者 \(owner.name)")
                 }
             }
         }
+        .softTopScrollEdgeContainer()
+        .navigationHistoryTitle("专栏详情")
         .task(id: route) {
             await loadDetail()
+        }
+    }
+
+    @ViewBuilder
+    private func stickyAuthorContext(for owner: VideoOwner) -> some View {
+        let content = AvatarRemoteImage(urlString: owner.face, pixelSize: 108) {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: 36, height: 36)
+        .clipShape(Circle())
+        .overlay {
+            Circle()
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+        }
+        .accessibilityLabel("查看作者 \(owner.name)")
+
+        if owner.mid > 0 {
+            VideoOwnerRouteLink(owner: owner) {
+                content
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
         }
     }
 
@@ -93,8 +128,11 @@ private struct ArticleDetailView: View {
     let route: ArticleRoute
     let detail: ArticleDetail
     let api: BiliAPIClient
+    @Binding var isNavigationTitleHidden: Bool
+    let onRefresh: () async -> Void
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
@@ -104,10 +142,18 @@ private struct ArticleDetailView: View {
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
     @State private var viewportGeometry: ArticleDetailViewportGeometry?
 
-    init(route: ArticleRoute, detail: ArticleDetail, api: BiliAPIClient) {
+    init(
+        route: ArticleRoute,
+        detail: ArticleDetail,
+        api: BiliAPIClient,
+        isNavigationTitleHidden: Binding<Bool>,
+        onRefresh: @escaping () async -> Void
+    ) {
         self.route = route
         self.detail = detail
         self.api = api
+        _isNavigationTitleHidden = isNavigationTitleHidden
+        self.onRefresh = onRefresh
         _commentsViewModel = StateObject(
             wrappedValue: DynamicCommentsViewModel(
                 commentOID: detail.commentOID ?? route.commentOID,
@@ -281,10 +327,49 @@ private struct ArticleDetailView: View {
         }
         .defersRemoteImageLoadsDuringFastScroll()
         .scrollIndicators(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
         .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > 18
+        } action: { _, isHidden in
+            guard isNavigationTitleHidden != isHidden else { return }
+            if reduceMotion {
+                isNavigationTitleHidden = isHidden
+            } else {
+                withAnimation(.smooth(duration: 0.18)) {
+                    isNavigationTitleHidden = isHidden
+                }
+            }
+        }
+        .refreshable {
+            await refreshArticleAndComments()
+        }
         .background(Color(.systemBackground))
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if let shareURL = detail.webURL ?? route.webURL {
+                        Button("复制链接", systemImage: "link") {
+                            UIPasteboard.general.string = shareURL.absoluteString
+                            commentActionCoordinator.showToast("已复制链接")
+                        }
+                        Button("在浏览器中打开", systemImage: "safari") {
+                            openURL(shareURL)
+                        }
+                    }
+                    Button("刷新", systemImage: "arrow.clockwise") {
+                        Task { await refreshArticleAndComments() }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .foregroundStyle(.primary)
+                .tint(.primary)
+                .accessibilityIdentifier("article.detail.more")
+                .accessibilityLabel("更多操作")
+            }
+
             if richCommentComposerTarget == nil {
                 ArticleDetailBottomInteractionBar(
                     api: api,
@@ -405,6 +490,13 @@ private struct ArticleDetailView: View {
             name: detail.authorName,
             face: detail.authorAvatarURL?.absoluteString
         )
+    }
+
+    private func refreshArticleAndComments() async {
+        await onRefresh()
+        if commentsViewModel.canLoadComments {
+            await commentsViewModel.loadInitial()
+        }
     }
 
     private func submitComment(
@@ -905,7 +997,8 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
         }
         .controlSize(.small)
         .imageScale(.medium)
-        .foregroundStyle(likeState.isLiked ? appTintColor : .primary)
+        .foregroundStyle(.primary)
+        .tint(.primary)
         .disabled(isMutatingLike || !canLike)
         .accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞")
         .accessibilityValue("\(likeState.isLiked ? "已点赞" : "未点赞")，\(likeState.likeCount) 个赞")
@@ -936,6 +1029,7 @@ private struct ArticleDetailBottomInteractionBar: ToolbarContent {
         .controlSize(.small)
         .imageScale(.medium)
         .foregroundStyle(.primary)
+        .tint(.primary)
         .buttonBorderShape(.capsule)
         .accessibilityLabel("评论")
         .accessibilityValue("共 \(commentCount) 条")

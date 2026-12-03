@@ -488,6 +488,8 @@ private struct DynamicDetailView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                 }
+                .foregroundStyle(.primary)
+                .tint(.primary)
                 .accessibilityIdentifier("dynamic.detail.more")
                 .accessibilityLabel("更多操作")
             }

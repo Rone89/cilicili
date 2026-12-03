@@ -6669,3 +6669,16 @@
   - `PlaybackDetailSharedLayoutTests` **55/55 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-24-11-+0800.xcresult`）。
 - **待真机验收**：
   - 真机验证暂停上滑收起抵顶后，顶部导航栏下方恢复原生 `.hard` 边缘效果，不再出现实心黑条。
+
+## 2026-12-03 专栏详情页顶部对齐动态详情页与全仓 Toolbar 图标去主题色（Build 343）
+
+- **分支与基线**：`main`，版本 `2.0.1 (343)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  1. **专栏详情页顶部栏对齐动态详情页**：在 [ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift) 为 `ArticleDetailDestination` 与 `ArticleDetailView` 接入 `.softTopScrollEdgeContainer()`、`.scrollEdgeEffectStyle(.soft, for: .top)`、`.principal` 滚动切换 36pt 圆形作者头像按钮，以及 `.topBarTrailing` 更多操作菜单（复制链接、在浏览器中打开、刷新）与下拉刷新。
+  2. **全仓 Toolbar 按钮图标去除主题色**：
+     - 在 [AppOrientationLock.swift](bili/Sources/App/AppOrientationLock.swift) 全局设置 `UINavigationBar.appearance().tintColor = .label` 与 `UIToolbar.appearance().tintColor = .label`。
+     - 将 [ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift)、[DynamicDetailBottomInteractionBar.swift](bili/Sources/Features/Dynamic/DynamicDetailBottomInteractionBar.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift)、[VideoDetailNativeContentTabView.swift](bili/Sources/Features/VideoDetail/VideoDetailNativeContentTabView.swift) 与 [VideoDetailCoinSheetHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCoinSheetHost.swift) 中使用 `appTintColor` 或继承默认主题色的 toolbar 按钮统一改为 `.primary`。
+- **模拟器单元测试结论（Build 343，iPhone 18 Pro Max / iOS 27.0）**：
+  - `PlaybackDetailSharedLayoutTests` **55/55 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-30-16-+0800.xcresult`）。
+- **待真机验收**：
+  - ① 专栏详情页顶部 `.soft` 边缘效果、滚动切中间圆形头像按钮、右侧更多菜单；② 全仓各页面顶/底栏 toolbar 按钮图标均使用 `.primary` 而非主题色。

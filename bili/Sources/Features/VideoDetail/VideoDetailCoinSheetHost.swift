@@ -66,8 +66,9 @@ struct VideoDetailCoinSheetHost: View {
                         shouldLike.toggle()
                     } label: {
                         Image(systemName: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup")
-                            .foregroundStyle(shouldLike ? appTintColor : Color.secondary)
+                            .foregroundStyle(shouldLike ? .primary : .secondary)
                     }
+                    .tint(.primary)
                     .disabled(isSubmitting)
                     .accessibilityLabel(shouldLike ? "投币同时点赞：开" : "投币同时点赞：关")
                 }

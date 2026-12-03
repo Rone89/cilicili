@@ -154,6 +154,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UIWindow.appearance().backgroundColor = LaunchAppearance.backgroundColor
+        UINavigationBar.appearance().tintColor = .label
+        UIToolbar.appearance().tintColor = .label
         return true
     }
 

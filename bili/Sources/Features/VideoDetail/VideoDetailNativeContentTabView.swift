@@ -755,8 +755,8 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                 Button(action: onResumeFromCollapsedToolbar) {
                                     Image(systemName: "play.fill")
                                 }
-                                .foregroundStyle(appTintColor)
-                                .tint(appTintColor)
+                                .foregroundStyle(.primary)
+                                .tint(.primary)
                                 .accessibilityLabel("继续播放")
                                 .accessibilityIdentifier("video.detail.collapsedBar.resume")
                             }
