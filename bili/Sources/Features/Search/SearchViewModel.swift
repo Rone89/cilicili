@@ -169,11 +169,16 @@ final class SearchViewModel: ObservableObject {
     @Published var results: [SearchResultItem] = []
     @Published var state: LoadingState = .idle
     @Published var hotSearchState: LoadingState = .idle
+    @Published private(set) var searchHistory: [String] = []
     private(set) var hotSearchesRevision = 0
     private(set) var suggestionsRevision = 0
     private(set) var resultsRevision = 0
 
+    static let maxSearchHistoryCount = 10
+    private static let searchHistoryStorageKey = "bili.search.recentHistory"
+
     private let api: any SearchAPIProviding
+    private let historyDefaults: UserDefaults
     private let debouncer = TaskDebouncer()
     private var activeSearchTask: Task<Void, Never>?
     private var coverPrefetchTask: Task<Void, Never>?
@@ -182,8 +187,10 @@ final class SearchViewModel: ObservableObject {
     private var hasMore = false
     private var searchGeneration = 0
 
-    init(api: any SearchAPIProviding) {
+    init(api: any SearchAPIProviding, historyDefaults: UserDefaults = .standard) {
         self.api = api
+        self.historyDefaults = historyDefaults
+        self.searchHistory = Self.loadSearchHistory(from: historyDefaults)
     }
 
     var showsDiscovery: Bool {
@@ -265,6 +272,7 @@ final class SearchViewModel: ObservableObject {
     func search(_ keyword: String? = nil) async {
         let term = (keyword ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
+        recordSearchHistory(term)
         debouncer.cancel()
         let generation = beginSearchRequest()
         query = term
@@ -301,6 +309,43 @@ final class SearchViewModel: ObservableObject {
 
     func searchSuggestion(_ item: SearchSuggestItem) async {
         await search(item.value)
+    }
+
+    func searchHistoryItem(_ keyword: String) async {
+        await search(keyword)
+    }
+
+    func removeSearchHistoryItem(_ keyword: String) {
+        searchHistory.removeAll { $0 == keyword }
+        historyDefaults.set(searchHistory, forKey: Self.searchHistoryStorageKey)
+    }
+
+    func clearSearchHistory() {
+        searchHistory = []
+        historyDefaults.removeObject(forKey: Self.searchHistoryStorageKey)
+    }
+
+    private func recordSearchHistory(_ keyword: String) {
+        var next = searchHistory.filter { $0 != keyword }
+        next.insert(keyword, at: 0)
+        if next.count > Self.maxSearchHistoryCount {
+            next = Array(next.prefix(Self.maxSearchHistoryCount))
+        }
+        searchHistory = next
+        historyDefaults.set(next, forKey: Self.searchHistoryStorageKey)
+    }
+
+    private static func loadSearchHistory(from defaults: UserDefaults) -> [String] {
+        let raw = defaults.stringArray(forKey: searchHistoryStorageKey) ?? []
+        var seen = Set<String>()
+        var result = [String]()
+        for item in raw {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+            if result.count >= maxSearchHistoryCount { break }
+        }
+        return result
     }
 
     func selectScope(_ scope: SearchScope, animation: Animation? = nil) async {

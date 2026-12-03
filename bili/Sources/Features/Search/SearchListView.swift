@@ -165,12 +165,20 @@ struct SearchListView: View {
                 }
             }
         } else {
+            if !viewModel.searchHistory.isEmpty {
+                searchHistorySection
+            }
+
             if !showsHotSearches {
-                SearchDiscoveryEmptyCard(title: "开始搜索", message: "输入关键词后搜索内容。")
+                if viewModel.searchHistory.isEmpty {
+                    SearchDiscoveryEmptyCard(title: "开始搜索", message: "输入关键词后搜索内容。")
+                }
             } else if viewModel.hotSearchState.isLoading {
                 SearchDiscoveryLoadingCard(columnCount: discoveryColumnCount)
             } else if viewModel.hotSearches.isEmpty {
-                SearchDiscoveryEmptyCard(title: "暂无热门搜索", message: "输入关键词后搜索。")
+                if viewModel.searchHistory.isEmpty {
+                    SearchDiscoveryEmptyCard(title: "暂无热门搜索", message: "输入关键词后搜索。")
+                }
             } else {
                 SearchContentSection(title: "大家都在搜", systemImage: "flame.fill") {
                     LazyVGrid(columns: discoveryColumns, alignment: .leading, spacing: 10) {
@@ -180,6 +188,53 @@ struct SearchListView: View {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    private var searchHistorySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("搜索历史", systemImage: "clock.arrow.circlepath")
+                    .font(.headline)
+                    .labelStyle(.titleAndIcon)
+
+                Spacer()
+
+                Button("清空") {
+                    viewModel.clearSearchHistory()
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("search.history.clear")
+            }
+
+            PlaybackSettingsWrappingFlowLayout(spacing: 8, rowSpacing: 8) {
+                ForEach(Array(viewModel.searchHistory.enumerated()), id: \.element) { index, keyword in
+                    Button {
+                        Task { await viewModel.searchHistoryItem(keyword) }
+                    } label: {
+                        Text(keyword)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .overlay {
+                                Capsule()
+                                    .stroke(Color(.separator).opacity(0.10), lineWidth: 0.6)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("删除此条记录", systemImage: "trash", role: .destructive) {
+                            viewModel.removeSearchHistoryItem(keyword)
+                        }
+                    }
+                    .accessibilityLabel("搜索历史，\(keyword)")
+                    .accessibilityIdentifier("search.history.item.\(index)")
                 }
             }
         }

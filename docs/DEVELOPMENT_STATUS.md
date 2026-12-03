@@ -6462,3 +6462,12 @@
 - **验证结论**：
   - `CURRENT_PROJECT_VERSION` 递增至 309（6 个配置同步）。
   - `xcodebuild`（iPhone 18 Pro Max / iOS 27.0 模拟器）编译通过（`** BUILD SUCCEEDED **`）。
+
+## 2026-12-03 搜索页增加搜索历史（Build 311）
+
+- **已完成**：
+  - `SearchViewModel` 新增 `searchHistory` 本地持久化（`UserDefaults`，自动去重、最新置顶、最多保留 10 条），以及 `searchHistoryItem(_:)`、`removeSearchHistoryItem(_:)`、`clearSearchHistory()`。
+  - `SearchListView` 发现页在「大家都在搜」上方新增「搜索历史」流式胶囊区块，点击直接搜索对应内容，支持长按单条删除及右上角「清空」。
+- **验证结论**：
+  - `CURRENT_PROJECT_VERSION` 递增至 311（6 个配置同步）。
+  - `xcodebuild`（iPhone 18 Pro Max / iOS 27.0 模拟器）编译通过（`** BUILD SUCCEEDED **`）。
