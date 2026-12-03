@@ -6729,3 +6729,11 @@
   - `PlaybackDetailSharedLayoutTests`（55/55）+ `SettingsBackupTests`（4/4）+ `AppMemoryPressureTests`（1/1）合计 **60/60 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.04_00-22-54-+0800.xcresult`）。
 - **待真机验收**：
   - 真机验证视频详情页暂停态上滑收起与下拉/点击唤醒时顶部 `.hard` 边缘效果的跟手度；确认播放设置与进度条已无高能进度条。
+
+## 2026-12-04 真机安装验收包（Build 348）
+
+- **分支与基线**：`main`，版本 `2.0.1 (348)`（6 个配置同步）。
+- **真机安装**：通过 `make device-install` 完成 Release 编译、签名校验并安装至测试 iPhone（`app.bamboo2779.brussels691`），已成功拉起应用。
+- **本包重点验收**：
+  1. 视频详情页暂停态上滑收起抵顶与下拉/点击唤醒时，顶部 `.hard` 边缘效果与导航栏切换实时跟手。
+  2. 播放进度条与「播放设置」中已彻底移除高能进度条相关功能。
