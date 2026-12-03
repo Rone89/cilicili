@@ -5,8 +5,8 @@ nonisolated struct AppRecommendHydrationPolicy: Equatable, Sendable {
     let candidateLimit: Int
     let concurrencyLimit: Int
 
-    static let normal = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 4)
-    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 6, concurrencyLimit: 2)
+    static let normal = AppRecommendHydrationPolicy(candidateLimit: 24, concurrencyLimit: 4)
+    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 2)
 
     static func resolve(isConservativeNetwork: Bool) -> AppRecommendHydrationPolicy {
         isConservativeNetwork ? .conservative : .normal

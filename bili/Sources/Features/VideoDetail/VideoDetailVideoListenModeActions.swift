@@ -87,7 +87,14 @@ extension VideoDetailViewModel {
     }
 
     var resolvedVideoListenAudioVariant: VideoListenAudioVariant? {
-        selectedVideoListenAudioVariant ?? automaticVideoListenAudioVariant
+        if let explicit = selectedVideoListenAudioVariant ?? automaticVideoListenAudioVariant {
+            return explicit
+        }
+        if let audioStream = selectedPlayVariant?.audioStream,
+           let audioURL = selectedPlayVariant?.audioURL {
+            return VideoListenAudioVariant(stream: audioStream, url: audioURL)
+        }
+        return nil
     }
 
     var videoListenAudioAccessoryTitle: String {

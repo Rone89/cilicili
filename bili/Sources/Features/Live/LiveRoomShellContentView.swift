@@ -812,6 +812,7 @@ struct LiveRoomPortraitPlaybackSettings: View {
                     NavigationLink(value: LiveRoomPortraitMoreDestination.danmaku) {
                         HStack {
                             Label("弹幕设置", systemImage: "text.bubble")
+                                .tint(.primary)
                             Spacer()
                             Text(danmakuSummary)
                                 .font(.subheadline)
@@ -976,7 +977,7 @@ private struct LiveRoomQuickActionsGrid: View {
 
             quickTile(
                 title: "应用内小窗",
-                systemImage: libraryStore.autoPictureInPictureOnExitEnabled ? "pip.enter" : "rectangle.inset.bottomright",
+                systemImage: libraryStore.autoPictureInPictureOnExitEnabled ? "rectangle.inset.bottomright.filled" : "rectangle.on.rectangle",
                 isActive: libraryStore.autoPictureInPictureOnExitEnabled
             ) {
                 libraryStore.setAutoPictureInPictureOnExitEnabled(!libraryStore.autoPictureInPictureOnExitEnabled)

@@ -56,6 +56,9 @@ extension VideoDetailViewModel {
         playVariants = session.playVariants
         selectedPlayVariant = session.selectedPlayVariant
         currentPlayURLData = session.currentPlayURLData
+        if let data = session.currentPlayURLData {
+            applyVideoListenAudioVariants(from: data)
+        }
         isDanmakuEnabled = session.isDanmakuEnabled
         hasResolvedDetailMetadata = session.hasResolvedDetailMetadata
         stablePlayerIdentity = session.stablePlayerIdentity

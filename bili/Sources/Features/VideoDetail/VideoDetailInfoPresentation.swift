@@ -49,6 +49,10 @@ struct VideoDetailInfoPresentation {
 
     private static func hasMeaningfulDescription(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && trimmed != "这个视频暂时没有简介。"
+        guard !trimmed.isEmpty, trimmed != "这个视频暂时没有简介。" else {
+            return false
+        }
+        let placeholderCharacters = CharacterSet(charactersIn: "-—–")
+        return !trimmed.unicodeScalars.allSatisfy { placeholderCharacters.contains($0) }
     }
 }

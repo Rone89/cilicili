@@ -122,7 +122,7 @@ enum PlaybackSettingsSurfaceStyle {
     var tileBackground: Color {
         switch self {
         case .sheet:
-            return Color(.secondarySystemGroupedBackground)
+            return Color(.tertiarySystemFill)
         case .landscapeGlass:
             return Color.white.opacity(0.08)
         }
@@ -370,7 +370,7 @@ struct PlaybackSettingsQuickActionsGrid: View {
 
                 quickTile(
                     title: "应用内小窗",
-                    systemImage: libraryStore.autoPictureInPictureOnExitEnabled ? "pip.enter" : "rectangle.inset.bottomright",
+                    systemImage: libraryStore.autoPictureInPictureOnExitEnabled ? "rectangle.inset.bottomright.filled" : "rectangle.on.rectangle",
                     isActive: libraryStore.autoPictureInPictureOnExitEnabled
                 ) {
                     libraryStore.setAutoPictureInPictureOnExitEnabled(!libraryStore.autoPictureInPictureOnExitEnabled)
@@ -662,9 +662,15 @@ struct PlaybackSettingsInlineSelectorsCard: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 32)
                             .background(
-                                isSelected ? style.activePillBackground : style.pillBackground,
+                                isSelected ? style.activeTileBackground : style.pillBackground,
                                 in: Capsule()
                             )
+                            .overlay {
+                                Capsule().strokeBorder(
+                                    isSelected ? style.activeTileBorder : .clear,
+                                    lineWidth: 0.7
+                                )
+                            }
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -736,9 +742,15 @@ struct PlaybackSettingsInlineSelectorsCard: View {
                 .padding(.horizontal, 12)
                 .frame(height: 30)
                 .background(
-                    isSelected ? style.activePillBackground : style.pillBackground,
+                    isSelected ? style.activeTileBackground : style.pillBackground,
                     in: Capsule()
                 )
+                .overlay {
+                    Capsule().strokeBorder(
+                        isSelected ? style.activeTileBorder : .clear,
+                        lineWidth: 0.7
+                    )
+                }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

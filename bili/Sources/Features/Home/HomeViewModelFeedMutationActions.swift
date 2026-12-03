@@ -63,6 +63,11 @@ extension HomeViewModel {
             await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .home)
         }
         mediaPreloadCoordinator.scheduleImagePrefetch(for: Array(snapshot.videos.prefix(8)))
+        scheduleRecommendMetadataHydration(
+            for: snapshot.videos,
+            revision: revision,
+            reason: "restore"
+        )
     }
 
 }

@@ -6448,3 +6448,17 @@
   - `CURRENT_PROJECT_VERSION` 递增至 307（6 个配置同步）。
   - `xcodebuild`（iPhone 18 Pro Max / iOS 27.0 模拟器）编译通过（`** BUILD SUCCEEDED **`）。
   - 真机交互与相册保存待用户安装后验收。
+
+## 2026-12-03 播放设置与首页/详情页 7 项细节修复（Build 309）
+
+- **已完成**：
+  1. 推荐流投稿日期：在 `HomeViewModel.restoreCachedVideosIfAvailable` 恢复缓存后触发投稿日期补全，并将 `AppRecommendHydrationPolicy` 批处理上限提升至 24（保守网络 12）。
+  2. 听视频按钮偶发失效：在 `adoptRetainedMiniPlayerSession` 恢复小窗会话时同步恢复 `applyVideoListenAudioVariants`，并在 `resolvedVideoListenAudioVariant` 增加 `selectedPlayVariant` 音频流兜底。
+  3. 应用内小窗未开启时图标不可见：将无效 SF Symbol `"rectangle.inset.bottomright"` 替换为 `"rectangle.on.rectangle"` / `"rectangle.inset.bottomright.filled"`。
+  4. 顶部磁贴未开启底色：将 `PlaybackSettingsSurfaceStyle.sheet.tileBackground` 调整为 `Color(.tertiarySystemFill)`，避免白色实底。
+  5. 视频无简介隐藏：在 `VideoDetailInfoPresentation.hasMeaningfulDescription` 中过滤 `-` / `—` / `–` 占位符，无实际简介时不展示简介组件。
+  6. 倍速与播放顺序选中态：改为与顶部磁贴一致的 `activeTileBackground` + `activeTileBorder` 描边。
+  7. 列表行前图标颜色：视频页与直播间设置列表中的 `清晰度`、`弹幕设置`、`解码与播放信息` 行前图标固定为 `.primary`，不再使用主题色。
+- **验证结论**：
+  - `CURRENT_PROJECT_VERSION` 递增至 309（6 个配置同步）。
+  - `xcodebuild`（iPhone 18 Pro Max / iOS 27.0 模拟器）编译通过（`** BUILD SUCCEEDED **`）。

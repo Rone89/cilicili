@@ -3546,6 +3546,7 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
                             NavigationLink(value: SurfaceOnlyPortraitMoreDestination.quality) {
                                 HStack {
                                     Label("清晰度", systemImage: qualityStore.qualityButtonSystemImage)
+                                        .tint(.primary)
                                     Spacer()
                                     Text(qualityStore.qualityAccessoryButtonTitle)
                                         .foregroundStyle(.secondary)
@@ -3557,6 +3558,7 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
                         NavigationLink(value: SurfaceOnlyPortraitMoreDestination.danmaku) {
                             HStack {
                                 Label("弹幕设置", systemImage: "text.bubble")
+                                    .tint(.primary)
                                 Spacer()
                                 Text(danmakuSummary)
                                     .font(.subheadline)
@@ -3579,6 +3581,7 @@ private struct SurfaceOnlyMoreControlsNavigationContent: View {
                     NavigationLink(value: SurfaceOnlyPortraitMoreDestination.diagnosticsAndInfo) {
                         HStack {
                             Label("解码与播放信息", systemImage: "cpu")
+                                .tint(.primary)
                             Spacer()
                             Text(diagnosticsSummary)
                                 .font(.caption)
