@@ -6704,3 +6704,13 @@
   - 新增 [SettingsBackupTests.swift](biliTests/SettingsBackupTests.swift)（4/4）+ `AppMemoryPressureAndHighEnergyTests`（3/3）合计 **7/7 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-48-35-+0800.xcresult`）。
 - **待真机验收**：
   - 真机验证关闭「高能进度条」后不再展示高能曲线；验证「设置备份与恢复」导出 JSON 后在重装/修改设置后导入可立即生效且不影响登录状态。
+
+## 2026-12-03 真机安装验收包（Build 346）
+
+- **分支与基线**：`main`，版本 `2.0.1 (346)`（6 个配置同步）。
+- **真机安装**：通过 `make device-install` 完成 Release 编译、签名校验并安装至测试 iPhone（`app.bamboo2779.brussels691`）；安装已成功（`App installed`），仅自动拉起步骤因设备锁屏被系统拒绝，解锁后直接点击桌面图标即可验收。
+- **本包涵盖待真机验收项（Build 342–345）**：
+  1. 视频详情页暂停上滑收起抵顶后恢复原生 `.hard` 边缘效果（Build 342）。
+  2. 专栏详情页顶部对齐动态详情页（`.soft` 边缘、滚动切换中间圆形头像、右侧更多菜单）与全仓 Toolbar 按钮图标使用 `.primary`（Build 343）。
+  3. 系统内存压力监听回收 + 视频高能进度条（`pbp` 曲线）与“高能进度条”偏好开关（Build 344–345）。
+  4. 我的 → 设置 → 存储与高级 → “设置备份与恢复” JSON 脱敏导出/导入与即时生效（Build 345）。
