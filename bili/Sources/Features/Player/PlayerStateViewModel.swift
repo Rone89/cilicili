@@ -7135,7 +7135,9 @@ extension PlayerStateViewModel: AVPlayerViewControllerDelegate {
             if lease.phase == nil {
                 lease.beginEntry(
                     target: NativeFullscreenOrientationLease.fullscreenTargetOrientation(
-                        presentationSize: playerViewController.player?.currentItem?.presentationSize ?? .zero
+                        presentationSize: playerViewController.player?.currentItem?.presentationSize ?? .zero,
+                        currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
+                        deviceOrientation: UIDevice.current.orientation
                     ),
                     entry: scene?.effectiveGeometry.interfaceOrientation ?? .portrait,
                     scene: scene,

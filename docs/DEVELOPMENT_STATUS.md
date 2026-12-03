@@ -6581,3 +6581,18 @@
   - `make device-install` 完成 Release `2.0.1 (331)` 编译与签名校验（构建日志 `build/logs/device-install-Release-20261203-152042.log`），传输阶段遇到 CoreDevice XPC 连接中断；随后通过 `make device-resign`（`SKIP_BUILD=1`，SHA-256 `cba06995435c51b7de05842bd2f1cc7ca4702bdf5b858a8dd897a6207f5c00d0`）成功安装到真机 `00008160-001C311028434036`，`xcrun devicectl device info apps` 已核验 `app.bamboo2779.brussels691` 为 `2.0.1 (331)`；自动拉起阶段因真机锁屏返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`。
 - **待真机验收**：
   - 解锁真机打开 `cilicili`（2.0.1 / 331）实测：① 开启「应用内画中画 / 退出时自动小窗」后直播间流畅度，确认不再触发主线程卡顿；② 从竖屏设置弹窗「立即小窗」、更多菜单与全屏菜单「应用内小窗」退出直播间时系统小窗稳定拉起；③ 从直播系统小窗点击还原按钮返回直播间稳定恢复画面、弹幕与交互，不再闪退。
+
+
+## 2026-12-03 修复横屏视频/直播间全屏仅支持单侧横屏问题（Issue #72，Build 335）
+
+- **分支与基线**：`main`，版本 `2.0.1 (335)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  - 在 [NativeFullscreenOrientationLease.swift](bili/Sources/Features/Player/NativeFullscreenOrientationLease.swift) 为 `fullscreenTargetOrientation` 增加 `currentInterfaceOrientation` 与 `deviceOrientation` 参数并新增 `preferredLandscapeOrientation`：优先保持当前横屏侧，其次按设备朝向反向映射（`UIDeviceOrientation.landscapeRight` → `UIInterfaceOrientation.landscapeLeft`，`landscapeLeft` → `landscapeRight`），竖屏/平放兜底 `.landscapeRight`。
+  - 新增 `entryLockMask(for:)` 与 `isOrientationSatisfied(_:for:allowsAnyLandscape:)`：进入期对横屏目标在 `AppOrientationLock` 持有双侧 `.landscape` 掩码（避免单侧锁死及 LiveContainer 卡死），`handleGeometryChange()` 与 `beginFullscreenRotation()` 只要已处于任意一侧横屏即不再强行掰回进入目标侧。
+  - 在 [PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift) 的 AVKit `willBeginFullScreenPresentation` 回调传入 `scene?.effectiveGeometry.interfaceOrientation` 与 `UIDevice.current.orientation`。
+  - 在 [LiveRoomShellViewController.swift](bili/Sources/Features/Live/LiveRoomShellViewController.swift) 的 `requestFullscreen()` 改用 `VideoDetailRotationPolicy().preferredLandscapeInterfaceOrientation(...)` 替代写死的 `.landscapeRight`。
+  - 在 [NativeFullscreenOrientationLeaseTests.swift](biliTests/NativeFullscreenOrientationLeaseTests.swift) 新增双侧横屏目标映射、入口双侧锁掩码、横屏到位判定及 `beginFullscreenRotation()` 释放为 `.allButUpsideDown` 的单元测试。
+- **模拟器单元测试结论（Build 335，iPhone 18 Pro Max / iOS 27.0）**：
+  - `NativeFullscreenOrientationLeaseTests` **12/12 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_19-15-00-+0800.xcresult`）。
+- **待真机验收**：
+  - 在真机（含普通安装与 LiveContainer 环境）实测横屏视频自动旋转/点击全屏按钮（含原生全屏）及直播间全屏按钮在左右两侧横握下的进入与全屏后自由翻转表现。

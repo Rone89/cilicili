@@ -102,6 +102,96 @@ final class NativeFullscreenOrientationLeaseTests: XCTestCase {
         XCTAssertEqual(releaseCount, 0)
     }
 
+    func testFullscreenTargetOrientationFollowsCurrentInterfaceAndDeviceOrientation() {
+        let landscapeSize = CGSize(width: 1920, height: 1080)
+        XCTAssertEqual(
+            NativeFullscreenOrientationLease.fullscreenTargetOrientation(
+                presentationSize: landscapeSize,
+                currentInterfaceOrientation: .landscapeLeft,
+                deviceOrientation: .landscapeLeft
+            ),
+            .landscapeLeft
+        )
+        XCTAssertEqual(
+            NativeFullscreenOrientationLease.fullscreenTargetOrientation(
+                presentationSize: landscapeSize,
+                currentInterfaceOrientation: .landscapeRight,
+                deviceOrientation: .landscapeRight
+            ),
+            .landscapeRight
+        )
+        XCTAssertEqual(
+            NativeFullscreenOrientationLease.fullscreenTargetOrientation(
+                presentationSize: landscapeSize,
+                currentInterfaceOrientation: .portrait,
+                deviceOrientation: .landscapeRight
+            ),
+            .landscapeLeft
+        )
+        XCTAssertEqual(
+            NativeFullscreenOrientationLease.fullscreenTargetOrientation(
+                presentationSize: landscapeSize,
+                currentInterfaceOrientation: .portrait,
+                deviceOrientation: .landscapeLeft
+            ),
+            .landscapeRight
+        )
+        XCTAssertEqual(
+            NativeFullscreenOrientationLease.fullscreenTargetOrientation(
+                presentationSize: landscapeSize,
+                currentInterfaceOrientation: .portrait,
+                deviceOrientation: .faceUp
+            ),
+            .landscapeRight
+        )
+        XCTAssertEqual(
+            NativeFullscreenOrientationLease.fullscreenTargetOrientation(
+                presentationSize: CGSize(width: 1080, height: 1920),
+                currentInterfaceOrientation: .portrait,
+                deviceOrientation: .landscapeRight
+            ),
+            .portrait
+        )
+    }
+
+    func testEntryLockMaskAndOrientationSatisfactionSupportBilateralLandscape() {
+        XCTAssertEqual(NativeFullscreenOrientationLease.entryLockMask(for: .landscapeLeft), .landscape)
+        XCTAssertEqual(NativeFullscreenOrientationLease.entryLockMask(for: .landscapeRight), .landscape)
+        XCTAssertEqual(NativeFullscreenOrientationLease.entryLockMask(for: .portrait), .portrait)
+
+        XCTAssertTrue(
+            NativeFullscreenOrientationLease.isOrientationSatisfied(
+                .landscapeLeft,
+                for: .landscapeRight,
+                allowsAnyLandscape: true
+            )
+        )
+        XCTAssertFalse(
+            NativeFullscreenOrientationLease.isOrientationSatisfied(
+                .landscapeLeft,
+                for: .landscapeRight,
+                allowsAnyLandscape: false
+            )
+        )
+        XCTAssertTrue(
+            NativeFullscreenOrientationLease.isOrientationSatisfied(
+                .portrait,
+                for: .portrait,
+                allowsAnyLandscape: true
+            )
+        )
+    }
+
+    func testBeginEntryUsesBilateralLandscapeLockAndFullscreenRotationReleasesToAllButUpsideDown() {
+        let lease = NativeFullscreenOrientationLease()
+        lease.beginEntry(target: .landscapeLeft, entry: .portrait, scene: nil)
+        XCTAssertEqual(AppOrientationLock.supportedOrientations, .landscape)
+
+        lease.beginFullscreenRotation()
+        XCTAssertEqual(AppOrientationLock.supportedOrientations, .allButUpsideDown)
+        lease.cancel()
+    }
+
     func testCustomClearGlassControlsInheritHostAppearanceUnderLightThemeHost() async throws {
         let landscapeURL = try await makeLocalLandscapeVideo()
         defer { try? FileManager.default.removeItem(at: landscapeURL) }

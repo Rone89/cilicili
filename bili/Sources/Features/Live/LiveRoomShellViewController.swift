@@ -655,8 +655,12 @@ final class LiveRoomShellViewController: UIViewController {
             setPortraitFullscreen(true)
         case .landscape:
             let scene = view.window?.windowScene
+            let target = VideoDetailRotationPolicy().preferredLandscapeInterfaceOrientation(
+                currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
+                deviceOrientation: UIDevice.current.orientation
+            )
             AppOrientationLock.update(to: .allButUpsideDown, in: scene)
-            AppOrientationLock.requestGeometryUpdate(to: .landscapeRight, in: scene)
+            AppOrientationLock.requestGeometryUpdate(to: target, in: scene)
         case .unavailable:
             return
         }
