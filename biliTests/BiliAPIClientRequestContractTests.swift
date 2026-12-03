@@ -626,7 +626,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         let requestExpectation = expectation(description: "search request captured")
         let recorder = RequestContractRecorder()
         RequestContractURLProtocol.install { request in
-            guard request.url?.path == "/x/web-interface/search/suggest" else {
+            guard request.url?.path == "/main/suggest" else {
                 return Self.response(
                     for: request,
                     body: #"{"code":-404,"message":"unexpected"}"#
@@ -637,7 +637,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             return Self.response(
                 for: request,
                 body: """
-                    {"code":0,"message":"0","data":{"tag":[{"value":"测试结果","ref":7}]}}
+                    {"code":0,"result":{"tag":[{"value":"测试结果","ref":7,"name":"<em class=\\"suggest_high_light\\">测试</em>结果"}]}}
                     """
             )
         }
@@ -651,11 +651,12 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         await fulfillment(of: [requestExpectation], timeout: 2)
 
         XCTAssertEqual(suggestions.map(\.value), ["测试结果"])
+        XCTAssertEqual(suggestions.map(\.name), [#"<em class="suggest_high_light">测试</em>结果"#])
         let request = try XCTUnwrap(recorder.request)
         let url = try XCTUnwrap(request.url)
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(url.host, "api.bilibili.com")
-        XCTAssertEqual(url.path, "/x/web-interface/search/suggest")
+        XCTAssertEqual(url.host, "s.search.bilibili.com")
+        XCTAssertEqual(url.path, "/main/suggest")
         XCTAssertEqual(
             components.queryItems,
             [
@@ -6692,7 +6693,7 @@ private final class RequestContractURLProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool {
         [
             "api.bilibili.com", "api.live.bilibili.com", "app.bilibili.com", "comment.bilibili.com",
-            "passport.bilibili.com", "space.bilibili.com", "www.bilibili.com",
+            "passport.bilibili.com", "s.search.bilibili.com", "space.bilibili.com", "www.bilibili.com",
         ].contains(
             request.url?.host)
     }

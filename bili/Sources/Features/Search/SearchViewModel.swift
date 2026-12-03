@@ -146,6 +146,19 @@ enum SearchResultItem: Identifiable, Hashable, Sendable {
     }
 }
 
+nonisolated struct SearchSuggestionEntry: Identifiable, Hashable, Sendable {
+    enum Source: Hashable, Sendable {
+        case history
+        case remote
+    }
+
+    let value: String
+    let highlightedMarkup: String?
+    let source: Source
+
+    var id: String { "\(source)-\(value)" }
+}
+
 nonisolated protocol SearchAPIProviding: Sendable {
     func fetchHotSearch() async throws -> [HotSearchItem]
     func fetchSearchSuggest(term: String) async throws -> [SearchSuggestItem]
@@ -175,6 +188,9 @@ final class SearchViewModel: ObservableObject {
     private(set) var resultsRevision = 0
 
     static let maxSearchHistoryCount = 10
+    static let suggestionDebounceDelay: Duration = .milliseconds(200)
+    static let maxDisplayedSuggestions = 8
+    static let maxMatchedHistorySuggestions = 2
     private static let searchHistoryStorageKey = "bili.search.recentHistory"
 
     private let api: any SearchAPIProviding
@@ -200,7 +216,37 @@ final class SearchViewModel: ObservableObject {
     var showsSuggestions: Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && lastKeyword.isEmpty
-            && !suggestions.isEmpty
+    }
+
+    var displayedSuggestions: [SearchSuggestionEntry] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+
+        let lowercasedTerm = term.lowercased()
+        let prefixMatches = searchHistory.filter { $0.lowercased().hasPrefix(lowercasedTerm) }
+        let containsMatches = searchHistory.filter {
+            let lowercasedItem = $0.lowercased()
+            return !lowercasedItem.hasPrefix(lowercasedTerm) && lowercasedItem.contains(lowercasedTerm)
+        }
+        let historyEntries = (prefixMatches + containsMatches)
+            .prefix(Self.maxMatchedHistorySuggestions)
+            .map { SearchSuggestionEntry(value: $0, highlightedMarkup: nil, source: .history) }
+
+        var seen = Set(historyEntries.map { $0.value.lowercased() })
+        var combined = historyEntries
+        for item in suggestions {
+            let key = item.value.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            combined.append(
+                SearchSuggestionEntry(
+                    value: item.value,
+                    highlightedMarkup: item.name,
+                    source: .remote
+                )
+            )
+            if combined.count >= Self.maxDisplayedSuggestions { break }
+        }
+        return combined
     }
 
     var showsEmptyResults: Bool {
@@ -253,7 +299,7 @@ final class SearchViewModel: ObservableObject {
             hasMore = false
             state = .idle
         }
-        debouncer.schedule { [weak self] in
+        debouncer.schedule(delay: Self.suggestionDebounceDelay) { [weak self] in
             await self?.loadSuggestions(term: term)
         }
     }
@@ -309,6 +355,15 @@ final class SearchViewModel: ObservableObject {
 
     func searchSuggestion(_ item: SearchSuggestItem) async {
         await search(item.value)
+    }
+
+    func searchSuggestion(_ entry: SearchSuggestionEntry) async {
+        await search(entry.value)
+    }
+
+    func applySuggestionToQuery(_ text: String) {
+        query = text
+        queryChanged()
     }
 
     func searchHistoryItem(_ keyword: String) async {

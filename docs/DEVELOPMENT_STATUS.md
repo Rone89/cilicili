@@ -147,7 +147,15 @@
 - 另有 `AccountLibraryManagementUITests/testCommentDraftReturnsAfterHostRecreationWithoutCrossingContentTargets` 首轮 AX focused-app 属性查询超时、重试通过；RootTabScroll 的 minimized／Reduce Motion 两项首轮超时后重试通过。三份其他 UI 分片分别 36/35/35 全通过。
 - 已请求仅重跑 ui-4（CI #153 attempt 2，job `125318440221`），其余成功结果保留，源码仍为 `317f89b`。同一回复用例本地独立复测 1/1 通过（`build/logs/build50-reply-launch-check.*`），Xcode 27.1／规定 iOS 27.0 模拟器／共享缓存，未改代码或放宽断言。首次失败日志保留 `build/ci-build50/verification/ui4-attempt1-log/bili-tests.log`，远端完整收尾仍待重跑结果。
 
-## 2026-11-02 Build 50 报告与本地 Build 51 轮
+## 2026-12-03 搜索页联想词实现轮（本地 Build 332）
+
+- 完成内容：
+  1. 修复 B 站搜索联想词接口：`BiliAPIClient` 新增 `searchSuggestURL`（`https://s.search.bilibili.com`），`fetchSearchSuggest` 改为请求 `/main/suggest`，`SearchSuggestItem` 补充可选高亮字段 `name`。
+  2. 升级 `SearchViewModel`：新增 `SearchSuggestionEntry` 与 `displayedSuggestions`，将输入防抖缩短至 `200ms`，输入非空且未提交时保持联想态避免闪回发现页；自动合并最多 2 条命中的本地搜索历史与远端联想词并去重（总计最多 8 条）；新增 `applySuggestionToQuery(_:)` 支持上屏补全。
+  3. 升级 `SearchListView` / `SearchContentView` / `SearchView`：实现 iOS `InsetGrouped` 圆角分组联想卡片、`<em class="suggest_high_light">` 解析与强调色半粗体高亮（兜底本地子串匹配）、以及「点整行立即搜索 / 点右侧 `arrow.up.left` 上屏补全并保持聚焦」双热区与底部「搜索「xxx」」兜底行。
+  4. `CURRENT_PROJECT_VERSION` 从 `331` 递增至 `332`。
+- 测试结论：定向运行 `BiliAPIClientRequestContractTests/testSearchSuggestBuildsStableEncodedQueryForwardsHeadersAndDecodes` 与 `SearchViewModelProgressiveLoadingTests`（含新增 3 项联想词单测），共 9 项全部通过、0 失败；真机与完整 UI 回归待后续验证。
+- 接续前请先阅读本文。
 
 - 用户新分工已写入 `docs/local-device-development.md` 并由 AGENTS 引用：Mac 修改／测试／日志分析，Xcode+iPhone 本地构建直接安装，GitHub 保存提交／备份并在重要版本云端回归。已有 Build 50 云端重跑继续，但不阻塞本地开发，不为 Build 51 日常迭代再跑整轮云端。
 - 分支已从 `317f89b` 切为 `codex/stale-player-observation-build51`，HEAD 暂仍 `317f89b02ccdb81f8cf4dff8afe7e125199720e2`，本轮源码与文档尚未提交。开发版本 1.1.1（51），手机目前仍为 Build 50。

@@ -94,7 +94,9 @@ struct SearchView: View {
                 viewModel: viewModel,
                 showsHotSearches: libraryStore.showsHotSearches,
                 accessoryStore: accessoryStore,
-                titleState: titleState
+                titleState: titleState,
+                onDismissKeyboard: { isSearchFocused.wrappedValue = false },
+                onFocusSearch: { isSearchFocused.wrappedValue = true }
             )
         } else {
             SearchLoadingList()

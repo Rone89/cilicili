@@ -4448,6 +4448,13 @@ nonisolated struct SearchSuggestItem: Identifiable, Decodable, Hashable, Sendabl
 
     let value: String
     let ref: Int?
+    let name: String?
+
+    init(value: String, ref: Int? = nil, name: String? = nil) {
+        self.value = value
+        self.ref = ref
+        self.name = name
+    }
 }
 
 nonisolated struct HotSearchData: Decodable, Sendable {

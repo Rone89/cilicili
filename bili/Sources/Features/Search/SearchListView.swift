@@ -12,6 +12,8 @@ struct SearchListView: View {
     @ObservedObject var viewModel: SearchViewModel
     let showsHotSearches: Bool
     var titleState: FeedChromeTitleState? = nil
+    var onDismissKeyboard: (() -> Void)? = nil
+    var onFocusSearch: (() -> Void)? = nil
     @State private var scrollPosition = ScrollPosition()
     @State private var isPaginationVisible = false
     @State private var containerSize: CGSize = .zero
@@ -155,14 +157,62 @@ struct SearchListView: View {
     @ViewBuilder
     private var discoveryContent: some View {
         if viewModel.showsSuggestions {
-            SearchContentSection(title: "搜索建议", systemImage: "sparkle.magnifyingglass") {
-                VStack(spacing: 0) {
-                    ForEach(viewModel.suggestions.prefix(8)) { item in
-                        SearchSuggestionRow(item: item) {
-                            Task { await viewModel.searchSuggestion(item) }
-                        }
+            let trimmedQuery = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let entries = viewModel.displayedSuggestions
+            VStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 {
+                        Divider().padding(.leading, 44)
                     }
+                    SearchSuggestionRow(
+                        entry: entry,
+                        query: trimmedQuery,
+                        index: index,
+                        onSearch: {
+                            onDismissKeyboard?()
+                            Task { await viewModel.searchSuggestion(entry) }
+                        },
+                        onFill: {
+                            viewModel.applySuggestionToQuery(entry.value)
+                            onFocusSearch?()
+                        }
+                    )
                 }
+
+                if !trimmedQuery.isEmpty {
+                    if !entries.isEmpty {
+                        Divider().padding(.leading, 44)
+                    }
+                    Button {
+                        onDismissKeyboard?()
+                        Task { await viewModel.search(trimmedQuery) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.subheadline.weight(.medium))
+                                .frame(width: 20)
+                            Text("搜索「\(trimmedQuery)」")
+                                .font(.body)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SearchSuggestionRowButtonStyle())
+                    .accessibilityLabel("直接搜索 \(trimmedQuery)")
+                    .accessibilityIdentifier("search.suggestion.direct")
+                }
+            }
+            .background(
+                Color(.secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color(.separator).opacity(0.12), lineWidth: 0.6)
             }
         } else {
             if !viewModel.searchHistory.isEmpty {
@@ -302,27 +352,157 @@ struct SearchListView: View {
 
 }
 
+enum SearchSuggestionHighlightFormatter {
+    struct Segment: Equatable, Sendable {
+        let text: String
+        let isHighlighted: Bool
+    }
+
+    static func segments(value: String, markup: String?, query: String) -> [Segment] {
+        if let markup, !markup.isEmpty {
+            let parsed = parseEmMarkup(markup)
+            if parsed.contains(where: \.isHighlighted) {
+                return parsed
+            }
+        }
+        return fallbackSegments(value: value, query: query)
+    }
+
+    static func attributedText(value: String, markup: String?, query: String) -> AttributedString {
+        var result = AttributedString()
+        for segment in segments(value: value, markup: markup, query: query) {
+            var part = AttributedString(segment.text)
+            if segment.isHighlighted {
+                part.foregroundColor = .accentColor
+                part.font = .body.weight(.semibold)
+            } else {
+                part.foregroundColor = .primary
+                part.font = .body
+            }
+            result.append(part)
+        }
+        return result
+    }
+
+    private static func parseEmMarkup(_ markup: String) -> [Segment] {
+        var segments: [Segment] = []
+        var cursor = markup.startIndex
+        while cursor < markup.endIndex {
+            guard let openStart = markup.range(of: "<em", options: .caseInsensitive, range: cursor..<markup.endIndex),
+                  let openEnd = markup[openStart.upperBound...].firstIndex(of: ">")
+            else {
+                let tail = decodeEntities(String(markup[cursor..<markup.endIndex]))
+                if !tail.isEmpty {
+                    segments.append(Segment(text: tail, isHighlighted: false))
+                }
+                break
+            }
+
+            if openStart.lowerBound > cursor {
+                let plain = decodeEntities(String(markup[cursor..<openStart.lowerBound]))
+                if !plain.isEmpty {
+                    segments.append(Segment(text: plain, isHighlighted: false))
+                }
+            }
+
+            let contentStart = markup.index(after: openEnd)
+            if let closeRange = markup.range(of: "</em>", options: .caseInsensitive, range: contentStart..<markup.endIndex) {
+                let highlighted = decodeEntities(String(markup[contentStart..<closeRange.lowerBound]))
+                if !highlighted.isEmpty {
+                    segments.append(Segment(text: highlighted, isHighlighted: true))
+                }
+                cursor = closeRange.upperBound
+            } else {
+                let rest = decodeEntities(String(markup[contentStart..<markup.endIndex]))
+                if !rest.isEmpty {
+                    segments.append(Segment(text: rest, isHighlighted: false))
+                }
+                break
+            }
+        }
+        return segments
+    }
+
+    private static func fallbackSegments(value: String, query: String) -> [Segment] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let range = value.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive])
+        else {
+            return [Segment(text: value, isHighlighted: false)]
+        }
+
+        var segments: [Segment] = []
+        if range.lowerBound > value.startIndex {
+            segments.append(Segment(text: String(value[..<range.lowerBound]), isHighlighted: false))
+        }
+        segments.append(Segment(text: String(value[range]), isHighlighted: true))
+        if range.upperBound < value.endIndex {
+            segments.append(Segment(text: String(value[range.upperBound...]), isHighlighted: false))
+        }
+        return segments
+    }
+
+    private static func decodeEntities(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+    }
+}
+
+private struct SearchSuggestionRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? Color(.tertiarySystemFill) : Color.clear)
+    }
+}
+
 private struct SearchSuggestionRow: View {
-    let item: SearchSuggestItem
-    let action: () -> Void
+    let entry: SearchSuggestionEntry
+    let query: String
+    let index: Int
+    let onSearch: () -> Void
+    let onFill: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                Text(item.value)
-                    .foregroundStyle(.primary)
+        HStack(spacing: 0) {
+            Button(action: onSearch) {
+                HStack(spacing: 12) {
+                    Image(systemName: entry.source == .history ? "clock" : "magnifyingglass")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20)
+                    Text(
+                        SearchSuggestionHighlightFormatter.attributedText(
+                            value: entry.value,
+                            markup: entry.highlightedMarkup,
+                            query: query
+                        )
+                    )
                     .lineLimit(1)
-                Spacer(minLength: 8)
-                Image(systemName: "arrow.up.left")
-                    .foregroundStyle(.tertiary)
+                    Spacer(minLength: 8)
+                }
+                .padding(.leading, 14)
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(SearchSuggestionRowButtonStyle())
+            .accessibilityLabel("搜索建议：\(entry.value)")
+            .accessibilityIdentifier("search.suggestion.item.\(index)")
+
+            Button(action: onFill) {
+                Image(systemName: "arrow.up.left")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 44, height: 46)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(SearchSuggestionRowButtonStyle())
+            .accessibilityLabel("填入搜索框：\(entry.value)")
+            .accessibilityIdentifier("search.suggestion.fill.\(index)")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("搜索建议：\(item.value)")
     }
 }
 

@@ -7,12 +7,16 @@ struct SearchContentView: View {
     let showsHotSearches: Bool
     @ObservedObject var accessoryStore: SearchBottomAccessoryStore
     var titleState: FeedChromeTitleState? = nil
+    var onDismissKeyboard: (() -> Void)? = nil
+    var onFocusSearch: (() -> Void)? = nil
 
     var body: some View {
         SearchListView(
             viewModel: viewModel,
             showsHotSearches: showsHotSearches,
-            titleState: titleState
+            titleState: titleState,
+            onDismissKeyboard: onDismissKeyboard,
+            onFocusSearch: onFocusSearch
         )
         .toolbar {
             // The root tab supplies the settings item from SearchView;

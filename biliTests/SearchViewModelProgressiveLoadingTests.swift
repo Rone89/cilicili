@@ -89,6 +89,89 @@ final class SearchViewModelProgressiveLoadingTests: XCTestCase {
         XCTAssertEqual(model.results.map(\.id), ["video-BV-new"])
     }
 
+    func testDisplayedSuggestionsPrioritizesHistoryDeduplicatesAndCapsAtEight() async {
+        let suiteName = "SearchSuggestionsTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let api = SearchAPIStub(suggestItems: [
+            SearchSuggestItem(value: "swift 教程", name: #"<em class="suggest_high_light">swift</em> 教程"#),
+            SearchSuggestItem(value: "swiftui 实战", name: #"<em class="suggest_high_light">swift</em>ui 实战"#),
+            SearchSuggestItem(value: "swift 6 并发"),
+            SearchSuggestItem(value: "swift 动画"),
+            SearchSuggestItem(value: "swiftdata"),
+            SearchSuggestItem(value: "swift macros"),
+            SearchSuggestItem(value: "swift testing"),
+            SearchSuggestItem(value: "swift package"),
+        ])
+        let model = SearchViewModel(api: api, historyDefaults: defaults)
+        await model.search("swift 教程")
+        await model.search("swift 性能")
+        await model.search("swift 内存")
+        model.clearQuery()
+
+        model.query = "swift"
+        model.queryChanged()
+        XCTAssertTrue(model.showsSuggestions)
+
+        let loaded = await eventually { !model.suggestions.isEmpty }
+        XCTAssertTrue(loaded)
+
+        let displayed = model.displayedSuggestions
+        XCTAssertEqual(displayed.count, 8)
+        XCTAssertEqual(displayed.prefix(2).map(\.source), [.history, .history])
+        XCTAssertEqual(displayed.prefix(2).map(\.value), ["swift 内存", "swift 性能"])
+        XCTAssertFalse(displayed.dropFirst(2).contains { $0.value == "swift 教程" && $0.source == .history })
+        XCTAssertEqual(displayed[2].value, "swift 教程")
+        XCTAssertEqual(displayed[2].source, .remote)
+    }
+
+    func testApplySuggestionToQueryFillsWithoutSubmittingAndFetchesNextSuggestions() async {
+        let api = SearchAPIStub(suggestItems: [
+            SearchSuggestItem(value: "swiftui 动画", name: #"<em class="suggest_high_light">swiftui</em> 动画"#)
+        ])
+        let model = SearchViewModel(api: api)
+
+        model.applySuggestionToQuery("swiftui")
+        XCTAssertEqual(model.query, "swiftui")
+        XCTAssertTrue(model.showsSuggestions)
+        XCTAssertTrue(model.results.isEmpty)
+
+        let loaded = await eventually {
+            model.displayedSuggestions.contains { $0.value == "swiftui 动画" }
+        }
+        XCTAssertTrue(loaded)
+    }
+
+    func testHighlightFormatterParsesEmMarkupAndFallsBackToQuerySubstring() {
+        let markupSegments = SearchSuggestionHighlightFormatter.segments(
+            value: "swift从入门到精通",
+            markup: #"<em class="suggest_high_light">swift</em>从入门到精通"#,
+            query: "sw"
+        )
+        XCTAssertEqual(
+            markupSegments,
+            [
+                .init(text: "swift", isHighlighted: true),
+                .init(text: "从入门到精通", isHighlighted: false),
+            ]
+        )
+
+        let fallbackSegments = SearchSuggestionHighlightFormatter.segments(
+            value: "学习 SwiftUI 教程",
+            markup: nil,
+            query: "swiftui"
+        )
+        XCTAssertEqual(
+            fallbackSegments,
+            [
+                .init(text: "学习 ", isHighlighted: false),
+                .init(text: "SwiftUI", isHighlighted: true),
+                .init(text: " 教程", isHighlighted: false),
+            ]
+        )
+    }
+
     private func eventually(
         timeout: Duration = .seconds(2),
         condition: @escaping @MainActor () async -> Bool
@@ -106,19 +189,21 @@ final class SearchViewModelProgressiveLoadingTests: XCTestCase {
 private actor SearchAPIStub: SearchAPIProviding {
     private let user: SearchUserItem?
     private let videoPageSize: Int
+    private let suggestItems: [SearchSuggestItem]
     private(set) var oldSearchStarted = false
     private(set) var oldSearchCancelled = false
 
     private(set) var requestedScopes: [SearchScope] = []
 
-    init(user: SearchUserItem? = nil, videoPageSize: Int = 1) {
+    init(user: SearchUserItem? = nil, videoPageSize: Int = 1, suggestItems: [SearchSuggestItem] = []) {
         self.user = user
         self.videoPageSize = max(1, videoPageSize)
+        self.suggestItems = suggestItems
     }
 
     func fetchHotSearch() async throws -> [HotSearchItem] { [] }
 
-    func fetchSearchSuggest(term: String) async throws -> [SearchSuggestItem] { [] }
+    func fetchSearchSuggest(term: String) async throws -> [SearchSuggestItem] { suggestItems }
 
     func searchLiveRooms(keyword: String, page: Int) async throws -> [SearchLiveRoomItem] { [] }
 

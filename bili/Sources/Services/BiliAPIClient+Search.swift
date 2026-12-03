@@ -70,8 +70,8 @@ extension BiliAPIClient {
 
     func fetchSearchSuggest(term: String) async throws -> [SearchSuggestItem] {
         let response: BiliResponse<SearchSuggestResponse> = try await get(
-            base: baseURL,
-            path: "/x/web-interface/search/suggest",
+            base: searchSuggestURL,
+            path: "/main/suggest",
             query: ["term": term, "main_ver": "v1", "highlight": ""],
             responseCachePolicy: .brief
         )
