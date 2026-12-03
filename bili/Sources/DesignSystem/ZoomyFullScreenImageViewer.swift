@@ -49,9 +49,12 @@ nonisolated enum ZoomyViewerDismissGesturePolicy {
 nonisolated enum ZoomyViewerInteractionPolicy {
     static let maximumDotPageCount = 10
 
-    static func dismissScale(translationY: CGFloat) -> CGFloat {
-        let progress = min(max(translationY, 0) / 260, 1)
-        return 1 - progress * 0.12
+    static func dismissScale(translationY: CGFloat, viewportHeight: CGFloat = 844) -> CGFloat {
+        max(0.65, 1 - max(0, translationY) / max(1, viewportHeight) * 0.45)
+    }
+
+    static func dismissBackgroundOpacity(translationY: CGFloat, viewportHeight: CGFloat = 844) -> Double {
+        max(0, 1 - Double(max(0, translationY) / max(1, viewportHeight * 0.55)))
     }
 
     static func retainedPageIndices(pageCount: Int, selectedIndex: Int) -> Set<Int> {
@@ -185,13 +188,15 @@ struct ZoomyFullScreenImageViewer: View {
     let viewerGroup: ZoomyImagePreviewGroup?
     let targetPixelSize: Int
     let onSelectedItemChanged: (ZoomyImagePreviewItem, UIImage?) -> Void
-    let onDismissDragChanged: (CGFloat, CGFloat) -> Void
+    let onDismissDragChanged: (CGSize, CGFloat, Double) -> Void
     let onImageUpdated: (UIImage) -> Void
     @Binding var isPresented: Bool
     @State private var selectedItemID: String
-    @State private var dismissDragOffset: CGFloat = 0
+    @State private var dismissDragOffset: CGSize = .zero
     @State private var dismissDragScale: CGFloat = 1
-    @State private var dismissGestureItemID: String?
+    @State private var viewportHeight: CGFloat = 844
+    @State private var isPagingTransitioning = false
+    @State private var isLongPressActionSheetPresented = false
     @State private var selectedSnapshot: ZoomyViewerMediaSnapshot?
     @State private var isSavingImage = false
     @State private var isPreparingShare = false
@@ -212,7 +217,7 @@ struct ZoomyFullScreenImageViewer: View {
         targetPixelSize: Int,
         isPresented: Binding<Bool>,
         onSelectedItemChanged: @escaping (ZoomyImagePreviewItem, UIImage?) -> Void,
-        onDismissDragChanged: @escaping (CGFloat, CGFloat) -> Void,
+        onDismissDragChanged: @escaping (CGSize, CGFloat, Double) -> Void,
         onImageUpdated: @escaping (UIImage) -> Void
     ) {
         self.initialImage = initialImage
@@ -234,13 +239,22 @@ struct ZoomyFullScreenImageViewer: View {
                 syncSelectedItemContext()
                 prewarmNeighborImages()
             }
-            .onChange(of: selectedItemID) { _, newItemID in
-                if let dismissGestureItemID, newItemID != dismissGestureItemID {
-                    selectedItemID = dismissGestureItemID
-                    return
-                }
+            .onChange(of: selectedItemID) { _, _ in
                 syncSelectedItemContext()
                 prewarmNeighborImages()
+            }
+            .confirmationDialog("图片操作", isPresented: $isLongPressActionSheetPresented, titleVisibility: .hidden) {
+                Button("保存图片") {
+                    saveCurrentImage()
+                }
+                Button("分享图片") {
+                    shareCurrentImage()
+                }
+                if canRequestOriginalSelectedMedia {
+                    Button(selectedOriginalLoadState.buttonTitle) {
+                        requestOriginalSelectedMedia()
+                    }
+                }
             }
             .sheet(item: $sharePayload) { payload in
                 ZoomyActivityView(activityItems: payload.activityItems)
@@ -260,45 +274,49 @@ struct ZoomyFullScreenImageViewer: View {
 
             viewerPages
                 .scaleEffect(dismissDragScale)
-                .offset(y: dismissDragOffset)
+                .offset(x: dismissDragOffset.width, y: dismissDragOffset.height)
 
             pageIndicator
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { nextHeight in
+            if nextHeight > 1 {
+                viewportHeight = nextHeight
+            }
         }
     }
 
     @ViewBuilder
     private var viewerPages: some View {
         if items.count > 1 {
-            GeometryReader { geometry in
-                // Extra paging width creates a gap without narrowing the visible image.
-                pagedImages(horizontalInset: 8)
-                    .frame(width: geometry.size.width + 16, height: geometry.size.height)
-                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-            }
+            ZoomyImagePager(
+                items: items,
+                selectedItemID: selectedItemID,
+                onSelect: { newID in
+                    if selectedItemID != newID {
+                        selectedItemID = newID
+                    }
+                },
+                onPagingStateChanged: { transitioning in
+                    isPagingTransitioning = transitioning
+                },
+                pageBuilder: { item in
+                    imagePage(for: item)
+                }
+            )
             .ignoresSafeArea()
-            .clipped()
         } else {
             imagePage(for: items.first)
                 .ignoresSafeArea()
         }
     }
 
-    private func pagedImages(horizontalInset: CGFloat) -> some View {
-        TabView(selection: $selectedItemID) {
-            ForEach(items) { item in
-                imagePage(for: item)
-                    .padding(.horizontal, horizontalInset)
-                    .ignoresSafeArea()
-                    .tag(item.id)
-            }
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .ignoresSafeArea()
-    }
-
     private var backgroundOpacity: Double {
-        let progress = min(max(abs(dismissDragOffset) / 260, 0), 1)
-        return 1 - progress * 0.45
+        ZoomyViewerInteractionPolicy.dismissBackgroundOpacity(
+            translationY: dismissDragOffset.height,
+            viewportHeight: viewportHeight
+        )
     }
 
     @ViewBuilder
@@ -401,7 +419,7 @@ struct ZoomyFullScreenImageViewer: View {
     }
 
     private var pageIndicatorOpacity: Double {
-        let progress = min(max(abs(dismissDragOffset) / 180, 0), 1)
+        let progress = min(max(abs(dismissDragOffset.height) / 180, 0), 1)
         return 1 - progress
     }
 
@@ -421,8 +439,10 @@ struct ZoomyFullScreenImageViewer: View {
                 originalRetryRequestID: originalRetryRequests[item.id, default: 0],
                 onOriginalLoadStateChanged: { originalLoadStates[item.id] = $0 },
                 isSelected: item.id == selectedItemID,
+                isDismissGestureEnabled: item.id == selectedItemID && !isPagingTransitioning,
                 isPresented: $isPresented,
                 onSingleTap: handleViewerSingleTap,
+                onLongPress: handleViewerLongPress,
                 onDismissDragChanged: updateDismissDrag,
                 onDismissDragEnded: finishDismissDrag,
                 onMediaUpdated: { itemID, snapshot in
@@ -443,8 +463,10 @@ struct ZoomyFullScreenImageViewer: View {
                 originalRetryRequestID: originalRetryRequests[url.absoluteString, default: 0],
                 onOriginalLoadStateChanged: { originalLoadStates[url.absoluteString] = $0 },
                 isSelected: true,
+                isDismissGestureEnabled: !isPagingTransitioning,
                 isPresented: $isPresented,
                 onSingleTap: handleViewerSingleTap,
+                onLongPress: handleViewerLongPress,
                 onDismissDragChanged: updateDismissDrag,
                 onDismissDragEnded: finishDismissDrag,
                 onMediaUpdated: { _, snapshot in
@@ -515,43 +537,52 @@ struct ZoomyFullScreenImageViewer: View {
         return viewerGroup?.image(for: item.id)
     }
 
-    private func updateDismissDrag(itemID: String, translationY: CGFloat) {
-        guard itemID == selectedItemID else { return }
-        if dismissGestureItemID == nil {
-            dismissGestureItemID = itemID
-        }
-        guard dismissGestureItemID == itemID else { return }
-        let translationY = max(translationY, 0)
-        dismissDragOffset = translationY
+    private func updateDismissDrag(itemID: String, translation: CGPoint) {
+        guard itemID == selectedItemID, !isPagingTransitioning else { return }
+        let clamped = CGSize(width: translation.x, height: max(translation.y, 0))
+        dismissDragOffset = clamped
         let scale = !selectedUsesLongImageScrolling
-            ? ZoomyViewerInteractionPolicy.dismissScale(translationY: translationY)
+            ? ZoomyViewerInteractionPolicy.dismissScale(
+                translationY: clamped.height,
+                viewportHeight: viewportHeight
+            )
             : 1
         dismissDragScale = scale
-        onDismissDragChanged(translationY, scale)
+        let bgOpacity = ZoomyViewerInteractionPolicy.dismissBackgroundOpacity(
+            translationY: clamped.height,
+            viewportHeight: viewportHeight
+        )
+        onDismissDragChanged(clamped, scale, bgOpacity)
     }
 
     private func finishDismissDrag(
         itemID: String,
-        translationY: CGFloat,
-        velocityY: CGFloat,
+        translation: CGPoint,
+        velocity: CGPoint,
         cancelled: Bool
     ) {
-        guard dismissGestureItemID == itemID else {
+        guard itemID == selectedItemID else {
             resetDismissDrag()
             return
         }
-        dismissGestureItemID = nil
-        let translationY = max(translationY, 0)
+        let clamped = CGSize(width: translation.x, height: max(translation.y, 0))
         if !cancelled,
            ZoomyViewerDismissGesturePolicy.shouldDismiss(
-               translationY: translationY,
-               velocityY: velocityY
+               translationY: clamped.height,
+               velocityY: velocity.y
            ) {
             let scale = !selectedUsesLongImageScrolling
-                ? ZoomyViewerInteractionPolicy.dismissScale(translationY: translationY)
+                ? ZoomyViewerInteractionPolicy.dismissScale(
+                    translationY: clamped.height,
+                    viewportHeight: viewportHeight
+                )
                 : 1
             dismissDragScale = scale
-            onDismissDragChanged(translationY, scale)
+            let bgOpacity = ZoomyViewerInteractionPolicy.dismissBackgroundOpacity(
+                translationY: clamped.height,
+                viewportHeight: viewportHeight
+            )
+            onDismissDragChanged(clamped, scale, bgOpacity)
             isPresented = false
             return
         }
@@ -559,11 +590,10 @@ struct ZoomyFullScreenImageViewer: View {
     }
 
     private func resetDismissDrag() {
-        dismissGestureItemID = nil
         withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
-            dismissDragOffset = 0
+            dismissDragOffset = .zero
             dismissDragScale = 1
-            onDismissDragChanged(0, 1)
+            onDismissDragChanged(.zero, 1, 1)
         }
     }
 
@@ -636,6 +666,12 @@ struct ZoomyFullScreenImageViewer: View {
         withAnimation(.easeInOut(duration: 0.16)) {
             areActionControlsVisible.toggle()
         }
+    }
+
+    private func handleViewerLongPress() {
+        guard canExportSelectedMedia else { return }
+        Haptics.light()
+        isLongPressActionSheetPresented = true
     }
 
     private func updateSelectedMedia(itemID: String, snapshot: ZoomyViewerMediaSnapshot) {
@@ -723,6 +759,152 @@ struct ZoomyFullScreenImageViewer: View {
     }
 }
 
+private struct ZoomyImagePager<PageContent: View>: UIViewControllerRepresentable {
+    let items: [ZoomyImagePreviewItem]
+    let selectedItemID: String
+    let onSelect: (String) -> Void
+    let onPagingStateChanged: (Bool) -> Void
+    let pageBuilder: (ZoomyImagePreviewItem) -> PageContent
+
+    func makeUIViewController(context: Context) -> ZoomyImagePagerController<PageContent> {
+        let controller = ZoomyImagePagerController<PageContent>(
+            transitionStyle: .scroll,
+            navigationOrientation: .horizontal,
+            options: [.interPageSpacing: 16]
+        )
+        updateUIViewController(controller, context: context)
+        return controller
+    }
+
+    func updateUIViewController(_ controller: ZoomyImagePagerController<PageContent>, context: Context) {
+        controller.onSelect = onSelect
+        controller.onPagingStateChanged = onPagingStateChanged
+        controller.pageBuilder = pageBuilder
+        controller.update(items: items, selectedItemID: selectedItemID)
+    }
+}
+
+@MainActor
+private final class ZoomyImagePagerController<PageContent: View>: UIPageViewController,
+    UIPageViewControllerDataSource,
+    UIPageViewControllerDelegate
+{
+    var onSelect: (String) -> Void = { _ in }
+    var onPagingStateChanged: (Bool) -> Void = { _ in }
+    var pageBuilder: ((ZoomyImagePreviewItem) -> PageContent)?
+
+    private var items: [ZoomyImagePreviewItem] = []
+    private var selectedIndex = 0
+    private var pages: [Int: UIHostingController<PageContent>] = [:]
+    private var isTransitioning = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        dataSource = self
+        delegate = self
+        if items.indices.contains(selectedIndex), let vc = pageController(at: selectedIndex) {
+            setViewControllers([vc], direction: .forward, animated: false)
+        }
+    }
+
+    func update(items newItems: [ZoomyImagePreviewItem], selectedItemID: String) {
+        guard !newItems.isEmpty else { return }
+        let targetIndex = newItems.firstIndex { $0.id == selectedItemID } ?? 0
+        let itemsChanged = items.map(\.id) != newItems.map(\.id)
+        items = newItems
+
+        if itemsChanged {
+            pages.removeAll()
+        }
+
+        if !isTransitioning && (itemsChanged || targetIndex != selectedIndex || viewControllers?.isEmpty != false) {
+            let direction: UIPageViewController.NavigationDirection = targetIndex >= selectedIndex ? .forward : .reverse
+            selectedIndex = targetIndex
+            if isViewLoaded, let vc = pageController(at: targetIndex) {
+                setViewControllers([vc], direction: direction, animated: false)
+            }
+            trimPages()
+        } else {
+            refreshVisiblePages()
+        }
+    }
+
+    private func pageController(at index: Int) -> UIHostingController<PageContent>? {
+        guard items.indices.contains(index), let pageBuilder else { return nil }
+        if let cached = pages[index] {
+            cached.rootView = pageBuilder(items[index])
+            return cached
+        }
+        let hosting = UIHostingController(rootView: pageBuilder(items[index]))
+        hosting.safeAreaRegions = []
+        hosting.view.backgroundColor = .clear
+        pages[index] = hosting
+        return hosting
+    }
+
+    private func refreshVisiblePages() {
+        guard let pageBuilder else { return }
+        for (index, hosting) in pages where items.indices.contains(index) {
+            hosting.rootView = pageBuilder(items[index])
+        }
+    }
+
+    private func trimPages() {
+        let retained = ZoomyViewerInteractionPolicy.retainedPageIndices(
+            pageCount: items.count,
+            selectedIndex: selectedIndex
+        )
+        pages = pages.filter { retained.contains($0.key) }
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        viewControllerBefore viewController: UIViewController
+    ) -> UIViewController? {
+        guard let index = pages.first(where: { $0.value === viewController })?.key, index > 0 else {
+            return nil
+        }
+        return pageController(at: index - 1)
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        viewControllerAfter viewController: UIViewController
+    ) -> UIViewController? {
+        guard let index = pages.first(where: { $0.value === viewController })?.key,
+              index + 1 < items.count
+        else { return nil }
+        return pageController(at: index + 1)
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        willTransitionTo pendingViewControllers: [UIViewController]
+    ) {
+        isTransitioning = true
+        onPagingStateChanged(true)
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        didFinishAnimating finished: Bool,
+        previousViewControllers: [UIViewController],
+        transitionCompleted completed: Bool
+    ) {
+        isTransitioning = false
+        onPagingStateChanged(false)
+        if let visible = viewControllers?.first,
+           let index = pages.first(where: { $0.value === visible })?.key {
+            selectedIndex = index
+            if completed, items.indices.contains(index) {
+                onSelect(items[index].id)
+            }
+        }
+        trimPages()
+    }
+}
+
 private struct ZoomyViewerImagePage: View {
     let item: ZoomyImagePreviewItem
     let initialImage: UIImage?
@@ -731,10 +913,12 @@ private struct ZoomyViewerImagePage: View {
     let originalRetryRequestID: Int
     let onOriginalLoadStateChanged: (ZoomyOriginalLoadState) -> Void
     let isSelected: Bool
+    let isDismissGestureEnabled: Bool
     @Binding var isPresented: Bool
     let onSingleTap: () -> Void
-    let onDismissDragChanged: (String, CGFloat) -> Void
-    let onDismissDragEnded: (String, CGFloat, CGFloat, Bool) -> Void
+    let onLongPress: () -> Void
+    let onDismissDragChanged: (String, CGPoint) -> Void
+    let onDismissDragEnded: (String, CGPoint, CGPoint, Bool) -> Void
     let onMediaUpdated: (String, ZoomyViewerMediaSnapshot) -> Void
     @StateObject private var loader: ZoomyViewerImageLoader
     @State private var retryRequestID = 0
@@ -747,10 +931,12 @@ private struct ZoomyViewerImagePage: View {
         originalRetryRequestID: Int,
         onOriginalLoadStateChanged: @escaping (ZoomyOriginalLoadState) -> Void,
         isSelected: Bool,
+        isDismissGestureEnabled: Bool,
         isPresented: Binding<Bool>,
         onSingleTap: @escaping () -> Void,
-        onDismissDragChanged: @escaping (String, CGFloat) -> Void,
-        onDismissDragEnded: @escaping (String, CGFloat, CGFloat, Bool) -> Void,
+        onLongPress: @escaping () -> Void,
+        onDismissDragChanged: @escaping (String, CGPoint) -> Void,
+        onDismissDragEnded: @escaping (String, CGPoint, CGPoint, Bool) -> Void,
         onMediaUpdated: @escaping (String, ZoomyViewerMediaSnapshot) -> Void
     ) {
         self.item = item
@@ -760,8 +946,10 @@ private struct ZoomyViewerImagePage: View {
         self.onOriginalLoadStateChanged = onOriginalLoadStateChanged
         self.loadsOriginalImage = loadsOriginalImage
         self.isSelected = isSelected
+        self.isDismissGestureEnabled = isDismissGestureEnabled
         _isPresented = isPresented
         self.onSingleTap = onSingleTap
+        self.onLongPress = onLongPress
         self.onDismissDragChanged = onDismissDragChanged
         self.onDismissDragEnded = onDismissDragEnded
         self.onMediaUpdated = onMediaUpdated
@@ -775,13 +963,13 @@ private struct ZoomyViewerImagePage: View {
                 ZoomyLivePhotoView(
                     livePhoto: livePhoto,
                     placeholderImage: image,
-                    isDismissGestureEnabled: isSelected
+                    isDismissGestureEnabled: isDismissGestureEnabled
                 ) {
                     onSingleTap()
-                } onDismissDragChanged: { translationY in
-                    onDismissDragChanged(item.id, translationY)
-                } onDismissDragEnded: { translationY, velocityY, cancelled in
-                    onDismissDragEnded(item.id, translationY, velocityY, cancelled)
+                } onDismissDragChanged: { translation in
+                    onDismissDragChanged(item.id, translation)
+                } onDismissDragEnded: { translation, velocity, cancelled in
+                    onDismissDragEnded(item.id, translation, velocity, cancelled)
                 }
                 .ignoresSafeArea()
                 .onAppear {
@@ -792,13 +980,15 @@ private struct ZoomyViewerImagePage: View {
                 ZoomyLiveVideoView(
                     videoURL: liveVideoURL,
                     placeholderImage: image,
-                    isDismissGestureEnabled: isSelected
+                    isDismissGestureEnabled: isDismissGestureEnabled
                 ) {
                     onSingleTap()
-                } onDismissDragChanged: { translationY in
-                    onDismissDragChanged(item.id, translationY)
-                } onDismissDragEnded: { translationY, velocityY, cancelled in
-                    onDismissDragEnded(item.id, translationY, velocityY, cancelled)
+                } onLongPress: {
+                    onLongPress()
+                } onDismissDragChanged: { translation in
+                    onDismissDragChanged(item.id, translation)
+                } onDismissDragEnded: { translation, velocity, cancelled in
+                    onDismissDragEnded(item.id, translation, velocity, cancelled)
                 }
                 .ignoresSafeArea()
                 .onAppear {
@@ -807,13 +997,15 @@ private struct ZoomyViewerImagePage: View {
             } else if let image = loader.snapshot?.image {
                 ZoomyZoomableImageView(
                     image: image,
-                    isDismissGestureEnabled: isSelected
+                    isDismissGestureEnabled: isDismissGestureEnabled
                 ) {
                     onSingleTap()
-                } onDismissDragChanged: { translationY in
-                    onDismissDragChanged(item.id, translationY)
-                } onDismissDragEnded: { translationY, velocityY, cancelled in
-                    onDismissDragEnded(item.id, translationY, velocityY, cancelled)
+                } onLongPress: {
+                    onLongPress()
+                } onDismissDragChanged: { translation in
+                    onDismissDragChanged(item.id, translation)
+                } onDismissDragEnded: { translation, velocity, cancelled in
+                    onDismissDragEnded(item.id, translation, velocity, cancelled)
                 }
                 .ignoresSafeArea()
                 .onAppear {
@@ -1845,8 +2037,8 @@ private struct ZoomyViewerPageControl: UIViewRepresentable {
 
 private final class ZoomyDismissPanGestureController: NSObject, UIGestureRecognizerDelegate {
     var canBegin: () -> Bool = { false }
-    var onChanged: (CGFloat) -> Void = { _ in }
-    var onEnded: (CGFloat, CGFloat, Bool) -> Void = { _, _, _ in }
+    var onChanged: (CGPoint) -> Void = { _ in }
+    var onEnded: (CGPoint, CGPoint, Bool) -> Void = { _, _, _ in }
 
     private lazy var recognizer: UIPanGestureRecognizer = {
         let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -1899,19 +2091,20 @@ private final class ZoomyDismissPanGestureController: NSObject, UIGestureRecogni
     }
 
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
-        let translationY = max(recognizer.translation(in: recognizer.view).y, 0)
+        let raw = recognizer.translation(in: recognizer.view)
+        let translation = CGPoint(x: raw.x, y: max(raw.y, 0))
         switch recognizer.state {
         case .began, .changed:
-            onChanged(translationY)
+            onChanged(translation)
         case .ended:
-            let velocityY = recognizer.velocity(in: recognizer.view).y
-            onEnded(translationY, velocityY, false)
+            let velocity = recognizer.velocity(in: recognizer.view)
+            onEnded(translation, velocity, false)
         case .cancelled, .failed:
-            onEnded(translationY, 0, true)
+            onEnded(translation, .zero, true)
         case .possible:
             break
         @unknown default:
-            onEnded(translationY, 0, true)
+            onEnded(translation, .zero, true)
         }
     }
 
@@ -1931,13 +2124,15 @@ private struct ZoomyLiveVideoView: UIViewRepresentable {
     let placeholderImage: UIImage
     let isDismissGestureEnabled: Bool
     let onTapExit: () -> Void
-    let onDismissDragChanged: (CGFloat) -> Void
-    let onDismissDragEnded: (CGFloat, CGFloat, Bool) -> Void
+    let onLongPress: () -> Void
+    let onDismissDragChanged: (CGPoint) -> Void
+    let onDismissDragEnded: (CGPoint, CGPoint, Bool) -> Void
 
     func makeUIView(context _: Context) -> ZoomyLiveVideoHostView {
         let view = ZoomyLiveVideoHostView()
         view.isDismissGestureEnabled = isDismissGestureEnabled
         view.onTapExit = onTapExit
+        view.onLongPress = onLongPress
         view.onDismissDragChanged = onDismissDragChanged
         view.onDismissDragEnded = onDismissDragEnded
         view.setVideo(url: videoURL, placeholderImage: placeholderImage)
@@ -1947,6 +2142,7 @@ private struct ZoomyLiveVideoView: UIViewRepresentable {
     func updateUIView(_ view: ZoomyLiveVideoHostView, context _: Context) {
         view.isDismissGestureEnabled = isDismissGestureEnabled
         view.onTapExit = onTapExit
+        view.onLongPress = onLongPress
         view.onDismissDragChanged = onDismissDragChanged
         view.onDismissDragEnded = onDismissDragEnded
         view.setVideo(url: videoURL, placeholderImage: placeholderImage)
@@ -1956,8 +2152,9 @@ private struct ZoomyLiveVideoView: UIViewRepresentable {
 private final class ZoomyLiveVideoHostView: UIView, UIGestureRecognizerDelegate {
     var isDismissGestureEnabled = false
     var onTapExit: (() -> Void)?
-    var onDismissDragChanged: ((CGFloat) -> Void)?
-    var onDismissDragEnded: ((CGFloat, CGFloat, Bool) -> Void)?
+    var onLongPress: (() -> Void)?
+    var onDismissDragChanged: ((CGPoint) -> Void)?
+    var onDismissDragEnded: ((CGPoint, CGPoint, Bool) -> Void)?
 
     private let playerLayer = AVPlayerLayer()
     private var player: AVPlayer?
@@ -1966,11 +2163,11 @@ private final class ZoomyLiveVideoHostView: UIView, UIGestureRecognizerDelegate 
     private lazy var dismissPanController: ZoomyDismissPanGestureController = {
         let controller = ZoomyDismissPanGestureController()
         controller.canBegin = { [weak self] in self?.isDismissGestureEnabled == true }
-        controller.onChanged = { [weak self] translationY in
-            self?.onDismissDragChanged?(translationY)
+        controller.onChanged = { [weak self] translation in
+            self?.onDismissDragChanged?(translation)
         }
-        controller.onEnded = { [weak self] translationY, velocityY, cancelled in
-            self?.onDismissDragEnded?(translationY, velocityY, cancelled)
+        controller.onEnded = { [weak self] translation, velocity, cancelled in
+            self?.onDismissDragEnded?(translation, velocity, cancelled)
         }
         return controller
     }()
@@ -1986,6 +2183,13 @@ private final class ZoomyLiveVideoHostView: UIView, UIGestureRecognizerDelegate 
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
         tap.delegate = self
+
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.5
+        longPress.delegate = self
+        tap.require(toFail: longPress)
+
+        addGestureRecognizer(longPress)
         addGestureRecognizer(tap)
         dismissPanController.install(on: self)
     }
@@ -2034,6 +2238,11 @@ private final class ZoomyLiveVideoHostView: UIView, UIGestureRecognizerDelegate 
     @objc private func handleTap() {
         onTapExit?()
     }
+
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        onLongPress?()
+    }
 }
 
 private struct ZoomyLivePhotoView: UIViewRepresentable {
@@ -2041,8 +2250,8 @@ private struct ZoomyLivePhotoView: UIViewRepresentable {
     let placeholderImage: UIImage
     let isDismissGestureEnabled: Bool
     let onTapExit: () -> Void
-    let onDismissDragChanged: (CGFloat) -> Void
-    let onDismissDragEnded: (CGFloat, CGFloat, Bool) -> Void
+    let onDismissDragChanged: (CGPoint) -> Void
+    let onDismissDragEnded: (CGPoint, CGPoint, Bool) -> Void
 
     func makeUIView(context _: Context) -> ZoomyLivePhotoHostView {
         let view = ZoomyLivePhotoHostView()
@@ -2065,8 +2274,8 @@ private struct ZoomyLivePhotoView: UIViewRepresentable {
 private final class ZoomyLivePhotoHostView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     var isDismissGestureEnabled = false
     var onTapExit: (() -> Void)?
-    var onDismissDragChanged: ((CGFloat) -> Void)?
-    var onDismissDragEnded: ((CGFloat, CGFloat, Bool) -> Void)?
+    var onDismissDragChanged: ((CGPoint) -> Void)?
+    var onDismissDragEnded: ((CGPoint, CGPoint, Bool) -> Void)?
 
     private let scrollView = UIScrollView()
     private let livePhotoView = PHLivePhotoView()
@@ -2080,11 +2289,11 @@ private final class ZoomyLivePhotoHostView: UIView, UIScrollViewDelegate, UIGest
             return self.isDismissGestureEnabled
                 && self.scrollView.zoomScale <= self.scrollView.minimumZoomScale + 0.01
         }
-        controller.onChanged = { [weak self] translationY in
-            self?.onDismissDragChanged?(translationY)
+        controller.onChanged = { [weak self] translation in
+            self?.onDismissDragChanged?(translation)
         }
-        controller.onEnded = { [weak self] translationY, velocityY, cancelled in
-            self?.onDismissDragEnded?(translationY, velocityY, cancelled)
+        controller.onEnded = { [weak self] translation, velocity, cancelled in
+            self?.onDismissDragEnded?(translation, velocity, cancelled)
         }
         return controller
     }()
@@ -2242,14 +2451,16 @@ private struct ZoomyZoomableImageView: UIViewRepresentable {
     let image: UIImage
     let isDismissGestureEnabled: Bool
     let onTapExit: () -> Void
-    let onDismissDragChanged: (CGFloat) -> Void
-    let onDismissDragEnded: (CGFloat, CGFloat, Bool) -> Void
+    let onLongPress: () -> Void
+    let onDismissDragChanged: (CGPoint) -> Void
+    let onDismissDragEnded: (CGPoint, CGPoint, Bool) -> Void
 
     func makeUIView(context _: Context) -> ZoomyZoomableImageHostView {
         let view = ZoomyZoomableImageHostView()
 
         view.isDismissGestureEnabled = isDismissGestureEnabled
         view.onTapExit = onTapExit
+        view.onLongPress = onLongPress
         view.onDismissDragChanged = onDismissDragChanged
         view.onDismissDragEnded = onDismissDragEnded
         return view
@@ -2258,6 +2469,7 @@ private struct ZoomyZoomableImageView: UIViewRepresentable {
     func updateUIView(_ view: ZoomyZoomableImageHostView, context _: Context) {
         view.isDismissGestureEnabled = isDismissGestureEnabled
         view.onTapExit = onTapExit
+        view.onLongPress = onLongPress
         view.onDismissDragChanged = onDismissDragChanged
         view.onDismissDragEnded = onDismissDragEnded
         view.setImage(image)
@@ -2267,8 +2479,9 @@ private struct ZoomyZoomableImageView: UIViewRepresentable {
 private final class ZoomyZoomableImageHostView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     var isDismissGestureEnabled = false
     var onTapExit: (() -> Void)?
-    var onDismissDragChanged: ((CGFloat) -> Void)?
-    var onDismissDragEnded: ((CGFloat, CGFloat, Bool) -> Void)?
+    var onLongPress: (() -> Void)?
+    var onDismissDragChanged: ((CGPoint) -> Void)?
+    var onDismissDragEnded: ((CGPoint, CGPoint, Bool) -> Void)?
 
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
@@ -2288,11 +2501,11 @@ private final class ZoomyZoomableImageHostView: UIView, UIScrollViewDelegate, UI
                     topContentInset: self.scrollView.contentInset.top
                 )
         }
-        controller.onChanged = { [weak self] translationY in
-            self?.onDismissDragChanged?(translationY)
+        controller.onChanged = { [weak self] translation in
+            self?.onDismissDragChanged?(translation)
         }
-        controller.onEnded = { [weak self] translationY, velocityY, cancelled in
-            self?.onDismissDragEnded?(translationY, velocityY, cancelled)
+        controller.onEnded = { [weak self] translation, velocity, cancelled in
+            self?.onDismissDragEnded?(translation, velocity, cancelled)
         }
         return controller
     }()
@@ -2396,6 +2609,11 @@ private final class ZoomyZoomableImageHostView: UIView, UIScrollViewDelegate, UI
 
     @objc private func handleSingleTap() {
         onTapExit?()
+    }
+
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        onLongPress?()
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {

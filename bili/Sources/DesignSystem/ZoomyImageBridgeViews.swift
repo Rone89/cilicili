@@ -45,6 +45,19 @@ struct ZoomySourceFrameReader: UIViewRepresentable {
     }
 }
 
+nonisolated enum ZoomySourceVisibilityPolicy {
+    static let minimumVisibleAreaRatio: CGFloat = 0.7
+
+    static func isUsableSource(rect: CGRect, visibleRect: CGRect) -> Bool {
+        guard rect.width.isFinite, rect.height.isFinite,
+              rect.width > 1, rect.height > 1,
+              !visibleRect.isNull,
+              visibleRect.width > 0, visibleRect.height > 0
+        else { return false }
+        return (visibleRect.width * visibleRect.height) >= (rect.width * rect.height * minimumVisibleAreaRatio)
+    }
+}
+
 @MainActor
 final class ZoomySourceAnchor: ObservableObject {
     weak var view: UIView?
@@ -60,12 +73,14 @@ final class ZoomySourceAnchor: ObservableObject {
            let viewWindow = view.window,
            let containerWindow = container.window,
            viewWindow === containerWindow,
+           !view.isHidden,
            view.bounds.width > 1,
            view.bounds.height > 1 {
             let convertedFrame = view.convert(view.bounds, to: container).integral
-            if isUsableSourceFrame(convertedFrame, in: container) {
+            if isUsableSourceFrame(convertedFrame, for: view, in: container, window: containerWindow) {
                 return convertedFrame
             }
+            return nil
         }
 
         guard windowFrame.width > 1, windowFrame.height > 1 else { return nil }
@@ -75,13 +90,30 @@ final class ZoomySourceAnchor: ObservableObject {
         } else {
             convertedFrame = windowFrame.integral
         }
-        return isUsableSourceFrame(convertedFrame, in: container) ? convertedFrame : nil
+        let visible = convertedFrame.intersection(container.bounds.inset(by: container.safeAreaInsets))
+        return ZoomySourceVisibilityPolicy.isUsableSource(rect: convertedFrame, visibleRect: visible)
+            ? convertedFrame
+            : nil
     }
 
-    private func isUsableSourceFrame(_ frame: CGRect, in container: UIView) -> Bool {
-        frame.width > 1
-            && frame.height > 1
-            && frame.intersects(container.bounds.insetBy(dx: -40, dy: -40))
+    private func isUsableSourceFrame(
+        _ rect: CGRect,
+        for view: UIView,
+        in container: UIView,
+        window: UIWindow
+    ) -> Bool {
+        var visible = rect.intersection(container.bounds.inset(by: container.safeAreaInsets))
+        var ancestor = view.superview
+        while let parent = ancestor, parent !== window {
+            if parent.isHidden {
+                return false
+            }
+            if parent.clipsToBounds {
+                visible = visible.intersection(parent.convert(parent.bounds, to: container))
+            }
+            ancestor = parent.superview
+        }
+        return ZoomySourceVisibilityPolicy.isUsableSource(rect: rect, visibleRect: visible)
     }
 }
 

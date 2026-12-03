@@ -6616,3 +6616,16 @@
   - `make device-install` 完成 Release `2.0.1 (337)` 编译（`** BUILD SUCCEEDED **`）、签名校验通过（SHA-256 `c6dba95ce09b1d071eb12b70f880997ac5294500d468f2ac67c581320a1b7306`），成功安装到真机 `00008160-001C311028434036`（`app.bamboo2779.brussels691`）并成功拉起应用。
 - **待真机验收**：
   - ① 横屏视频（含原生全屏）与直播间全屏在左右两侧横握下的进入与全屏后自由翻转（Issue #72）；② 视频详情页竖屏底部工具栏返回按钮（轻点退栈、长按历史菜单）及评论弹窗/消息中心跳转进入后的底部返回按钮。
+
+## 2026-12-03 升级 Zoomy 查看大图交互与转场体验（P0/P1/P2，Build 338）
+
+- **分支与基线**：`main`，版本 `2.0.1 (338)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  - **P0 — 单图隐藏**：在 [ZoomyImagePreview.swift](bili/Sources/DesignSystem/ZoomyImagePreview.swift) 将 `ZoomyImagePreviewGroup.isPresented` 升级为 `activeItemID: String?` 与 `isItemHidden(_:)`，并在翻页时同步更新，仅隐藏当前正在浏览的那一张缩略图，下拉退场时可见底层其余九宫格。
+  - **P0 — 二维跟手下拉 + 全范围背景淡出 + 无缝弹簧退场**：在 [ZoomyFullScreenImageViewer.swift](bili/Sources/DesignSystem/ZoomyFullScreenImageViewer.swift) 与 [ZoomyImagePreview.swift](bili/Sources/DesignSystem/ZoomyImagePreview.swift) 将 `ZoomyDismissPanGestureController` 升级为 X+Y 二维跟手偏移，缩放区间放宽至 `0.65...1.0`，背景透明随拖拽线性淡至 `0`，并移除进退场动画中延迟切换 `contentMode` 的跳变；源图不可见时从当前拖拽位置原地微缩淡出。
+  - **P1 — UIKit `UIPageViewController` 翻页**：在 [ZoomyFullScreenImageViewer.swift](bili/Sources/DesignSystem/ZoomyFullScreenImageViewer.swift) 新增 `ZoomyImagePager` / `ZoomyImagePagerController` 替代 SwiftUI `TabView(.page)`，翻页过渡期间禁用下拉关闭手势，避免斜向滑动抢手势。
+  - **P2 — 源图 70% 可见性校验 + 长按快捷操作**：在 [ZoomyImageBridgeViews.swift](bili/Sources/DesignSystem/ZoomyImageBridgeViews.swift) 新增 `ZoomySourceVisibilityPolicy` 沿父视图链与安全区检查 `>= 70%` 可见面积；在 [ZoomyFullScreenImageViewer.swift](bili/Sources/DesignSystem/ZoomyFullScreenImageViewer.swift) 为静态图与实况视频增加长按弹出保存/分享/查看原图菜单（保留 Live Photo 原生长按播放）。
+- **模拟器单元测试结论（Build 338，iPhone 18 Pro Max / iOS 27.0）**：
+  - `ZoomyLongImageViewerTests` **27/27 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_19-59-19-+0800.xcresult`）。
+- **待真机验收**：
+  - 在真机实测动态九宫格点开大图、左右翻页时底层单图隐藏、二维跟手下拉退场、长按菜单保存/分享，以及 Live Photo 与超长图的完整交互。

@@ -158,19 +158,71 @@ final class ZoomyLongImageViewerTests: XCTestCase {
     @MainActor
     func testEnhancedDismissScaleIsSubtleAndBounded() {
         XCTAssertEqual(
-            ZoomyViewerInteractionPolicy.dismissScale(translationY: 0),
+            ZoomyViewerInteractionPolicy.dismissScale(translationY: 0, viewportHeight: 844),
             1,
             accuracy: 0.001
         )
         XCTAssertEqual(
-            ZoomyViewerInteractionPolicy.dismissScale(translationY: 260),
-            0.88,
+            ZoomyViewerInteractionPolicy.dismissScale(translationY: 844, viewportHeight: 844),
+            0.65,
             accuracy: 0.001
         )
         XCTAssertEqual(
-            ZoomyViewerInteractionPolicy.dismissScale(translationY: 520),
-            0.88,
+            ZoomyViewerInteractionPolicy.dismissScale(translationY: 1600, viewportHeight: 844),
+            0.65,
             accuracy: 0.001
+        )
+    }
+
+    @MainActor
+    func testDismissBackgroundOpacityFadesToTransparent() {
+        XCTAssertEqual(
+            ZoomyViewerInteractionPolicy.dismissBackgroundOpacity(translationY: 0, viewportHeight: 844),
+            1.0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            ZoomyViewerInteractionPolicy.dismissBackgroundOpacity(translationY: 844 * 0.55, viewportHeight: 844),
+            0.0,
+            accuracy: 0.001
+        )
+    }
+
+    @MainActor
+    func testPreviewGroupHidesOnlyActiveItem() {
+        let group = ZoomyImagePreviewGroup()
+        XCTAssertFalse(group.isPresented)
+        XCTAssertFalse(group.isItemHidden("a"))
+        XCTAssertFalse(group.isItemHidden("b"))
+
+        group.activeItemID = "a"
+        XCTAssertTrue(group.isPresented)
+        XCTAssertTrue(group.isItemHidden("a"))
+        XCTAssertFalse(group.isItemHidden("b"))
+
+        group.activeItemID = "b"
+        XCTAssertFalse(group.isItemHidden("a"))
+        XCTAssertTrue(group.isItemHidden("b"))
+
+        group.activeItemID = nil
+        XCTAssertFalse(group.isPresented)
+        XCTAssertFalse(group.isItemHidden("b"))
+    }
+
+    @MainActor
+    func testSourceVisibilityPolicyRequiresSeventyPercentVisibleArea() {
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertTrue(
+            ZoomySourceVisibilityPolicy.isUsableSource(
+                rect: rect,
+                visibleRect: CGRect(x: 0, y: 0, width: 100, height: 70)
+            )
+        )
+        XCTAssertFalse(
+            ZoomySourceVisibilityPolicy.isUsableSource(
+                rect: rect,
+                visibleRect: CGRect(x: 0, y: 0, width: 100, height: 69)
+            )
         )
     }
 

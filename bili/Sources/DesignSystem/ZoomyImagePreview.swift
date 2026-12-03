@@ -109,7 +109,15 @@ nonisolated enum ZoomyImagePreviewQuality: Int, Sendable {
 
 @MainActor
 final class ZoomyImagePreviewGroup: ObservableObject {
-    @Published var isPresented = false
+    @Published var activeItemID: String?
+
+    var isPresented: Bool {
+        activeItemID != nil
+    }
+
+    func isItemHidden(_ itemID: String) -> Bool {
+        activeItemID == itemID
+    }
 
     private struct AnchorEntry {
         weak var anchor: ZoomySourceAnchor?
@@ -314,7 +322,9 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
             viewerLoadTask = nil
             unregisterFromViewerGroup()
             isSourceContentHidden = false
-            viewerGroup?.isPresented = false
+            if isViewerPresented {
+                viewerGroup?.activeItemID = nil
+            }
             onViewerPresentationChange?(false)
             if loader.image == nil {
                 loader.reset()
@@ -334,7 +344,9 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
                 sourceContentMode: contentMode.uiViewContentMode,
                 onDismissed: {
                     isSourceContentHidden = false
-                    viewerGroup?.isPresented = false
+                    if viewerGroup?.activeItemID != nil {
+                        viewerGroup?.activeItemID = nil
+                    }
                     onViewerPresentationChange?(false)
                 }
             )
@@ -379,7 +391,10 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
     }
 
     private var shouldHideSourceContent: Bool {
-        isSourceContentHidden || (viewerGroup?.isPresented == true)
+        if let viewerGroup {
+            return viewerGroup.isItemHidden(resolvedViewerItemID)
+        }
+        return isSourceContentHidden
     }
 
     private var cacheIdentity: String {
@@ -418,7 +433,7 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
         guard canPresentViewer else { return }
         startViewerImageLoad()
         onViewerPresentationChange?(true)
-        viewerGroup?.isPresented = true
+        viewerGroup?.activeItemID = resolvedViewerItemID
         isSourceContentHidden = true
         isViewerPresented = true
     }
@@ -562,14 +577,16 @@ private struct ZoomyImageViewerPresenter: UIViewControllerRepresentable {
                     viewerGroup: viewerGroup,
                     targetPixelSize: targetPixelSize,
                     isPresented: binding,
-                    onSelectedItemChanged: { [weak transitionDelegate] item, image in
+                    onSelectedItemChanged: { [weak transitionDelegate, weak viewerGroup] item, image in
+                        viewerGroup?.activeItemID = item.id
                         transitionDelegate?.currentItemID = item.id
                         transitionDelegate?.currentImage = image
                         transitionDelegate?.currentImageAspectRatio = item.resolvedAspectRatio
                     },
-                    onDismissDragChanged: { [weak transitionDelegate] offset, scale in
+                    onDismissDragChanged: { [weak transitionDelegate] offset, scale, backgroundOpacity in
                         transitionDelegate?.dismissDragOffset = offset
                         transitionDelegate?.dismissDragScale = scale
+                        transitionDelegate?.dismissBackgroundOpacity = CGFloat(backgroundOpacity)
                     },
                     onImageUpdated: { [weak transitionDelegate] image in
                         transitionDelegate?.currentImage = image
@@ -626,8 +643,9 @@ private final class ZoomyImageViewerTransitioningDelegate: NSObject, UIViewContr
     var sourceContentMode: UIView.ContentMode
     var currentImage: UIImage?
     var currentImageAspectRatio: CGFloat?
-    var dismissDragOffset: CGFloat = 0
+    var dismissDragOffset: CGSize = .zero
     var dismissDragScale: CGFloat = 1
+    var dismissBackgroundOpacity: CGFloat = 1
 
     init(
         sourceAnchor: ZoomySourceAnchor,
@@ -670,8 +688,9 @@ private final class ZoomyImageViewerTransitioningDelegate: NSObject, UIViewContr
             sourceContentMode: sourceContentMode,
             image: currentImage,
             imageAspectRatio: currentImageAspectRatio,
-            initialDismissTranslationY: dismissDragOffset,
-            initialDismissScale: dismissDragScale
+            initialDismissTranslation: dismissDragOffset,
+            initialDismissScale: dismissDragScale,
+            initialDismissBackgroundOpacity: dismissBackgroundOpacity
         )
     }
 
@@ -718,8 +737,9 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
     private let sourceContentMode: UIView.ContentMode
     private let image: UIImage?
     private let imageAspectRatio: CGFloat?
-    private let initialDismissTranslationY: CGFloat
+    private let initialDismissTranslation: CGSize
     private let initialDismissScale: CGFloat
+    private let initialDismissBackgroundOpacity: CGFloat
 
     init(
         mode: Mode,
@@ -728,8 +748,9 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
         sourceContentMode: UIView.ContentMode,
         image: UIImage?,
         imageAspectRatio: CGFloat?,
-        initialDismissTranslationY: CGFloat = 0,
-        initialDismissScale: CGFloat = 1
+        initialDismissTranslation: CGSize = .zero,
+        initialDismissScale: CGFloat = 1,
+        initialDismissBackgroundOpacity: CGFloat = 1
     ) {
         self.mode = mode
         self.sourceAnchor = sourceAnchor
@@ -737,8 +758,9 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
         self.sourceContentMode = sourceContentMode
         self.image = image
         self.imageAspectRatio = imageAspectRatio
-        self.initialDismissTranslationY = initialDismissTranslationY
+        self.initialDismissTranslation = initialDismissTranslation
         self.initialDismissScale = initialDismissScale
+        self.initialDismissBackgroundOpacity = initialDismissBackgroundOpacity
     }
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
@@ -752,15 +774,17 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
 
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
         let container = transitionContext.containerView
-        guard let image,
-              sourceAnchor.frame(in: container) != nil
-        else {
+        guard let image else {
             animateFadeTransition(using: transitionContext)
             return
         }
 
         switch mode {
         case .presenting:
+            guard sourceAnchor.frame(in: container) != nil else {
+                animateFadeTransition(using: transitionContext)
+                return
+            }
             animatePresenting(using: transitionContext, image: image)
         case .dismissing:
             animateDismissing(using: transitionContext, image: image)
@@ -789,7 +813,7 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
         backgroundView.alpha = 0
 
         let imageView = transitionImageView(image: image)
-        imageView.contentMode = sourceContentMode
+        imageView.contentMode = .scaleAspectFill
         imageView.frame = sourceAnchor.frame(in: container) ?? fallbackSourceFrame(in: container)
         imageView.layer.cornerRadius = sourceCornerRadius
 
@@ -805,9 +829,6 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
             imageView.frame = endFrame
             imageView.layer.cornerRadius = 0
         }
-        animator.addAnimations({
-            imageView.contentMode = .scaleAspectFit
-        }, delayFactor: 0.62)
         animator.addCompletion { position in
             let completed = position == .end && !transitionContext.transitionWasCancelled
             toView.alpha = completed ? 1 : 0
@@ -833,30 +854,33 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
         backgroundView.alpha = dismissBackgroundStartAlpha
 
         let imageView = transitionImageView(image: image)
-        imageView.contentMode = .scaleAspectFit
-        imageView.frame = scaledFrame(
+        imageView.contentMode = .scaleAspectFill
+        let startFrame = scaledFrame(
             viewerFrame(for: image, in: container.bounds),
             scale: initialDismissScale
         )
-            .offsetBy(dx: 0, dy: initialDismissTranslationY)
+            .offsetBy(dx: initialDismissTranslation.width, dy: initialDismissTranslation.height)
+        imageView.frame = startFrame
         imageView.layer.cornerRadius = 0
 
         container.addSubview(backgroundView)
         container.addSubview(imageView)
         fromView.alpha = 0
 
-        let endFrame = sourceAnchor.frame(in: container) ?? fallbackSourceFrame(in: container)
+        let resolvedEndFrame = sourceAnchor.frame(in: container)
+        let endFrame = resolvedEndFrame ?? startFrame.insetBy(dx: startFrame.width * 0.07, dy: startFrame.height * 0.07)
         let animator = UIViewPropertyAnimator(
             duration: transitionDuration(using: transitionContext),
-            dampingRatio: 0.92
+            dampingRatio: 0.90
         ) {
             backgroundView.alpha = 0
             imageView.frame = endFrame
-            imageView.layer.cornerRadius = self.sourceCornerRadius
+            if resolvedEndFrame != nil {
+                imageView.layer.cornerRadius = self.sourceCornerRadius
+            } else {
+                imageView.alpha = 0
+            }
         }
-        animator.addAnimations({
-            imageView.contentMode = self.sourceContentMode
-        }, delayFactor: 0.15)
         animator.addCompletion { position in
             let completed = position == .end && !transitionContext.transitionWasCancelled
             if completed {
@@ -922,9 +946,7 @@ private final class ZoomyImageViewerAnimator: NSObject, UIViewControllerAnimated
     }
 
     private var dismissBackgroundStartAlpha: CGFloat {
-        guard initialDismissTranslationY > 0 else { return 1 }
-        let progress = min(max(abs(initialDismissTranslationY) / 260, 0), 1)
-        return max(0.55, 1 - progress * 0.45)
+        min(max(initialDismissBackgroundOpacity, 0), 1)
     }
 
     private var viewerBackgroundColor: UIColor {
