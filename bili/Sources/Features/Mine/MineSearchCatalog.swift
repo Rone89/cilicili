@@ -137,7 +137,7 @@ enum MineSearchCatalog {
                 "画中画播放", "观看记录同步门槛", "默认画质",
                 "蜂窝网络画质", "视频编码", "硬解优先", "视频三分手势",
                 "双指缩放全屏", "双指放大", "双指缩小", "缩放全屏",
-                "默认倍速", "空降助手",
+                "默认倍速", "空降助手", "高能进度条", "高能曲线", "热度曲线",
                 "视频窗口底部进度条", "听视频列表排序", "播放", "画质", "解码", "自动播放", "画中画", "弹幕"
             ]
         ),
@@ -149,6 +149,15 @@ enum MineSearchCatalog {
             section: .settings,
             route: .cacheSettings,
             keywords: ["缓存", "清理", "磁盘", "空间"]
+        ),
+        MineSearchItem(
+            id: "settings-backup",
+            title: "设置备份与恢复",
+            subtitle: "导出或导入不含登录凭证的本地偏好配置",
+            systemImage: "arrow.up.arrow.down.circle",
+            section: .settings,
+            route: .settingsBackup,
+            keywords: ["备份", "恢复", "导出", "导入", "JSON", "配置", "迁移", "重签", "自签"]
         ),
         MineSearchItem(
             id: "content-filter-settings",

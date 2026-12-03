@@ -6693,3 +6693,14 @@
   - `AppMemoryPressureAndHighEnergyTests`（3/3）+ `PlaybackDetailSharedLayoutTests`（55/55）合计 **58/58 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-41-06-+0800.xcresult`）。
 - **待真机验收**：
   - 真机播放有高能曲线的点播视频，确认进度条上方高能曲线展示、拖动同步与样式质感。
+
+## 2026-12-03 高能进度条开关与设置脱敏 JSON 备份恢复（Build 345）
+
+- **分支与基线**：`main`，版本 `2.0.1 (345)`（6 个配置同步）。本轮代码、单元测试与状态文档随本提交本地保存（不推送远端）。
+- **已实现**：
+  1. **高能进度条开关**：在 [LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 新增 `playerHighEnergyCurveEnabled`（默认 `true`，键 `cc.bili.playback.highEnergyCurveEnabled.v1`），在 [MinePlaybackPreferenceSection.swift](bili/Sources/Features/Mine/MinePlaybackPreferenceSection.swift)（`高能进度条`）与 [MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift) 暴露开关，并在 [VideoDetailPlayURLLoadingActions.swift](bili/Sources/Features/VideoDetail/VideoDetailPlayURLLoadingActions.swift) 按开关门控高能曲线请求。
+  2. **设置脱敏 JSON 备份与恢复**：新增 [SettingsBackupService.swift](bili/Sources/Storage/SettingsBackupService.swift)（白/黑名单过滤仅导出 `cc.bili.*` 偏好配置，严格排除 Cookie/Token/Session/Account/WBI/DeviceID/Draft 与临时缓存/播放进度；支持 `Bool`/`Int`/`Double`/`String`/`[String]`/`[Int]`/`[String: String]`/`Data` 往返编码）、[LibraryStore.reloadPreferencesFromUserDefaults()](bili/Sources/Storage/LibraryStore.swift)（导入后即时刷新内存状态）与 [MineSettingsBackupView.swift](bili/Sources/Features/Mine/MineSettingsBackupView.swift)（原生 `.fileExporter` / `.fileImporter` 与覆盖确认弹窗），并接入 [MineOverlayNavigation.swift](bili/Sources/Features/Mine/MineOverlayNavigation.swift)、[RootMineNavigationHost.swift](bili/Sources/App/RootMineNavigationHost.swift)、[MineSettingsSection.swift](bili/Sources/Features/Mine/MineSettingsSection.swift) 与 [MineSearchCatalog.swift](bili/Sources/Features/Mine/MineSearchCatalog.swift)。
+- **模拟器单元测试结论（Build 345，iPhone 18 Pro Max / iOS 27.0）**：
+  - 新增 [SettingsBackupTests.swift](biliTests/SettingsBackupTests.swift)（4/4）+ `AppMemoryPressureAndHighEnergyTests`（3/3）合计 **7/7 通过，0 失败，0 跳过**（`xcresult`: `build/DerivedData/Xcode-27/Logs/Test/Test-bili-2026.12.03_20-48-35-+0800.xcresult`）。
+- **待真机验收**：
+  - 真机验证关闭「高能进度条」后不再展示高能曲线；验证「设置备份与恢复」导出 JSON 后在重装/修改设置后导入可立即生效且不影响登录状态。

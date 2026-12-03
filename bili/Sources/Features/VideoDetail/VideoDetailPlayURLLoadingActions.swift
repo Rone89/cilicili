@@ -46,10 +46,15 @@ extension VideoDetailViewModel {
             return
         }
         playbackSession.activePlayer?.playbackClock.highEnergyValues = []
-        Task(priority: .utility) { [weak self] in
-            let values = await PlayerHighEnergyService.shared.fetchValues(forCID: cid)
-            guard let self, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid else { return }
-            self.playbackSession.activePlayer?.playbackClock.highEnergyValues = values
+        if serviceDependencies.libraryStore.playerHighEnergyCurveEnabled {
+            Task(priority: .utility) { [weak self] in
+                let values = await PlayerHighEnergyService.shared.fetchValues(forCID: cid)
+                guard let self,
+                      !self.isPlaybackInvalidatedForNavigation,
+                      self.selectedCID == cid,
+                      self.serviceDependencies.libraryStore.playerHighEnergyCurveEnabled else { return }
+                self.playbackSession.activePlayer?.playbackClock.highEnergyValues = values
+            }
         }
         let pageNumber = selectedPageNumber
         #if DEBUG

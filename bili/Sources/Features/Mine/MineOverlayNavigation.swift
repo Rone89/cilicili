@@ -11,6 +11,7 @@ enum MineOverlayRoute: Hashable {
     case detailAndCommentSettings
     case playbackSettings
     case cacheSettings
+    case settingsBackup
     case developerDiagnostics
     case contentFilterSettings
     case privacySettings
@@ -27,6 +28,7 @@ enum MineOverlayRoute: Hashable {
         case .detailAndCommentSettings: "详情与评论"
         case .playbackSettings: "播放设置"
         case .cacheSettings: "缓存管理"
+        case .settingsBackup: "设置备份与恢复"
         case .developerDiagnostics: "开发者诊断"
         case .contentFilterSettings: "内容过滤"
         case .privacySettings: "隐私设置"
@@ -37,7 +39,7 @@ enum MineOverlayRoute: Hashable {
         switch self {
         case .interfaceSettings, .homeAndSearchSettings, .detailAndCommentSettings,
              .playbackSettings, .contentFilterSettings,
-             .privacySettings, .cacheSettings, .developerDiagnostics, .accountManagement:
+             .privacySettings, .cacheSettings, .settingsBackup, .developerDiagnostics, .accountManagement:
             true
         case .accountMessages, .history, .favorites, .watchLater:
             false

@@ -26,6 +26,7 @@ struct MineSettingsSection: View {
 
         Section("存储与高级") {
             cacheSettingsLink
+            settingsBackupLink
             developerDiagnosticsLink
         }
     }
@@ -81,6 +82,17 @@ struct MineSettingsSection: View {
             systemImage: "internaldrive.fill",
             iconBackgroundColor: .secondary
         )
+    }
+
+    private var settingsBackupLink: some View {
+        settingsLink(
+            route: .settingsBackup,
+            title: "设置备份与恢复",
+            subtitle: "导出或导入不含登录凭证的本地偏好配置",
+            systemImage: "arrow.up.arrow.down.circle.fill",
+            iconBackgroundColor: .teal
+        )
+        .accessibilityIdentifier("mine.settings.backup")
     }
 
     private var developerDiagnosticsLink: some View {

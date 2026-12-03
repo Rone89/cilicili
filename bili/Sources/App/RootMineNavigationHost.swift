@@ -59,6 +59,8 @@ struct RootMineNavigationDestination: View {
             MinePlaybackSettingsView(libraryStore: libraryStore, api: api)
         case .cacheSettings:
             ResourceCacheManagementView(mode: .user)
+        case .settingsBackup:
+            MineSettingsBackupView(libraryStore: libraryStore)
         case .developerDiagnostics:
             MineDeveloperDiagnosticsView(libraryStore: libraryStore, api: api)
         case .contentFilterSettings:

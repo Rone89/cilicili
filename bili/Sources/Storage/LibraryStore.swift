@@ -166,6 +166,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var forceHardwareDecodeEnabled: Bool
     @Published private(set) var playerThreeZoneVerticalGestureEnabled: Bool
     @Published private(set) var playerPinchFullscreenGestureEnabled: Bool
+    @Published private(set) var playerHighEnergyCurveEnabled: Bool
     @Published private(set) var playbackCDNPreference: PlaybackCDNPreference
     @Published private(set) var playbackCustomCDNHost: String?
     @Published private(set) var playbackCDNProbeRefreshPolicy: PlaybackCDNProbeRefreshPolicy
@@ -275,6 +276,7 @@ final class LibraryStore: ObservableObject {
     private static let forceHardwareDecodeKey = PlaybackHardwareDecodePolicy.storageKey
     private static let playerThreeZoneVerticalGestureKey = "cc.bili.playback.threeZoneVerticalGesture.v1"
     private static let playerPinchFullscreenGestureKey = "cc.bili.player.pinchFullscreenGesture.v1"
+    private static let playerHighEnergyCurveEnabledKey = "cc.bili.playback.highEnergyCurveEnabled.v1"
     private static let playbackCDNPreferenceKey = "cc.bili.playback.cdnPreference.v1"
     private static let playbackCustomCDNHostKey = PlaybackCDNPreference.customHostStorageKey
     private static let playbackCDNProbeRefreshPolicyKey = "cc.bili.playback.cdnProbeRefreshPolicy.v1"
@@ -743,6 +745,9 @@ final class LibraryStore: ObservableObject {
         self.forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.stored(in: userDefaults)
         self.playerThreeZoneVerticalGestureEnabled = userDefaults.bool(forKey: Self.playerThreeZoneVerticalGestureKey)
         self.playerPinchFullscreenGestureEnabled = userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey)
+        self.playerHighEnergyCurveEnabled = userDefaults.object(
+            forKey: Self.playerHighEnergyCurveEnabledKey
+        ) as? Bool ?? true
         self.playbackCDNPreference =
             PlaybackCDNPreference(
                 rawValue: userDefaults.string(forKey: Self.playbackCDNPreferenceKey) ?? ""
@@ -977,6 +982,260 @@ final class LibraryStore: ObservableObject {
         self.showsHotSearches = userDefaults.object(forKey: Self.showsHotSearchesKey) as? Bool ?? true
     }
 
+    /// Re-reads persisted preferences from `userDefaults` after a settings backup import.
+    func reloadPreferencesFromUserDefaults() {
+        appearanceMode =
+            AppAppearanceMode(
+                rawValue: userDefaults.string(forKey: Self.appearanceModeKey) ?? ""
+            ) ?? .system
+        appIconPreference =
+            AppIconPreference(
+                rawValue: userDefaults.string(forKey: Self.appIconPreferenceKey) ?? ""
+            ) ?? .system
+        followsSystemFontSize =
+            userDefaults.object(
+                forKey: Self.followsSystemFontSizeKey
+            ) as? Bool ?? true
+        manualFontSize =
+            (userDefaults.object(forKey: Self.manualFontSizeKey) as? Int)
+            .flatMap(AppManualFontSize.init(rawValue:)) ?? .defaultValue
+        appTintColorHex =
+            AppThemeTintColor.normalizedHex(
+                userDefaults.string(forKey: Self.appTintColorHexKey)
+            ) ?? Self.defaultAppTintColorHex
+        defaultPlaybackRate = Self.normalizedPlaybackRate(
+            userDefaults.object(forKey: Self.defaultPlaybackRateKey) as? Double ?? 1.0
+        )
+        playbackHistorySyncThresholdSeconds = Self.normalizedPlaybackHistorySyncThresholdSeconds(
+            userDefaults.object(forKey: Self.playbackHistorySyncThresholdSecondsKey) as? Int
+                ?? Self.defaultPlaybackHistorySyncThresholdSeconds
+        )
+        if let storedVideoQuality = userDefaults.object(forKey: Self.preferredVideoQualityKey) as? Int {
+            preferredVideoQuality = storedVideoQuality == 0 ? nil : Self.normalizedVideoQuality(storedVideoQuality)
+        } else {
+            preferredVideoQuality = Self.defaultPreferredVideoQuality
+        }
+        if let storedCellularVideoQuality = userDefaults.object(forKey: Self.cellularPreferredVideoQualityKey) as? Int {
+            cellularPreferredVideoQuality =
+                storedCellularVideoQuality == 0 ? nil : Self.normalizedVideoQuality(storedCellularVideoQuality)
+        } else {
+            cellularPreferredVideoQuality = Self.defaultCellularPreferredVideoQuality
+        }
+        playbackStreamSourcePreference =
+            PlaybackStreamSourcePreference(
+                rawValue: userDefaults.string(forKey: Self.playbackStreamSourcePreferenceKey) ?? ""
+            ) ?? Self.defaultPlaybackStreamSourcePreference
+        videoCodecPreference = VideoCodecPreference.stored(in: userDefaults)
+        forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.stored(in: userDefaults)
+        playerThreeZoneVerticalGestureEnabled = userDefaults.bool(forKey: Self.playerThreeZoneVerticalGestureKey)
+        playerPinchFullscreenGestureEnabled = userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey)
+        playerHighEnergyCurveEnabled = userDefaults.object(
+            forKey: Self.playerHighEnergyCurveEnabledKey
+        ) as? Bool ?? true
+        playbackCDNPreference =
+            PlaybackCDNPreference(
+                rawValue: userDefaults.string(forKey: Self.playbackCDNPreferenceKey) ?? ""
+            ) ?? .automatic
+        playbackCustomCDNHost = PlaybackCDNPreference.normalizedCustomHost(
+            userDefaults.string(forKey: Self.playbackCustomCDNHostKey)
+        )
+        playbackCDNProbeRefreshPolicy =
+            PlaybackCDNProbeRefreshPolicy(
+                rawValue: userDefaults.string(forKey: Self.playbackCDNProbeRefreshPolicyKey) ?? ""
+            ) ?? .interval
+        playbackCDNProbeRefreshIntervalMinutes = Self.normalizedPlaybackCDNProbeRefreshIntervalMinutes(
+            userDefaults.object(forKey: Self.playbackCDNProbeRefreshIntervalMinutesKey) as? Int
+                ?? Self.defaultPlaybackCDNProbeRefreshIntervalMinutes
+        )
+        playbackNetworkAddressFamilyPreference =
+            PlaybackNetworkAddressFamilyPreference(
+                rawValue: userDefaults.string(forKey: Self.playbackNetworkAddressFamilyPreferenceKey) ?? ""
+            ) ?? .automatic
+        prefersBackupAudioURL = PlaybackAudioURLPolicy.stored(in: userDefaults)
+        blocksAdDynamics = userDefaults.object(forKey: Self.blocksAdDynamicsKey) as? Bool ?? true
+        blocksGoodsDynamics = userDefaults.object(forKey: Self.blocksGoodsDynamicsKey) as? Bool ?? true
+        blocksGoodsComments = userDefaults.object(forKey: Self.blocksGoodsCommentsKey) as? Bool ?? true
+        blocksAtOnlyComments = userDefaults.object(forKey: Self.blocksAtOnlyCommentsKey) as? Bool ?? false
+        blockedCommentAtLimit = Self.normalizedRecommendFilterValue(
+            userDefaults.object(forKey: Self.blockedCommentAtLimitKey) as? Int,
+            supportedValues: Self.supportedBlockedCommentAtLimits
+        )
+        blockedCommentKeywords = Self.normalizedBlockedKeywords(
+            userDefaults.stringArray(forKey: Self.blockedCommentKeywordsKey) ?? []
+        )
+        blockedCommentAuthorMIDs = Set(
+            (userDefaults.stringArray(forKey: Self.blockedCommentAuthorMIDsKey) ?? [])
+                .compactMap(Int64.init)
+                .filter { $0 > 0 }
+        )
+        defaultCommentSort = userDefaults.string(forKey: Self.defaultCommentSortKey)
+            .flatMap(CommentSort.init(rawValue:)) ?? .hot
+        defaultCommentReplySort = userDefaults.string(forKey: Self.defaultCommentReplySortKey)
+            .flatMap(CommentSort.init(rawValue:)) ?? .hot
+        commentBodyCollapseLineLimit = Self.normalizedCommentCollapseLineLimit(
+            userDefaults.object(forKey: Self.commentBodyCollapseLineLimitKey) as? Int
+        )
+        commentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.normalizedThreshold(
+            userDefaults.object(forKey: Self.commentInlineReplyExpandThresholdKey) as? Int
+        )
+        defaultCommentReplySheetViewMode = userDefaults.string(
+            forKey: Self.defaultCommentReplySheetViewModeKey
+        ).flatMap(CommentReplySheetViewMode.init(rawValue:)) ?? Self.defaultCommentReplySheetViewMode
+        blocksChargingVideos = userDefaults.object(forKey: Self.blocksChargingVideosKey) as? Bool ?? false
+        blockedDynamicKeywords = Self.normalizedBlockedDynamicKeywords(
+            userDefaults.stringArray(forKey: Self.blockedDynamicKeywordsKey) ?? []
+        )
+        recommendMinimumDurationSeconds = Self.normalizedRecommendFilterValue(
+            userDefaults.object(forKey: Self.recommendMinimumDurationSecondsKey) as? Int,
+            supportedValues: Self.supportedRecommendMinimumDurations
+        )
+        recommendMinimumViewCount = Self.normalizedRecommendFilterValue(
+            userDefaults.object(forKey: Self.recommendMinimumViewCountKey) as? Int,
+            supportedValues: Self.supportedRecommendMinimumViews
+        )
+        recommendMinimumLikeRatioPercent = Self.normalizedRecommendFilterValue(
+            userDefaults.object(forKey: Self.recommendMinimumLikeRatioPercentKey) as? Int,
+            supportedValues: Self.supportedRecommendMinimumLikeRatios
+        )
+        blockedRecommendKeywords = Self.normalizedBlockedRecommendKeywords(
+            userDefaults.stringArray(forKey: Self.blockedRecommendKeywordsKey) ?? []
+        )
+        appliesRecommendFiltersToRelatedVideos =
+            userDefaults.object(forKey: Self.appliesRecommendFiltersToRelatedVideosKey) as? Bool ?? false
+        danmakuEnabled = userDefaults.object(forKey: Self.danmakuEnabledKey) as? Bool ?? true
+        if let settingsData = userDefaults.data(forKey: Self.danmakuSettingsKey),
+            let settings = try? JSONDecoder().decode(DanmakuSettings.self, from: settingsData)
+        {
+            danmakuSettings = settings.normalized
+        } else {
+            danmakuSettings = .default
+        }
+        if let sendStyleData = userDefaults.data(forKey: Self.danmakuSendStyleKey),
+            let sendStyle = try? JSONDecoder().decode(DanmakuSendStylePreference.self, from: sendStyleData)
+        {
+            danmakuSendStyle = sendStyle.normalized
+        } else {
+            danmakuSendStyle = .default
+        }
+        sponsorBlockEnabled = userDefaults.object(forKey: Self.sponsorBlockEnabledKey) as? Bool
+            ?? Self.defaultSponsorBlockEnabled
+        pictureInPictureEnabled = userDefaults.object(forKey: Self.pictureInPictureEnabledKey) as? Bool ?? false
+        autoPictureInPictureOnExitEnabled =
+            userDefaults.object(forKey: Self.autoPictureInPictureOnExitEnabledKey) as? Bool ?? false
+        backgroundPlaybackEnabled = userDefaults.object(forKey: Self.backgroundPlaybackEnabledKey) as? Bool ?? false
+        playerPerformanceOverlayEnabled =
+            userDefaults.object(forKey: Self.playerPerformanceOverlayEnabledKey) as? Bool ?? false
+        resourceLoadingResumePacketWarmupEnabled =
+            userDefaults.object(
+                forKey: Self.resourceLoadingResumePacketWarmupEnabledKey
+            ) as? Bool ?? true
+        playbackPlayableFallbackDeadlineExperimentEnabled =
+            userDefaults.object(
+                forKey: Self.playbackPlayableFallbackDeadlineExperimentEnabledKey
+            ) as? Bool ?? PlayableFallbackDeadlineExperiment.defaultIsEnabled
+        videoRotationFrameReportOverlayEnabled =
+            userDefaults.object(forKey: Self.videoRotationFrameReportOverlayEnabledKey) as? Bool ?? false
+        videoDetailNavigationLatencyDiagnosticsEnabled =
+            userDefaults.object(
+                forKey: Self.videoDetailNavigationLatencyDiagnosticsEnabledKey
+            ) as? Bool ?? false
+        playerControlEdgeScrimEnabled =
+            userDefaults.object(forKey: Self.playerControlEdgeScrimEnabledKey) as? Bool ?? true
+        showsVideoDetailNetworkDiagnosticsButton =
+            userDefaults.object(forKey: Self.showsVideoDetailNetworkDiagnosticsButtonKey) as? Bool ?? false
+        showsVideoDetailPinnedProgressBar =
+            userDefaults.object(forKey: Self.showsVideoDetailPinnedProgressBarKey) as? Bool ?? false
+        videoDetailAutoplayEnabled =
+            Self.boolValue(forKey: Self.videoDetailAutoplayEnabledKey, in: userDefaults) ?? true
+        videoDetailLandscapeRotationAutoFullscreenEnabled =
+            Self.boolValue(forKey: Self.videoDetailLandscapeRotationAutoFullscreenEnabledKey, in: userDefaults)
+                ?? Self.defaultVideoDetailLandscapeRotationAutoFullscreenEnabled
+        videoDetailDefaultExpandDescriptionEnabled =
+            Self.boolValue(forKey: Self.videoDetailDefaultExpandDescriptionEnabledKey, in: userDefaults)
+                ?? Self.defaultVideoDetailDefaultExpandDescriptionEnabled
+        videoDetailSwipeTabSwitchEnabled =
+            Self.boolValue(forKey: Self.videoDetailSwipeTabSwitchEnabledKey, in: userDefaults)
+                ?? Self.defaultVideoDetailSwipeTabSwitchEnabled
+        videoDetailDefaultContentTab =
+            Self.storedVideoDetailDefaultContentTab(in: userDefaults)
+        videoPlaybackOrder =
+            userDefaults.string(
+                forKey: Self.videoPlaybackOrderKey
+            ).flatMap(VideoPlaybackOrder.init(rawValue:)) ?? .pause
+        videoListenPlaybackOrder =
+            userDefaults.string(
+                forKey: Self.videoListenPlaybackOrderKey
+            ).flatMap(VideoListenPlaybackOrder.init(rawValue:)) ?? .sequential
+        videoListenPlaylistSortOrder =
+            userDefaults.string(
+                forKey: Self.videoListenPlaylistSortOrderKey
+            ).flatMap(VideoListenPlaylistSortOrder.init(rawValue:)) ?? .normal
+        videoSubtitlePreference =
+            userDefaults.string(
+                forKey: Self.videoSubtitlePreferenceKey
+            ).flatMap(VideoSubtitlePreference.init(rawValue:)) ?? .off
+        incognitoModeEnabled = userDefaults.object(forKey: Self.incognitoModeEnabledKey) as? Bool ?? false
+        guestModeEnabled = userDefaults.object(forKey: Self.guestModeEnabledKey) as? Bool ?? false
+        dynamicCommentHitAreaVisualizationExperimentEnabled =
+            userDefaults.object(
+                forKey: Self.dynamicCommentHitAreaVisualizationExperimentEnabledKey
+            ) as? Bool ?? false
+        blockedHomeRecommendationUPNames =
+            userDefaults.dictionary(forKey: Self.blockedHomeRecommendationUPNamesKey) as? [String: String] ?? [:]
+        blockedHomeRecommendationUPMIDs = Set(
+            (userDefaults.stringArray(forKey: Self.blockedHomeRecommendationUPMIDsKey) ?? [])
+                .compactMap(Int64.init)
+                .filter { $0 > 0 }
+        )
+        videoDetailActionButtonStyle =
+            userDefaults.string(forKey: Self.videoDetailActionButtonStyleKey)
+            .flatMap(VideoDetailActionButtonStyle.init(rawValue:)) ?? .plain
+        minimizesTabBarOnScroll = userDefaults.object(forKey: Self.minimizesTabBarOnScrollKey) as? Bool ?? true
+        liquidGlassStylePreference = AppLiquidGlassStylePreference(
+            storedRawValue: userDefaults.string(forKey: Self.liquidGlassStylePreferenceKey)
+        )
+        remoteImageClarityPreset = RemoteImageClarityPreset.stored(in: userDefaults)
+        videoCoverBadgeShadowOpacity = VideoCoverBadgeShadow.normalized(
+            userDefaults.object(forKey: Self.videoCoverBadgeShadowOpacityKey) as? Double
+                ?? VideoCoverBadgeShadow.defaultOpacity
+        )
+        videoCoverBottomScrimEnabled =
+            userDefaults.object(forKey: Self.videoCoverBottomScrimEnabledKey) as? Bool
+            ?? VideoCoverBottomScrimSettings.defaultIsEnabled
+        showsVideoCoverDurationBadges =
+            userDefaults.object(forKey: Self.videoCoverDurationBadgesEnabledKey) as? Bool
+            ?? VideoCoverDurationBadgeSettings.defaultIsEnabled
+        showsVideoCoverStats = userDefaults.bool(forKey: VideoCoverStatsSettings.storageKey)
+        remoteImageDiagnosticsEnabled =
+            userDefaults.object(
+                forKey: Self.remoteImageDiagnosticsEnabledKey
+            ) as? Bool ?? RemoteImageDiagnosticsSettings.defaultIsEnabled
+        force120HzScrollingEnabled =
+            userDefaults.object(forKey: Self.force120HzScrollingEnabledKey) as? Bool ?? false
+        visibleRootTabs = Self.normalizedVisibleRootTabs(
+            userDefaults.stringArray(forKey: Self.visibleRootTabsKey)
+        )
+        visibleDynamicFeedKinds = DynamicFeedKind.normalizedVisibleKinds(
+            userDefaults.stringArray(forKey: Self.visibleDynamicFeedKindsKey)
+        )
+        let defaultDynamicLayoutMode =
+            DynamicFeedLayoutMode(
+                rawValue: userDefaults.string(forKey: Self.dynamicFeedDefaultLayoutModeKey) ?? ""
+            ) ?? Self.defaultDynamicFeedLayoutMode
+        dynamicFeedDefaultLayoutMode = defaultDynamicLayoutMode
+        dynamicFeedLayoutMode = defaultDynamicLayoutMode
+        homeFeedLayout =
+            HomeFeedLayout(
+                rawValue: userDefaults.string(forKey: Self.homeFeedLayoutKey) ?? ""
+            ) ?? Self.defaultHomeFeedLayout
+        homeRecommendFeedSourcePreference =
+            HomeRecommendFeedSourcePreference(
+                rawValue: userDefaults.string(forKey: Self.homeRecommendFeedSourcePreferenceKey) ?? ""
+            ) ?? Self.defaultHomeRecommendFeedSourcePreference
+        showsHotSearches = userDefaults.object(forKey: Self.showsHotSearchesKey) as? Bool ?? true
+        PlayerSettings.shared.reload()
+    }
+
     func setAppearanceMode(_ mode: AppAppearanceMode) {
         appearanceMode = mode
         userDefaults.set(mode.rawValue, forKey: Self.appearanceModeKey)
@@ -1163,6 +1422,11 @@ final class LibraryStore: ObservableObject {
     func setPlayerPinchFullscreenGestureEnabled(_ isEnabled: Bool) {
         playerPinchFullscreenGestureEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: Self.playerPinchFullscreenGestureKey)
+    }
+
+    func setPlayerHighEnergyCurveEnabled(_ isEnabled: Bool) {
+        playerHighEnergyCurveEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.playerHighEnergyCurveEnabledKey)
     }
 
     func setHomeRecommendFeedSourcePreference(_ preference: HomeRecommendFeedSourcePreference) {
