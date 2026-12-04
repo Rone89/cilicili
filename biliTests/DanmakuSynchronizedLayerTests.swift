@@ -1105,6 +1105,103 @@ import XCTest
         }
         XCTAssertGreaterThan(lightOutlineCount, 50, "极暗文字弹幕应启用浅色反差描边")
     }
+    func testSlidingWindowMergeFastPathAppendsTailAndDetectsNoOpOverlap() {
+        let base = (0..<10).map { index in
+            DanmakuItem(
+                id: "win-\(index)", time: Double(index) * 0.5, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "滑窗-\(index)")
+        }
+        let subset = Array(base[4..<10])
+        let noOp = DanmakuSynchronizedLayerView.mergedByIdTrackingChanges(
+            current: base, incoming: subset, incomingIsSortedUnique: true)
+        XCTAssertFalse(noOp.didChange)
+        XCTAssertEqual(noOp.items.map(\.id), base.map(\.id))
+
+        let extended = Array(base[5..<10]) + (10..<14).map { index in
+            DanmakuItem(
+                id: "win-\(index)", time: Double(index) * 0.5, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "滑窗-\(index)")
+        }
+        let sliding = DanmakuSynchronizedLayerView.mergedByIdTrackingChanges(
+            current: base, incoming: extended, incomingIsSortedUnique: true)
+        XCTAssertTrue(sliding.didChange)
+        XCTAssertEqual(sliding.items.map(\.id), (0..<14).map { "win-\($0)" })
+
+        let disjointTail = (14..<17).map { index in
+            DanmakuItem(
+                id: "win-\(index)", time: Double(index) * 0.5, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "滑窗-\(index)")
+        }
+        let appended = DanmakuSynchronizedLayerView.mergedByIdTrackingChanges(
+            current: sliding.items, incoming: disjointTail, incomingIsSortedUnique: true)
+        XCTAssertTrue(appended.didChange)
+        XCTAssertEqual(appended.items.map(\.id), (0..<17).map { "win-\($0)" })
+    }
+    func testSpeculativeBurstPacerSpreadsAheadPlacementsAndDrainsViaContinuation() async throws {
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let settings = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(displayArea: .full, allowsDanmakuOverlap: true))
+        let urgent = DanmakuItem(
+            id: "burst-urgent", time: 0.1, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "紧急近场弹幕")
+        let ahead = (0..<16).map { index in
+            DanmakuItem(
+                id: "burst-ahead-\(index)", time: 0.8 + Double(index) * 0.04, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "前瞻爆量弹幕 \(index)")
+        }
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [], itemsRevision: 1, currentTime: 0, isPlaying: false, playbackRate: 1, isEnabled: true,
+            hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 0, bottomInset: 0))
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [urgent] + ahead, itemsRevision: 2, currentTime: 0, isPlaying: true, playbackRate: 1,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 0,
+            bottomInset: 0))
+        view.debugTickSchedulerForTesting(at: 0)
+        XCTAssertEqual(view.activeDanmakuCount, 9, "1条紧急弹幕不限流 + 单tick最多8条前瞻弹幕")
+
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertGreaterThan(view.activeDanmakuCount, 9, "continuation 应继续分帧消化剩余前瞻弹幕")
+        XCTAssertEqual(view.activeDanmakuCount, 17, "剩余前瞻弹幕应在数次 continuation 后全部上屏")
+    }
+    func testPooledBulletLayersRemainAttachedAndHiddenUntilTeardown() throws {
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let settings = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(displayArea: .full, allowsDanmakuOverlap: true))
+        let items = [
+            DanmakuItem(id: "pool-1", time: 0.1, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "池化一层"),
+            DanmakuItem(id: "pool-2", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "池化二层"),
+            DanmakuItem(id: "pool-3", time: 0.3, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "池化三层"),
+            DanmakuItem(id: "pool-4", time: 12.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "池化复用层"),
+        ]
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: items, itemsRevision: 1, currentTime: 0, isPlaying: false, playbackRate: 1, isEnabled: true,
+            hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 0, bottomInset: 0))
+        view.debugScheduleForTesting(at: 0.5)
+        XCTAssertEqual(view.activeDanmakuCount, 3)
+
+        view.debugScheduleForTesting(at: 9.0)
+        XCTAssertEqual(view.activeDanmakuCount, 0)
+        XCTAssertEqual(view.pooledLayerCount, 3)
+        XCTAssertEqual(view.debugPooledLayersAttachedAndHiddenCount, 3)
+
+        view.debugScheduleForTesting(at: 11.0)
+        XCTAssertEqual(view.activeDanmakuCount, 1)
+        XCTAssertEqual(view.debugPooledLayersAttachedAndHiddenCount, 2)
+
+        view.stop()
+        XCTAssertEqual(view.debugPooledLayersAttachedAndHiddenCount, 0)
+    }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width
         let height = image.height

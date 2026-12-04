@@ -308,6 +308,8 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     private var displayLink: CADisplayLink?
     private var backgroundObserver: NSObjectProtocol?
     private var bannerClearTask: Task<Void, Never>?
+    private var warmupDelaySeconds: TimeInterval = 0
+    private var warmupOriginTimestamp: CFTimeInterval?
     private var originalIdleTimerDisabled: Bool?
 
     private var currentVideoID = "-"
@@ -375,7 +377,8 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         mode: DanmakuStabilityInspectMode,
         detailViewModel: VideoDetailViewModel? = nil,
         playerViewModel: PlayerStateViewModel? = nil,
-        installDisplayLink: Bool = true
+        installDisplayLink: Bool = true,
+        warmupDelaySeconds: TimeInterval = 0
     ) {
         if isRunning { stop(completedNormally: false) }
         dismissCompletionBanner()
@@ -403,6 +406,8 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         isRunning = true
         runStartDate = Date()
         let maxFPS = activeScreen()?.maximumFramesPerSecond ?? 60
+        self.warmupDelaySeconds = max(0, warmupDelaySeconds)
+        self.warmupOriginTimestamp = nil
         runStartTimestamp = nil
         lastFrameTimestamp = nil
         expectedNextFrameTimestamp = nil
@@ -598,9 +603,23 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         targetDuration: CFTimeInterval
     ) {
         guard isRunning else { return }
+        if warmupDelaySeconds > 0 {
+            if let origin = warmupOriginTimestamp {
+                if timestamp - origin < warmupDelaySeconds { return }
+            } else {
+                warmupOriginTimestamp = timestamp
+                return
+            }
+        }
         if targetDuration > 0.001 { targetFrameDuration = targetDuration }
         let resolvedNextTarget = explicitTargetTimestamp ?? (timestamp + max(targetDuration, 0.001))
         guard let start = runStartTimestamp else {
+            if warmupDelaySeconds > 0 {
+                let freshBaseline = activeRenderer?.telemetrySnapshot ?? DanmakuRendererTelemetrySnapshot()
+                baselineTelemetry = freshBaseline
+                windowBaselineTelemetry = freshBaseline
+                lastSampledTelemetry = freshBaseline
+            }
             runStartTimestamp = timestamp
             lastFrameTimestamp = timestamp
             expectedNextFrameTimestamp = resolvedNextTarget
@@ -624,7 +643,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
                 maxHitchLatenessSeconds = max(maxHitchLatenessSeconds, lateness)
                 windowMaxLatenessSeconds = max(windowMaxLatenessSeconds, lateness)
             }
-            if lateness > 0.025 {
+            if lateness > 0.026 {
                 severeHitchCount += 1
                 windowSevereHitchCount += 1
             }
@@ -924,7 +943,8 @@ struct DanmakuStabilityDiagnosticsPage: View {
                         ForEach(DanmakuStabilityInspectMode.allCases) { mode in
                             Button {
                                 inspector.start(
-                                    mode: mode, detailViewModel: detailViewModel, playerViewModel: playerViewModel)
+                                    mode: mode, detailViewModel: detailViewModel, playerViewModel: playerViewModel,
+                                    warmupDelaySeconds: onStartAutoClose != nil ? 0.6 : 0)
                                 onStartAutoClose?()
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {

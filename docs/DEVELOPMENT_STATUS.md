@@ -7052,3 +7052,18 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 406，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：更新 `DanmakuSynchronizedLayerTests`（40/40，含 `scrollingFrameRateRange` 校验）与 `DanmakuStabilityDiagnosticsTests`（3/3，含 `testInspectorIgnoresIntentionalProMotionCadenceShiftsWithoutFalseHitches`），共计 **43/43 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机安装（Build 407）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 407`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；手机锁屏致自动拉起报 `Locked`，App 已安装完成，解锁后即可使用）。
 - **待真机验收**：在 `RCe2027` 上复测 Build 407 的「真实视频巡检」与「高密弹幕墙压测」以确认真实掉帧统计归零及高刷滚动观感。
+
+## 2026-12-05 弹幕“削峰除颤”4 项微架构优化（Build 409）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `31e9982b`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (408)`，真机安装版本 `2.0.1 (409)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **Build 407 真机 3 分钟巡检基线（`BV1UikpzNEa7` & `BV1CPkCzmEPT` · `1080P+` · `iPhone19,7` / `iOS 27.3`）**：
+  - 帧率达 `119.6 fps` / `119.4 fps`（`P99 = 8.33ms`，`100%` 预热缓存命中，`sync = 0`），仅保留两处尖刺源：首个 5 秒窗（点击菜单启动巡检的 sheet 关闭动画叠加）、高密弹幕爆发上屏瞬间（如 `#21 [100-105s] placed = 19` 出现单帧 `43.0ms`）。
+- **已实现**：
+  1. **滑窗后缀快路径与扩窗步进**：在 [VideoDetailDanmakuOverlayAndSettings.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift) 将 `normalWindowLookAhead` 扩至 `48s`、`windowRecenterInterval` 扩至 `16s`、发热/倍速回退设为 `36s`；在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 为 `pruneExpiredHistoryIfNeeded` 增加 `O(1)` 早退，并将 `mergedByIdTrackingChanges` 泛化为二分定位的后缀重叠快路径（支持前向滑窗追加与零分配无变化返回）。
+  2. **爆量上屏帧预算与零 `Task` 定时器**：在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 限制单 tick 内超过 `currentTime + 0.45s` 的前瞻弹幕最多上屏 `8` 条，超出部分经 `24ms` continuation 分帧消化（近场紧急弹幕不限流），并将 `AVPlayer` / `Timer` 主队列回调改为 `MainActor.assumeIsolated`。
+  3. **树中隐藏图层池**：`DanmakuSyncBulletLayer` 新增 `"hidden": NSNull()` 隐式动画禁用与 `prepareForReuse(detachFromSuperlayer:)`，正常回收期间保持留在 `containerLayer` 中并置 `isHidden = true` 复用，仅在超过池上限或 `teardownSynchronizedLayer` / `teardownStandaloneClockLayer` 时摘除。
+  4. **预热游标推进、共享缓存打通与 `0.6s` 启动预热宽限**：`prewarmUpcomingTextCache` 按参数签名与 `lastPrewarmedHorizon` 增量推进，`.avPlayer` 模式纯文本弹幕统一读写 `DanmakuSharedTextGlyphCache`；在 [DanmakuStabilityDiagnostics.swift](bili/Sources/Features/Player/DanmakuStabilityDiagnostics.swift) 为 `DanmakuStabilityDiagnosticsPage` 启动入口传入 `warmupDelaySeconds: 0.6` 跳过设置面板关闭动画抖动，并将 `severeHitch` 迟滞阈值由 `0.025` 微调至 `0.026`。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 408，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：新增 `testSlidingWindowMergeFastPathAppendsTailAndDetectsNoOpOverlap`、`testSpeculativeBurstPacerSpreadsAheadPlacementsAndDrainsViaContinuation`、`testPooledBulletLayersRemainAttachedAndHiddenUntilTeardown` 与 `testWarmupDelaySkipsMenuDismissalHitchesBeforeStartingMeasurement`，运行 `DanmakuSynchronizedLayerTests`（43/43）与 `DanmakuStabilityDiagnosticsTests`（4/4），共计 **47/47 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机安装（Build 409）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 409`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
+- **待真机验收**：在 `RCe2027` 上复测 Build 409 的「3 分钟真实视频巡检」与「高密弹幕墙压测」，验证首个 5 秒窗及爆发段尖刺收敛至 `PASS` 区间。

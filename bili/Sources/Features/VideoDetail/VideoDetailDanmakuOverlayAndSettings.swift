@@ -85,8 +85,8 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
     var lastWindowCenterBucket: Int?
     private(set) var usesLandscapePlaybackChrome = false
     let normalWindowLookBehind: TimeInterval = 12
-    let normalWindowLookAhead: TimeInterval = 32
-    let windowRecenterInterval: TimeInterval = 8
+    let normalWindowLookAhead: TimeInterval = 48
+    let windowRecenterInterval: TimeInterval = 16
     var isEffectivelyVisible: Bool {
         snapshot.isEnabled && (usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait)
             && !snapshot.isPictureInPictureActive
@@ -178,7 +178,7 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
         let lookBehind: TimeInterval = snapshot.isLoadShedding ? 6 : normalWindowLookBehind
         let lookAhead: TimeInterval = {
             if snapshot.isLoadShedding { return 24 }
-            if snapshot.playbackRate > 1.15 || PlaybackEnvironment.current.isThermallyElevated { return 32 }
+            if snapshot.playbackRate > 1.15 || PlaybackEnvironment.current.isThermallyElevated { return 36 }
             return normalWindowLookAhead
         }()
         let nextRange =

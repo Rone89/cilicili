@@ -125,4 +125,36 @@ import XCTest
         XCTAssertEqual(report.hitchTimeRatioPromille, 0, accuracy: 0.001)
         XCTAssertEqual(report.verdict, .pass)
     }
+
+    func testWarmupDelaySkipsMenuDismissalHitchesBeforeStartingMeasurement() throws {
+        DanmakuStabilityReportStore.shared.clear()
+        let inspector = DanmakuStabilityInspector.shared
+        defer {
+            _ = inspector.stop(completedNormally: false)
+            inspector.dismissCompletionBanner()
+            DanmakuStabilityReportStore.shared.clear()
+        }
+
+        inspector.start(mode: .continuousManual, installDisplayLink: false, warmupDelaySeconds: 0.6)
+        let frame120 = 1.0 / 120.0
+        // 模拟点击启动后前 0.6s 内的菜单收起卡顿与长停顿，应被预热宽限期完全忽略
+        inspector.recordFrameTimestampForTesting(100.0, targetTimestamp: 100.0 + frame120, targetDuration: frame120)
+        inspector.recordFrameTimestampForTesting(100.06, targetTimestamp: 100.06 + frame120, targetDuration: frame120)
+        inspector.recordFrameTimestampForTesting(100.40, targetTimestamp: 100.40 + frame120, targetDuration: frame120)
+
+        var timestamp: CFTimeInterval = 100.65
+        inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+        for _ in 1...120 {
+            timestamp += frame120
+            inspector.recordFrameTimestampForTesting(
+                timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+        }
+
+        let report = try XCTUnwrap(inspector.stop(completedNormally: true))
+        XCTAssertEqual(report.totalFrames, 120)
+        XCTAssertEqual(report.microHitchCount, 0)
+        XCTAssertEqual(report.severeHitchCount, 0)
+        XCTAssertEqual(report.hangCount, 0)
+        XCTAssertEqual(report.verdict, .pass)
+    }
 }
