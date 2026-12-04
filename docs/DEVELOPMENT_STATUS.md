@@ -6902,3 +6902,8 @@
     - 执行 `DynamicDetailFlowUITests/testHomeTitleFadesOnScrollDownWhileModeMenuStaysVisible`：上滑后 `!home.feed.title.exists` 验证通过（确认标题已自动隐藏），仅第 262 行因开启滚动最小化底栏后 `tabBars` 断言失败。
     - 实拍外屏横向底栏视频详情页、横向底栏「我的」页与右侧竖栏「我的」页：确认横向底栏下视频贴紧 `y = 0` 顶边无黑边留白，且竖栏「我的」页左右边距与横栏完全一致；已恢复默认横向底栏配置并保持 `cc.bili` 运行在模拟器上。
 - **待真机验收**：真机折叠屏实机动态折叠/展开与直播间实际推流画面贴顶效果仍待真机实际验收。
+
+## 2026-12-04 iPhone Duo 模拟器安装（Build 384）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `a62ae60f`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (384)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **模拟器编译与安装**：复用主仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 编译面向 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1）的 Debug 包（`** BUILD SUCCEEDED **`），已原位安装核验版本 `2.0.1 (384)` 并正常拉起 `cc.bili`（PID `7081`）。
