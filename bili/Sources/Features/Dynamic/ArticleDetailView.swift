@@ -164,7 +164,7 @@ private struct ArticleDetailView: View {
                 }
             }.padding(.horizontal, articleInset).padding(.top, 12).padding(.bottom, 28).adaptiveReadableWidth().padding(
                 .trailing, viewportGeometry?.trailingChromeClearance ?? 0)
-        }.onGeometryChange(for: DetailViewportGeometry.self) { geometry in
+        }.duoCoverFullWidthContainer().onGeometryChange(for: DetailViewportGeometry.self) { geometry in
             DetailViewportGeometry(
                 safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
                 trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))

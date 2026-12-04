@@ -1843,6 +1843,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private var isPausedCollapsedToolbarVisible = false
     private var didAdjustNavigationHostTopSafeArea = false
     private let usesTransparentNavigationBar: Bool
+    private let libraryStore: LibraryStore
     private let navigationBarTouchPassthrough = PlaybackNavigationBarTouchPassthrough()
     private let collapsedBarDragController = VideoDetailCollapsedBarDragController()
     init(
@@ -1872,6 +1873,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         self.onPausedCollapsedToolbarVisibilityChange = onPausedCollapsedToolbarVisibilityChange
         self.collapsedHeaderBridge = collapsedHeaderBridge
         self.usesTransparentNavigationBar = usesTransparentNavigationBar
+        self.libraryStore = dependencies.libraryStore
         contentController = VideoDetailSwiftUIContainerViewController(
             initialVideo: initialVideo, viewModel: viewModel, runtimeSettings: runtimeSettings,
             dependencies: dependencies, rotationCoordinator: rotationCoordinator,
@@ -1900,6 +1902,13 @@ struct VideoRotationFrameReportFloatingWindow: View {
             self?.contentController.contentModel.expandPausedPlayerFromCollapsedHeader()
         }
         bindApplicationLifecycleForRotationRecovery()
+        Publishers.Merge(
+            libraryStore.$duoOuterBarAxis.map { _ in () }, libraryStore.$duoInnerBarAxis.map { _ in () }
+        ).receive(on: RunLoop.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.setNeedsStatusBarAppearanceUpdate()
+            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
+        }.store(in: &cancellables)
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func updateSelectedContentTab(_ binding: Binding<VideoDetailContentTab>) {
@@ -1923,7 +1932,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 trailing: view.safeAreaInsets.right))
             || AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(for: view.window)
     }
-    override var prefersStatusBarHidden: Bool { isImmersivePlayback || isDuoFoldedCoverDisplay }
+    override var prefersStatusBarHidden: Bool {
+        isImmersivePlayback || isDuoFoldedCoverDisplay
+            || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+    }
     override var preferredStatusBarStyle: UIStatusBarStyle {
         isStatusBarCoveredBySheet && !isImmersivePlayback ? .default : .lightContent
     }
@@ -1978,8 +1991,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { isImmersivePlayback ? .all : [] }
     @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
         if isImmersivePlayback
-            || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+            || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                for: view.window, containerSize: view.bounds.size,
+                userInterfaceIdiom: traitCollection.userInterfaceIdiom, outerAxis: libraryStore.duoOuterBarAxis,
+                innerAxis: libraryStore.duoInnerBarAxis)
         {
             return .disabled
         }

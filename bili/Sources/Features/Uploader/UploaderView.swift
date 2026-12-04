@@ -134,7 +134,7 @@ struct UploaderSpaceContentView: View {
                     selectedContent
                 }.padding(.trailing, trailingChromeClearance).padding(.bottom, 24).background(.background)
             }
-        }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onGeometryChange(
+        }.duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onGeometryChange(
             for: UploaderViewportGeometry.self
         ) { proxy in
             UploaderViewportGeometry(

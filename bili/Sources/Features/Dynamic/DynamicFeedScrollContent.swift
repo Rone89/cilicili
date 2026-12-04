@@ -55,7 +55,7 @@ struct DynamicFeedScreenContent: View {
                 trailingChromeClearance: trailingChromeClearance, layoutMode: layoutMode,
                 waterfallColumnCount: metrics.columnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
                 titleState: titleState)
-        }.background(Color(.systemBackground))
+        }.duoCoverFullWidthContainer().background(Color(.systemBackground))
     }
 }
 
@@ -96,7 +96,7 @@ struct DynamicFeedScrollContent: View {
                 viewModel: viewModel, canRefresh: isLoggedIn && !viewModel.isRefreshing,
                 isRefreshing: viewModel.isRefreshing, titleState: titleState, refresh: { refreshRequestID &+= 1 })
         ).contentMargins(.top, 0, for: .scrollContent).scrollBounceBehavior(.always, axes: .vertical)
-            .defersRemoteImageLoadsDuringFastScroll().background(
+            .duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll().background(
                 layoutMode == .list ? Color(.systemBackground) : Color(.systemGroupedBackground)
             ).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).task(
                 id: DynamicFeedLoadIdentity(model: ObjectIdentifier(viewModel), isLoggedIn: isLoggedIn)
@@ -305,7 +305,7 @@ struct DynamicFeedSkeletonScrollContent: View {
                 ).adaptiveCenteredFeedContainer(
                     maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
                     trailingChromeClearance: trailingChromeClearance)
-            }.nativeTopScrollEdgeEffect()
+            }.nativeTopScrollEdgeEffect().duoCoverFullWidthContainer()
         }
     }
 }

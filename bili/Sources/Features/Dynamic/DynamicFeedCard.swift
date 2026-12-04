@@ -426,7 +426,7 @@ private struct DynamicDetailView: View {
                     replyToComment: { root, parent in richCommentComposerTarget = .reply(root: root, parent: parent) }
                 ).padding(.top, 10).accessibilityIdentifier("dynamic.detail.inlineComments")
             }.adaptiveReadableWidth().padding(.trailing, viewportGeometry?.trailingChromeClearance ?? 0)
-        }.defersRemoteImageLoadsDuringFastScroll().accessibilityIdentifier("dynamic.detail.scroll").scrollIndicators(
+        }.duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll().accessibilityIdentifier("dynamic.detail.scroll").scrollIndicators(
             .hidden
         ).scrollEdgeEffectStyle(.soft, for: .top).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
             .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil).onGeometryChange(

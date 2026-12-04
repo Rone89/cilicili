@@ -38,7 +38,7 @@ struct LiveFeedScreenContent: View {
                         trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
                 }.rootFloatingTabBarContentPadding().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
                     .background(Color(.systemBackground))
-            }.task { holder.configure(api: dependencies.api) }
+            }.duoCoverFullWidthContainer().task { holder.configure(api: dependencies.api) }
         }
     }
 }
@@ -110,7 +110,7 @@ struct LiveFeedView: View {
         } action: { _, sample in
             titleState?.update(
                 scrollSum: sample.offset, insetsTop: sample.topInset, isRefreshing: viewModel.isRefreshing)
-        }.scrollsToTopOnRootTabReselection().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
+        }.scrollsToTopOnRootTabReselection().duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
             .scrollBounceBehavior(.always, axes: .vertical).background(Color(.systemGroupedBackground)).toolbar {
                 if showsNativeToolbar { LiveFeedToolbar(viewModel: viewModel) { Task { await refresh() } } }
             }.task(id: viewModel.selectedCategory) { await viewModel.loadInitial() }.task {

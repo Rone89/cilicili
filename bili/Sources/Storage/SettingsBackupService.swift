@@ -151,6 +151,8 @@ enum KeychainError: LocalizedError {
 struct RootRuntimeSettingsSnapshot: Equatable {
     var appearanceMode: AppAppearanceMode = .system
     var minimizesTabBarOnScroll = true
+    var duoOuterBarAxis: DuoBarAxisPreference = .horizontal
+    var duoInnerBarAxis: DuoBarAxisPreference = .horizontal
     var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
     var appTintColorHex: String = LibraryStore.defaultAppTintColorHex
     var appIconPreference: AppIconPreference = .system
@@ -167,6 +169,7 @@ extension RootRuntimeSettingsSnapshot {
     @MainActor init(libraryStore: LibraryStore) {
         self.init(
             appearanceMode: libraryStore.appearanceMode, minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
+            duoOuterBarAxis: libraryStore.duoOuterBarAxis, duoInnerBarAxis: libraryStore.duoInnerBarAxis,
             visibleRootTabs: libraryStore.visibleRootTabs, appTintColorHex: libraryStore.appTintColorHex,
             appIconPreference: libraryStore.appIconPreference,
             videoDetailActionButtonStyle: libraryStore.videoDetailActionButtonStyle,

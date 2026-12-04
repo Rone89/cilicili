@@ -148,6 +148,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var dynamicCommentHitAreaVisualizationExperimentEnabled = false
     @Published private(set) var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     @Published private(set) var minimizesTabBarOnScroll = true
+    @Published private(set) var duoOuterBarAxis: DuoBarAxisPreference = .horizontal
+    @Published private(set) var duoInnerBarAxis: DuoBarAxisPreference = .horizontal
     @Published private(set) var liquidGlassStylePreference = AppLiquidGlassStylePreference(storedRawValue: nil)
     @Published private(set) var remoteImageClarityPreset: RemoteImageClarityPreset = .defaultValue
     @Published private(set) var videoCoverBadgeShadowOpacity = VideoCoverBadgeShadow.defaultOpacity
@@ -254,6 +256,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let blockedHomeRecommendationUPMIDsKey = "cc.bili.home.blockedUPMIDs.v1"
     private static let videoDetailActionButtonStyleKey = "cc.bili.videoDetail.actionButtonStyle.v1"
     private static let minimizesTabBarOnScrollKey = "cc.bili.display.minimizesTabBarOnScroll.v1"
+    static let duoOuterBarAxisKey = "cc.bili.display.duoOuterBarAxis.v1"
+    static let duoInnerBarAxisKey = "cc.bili.display.duoInnerBarAxis.v1"
     private static let liquidGlassStylePreferenceKey = AppLiquidGlassStylePreference.storageKey
     private static let remoteImageClarityPresetKey = RemoteImageClarityPreset.storageKey
     private static let videoCoverBadgeShadowOpacityKey = VideoCoverBadgeShadow.storageKey
@@ -610,6 +614,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         blockedHomeRecommendationUPMIDs = readMIDSet(Self.blockedHomeRecommendationUPMIDsKey)
         videoDetailActionButtonStyle = readRaw(Self.videoDetailActionButtonStyleKey, default: .plain)
         minimizesTabBarOnScroll = readBool(Self.minimizesTabBarOnScrollKey, default: true)
+        duoOuterBarAxis = readRaw(Self.duoOuterBarAxisKey, default: .horizontal)
+        duoInnerBarAxis = readRaw(Self.duoInnerBarAxisKey, default: .horizontal)
         liquidGlassStylePreference = AppLiquidGlassStylePreference(
             storedRawValue: userDefaults.string(forKey: Self.liquidGlassStylePreferenceKey))
         let clarityPreset = RemoteImageClarityPreset.stored(in: userDefaults)
@@ -1155,6 +1161,12 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     func setMinimizesTabBarOnScroll(_ isEnabled: Bool) {
         store(\.minimizesTabBarOnScroll, isEnabled, key: Self.minimizesTabBarOnScrollKey)
+    }
+    func setDuoOuterBarAxis(_ axis: DuoBarAxisPreference) {
+        storeRaw(\.duoOuterBarAxis, axis, key: Self.duoOuterBarAxisKey)
+    }
+    func setDuoInnerBarAxis(_ axis: DuoBarAxisPreference) {
+        storeRaw(\.duoInnerBarAxis, axis, key: Self.duoInnerBarAxisKey)
     }
     func setRemoteImageClarityPreset(_ preset: RemoteImageClarityPreset) {
         storeRaw(\.remoteImageClarityPreset, preset, key: Self.remoteImageClarityPresetKey)

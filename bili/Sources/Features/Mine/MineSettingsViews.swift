@@ -283,6 +283,24 @@ struct MineDisplaySettingsSection: View {
                 get: { libraryStore.force120HzScrollingEnabled },
                 set: { libraryStore.setForce120HzScrollingEnabled($0) })
         }
+        Section("折叠屏栏位（iPhone Duo）") {
+            MineSettingsMenuPicker(
+                "外屏 TabBar 与工具栏方向",
+                info: "选择 iPhone Duo 外屏使用底部横向栏或右侧竖向栏；外屏默认隐藏顶部时间与信号状态栏。",
+                get: { libraryStore.duoOuterBarAxis },
+                set: { libraryStore.setDuoOuterBarAxis($0) }
+            ) {
+                ForEach(DuoBarAxisPreference.allCases) { axis in Text(axis.title).tag(axis) }
+            }.accessibilityIdentifier("settings.display.duoOuterBarAxis")
+            MineSettingsMenuPicker(
+                "内屏 TabBar 与工具栏方向",
+                info: "选择 iPhone Duo 展开内屏竖屏时使用底部横向栏或右侧竖向栏。",
+                get: { libraryStore.duoInnerBarAxis },
+                set: { libraryStore.setDuoInnerBarAxis($0) }
+            ) {
+                ForEach(DuoBarAxisPreference.allCases) { axis in Text(axis.title).tag(axis) }
+            }.accessibilityIdentifier("settings.display.duoInnerBarAxis")
+        }
     }
 }
 

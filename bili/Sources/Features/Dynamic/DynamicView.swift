@@ -59,7 +59,7 @@ struct DynamicContentRoot: View {
                             maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
                             trailingChromeClearance: trailingChromeClearance)
                     }.modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
-                        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).task {
+                        .duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).task {
                             holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded()
                         }
                 }

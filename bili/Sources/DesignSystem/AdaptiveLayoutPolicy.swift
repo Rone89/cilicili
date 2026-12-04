@@ -16,6 +16,14 @@ nonisolated enum VideoDetailAdaptiveMode: Equatable, Sendable {
     case fullscreen
 }
 
+nonisolated enum DuoBarAxisPreference: String, CaseIterable, Identifiable, Codable, Sendable {
+    case horizontal
+    case vertical
+    var id: String { rawValue }
+    var title: String { self == .horizontal ? "横向底栏" : "右侧竖栏" }
+    var disablesVerticalBar: Bool { self == .horizontal }
+}
+
 nonisolated enum SplitDetailRotationFullscreenAction: Equatable, Sendable {
     case keepCurrent
     case enterInPlaceFullscreen
@@ -187,11 +195,52 @@ nonisolated enum AdaptiveLayoutPolicy {
         return usesVerticalTrailingChromeRail(
             containerSize: window.bounds.size, safeAreaInsets: edgeInsets(for: window))
     }
-    static func hidesPlaybackStatusBarOnDuoFoldedCover(containerSize: CGSize, safeAreaInsets: EdgeInsets) -> Bool {
-        usesVerticalTrailingChromeRail(containerSize: containerSize, safeAreaInsets: safeAreaInsets)
+    static func hidesPlaybackStatusBarOnDuoFoldedCover(
+        containerSize: CGSize, safeAreaInsets: EdgeInsets, userInterfaceIdiom: UIUserInterfaceIdiom = .phone
+    ) -> Bool {
+        isDuoFoldedCoverDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)
+            || usesVerticalTrailingChromeRail(containerSize: containerSize, safeAreaInsets: safeAreaInsets)
     }
     @MainActor static func hidesPlaybackStatusBarOnDuoFoldedCover(for window: UIWindow?) -> Bool {
-        usesVerticalTrailingChromeRail(for: window)
+        isDuoFoldedCoverDisplay(for: window) || usesVerticalTrailingChromeRail(for: window)
+    }
+    static func isDuoFoldedCoverDisplay(containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
+        let minSide = min(containerSize.width, containerSize.height)
+        return userInterfaceIdiom == .phone && minSide >= 450 && minSide < 540
+    }
+    @MainActor static func isDuoFoldedCoverDisplay(for window: UIWindow?) -> Bool {
+        guard let window else { return false }
+        return isDuoFoldedCoverDisplay(
+            containerSize: window.bounds.size, userInterfaceIdiom: window.traitCollection.userInterfaceIdiom)
+    }
+    static func disablesDuoVerticalBar(
+        containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        outerAxis: DuoBarAxisPreference, innerAxis: DuoBarAxisPreference
+    ) -> Bool {
+        if isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom) {
+            return innerAxis.disablesVerticalBar
+        }
+        if isDuoFoldedCoverDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom) {
+            return outerAxis.disablesVerticalBar
+        }
+        return false
+    }
+    @MainActor static func disablesDuoVerticalBar(
+        for window: UIWindow?, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        outerAxis: DuoBarAxisPreference, innerAxis: DuoBarAxisPreference
+    ) -> Bool {
+        if let window {
+            let winIdiom = window.traitCollection.userInterfaceIdiom
+            if isDuoUnfoldedInnerDisplay(containerSize: window.bounds.size, userInterfaceIdiom: winIdiom) {
+                return innerAxis.disablesVerticalBar
+            }
+            if isDuoFoldedCoverDisplay(containerSize: window.bounds.size, userInterfaceIdiom: winIdiom) {
+                return outerAxis.disablesVerticalBar
+            }
+        }
+        return disablesDuoVerticalBar(
+            containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom,
+            outerAxis: outerAxis, innerAxis: innerAxis)
     }
     static func duoFoldedContentHorizontalBounds(containerBounds: CGRect, safeAreaInsets: EdgeInsets) -> (
         minX: CGFloat, width: CGFloat
@@ -210,16 +259,11 @@ nonisolated enum AdaptiveLayoutPolicy {
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
-        if let windowBoundsSize, let windowSafeAreaInsets,
-            let windowDuoBounds = duoFoldedContentHorizontalBounds(
-                containerBounds: CGRect(origin: .zero, size: windowBoundsSize), safeAreaInsets: windowSafeAreaInsets)
-        {
-            return min(max(containerSize.width, 0), windowDuoBounds.width)
-        }
-        if let duoBounds = duoFoldedContentHorizontalBounds(
-            containerBounds: CGRect(origin: .zero, size: containerSize), safeAreaInsets: safeAreaInsets)
-        {
-            return duoBounds.width
+        let referenceSize = windowBoundsSize ?? containerSize
+        if isDuoFoldedCoverDisplay(containerSize: referenceSize, userInterfaceIdiom: .phone) {
+            let effectiveWidth = containerSize.width >= 450 ? containerSize.width : referenceSize.width
+            let leading = max(safeAreaInsets.leading, windowSafeAreaInsets?.leading ?? 0, 0)
+            return max(effectiveWidth - leading, 0)
         }
         return max(containerSize.width - max(safeAreaInsets.leading, 0) - max(safeAreaInsets.trailing, 0), 0)
     }
@@ -236,45 +280,19 @@ nonisolated enum AdaptiveLayoutPolicy {
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
-        if let windowBoundsSize, let windowSafeAreaInsets,
-            let windowDuoBounds = duoFoldedContentHorizontalBounds(
-                containerBounds: CGRect(origin: .zero, size: windowBoundsSize), safeAreaInsets: windowSafeAreaInsets)
-        {
-            let windowSafeWidth = max(
-                windowBoundsSize.width - max(windowSafeAreaInsets.leading, 0) - max(windowSafeAreaInsets.trailing, 0), 0
-            )
-            if containerSize.width <= windowSafeWidth + 1 { return max(containerSize.width - windowDuoBounds.width, 0) }
-            let totalClearance = max(containerSize.width - (windowDuoBounds.minX + windowDuoBounds.width), 0)
-            return max(totalClearance - max(safeAreaInsets.trailing, 0), 0)
-        }
-        if let duoBounds = duoFoldedContentHorizontalBounds(
-            containerBounds: CGRect(origin: .zero, size: containerSize), safeAreaInsets: safeAreaInsets)
-        {
-            let totalClearance = max(containerSize.width - (duoBounds.minX + duoBounds.width), 0)
-            return max(totalClearance - max(safeAreaInsets.trailing, 0), 0)
-        }
-        return 0
+        0
     }
     static func duoFoldedContentMarginsTrailingClearance(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
-        if let windowBoundsSize, let windowSafeAreaInsets,
-            let windowDuoBounds = duoFoldedContentHorizontalBounds(
-                containerBounds: CGRect(origin: .zero, size: windowBoundsSize), safeAreaInsets: windowSafeAreaInsets)
-        {
-            let totalClearance = max(windowBoundsSize.width - (windowDuoBounds.minX + windowDuoBounds.width), 0)
-            if safeAreaInsets.trailing > 0 { return totalClearance }
-            return duoFoldedTrailingChromeClearance(
-                containerSize: containerSize, safeAreaInsets: safeAreaInsets, windowBoundsSize: windowBoundsSize,
-                windowSafeAreaInsets: windowSafeAreaInsets)
-        }
-        if let duoBounds = duoFoldedContentHorizontalBounds(
-            containerBounds: CGRect(origin: .zero, size: containerSize), safeAreaInsets: safeAreaInsets)
-        {
-            return max(containerSize.width - (duoBounds.minX + duoBounds.width), 0)
-        }
-        return 0
+        let hasVerticalRail =
+            usesVerticalTrailingChromeRail(containerSize: containerSize, safeAreaInsets: safeAreaInsets)
+            || (windowBoundsSize.flatMap { ws in
+                windowSafeAreaInsets.map { wi in usesVerticalTrailingChromeRail(containerSize: ws, safeAreaInsets: wi) }
+            } ?? false)
+        guard hasVerticalRail, safeAreaInsets.trailing > 0 else { return 0 }
+        return max(safeAreaInsets.trailing, windowSafeAreaInsets?.trailing ?? 0, 0)
     }
     @MainActor static func duoFoldedContentMarginsTrailingClearance(for geometry: GeometryProxy) -> CGFloat {
         let context = foregroundWindowContext()
@@ -390,10 +408,27 @@ struct AdaptiveCenteredFeedContainerModifier: ViewModifier {
 
 extension EnvironmentValues {
     @Entry var isDuoUnfoldedInnerDisplay = false
+    @Entry var isDuoFoldedCoverDisplay = false
+    @Entry var disablesDuoVerticalBar = false
     @Entry var restrictsHomeFeedLayoutToAdaptiveGrid = false
 }
 
+private struct DuoCoverFullWidthContainerModifier: ViewModifier {
+    @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
+    @ViewBuilder func body(content: Content) -> some View {
+        if isDuoFoldedCoverDisplay {
+            content.contentMargins(.trailing, 0, for: .scrollContent)
+                .ignoresSafeArea(.container, edges: .trailing)
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
+    func duoCoverFullWidthContainer() -> some View {
+        modifier(DuoCoverFullWidthContainerModifier())
+    }
     func adaptiveReadableWidth(maxWidth: CGFloat = AdaptiveLayoutPolicy.readingColumnMaxWidth) -> some View {
         modifier(AdaptiveReadableWidthModifier(maxWidth: maxWidth))
     }

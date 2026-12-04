@@ -103,7 +103,7 @@ struct SearchListView: View {
         }.onChange(of: viewModel.selectedOrder) { _, _ in resetScrollPosition() }.contentMargins(
             .top, 0, for: .scrollContent
         ).scrollDismissesKeyboard(.immediately).scrollBounceBehavior(.always, axes: .vertical)
-            .defersRemoteImageLoadsDuringFastScroll().background(Color(.systemGroupedBackground))
+            .defersRemoteImageLoadsDuringFastScroll().duoCoverFullWidthContainer().background(Color(.systemGroupedBackground))
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
     }
     private var scopeBar: some View {
@@ -357,7 +357,7 @@ struct SearchLoadingList: View {
                     maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,
                     trailingChromeClearance: trailingChromeClearance
                 ).padding(.bottom, 18)
-            }.contentMargins(.top, 0, for: .scrollContent).scrollDismissesKeyboard(.immediately).scrollBounceBehavior(
+            }.duoCoverFullWidthContainer().contentMargins(.top, 0, for: .scrollContent).scrollDismissesKeyboard(.immediately).scrollBounceBehavior(
                 .always, axes: .vertical
             ).background(Color(.systemBackground)).nativeTopScrollEdgeEffect()
         }

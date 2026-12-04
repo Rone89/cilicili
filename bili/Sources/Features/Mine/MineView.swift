@@ -643,6 +643,7 @@ enum MineSearchCatalog {
             keywords: [
                 "外观", "深色模式", "浅色模式", "应用图标", "主色调", "主题色", "使用系统字号", "固定 App 字号", "固定字号", "图片质量", "图片清晰度",
                 "滚动时最小化 TabBar", "底部栏 Liquid Glass 材质", "液态玻璃", "强制 120Hz 滚动", "高刷新率",
+                "外屏 TabBar 与工具栏方向", "内屏 TabBar 与工具栏方向", "折叠屏", "iPhone Duo", "横向底栏", "右侧竖栏",
             ]),
         MineSearchItem(
             id: "home-search-settings", title: "首页、动态与搜索", subtitle: "首页布局、推荐来源、动态样式和搜索选项", systemImage: "newspaper",

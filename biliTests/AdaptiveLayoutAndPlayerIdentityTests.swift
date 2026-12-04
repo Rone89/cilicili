@@ -645,8 +645,9 @@ import XCTest
         let duoFoldedDynamic = DynamicFeedLayoutGeometry.resolve(
             containerSize: CGSize(width: duoFoldedSafeWidth, height: 678), horizontalSizeClass: .compact,
             layoutMode: .uniformGrid)
+        XCTAssertEqual(duoFoldedSafeWidth, 466)
         XCTAssertEqual(duoFoldedDynamic.horizontalInset, 16)
-        XCTAssertEqual(duoFoldedDynamic.contentWidth, 349)
+        XCTAssertEqual(duoFoldedDynamic.contentWidth, 434)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
                 containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact), 16)
@@ -872,6 +873,24 @@ import XCTest
         XCTAssertTrue(
             AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
                 containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+                containerSize: duoFoldedBounds.size, safeAreaInsets: EdgeInsets()))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                containerSize: duoFoldedBounds.size, userInterfaceIdiom: .phone))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                containerSize: CGSize(width: 678, height: 466), userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                containerSize: CGSize(width: 440, height: 956), userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                containerSize: duoFoldedBounds.size, userInterfaceIdiom: .pad))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
                 containerSize: CGSize(width: 393, height: 852),
@@ -888,50 +907,96 @@ import XCTest
             AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
                 containerBounds: CGRect(x: 0, y: 0, width: 393, height: 852),
                 safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)))
-        // ScrollView GeometryProxy on Duo folded cover may report full 466pt width
-        // (with or without horizontal safeAreaInsets); safeContentWidth must resolve
-        // to the 381pt left 9:16 strip without double-subtracting.
+        // Duo folded cover spans full 466pt width across both horizontal and vertical bar modes,
+        // with zero trailing chrome clearance on feeds/pages (symmetric 16pt margins = 434pt content).
         XCTAssertEqual(
             AdaptiveLayoutPolicy.safeContentWidth(containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets),
-            381)
+            466)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.safeContentWidth(
                 containerSize: duoFoldedBounds.size, safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 381)
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 466)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.safeContentWidth(
                 containerSize: CGSize(width: 382, height: 678), safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 381)
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 466)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.safeContentWidth(
                 containerSize: CGSize(width: 382, height: 678), safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 381)
-        // Form/List horizontal contentMargins must only add the delta beyond `safeAreaInsets.trailing`
-        // so the ~84pt right chrome rail is never double-subtracted, while reserving full clearance
-        // when `safeAreaInsets.trailing` is 0.
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 466)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
-                containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets), 1)
+                containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets), 0)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
                 containerSize: duoFoldedBounds.size, safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 85)
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 0)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
                 containerSize: CGSize(width: 382, height: 678), safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 1)
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 0)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
                 containerSize: CGSize(width: 393, height: 852),
                 safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)), 0)
+        // Form/List horizontal contentMargins keep trailing clearance only when vertical rail is active
+        // and the container reports trailing safeAreaInsets (so Toggle/Menu controls stay tappable).
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
                 containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 85)
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 84)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
+                containerSize: duoFoldedBounds.size, safeAreaInsets: EdgeInsets(),
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: EdgeInsets()), 0)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
                 containerSize: CGSize(width: 382, height: 678), safeAreaInsets: EdgeInsets(),
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 1)
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 0)
+        // Independent outer/inner Duo bar axis resolution.
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                containerSize: duoFoldedBounds.size, userInterfaceIdiom: .phone,
+                outerAxis: .horizontal, innerAxis: .vertical))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                containerSize: duoFoldedBounds.size, userInterfaceIdiom: .phone,
+                outerAxis: .vertical, innerAxis: .horizontal))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone,
+                outerAxis: .vertical, innerAxis: .horizontal))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone,
+                outerAxis: .horizontal, innerAxis: .vertical))
+    }
+    @MainActor func testDuoBarAxisPreferencesPersistAndRoundTripInBackup() throws {
+        let suiteName = "cc.bili.tests.duoBarAxis.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.duoOuterBarAxis, .horizontal)
+        XCTAssertEqual(store.duoInnerBarAxis, .horizontal)
+        store.setDuoOuterBarAxis(.vertical)
+        store.setDuoInnerBarAxis(.vertical)
+        XCTAssertEqual(store.duoOuterBarAxis, .vertical)
+        XCTAssertEqual(store.duoInnerBarAxis, .vertical)
+        let snapshot = RootRuntimeSettingsSnapshot(libraryStore: store)
+        XCTAssertEqual(snapshot.duoOuterBarAxis, .vertical)
+        XCTAssertEqual(snapshot.duoInnerBarAxis, .vertical)
+        let archive = SettingsBackupService.exportArchive(from: defaults)
+        let data = try SettingsBackupService.encodeJSON(archive)
+        let decoded = try SettingsBackupService.decodeJSON(data)
+        let restoreSuiteName = "cc.bili.tests.duoBarAxis.restore.\(UUID().uuidString)"
+        let restoreDefaults = try XCTUnwrap(UserDefaults(suiteName: restoreSuiteName))
+        restoreDefaults.removePersistentDomain(forName: restoreSuiteName)
+        defer { restoreDefaults.removePersistentDomain(forName: restoreSuiteName) }
+        try SettingsBackupService.importArchive(decoded, into: restoreDefaults)
+        let restoredStore = LibraryStore(userDefaults: restoreDefaults)
+        XCTAssertEqual(restoredStore.duoOuterBarAxis, .vertical)
+        XCTAssertEqual(restoredStore.duoInnerBarAxis, .vertical)
     }
     func testSplitColumnSheetDismissRemovesOverlayContainerAndNotifiesVisibilityChange() async throws {
         let dependencies = AppDependencies()

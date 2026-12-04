@@ -89,13 +89,20 @@ import UIKit
                 trailing: view.safeAreaInsets.right))
             || AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(for: view.window)
     }
-    override var prefersStatusBarHidden: Bool { hidesSystemChrome || isDuoFoldedCoverDisplay }
+    override var prefersStatusBarHidden: Bool {
+        hidesSystemChrome || isDuoFoldedCoverDisplay
+            || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+    }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersHomeIndicatorAutoHidden: Bool { hidesSystemChrome }
     @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
         if hidesSystemChrome
-            || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+            || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                for: view.window, containerSize: view.bounds.size,
+                userInterfaceIdiom: traitCollection.userInterfaceIdiom,
+                outerAxis: dependencies.libraryStore.duoOuterBarAxis,
+                innerAxis: dependencies.libraryStore.duoInnerBarAxis)
         {
             return .disabled
         }
@@ -127,6 +134,14 @@ import UIKit
         }.store(in: &cancellables)
         dependencies.libraryStore.$appearanceMode.removeDuplicates().receive(on: RunLoop.main).sink {
             [weak self] mode in self?.applyAppearanceMode(mode)
+        }.store(in: &cancellables)
+        Publishers.Merge(
+            dependencies.libraryStore.$duoOuterBarAxis.map { _ in () },
+            dependencies.libraryStore.$duoInnerBarAxis.map { _ in () }
+        ).receive(on: RunLoop.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.setNeedsStatusBarAppearanceUpdate()
+            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
         }.store(in: &cancellables)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (vc: LiveRoomShellViewController, _) in
             vc.updatePlaybackSystemChrome()

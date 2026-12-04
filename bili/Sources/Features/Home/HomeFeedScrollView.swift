@@ -209,7 +209,7 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                 } else {
                     scrollActions.requestScrollToTop()
                 }
-            }.scrollBounceBehavior(.always, axes: .vertical).defersRemoteImageLoadsDuringFastScroll().background(
+            }.scrollBounceBehavior(.always, axes: .vertical).duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll().background(
                 layout.homeFeedBackground
             ).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).animation(
                 reduceMotion ? nil : .smooth(duration: 0.24), value: layout

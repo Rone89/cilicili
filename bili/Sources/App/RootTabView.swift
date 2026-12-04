@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 nonisolated private struct RootDisplayLayoutTraits: Equatable, Sendable {
-    let isDuoUnfoldedInnerDisplay, restrictsHomeFeedLayoutToAdaptiveGrid, isLandscape: Bool
+    let isDuoUnfoldedInnerDisplay, isDuoFoldedCoverDisplay, restrictsHomeFeedLayoutToAdaptiveGrid, isLandscape: Bool
 }
 
 struct RootTabView: View {
@@ -12,6 +12,7 @@ struct RootTabView: View {
     @State private var hidesPlaybackStatusBar = false
     @State private var videoContentColorScheme: ColorScheme?
     @State private var isDuoInnerFullscreenActive = false
+    @State private var isDuoFoldedCoverActive = false
     @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
     @EnvironmentObject var dependencies: AppDependencies
     @StateObject var runtimeSettings = RootRuntimeSettingsStore()
@@ -48,6 +49,11 @@ struct RootTabView: View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let resolvedContentScheme =
             rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
+        let disablesDuoVerticalBar =
+            isDuoInnerFullscreenActive
+            ? rootSettings.duoInnerBarAxis.disablesVerticalBar
+            : (isDuoFoldedCoverActive ? rootSettings.duoOuterBarAxis.disablesVerticalBar : false)
+        let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         return rootTabBar.onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
             let idiom = UIDevice.current.userInterfaceIdiom
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
@@ -57,21 +63,28 @@ struct RootTabView: View {
                     AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
                         containerSize: $0.bounds.size, userInterfaceIdiom: $0.traitCollection.userInterfaceIdiom)
                 } ?? false)
+            let isDuoFolded =
+                !isDuoUnfolded
+                && (AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: proxy.size, userInterfaceIdiom: idiom)
+                    || AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(for: window))
             let restrictsHomeLayout =
                 AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
                     containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, userInterfaceIdiom: idiom)
                 || AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(for: window)
             let activeSize = (window?.bounds.size).flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? proxy.size
             return RootDisplayLayoutTraits(
-                isDuoUnfoldedInnerDisplay: isDuoUnfolded, restrictsHomeFeedLayoutToAdaptiveGrid: restrictsHomeLayout,
+                isDuoUnfoldedInnerDisplay: isDuoUnfolded, isDuoFoldedCoverDisplay: isDuoFolded,
+                restrictsHomeFeedLayoutToAdaptiveGrid: restrictsHomeLayout,
                 isLandscape: activeSize.width > activeSize.height)
         } action: { nextValue in
             let didChangeDuoDisplayMode = isDuoInnerFullscreenActive != nextValue.isDuoUnfoldedInnerDisplay
             if didChangeDuoDisplayMode { isDuoInnerFullscreenActive = nextValue.isDuoUnfoldedInnerDisplay }
+            let didChangeDuoCoverMode = isDuoFoldedCoverActive != nextValue.isDuoFoldedCoverDisplay
+            if didChangeDuoCoverMode { isDuoFoldedCoverActive = nextValue.isDuoFoldedCoverDisplay }
             if restrictsHomeFeedLayoutToAdaptiveGrid != nextValue.restrictsHomeFeedLayoutToAdaptiveGrid {
                 restrictsHomeFeedLayoutToAdaptiveGrid = nextValue.restrictsHomeFeedLayoutToAdaptiveGrid
             }
-            if didChangeDuoDisplayMode
+            if didChangeDuoDisplayMode || didChangeDuoCoverMode
                 || (!nextValue.isDuoUnfoldedInnerDisplay && nextValue.isLandscape
                     && AppOrientationLock.supportedOrientations == .portrait)
             {
@@ -79,14 +92,17 @@ struct RootTabView: View {
                     in: UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene)
             }
         }.environment(\.isDuoUnfoldedInnerDisplay, isDuoInnerFullscreenActive).environment(
+            \.isDuoFoldedCoverDisplay, isDuoFoldedCoverActive
+        ).environment(\.disablesDuoVerticalBar, disablesDuoVerticalBar).environment(
             \.restrictsHomeFeedLayoutToAdaptiveGrid, restrictsHomeFeedLayoutToAdaptiveGrid
         ).adaptiveDuoFullscreenChrome(
-            isHidden: isDuoInnerFullscreenActive, statusBarHidden: isDuoInnerFullscreenActive || hidesPlaybackStatusBar,
+            isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
             persistentOverlaysHidden: isDuoInnerFullscreenActive
         ).background {
-            if isDuoInnerFullscreenActive || hidesPlaybackStatusBar {
+            if isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar {
                 StatusBarStyleBridge(
-                    style: .default, isHidden: true, disablesVerticalBar: isDuoInnerFullscreenActive
+                    style: .default, isHidden: hidesGlobalStatusBar, disablesVerticalBar: disablesDuoVerticalBar,
+                    hidesHomeIndicator: isDuoInnerFullscreenActive
                 ).frame(width: 0, height: 0).allowsHitTesting(false)
             }
         }.environment(\.openVideoAction, openVideo).environment(\.openLiveRoomAction, openLiveRoom).environment(
@@ -218,13 +234,16 @@ struct RootTabView: View {
     }
     private func attachRootDestinations<Content: View>(
         to content: Content, detailPath: Binding<NavigationPath>, usesTransparentPlaybackNavigationBar: Bool,
-        navigationBarColorScheme: ColorScheme?
+        navigationBarColorScheme: ColorScheme?, disablesDuoVerticalBar: Bool, hidesGlobalStatusBar: Bool
     ) -> some View {
         content.navigationDestination(for: MineOverlayRoute.self) { route in
             RootMineNavigationDestination(
                 route: route, holder: mineViewModelHolder, libraryStore: dependencies.libraryStore,
                 sessionStore: dependencies.sessionStore, api: dependencies.api
-            ).adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive).toolbarColorScheme(
+            ).adaptiveDuoFullscreenChrome(
+                isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+                persistentOverlaysHidden: isDuoInnerFullscreenActive
+            ).toolbarColorScheme(
                 navigationBarColorScheme, for: .navigationBar
             ).navigationHistoryTitle(route.navigationDisplayTitle)
         }.videoDestinations(
@@ -236,6 +255,11 @@ struct RootTabView: View {
         for tab: AppTab, detailPath: Binding<NavigationPath>, showsPageSwitcher: Bool
     ) -> some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        let disablesDuoVerticalBar =
+            isDuoInnerFullscreenActive
+            ? rootSettings.duoInnerBarAxis.disablesVerticalBar
+            : (isDuoFoldedCoverActive ? rootSettings.duoOuterBarAxis.disablesVerticalBar : false)
+        let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         let usesTransparentPlaybackNavigationBar =
             [.home, .mine, .search, .live].contains(tab)
             || (tab == .dynamic && (rootSettings.visibleDynamicFeedKinds.count > 1 || showsPageSwitcher))
@@ -244,7 +268,8 @@ struct RootTabView: View {
         NavigationStack(path: detailPath) {
             attachRootDestinations(
                 to: rootTabContentWithChrome(for: tab, detailPath: detailPath).adaptiveDuoFullscreenChrome(
-                    isHidden: isDuoInnerFullscreenActive
+                    isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+                    persistentOverlaysHidden: isDuoInnerFullscreenActive
                 ).environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
                     \.showsHiddenRootPageSwitcher, showsPageSwitcher
                 ).environment(
@@ -271,7 +296,8 @@ struct RootTabView: View {
                         }
                     }
                 }, detailPath: detailPath, usesTransparentPlaybackNavigationBar: usesTransparentPlaybackNavigationBar,
-                navigationBarColorScheme: navigationBarColorScheme)
+                navigationBarColorScheme: navigationBarColorScheme, disablesDuoVerticalBar: disablesDuoVerticalBar,
+                hidesGlobalStatusBar: hidesGlobalStatusBar)
         }.coordinatesRootTabBarTransitions(
             isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
             onRootTabTap: selectedTab == tab ? { tabSelection.wrappedValue = showsPageSwitcher ? .home : tab } : nil,
@@ -279,8 +305,14 @@ struct RootTabView: View {
         ).navigationHistoryStack(path: detailPath, rootTitle: tab.title).nativeBottomScrollEdgeBlur()
     }
     private func searchRootTabNavigationStack(detailPath: Binding<NavigationPath>) -> some View {
+        let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        let disablesDuoVerticalBar =
+            isDuoInnerFullscreenActive
+            ? rootSettings.duoInnerBarAxis.disablesVerticalBar
+            : (isDuoFoldedCoverActive ? rootSettings.duoOuterBarAxis.disablesVerticalBar : false)
+        let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         let navigationBarColorScheme =
-            runtimeSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
+            rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
         return NavigationStack(path: detailPath) {
             attachRootDestinations(
                 to: SearchView(
@@ -289,7 +321,8 @@ struct RootTabView: View {
                     activationRequestID: rootSearchActivationRequestID, usesTabBarSearchIntegration: true,
                     onSubmit: submitRootSearch
                 ).environment(\.isRootTabContent, true).adaptiveDuoFullscreenChrome(
-                    isHidden: isDuoInnerFullscreenActive
+                    isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+                    persistentOverlaysHidden: isDuoInnerFullscreenActive
                 ).environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
                     \.showsHiddenRootPageSwitcher, false
                 ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)
@@ -301,7 +334,8 @@ struct RootTabView: View {
                         isRootSearchFocused = false
                         submitRootSearch()
                     }, detailPath: detailPath, usesTransparentPlaybackNavigationBar: true,
-                navigationBarColorScheme: navigationBarColorScheme
+                navigationBarColorScheme: navigationBarColorScheme, disablesDuoVerticalBar: disablesDuoVerticalBar,
+                hidesGlobalStatusBar: hidesGlobalStatusBar
             ).coordinatesRootTabBarTransitions(
                 isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
                 onRootTabTap: selectedTab == .search ? { tabSelection.wrappedValue = .search } : nil,

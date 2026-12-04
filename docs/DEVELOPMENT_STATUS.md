@@ -6861,3 +6861,20 @@
 
 - **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `d9a1c2b8`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (377)`（6 个配置同步）。随本提交本地保存，未推送远端。
 - **模拟器编译与安装**：复用主仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 编译面向 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1）的 Debug 包（`** BUILD SUCCEEDED **`），已安装核验版本为 `2.0.1 (377)` 并正常拉起 `cc.bili`（PID `90075`）。
+
+## 2026-12-04 iPhone Duo 外屏全宽隐藏状态栏及内外屏独立横竖栏开关（Build 380）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `e61c8f83`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (380)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **iPhone Duo 外屏全局隐藏状态栏**：
+     - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增基于窗口/容器几何尺寸的 `isDuoFoldedCoverDisplay` 判定（不依赖 `safeAreaInsets.trailing`，在横向底栏下同样生效），并更新 `hidesPlaybackStatusBarOnDuoFoldedCover`。
+     - 在 [RootTabView.swift](bili/Sources/App/RootTabView.swift)、[RootTabSupport.swift](bili/Sources/App/RootTabSupport.swift)、[PlaybackDetailShell.swift](bili/Sources/Features/Player/PlaybackDetailShell.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift) 与 [LiveRoomShellViewController.swift](bili/Sources/Features/Live/LiveRoomShellViewController.swift) 统一联动 `.toolbarVisibility(.hidden, for: .statusBar)`、`.statusBarHidden(true)` 与 `StatusBarStyleBridge`，外屏全站所有页面默认彻底隐藏信号、Wi-Fi、电量与时间状态栏；同时将 `hidesHomeIndicator` 从 `disablesVerticalBar` 解耦，避免外屏横向底栏模式下延迟边缘手势。
+  2. **iPhone Duo 外屏 `466pt` 全宽布局与标准对称边距**：
+     - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 取消外屏信息流与详情页的 `381pt` 裁剪，改为占满 `466pt` 全宽并保持左右对称 `16pt` 标准边距（`434pt` 内容宽）；同时保留 `Form`/`List` 设置页在右侧竖栏模式下的尾部安全区避让（`duoFoldedContentMarginsTrailingClearance`），确保开关与下拉菜单不被竖栏遮挡。
+     - 新增 `.duoCoverFullWidthContainer()` 并在 [HomeFeedScrollView.swift](bili/Sources/Features/Home/HomeFeedScrollView.swift)、[DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift)、[DynamicFeedScrollContent.swift](bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift)、[LiveFeedView.swift](bili/Sources/Features/Live/LiveFeedView.swift)、[SearchListView.swift](bili/Sources/Features/Search/SearchListView.swift)、[UploaderView.swift](bili/Sources/Features/Uploader/UploaderView.swift) 与 [ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift) 统一接入。
+  3. **内外屏独立横/竖栏开关与设置备份**：
+     - 新增 `DuoBarAxisPreference`（`横向底栏` / `右侧竖栏`，默认均为 `横向底栏`），在 [LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 持久化 `cc.bili.display.duoOuterBarAxis.v1` 与 `cc.bili.display.duoInnerBarAxis.v1`，在 [SettingsBackupService.swift](bili/Sources/Storage/SettingsBackupService.swift) 纳入 `RootRuntimeSettingsSnapshot` 与导出恢复体系，并在 [MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)（「外观与显示 → 折叠屏栏位（iPhone Duo）」）及 [MineView.swift](bili/Sources/Features/Mine/MineView.swift) 接入菜单选择器与搜索关键词；切换后无需重启立即生效。
+- **已验证（本地模拟器）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 379，共享 `Xcode-27` 缓存）**：更新并新增 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 断言（含外屏几何判定、全宽 `466pt`/`434pt` 对称边距、横竖栏独立解析与 `SettingsBackupService` 往返备份），连同 `PlaybackDetailSharedLayoutTests` 合计 **58/58 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **iPhone Duo 外屏实拍核验（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 380）**：分别在 `duoOuterBarAxis = horizontal`（默认）与 `vertical` 两种模式下截取外屏（`1398×2034` / `466×678pt`）首页与视频播放页画面，确认均已彻底隐藏状态栏、内容铺满 `466pt` 全宽且边距对称，底部横向 TabBar/工具栏与右侧竖向 TabBar/工具栏均可按配置即时切换；测试后已恢复默认 `horizontal` 配置。
+- **待真机验收**：真机折叠屏实机展开/折叠动态切换与触控手感仍待实机确认。

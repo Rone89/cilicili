@@ -238,8 +238,15 @@ extension View {
 
 private struct DuoInnerFullscreenDestinationWrapper<Content: View>: View {
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoInnerDisplay
+    @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
+    @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
     @ViewBuilder let content: () -> Content
-    var body: some View { content().adaptiveDuoFullscreenChrome(isHidden: isDuoInnerDisplay) }
+    var body: some View {
+        content().adaptiveDuoFullscreenChrome(
+            isHidden: disablesDuoVerticalBar,
+            statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay,
+            persistentOverlaysHidden: isDuoInnerDisplay)
+    }
 }
 
 enum RootTab: String, Hashable {
