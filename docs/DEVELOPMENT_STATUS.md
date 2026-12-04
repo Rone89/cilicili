@@ -6992,3 +6992,9 @@
 - **已验证（本地模拟器）**：
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 398，共享 `Xcode-27` 缓存）**：新增 `testContainerDisablesGroupOpacityAndFlattensBulletSublayers`、`testStreamingPrewarmSurvivesRepeatedSchedulerTicksWithoutCancellingInFlightWork` 与 `testLiveBatchPrewarmPopulatesSharedCacheBeforeStandaloneMaterialization`，完整运行 `DanmakuSynchronizedLayerTests`、`LiveDanmakuRenderStoreTests`、`DanmakuSettingsTests`、`DanmakuParserConcurrencyTests`、`VideoDanmakuSendingTests` 与 `LiveDanmakuServiceTests` 共 6 组套件，**全部通过，0 失败**（`** TEST SUCCEEDED **`）。
 - **待真机验收**：真机 120Hz ProMotion 高密视频（如 200+ 条同屏）及高活跃直播间的 Instruments `Animation Hitches` / `Core Animation Commits` 实际帧率表现待真机复测。
+
+## 2026-12-04 真机安装验证构建（Build 399）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `41155eae`），版本递增至 `2.0.1 (399)`（6 个配置同步）。
+- **已验证（本地构建与真机安装）**：
+  - 使用共享 `Xcode-27` 缓存编译 `Release-iphoneos` 产物（`BUILD SUCCEEDED`，`CFBundleVersion = 399`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至已连接测试真机 `RCe2027`（iPhone 18 Pro Max，UDID `00008160-001C311028434036`，Bundle ID `app.bamboo2779.brussels691`）。
