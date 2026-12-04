@@ -99,14 +99,17 @@ import UIKit
         let playerHeight = resolvedPlayerHeight(
             bounds: stageBoundsSize, videoAspectRatio: videoAspectRatio, currentPlayerHeight: currentPlayerHeight,
             isPlaybackActive: isPlaybackActive)
+        let effectiveSafeAreaTop =
+            AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: bounds.size, userInterfaceIdiom: .phone)
+            ? 0 : max(0, safeAreaTop)
         let playerFrame = CGRect(
-            x: stageMinX, y: bounds.minY + max(0, safeAreaTop), width: stageWidth, height: max(playerHeight, 0))
+            x: stageMinX, y: bounds.minY + effectiveSafeAreaTop, width: stageWidth, height: max(playerHeight, 0))
         return Self(
             adaptiveMode: .compactStacked, playerStageFrame: playerFrame, playerFrame: playerFrame,
             danmakuCanvasSize: CGSize(width: stageWidth, height: expandedHeight),
             contentFrame: CGRect(
-                x: stageMinX, y: bounds.minY + max(0, safeAreaTop), width: stageWidth,
-                height: max(bounds.height - max(0, safeAreaTop), 0)), contentTopInset: expandedHeight,
+                x: stageMinX, y: bounds.minY + effectiveSafeAreaTop, width: stageWidth,
+                height: max(bounds.height - effectiveSafeAreaTop, 0)), contentTopInset: expandedHeight,
             usesFullscreenLayout: false, usesDuoFoldedHorizontalBounds: false)
     }
 }

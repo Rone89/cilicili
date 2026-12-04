@@ -7,18 +7,37 @@ final class FeedChromeTitleState: ObservableObject {
     static let slideDistance: CGFloat = 24
     @Published private(set) var progress: CGFloat = 0
     private var restingInsetsTop: CGFloat = 0
-    func update(scrollSum: CGFloat, insetsTop: CGFloat, isRefreshing: Bool = false) {
-        if restingInsetsTop == 0 || scrollSum <= 0.5 { restingInsetsTop = insetsTop }
-        let insetInflatedByRefresh = insetsTop > restingInsetsTop + 1
-        if isRefreshing || insetInflatedByRefresh {
+    func update(
+        scrollSum: CGFloat, insetsTop: CGFloat, isRefreshing: Bool = false, tracksRefreshInsetInflation: Bool = true
+    ) {
+        if restingInsetsTop == 0 || scrollSum <= 0.5 || (!isRefreshing && insetsTop < restingInsetsTop - 0.5) {
+            restingInsetsTop = insetsTop
+        }
+        if isRefreshing {
             if progress != 0 { progress = 0 }
             return
+        }
+        if tracksRefreshInsetInflation {
+            let insetDelta = max(0, insetsTop - restingInsetsTop)
+            if insetDelta > 1 {
+                if scrollSum <= insetDelta + 0.5 {
+                    if progress != 0 { progress = 0 }
+                    return
+                }
+                restingInsetsTop = insetsTop
+            }
+        } else {
+            restingInsetsTop = insetsTop
         }
         let next = Self.progress(forContentOffsetY: scrollSum)
         guard abs(next - progress) >= 0.01 else { return }
         progress = next
     }
     func reset() { if progress != 0 { progress = 0 } }
+    func resetBaseline() {
+        restingInsetsTop = 0
+        if progress != 0 { progress = 0 }
+    }
     static func progress(forContentOffsetY offset: CGFloat) -> CGFloat {
         min(max(offset, 0), fadeDistance) / fadeDistance
     }
@@ -148,6 +167,7 @@ nonisolated enum RootFloatingFeedTitleLayout {
 }
 
 private struct RootFloatingFeedTitleModifier: ViewModifier {
+    @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
     let title: String
     let state: FeedChromeTitleState
     let accessibilityID: String
@@ -185,7 +205,12 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
                 containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, windowBoundsSize: window?.bounds.size,
                 windowSafeAreaInsets: windowInsets)
         } action: { next in
-            if next != placement { placement = next }
+            if next != placement {
+                placement = next
+                state.resetBaseline()
+            }
+        }.onChange(of: disablesDuoVerticalBar) { _, _ in
+            state.resetBaseline()
         }.overlay(alignment: .topLeading) {
             if isEnabled {
                 FeedScrolledToolbarTitle(title: title, accessibilityID: accessibilityID, state: state).padding(

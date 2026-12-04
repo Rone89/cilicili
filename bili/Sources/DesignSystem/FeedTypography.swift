@@ -205,6 +205,7 @@ enum FeedTypography {
 private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
     nonisolated private struct Metrics: Equatable, Sendable { let leadingMargin, trailingChromeClearance: CGFloat }
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
     @State private var metrics: Metrics?
     let baseInset: CGFloat?
     let maxContentWidth: CGFloat
@@ -214,7 +215,7 @@ private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
         let maxContentWidth = maxContentWidth
         let leadingMargin = metrics?.leadingMargin ?? explicitBaseInset ?? LibraryStore.standardPageHorizontalInset
         let trailingChromeClearance = metrics?.trailingChromeClearance ?? 0
-        content.onGeometryChange(for: Metrics.self) { proxy in
+        let styled = content.onGeometryChange(for: Metrics.self) { proxy in
             let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
             return Metrics(
                 leadingMargin: AdaptiveLayoutPolicy.standardPageLeadingMargin(
@@ -224,7 +225,86 @@ private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
         } action: { newMetrics in
             if metrics != newMetrics { metrics = newMetrics }
         }.contentMargins(.leading, leadingMargin, for: .scrollContent).contentMargins(
-            .trailing, leadingMargin + trailingChromeClearance, for: .scrollContent)
+            .trailing, leadingMargin + trailingChromeClearance, for: .scrollContent
+        ).background {
+            DuoCoverTrailingSafeAreaNeutralizer(isActive: isDuoFoldedCoverDisplay)
+                .frame(width: 0, height: 0).allowsHitTesting(false)
+        }
+        if isDuoFoldedCoverDisplay {
+            styled.ignoresSafeArea(.container, edges: .trailing)
+        } else {
+            styled
+        }
+    }
+}
+
+private struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
+    let isActive: Bool
+    func makeUIViewController(context _: Context) -> Controller { Controller(isActive: isActive) }
+    func updateUIViewController(_ uiViewController: Controller, context _: Context) {
+        uiViewController.update(isActive: isActive)
+    }
+    final class Controller: UIViewController {
+        private var isActive: Bool
+        private weak var adjustedHost: UIViewController?
+        init(isActive: Bool) {
+            self.isActive = isActive
+            super.init(nibName: nil, bundle: nil)
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            reconcile()
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            reconcile()
+        }
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            reconcile()
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            restoreIfNeeded()
+        }
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil { restoreIfNeeded() } else { reconcile() }
+        }
+        func update(isActive: Bool) {
+            guard self.isActive != isActive else { return }
+            self.isActive = isActive
+            reconcile()
+        }
+        private func navigationChildHost() -> UIViewController? {
+            var cursor: UIViewController? = self
+            while let current = cursor {
+                if current.parent is UINavigationController { return current }
+                cursor = current.parent
+            }
+            return nil
+        }
+        private func reconcile() {
+            guard isActive, view.window != nil, let host = navigationChildHost() else {
+                restoreIfNeeded()
+                return
+            }
+            if adjustedHost !== host { restoreIfNeeded() }
+            let baseRight = host.view.safeAreaInsets.right - host.additionalSafeAreaInsets.right
+            let desiredRight = -max(0, baseRight)
+            if abs(host.additionalSafeAreaInsets.right - desiredRight) > 0.5 {
+                host.additionalSafeAreaInsets.right = desiredRight
+                adjustedHost = host
+            }
+        }
+        private func restoreIfNeeded() {
+            guard let host = adjustedHost else { return }
+            if abs(host.additionalSafeAreaInsets.right) > 0.5 { host.additionalSafeAreaInsets.right = 0 }
+            adjustedHost = nil
+        }
     }
 }
 

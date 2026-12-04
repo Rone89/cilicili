@@ -6883,3 +6883,22 @@
 
 - **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `c20cacff`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (381)`（6 个配置同步）。随本提交本地保存，未推送远端。
 - **模拟器编译与安装**：复用主仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 编译面向 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1）的 Debug 包（`** BUILD SUCCEEDED **`），已原位安装核验版本 `2.0.1 (381)` 并正常拉起 `cc.bili`（PID `97375`）。
+
+## 2026-12-04 修复 iPhone Duo 外屏播放顶距、竖栏我的页边距与横栏一级标题滚动隐藏（Build 383）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `43180bf8`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (383)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **根因与已实现修复**：
+  1. **外屏视频/直播竖屏窗口贴紧顶边（`y = 0`）**：
+     - 横向底栏模式清零右侧安全区后，UIKit 将右上角摄像头孔保留区转移到 `window.safeAreaInsets.top`（约 `50pt`），导致播放页竖屏窗口下移。
+     - 在 [PlaybackDetailShell.swift](bili/Sources/Features/Player/PlaybackDetailShell.swift)（`playbackUnderTransparentNavigationBar` 与 `playbackSafeAreaInsets`）、[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)（`VideoDetailShellLayout.resolve`）、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift) 与 [LiveRoomShellViewController.swift](bili/Sources/Features/Live/LiveRoomShellViewController.swift) 对 Duo 外屏统一归零顶部安全区偏移，使竖屏播放窗口与右侧竖栏模式一致直接贴顶显示。
+  2. **外屏右侧竖栏模式下「我的」页左右对称边距**：
+     - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 将 `duoFoldedContentMarginsTrailingClearance` 对 Duo 外屏固定返回 `0`。
+     - 在 [FeedTypography.swift](bili/Sources/DesignSystem/FeedTypography.swift) 的 `StandardPageHorizontalContentMarginsModifier` 新增 `.ignoresSafeArea(.container, edges: .trailing)` 与 `DuoCoverTrailingSafeAreaNeutralizer`（中和导航子控制器的右侧安全区传播），并在 [MineView.swift](bili/Sources/Features/Mine/MineView.swift) 接入 `.duoCoverFullWidthContainer()`，使「我的」页与分组列表在右侧竖栏下与底部横栏保持完全一致的 `16pt` 对称边距。
+  3. **外屏横向底栏模式下一级页面标题下滑自动隐藏**：
+     - 修复 [RootTabView.swift](bili/Sources/App/RootTabView.swift) 首帧同步初始化 Duo 屏态，并在 [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift) 改进 `FeedChromeTitleState` 与 `RootFloatingFeedTitleModifier`，当横向导航栏就位导致顶部 `insetsTop` 增大时不再误判为下拉刷新而永久锁死 `progress = 0`；同时在 [MineView.swift](bili/Sources/Features/Mine/MineView.swift) 与 [SearchListView.swift](bili/Sources/Features/Search/SearchListView.swift) 关闭刷新内边距锁死判断。
+- **已验证（本地模拟器）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 382，共享 `Xcode-27` 缓存）**：在 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 与 [FeedChromeTitleStateTests.swift](biliTests/FeedChromeTitleStateTests.swift) 补充外屏 `safeAreaTop: 50` 下 `playerFrame.minY == 0`、外屏 `duoFoldedContentMarginsTrailingClearance == 0` 及导航栏内边距基线自适应断言，合计 **64/64 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **iPhone Duo 模拟器专项验证（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 383）**：
+    - 执行 `DynamicDetailFlowUITests/testHomeTitleFadesOnScrollDownWhileModeMenuStaysVisible`：上滑后 `!home.feed.title.exists` 验证通过（确认标题已自动隐藏），仅第 262 行因开启滚动最小化底栏后 `tabBars` 断言失败。
+    - 实拍外屏横向底栏视频详情页、横向底栏「我的」页与右侧竖栏「我的」页：确认横向底栏下视频贴紧 `y = 0` 顶边无黑边留白，且竖栏「我的」页左右边距与横栏完全一致；已恢复默认横向底栏配置并保持 `cc.bili` 运行在模拟器上。
+- **待真机验收**：真机折叠屏实机动态折叠/展开与直播间实际推流画面贴顶效果仍待真机实际验收。

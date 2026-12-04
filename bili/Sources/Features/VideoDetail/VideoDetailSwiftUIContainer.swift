@@ -1984,7 +1984,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
         guard let bar = navigationController?.navigationBar, !bar.isHidden, bar.bounds.height >= 40,
             bar.bounds.height <= 64
         else { return }
-        let effectiveHeight = max(bar.bounds.height, VideoDetailShellLayout.pausedCollapsedBarHeight)
+        let barBottomInView = isDuoFoldedCoverDisplay ? view.convert(bar.bounds, from: bar).maxY : bar.bounds.height
+        let effectiveHeight = max(barBottomInView, bar.bounds.height, VideoDetailShellLayout.pausedCollapsedBarHeight)
         contentController.contentModel.updateCollapsedNavigationBarHeight(effectiveHeight)
     }
     override var prefersHomeIndicatorAutoHidden: Bool { isImmersivePlayback }
@@ -2109,7 +2110,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
         else { return }
         if usesTransparentNavigationBar || isPausedCollapsedToolbarVisible {
             let baseTopInset = navHost.view.safeAreaInsets.top - navHost.additionalSafeAreaInsets.top
-            let windowTopInset = window.safeAreaInsets.top
+            let windowTopInset =
+                AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(for: window) ? 0 : window.safeAreaInsets.top
             let desiredAdditionalTop = -max(0, baseTopInset - windowTopInset)
             if abs(navHost.additionalSafeAreaInsets.top - desiredAdditionalTop) > 0.5 {
                 navHost.additionalSafeAreaInsets.top = desiredAdditionalTop

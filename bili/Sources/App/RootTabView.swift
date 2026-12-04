@@ -11,8 +11,8 @@ struct RootTabView: View {
     @State private var usesVideoStatusBarContrast = false
     @State private var hidesPlaybackStatusBar = false
     @State private var videoContentColorScheme: ColorScheme?
-    @State private var isDuoInnerFullscreenActive = false
-    @State private var isDuoFoldedCoverActive = false
+    @State private var isDuoInnerFullscreenActive = RootTabView.initialDuoDisplayState().isInner
+    @State private var isDuoFoldedCoverActive = RootTabView.initialDuoDisplayState().isCover
     @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
     @EnvironmentObject var dependencies: AppDependencies
     @StateObject var runtimeSettings = RootRuntimeSettingsStore()
@@ -45,6 +45,16 @@ struct RootTabView: View {
     let startBVID = Self.argumentValue(after: "--start-bvid")
     let startLiveRoomID = Self.argumentInt(after: "--start-live-room")
     let startUploaderMID = Self.argumentInt(after: "--start-uploader-mid")
+    private static func initialDuoDisplayState() -> (isInner: Bool, isCover: Bool) {
+        let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+        let size = window?.bounds.size
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds.size
+            ?? .zero
+        let idiom = window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
+        let isInner = AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(containerSize: size, userInterfaceIdiom: idiom)
+        let isCover = !isInner && AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: size, userInterfaceIdiom: idiom)
+        return (isInner, isCover)
+    }
     var body: some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let resolvedContentScheme =

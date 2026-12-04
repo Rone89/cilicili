@@ -53,4 +53,15 @@ final class FeedChromeTitleStateTests: XCTestCase {
         state.update(scrollSum: 400, insetsTop: restingInset, isRefreshing: true)
         XCTAssertEqual(state.progress, 0)
     }
+    func testLayoutInsetIncreaseAfterInitialMountDoesNotDeadlockScrollFade() {
+        let state = FeedChromeTitleState()
+        // Frame 1 mounts with small top inset (e.g. 12pt) before horizontal navigation bar settles at 94pt.
+        state.update(scrollSum: 0, insetsTop: 12)
+        // Genuine pull-to-refresh small scrollSum <= insetDelta stays visible.
+        state.update(scrollSum: 40, insetsTop: 94)
+        XCTAssertEqual(state.progress, 0)
+        // Real downward user scroll past the inset delta adopts the new baseline and fades out.
+        state.update(scrollSum: 130, insetsTop: 94)
+        XCTAssertEqual(state.progress, 1)
+    }
 }

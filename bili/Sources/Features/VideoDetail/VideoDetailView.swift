@@ -156,7 +156,11 @@ private struct VideoDetailInitialContent: View {
                         }
                     }
                 }
-            }.overlay(alignment: .top) { VideoDetailStatusBarBackdrop(isHidden: false) }.background(
+            }.overlay(alignment: .top) {
+                VideoDetailStatusBarBackdrop(
+                    isHidden: AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                        for: UIApplication.shared.playbackDetailForegroundKeyWindow))
+            }.background(
                 VideoDetailTheme.background)
         }
     }

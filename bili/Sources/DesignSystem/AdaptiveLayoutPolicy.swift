@@ -286,6 +286,10 @@ nonisolated enum AdaptiveLayoutPolicy {
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
+        let referenceSize = windowBoundsSize ?? containerSize
+        if isDuoFoldedCoverDisplay(containerSize: referenceSize, userInterfaceIdiom: .phone) {
+            return 0
+        }
         let hasVerticalRail =
             usesVerticalTrailingChromeRail(containerSize: containerSize, safeAreaInsets: safeAreaInsets)
             || (windowBoundsSize.flatMap { ws in

@@ -29,9 +29,10 @@ struct MineView: View {
                         accountMessageService: dependencies.accountMessageService)
                 }
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).rootFloatingFeedTitle(
-            AppTab.mine.title, state: titleState, accessibilityID: "mine.feed.title", isEnabled: isRootTabContent
-        ).toolbar {
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
+            .duoCoverFullWidthContainer().rootFloatingFeedTitle(
+                AppTab.mine.title, state: titleState, accessibilityID: "mine.feed.title", isEnabled: isRootTabContent
+            ).toolbar {
             if isRootTabContent, let rootHiddenPageSwitcher {
                 ToolbarItem(placement: .topBarTrailing) {
                     RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher)
@@ -183,7 +184,8 @@ struct MineContentView: View {
                 MineTitleScrollSample(
                     sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
             } action: { _, sample in
-                titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop)
+                titleState?.update(
+                    scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
             }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).scrollDismissesKeyboard(.interactively)
     }
     private var inlineSearchSection: some View {

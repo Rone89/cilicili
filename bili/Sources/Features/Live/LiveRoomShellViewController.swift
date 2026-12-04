@@ -318,7 +318,7 @@ import UIKit
         let bounds = CGRect(origin: .zero, size: size ?? view.bounds.size)
         let landscape = bounds.width > bounds.height
         let safeAreaInsets = view.playbackSafeAreaInsets(underTransparentNavigationBar: usesTransparentNavigationBar)
-        let safeAreaTop = min(max(safeAreaInsets.top, 0), bounds.height)
+        let safeAreaTop = isDuoFoldedCoverDisplay ? 0 : min(max(safeAreaInsets.top, 0), bounds.height)
         let safeAreaBottom = min(max(safeAreaInsets.bottom, 0), bounds.height)
         let usesFullscreenLayout = usesLandscapeLiveFullscreen(forLandscape: landscape) || isPortraitFullscreen
         backdropHost.view.frame = bounds
@@ -379,7 +379,8 @@ import UIKit
     @objc private func handleVerticalCollapsePan(_ gesture: UIPanGestureRecognizer) {
         guard !(isPortraitFullscreen || usesLandscapeLiveFullscreen) else { return }
         let metrics = collapsedPlayerMetrics(
-            in: view.bounds, safeTop: view.safeAreaInsets.top, safeBottom: view.safeAreaInsets.bottom)
+            in: view.bounds, safeTop: isDuoFoldedCoverDisplay ? 0 : view.safeAreaInsets.top,
+            safeBottom: view.safeAreaInsets.bottom)
         guard metrics.maxCollapse > 1 else { return }
         let translationY = gesture.translation(in: view).y
         let velocityY = gesture.velocity(in: view).y

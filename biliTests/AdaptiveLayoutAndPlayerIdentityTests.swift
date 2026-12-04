@@ -859,15 +859,17 @@ import XCTest
         // VideoDetailShellLayout extends player + content full-width across the Duo folded
         // trailing toolbar column while hiding the playback status bar on the cover display.
         let detailLayout = VideoDetailShellLayout.resolve(
-            bounds: duoFoldedBounds, safeAreaTop: 0, safeAreaBottom: 0, safeAreaLeading: 0, safeAreaTrailing: 84,
+            bounds: duoFoldedBounds, safeAreaTop: 50, safeAreaBottom: 0, safeAreaLeading: 0, safeAreaTrailing: 0,
             videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
             isPortraitFullscreen: false, horizontalSizeClass: .compact)
         XCTAssertEqual(detailLayout.adaptiveMode, .compactStacked)
         XCTAssertFalse(detailLayout.usesDuoFoldedHorizontalBounds)
         XCTAssertEqual(detailLayout.playerFrame.minX, 0)
+        XCTAssertEqual(detailLayout.playerFrame.minY, 0)
         XCTAssertEqual(detailLayout.playerFrame.width, 466)
         XCTAssertEqual(detailLayout.playerFrame.height, 262)  // round(466 * 9 / 16)
         XCTAssertEqual(detailLayout.contentFrame.minX, 0)
+        XCTAssertEqual(detailLayout.contentFrame.minY, 0)
         XCTAssertEqual(detailLayout.contentFrame.width, 466)
         XCTAssertEqual(detailLayout.contentFrame.height, 678)
         XCTAssertTrue(
@@ -939,12 +941,12 @@ import XCTest
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
                 containerSize: CGSize(width: 393, height: 852),
                 safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)), 0)
-        // Form/List horizontal contentMargins keep trailing clearance only when vertical rail is active
-        // and the container reports trailing safeAreaInsets (so Toggle/Menu controls stay tappable).
+        // Duo folded cover matches horizontal bottom-bar symmetric margins even in vertical bar mode;
+        // unfolded inner portrait keeps trailing rail clearance when active.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
                 containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 84)
+                windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 0)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
                 containerSize: duoFoldedBounds.size, safeAreaInsets: EdgeInsets(),
@@ -953,6 +955,10 @@ import XCTest
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
                 containerSize: CGSize(width: 382, height: 678), safeAreaInsets: EdgeInsets(),
                 windowBoundsSize: duoFoldedBounds.size, windowSafeAreaInsets: duoFoldedInsets), 0)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
+                containerSize: CGSize(width: 669, height: 951), safeAreaInsets: duoFoldedInsets,
+                windowBoundsSize: CGSize(width: 669, height: 951), windowSafeAreaInsets: duoFoldedInsets), 84)
         // Independent outer/inner Duo bar axis resolution.
         XCTAssertTrue(
             AdaptiveLayoutPolicy.disablesDuoVerticalBar(

@@ -91,7 +91,8 @@ struct SearchListView: View {
             SearchTitleScrollSample(
                 sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
         } action: { _, sample in
-            titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop)
+            titleState?.update(
+                scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
         }.onDisappear { scrollOffsets.saved = scrollOffsets.current }.onAppear {
             if let saved = scrollOffsets.saved { scrollPosition.scrollTo(y: saved) }
         }.onChange(of: rootTabScrollRequest) { _, request in

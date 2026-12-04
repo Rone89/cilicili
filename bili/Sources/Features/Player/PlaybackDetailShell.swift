@@ -62,8 +62,11 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
 
 extension View {
     @ViewBuilder func playbackUnderTransparentNavigationBar(_ enabled: Bool) -> some View {
-        if enabled {
-            safeAreaPadding(.top, UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets.top ?? 0)
+        let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+        if AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(for: window) {
+            ignoresSafeArea(.container, edges: .top)
+        } else if enabled {
+            safeAreaPadding(.top, window?.safeAreaInsets.top ?? 0)
                 .ignoresSafeArea(.container, edges: .top)
         } else { self }
     }
@@ -83,6 +86,13 @@ extension View {
 extension UIView {
     func playbackSafeAreaInsets(underTransparentNavigationBar enabled: Bool) -> UIEdgeInsets {
         var insets = safeAreaInsets
+        if AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(for: window)
+            || AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                containerSize: bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+        {
+            insets.top = 0
+            return insets
+        }
         if enabled, let window {
             let windowSafeTop = convert(window.safeAreaLayoutGuide.layoutFrame, from: window).minY
             insets.top = min(insets.top, max(0, windowSafeTop))
