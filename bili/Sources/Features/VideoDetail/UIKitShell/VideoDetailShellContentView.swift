@@ -1313,29 +1313,33 @@ extension EnvironmentValues {
                 ).softTopScrollEdgeContainer())
     }
     private func syncSheetPresenter(
-        id: UUID?, activeID: inout UUID?, presenter: inout SplitLiquidGlassSheetPresenter?,
+        id: UUID?,
+        activeID: ReferenceWritableKeyPath<VideoDetailSplitColumnSheetContainerController, UUID?>,
+        presenter: ReferenceWritableKeyPath<
+            VideoDetailSplitColumnSheetContainerController, SplitLiquidGlassSheetPresenter?
+        >,
         build: () -> (root: AnyView, onDismiss: () -> Void)
     ) {
         guard overlay.isSplitColumnMode, let id else {
-            activeID = nil
-            presenter?.dismiss(animated: true)
-            presenter = nil
+            self[keyPath: activeID] = nil
+            self[keyPath: presenter]?.dismiss(animated: true)
+            self[keyPath: presenter] = nil
             notifyOverlayVisibilityIfNeeded()
             return
         }
-        guard id != activeID else { return }
-        activeID = id
-        presenter?.dismiss(animated: false)
+        guard id != self[keyPath: activeID] else { return }
+        self[keyPath: activeID] = id
+        self[keyPath: presenter]?.dismiss(animated: false)
         let built = build()
         let nextPresenter = SplitLiquidGlassSheetPresenter(
             parent: self, rootView: built.root, heightFraction: currentSheetHeightFraction,
             extendsContentUnderGrabber: true, onDismissRequest: built.onDismiss)
-        presenter = nextPresenter
+        self[keyPath: presenter] = nextPresenter
         nextPresenter.present(in: view, animated: true)
         reorderOverlayLayers()
     }
     private func syncSelectionSheet(_ payload: VideoDetailSplitSelectionSheetPayload?) {
-        syncSheetPresenter(id: payload?.id, activeID: &activeSelectionID, presenter: &selectionSheetPresenter) {
+        syncSheetPresenter(id: payload?.id, activeID: \.activeSelectionID, presenter: \.selectionSheetPresenter) {
             let onDismiss: () -> Void = { [weak self] in self?.overlay.selectionSheet = nil }
             let root = wrappedEnvironment(
                 VideoDetailCompactSelectionSheet(
@@ -1346,7 +1350,8 @@ extension EnvironmentValues {
     }
     private func syncCommentThreadIfNeeded() {
         let presentation = currentCommentThreadPresentation
-        syncSheetPresenter(id: presentation?.id, activeID: &activeCommentThreadID, presenter: &commentThreadPresenter) {
+        syncSheetPresenter(id: presentation?.id, activeID: \.activeCommentThreadID, presenter: \.commentThreadPresenter)
+        {
             let presentation = presentation!
             let onDismiss: () -> Void = { [weak self] in
                 guard let self else { return }
@@ -1369,7 +1374,7 @@ extension EnvironmentValues {
         }
     }
     private func syncCommentDialog(_ payload: VideoDetailSplitCommentDialogPayload?) {
-        syncSheetPresenter(id: payload?.id, activeID: &activeCommentDialogID, presenter: &commentDialogPresenter) {
+        syncSheetPresenter(id: payload?.id, activeID: \.activeCommentDialogID, presenter: \.commentDialogPresenter) {
             let payload = payload!
             let onDismiss: () -> Void = { [weak self] in self?.overlay.commentDialogSheet = nil }
             let root = wrappedEnvironment(
@@ -1384,7 +1389,7 @@ extension EnvironmentValues {
         }
     }
     private func syncUtilitySheet(_ payload: VideoDetailSplitUtilitySheetPayload?) {
-        syncSheetPresenter(id: payload?.id, activeID: &activeUtilitySheetID, presenter: &utilitySheetPresenter) {
+        syncSheetPresenter(id: payload?.id, activeID: \.activeUtilitySheetID, presenter: \.utilitySheetPresenter) {
             let payload = payload!
             let onDismiss: () -> Void = { [weak self] in
                 guard let self else { return }

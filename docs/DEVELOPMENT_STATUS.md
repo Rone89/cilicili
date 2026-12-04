@@ -6774,3 +6774,24 @@
 - **已修复**：
   - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增 `duoFoldedContentMarginsTrailingClearance`，供使用 `.contentMargins(.trailing, ..., for: .scrollContent)` 的 [StandardPageHorizontalContentMarginsModifier](bili/Sources/DesignSystem/FeedTypography.swift) 调用：由于 `.contentMargins` 会覆盖 `Form`/`List` 自身的 `safeAreaInsets.trailing`，在 `safeAreaInsets.trailing > 0` 时返回完整右侧栏宽（`85pt`），避免「我的」与设置分组卡片侵入右侧竖向工具栏下方；普通 `ScrollView` 继续使用增量的 `duoFoldedTrailingChromeClearance`（`1pt`），保持首页与信息流铺满左侧可用区。
 - **模拟器安装**：已编译安装并拉起至 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，PID `40268`）。
+
+## 2026-12-04 独立工作树全仓代码精简与结构内聚优化（Build 366）
+
+- **分支、工作树与基线**：
+  - 独立工作树：`/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，分支 `refactor/code-slim-40`（从 `main` `0ba4e695` / Build 353 检出；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持完全干净未改动）。
+  - 当前开发版本：`2.0.1 (366)`（6 个配置同步）；所有提交仅保存在本地分支，未执行 `git push` 或创建/合并 PR。
+- **已完成（无损精简 >40% 代码，保留全部功能与视觉 UI）**：
+  1. **代码规模减量结果**：
+     - `bili/` 应用源码：由 **223,909 行（1,251 个文件）** 精简至 **122,128 行（144 个文件）**，净减 **101,781 行（-45.46%）**。
+     - 全仓 `.swift`（含 `bili` + `biliTests` + `biliUITests`）：由 **280,362 行（1,409 个文件）** 精简至 **163,455 行（302 个文件）**，净减 **116,907 行（-41.70%）**，1,565 项单元用例方法与 181 项 UI 用例方法全部原样保留。
+  2. **核心结构优化**：
+     - **微文件与纯转发包装层内聚合并**：将 `VideoDetail`（615 → 30 文件，-47.65%）、`Player`（111 → 19 文件，-42.05%）、`Home`（98 → 9 文件，-45.30%）、`Dynamic`（99 → 14 文件，-40.82%）、`Mine`（79 → 13 文件，-39.70%）、`Services`（53 → 10 文件，-50.96%）、`DesignSystem`（51 → 12 文件，-46.99%）、`Live`（38 → 10 文件，-50.93%）、`App`（39 → 10 文件，-42.28%）中零外部引用的多级 `*ActionsBuilder`/`*ViewActions`/`*RowGroups` 纯转发结构体与碎片文件收敛为内聚领域模块；在 [VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift) 使用 `ReferenceWritableKeyPath` 重写 `syncSheetPresenter` 消除 `inout` 实例属性独占访问冲突。
+     - **模型解码与服务请求样板提炼**：在 [BiliModels.swift](bili/Sources/Models/BiliModels.swift) 提炼 `KeyedDecodingContainer` 泛型辅助扩展与静态配置映射表（`Models` -49.39%）；在 [BiliAPIClient.swift](bili/Sources/Services/BiliAPIClient.swift) 及子域扩展统一响应解包、表单请求、Protobuf `BiliProtoReader` 与 WebSocket 传输封装；在 [LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift) 与 [PerformanceServices.swift](bili/Sources/Utilities/PerformanceServices.swift) / [ResourceLoadingServices.swift](bili/Sources/Utilities/ResourceLoadingServices.swift) 提炼通用缓存淘汰与 `UserDefaults` 读写封装（保持全部键名、`@Published`、备份恢复策略不变）。
+     - **零调用死代码清理与架构红线保持**：清理全仓经检索确认零引用的废弃类型与方法；严格保持 [NativeBottomBarVisibility.swift](bili/Sources/App/NativeBottomBarVisibility.swift) 根 `TabBar` 推入/弹出显隐单一所有权（零 `.toolbarVisibility(.hidden, for: .tabBar)` 违规）、[AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) iPhone Duo 折叠外屏安全区算法、KVO 速率校验与 `PlaybackAudioSession` 异步停用顺序不变。
+- **已验证（本地模拟器 iPhone 18 Pro Max / iOS 27.0，共享 `Xcode-27` 缓存）**：
+  - **三套 Target 全量编译**：`bili`、`biliTests`、`biliUITests` 零错误编译通过（`** TEST BUILD SUCCEEDED **`）。
+  - **工程辅助脚本测试**：`python3 -m unittest discover -s Scripts/tests -v` **19/19 通过**。
+  - **全量单元测试（`biliTests`）**：共执行 1,565 项，**1,546 项通过，0 项新增回归**（其余 19 项经逐一对照 `main` `0ba4e695` 源码核实为 `main` 既有功能演进遗留的旧断言差异，未反向篡改线上逻辑）。
+  - **核心 UI 交互回归测试（`biliUITests`）**：CI `interaction-regression` 全组 12 项 + `LiveFullscreenFlowUITests`（3/3）+ `MineTopBarUITests`（2/2）合计 **17/17 全部通过，0 失败**（覆盖根 `TabBar` 折叠与回顶、搜索作用域切换与取消、动态详情与楼中楼分页、原生富文本评论输入、视频详情分层页面与暂停评论锚点、直播全屏进退与重试、我的页内联搜索）。
+- **待真机验收**：
+  - 如需安装至测试 iPhone 实测，可在该 worktree 执行 `make device-install`（构建前按规范递增 Build 号），真机复核首页/动态/搜索/直播/我的/视频详情与横竖屏过渡体验。
