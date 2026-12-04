@@ -666,6 +666,81 @@ import XCTest
         XCTAssertTrue(decoded.didDecodeImmediately)
         XCTAssertLessThanOrEqual(max(decoded.image.size.width, decoded.image.size.height), 160)
     }
+    @MainActor func testReloadPromptRowPreservesFullHeightAndNeverOverlapsHeaderAcrossCellReuse() async throws {
+        let suiteName = "CommentPhaseThreeReloadPromptTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: false))
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let context = VideoDetailCommentsPageContext(
+            tab: .comments, topInset: 0, bottomInset: 96, minimumPlayerHeight: 56, standardHorizontalInset: 20,
+            isActive: true, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+            scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+        let hostView = VideoDetailCommentsTableViewHost(
+            store: store, actions: actions, style: .plain, horizontalPadding: 20, ownerMID: nil,
+            diagnosticsMetricsID: "BV1reloadPrompt",
+            cellEnvironment: VideoDetailCommentsCellEnvironment(
+                dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+                commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+                commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+                openAppURL: nil), context: context)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 80))
+        let hostController = UIHostingController(rootView: hostView)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func settleLayout() async {
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            window.layoutIfNeeded()
+        }
+        await settleLayout()
+        window.frame = CGRect(x: 0, y: 0, width: 440, height: 648)
+        await settleLayout()
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [Comment(rpid: 1, content: CommentContent(message: "热评一条"))], state: .loaded,
+                selectedSort: .hot, didCompleteInitialLoad: true))
+        await settleLayout()
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [], state: .loaded, selectedSort: .time, didCompleteInitialLoad: true,
+                hasMoreComments: true))
+        XCTAssertTrue(store.shouldShowCommentReloadPrompt)
+        await settleLayout()
+        func findTableView(in root: UIView) -> UITableView? {
+            if let table = root as? UITableView { return table }
+            for child in root.subviews { if let found = findTableView(in: child) { return found } }
+            return nil
+        }
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        tableView.layoutIfNeeded()
+        XCTAssertEqual(tableView.numberOfRows(inSection: 0), 2)
+        let headerRect = tableView.rectForRow(at: IndexPath(row: 0, section: 0))
+        let reloadRect = tableView.rectForRow(at: IndexPath(row: 1, section: 0))
+        let expectedMinHeight = max(tableView.bounds.height - 96 - 120, 240)
+        XCTAssertGreaterThanOrEqual(headerRect.height, 60)
+        XCTAssertGreaterThanOrEqual(reloadRect.minY, headerRect.maxY - 0.5)
+        XCTAssertGreaterThanOrEqual(reloadRect.height, expectedMinHeight - 0.5)
+        let headerCell: UITableViewCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 0, section: 0)))
+        let reloadCell: UITableViewCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 1, section: 0)))
+        XCTAssertTrue(headerCell.clipsToBounds)
+        XCTAssertTrue(reloadCell.clipsToBounds)
+        XCTAssertTrue(reloadCell.contentView.clipsToBounds)
+        XCTAssertNotEqual(headerCell.reuseIdentifier, reloadCell.reuseIdentifier)
+    }
 }
 
 private final class CommentPhaseThreeFocusReplyURLProtocol: URLProtocol {

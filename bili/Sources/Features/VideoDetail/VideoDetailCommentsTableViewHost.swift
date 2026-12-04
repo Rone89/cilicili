@@ -130,9 +130,11 @@ extension View {
     }
 }
 
-@MainActor private func makeClearHostingController<Root: View>(rootView: Root) -> UIHostingController<Root> {
+@MainActor private func makeClearHostingController<Root: View>(
+    rootView: Root, sizingOptions: UIHostingControllerSizingOptions = []
+) -> UIHostingController<Root> {
     let controller = UIHostingController(rootView: rootView)
-    controller.sizingOptions = []
+    controller.sizingOptions = sizingOptions
     controller.safeAreaRegions = []
     controller.view.backgroundColor = .clear
     return controller
@@ -143,16 +145,25 @@ extension View {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = .clear
+        clipsToBounds = true
         contentView.backgroundColor = .clear
+        contentView.clipsToBounds = true
         backgroundConfiguration = .clear()
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(rootView: Root) {
+    func configure(rootView: Root, tracksIntrinsicContentSize: Bool = false) {
+        let targetOptions: UIHostingControllerSizingOptions = tracksIntrinsicContentSize ? [.intrinsicContentSize] : []
         if let hostingController {
+            if hostingController.sizingOptions != targetOptions {
+                hostingController.sizingOptions = targetOptions
+            }
             hostingController.rootView = rootView
+            if tracksIntrinsicContentSize {
+                hostingController.view.invalidateIntrinsicContentSize()
+            }
             return
         }
-        let controller = makeClearHostingController(rootView: rootView)
+        let controller = makeClearHostingController(rootView: rootView, sizingOptions: targetOptions)
         controller.view.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(controller.view)
         NSLayoutConstraint.activate([
@@ -205,6 +216,12 @@ private struct VideoDetailCommentRowHostView: View {
             case spacer
             case comment(Int)
             case footer
+            var isUnavailableState: Bool {
+                switch self {
+                case .empty, .reloadPrompt, .error: true
+                default: false
+                }
+            }
         }
         struct Props {
             let store: VideoDetailCommentsRenderStore
@@ -236,6 +253,7 @@ private struct VideoDetailCommentRowHostView: View {
         }
         private static let listTopPadding: CGFloat = 20
         private static let cellReuseIdentifier = "comments.cell"
+        private static let unavailableCellReuseIdentifier = "comments.unavailable.cell"
         private static let commentCellReuseIdentifier = "comments.row.cell"
         private static let defaultEstimatedRowHeight: CGFloat = 96
         static let logsHeightDebug = ProcessInfo.processInfo.arguments.contains("--ui-test-comment-pagination")
@@ -268,6 +286,7 @@ private struct VideoDetailCommentRowHostView: View {
         private var cachedRowHeights: [Item: CGFloat] = [:]
         private var seededHeights: [Item: CGFloat] = [:]
         private var lastCachedWidth: CGFloat = 0
+        private var lastEmptyStateMinimumHeight: CGFloat = 0
         private lazy var sizingHostController = makeClearHostingController(rootView: AnyView(EmptyView()))
         private var sizingCommentHostController: UIHostingController<VideoDetailCommentRowHostView>?
         private var suppressionScopeID = UUID()
@@ -301,6 +320,8 @@ private struct VideoDetailCommentRowHostView: View {
             tableView = view
             view.onLayout = { [weak self] in self?.scheduleLayoutAdjustment() }
             view.register(VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.cellReuseIdentifier)
+            view.register(
+                VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.unavailableCellReuseIdentifier)
             view.register(VideoDetailCommentRowCell.self, forCellReuseIdentifier: Self.commentCellReuseIdentifier)
             let dataSource = UITableViewDiffableDataSource<Int, Item>(tableView: view) {
                 [weak self] tableView, indexPath, item in
@@ -315,9 +336,13 @@ private struct VideoDetailCommentRowHostView: View {
                     }
                     return cell
                 }
-                let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellReuseIdentifier, for: indexPath)
+                let reuseIdentifier =
+                    item.isUnavailableState ? Self.unavailableCellReuseIdentifier : Self.cellReuseIdentifier
+                let cell = tableView.dequeueReusableCell(withIdentifier: reuseIdentifier, for: indexPath)
                 if let contentCell = cell as? VideoDetailCommentContentCell {
-                    contentCell.configure(rootView: AnyView(self.injectedCellEnvironment(self.cellContent(for: item))))
+                    contentCell.configure(
+                        rootView: AnyView(self.injectedCellEnvironment(self.cellContent(for: item))),
+                        tracksIntrinsicContentSize: true)
                 }
                 return cell
             }
@@ -485,24 +510,21 @@ private struct VideoDetailCommentRowHostView: View {
                     + " bounds=\(Int(tableView?.bounds.height ?? 0))"
                     + " insetTop=\(Int(tableView?.contentInset.top ?? 0))"
                     + " width=\(Int(tableView?.bounds.width ?? 0))")
-            seededHeights[.header] = nil
-            seededHeights[.loading] = nil
-            if let tableView, tableView.bounds.width > 10 {
-                seedMissingItems(items: items, width: tableView.bounds.width)
-            }
             let beforeCount = cachedRowHeights.count
             cachedRowHeights = cachedRowHeights.filter { item, _ in
                 if case .comment = item { return true }
                 return false
             }
             seededHeights = seededHeights.filter { item, _ in
-                switch item {
-                case .comment, .header, .loading: true
-                default: false
-                }
+                if case .comment = item { return true }
+                return false
             }
             if Self.logsHeightDebug, cachedRowHeights.count != beforeCount {
                 NSLog("CILICILI-HEIGHT evictedStructural %d -> %d", beforeCount, cachedRowHeights.count)
+            }
+            lastEmptyStateMinimumHeight = emptyStateMinimumHeight
+            if let tableView, tableView.bounds.width > 10 {
+                seedMissingItems(items: items, width: tableView.bounds.width)
             }
             var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
             snapshot.appendSections([SectionID.main])
@@ -653,7 +675,7 @@ private struct VideoDetailCommentRowHostView: View {
             content.applyingCommentsCellEnvironment(props.cellEnvironment, ownerMID: props.ownerMID)
         }
         private var emptyStateMinimumHeight: CGFloat {
-            guard let tableView, tableView.bounds.height > 120 else { return 0 }
+            guard let tableView, tableView.bounds.height > 120 else { return 240 }
             return max(tableView.bounds.height - props.bottomInset - 120, 240)
         }
         private func updateAccessibility() {
@@ -681,6 +703,7 @@ private struct VideoDetailCommentRowHostView: View {
         private func applyLayoutAdjustments() {
             guard let tableView, tableView.bounds.height > 0 else { return }
             handleWidthChangeIfAny(in: tableView)
+            handleEmptyStateHeightChangeIfAny(in: tableView)
             applyTopInsetIfNeeded()
             if let pendingScrollAdjustment {
                 self.pendingScrollAdjustment = nil
@@ -694,12 +717,29 @@ private struct VideoDetailCommentRowHostView: View {
             let width = tableView.bounds.width
             guard width > 10, abs(width - lastCachedWidth) > 0.5 else { return }
             lastCachedWidth = width
+            lastEmptyStateMinimumHeight = emptyStateMinimumHeight
             if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT clearAll width=%.1f", width) }
             cachedRowHeights.removeAll()
             seededHeights.removeAll()
             let items = makeItems(store: props.store, itemsByID: itemsByID)
             seedMissingItems(items: items, width: width)
             tableView.reloadData()
+        }
+        private func handleEmptyStateHeightChangeIfAny(in tableView: UITableView) {
+            let targetHeight = emptyStateMinimumHeight
+            guard abs(targetHeight - lastEmptyStateMinimumHeight) > 0.5 else { return }
+            lastEmptyStateMinimumHeight = targetHeight
+            guard let dataSource, tableView.bounds.width > 10 else { return }
+            let unavailableItems = dataSource.snapshot().itemIdentifiers.filter(\.isUnavailableState)
+            guard !unavailableItems.isEmpty else { return }
+            for item in unavailableItems {
+                cachedRowHeights[item] = nil
+                seededHeights[item] = nil
+                measureSeedHeight(for: item, width: tableView.bounds.width)
+            }
+            var snapshot = dataSource.snapshot()
+            snapshot.reloadItems(unavailableItems)
+            dataSource.apply(snapshot, animatingDifferences: false)
         }
         private func updateBottomInsetForMinimumContentHeight(in tableView: UITableView) {
             let baseBottomInset = max(props.bottomInset, 0)
@@ -808,8 +848,8 @@ private struct VideoDetailCommentRowHostView: View {
                     .manifestStage, metricsID: props.diagnosticsMetricsID,
                     message: "commentsRow \(String(describing: item)) height=\(cell.frame.height)")
             }
-            if item == .header || item == .loading { return }
             if case .footer = item { requestLoadMorePage() }
+            guard case .comment = item else { return }
             let height = cell.frame.height
             guard height > 1 else { return }
             if let seed = seededHeights[item], abs(height - seed) > max(80, seed * 0.6) {

@@ -335,15 +335,16 @@ private struct CommentsSectionView: View {
             case .loading: CommentsSkeletonContent(horizontalPadding: pad)
             case .failed(let message):
                 CommentUnavailableStateView(kind: .failed(message: message, retry: actions.retryCommentsAction))
-                    .padding(.horizontal, pad).frame(minHeight: emptyStateMinimumHeight, alignment: .center)
+                    .padding(.horizontal, pad).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center)
+                    .clipped()
             case .empty:
                 CommentUnavailableStateView(kind: .empty(openCommentComposer: actions.openCommentComposer)).padding(
                     .horizontal, pad
-                ).frame(minHeight: emptyStateMinimumHeight, alignment: .center)
+                ).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center).clipped()
             case .reloadPrompt:
                 CommentUnavailableStateView(kind: .reloadPrompt(retry: actions.retryCommentsAction)).padding(
                     .horizontal, pad
-                ).frame(minHeight: emptyStateMinimumHeight, alignment: .center)
+                ).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center).clipped()
             case .spacer: Color.clear.frame(height: 1)
             case .loaded:
                 LazyVStack(alignment: .leading, spacing: 0) {

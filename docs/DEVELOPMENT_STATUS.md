@@ -6814,3 +6814,17 @@
   - 产物路径：`/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40/build/release-unsigned-ipa/bili-release-unsigned.ipa`（及同目录 `bili-release-unsigned.ipa.sha256`、`build-info.json`）。
   - 核验通过：Bundle ID `com.rayc.cilicili`，版本 `2.0.1 (368)`，最低系统 `iOS 26.1`，包内含 `Payload/bili.app/bili` 且零 `embedded.mobileprovision` / `_CodeSignature` 残留；IPA SHA-256 为 `dd7aab002a60140588933e15822417936fec9c705f9c7ed50549ce6e209d29b2`。
 - **待验收**：可将该未签名 IPA 导入第三方自签工具重签分发或实机验收。
+
+## 2026-12-04 修复视频详情「暂无可显示的评论」空态偶发上移重叠顶部输入栏（Build 371）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `4eb776b2`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (371)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **根因定位**：
+  1. [VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift) 的 `refreshSnapshot` 先执行 `seedMissingItems` 再执行 `seededHeights.filter`，把刚测出的 `.reloadPrompt` / `.empty` / `.error` 行高种子立即清除，导致空态行退回 `UITableView.automaticDimension`。
+  2. 所有非评论结构行共用单一复用标识 `"comments.cell"` 且宿主 `UIHostingController` 设置了 `sizingOptions = []`、未开启 `clipsToBounds`；当 `UITableView` 复用曾承载 `.header`（约 `71pt`）或 `.spacer` / `.footer` 的旧 Cell 渲染 `.reloadPrompt` 时，Auto Layout 沿用未失效的矮固有高度并被 `willDisplay` 写入 `cachedRowHeights` 冻结，使约 `179pt` 高的 `ContentUnavailableView` 围绕矮行中心向上越界约 `50pt`，气泡图标直接叠压在「加入评论大军……」输入栏上。
+- **已实现修复**：
+  - 在 [VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift) 调整 `refreshSnapshot` 为先清理结构行旧缓存再执行 `seedMissingItems` 保留当次精确种子；为空态行拆出独立复用标识 `"comments.unavailable.cell"`，为结构行开启 `sizingOptions = [.intrinsicContentSize]` 与重配时 `invalidateIntrinsicContentSize()`；为 `VideoDetailHostingTableViewCell` 及 `contentView` 开启 `clipsToBounds = true`；`willDisplay` 仅冻结 `.comment` 正文行高，并在视口高度变化时通过 `reloadItems` 动态刷新空态行高（保底最小高度 `240pt`）。
+  - 在 [VideoDetailCommentsSectionView.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionView.swift) 同步为空态分支补充 `max(emptyStateMinimumHeight, 240)` 保底高度与 `.clipped()`。
+- **已验证（本地模拟器 iPhone 18 Pro Max / iOS 27.0，共享 `Xcode-27` 缓存）**：
+  - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 新增 `testReloadPromptRowPreservesFullHeightAndNeverOverlapsHeaderAcrossCellReuse`（覆盖矮初始窗口扩展、评论列表切排序进入 `.reloadPrompt` 复用及边界裁剪校验）；连同 `CommentPhaseOneEnhancementTests` 合计 **10/10 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+- **待真机验收**：
+  - 重新安装至测试真机或重新导出未签名 IPA 后，实机切换评论排序及进入无可见评论视频验证空态与顶部输入栏间距稳定无重叠。
