@@ -25,6 +25,8 @@ import SwiftUI
         diagnostics _: LiveDanmakuDiagnosticSnapshot = LiveDanmakuDiagnosticSnapshot(roomID: 0)) {
         self.isEnabled = isEnabled
         self.settings = settings.normalized
+        items.reserveCapacity(256)
+        chatItems.reserveCapacity(256)
     }
     deinit { pendingLiveItemsFlushTask?.cancel() }
     var queuedLiveItemCount: Int { pendingLiveItems.count }
@@ -190,7 +192,7 @@ struct LiveDanmakuOverlaySnapshot: Equatable {
         self.store = store
         self.rotationState = rotationState
         self.snapshot = LiveDanmakuOverlaySnapshot(store: store)
-        Publishers.MergeMany(store.$items.map { _ in () }.eraseToAnyPublisher(),
+        Publishers.MergeMany(
             store.$itemsRevision.map { _ in () }.eraseToAnyPublisher(),
             store.$playbackTime.map { _ in () }.eraseToAnyPublisher(),
             store.$isEnabled.map { _ in () }.eraseToAnyPublisher(),

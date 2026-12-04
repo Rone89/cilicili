@@ -101,7 +101,8 @@ struct DanmakuOverlayView: UIViewRepresentable {
         context.coordinator.markApplied(
             configurationSignature(), standaloneTime: playbackClock == nil ? resolvedCurrentTime : nil)
         context.coordinator.bind(
-            clock: playbackClock, uiView: view, isEnabled: isEnabled, onPlaybackTime: onPlaybackTime)
+            clock: playbackClock, clockMode: clockMode, uiView: view, isEnabled: isEnabled,
+            onPlaybackTime: onPlaybackTime)
         return view
     }
     func updateUIView(_ uiView: DanmakuRendererHostView, context: Context) {
@@ -121,7 +122,8 @@ struct DanmakuOverlayView: UIViewRepresentable {
         }
         if !isLayoutTransitioning { uiView.setLayoutTransitioning(false) }
         context.coordinator.bind(
-            clock: playbackClock, uiView: uiView, isEnabled: isEnabled, onPlaybackTime: onPlaybackTime)
+            clock: playbackClock, clockMode: clockMode, uiView: uiView, isEnabled: isEnabled,
+            onPlaybackTime: onPlaybackTime)
     }
     private func makeConfiguration(resolvedCurrentTime: TimeInterval) -> DanmakuOverlayConfiguration {
         DanmakuOverlayConfiguration(
@@ -147,6 +149,8 @@ struct DanmakuOverlayView: UIViewRepresentable {
         private var lastReportedPlaybackSecond: Int?
         private var isLoadShedding = false
         private var isClockBoundEnabled = false
+        private var clockMode: DanmakuTimelineClockMode = .avPlayer
+        private var lastSyncedClockTime: TimeInterval?
         private var lastAppliedSignature: ConfigurationSignature?
         private var lastStandaloneSyncTime: TimeInterval?
         fileprivate func shouldApply(_ signature: ConfigurationSignature) -> Bool { lastAppliedSignature != signature }
@@ -160,26 +164,45 @@ struct DanmakuOverlayView: UIViewRepresentable {
             return abs(time - lastStandaloneSyncTime) >= 0.35
         }
         fileprivate func recordStandaloneTime(_ time: TimeInterval) { lastStandaloneSyncTime = time }
-        func bind(clock: PlayerPlaybackClock?, uiView: DanmakuRendererHostView, isEnabled: Bool,
-            onPlaybackTime: ((TimeInterval, Bool) -> Void)?) {
+        func bind(clock: PlayerPlaybackClock?, clockMode: DanmakuTimelineClockMode, uiView: DanmakuRendererHostView,
+            isEnabled: Bool, onPlaybackTime: ((TimeInterval, Bool) -> Void)?) {
             self.onPlaybackTime = onPlaybackTime
             self.isLoadShedding = uiView.isLoadSheddingValue
+            self.clockMode = clockMode
             guard isEnabled else {
                 clockCancellable?.cancel()
                 clockCancellable = nil
                 isClockBoundEnabled = false
+                lastSyncedClockTime = nil
                 return }
             guard boundClock !== clock || clockCancellable == nil || !isClockBoundEnabled else { return }
             clockCancellable?.cancel()
             boundClock = clock
             isClockBoundEnabled = true
-            guard let clock else { return }
+            guard let clock else {
+                lastSyncedClockTime = nil
+                return }
+            lastSyncedClockTime = clock.currentTime
             uiView.synchronizePlaybackTime(clock.currentTime, force: true)
             reportPlaybackTime(clock.currentTime, force: true)
             clockCancellable = clock.$currentTime.removeDuplicates { abs($0 - $1) < 0.05 }.sink {
                 [weak self, weak uiView] time in
-                uiView?.synchronizePlaybackTime(time)
-                self?.reportPlaybackTime(time)
+                guard let self else { return }
+                if self.clockMode == .standalone {
+                    self.lastSyncedClockTime = time
+                    uiView?.synchronizePlaybackTime(time)
+                } else {
+                    let shouldCheckDiscontinuity: Bool
+                    if let previous = self.lastSyncedClockTime {
+                        shouldCheckDiscontinuity =
+                            (time + 0.35 < previous) || (time - previous > 1.25) || (previous > 0 && time == 0)
+                    } else {
+                        shouldCheckDiscontinuity = true
+                    }
+                    self.lastSyncedClockTime = time
+                    if shouldCheckDiscontinuity { uiView?.synchronizePlaybackTime(time) }
+                }
+                self.reportPlaybackTime(time)
             }
         }
         func unbind() {
@@ -187,6 +210,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
             clockCancellable = nil
             boundClock = nil
             isClockBoundEnabled = false
+            lastSyncedClockTime = nil
             lastReportedPlaybackSecond = nil
             lastAppliedSignature = nil
             lastStandaloneSyncTime = nil

@@ -49,6 +49,37 @@ import XCTest
         XCTAssertTrue(isEmptyDataError(directProtobufError))
         XCTAssertTrue(isEmptyDataError(detachedProtobufError))
     }
+    func testZeroCopyProtobufParserSkipsUnsupportedModesAndMergesOverlappingSegmentsInOrder() throws {
+        let data = Data(
+            protobufSegment([
+                element(id: 1, progress: 1_000, mode: 1, text: "滚动"),
+                element(id: 2, progress: 1_200, mode: 7, text: "高级弹幕"),
+                element(id: 3, progress: 1_500, mode: 8, text: "脚本弹幕"),
+                element(id: 4, progress: 2_000, mode: 5, text: "顶部"),
+                element(id: 5, progress: 2_500, mode: 4, text: "底部"),
+            ]) + field(number: 2, value: 1))
+        let result = try DanmakuSegmentProtobufParser(cid: 77, segmentIndex: 2).parseResult(data: data)
+        XCTAssertTrue(result.isClosedByOwner)
+        XCTAssertEqual(result.items.map(\.id), ["77-seg2-1", "77-seg2-4", "77-seg2-5"])
+        XCTAssertEqual(result.items.map(\.text), ["滚动", "顶部", "底部"])
+
+        let seg1 = [
+            DanmakuItem(id: "a", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "一"),
+            DanmakuItem(id: "d", time: 3.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "四"),
+        ]
+        let seg2 = [
+            DanmakuItem(id: "b", time: 2.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "二"),
+            DanmakuItem(id: "d", time: 3.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "四重复"),
+            DanmakuItem(id: "e", time: 4.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "五"),
+        ]
+        let seg3 = [
+            DanmakuItem(id: "c", time: 2.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "三"),
+            DanmakuItem(id: "f", time: 5.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "六"),
+        ]
+        let merged = VideoDetailViewModel.mergedDanmakuItems(from: [3: seg3, 1: seg1, 2: seg2])
+        XCTAssertEqual(merged.map(\.id), ["a", "b", "c", "d", "e", "f"])
+        XCTAssertEqual(merged.first { $0.id == "d" }?.text, "四")
+    }
     private func thrownError(_ operation: () throws -> [DanmakuItem]) -> Error? {
         do {
             _ = try operation()

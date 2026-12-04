@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import Network
 import OSLog
+import os
 
 nonisolated enum LiveDanmakuDiagnosticPhase: Equatable, Sendable {
     case idle, fetchingConfig, connecting, authenticating, waitingForPackets, receiving, rendering, reconnecting
@@ -996,13 +997,39 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         return (object as? [String: Any]).map { parseJSONCommand($0, roomID: roomID, startDate: startDate) }
             ?? ParseResult()
     }
+    private nonisolated static let liveMessageSequence = OSAllocatedUnfairLock(initialState: UInt64(0))
+    nonisolated static func sanitizeCommandIdentifier(_ command: String) -> String {
+        if !command.isEmpty, command.utf8.allSatisfy({
+            ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A)
+                || $0 == 0x5F || $0 == 0x3A || $0 == 0x2D
+        }) {
+            return command
+        }
+        var result = String.UnicodeScalarView()
+        result.reserveCapacity(command.unicodeScalars.count)
+        for scalar in command.unicodeScalars {
+            let v = scalar.value
+            if (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+                || v == 0x5F || v == 0x3A || v == 0x2D
+            {
+                result.append(scalar)
+            } else {
+                result.append("-")
+            }
+        }
+        return String(result)
+    }
     private static func parseJSONCommand(_ object: [String: Any], roomID: Int, startDate: Date) -> ParseResult {
         guard let command = object["cmd"] as? String, let payload = liveMessagePayload(for: command, object: object),
             let trimmedText = payload.text.trimmedNil
         else { return ParseResult() }
         let currentTime = max(0, Date().timeIntervalSince(startDate))
-        let commandID = command.replacingOccurrences(of: #"[^A-Za-z0-9_:-]"#, with: "-", options: .regularExpression)
-        let id = "live-\(roomID)-\(Int(currentTime * 1000))-\(commandID)-\(UUID().uuidString)"
+        let commandID = sanitizeCommandIdentifier(command)
+        let seq = liveMessageSequence.withLock { state -> UInt64 in
+            state &+= 1
+            return state
+        }
+        let id = "live-\(roomID)-\(Int(currentTime * 1000))-\(commandID)-\(seq)"
         return ParseResult(
             items: [
                 DanmakuItem(
@@ -1133,9 +1160,57 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         guard let dictionary else { return nil }
         return keys.lazy.compactMap { (dictionary[$0] as? String).flatMap(normalizedMessageText) }.first
     }
-    private static func normalizedMessageText(_ text: String) -> String? {
-        text.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmedNil
+    nonisolated static func normalizedMessageText(_ text: String) -> String? {
+        let scalars = text.unicodeScalars
+        guard !scalars.isEmpty else { return nil }
+        var isAlreadyClean = true
+        var previousWasSpace = false
+        for (offset, scalar) in scalars.enumerated() {
+            if scalar == "<" {
+                isAlreadyClean = false
+                break
+            }
+            if scalar.properties.isWhitespace {
+                if offset == 0 || scalar != " " || previousWasSpace {
+                    isAlreadyClean = false
+                    break
+                }
+                previousWasSpace = true
+            } else {
+                previousWasSpace = false
+            }
+        }
+        if isAlreadyClean && !previousWasSpace { return text }
+
+        var output = String.UnicodeScalarView()
+        output.reserveCapacity(scalars.count)
+        var pendingSpace = false
+        var idx = scalars.startIndex
+        while idx < scalars.endIndex {
+            let scalar = scalars[idx]
+            if scalar == "<" {
+                let afterOpen = scalars.index(after: idx)
+                var probe = afterOpen
+                while probe < scalars.endIndex && scalars[probe] != ">" {
+                    probe = scalars.index(after: probe)
+                }
+                if probe > afterOpen && probe < scalars.endIndex && scalars[probe] == ">" {
+                    idx = scalars.index(after: probe)
+                    continue
+                }
+            }
+            if scalar.properties.isWhitespace {
+                if !output.isEmpty { pendingSpace = true }
+            } else {
+                if pendingSpace {
+                    output.append(" ")
+                    pendingSpace = false
+                }
+                output.append(scalar)
+            }
+            idx = scalars.index(after: idx)
+        }
+        return output.isEmpty ? nil : String(output)
     }
     private static func firstColor(in dictionary: [String: Any]?, keys: [String], defaultColor: UInt32) -> UInt32 {
         guard let dictionary else { return defaultColor }

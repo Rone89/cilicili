@@ -58,11 +58,14 @@ extension VideoDetailViewModel {
             guard let self else { return }
             defer { self.clearFullDanmakuTaskIfCurrent(generation: fallbackGeneration) }
             do {
-                let items = try await self.api.fetchDanmaku(cid: cid)
+                let rawItems = try await self.api.fetchDanmaku(cid: cid)
+                let sortedItems = await Task.detached(priority: .utility) {
+                    VideoDetailViewModel.sortedDanmakuItems(rawItems)
+                }.value
                 guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid,
                     self.isDanmakuEnabled, self.danmakuLoadGeneration == fallbackGeneration
                 else { return }
-                self.updateDanmakuItems(self.sortedDanmakuItems(items))
+                self.updateDanmakuItems(sortedItems)
                 self.danmakuState = .loaded
             } catch {
                 guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid,
@@ -75,25 +78,54 @@ extension VideoDetailViewModel {
     }
     func refreshDanmakuItemsFromSegments() { updateDanmakuItems(Self.mergedDanmakuItems(from: danmakuSegmentItems)) }
     nonisolated static func mergedDanmakuItems(from segmentsByIndex: [Int: [DanmakuItem]]) -> [DanmakuItem] {
-        var seen = Set<String>()
-        var merged = [DanmakuItem]()
-        let segments = segmentsByIndex.keys.sorted()
-        let totalItemCount = segments.reduce(0) { count, segment in count + (segmentsByIndex[segment]?.count ?? 0) }
-        merged.reserveCapacity(totalItemCount)
-        var previousItem: DanmakuItem?
-        var isAlreadySorted = true
-        for segment in segments {
-            for item in segmentsByIndex[segment] ?? [] where seen.insert(item.id).inserted {
-                if let previousItem,
-                    item.time < previousItem.time || (item.time == previousItem.time && item.id < previousItem.id)
-                {
-                    isAlreadySorted = false
-                }
-                merged.append(item)
-                previousItem = item
-            }
+        let segmentArrays: [[DanmakuItem]] = segmentsByIndex.keys.sorted().compactMap { key in
+            guard let slice = segmentsByIndex[key], !slice.isEmpty else { return nil }
+            return isSegmentSorted(slice) ? slice : sortedDanmakuItems(slice)
         }
-        return isAlreadySorted ? merged : sortedDanmakuItems(merged)
+        guard !segmentArrays.isEmpty else { return [] }
+        let totalItemCount = segmentArrays.reduce(0) { $0 + $1.count }
+        var seen = Set<String>(minimumCapacity: totalItemCount)
+        var merged = [DanmakuItem]()
+        merged.reserveCapacity(totalItemCount)
+        if segmentArrays.count == 1 {
+            for item in segmentArrays[0] where seen.insert(item.id).inserted { merged.append(item) }
+            return merged
+        }
+        var cursors = [Int](repeating: 0, count: segmentArrays.count)
+        while true {
+            var bestSegment = -1
+            var bestItem: DanmakuItem?
+            for segmentIdx in segmentArrays.indices {
+                let cursor = cursors[segmentIdx]
+                let segment = segmentArrays[segmentIdx]
+                guard cursor < segment.count else { continue }
+                let candidate = segment[cursor]
+                if let currentBest = bestItem {
+                    if candidate.time < currentBest.time
+                        || (candidate.time == currentBest.time && candidate.id < currentBest.id)
+                    {
+                        bestSegment = segmentIdx
+                        bestItem = candidate
+                    }
+                } else {
+                    bestSegment = segmentIdx
+                    bestItem = candidate
+                }
+            }
+            guard bestSegment >= 0, let item = bestItem else { break }
+            cursors[bestSegment] += 1
+            if seen.insert(item.id).inserted { merged.append(item) }
+        }
+        return merged
+    }
+    private nonisolated static func isSegmentSorted(_ items: [DanmakuItem]) -> Bool {
+        guard items.count > 1 else { return true }
+        for index in 1..<items.count {
+            let prev = items[index - 1]
+            let curr = items[index]
+            if curr.time < prev.time || (curr.time == prev.time && curr.id < prev.id) { return false }
+        }
+        return true
     }
     func updateDanmakuItems(_ items: [DanmakuItem]) {
         danmakuItems = items
@@ -190,18 +222,29 @@ extension VideoDetailViewModel {
                 guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation) else {
                     return
                 }
-                let sortedSegment = await Task.detached(priority: .utility) {
-                    VideoDetailViewModel.sortedDanmakuItems(result.items)
+                let existingSegmentsSnapshot = self.danmakuSegmentItems
+                let existingKeysAndCounts = existingSegmentsSnapshot.mapValues(\.count)
+                let selfSent = (existingSegmentsSnapshot[segmentIndex] ?? []).filter(\.isSelfSent)
+                let (finalSegment, premerged) = await Task.detached(priority: .utility) {
+                    let sorted = VideoDetailViewModel.sortedDanmakuItems(result.items)
+                    let combined = selfSent.isEmpty ? sorted : VideoDetailViewModel.sortedDanmakuItems(sorted + selfSent)
+                    var candidateSegments = existingSegmentsSnapshot
+                    candidateSegments[segmentIndex] = combined
+                    let merged = VideoDetailViewModel.mergedDanmakuItems(from: candidateSegments)
+                    return (combined, merged)
                 }.value
                 guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation) else {
                     return
                 }
+                let snapshotStillMatches = self.danmakuSegmentItems.mapValues(\.count) == existingKeysAndCounts
                 if result.isClosedByOwner { self.isDanmakuClosedByOwner = true }
-                let selfSent = (self.danmakuSegmentItems[segmentIndex] ?? []).filter(\.isSelfSent)
-                self.danmakuSegmentItems[segmentIndex] =
-                    selfSent.isEmpty ? sortedSegment : Self.sortedDanmakuItems(sortedSegment + selfSent)
+                self.danmakuSegmentItems[segmentIndex] = finalSegment
                 self.loadedDanmakuSegments.insert(segmentIndex)
-                self.refreshDanmakuItemsFromSegments()
+                if snapshotStillMatches {
+                    self.updateDanmakuItems(premerged)
+                } else {
+                    self.refreshDanmakuItemsFromSegments()
+                }
                 self.danmakuState = .loaded
             } catch {
                 guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation) else {

@@ -94,4 +94,13 @@ final class LiveDanmakuServiceTests: XCTestCase {
         XCTAssertNoThrow(
             try LiveDanmakuRawWebSocket.validateHandshakeResponse(response, expectedKey: "dGhlIHNhbXBsZSBub25jZQ=="))
     }
+    func testNormalizedMessageTextStripsHTMLTagsCollapsesWhitespaceAndPreservesUnclosedAngleBrackets() {
+        XCTAssertEqual(LiveDanmakuService.normalizedMessageText("普通弹幕"), "普通弹幕")
+        XCTAssertEqual(
+            LiveDanmakuService.normalizedMessageText("  <em class=\"hot\">高能</em>\n\t预警   "), "高能 预警")
+        XCTAssertEqual(LiveDanmakuService.normalizedMessageText("爱你 <3 呀"), "爱你 <3 呀")
+        XCTAssertNil(LiveDanmakuService.normalizedMessageText("<span>  </span>"))
+        XCTAssertEqual(LiveDanmakuService.sanitizeCommandIdentifier("DANMU_MSG:4:0:2:2:2:0"), "DANMU_MSG:4:0:2:2:2:0")
+        XCTAssertEqual(LiveDanmakuService.sanitizeCommandIdentifier("CMD/测试"), "CMD---")
+    }
 }

@@ -245,6 +245,7 @@ enum DanmakuSharedTextGlyphCache {
     private var activeEntries: [SyncActiveEntry] = []
     private var layerPool: [DanmakuSyncBulletLayer] = []
     private var materializedAheadIds: Set<String> = []
+    private var scratchRollingStarts: [Double] = []
     private var lastObservedPlaybackTime: Double?
     private var lastRemappedParameters: SyncLayoutParameters?
     private var lastLayoutSize: CGSize = .zero
@@ -317,6 +318,7 @@ enum DanmakuSharedTextGlyphCache {
         isUserInteractionEnabled = false
         clipsToBounds = true
         layer.allowsGroupOpacity = false
+        scratchRollingStarts.reserveCapacity(256)
         textCache.totalCostLimit = 64 * 1024 * 1024
         textCache.countLimit = 1_536
         memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -783,7 +785,10 @@ enum DanmakuSharedTextGlyphCache {
             width: viewportWidth, settings: configuration.settings, rate: configuration.playbackRate,
             loadShedding: configuration.isLoadShedding)
         let frameRateRange = resolvedFrameRateRange(for: configuration)
-        var sortedActiveRollingStarts = activeEntries.compactMap { $0.mode == .scroll ? $0.startTime : nil }.sorted()
+        scratchRollingStarts.removeAll(keepingCapacity: true)
+        for entry in activeEntries where entry.mode == .scroll {
+            Self.insertSortedStart(entry.startTime, into: &scratchRollingStarts)
+        }
         var firstBusyIndex: Int?
         var index = cursor
         while index < sortedItems.count, sortedItems[index].time <= horizon {
@@ -791,7 +796,7 @@ enum DanmakuSharedTextGlyphCache {
                 sortedItems[index], parameters: parameters, configuration: configuration,
                 frameRateRange: frameRateRange, currentTime: currentTime,
                 horizon: horizon, maximumActiveCount: maximumActiveCount,
-                sortedActiveRollingStarts: &sortedActiveRollingStarts)
+                sortedActiveRollingStarts: &scratchRollingStarts)
             if outcome == .busy, firstBusyIndex == nil { firstBusyIndex = index }
             index += 1
         }
@@ -877,6 +882,10 @@ enum DanmakuSharedTextGlyphCache {
         return candidate <= horizon && candidate <= latestAllowedStart ? candidate : nil
     }
     private static func insertSortedStart(_ start: Double, into sortedStarts: inout [Double]) {
+        if let last = sortedStarts.last, start >= last {
+            sortedStarts.append(start)
+            return
+        }
         var low = 0
         var high = sortedStarts.count
         while low < high {
@@ -1326,16 +1335,18 @@ enum DanmakuSharedTextGlyphCache {
         let color = UIColor(
             red: CGFloat((item.color >> 16) & 0xFF) / 255, green: CGFloat((item.color >> 8) & 0xFF) / 255,
             blue: CGFloat(item.color & 0xFF) / 255, alpha: 1)
-        let horizontalPadding: CGFloat = item.isSelfSent ? 16 : 12
-        let verticalPadding: CGFloat = item.isSelfSent ? 8 : 6
         if item.inlineEmotes.isEmpty {
+            let plainHorizontalPadding: CGFloat = item.isSelfSent ? 16 : 4
+            let plainVerticalPadding: CGFloat = item.isSelfSent ? 8 : 4
             let cgImage = rasterizePlainTextCoreText(
                 text: item.text, font: font, color: color, scale: scale,
-                horizontalPadding: horizontalPadding, verticalPadding: verticalPadding,
+                horizontalPadding: plainHorizontalPadding, verticalPadding: plainVerticalPadding,
                 isVIPGradientColorful: item.isVIPGradientColorful, isSelfSent: item.isSelfSent)
             return (DanmakuSyncCachedText(
                 image: cgImage.image, size: cgImage.size, missingEmoteURLs: []), [])
         }
+        let horizontalPadding: CGFloat = item.isSelfSent ? 16 : 12
+        let verticalPadding: CGFloat = item.isSelfSent ? 8 : 6
         let textShadow = NSShadow()
         textShadow.shadowColor = UIColor.black.withAlphaComponent(0.86)
         textShadow.shadowOffset = CGSize(width: 1, height: 1)

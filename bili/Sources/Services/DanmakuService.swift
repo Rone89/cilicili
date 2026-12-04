@@ -348,6 +348,50 @@ nonisolated struct DanmakuSegmentParseResult: Sendable {
     var isClosedByOwner: Bool { state == 1 }
 }
 
+private nonisolated struct DanmakuProtoBufferCursor {
+    let base: UnsafePointer<UInt8>
+    var index: Int
+    let endIndex: Int
+    var isAtEnd: Bool { index >= endIndex }
+    mutating func readVarint() throws -> UInt64 {
+        var result: UInt64 = 0
+        var shift: UInt64 = 0
+        while shift < 64 {
+            guard index < endIndex else { throw BiliAPIError.emptyData }
+            let byte = base[index]
+            index += 1
+            result |= UInt64(byte & 0x7F) << shift
+            if byte & 0x80 == 0 { return result }
+            shift += 7
+        }
+        throw BiliAPIError.emptyData
+    }
+    mutating func readLengthDelimitedRange() throws -> Range<Int> {
+        let rawLength = try readVarint()
+        guard rawLength <= UInt64(Int.max) else { throw BiliAPIError.emptyData }
+        let length = Int(rawLength)
+        guard length >= 0, index + length <= endIndex else { throw BiliAPIError.emptyData }
+        let range = index..<(index + length)
+        index += length
+        return range
+    }
+    mutating func skipField(wire: BiliProtoWire) throws {
+        switch wire {
+        case .varint: _ = try readVarint()
+        case .fixed64: try skip(8)
+        case .lengthDelimited:
+            let rawLength = try readVarint()
+            guard rawLength <= UInt64(Int.max) else { throw BiliAPIError.emptyData }
+            try skip(Int(rawLength))
+        case .fixed32: try skip(4)
+        }
+    }
+    private mutating func skip(_ count: Int) throws {
+        guard count >= 0, index + count <= endIndex else { throw BiliAPIError.emptyData }
+        index += count
+    }
+}
+
 nonisolated struct DanmakuSegmentProtobufParser {
     private let cid, segmentIndex, maxItems: Int
     init(cid: Int, segmentIndex: Int, maxItems: Int = 6_000) {
@@ -359,62 +403,82 @@ nonisolated struct DanmakuSegmentProtobufParser {
     func parseResult(data: Data) throws -> DanmakuSegmentParseResult {
         guard !data.isEmpty else { return DanmakuSegmentParseResult(items: [], state: 0) }
         do {
-            var reader = BiliProtoReader(data: data)
-            var items = [DanmakuItem]()
-            var state = 0
-            var elementIndex = 0
-            items.reserveCapacity(min(maxItems, 1_200))
-            while !reader.isAtEnd {
-                let rawKey = try reader.readVarint()
-                let fieldNumber = Int(rawKey >> 3)
-                guard let wire = BiliProtoWire(rawValue: Int(rawKey & 0x7)) else { throw BiliAPIError.emptyData }
-                if fieldNumber == 1, wire == .lengthDelimited {
-                    if items.count < maxItems {
-                        let range = try reader.readLengthDelimitedRange()
-                        if let item = try parseElement(
-                            bytes: reader.storageBytes, range: range, elementIndex: elementIndex) {
-                            items.append(item)
-                        }
-                        elementIndex += 1
-                    } else { try reader.skipField(wire: wire) }
-                } else if fieldNumber == 2, wire == .varint {
-                    state = Int(try reader.readVarint())
-                } else { try reader.skipField(wire: wire) }
+            return try data.withUnsafeBytes { rawBuffer -> DanmakuSegmentParseResult in
+                guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+                    return DanmakuSegmentParseResult(items: [], state: 0)
+                }
+                var cursor = DanmakuProtoBufferCursor(base: base, index: 0, endIndex: rawBuffer.count)
+                var items = [DanmakuItem]()
+                var state = 0
+                var elementIndex = 0
+                let idPrefix = "\(cid)-seg\(segmentIndex)-"
+                items.reserveCapacity(min(maxItems, 1_200))
+                while !cursor.isAtEnd {
+                    let rawKey = try cursor.readVarint()
+                    let fieldNumber = Int(rawKey >> 3)
+                    guard let wire = BiliProtoWire(rawValue: Int(rawKey & 0x7)) else { throw BiliAPIError.emptyData }
+                    if fieldNumber == 1, wire == .lengthDelimited {
+                        if items.count < maxItems {
+                            let range = try cursor.readLengthDelimitedRange()
+                            if let item = try parseElement(
+                                base: base, range: range, idPrefix: idPrefix, elementIndex: elementIndex) {
+                                items.append(item)
+                            }
+                            elementIndex += 1
+                        } else { try cursor.skipField(wire: wire) }
+                    } else if fieldNumber == 2, wire == .varint {
+                        state = Int(try cursor.readVarint())
+                    } else { try cursor.skipField(wire: wire) }
+                }
+                return DanmakuSegmentParseResult(items: items, state: state)
             }
-            return DanmakuSegmentParseResult(items: items, state: state)
         } catch { throw BiliAPIError.emptyData }
     }
-    private func parseElement(bytes: [UInt8], range: Range<Int>, elementIndex: Int) throws -> DanmakuItem? {
-        var reader = BiliProtoReader(bytes: bytes, range: range)
+    private func parseElement(
+        base: UnsafePointer<UInt8>, range: Range<Int>, idPrefix: String, elementIndex: Int
+    ) throws -> DanmakuItem? {
+        var cursor = DanmakuProtoBufferCursor(base: base, index: range.lowerBound, endIndex: range.upperBound)
         var numericID, progressMilliseconds: UInt64?
-        var idString: String?
+        var idStringRange: Range<Int>?
+        var contentRange: Range<Int>?
         var mode = 1
         var fontSize = 25.0
         var color: UInt32 = 0xFF_FF_FF
         var colorful = 0
-        var content = ""
-        while !reader.isAtEnd {
-            let rawKey = try reader.readVarint()
+        while !cursor.isAtEnd {
+            let rawKey = try cursor.readVarint()
             let fieldNumber = Int(rawKey >> 3)
             guard let wire = BiliProtoWire(rawValue: Int(rawKey & 0x7)) else { throw BiliAPIError.emptyData }
             switch (fieldNumber, wire) {
-            case (1, .varint): numericID = try reader.readVarint()
-            case (2, .varint): progressMilliseconds = try reader.readVarint()
-            case (3, .varint): mode = Int(try reader.readVarint())
-            case (4, .varint): fontSize = Double(try reader.readVarint())
-            case (5, .varint): color = UInt32(truncatingIfNeeded: try reader.readVarint())
-            case (7, .lengthDelimited): content = try reader.readString()
-            case (12, .lengthDelimited): idString = try reader.readString()
-            case (24, .varint): colorful = Int(try reader.readVarint())
-            default: try reader.skipField(wire: wire)
+            case (1, .varint): numericID = try cursor.readVarint()
+            case (2, .varint): progressMilliseconds = try cursor.readVarint()
+            case (3, .varint): mode = Int(try cursor.readVarint())
+            case (4, .varint): fontSize = Double(try cursor.readVarint())
+            case (5, .varint): color = UInt32(truncatingIfNeeded: try cursor.readVarint())
+            case (7, .lengthDelimited): contentRange = try cursor.readLengthDelimitedRange()
+            case (12, .lengthDelimited): idStringRange = try cursor.readLengthDelimitedRange()
+            case (24, .varint): colorful = Int(try cursor.readVarint())
+            default: try cursor.skipField(wire: wire)
             }
         }
-        guard let text = content.trimmedNil, let progressMilliseconds else { return nil }
-        let suffix = (idString?.isEmpty == false ? idString : nil) ?? numericID.map(String.init) ?? "\(elementIndex)"
-        let item = DanmakuItem(
-            id: "\(cid)-seg\(segmentIndex)-\(suffix)", time: TimeInterval(progressMilliseconds) / 1000, mode: mode,
+        guard (1...5).contains(mode), let progressMilliseconds, let contentRange, !contentRange.isEmpty else {
+            return nil
+        }
+        let content = String(
+            decoding: UnsafeBufferPointer(start: base.advanced(by: contentRange.lowerBound), count: contentRange.count),
+            as: UTF8.self)
+        guard let text = content.trimmedNil else { return nil }
+        let idString = idStringRange.flatMap { range -> String? in
+            guard !range.isEmpty else { return nil }
+            let decoded = String(
+                decoding: UnsafeBufferPointer(start: base.advanced(by: range.lowerBound), count: range.count),
+                as: UTF8.self)
+            return decoded.isEmpty ? nil : decoded
+        }
+        let suffix = idString ?? numericID.map(String.init) ?? String(elementIndex)
+        return DanmakuItem(
+            id: idPrefix + suffix, time: TimeInterval(progressMilliseconds) / 1000, mode: mode,
             fontSize: fontSize, color: color, colorful: colorful, text: text)
-        return item.isSupported ? item : nil
     }
 }
 

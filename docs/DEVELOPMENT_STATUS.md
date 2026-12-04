@@ -7010,3 +7010,19 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 400，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：运行 `biliTests/DanmakuSynchronizedLayerTests`，**40/40 全部通过，0 失败**（`** TEST SUCCEEDED **`；首次默认并行触发的模拟器克隆曾致既有 `.utility` 2s 预热用例超时并卡住 `simctl diagnose`，单进程执行稳定通过）。
   - **真机安装（Build 401）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 401`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
 - **待真机验收**：真机横屏/亮背景视频下的弹幕文字实际锐利度与黑边观感待用户在 `RCe2027` 上回放确认。
+
+## 2026-12-04 弹幕第一梯队 5 项无损性能优化（Build 403）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `982b5a01`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (402)`，真机安装版本 `2.0.1 (403)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **紧缩纯文本位图留白与复用调度缓冲区**：在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 将非自发纯文本弹幕四周透明留白从 `12pt × 6pt` 收紧至 `4pt × 4pt`（仍完整容纳 `<= 1.0pt` 描边半径），压降显存占用与 GPU 透明混合面积；新增可复用 `scratchRollingStarts` 缓冲区与尾部快路径，消除每 `0.25s` 调度拍上的数组分配与排序。
+  2. **多段弹幕 K 路归并与后台卸载**：在 [VideoDetailDanmakuActions.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuActions.swift) 将 `mergedDanmakuItems` 升级为线性 K 路归并，并将分段合并、去重及全量 XML 回退排序全部移至 `Task.detached(priority: .utility)` 后台执行（仅在快照匹配时直接上屏），消除跨分段切换主线程卡顿。
+  3. **消除点播 `5Hz` 冗余播放时钟同步**：在 [DanmakuOverlayView.swift](bili/Sources/Features/Player/DanmakuOverlayView.swift) `.avPlayer` 模式下仅在发生时间跳变或首次绑定时触发 `synchronizePlaybackTime`，稳态连续播放期间依赖 `AVSynchronizedLayer` 与 `AVPlayerItemTimeJumped`，仅保留每秒分片预取时间上报。
+  4. **分段 Protobuf 零拷贝解析**：在 [DanmakuService.swift](bili/Sources/Services/DanmakuService.swift) 新增 `DanmakuProtoBufferCursor`，`DanmakuSegmentProtobufParser` 直接基于 `UnsafePointer<UInt8>` 原地解析 `Data`（消除整段 `[UInt8]` 复制），先判别 `mode`（1...5）与时间戳后再解码 UTF-8 字符串，跳过不支持的高级模式弹幕文本分配。
+  5. **直播高密弹幕去正则与信号去重**：在 [LiveDanmakuService.swift](bili/Sources/Services/LiveDanmakuService.swift) 新增纯 UTF-8/UnicodeScalar 单遍扫描 `normalizedMessageText` 与 `sanitizeCommandIdentifier`（普通弹幕零分配）及原子递增序号替代 `UUID().uuidString`；在 [LiveDanmakuRenderStore.swift](bili/Sources/Features/Live/LiveDanmakuRenderStore.swift) 预分配数组容量并移除 `LiveDanmakuOverlayState` 中重复的 `store.$items` Combine 监听。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 402，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：
+    - `DanmakuSynchronizedLayerTests`：**40/40 通过，0 失败**（注：6 套件合并同进程跑时 `testStreamingPrewarmSurvivesRepeatedSchedulerTicksWithoutCancellingInFlightWork` 曾受前序用例后台网络重试抢占导致 2 秒 `.utility` 超时，单独复跑即 2.73s 内稳定通过）；
+    - `DanmakuParserConcurrencyTests`（4/4，含新增 `testZeroCopyProtobufParserSkipsUnsupportedModesAndMergesOverlappingSegmentsInOrder`）、`DanmakuSettingsTests`（6/6）、`LiveDanmakuRenderStoreTests`（16/16）、`LiveDanmakuServiceTests`（10/10，含新增 `testNormalizedMessageTextStripsHTMLTagsCollapsesWhitespaceAndPreservesUnclosedAngleBrackets`）、`VideoDanmakuSendingTests`（9/9）：**45/45 全部通过，0 失败**（6 组共 **85/85 通过**）。
+  - **真机安装（Build 403）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 403`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
+- **待真机验收**：真机高密点播跨分段、多弹幕及高活跃直播间的实际帧率/功耗表现待在 `RCe2027` 上复测确认。
