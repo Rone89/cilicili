@@ -268,11 +268,15 @@ import XCTest
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 466, height: 678),
                 safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)))
-        // iPhone Duo unfolded inner display (landscape uses twoColumnSplit with right-column horizontal toolbar)
-        XCTAssertFalse(
+        // iPhone Duo unfolded inner display (landscape vertical-bar mode also renders trailing rail)
+        XCTAssertTrue(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: CGSize(width: 951, height: 669),
                 safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84)))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+                containerSize: CGSize(width: 951, height: 669),
+                safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0)))
         // Standard iPhone portrait
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
@@ -941,8 +945,7 @@ import XCTest
             AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(
                 containerSize: CGSize(width: 393, height: 852),
                 safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)), 0)
-        // Duo folded cover matches horizontal bottom-bar symmetric margins even in vertical bar mode;
-        // unfolded inner portrait keeps trailing rail clearance when active.
+        // Duo cover and unfolded inner display match horizontal bottom-bar symmetric margins even in vertical bar mode.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
                 containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets,
@@ -958,7 +961,27 @@ import XCTest
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(
                 containerSize: CGSize(width: 669, height: 951), safeAreaInsets: duoFoldedInsets,
-                windowBoundsSize: CGSize(width: 669, height: 951), windowSafeAreaInsets: duoFoldedInsets), 84)
+                windowBoundsSize: CGSize(width: 669, height: 951), windowSafeAreaInsets: duoFoldedInsets), 0)
+        let innerLandscapeSafeWidth = AdaptiveLayoutPolicy.safeContentWidth(
+            containerSize: CGSize(width: 867, height: 669), safeAreaInsets: EdgeInsets(),
+            windowBoundsSize: CGSize(width: 951, height: 669),
+            windowSafeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84))
+        XCTAssertEqual(innerLandscapeSafeWidth, 951)
+        let innerLandscapeVerticalMetrics = HomeFeedLayoutMetrics(
+            mode: .doubleColumn, containerWidth: innerLandscapeSafeWidth, viewportHeight: 669,
+            horizontalSizeClass: .regular)
+        XCTAssertEqual(innerLandscapeVerticalMetrics.doubleColumns.count, 4)
+        XCTAssertEqual(innerLandscapeVerticalMetrics.feedHorizontalPadding, 28)
+        let innerPortraitSafeWidth = AdaptiveLayoutPolicy.safeContentWidth(
+            containerSize: CGSize(width: 585, height: 951), safeAreaInsets: EdgeInsets(),
+            windowBoundsSize: CGSize(width: 669, height: 951),
+            windowSafeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84))
+        XCTAssertEqual(innerPortraitSafeWidth, 669)
+        let innerPortraitVerticalMetrics = HomeFeedLayoutMetrics(
+            mode: .doubleColumn, containerWidth: innerPortraitSafeWidth, viewportHeight: 951,
+            horizontalSizeClass: .regular)
+        XCTAssertEqual(innerPortraitVerticalMetrics.doubleColumns.count, 3)
+        XCTAssertEqual(innerPortraitVerticalMetrics.feedHorizontalPadding, 24)
         // Independent outer/inner Duo bar axis resolution.
         XCTAssertTrue(
             AdaptiveLayoutPolicy.disablesDuoVerticalBar(
@@ -1183,6 +1206,14 @@ import XCTest
         XCTAssertFalse(duoInnerLandscape.usesInlineTopChrome)
         XCTAssertEqual(duoInnerLandscape.titleOffsetY, -50)
         XCTAssertEqual(duoInnerLandscape.extraTopSafeAreaPadding, 0)
+        let duoInnerLandscapeVertical = RootFloatingFeedTitleLayout.resolve(
+            containerSize: CGSize(width: 951, height: 669),
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0),
+            windowBoundsSize: CGSize(width: 951, height: 669),
+            windowSafeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84))
+        XCTAssertTrue(duoInnerLandscapeVertical.usesInlineTopChrome)
+        XCTAssertEqual(duoInnerLandscapeVertical.titleOffsetY, 0)
+        XCTAssertEqual(duoInnerLandscapeVertical.extraTopSafeAreaPadding, 48)
         let compactThinNavbar = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 844, height: 390),
             safeAreaInsets: EdgeInsets(top: 36, leading: 0, bottom: 21, trailing: 0))

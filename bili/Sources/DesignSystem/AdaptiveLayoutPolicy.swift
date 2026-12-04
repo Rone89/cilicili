@@ -188,7 +188,9 @@ nonisolated enum AdaptiveLayoutPolicy {
         guard containerSize.width > 0, containerSize.height > 0 else { return false }
         let maxHorizontalInset = max(safeAreaInsets.leading, safeAreaInsets.trailing)
         let minHorizontalInset = min(safeAreaInsets.leading, safeAreaInsets.trailing)
-        return containerSize.height > containerSize.width && maxHorizontalInset >= 50 && minHorizontalInset <= 16
+        let supportsVerticalBar =
+            containerSize.height > containerSize.width || min(containerSize.width, containerSize.height) >= 450
+        return supportsVerticalBar && maxHorizontalInset >= 50 && minHorizontalInset <= 16
     }
     @MainActor static func usesVerticalTrailingChromeRail(for window: UIWindow?) -> Bool {
         guard let window else { return false }
@@ -207,6 +209,10 @@ nonisolated enum AdaptiveLayoutPolicy {
     static func isDuoFoldedCoverDisplay(containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
         let minSide = min(containerSize.width, containerSize.height)
         return userInterfaceIdiom == .phone && minSide >= 450 && minSide < 540
+    }
+    static func isDuoDisplay(containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
+        isDuoFoldedCoverDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)
+            || isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)
     }
     @MainActor static func isDuoFoldedCoverDisplay(for window: UIWindow?) -> Bool {
         guard let window else { return false }
@@ -260,8 +266,8 @@ nonisolated enum AdaptiveLayoutPolicy {
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
         let referenceSize = windowBoundsSize ?? containerSize
-        if isDuoFoldedCoverDisplay(containerSize: referenceSize, userInterfaceIdiom: .phone) {
-            let effectiveWidth = containerSize.width >= 450 ? containerSize.width : referenceSize.width
+        if isDuoDisplay(containerSize: referenceSize, userInterfaceIdiom: .phone) {
+            let effectiveWidth = max(containerSize.width, referenceSize.width)
             let leading = max(safeAreaInsets.leading, windowSafeAreaInsets?.leading ?? 0, 0)
             return max(effectiveWidth - leading, 0)
         }
@@ -287,7 +293,7 @@ nonisolated enum AdaptiveLayoutPolicy {
         windowSafeAreaInsets: EdgeInsets? = nil
     ) -> CGFloat {
         let referenceSize = windowBoundsSize ?? containerSize
-        if isDuoFoldedCoverDisplay(containerSize: referenceSize, userInterfaceIdiom: .phone) {
+        if isDuoDisplay(containerSize: referenceSize, userInterfaceIdiom: .phone) {
             return 0
         }
         let hasVerticalRail =
@@ -419,8 +425,9 @@ extension EnvironmentValues {
 
 private struct DuoCoverFullWidthContainerModifier: ViewModifier {
     @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @ViewBuilder func body(content: Content) -> some View {
-        if isDuoFoldedCoverDisplay {
+        if isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay {
             content.contentMargins(.trailing, 0, for: .scrollContent)
                 .ignoresSafeArea(.container, edges: .trailing)
         } else {

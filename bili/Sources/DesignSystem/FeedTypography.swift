@@ -206,6 +206,7 @@ private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
     nonisolated private struct Metrics: Equatable, Sendable { let leadingMargin, trailingChromeClearance: CGFloat }
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @State private var metrics: Metrics?
     let baseInset: CGFloat?
     let maxContentWidth: CGFloat
@@ -213,6 +214,7 @@ private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
         let sizeClass = horizontalSizeClass
         let explicitBaseInset = baseInset
         let maxContentWidth = maxContentWidth
+        let isDuoFullWidthDisplay = isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay
         let leadingMargin = metrics?.leadingMargin ?? explicitBaseInset ?? LibraryStore.standardPageHorizontalInset
         let trailingChromeClearance = metrics?.trailingChromeClearance ?? 0
         let styled = content.onGeometryChange(for: Metrics.self) { proxy in
@@ -227,10 +229,10 @@ private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
         }.contentMargins(.leading, leadingMargin, for: .scrollContent).contentMargins(
             .trailing, leadingMargin + trailingChromeClearance, for: .scrollContent
         ).background {
-            DuoCoverTrailingSafeAreaNeutralizer(isActive: isDuoFoldedCoverDisplay)
+            DuoCoverTrailingSafeAreaNeutralizer(isActive: isDuoFullWidthDisplay)
                 .frame(width: 0, height: 0).allowsHitTesting(false)
         }
-        if isDuoFoldedCoverDisplay {
+        if isDuoFullWidthDisplay {
             styled.ignoresSafeArea(.container, edges: .trailing)
         } else {
             styled

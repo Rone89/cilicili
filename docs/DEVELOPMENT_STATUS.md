@@ -6907,3 +6907,14 @@
 
 - **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `a62ae60f`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (384)`（6 个配置同步）。随本提交本地保存，未推送远端。
 - **模拟器编译与安装**：复用主仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 编译面向 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1）的 Debug 包（`** BUILD SUCCEEDED **`），已原位安装核验版本 `2.0.1 (384)` 并正常拉起 `cc.bili`（PID `7081`）。
+
+## 2026-12-04 iPhone Duo 内屏右侧竖栏全宽 4 列对齐与安装（Build 386）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `f856570f`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (386)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增 `isDuoDisplay` 统合外屏与展开内屏全宽策略：`safeContentWidth` 在 Duo 展开内屏横屏（`951×669pt`）与竖屏（`669×951pt`）开启右侧竖栏时同样解析为整屏全宽、`duoFoldedContentMarginsTrailingClearance` 返回 `0`，`DuoCoverFullWidthContainerModifier` 对内屏同步生效（控件直接悬浮覆盖在最右侧卡片上方、不再预留右侧空白轨道），使内屏横屏保持 **4 列**、竖屏保持 **3 列**，与底部横栏模式列数完全一致；同时更新 `usesVerticalTrailingChromeRail` 放行 `minSide >= 450` 的横屏竖栏检测，确保内屏横屏右侧竖栏下「推荐」大标题正常居中/对齐左上角不裁切。
+  - 在 [FeedTypography.swift](bili/Sources/DesignSystem/FeedTypography.swift) 的 `StandardPageHorizontalContentMarginsModifier` 同步为 Duo 展开内屏启用右侧安全区中和与全宽对称边距。
+- **已验证（本地模拟器）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 385，共享 `Xcode-27` 缓存）**：更新并新增 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 断言（覆盖内屏横屏竖栏检测、全宽 `951pt` / `4 列` 与内屏竖屏 `669pt` / `3 列`、横屏竖栏顶栏 `usesInlineTopChrome`），连同 `FeedChromeTitleStateTests` 全部通过（`** TEST SUCCEEDED **`）。
+  - **iPhone Duo 模拟器实拍与安装（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 386）**：保留用户当前横屏右侧竖栏设置编译安装并拉起 `cc.bili`（PID `10565`），截取内屏（`2853×2007`px / `951×669pt`）首页画面确认已完整呈现 **4 列**全宽排布（左右对称 `28pt` 边距）、右侧竖栏悬浮覆盖在最右列上方且「推荐」标题正常显示。
+- **待真机验收**：真机折叠屏展开态横竖屏切换与全页面竖栏交互仍待真机验收。
