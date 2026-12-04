@@ -7026,3 +7026,15 @@
     - `DanmakuParserConcurrencyTests`（4/4，含新增 `testZeroCopyProtobufParserSkipsUnsupportedModesAndMergesOverlappingSegmentsInOrder`）、`DanmakuSettingsTests`（6/6）、`LiveDanmakuRenderStoreTests`（16/16）、`LiveDanmakuServiceTests`（10/10，含新增 `testNormalizedMessageTextStripsHTMLTagsCollapsesWhitespaceAndPreservesUnclosedAngleBrackets`）、`VideoDanmakuSendingTests`（9/9）：**45/45 全部通过，0 失败**（6 组共 **85/85 通过**）。
   - **真机安装（Build 403）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 403`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
 - **待真机验收**：真机高密点播跨分段、多弹幕及高活跃直播间的实际帧率/功耗表现待在 `RCe2027` 上复测确认。
+
+## 2026-12-05 弹幕稳定性专项巡检与高密弹幕墙压测工具（Build 405）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `c16fa622`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (404)`，真机安装版本 `2.0.1 (405)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **零开销渲染遥测输出**：在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 暴露 `DanmakuRendererTelemetrySnapshot`（活跃同屏数、图层池数、待调度数、轨道限流数、累计上屏数、主线程同步光栅化兜底数、后台预热数、重同步次数），并在挂载到窗口时向 `DanmakuStabilityInspector` 注册弱引用（未巡检时零额外 CPU/Timer 开销）。
+  2. **弹幕稳定性巡检引擎与合成高密压测**：新建 [DanmakuStabilityDiagnostics.swift](bili/Sources/Features/Player/DanmakuStabilityDiagnostics.swift)，提供 4 种模式（`真实视频巡检 60秒`、`长时稳定性巡检 3分钟`、`持续自由巡检`、`高密弹幕墙基准压测 60秒 · 22条/秒不限同屏`）；实时采样 `CADisplayLink`（统计平均/最低窗口帧率、P95/P99/max 帧耗时、微掉帧 `>1.5x`、明显卡顿 `>34ms`、停顿 `>250ms` 与卡顿耗时占比 ‰）、缓存命中率与温控/内存水位，每 5 秒输出一条窗口明细并在结束时给出 `PASS / WARN / FAIL` 结论，支持持久化与一键复制带 JSON 的完整报告。
+  3. **全场景入口与悬浮胶囊**：在 [VideoDetailDanmakuOverlayAndSettings.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift) 接入 `DanmakuStabilityStressStore` 压测数据源；在 [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 挂载右上角 `DanmakuStabilityFloatingHUD`（巡检中实时显示耗时/FPS/同屏数/命中率/卡顿数与结束钮，完成后弹出复制报告横幅）；在 [VideoDetailPlaybackSettingsMenu.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift) 横竖屏「播放设置」与 [MinePlaybackSettingsView.swift](bili/Sources/Features/Mine/MinePlaybackSettingsView.swift) 开发者诊断中统一接入入口，并在 [PlaybackRecoveryTestRunner.swift](bili/Sources/Features/Player/PlaybackRecoveryTestRunner.swift) 5 秒日志中附带 `dmActive / dmSyncRaster / dmPrewarm`。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 404，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：新增 [DanmakuStabilityDiagnosticsTests.swift](biliTests/DanmakuStabilityDiagnosticsTests.swift)（2/2）与 `DanmakuSynchronizedLayerTests`（40/40），共计 **42/42 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机安装（Build 405）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 405`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；因设备当时处于锁屏状态，自动拉起报 `Locked`，App 已完整安装，解锁后直接打开即可）。
+- **待真机验收**：真机上运行「60秒/3分钟真实视频巡检」与「高密弹幕墙压测」后导出报告复查实际帧率与缓存命中率表现。

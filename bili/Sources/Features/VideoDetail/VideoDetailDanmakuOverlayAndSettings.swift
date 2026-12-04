@@ -305,17 +305,23 @@ private struct VideoDetailDanmakuOverlayBody: View {
     let isLayoutTransitioning: Bool
     let onPlaybackTime: (TimeInterval, Bool) -> Void
     @StateObject private var state = VideoDetailDanmakuOverlayState()
+    @ObservedObject private var stressStore = DanmakuStabilityStressStore.shared
     var body: some View {
         let snapshot = state.snapshot
-        let visible =
-            snapshot.isEnabled && (usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait)
-            && !snapshot.isPictureInPictureActive
+        let stressOverlay = stressStore.activeOverlay
+        let effectiveItems = stressOverlay?.items ?? snapshot.items
+        let effectiveRevision = stressOverlay?.revision ?? snapshot.itemsRevision
+        let effectiveSettings = stressOverlay?.settings ?? snapshot.settings
+        let visible = stressOverlay != nil
+            ? !snapshot.isPictureInPictureActive
+            : (snapshot.isEnabled && (usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait)
+                && !snapshot.isPictureInPictureActive)
         DanmakuOverlayView(
-            items: snapshot.items, itemsRevision: snapshot.itemsRevision, currentTime: clock.currentTime,
+            items: effectiveItems, itemsRevision: effectiveRevision, currentTime: clock.currentTime,
             isPlaying: snapshot.isPlaying, playbackRate: snapshot.playbackRate, isEnabled: visible,
             hasPresentedPlayback: snapshot.hasPresentedPlayback,
             isLoadShedding: snapshot.isLoadShedding || PlaybackDiagnosticsExperiment.forceDanmakuLoadShedding,
-            settings: snapshot.settings, topInset: (usesLandscapePlaybackChrome ? 0 : 8) + max(0, additionalTopInset),
+            settings: effectiveSettings, topInset: (usesLandscapePlaybackChrome ? 0 : 8) + max(0, additionalTopInset),
             bottomInset: (usesLandscapePlaybackChrome ? 84 : 54) + max(0, additionalBottomInset),
             isLayoutTransitioning: isLayoutTransitioning, playbackClock: clock, onPlaybackTime: onPlaybackTime,
             clockMode: .avPlayer, syncPlayer: playerViewModel.danmakuSyncPlayer, logicalCanvasSize: logicalCanvasSize,

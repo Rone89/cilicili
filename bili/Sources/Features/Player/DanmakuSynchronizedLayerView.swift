@@ -4,6 +4,17 @@ import OSLog
 import UIKit
 import os
 
+nonisolated struct DanmakuRendererTelemetrySnapshot: Sendable, Equatable, Codable {
+    var activeCount = 0
+    var pooledCount = 0
+    var pendingCount = 0
+    var deferredBusyCount = 0
+    var totalPlacedCount = 0
+    var syncRasterizationCount = 0
+    var backgroundPrewarmCount = 0
+    var resyncCount = 0
+}
+
 struct DanmakuSyncLaneAllocator {
     private(set) var scrollingFreeAt: [Double]
     private(set) var topFreeAt: [Double]
@@ -262,7 +273,21 @@ enum DanmakuSharedTextGlyphCache {
     var activeDanmakuCount: Int { activeEntries.count }
     var pooledLayerCount: Int { layerPool.count }
     private(set) var debugSynchronousTextRasterizationCount = 0
+    private(set) var debugPlacedBulletCount = 0
+    private(set) var debugLastPassBusyCount = 0
+    private(set) var debugResyncCount = 0
     var debugBackgroundPrewarmRasterizationCount: Int { backgroundPrewarmCountLock.withLock { $0 } }
+    var telemetrySnapshot: DanmakuRendererTelemetrySnapshot {
+        DanmakuRendererTelemetrySnapshot(
+            activeCount: activeEntries.count,
+            pooledCount: layerPool.count,
+            pendingCount: debugPendingDanmakuCount,
+            deferredBusyCount: debugLastPassBusyCount,
+            totalPlacedCount: debugPlacedBulletCount,
+            syncRasterizationCount: debugSynchronousTextRasterizationCount,
+            backgroundPrewarmCount: debugBackgroundPrewarmRasterizationCount,
+            resyncCount: debugResyncCount)
+    }
     var debugContainerAllowsGroupOpacity: Bool? { containerLayer?.allowsGroupOpacity }
     var debugTimelineAllowsGroupOpacity: Bool? { activeTimelineLayer?.allowsGroupOpacity }
     var debugFirstActiveBulletSublayerCount: Int? { activeEntries.first.map { $0.layer.sublayers?.count ?? 0 } }
@@ -333,6 +358,11 @@ enum DanmakuSharedTextGlyphCache {
     required init?(coder: NSCoder) { nil }
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil {
+            DanmakuStabilityInspector.shared.registerRenderer(self)
+        } else {
+            DanmakuStabilityInspector.shared.unregisterRenderer(self)
+        }
         updateRenderingActivity()
     }
     private var resolvedDisplayScale: CGFloat {
@@ -519,6 +549,7 @@ enum DanmakuSharedTextGlyphCache {
         if !transitioning { relayoutActiveEntriesForGeometryChange() }
     }
     func stop() {
+        DanmakuStabilityInspector.shared.unregisterRenderer(self)
         lastAppliedItemsRevision = nil
         hasStandaloneTimeAnchor = false
         cancelEmoteLoads()
@@ -766,6 +797,7 @@ enum DanmakuSharedTextGlyphCache {
     }
     private func resynchronizePresentation(at explicitTime: Double? = nil) {
         guard activeTimelineLayer != nil, bounds.width > 0, bounds.height > 0 else { return }
+        debugResyncCount &+= 1
         let now = explicitTime ?? resolvedPlaybackTime()
         materializedAheadIds.removeAll()
         lastObservedPlaybackTime = now
@@ -790,6 +822,7 @@ enum DanmakuSharedTextGlyphCache {
             Self.insertSortedStart(entry.startTime, into: &scratchRollingStarts)
         }
         var firstBusyIndex: Int?
+        var busyInPass = 0
         var index = cursor
         while index < sortedItems.count, sortedItems[index].time <= horizon {
             let outcome = scheduleItem(
@@ -797,9 +830,13 @@ enum DanmakuSharedTextGlyphCache {
                 frameRateRange: frameRateRange, currentTime: currentTime,
                 horizon: horizon, maximumActiveCount: maximumActiveCount,
                 sortedActiveRollingStarts: &scratchRollingStarts)
-            if outcome == .busy, firstBusyIndex == nil { firstBusyIndex = index }
+            if outcome == .busy {
+                busyInPass += 1
+                if firstBusyIndex == nil { firstBusyIndex = index }
+            }
             index += 1
         }
+        debugLastPassBusyCount = busyInPass
         cursor = firstBusyIndex ?? min(index, sortedItems.count)
         prewarmUpcomingTextCache(
             after: horizon, through: currentTime + Self.prewarmLookAhead, configuration: configuration)
@@ -863,6 +900,7 @@ enum DanmakuSharedTextGlyphCache {
         let bulletLayer = dequeueLayer()
         bulletLayer.configure(image: cached.image, size: cached.size, contentsScale: resolvedDisplayScale)
         containerLayer.addSublayer(bulletLayer)
+        debugPlacedBulletCount &+= 1
         configureAnimations(on: bulletLayer, bulletSize: cached.size, mode: mode, lane: lane, parameters: parameters,
             frameRateRange: frameRateRange, startTime: effectiveStart, duration: duration)
         activeEntries.append(SyncActiveEntry(
@@ -1003,6 +1041,7 @@ enum DanmakuSharedTextGlyphCache {
         defer { CATransaction.commit() }
         for entry in activeEntries { recycleLayer(entry.layer) }
         activeEntries.removeAll()
+        debugLastPassBusyCount = 0
         lastRemappedParameters = nil
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, layoutParameters?.scrollLaneCount ?? 14))
     }

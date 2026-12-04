@@ -140,6 +140,7 @@ import os
         let networkSnapshot = networkSnapshotProvider?()
         let downloadedBytes = max((networkSnapshot?.bytes ?? 0) - lastNetworkBytes, 0)
         if let networkSnapshot { lastNetworkBytes = networkSnapshot.bytes }
+        let dmTelemetry = DanmakuStabilityInspector.shared.currentTelemetrySnapshot()
         let message = "hdrPlaybackHitch q=\(context.quality.map(String.init) ?? "-") range=\(context.dynamicRange)"
             + " fps=\(String(format: "%.1f", framesPerSecond)) frames=\(count) longGaps=\(longGapCount)"
             + " avgMs=\(String(format: "%.1f", averageMilliseconds))"
@@ -148,6 +149,7 @@ import os
             + " edr=\(edrHeadroom) potentialEDR=\(potentialEDRHeadroom) dlBytes=\(downloadedBytes)"
             + " netActive=\(networkSnapshot?.active ?? -1) netPeak=\(networkSnapshot?.peak ?? -1)"
             + " danmaku=\(danmakuItemCount) danmakuOn=\(danmakuEnabled) phase=\(selfTestPhase)"
+            + " dmActive=\(dmTelemetry.activeCount) dmSyncRaster=\(dmTelemetry.syncRasterizationCount) dmPrewarm=\(dmTelemetry.backgroundPrewarmCount)"
             + " memMB=\(availableMemoryMegabytes()) thermal=\(thermalTitle(ProcessInfo.processInfo.thermalState))"
         PlayerMetricsLog.record(.playbackHitch, metricsID: context.metricsID, message: message)
         resetWindow(at: timestamp)

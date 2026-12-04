@@ -283,6 +283,12 @@ struct MinePlaybackSettingsView: View {
             } label: {
                 PlainSettingsNavigationRow(title: "自动恢复测试报告", subtitle: "查看并复制最近一轮自动测试结果")
             }
+            NavigationLink {
+                DanmakuStabilityDiagnosticsPage().navigationTitle("弹幕稳定性巡检报告")
+                    .navigationBarTitleDisplayMode(.inline).bottomBarBackButton()
+            } label: {
+                PlainSettingsNavigationRow(title: "弹幕稳定性巡检报告", subtitle: "查看并复制最近一轮弹幕帧率、预热命中率与压测结果")
+            }
             ForEach(Array(PlaybackPerformanceTestVideo.fixedSamples.enumerated()), id: \.element.id) { index, video in
                 NavigationLink {
                     PlaybackPerformanceTestVideoView(testVideo: video).bottomBarBackButton()

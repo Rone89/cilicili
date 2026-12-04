@@ -2183,6 +2183,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                                 metricsID: rotationReportMetricsID, contentInsets: videoInsets
                             ).zIndex(8.5)
                         }
+                        DanmakuStabilityFloatingHUD(contentInsets: videoInsets, isLandscape: isLandscape).zIndex(8.6)
                         if isLandscape, isMoreControlsPresented {
                             SurfaceOnlyLandscapeMoreControlsOverlay(
                                 detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,

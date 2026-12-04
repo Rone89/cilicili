@@ -958,7 +958,7 @@ private struct SurfaceOnlyDanmakuSettingsPage: View {
 }
 
 private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
-    case quality, audio, queue, sleepTimer, danmaku, diagnosticsAndInfo, recoveryTest
+    case quality, audio, queue, sleepTimer, danmaku, danmakuStability, diagnosticsAndInfo, recoveryTest
     var id: Self { self }
     var title: String {
         switch self {
@@ -967,6 +967,7 @@ private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
         case .queue: "播放列表"
         case .sleepTimer: "定时关闭"
         case .danmaku: "弹幕设置"
+        case .danmakuStability: "弹幕稳定性巡检"
         case .diagnosticsAndInfo: "解码与播放信息"
         case .recoveryTest: "自动恢复测试"
         }
@@ -997,6 +998,10 @@ private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
         let page = SurfaceOnlyDanmakuSettingsPage(
             detailViewModel: detailViewModel, toggleDanmaku: onToggleDanmaku, usesLandscapePanel: usesLandscapePanel)
         if usesLandscapePanel { page.scrollContentBackground(.hidden) } else { page }
+    case .danmakuStability:
+        DanmakuStabilityDiagnosticsPage(
+            detailViewModel: detailViewModel, playerViewModel: viewModel,
+            usesLandscapePanel: usesLandscapePanel, onStartAutoClose: closeSheet)
     case .diagnosticsAndInfo:
         SurfaceOnlyPlaybackDiagnosticsAndInfoPage(
             detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
@@ -1081,6 +1086,11 @@ struct SurfaceOnlyMoreControlsSheet: View {
                     }
                 }
                 Section {
+                    if !detailViewModel.isVideoListenModeEnabled {
+                        NavigationLink(value: SurfaceOnlySettingsSubpage.danmakuStability) {
+                            Label("弹幕稳定性巡检", systemImage: "gauge.with.dots.needle.67percent")
+                        }.accessibilityIdentifier("danmaku.stability.open")
+                    }
                     if showsRecoveryTestEntry && !detailViewModel.isVideoListenModeEnabled {
                         NavigationLink(value: SurfaceOnlySettingsSubpage.recoveryTest) {
                             Label("自动恢复测试", systemImage: "testtube.2")
@@ -1251,6 +1261,14 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     }
                 }.surfaceOnlyLandscapeGlassGroup()
                 VStack(spacing: 0) {
+                    if !detailViewModel.isVideoListenModeEnabled {
+                        SurfaceOnlyLandscapeMenuRow(
+                            title: "弹幕稳定性巡检", systemImage: "gauge.with.dots.needle.67percent",
+                            accessory: DanmakuStabilityInspector.shared.isRunning ? "巡检中" : nil,
+                            showsChevron: true
+                        ) { subpage = .danmakuStability }
+                        Divider().padding(.leading, 44)
+                    }
                     SurfaceOnlyLandscapeMenuRow(
                         title: "解码与播放信息", systemImage: "cpu",
                         accessory: PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
