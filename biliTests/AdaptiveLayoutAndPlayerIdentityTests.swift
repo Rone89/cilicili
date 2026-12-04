@@ -1371,4 +1371,39 @@ import XCTest
             AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
                 containerSize: CGSize(width: 1180, height: 820), userInterfaceIdiom: .pad))
     }
+    func testDuoTrailingSafeAreaAdditionalInsetTracksVerticalRailAndResetsOnHorizontal() {
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
+                hostSafeAreaRight: 84, hostAdditionalRight: 0, parentSafeAreaRight: 84), -84, accuracy: 0.1)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
+                hostSafeAreaRight: 0, hostAdditionalRight: -84, parentSafeAreaRight: 84), -84, accuracy: 0.1)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
+                hostSafeAreaRight: 0, hostAdditionalRight: -84, parentSafeAreaRight: 0), 0, accuracy: 0.1)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
+                hostSafeAreaRight: 0, hostAdditionalRight: 0, parentSafeAreaRight: 0), 0, accuracy: 0.1)
+    }
+    @MainActor func testDuoCoverTrailingSafeAreaCoordinatorReferenceCountsSharedHost() {
+        final class TokenBox {}
+        let host = UIViewController()
+        let nav = UINavigationController(rootViewController: host)
+        nav.loadViewIfNeeded()
+        host.loadViewIfNeeded()
+        let boxA = TokenBox()
+        let boxB = TokenBox()
+        let tokenA = ObjectIdentifier(boxA)
+        let tokenB = ObjectIdentifier(boxB)
+        DuoCoverTrailingSafeAreaCoordinator.activate(token: tokenA, host: host, parentSafeAreaRight: 84)
+        DuoCoverTrailingSafeAreaCoordinator.activate(token: tokenB, host: host, parentSafeAreaRight: 84)
+        XCTAssertEqual(host.additionalSafeAreaInsets.right, -84, accuracy: 0.1)
+        XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 2)
+        DuoCoverTrailingSafeAreaCoordinator.deactivate(token: tokenA, host: host)
+        XCTAssertEqual(host.additionalSafeAreaInsets.right, -84, accuracy: 0.1)
+        XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 1)
+        DuoCoverTrailingSafeAreaCoordinator.deactivate(token: tokenB, host: host)
+        XCTAssertEqual(host.additionalSafeAreaInsets.right, 0, accuracy: 0.1)
+        XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 0)
+    }
 }

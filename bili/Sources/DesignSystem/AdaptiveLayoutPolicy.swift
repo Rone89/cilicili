@@ -312,6 +312,15 @@ nonisolated enum AdaptiveLayoutPolicy {
     @MainActor static func safeContentSize(for geometry: GeometryProxy) -> CGSize {
         CGSize(width: safeContentWidth(for: geometry).rounded(.down), height: geometry.size.height)
     }
+    static func duoTrailingSafeAreaAdditionalInset(
+        hostSafeAreaRight: CGFloat, hostAdditionalRight: CGFloat, parentSafeAreaRight: CGFloat
+    ) -> CGFloat {
+        let baseRight =
+            hostSafeAreaRight > 0.5
+            ? max(0, hostSafeAreaRight - hostAdditionalRight)
+            : max(0, parentSafeAreaRight)
+        return baseRight > 0.5 ? -baseRight : 0
+    }
     static func duoFoldedTrailingChromeClearance(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
         windowSafeAreaInsets: EdgeInsets? = nil
@@ -455,15 +464,133 @@ extension EnvironmentValues {
     var usesDuoVerticalBar: Bool { isDuoVerticalBarSupported && !disablesDuoVerticalBar }
 }
 
+@MainActor enum DuoCoverTrailingSafeAreaCoordinator {
+    private static var activeTokensByHost: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+    static func activate(
+        token: ObjectIdentifier, host: UIViewController, parentSafeAreaRight: CGFloat
+    ) {
+        let hostID = ObjectIdentifier(host)
+        var tokens = activeTokensByHost[hostID] ?? []
+        tokens.insert(token)
+        activeTokensByHost[hostID] = tokens
+        let desiredRight = AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
+            hostSafeAreaRight: host.view.safeAreaInsets.right,
+            hostAdditionalRight: host.additionalSafeAreaInsets.right,
+            parentSafeAreaRight: parentSafeAreaRight)
+        if abs(host.additionalSafeAreaInsets.right - desiredRight) > 0.5 {
+            host.additionalSafeAreaInsets.right = desiredRight
+        }
+    }
+    static func deactivate(token: ObjectIdentifier, host: UIViewController) {
+        let hostID = ObjectIdentifier(host)
+        guard var tokens = activeTokensByHost[hostID] else { return }
+        tokens.remove(token)
+        if tokens.isEmpty {
+            activeTokensByHost.removeValue(forKey: hostID)
+            if abs(host.additionalSafeAreaInsets.right) > 0.5 {
+                host.additionalSafeAreaInsets.right = 0
+            }
+        } else {
+            activeTokensByHost[hostID] = tokens
+        }
+    }
+    static func activeTokenCount(for host: UIViewController) -> Int {
+        activeTokensByHost[ObjectIdentifier(host)]?.count ?? 0
+    }
+}
+
+struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
+    let isActive: Bool
+    func makeUIViewController(context _: Context) -> Controller { Controller(isActive: isActive) }
+    func updateUIViewController(_ uiViewController: Controller, context _: Context) {
+        uiViewController.update(isActive: isActive)
+    }
+    final class Controller: UIViewController {
+        private var isActive: Bool
+        private weak var adjustedHost: UIViewController?
+        init(isActive: Bool) {
+            self.isActive = isActive
+            super.init(nibName: nil, bundle: nil)
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            reconcile()
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            reconcile()
+        }
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            reconcile()
+        }
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
+            reconcile()
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            restoreIfNeeded()
+        }
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil { restoreIfNeeded() } else { reconcile() }
+        }
+        func update(isActive: Bool) {
+            self.isActive = isActive
+            if isActive {
+                if view.window != nil { reconcile() }
+            } else {
+                reconcile()
+            }
+        }
+        private func navigationChildHost() -> UIViewController? {
+            var cursor: UIViewController? = self
+            while let current = cursor {
+                if current.parent is UINavigationController { return current }
+                cursor = current.parent
+            }
+            return nil
+        }
+        private func reconcile() {
+            guard isActive, view.window != nil, let host = navigationChildHost() else {
+                restoreIfNeeded()
+                return
+            }
+            if let previousHost = adjustedHost, previousHost !== host {
+                DuoCoverTrailingSafeAreaCoordinator.deactivate(token: ObjectIdentifier(self), host: previousHost)
+                adjustedHost = nil
+            }
+            let parentRight = max(host.parent?.view.safeAreaInsets.right ?? 0, view.window?.safeAreaInsets.right ?? 0)
+            DuoCoverTrailingSafeAreaCoordinator.activate(
+                token: ObjectIdentifier(self), host: host, parentSafeAreaRight: parentRight)
+            adjustedHost = host
+        }
+        private func restoreIfNeeded() {
+            guard let host = adjustedHost else { return }
+            DuoCoverTrailingSafeAreaCoordinator.deactivate(token: ObjectIdentifier(self), host: host)
+            adjustedHost = nil
+        }
+    }
+}
+
 private struct DuoCoverFullWidthContainerModifier: ViewModifier {
     @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @ViewBuilder func body(content: Content) -> some View {
-        if isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay {
-            content.contentMargins(.trailing, 0, for: .scrollContent)
+        let isDuoFullWidthDisplay = isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay
+        let base = content.background {
+            DuoCoverTrailingSafeAreaNeutralizer(isActive: isDuoFullWidthDisplay)
+                .frame(width: 0, height: 0).allowsHitTesting(false)
+        }
+        if isDuoFullWidthDisplay {
+            base.contentMargins(.trailing, 0, for: .scrollContent)
                 .ignoresSafeArea(.container, edges: .trailing)
         } else {
-            content
+            base
         }
     }
 }

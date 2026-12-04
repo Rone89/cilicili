@@ -6964,3 +6964,19 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 393，共享 `Xcode-27` 缓存）**：运行 `AdaptiveLayoutAndPlayerIdentityTests` 与 `FeedChromeTitleStateTests`（跳过无关既有评论线程时序用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`），**33/33 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **iPhone Duo 模拟器实拍与安装（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 394）**：安装并启动 UP 主空间页（`--start-uploader-mid 2`，当前外屏活动），实拍确认顶部导航栏左上角已无返回按钮，底部工具栏最左侧清晰呈现 `<` 返回按钮并与「主页 / 动态 / 投稿」分段选择器协调共存；已恢复前台停留在首页。
 - **待真机验收**：真机各二/三级页面底部返回按钮点按、长按历史菜单及侧滑返回手势仍待真机全路径手测。
+
+## 2026-12-04 修复 Duo 外屏右侧竖向 TabBar 下动态页横向溢出与详情竖栏工具栏（Build 397）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `ae5ad57a`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (397)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **共享引用计数右侧安全区中和器修复全宽容器左移裁切**：
+     - 实测 Duo 外屏竖栏（`466×678pt`）下 `UINavigationController` 子宿主 `HostingView` 存在 `safeAreaInsets.right = 84pt`，仅靠 `.ignoresSafeArea(.container, edges: .trailing)` 会导致 `PlatformContainer` / `HostingScrollView` 在 `[0..382]` 居中后再向右拉满，变成 `(-42.0, 0.0, 508.0, 678.0)` 并将左侧裁切 `42pt`。
+     - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增可单测纯函数 `duoTrailingSafeAreaAdditionalInset`、引用计数的 `DuoCoverTrailingSafeAreaCoordinator` 与共享 `DuoCoverTrailingSafeAreaNeutralizer`，并直接挂载进 `DuoCoverFullWidthContainerModifier`；移除 [FeedTypography.swift](bili/Sources/DesignSystem/FeedTypography.swift) 中重复的私有 `DuoCoverTrailingSafeAreaNeutralizer`，避免嵌套全宽容器与边距修饰器互相覆盖或过早清零。
+  2. **动态/专栏详情底部交互栏竖栏紧凑化**：
+     - 在 [ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift) 的 `DetailBottomInteractionToolbar` 中接入 `@Environment(\.usesDuoVerticalBar)`，竖栏模式下将评论（`square.and.pencil`）与点赞（`hand.thumbsup`）切换为紧凑纯图标样式并归组在右侧竖栏，消除 `<` 返回钮悬空与底栏拆分。
+- **已验证（本地模拟器）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 396，共享 `Xcode-27` 缓存）**：新增 `testDuoTrailingSafeAreaAdditionalInsetTracksVerticalRailAndResetsOnHorizontal` 与 `testDuoCoverTrailingSafeAreaCoordinatorReferenceCountsSharedHost` 后运行 `AdaptiveLayoutAndPlayerIdentityTests`（跳过既有无关时序用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`），全部通过（`** TEST SUCCEEDED **`）。
+  - **iPhone Duo 模拟器实拍与 `lldb` 结构校验（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 397）**：
+    - 外屏竖栏下以 `--start-tab dynamic` 拉起并实拍，`lldb` 验证 `HostingView.safeAreaInsets.right == 0.0`、`PlatformContainer` 与 `HostingScrollView` 边界均为 `(0.0, 0.0, 466.0, 678.0)`（`(-42.0, 0.0, 508.0, 678.0)` 完全消除），横向关注条严格对齐 `(16.0, ..., 434.0, ...)`；
+    - 以 `--ui-test-fixture dynamicDetail --ui-test-root-tab-shell --ui-test-auto-open-dynamic-detail` 实拍外屏详情页确认无左侧裁切，并保持模拟器停留在正式入口 `--start-tab dynamic`。
+- **待真机/实交互验收**：受本地代理网络超时限制，动态卡片实时拉取后的真机点入详情页及 `usesDuoVerticalBar == true` 下四颗紧凑图标同列排布仍待真机联网复验。

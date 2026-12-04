@@ -552,6 +552,7 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
     @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let idPrefix: String
     let initialIsLiked: Bool
     let initialLikeCount, commentCount: Int
@@ -587,22 +588,40 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
         DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount)
     }
     @ToolbarContentBuilder var body: some ToolbarContent {
-        ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
-        ToolbarSpacer(.fixed, placement: .bottomBar)
-        ToolbarItem(placement: .bottomBar) { commentButton }
-        ToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItemGroup(placement: .bottomBar) {
-            likeButton
-            shareContent()
+        if usesDuoVerticalBar {
+            ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItemGroup(placement: .bottomBar) {
+                commentButton
+                likeButton
+                shareContent()
+            }
+        } else {
+            ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
+            ToolbarSpacer(.fixed, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) { commentButton }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItemGroup(placement: .bottomBar) {
+                likeButton
+                shareContent()
+            }
         }
     }
     @ViewBuilder private var commentButton: some View {
-        let base = Button(action: openComment) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: "square.and.pencil").font(.body)
-                Text("发一条友善的电波…").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-            }.padding(.horizontal, 8)
-        }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary).buttonBorderShape(.capsule)
+        let base = Group {
+            if usesDuoVerticalBar {
+                Button(action: openComment) {
+                    Image(systemName: "square.and.pencil").font(.body)
+                }
+            } else {
+                Button(action: openComment) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "square.and.pencil").font(.body)
+                        Text("发一条友善的电波…").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }.padding(.horizontal, 8)
+                }.buttonBorderShape(.capsule)
+            }
+        }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
             .accessibilityLabel("评论").accessibilityValue("共 \(commentCount) 条").accessibilityIdentifier(
                 "\(idPrefix).comment"
             ).disabled(!canComment)
@@ -610,14 +629,19 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
     }
     @ViewBuilder private var likeButton: some View {
         let base = Button(action: toggleLike) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if usesDuoVerticalBar {
                 Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(.body).symbolEffect(
                     .bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
-                if likeState.likeCount > 0 {
-                    Text(BiliFormatters.compactCount(likeState.likeCount)).font(.subheadline.weight(.medium))
-                        .monospacedDigit().contentTransition(.numericText(value: Double(likeState.likeCount)))
-                }
-            }.padding(.horizontal, 4)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(.body).symbolEffect(
+                        .bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
+                    if likeState.likeCount > 0 {
+                        Text(BiliFormatters.compactCount(likeState.likeCount)).font(.subheadline.weight(.medium))
+                            .monospacedDigit().contentTransition(.numericText(value: Double(likeState.likeCount)))
+                    }
+                }.padding(.horizontal, 4)
+            }
         }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary).disabled(
             isMutatingLike || !canLike
         ).accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞").accessibilityValue(
