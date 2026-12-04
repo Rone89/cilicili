@@ -6998,3 +6998,15 @@
 - **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `41155eae`），版本递增至 `2.0.1 (399)`（6 个配置同步）。
 - **已验证（本地构建与真机安装）**：
   - 使用共享 `Xcode-27` 缓存编译 `Release-iphoneos` 产物（`BUILD SUCCEEDED`，`CFBundleVersion = 399`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至已连接测试真机 `RCe2027`（iPhone 18 Pro Max，UDID `00008160-001C311028434036`，Bundle ID `app.bamboo2779.brussels691`）。
+
+## 2026-12-04 修复真机纯文本弹幕发糊（CoreText 黑色细描边 + 物理像素对齐，Build 401）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `b8b38a65`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (400)`，真机安装版本 `2.0.1 (401)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **问题根因与已实现修复**：
+  1. **修复 `CTLineDraw` 白色误描边**：`Build 398/399` 在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 引入 `rasterizePlainTextCoreText` 时，`NSAttributedString` 携带 `.foregroundColor = 白色` 但未设置 `kCTForegroundColorFromContextAttributeName: true`，导致 `CTLineDraw` 忽略 `cgContext.setStrokeColor(黑色)` 而使用文字白色进行 `~2pt` 外描边，进而使汉字笔画粘连并在浅色背景上丢失黑色反差边。现改为声明 `kCTForegroundColorFromContextAttributeName: true` 并分别通过 `cgContext.setStrokeColor` 与 `cgContext.setFillColor` 着色；将外描边收敛至 `1.4pt–2.0pt` 精细宽度，并根据填充色相对亮度为极暗文字自动切换浅色反差描边。
+  2. **物理像素对齐与缩放插值消除**：关闭透明离屏位图下的字体平滑（`setShouldSmoothFonts(false)`）、启用子像素定位/量化并将画布 `clampedSize`、`originX`、`baselineY` 以及 `laneGeometry` / `alignedStaticCenterX` 轨道坐标严格对齐 `1 / resolvedScale` 物理像素边界；同步把 `scale` 纳入 `cacheKey` 并新增调试查询 `debugActiveBulletFrame(for:)`。
+  3. **像素级回归单测**：在 [DanmakuSynchronizedLayerTests.swift](biliTests/DanmakuSynchronizedLayerTests.swift) 新增 `testPlainTextCoreTextRendersCrispBlackOutlineAndPixelAlignedTrack`，从渲染 `CGImage` 提取 RGBA 像素验证白色弹幕深黑描边像素（`>100`）、VIP 渐变描边与彩色填充、极暗弹幕浅色描边及 `minY * screenScale` 物理像素对齐。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 400，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：运行 `biliTests/DanmakuSynchronizedLayerTests`，**40/40 全部通过，0 失败**（`** TEST SUCCEEDED **`；首次默认并行触发的模拟器克隆曾致既有 `.utility` 2s 预热用例超时并卡住 `simctl diagnose`，单进程执行稳定通过）。
+  - **真机安装（Build 401）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 401`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
+- **待真机验收**：真机横屏/亮背景视频下的弹幕文字实际锐利度与黑边观感待用户在 `RCe2027` 上回放确认。

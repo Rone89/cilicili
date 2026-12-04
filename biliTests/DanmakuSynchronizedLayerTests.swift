@@ -1031,4 +1031,81 @@ import XCTest
         XCTAssertEqual(view.activeDanmakuCount, 2)
         XCTAssertEqual(view.debugSynchronousTextRasterizationCount, 0, "直播弹幕在 150ms 合批窗口内完成共享预热后上屏应零同步光栅化")
     }
+    func testPlainTextCoreTextRendersCrispBlackOutlineAndPixelAlignedTrack() throws {
+        let (view, window) = try makeAttachedView(width: 844, height: 390)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let screenScale = max(window.windowScene?.screen.scale ?? 3, 1)
+        let whiteItem = DanmakuItem(
+            id: "sharp-white", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "因为今天哈萨克斯坦是周末")
+        let vipItem = DanmakuItem(
+            id: "sharp-vip", time: 0.25, mode: 1, fontSize: 25, color: 0xFFFFFF, colorful: 60001, text: "VIP高能弹幕")
+        let darkItem = DanmakuItem(
+            id: "sharp-dark", time: 0.3, mode: 1, fontSize: 25, color: 0x000000, text: "暗色弹幕")
+        view.apply(configuration: Self.configuration(
+            items: [whiteItem, vipItem, darkItem], settings: DanmakuSettings(hidesInPortrait: false)))
+
+        let whiteImage = try XCTUnwrap(view.debugActiveBulletContents(for: whiteItem.id))
+        let whiteFrame = try XCTUnwrap(view.debugActiveBulletFrame(for: whiteItem.id))
+        XCTAssertEqual(CGFloat(whiteImage.width), whiteFrame.width * screenScale, accuracy: 0.5)
+        XCTAssertEqual(CGFloat(whiteImage.height), whiteFrame.height * screenScale, accuracy: 0.5)
+        XCTAssertEqual(whiteFrame.minY * screenScale, (whiteFrame.minY * screenScale).rounded(), accuracy: 0.01)
+
+        let whitePixels = try Self.rgbaBytes(for: whiteImage)
+        var opaqueWhiteCount = 0
+        var blackOutlineCount = 0
+        for offset in stride(from: 0, to: whitePixels.count, by: 4) {
+            let r = whitePixels[offset]
+            let g = whitePixels[offset + 1]
+            let b = whitePixels[offset + 2]
+            let a = whitePixels[offset + 3]
+            if a >= 230 && r >= 230 && g >= 230 && b >= 230 { opaqueWhiteCount += 1 }
+            if a >= 120 && r <= 35 && g <= 35 && b <= 35 { blackOutlineCount += 1 }
+        }
+        XCTAssertGreaterThan(opaqueWhiteCount, 200, "白色弹幕内部应保持高亮度白色填充像素")
+        XCTAssertGreaterThan(blackOutlineCount, 100, "白色弹幕外围必须存在深黑色描边像素")
+
+        let vipImage = try XCTUnwrap(view.debugActiveBulletContents(for: vipItem.id))
+        let vipPixels = try Self.rgbaBytes(for: vipImage)
+        var vipOutlineCount = 0
+        var vipGradientCount = 0
+        for offset in stride(from: 0, to: vipPixels.count, by: 4) {
+            let r = vipPixels[offset]
+            let g = vipPixels[offset + 1]
+            let b = vipPixels[offset + 2]
+            let a = vipPixels[offset + 3]
+            if a >= 120 && r <= 35 && g <= 35 && b <= 35 { vipOutlineCount += 1 }
+            if a >= 220 && r >= 200 && g >= 80 && g <= 230 && b <= 180 { vipGradientCount += 1 }
+        }
+        XCTAssertGreaterThan(vipOutlineCount, 50, "VIP 渐变弹幕外围应存在黑色描边像素")
+        XCTAssertGreaterThan(vipGradientCount, 50, "VIP 渐变弹幕内部应保留彩色渐变填充像素")
+
+        let darkImage = try XCTUnwrap(view.debugActiveBulletContents(for: darkItem.id))
+        let darkPixels = try Self.rgbaBytes(for: darkImage)
+        var lightOutlineCount = 0
+        for offset in stride(from: 0, to: darkPixels.count, by: 4) {
+            let r = darkPixels[offset]
+            let g = darkPixels[offset + 1]
+            let b = darkPixels[offset + 2]
+            let a = darkPixels[offset + 3]
+            if a >= 100 && r >= 150 && g >= 150 && b >= 150 { lightOutlineCount += 1 }
+        }
+        XCTAssertGreaterThan(lightOutlineCount, 50, "极暗文字弹幕应启用浅色反差描边")
+    }
+    private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
+        let width = image.width
+        let height = image.height
+        let bytesPerRow = width * 4
+        var buffer = [UInt8](repeating: 0, count: height * bytesPerRow)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let context = try XCTUnwrap(CGContext(
+            data: &buffer, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+            space: colorSpace, bitmapInfo: bitmapInfo))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return buffer
+    }
 }

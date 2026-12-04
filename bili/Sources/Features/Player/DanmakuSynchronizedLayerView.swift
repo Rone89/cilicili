@@ -150,7 +150,7 @@ enum DanmakuSharedTextGlyphCache {
             if jobs.count >= 32 { break }
             guard item.inlineEmotes.isEmpty, DanmakuRenderPolicy.supports(item, settings: normalized) else { continue }
             let key = DanmakuSynchronizedLayerView.cacheKey(
-                for: item, viewportWidth: viewportWidth, settings: normalized)
+                for: item, viewportWidth: viewportWidth, settings: normalized, scale: scale)
             guard seenKeys.insert(key).inserted, cache.object(forKey: key as NSString) == nil else { continue }
             jobs.append(DanmakuPrewarmRawJob(
                 key: key, item: item, viewportWidth: viewportWidth,
@@ -271,15 +271,22 @@ enum DanmakuSharedTextGlyphCache {
     var debugContentFrame: CGRect? { layoutParameters?.contentFrame }
     func debugIsTextCached(for item: DanmakuItem, settings: DanmakuSettings) -> Bool {
         textCache.object(
-            forKey: Self.cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
+            forKey: Self.cacheKey(
+                for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized,
+                scale: resolvedDisplayScale)
                 as NSString) != nil
     }
     func debugCachedTextHasMissingEmotes(for item: DanmakuItem, settings: DanmakuSettings) -> Bool? {
-        let key = Self.cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
+        let key = Self.cacheKey(
+            for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized,
+            scale: resolvedDisplayScale)
         return textCache.object(forKey: key as NSString).map { !$0.missingEmoteURLs.isEmpty }
     }
     func debugActiveBulletContents(for itemID: String) -> CGImage? {
         activeEntries.first { $0.item.id == itemID }?.layer.debugContentLayerImage
+    }
+    func debugActiveBulletFrame(for itemID: String) -> CGRect? {
+        activeEntries.first { $0.item.id == itemID }?.layer.frame
     }
     func debugScheduleForTesting(at now: Double) {
         guard isRenderingActive, activeTimelineLayer != nil else { return }
@@ -882,8 +889,16 @@ enum DanmakuSharedTextGlyphCache {
     ) -> (startX: CGFloat, endX: CGFloat, y: CGFloat) {
         let frame = parameters.contentFrame
         let offset = parameters.laneHeight * (CGFloat(lane) + 0.5)
-        let y = mode == .bottom ? frame.maxY - offset : frame.minY + offset
-        return (frame.maxX + bulletSize.width / 2, frame.minX - bulletSize.width / 2, y)
+        let rawY = mode == .bottom ? frame.maxY - offset : frame.minY + offset
+        let scale = max(resolvedDisplayScale, 1)
+        let alignedTopY = ((rawY - bulletSize.height * 0.5) * scale).rounded() / scale
+        let alignedY = alignedTopY + bulletSize.height * 0.5
+        return (frame.maxX + bulletSize.width / 2, frame.minX - bulletSize.width / 2, alignedY)
+    }
+    private func alignedStaticCenterX(bulletWidth: CGFloat, contentFrame: CGRect) -> CGFloat {
+        let scale = max(resolvedDisplayScale, 1)
+        let alignedLeftX = ((contentFrame.midX - bulletWidth * 0.5) * scale).rounded() / scale
+        return alignedLeftX + bulletWidth * 0.5
     }
     private func configureAnimations(
         on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
@@ -899,7 +914,9 @@ enum DanmakuSharedTextGlyphCache {
             configureAnimation(movement, beginTime: startTime, duration: duration,
                 timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRange)
             layer.add(movement, forKey: "danmaku.sync.scroll")
-        case .top, .bottom: layer.position = CGPoint(x: parameters.contentFrame.midX, y: track.y)
+        case .top, .bottom:
+            let staticX = alignedStaticCenterX(bulletWidth: bulletSize.width, contentFrame: parameters.contentFrame)
+            layer.position = CGPoint(x: staticX, y: track.y)
             layer.opacity = 0
             let visibility = CAKeyframeAnimation(keyPath: "opacity")
             visibility.values = [0, 1, 1, 0]
@@ -930,7 +947,9 @@ enum DanmakuSharedTextGlyphCache {
                     timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRange)
                 layer.add(movement, forKey: "danmaku.sync.scroll")
             }
-        case .top, .bottom: layer.position = CGPoint(x: parameters.contentFrame.midX, y: track.y)
+        case .top, .bottom:
+            let staticX = alignedStaticCenterX(bulletWidth: bulletSize.width, contentFrame: parameters.contentFrame)
+            layer.position = CGPoint(x: staticX, y: track.y)
         }
     }
     private func resolvedFrameRateRange(for configuration: DanmakuOverlayConfiguration) -> CAFrameRateRange {
@@ -1109,10 +1128,13 @@ enum DanmakuSharedTextGlyphCache {
         }
         return lower
     }
-    nonisolated static func cacheKey(for item: DanmakuItem, viewportWidth: CGFloat, settings: DanmakuSettings) -> String {
+    nonisolated static func cacheKey(
+        for item: DanmakuItem, viewportWidth: CGFloat, settings: DanmakuSettings, scale: CGFloat = 3
+    ) -> String {
         let widthBucket = viewportWidth > 640 ? 1 : 0
+        let scaleBucket = Int((max(scale, 1) * 100).rounded())
         var base =
-            "\(item.text)|\(item.color)|\(Int(item.fontSize))|\(item.mode)|\(widthBucket)|\(settings.danmakuKit.fontWeight)|\(settings.danmakuKit.fontScale)"
+            "\(item.text)|\(item.color)|\(Int(item.fontSize))|\(item.mode)|\(widthBucket)|\(settings.danmakuKit.fontWeight)|\(settings.danmakuKit.fontScale)|s\(scaleBucket)"
         if item.colorful != 0 { base += "|c\(item.colorful)" }
         if item.isSelfSent { base += "|self" }
         if !item.inlineEmotes.isEmpty {
@@ -1143,7 +1165,8 @@ enum DanmakuSharedTextGlyphCache {
     {
         let settings = configuration.settings.normalized
         let width = max(viewportWidth, 1)
-        let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings)
+        let key = Self.cacheKey(
+            for: item, viewportWidth: width, settings: settings, scale: resolvedDisplayScale)
         let nsKey = key as NSString
         if let cached = textCache.object(forKey: nsKey) {
             if cached.missingEmoteURLs.isEmpty { return cached }
@@ -1197,7 +1220,7 @@ enum DanmakuSharedTextGlyphCache {
             let item = sortedItems[index]
             index += 1
             guard DanmakuRenderPolicy.supports(item, settings: settings) else { continue }
-            let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings)
+            let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings, scale: scale)
             guard !inFlightPrewarmKeys.contains(key), seenKeys.insert(key).inserted,
                 textCache.object(forKey: key as NSString) == nil
             else { continue }
@@ -1336,8 +1359,11 @@ enum DanmakuSharedTextGlyphCache {
         horizontalPadding: CGFloat, verticalPadding: CGFloat,
         isVIPGradientColorful: Bool, isSelfSent: Bool
     ) -> (image: CGImage, size: CGSize) {
-        let attributed = NSAttributedString(
-            string: text, attributes: [.font: font, .foregroundColor: isVIPGradientColorful ? UIColor.white : color])
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
         let line = CTLineCreateWithAttributedString(attributed)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -1348,12 +1374,14 @@ enum DanmakuSharedTextGlyphCache {
             descent = -font.descender
         }
         let textHeight = max(ascent + descent, font.lineHeight)
-        let clampedSize = CGSize(
-            width: min(ceil(max(lineWidth, font.pointSize) + horizontalPadding), 4096),
-            height: min(ceil(textHeight + verticalPadding), 512))
         let resolvedScale = max(scale, 1)
-        let pixelWidth = max(1, Int((clampedSize.width * resolvedScale).rounded(.up)))
-        let pixelHeight = max(1, Int((clampedSize.height * resolvedScale).rounded(.up)))
+        let rawWidth = min(max(lineWidth, font.pointSize) + horizontalPadding, 4096)
+        let rawHeight = min(textHeight + verticalPadding, 512)
+        let pixelWidth = max(1, Int((rawWidth * resolvedScale).rounded(.up)))
+        let pixelHeight = max(1, Int((rawHeight * resolvedScale).rounded(.up)))
+        let clampedSize = CGSize(
+            width: CGFloat(pixelWidth) / resolvedScale,
+            height: CGFloat(pixelHeight) / resolvedScale)
         let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let cgContext = CGContext(
             data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0,
@@ -1362,6 +1390,14 @@ enum DanmakuSharedTextGlyphCache {
             return (fallbackClearImage(), clampedSize)
         }
         cgContext.scaleBy(x: resolvedScale, y: resolvedScale)
+        cgContext.setAllowsAntialiasing(true)
+        cgContext.setShouldAntialias(true)
+        cgContext.setAllowsFontSmoothing(false)
+        cgContext.setShouldSmoothFonts(false)
+        cgContext.setAllowsFontSubpixelPositioning(true)
+        cgContext.setShouldSubpixelPositionFonts(true)
+        cgContext.setAllowsFontSubpixelQuantization(true)
+        cgContext.setShouldSubpixelQuantizeFonts(true)
         if isSelfSent {
             let rect = CGRect(origin: .zero, size: clampedSize).insetBy(dx: 1.5, dy: 1.5)
             let borderPath = CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
@@ -1372,16 +1408,26 @@ enum DanmakuSharedTextGlyphCache {
             cgContext.strokePath()
             cgContext.restoreGState()
         }
-        let originX = horizontalPadding * 0.5
-        let baselineY = max((clampedSize.height - (ascent + descent)) * 0.5, 0) + descent
-        let strokeWidth = min(max(font.pointSize * 0.11, 1.6), 2.6)
+        let originX = ((horizontalPadding * 0.5) * resolvedScale).rounded() / resolvedScale
+        let rawBaselineY = max((clampedSize.height - (ascent + descent)) * 0.5, 0) + descent
+        let baselineY = (rawBaselineY * resolvedScale).rounded() / resolvedScale
+        let strokeWidth = min(max(font.pointSize * 0.085, 1.4), 2.0)
+        let outlineColor: UIColor = {
+            guard !isVIPGradientColorful else { return UIColor.black.withAlphaComponent(0.86) }
+            var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
+            color.getRed(&r, green: &g, blue: &b, alpha: nil)
+            let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return luminance < 0.15
+                ? UIColor.white.withAlphaComponent(0.78)
+                : UIColor.black.withAlphaComponent(0.86)
+        }()
         cgContext.saveGState()
         cgContext.textPosition = CGPoint(x: originX, y: baselineY)
         cgContext.setTextDrawingMode(.stroke)
         cgContext.setLineWidth(strokeWidth)
         cgContext.setLineJoin(.round)
         cgContext.setLineCap(.round)
-        cgContext.setStrokeColor(UIColor.black.withAlphaComponent(0.88).cgColor)
+        cgContext.setStrokeColor(outlineColor.cgColor)
         CTLineDraw(line, cgContext)
         cgContext.restoreGState()
         if isVIPGradientColorful, let gradient = sharedVIPGradient {
@@ -1389,6 +1435,7 @@ enum DanmakuSharedTextGlyphCache {
             cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
             cgContext.textPosition = CGPoint(x: originX, y: baselineY)
             cgContext.setTextDrawingMode(.fill)
+            cgContext.setFillColor(UIColor.white.cgColor)
             CTLineDraw(line, cgContext)
             cgContext.setBlendMode(.sourceAtop)
             let textRect = CGRect(x: originX, y: 0, width: max(lineWidth, 1), height: clampedSize.height)
@@ -1399,9 +1446,12 @@ enum DanmakuSharedTextGlyphCache {
             cgContext.endTransparencyLayer()
             cgContext.restoreGState()
         } else {
+            cgContext.saveGState()
             cgContext.textPosition = CGPoint(x: originX, y: baselineY)
             cgContext.setTextDrawingMode(.fill)
+            cgContext.setFillColor(color.cgColor)
             CTLineDraw(line, cgContext)
+            cgContext.restoreGState()
         }
         return (cgContext.makeImage() ?? fallbackClearImage(), clampedSize)
     }
