@@ -6828,3 +6828,13 @@
   - 在 [CommentPhaseThreeEnhancementTests.swift](biliTests/CommentPhaseThreeEnhancementTests.swift) 新增 `testReloadPromptRowPreservesFullHeightAndNeverOverlapsHeaderAcrossCellReuse`（覆盖矮初始窗口扩展、评论列表切排序进入 `.reloadPrompt` 复用及边界裁剪校验）；连同 `CommentPhaseOneEnhancementTests` 合计 **10/10 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
 - **待真机验收**：
   - 重新安装至测试真机或重新导出未签名 IPA 后，实机切换评论排序及进入无可见评论视频验证空态与顶部输入栏间距稳定无重叠。
+
+## 2026-12-04 评论空态防错位修复真机安装验收包（Build 372）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `4530405b`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (372)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已验证（本地编译、签名、安装与拉起）**：
+  - 复用原仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 完成 `Release` 真机编译（`** BUILD SUCCEEDED **`），未在工作树内生成重复永久缓存。
+  - 通过 `Scripts/install_device.sh` 使用本机 `18pm证书` 完成重签与 `codesign --verify --deep --strict` 校验（Bundle ID `app.bamboo2779.brussels691`，主二进制 SHA-256 `166bad6ecb9c8895415846d6ab61c09d13c2f6dbbfd77b6a6de6564a9ba5ad00`；工程 `cc.bili` 配置未改动）。
+  - 已原位覆盖安装至测试真机 **RCe2027**（iPhone 18 Pro Max，UDID `00008160-001C311028434036`）、核验设备应用列表版本为 `2.0.1 (372)` 并成功拉起应用。
+- **待真机人工验收**：
+  - 在 `RCe2027` 实机切换评论排序与打开「暂无可显示的评论」视频，确认空态图标与顶部「加入评论大军……」输入栏不再发生重叠错位。
