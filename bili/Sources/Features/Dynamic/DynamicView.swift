@@ -13,6 +13,7 @@ struct DynamicView: View {
 struct DynamicContentRoot: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isRootTabContent) private var isRootTabContent
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let api: BiliAPIClient
     let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
@@ -89,18 +90,35 @@ struct DynamicContentRoot: View {
             selectedFeed.pageTitle, state: titleState, accessibilityID: "dynamic.feed.title",
             isEnabled: usesRootNavigationToolbar
         ).toolbar {
-            if usesRootNavigationToolbar {
+            if usesRootNavigationToolbar && !usesDuoVerticalBar {
                 ToolbarItem(placement: .topBarTrailing) {
                     DynamicLayoutModeMenu(
                         layoutMode: runtimeSettings.dynamicFeedLayoutMode, usesGlassCircle: false,
                         onSelect: { libraryStore.setDynamicFeedLayoutMode($0) })
                 }
             }
-            if usesRootNavigationToolbar && visibleFeedKinds.count > 1 {
+            if usesRootNavigationToolbar && !usesDuoVerticalBar && visibleFeedKinds.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     DynamicFeedKindMenu(
                         kinds: visibleFeedKinds, current: selectedFeed, usesGlassCircle: false,
                         onSelect: { selectedFeed = $0 })
+                }
+            }
+        }.duoVerticalFloatingActionRail(isEnabled: usesRootNavigationToolbar && usesDuoVerticalBar) {
+            DuoVerticalActionCapsule {
+                DynamicLayoutModeMenu(
+                    layoutMode: runtimeSettings.dynamicFeedLayoutMode, usesGlassCircle: false,
+                    onSelect: { libraryStore.setDynamicFeedLayoutMode($0) }
+                ).frame(
+                    width: DuoVerticalFloatingRailMetrics.capsuleWidth,
+                    height: DuoVerticalFloatingRailMetrics.buttonHeight)
+                if visibleFeedKinds.count > 1 {
+                    DynamicFeedKindMenu(
+                        kinds: visibleFeedKinds, current: selectedFeed, usesGlassCircle: false,
+                        onSelect: { selectedFeed = $0 }
+                    ).frame(
+                        width: DuoVerticalFloatingRailMetrics.capsuleWidth,
+                        height: DuoVerticalFloatingRailMetrics.buttonHeight)
                 }
             }
         }.onChange(of: selectedFeed) { _, kind in

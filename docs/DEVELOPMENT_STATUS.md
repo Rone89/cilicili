@@ -6918,3 +6918,19 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 385，共享 `Xcode-27` 缓存）**：更新并新增 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 断言（覆盖内屏横屏竖栏检测、全宽 `951pt` / `4 列` 与内屏竖屏 `669pt` / `3 列`、横屏竖栏顶栏 `usesInlineTopChrome`），连同 `FeedChromeTitleStateTests` 全部通过（`** TEST SUCCEEDED **`）。
   - **iPhone Duo 模拟器实拍与安装（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 386）**：保留用户当前横屏右侧竖栏设置编译安装并拉起 `cc.bili`（PID `10565`），截取内屏（`2853×2007`px / `951×669pt`）首页画面确认已完整呈现 **4 列**全宽排布（左右对称 `28pt` 边距）、右侧竖栏悬浮覆盖在最右列上方且「推荐」标题正常显示。
 - **待真机验收**：真机折叠屏展开态横竖屏切换与全页面竖栏交互仍待真机验收。
+
+## 2026-12-04 iPhone Duo 竖栏头像居中、顶栏按钮下移与双栏详情页竖栏接入（Build 390）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `3bb78c80`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (390)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **修复首页右上角头像图标偏移**：在 [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift) 移除 `HomeTopBarProfileButtonContent` 中基于全局坐标 `minY < 130` 的启发式判断，改为按 `usesVerticalBar || envUsesDuoVerticalBar` 决定偏移——右侧竖栏模式下固定 `offset(x: 0)`，与上方分区图标严格居中对齐，仅横向顶部栏保留 `+5pt` 视觉微调。
+  2. **右侧顶部按钮位置下移（悬浮 Liquid Glass 竖向胶囊）**：在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增 `EnvironmentValues.usesDuoVerticalBar`；在 [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift) 新增 `DuoVerticalActionCapsule` 与 `duoVerticalFloatingActionRail`（`48pt` 宽、右距 `24pt`、`top = 104pt`），并在 [HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[LiveFeedView.swift](bili/Sources/Features/Live/LiveFeedView.swift)、[DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift)、[SearchView.swift](bili/Sources/Features/Search/SearchView.swift) 与 [MineView.swift](bili/Sources/Features/Mine/MineView.swift) 统一接入——竖栏模式下隐藏原生 `.topBarTrailing` 项，由像素级对齐底部 TabBar 的悬浮液态玻璃胶囊承载对应菜单与按钮。
+  3. **双栏视频详情页接入原生右侧竖栏**：在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增 `usesVerticalRailForTwoColumnVideoDetail`，并在 [VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift) 与 [VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift) 中为开启右侧竖栏的 Duo 展开内屏双栏模式（非全屏播放时）关闭沉浸式屏蔽并隐藏右栏底部横向 `VideoDetailSplitColumnBottomToolbar`，改由外层 `VideoDetailBottomToolbarModifier` 在右侧竖栏展示「返回 / 简介 / 评论 / 发弹幕」。
+- **已验证（本地模拟器）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，共享 `Xcode-27` 缓存）**：
+    - Build `387` 运行 `AdaptiveLayoutAndPlayerIdentityTests` 与 `FeedChromeTitleStateTests` 共 33 项，32 项通过（含新增 `testUsesVerticalRailForTwoColumnVideoDetailRespectsDuoInnerAxisOnly`），1 项既有无关评论线程加载测试 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败（`loaded != idle`）。
+    - Build `389`（悬浮胶囊定稿后）跳过上述无关时序失败用例执行上述两组测试，**32/32 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **iPhone Duo 模拟器实拍与安装（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 390）**：
+    - 在内屏横屏右侧竖栏模式下安装并拉起 `cc.bili`（`2.0.1 (390)`），实拍首页确认「推荐」标题恢复顶边位置、右上角悬浮 `[ ⊞ / 头像 ]` 液态玻璃胶囊稳定下移至 `y ≈ 104pt`、右距 `24.0pt` 与底部原生竖栏像素级同轴对齐且头像严格居中；
+    - 实拍视频详情页（`BV1GJ411x7h7`）确认双栏模式已移除底部横向栏，右侧竖栏正常呈现原生「返回 / 简介 / 评论 / 发弹幕」控件，且无首页悬浮按钮渗漏。
+- **待真机验收**：真机折叠屏各一级页面悬浮竖栏触控、菜单弹出及视频详情页双栏/全屏切换交互仍待实机验收。

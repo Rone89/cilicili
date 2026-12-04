@@ -433,6 +433,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         >((.zero, 0, 0))
     #endif
     @Published private(set) var navigationHistory: NavigationHistoryContext?
+    @Published private(set) var usesVerticalRailInTwoColumnSplit = false
     @Published var rootSafeAreaInsets = UIEdgeInsets.zero
     private(set) var lastEmbeddedSafeAreaInsets: UIEdgeInsets?
     private(set) var interactiveScrollOffset: CGFloat = 0
@@ -697,11 +698,20 @@ struct VideoRotationFrameReportFloatingWindow: View {
         lastUsesDuoFoldedHorizontalBounds = layout.usesDuoFoldedHorizontalBounds
         updateBottomToolbarVisibility()
         let targetBottomInset =
-            layout.adaptiveMode == .twoColumnSplit ? max(rootSafeAreaInsets.bottom, 20) : rootSafeAreaInsets.bottom
+            (layout.adaptiveMode == .twoColumnSplit && !usesVerticalRailInTwoColumnSplit)
+            ? max(rootSafeAreaInsets.bottom, 20) : rootSafeAreaInsets.bottom
         if abs(contentState.bottomInset - targetBottomInset) > 0.5 { contentState.bottomInset = targetBottomInset }
         guard let contentTopInset = layout.contentTopInset else { return }
         guard abs(contentState.topInset - contentTopInset) > 0.5 else { return }
         contentState.topInset = contentTopInset
+    }
+    func updateUsesVerticalRailInTwoColumnSplit(_ enabled: Bool) {
+        guard usesVerticalRailInTwoColumnSplit != enabled else { return }
+        usesVerticalRailInTwoColumnSplit = enabled
+        if lastAdaptiveMode == .twoColumnSplit {
+            let targetBottomInset = enabled ? rootSafeAreaInsets.bottom : max(rootSafeAreaInsets.bottom, 20)
+            if abs(contentState.bottomInset - targetBottomInset) > 0.5 { contentState.bottomInset = targetBottomInset }
+        }
     }
     func setHasActiveInlineOverlay(_ active: Bool) {
         guard hasActiveInlineOverlay != active else { return }
@@ -1378,7 +1388,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         ).zIndex(3)
                     }
                 }
-                if layout.adaptiveMode == .twoColumnSplit, !layout.usesFullscreenLayout {
+                let _ = model.usesVerticalRailInTwoColumnSplit
+                let usesVerticalRailInSplit = AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                    for: UIApplication.shared.playbackDetailForegroundKeyWindow, containerSize: proxy.size,
+                    userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+                    innerAxis: dependencies.libraryStore.duoInnerBarAxis)
+                if layout.adaptiveMode == .twoColumnSplit, !layout.usesFullscreenLayout, !usesVerticalRailInSplit {
                     VideoDetailSplitColumnBottomToolbar(
                         navigationHistory: model.navigationHistory, onNavigateBack: onNavigateBack,
                         selection: $selectedContentTab, onOpenDanmakuComposer: onOpenDanmakuComposer
@@ -1906,6 +1921,13 @@ struct VideoRotationFrameReportFloatingWindow: View {
             libraryStore.$duoOuterBarAxis.map { _ in () }, libraryStore.$duoInnerBarAxis.map { _ in () }
         ).receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self else { return }
+            self.contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
+                self.usesDuoVerticalRailInTwoColumnSplit(for: self.view.bounds.size))
+            if self.isViewActive, !self.rotationCoordinator.isTransitioning {
+                self.setImmersivePlayback(
+                    self.shouldUseImmersiveChrome(
+                        for: self.view.bounds.size, isLandscapeFullscreen: self.rotationCoordinator.layoutLandscape))
+            }
             self.setNeedsStatusBarAppearanceUpdate()
             if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
         }.store(in: &cancellables)
@@ -2034,9 +2056,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         isViewActive = true
         updateOrientationLock()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
-        if shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery) {
-            setImmersivePlayback(true)
-        }
+        contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
+            usesDuoVerticalRailInTwoColumnSplit(for: view.bounds.size))
+        setImmersivePlayback(
+            shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -2055,6 +2078,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
             contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: false)
         }
         if isViewActive, !rotationCoordinator.isTransitioning {
+            contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
+                usesDuoVerticalRailInTwoColumnSplit(for: view.bounds.size))
             setImmersivePlayback(
                 shouldUseImmersiveChrome(
                     for: view.bounds.size, isLandscapeFullscreen: rotationCoordinator.layoutLandscape))
@@ -2078,6 +2103,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
         contentController.viewModel.clearExitingVideoDetailRoute()
         rotationCoordinator.activate(
             isLandscape: resolvedLandscapeForRecovery, isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen)
+        contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
+            usesDuoVerticalRailInTwoColumnSplit(for: view.bounds.size))
         setImmersivePlayback(
             shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
         contentController.setSecondaryContentMounted(true)
@@ -2442,6 +2469,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
             isPortraitVideo: contentController.isPortraitVideo, isCurrentlyLandscape: rotationCoordinator.isLandscape,
             in: view.window?.windowScene)
     }
+    private func usesDuoVerticalRailInTwoColumnSplit(for containerSize: CGSize) -> Bool {
+        AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+            for: view.window, containerSize: containerSize, userInterfaceIdiom: traitCollection.userInterfaceIdiom,
+            innerAxis: libraryStore.duoInnerBarAxis)
+    }
     private func shouldUseImmersiveChrome(for containerSize: CGSize, isLandscapeFullscreen: Bool) -> Bool {
         if isLandscapeFullscreen || rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen
         {
@@ -2449,9 +2481,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
         }
         let resolvedHorizontalSizeClass: UserInterfaceSizeClass? =
             traitCollection.horizontalSizeClass == .compact ? .compact : .regular
-        return AdaptiveLayoutPolicy.videoDetailMode(
-            containerSize: containerSize, horizontalSizeClass: resolvedHorizontalSizeClass, isFullscreenActive: false,
-            adaptiveEnabled: true) == .twoColumnSplit
+        let isTwoColumnSplit =
+            AdaptiveLayoutPolicy.videoDetailMode(
+                containerSize: containerSize, horizontalSizeClass: resolvedHorizontalSizeClass,
+                isFullscreenActive: false, adaptiveEnabled: true) == .twoColumnSplit
+        guard isTwoColumnSplit else { return false }
+        return !usesDuoVerticalRailInTwoColumnSplit(for: containerSize)
     }
     private func setImmersivePlayback(_ active: Bool) {
         guard isImmersivePlayback != active else { return }

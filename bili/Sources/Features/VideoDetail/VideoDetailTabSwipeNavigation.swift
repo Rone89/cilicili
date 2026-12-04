@@ -1412,6 +1412,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     @Environment(\.navigationHistoryContext) private var navigationHistory
     @Environment(\.navigationHistoryBackAction) private var navigationHistoryBackAction
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.usesDuoVerticalBar) private var envUsesDuoVerticalBar
     @State private var usesVerticalRightRail = false
     var isEnabled = true
     let isHidden: Bool
@@ -1436,6 +1437,8 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
             content.onGeometryChange(for: Bool.self) { proxy in
                 resolveUsesVerticalRightRail(proxy: proxy)
             } action: { nextValue in
+                usesVerticalRightRail = nextValue
+            }.onChange(of: envUsesDuoVerticalBar) { _, nextValue in
                 usesVerticalRightRail = nextValue
             }.toolbar {
                 if isPausedCollapsedToolbarVisible, !isHidden {
@@ -1470,7 +1473,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                 "video.detail.history-back")
                         }
                     }
-                    if usesVerticalRightRail {
+                    if envUsesDuoVerticalBar || usesVerticalRightRail {
                         ToolbarSpacer(.flexible, placement: .bottomBar)
                         ToolbarItem(placement: .bottomBar) {
                             VideoDetailVerticalToolbarTabButton(tab: .detail, isSelected: selection == .detail) {

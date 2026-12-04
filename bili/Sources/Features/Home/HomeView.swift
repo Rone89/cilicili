@@ -67,6 +67,7 @@ struct HomeFeedLaunchConfiguration {
 struct HomeView: View {
     @Environment(\.homeTopBarActions) private var topBarActions
     @Environment(\.visibleRootTabs) private var visibleRootTabs
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let launchConfiguration: HomeFeedLaunchConfiguration
     let actionStore: HomeFeedScreenActionStore
     @ObservedObject private var viewModel: HomeViewModel
@@ -102,8 +103,17 @@ struct HomeView: View {
                     selection: showsLiveFeed ? .live : .feed(viewModel.mode), titleState: titleState,
                     hiddenTabs: AppTab.allCases.filter { $0.canHideFromRootTabBar && !visibleRootTabs.contains($0) },
                     actions: topBarActions, liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,
+                    usesDuoVerticalBar: usesDuoVerticalBar,
                     onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage)
-            }.toolbarVisibility(.visible, for: .navigationBar).onChange(of: showsLiveFeed) { _, _ in titleState.reset()
+            }.toolbarVisibility(.visible, for: .navigationBar).duoVerticalFloatingActionRail(
+                isEnabled: usesDuoVerticalBar
+            ) {
+                HomeVerticalFloatingTopBarActions(
+                    selection: showsLiveFeed ? .live : .feed(viewModel.mode),
+                    hiddenTabs: AppTab.allCases.filter { $0.canHideFromRootTabBar && !visibleRootTabs.contains($0) },
+                    actions: topBarActions, liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,
+                    onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage)
+            }.onChange(of: showsLiveFeed) { _, _ in titleState.reset()
             }
     }
     private func selectPage(_ selection: HomePageSelection) {

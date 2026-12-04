@@ -168,6 +168,17 @@ struct LiveFeedToolbar: ToolbarContent {
     }
 }
 
+struct LiveFeedVerticalActionButtons: View {
+    let viewModel: LiveViewModel
+    let onRefresh: () -> Void
+    var body: some View {
+        LiveCategoryToolbarButton(viewModel: viewModel).frame(
+            width: DuoVerticalFloatingRailMetrics.capsuleWidth, height: DuoVerticalFloatingRailMetrics.buttonHeight)
+        LiveRefreshToolbarButton(viewModel: viewModel, onRefresh: onRefresh).frame(
+            width: DuoVerticalFloatingRailMetrics.capsuleWidth, height: DuoVerticalFloatingRailMetrics.buttonHeight)
+    }
+}
+
 private struct LiveCategoryToolbarButton: View {
     @ObservedObject var viewModel: LiveViewModel
     private var selectedTitle: String {

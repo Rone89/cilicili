@@ -1334,4 +1334,24 @@ import XCTest
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertTrue(containsNavigationController(in: modalSubtitleHost))
     }
+    func testUsesVerticalRailForTwoColumnVideoDetailRespectsDuoInnerAxisOnly() {
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                containerSize: CGSize(width: 951, height: 669), userInterfaceIdiom: .phone, innerAxis: .vertical))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                containerSize: CGSize(width: 951, height: 669), userInterfaceIdiom: .phone, innerAxis: .horizontal))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone, innerAxis: .vertical))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                containerSize: CGSize(width: 466, height: 678), userInterfaceIdiom: .phone, innerAxis: .vertical))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                containerSize: CGSize(width: 390, height: 844), userInterfaceIdiom: .phone, innerAxis: .vertical))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                containerSize: CGSize(width: 1180, height: 820), userInterfaceIdiom: .pad, innerAxis: .vertical))
+    }
 }

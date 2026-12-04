@@ -6,6 +6,7 @@ struct SearchView: View {
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
     @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @ObservedObject var accessoryStore: SearchBottomAccessoryStore
     @ObservedObject var holder: SearchViewModelHolder
     @Binding var searchText: String
@@ -33,14 +34,30 @@ struct SearchView: View {
         let base = searchContent.rootFloatingFeedTitle(
             AppTab.search.title, state: titleState, accessibilityID: "search.feed.title", isEnabled: isRootTabContent
         ).toolbar {
-            if isRootTabContent, let viewModel = holder.viewModel {
+            if isRootTabContent && !usesDuoVerticalBar, let viewModel = holder.viewModel {
                 ToolbarItem(placement: .topBarTrailing) {
                     SearchFilterToolbarMenu(viewModel: viewModel, iconPointSize: 18)
                 }
             }
-            if isRootTabContent, let rootHiddenPageSwitcher {
+            if isRootTabContent && !usesDuoVerticalBar, let rootHiddenPageSwitcher {
                 ToolbarItem(placement: .topBarTrailing) {
                     RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher)
+                }
+            }
+        }.duoVerticalFloatingActionRail(
+            isEnabled: isRootTabContent && usesDuoVerticalBar
+                && (holder.viewModel != nil || rootHiddenPageSwitcher != nil)
+        ) {
+            DuoVerticalActionCapsule {
+                if let viewModel = holder.viewModel {
+                    SearchFilterToolbarMenu(
+                        viewModel: viewModel, iconPointSize: 18,
+                        controlSize: DuoVerticalFloatingRailMetrics.buttonHeight)
+                }
+                if let rootHiddenPageSwitcher {
+                    RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher).frame(
+                        width: DuoVerticalFloatingRailMetrics.capsuleWidth,
+                        height: DuoVerticalFloatingRailMetrics.buttonHeight)
                 }
             }
         }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline)

@@ -248,6 +248,25 @@ nonisolated enum AdaptiveLayoutPolicy {
             containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom,
             outerAxis: outerAxis, innerAxis: innerAxis)
     }
+    static func usesVerticalRailForTwoColumnVideoDetail(
+        containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom, innerAxis: DuoBarAxisPreference
+    ) -> Bool {
+        isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)
+            && !innerAxis.disablesVerticalBar
+    }
+    @MainActor static func usesVerticalRailForTwoColumnVideoDetail(
+        for window: UIWindow?, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        innerAxis: DuoBarAxisPreference
+    ) -> Bool {
+        if let window {
+            let winIdiom = window.traitCollection.userInterfaceIdiom
+            if isDuoUnfoldedInnerDisplay(containerSize: window.bounds.size, userInterfaceIdiom: winIdiom) {
+                return !innerAxis.disablesVerticalBar
+            }
+        }
+        return usesVerticalRailForTwoColumnVideoDetail(
+            containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom, innerAxis: innerAxis)
+    }
     static func duoFoldedContentHorizontalBounds(containerBounds: CGRect, safeAreaInsets: EdgeInsets) -> (
         minX: CGFloat, width: CGFloat
     )? {
@@ -421,6 +440,9 @@ extension EnvironmentValues {
     @Entry var isDuoFoldedCoverDisplay = false
     @Entry var disablesDuoVerticalBar = false
     @Entry var restrictsHomeFeedLayoutToAdaptiveGrid = false
+    var usesDuoVerticalBar: Bool {
+        (isDuoUnfoldedInnerDisplay || isDuoFoldedCoverDisplay) && !disablesDuoVerticalBar
+    }
 }
 
 private struct DuoCoverFullWidthContainerModifier: ViewModifier {
