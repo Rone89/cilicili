@@ -6856,3 +6856,8 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，共享 `Xcode-27` 缓存）**：更新 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 中 Duo 外屏视频详情全宽与状态栏隐藏断言，执行 `AdaptiveLayoutAndPlayerIdentityTests`（Duo 专项 3/3）+ `CommentPhaseThreeEnhancementTests`（空态防重叠 1/1）+ `PlaybackDetailSharedLayoutTests`（55/55），合计 **59/59 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **iPhone Duo 外屏实拍核验（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，外屏 `1398×2034` / `466×678pt`）**：安装 `Build 376` Debug 产物并分别截取首页、视频播放页与直播播放页外屏画面，确认视频页与直播页均已全宽延伸至右侧边缘、右上角时间与信号圆环已完全隐藏、右下角竖向工具栏正常悬浮可用，且首页原有 `381pt` 排版与右上角状态栏保持不变。
 - **待真机验收**：如需实机体验，后续可安装至真机或重新导出未签名 IPA 复核横竖屏及真机交互。
+
+## 2026-12-04 iPhone Duo 模拟器安装（Build 377）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `d9a1c2b8`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (377)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **模拟器编译与安装**：复用主仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 编译面向 **iPhone Duo** 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1）的 Debug 包（`** BUILD SUCCEEDED **`），已安装核验版本为 `2.0.1 (377)` 并正常拉起 `cc.bili`（PID `90075`）。
