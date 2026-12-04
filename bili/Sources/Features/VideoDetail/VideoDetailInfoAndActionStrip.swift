@@ -523,11 +523,16 @@ struct VideoDetailHistoryBackMenu: View {
     @Environment(\.navigationHistoryBackAction) private var envOnBack
     private let explicitBackAction: (() -> Void)?
     private let circularControlSize: CGFloat?
-    init(history: NavigationHistoryContext, onBack: (() -> Void)? = nil, circularControlSize: CGFloat? = nil) {
+    private let accessibilityID: String
+    init(
+        history: NavigationHistoryContext, onBack: (() -> Void)? = nil, circularControlSize: CGFloat? = nil,
+        accessibilityIdentifier: String = "video.detail.history-back"
+    ) {
         self.history = history
         controller = history.controller
         explicitBackAction = onBack
         self.circularControlSize = circularControlSize
+        accessibilityID = accessibilityIdentifier
     }
     private func performBack() {
         if let explicitBackAction {
@@ -564,7 +569,7 @@ struct VideoDetailHistoryBackMenu: View {
         Group { if circularControlSize != nil { menuOrButton.buttonStyle(.plain) } else { menuOrButton } }.tint(
             .primary
         ).foregroundStyle(.primary).accessibilityLabel("返回").accessibilityHint("长按查看导航历史").accessibilityIdentifier(
-            "video.detail.history-back"
+            accessibilityID
         ).onAppear { history.refresh() }
     }
 }

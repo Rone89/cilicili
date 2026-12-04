@@ -351,7 +351,8 @@ private struct DynamicDetailDestination: View {
                 title: "动态详情", isNavigationTitleHidden: isNavigationTitleHidden, owner: activeDisplay?.authorOwner,
                 avatarURLString: activeDisplay?.authorAvatarURLString,
                 avatarAccessibilityLabel: activeDisplay?.authorName ?? "")
-        }.softTopScrollEdgeContainer().navigationHistoryTitle("动态详情")
+        }.softTopScrollEdgeContainer().bottomBarBackButton(showsToolbar: activeItem == nil).navigationHistoryTitle(
+            "动态详情")
     }
 }
 
@@ -446,7 +447,9 @@ private struct DynamicDetailView: View {
                 } else {
                     withAnimation(.smooth(duration: 0.18)) { isNavigationTitleHidden = isHidden }
                 }
-            }.refreshable { await commentsViewModel.reload() }.background(Color(.systemBackground)).toolbar {
+            }.refreshable { await commentsViewModel.reload() }.background(Color(.systemBackground)).toolbarBackground(
+                .automatic, for: .bottomBar
+            ).toolbar {
                 DetailMoreToolbarMenu(
                     shareURL: display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)"),
                     identifier: "dynamic.detail.more", onCopyToast: { commentActionCoordinator.showToast("已复制链接") },

@@ -96,7 +96,7 @@ struct MinePlaybackSettingsView: View {
                 "蜂窝网络画质", get: { libraryStore.cellularPreferredVideoQuality },
                 set: { libraryStore.setCellularPreferredVideoQuality($0) })
             NavigationLink {
-                VideoCodecSelectionSettingsView(libraryStore: libraryStore)
+                VideoCodecSelectionSettingsView(libraryStore: libraryStore).bottomBarBackButton()
             } label: {
                 LabeledContent {
                     Text(libraryStore.videoCodecPreference.title).foregroundStyle(.secondary).multilineTextAlignment(
@@ -142,7 +142,7 @@ struct MinePlaybackSettingsView: View {
     }
     private var playbackCDNLink: some View {
         NavigationLink {
-            PlaybackCDNSelectionSettingsView(libraryStore: libraryStore, api: api)
+            PlaybackCDNSelectionSettingsView(libraryStore: libraryStore, api: api).bottomBarBackButton()
         } label: {
             LabeledContent {
                 Text(playbackCDNLinkValue).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(1)
@@ -274,18 +274,18 @@ struct MinePlaybackSettingsView: View {
                 Text(av1HardwareDecodeProbe.detail)
             }
             NavigationLink {
-                PlayerPerformanceLogView()
+                PlayerPerformanceLogView().bottomBarBackButton()
             } label: {
                 PlainSettingsNavigationRow(title: "启动链路性能日志", subtitle: "首帧、准备和缓冲")
             }
             NavigationLink {
-                PlaybackRecoveryTestSavedReportView()
+                PlaybackRecoveryTestSavedReportView().bottomBarBackButton()
             } label: {
                 PlainSettingsNavigationRow(title: "自动恢复测试报告", subtitle: "查看并复制最近一轮自动测试结果")
             }
             ForEach(Array(PlaybackPerformanceTestVideo.fixedSamples.enumerated()), id: \.element.id) { index, video in
                 NavigationLink {
-                    PlaybackPerformanceTestVideoView(testVideo: video)
+                    PlaybackPerformanceTestVideoView(testVideo: video).bottomBarBackButton()
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         MineSettingsLabel("测试视频 \(index + 1)")

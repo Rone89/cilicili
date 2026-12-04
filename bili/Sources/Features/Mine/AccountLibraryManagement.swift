@@ -489,8 +489,14 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
     func body(content: Content) -> some View {
         let candidateFolders = folders.filter { $0.id != source?.id }
         content.environment(\.editMode, $editMode).nativeBottomScrollEdgeBlur().nativeBottomScrollEdgeBlurVisibility(
-            isHidden: !enabled || !editMode.isEditing
-        ).toolbar {
+            isHidden: false
+        ).bottomBarBackButton(showsToolbar: false).toolbar {
+            ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
+            if enabled && editMode.isEditing {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+            } else {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+            }
             if enabled {
                 ToolbarItem(placement: .topBarTrailing) {
                     if controller.isBusy {
@@ -520,7 +526,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                     }
                 }
             }
-        }.disabled(controller.isBusy).overlay {
+        }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar).disabled(controller.isBusy).overlay {
             if enabled, let progress = controller.batchProgress {
                 VStack(spacing: 12) {
                     Text(progress.stage).font(.headline).accessibilityIdentifier("library.manage.progress.stage")

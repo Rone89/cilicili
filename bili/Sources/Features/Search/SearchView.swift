@@ -284,8 +284,8 @@ struct PgcSeasonPlaybackRouteView: View {
                 Text(route.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             if route.episodeID != nil { Button("返回") { dismiss() }.accessibilityIdentifier("pgc.route.cancel") }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).accessibilityLabel(
-            "正在打开番剧")
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).bottomBarBackButton()
+            .accessibilityLabel("正在打开番剧")
     }
     private func load() async {
         guard route.episodeSeedVideo == nil, selectedVideo == nil else { return }

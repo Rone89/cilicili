@@ -486,7 +486,7 @@ struct MineHomeSettingsSection: View {
                 MineSettingsLabel("动态页默认样式", info: "每次打开或切回动态页时默认使用的布局（经典列表、瀑布流、等高网格）；页内右上角仍可临时切换。")
             }.accessibilityIdentifier("settings.display.dynamicDefaultLayoutMode")
             NavigationLink {
-                DynamicFeedTabSettingsView(libraryStore: libraryStore)
+                DynamicFeedTabSettingsView(libraryStore: libraryStore).bottomBarBackButton()
             } label: {
                 let kinds = libraryStore.visibleDynamicFeedKinds
                 let summary = kinds.count == 1 ? "仅显示\(kinds[0].title)" : kinds.map(\.title).joined(separator: "、")

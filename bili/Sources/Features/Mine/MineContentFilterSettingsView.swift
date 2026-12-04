@@ -28,7 +28,7 @@ struct MineContentFilterSettingsView: View {
                     }
                 }
                 NavigationLink {
-                    CommentKeywordFilterSettingsView(libraryStore: libraryStore)
+                    CommentKeywordFilterSettingsView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(
                         title: "自定义评论关键词 / 正则", subtitle: "\(libraryStore.blockedCommentKeywords.count) 条规则")
@@ -38,7 +38,7 @@ struct MineContentFilterSettingsView: View {
                     set: { libraryStore.setBlocksChargingVideos($0) }
                 ).accessibilityIdentifier("mine.contentFilter.blocksChargingVideos")
                 NavigationLink {
-                    DynamicKeywordFilterSettingsView(libraryStore: libraryStore)
+                    DynamicKeywordFilterSettingsView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(
                         title: "自定义动态关键词", subtitle: "\(libraryStore.blockedDynamicKeywords.count) 个关键词")
@@ -47,11 +47,12 @@ struct MineContentFilterSettingsView: View {
             Section {
                 NavigationLink("黑名单管理") {
                     AccountBlacklistSettingsView(sessionStore: sessionStore, libraryStore: libraryStore, api: api)
+                        .bottomBarBackButton()
                 }
             }
             Section("推荐过滤") {
                 NavigationLink {
-                    LocalBlockedUPSettingsView(libraryStore: libraryStore, api: api)
+                    LocalBlockedUPSettingsView(libraryStore: libraryStore, api: api).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(
                         title: "本地已屏蔽的 UP 主", subtitle: "\(libraryStore.blockedHomeRecommendationUPMIDs.count) 位 UP 主")
@@ -81,7 +82,7 @@ struct MineContentFilterSettingsView: View {
                     }
                 }
                 NavigationLink {
-                    RecommendKeywordFilterSettingsView(libraryStore: libraryStore)
+                    RecommendKeywordFilterSettingsView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(
                         title: "标题关键词", subtitle: "\(libraryStore.blockedRecommendKeywords.count) 个关键词")

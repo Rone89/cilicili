@@ -96,9 +96,9 @@ struct UploaderSpaceContentView: View {
                             true)
                 }
             }
-        }.background(.background).nativeTopNavigationChrome().task { await viewModel.loadInitial() }.task(
-            id: selectedSection
-        ) {
+        }.background(.background).nativeTopNavigationChrome().bottomBarBackButton(showsToolbar: false).task {
+            await viewModel.loadInitial()
+        }.task(id: selectedSection) {
             switch selectedSection {
             case .home: break
             case .videos: await viewModel.loadVideosIfNeeded()
@@ -107,11 +107,12 @@ struct UploaderSpaceContentView: View {
             case .bangumi: await viewModel.loadOwnBangumiList()
             }
         }.toolbar {
+            ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
                 Picker("空间内容", selection: $selectedSection) {
                     ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
-                }.pickerStyle(.segmented).frame(width: contentWidth > 0 ? min(320, max(contentWidth - 40, 1)) : 280)
+                }.pickerStyle(.segmented).frame(width: contentWidth > 0 ? min(264, max(contentWidth - 96, 1)) : 240)
                     .accessibilityIdentifier("uploader.space.sections")
             }.sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -120,7 +121,7 @@ struct UploaderSpaceContentView: View {
                     Label("分享个人空间", systemImage: "square.and.arrow.up")
                 }.labelStyle(.iconOnly).tint(.primary).accessibilityLabel("分享个人空间")
             }
-        }
+        }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar)
     }
     private var baseScrollContent: some View {
         ScrollView {
@@ -303,7 +304,8 @@ private struct UploaderSpaceOverviewContent: View {
                 } else if section == .favorites || section == .bangumi {
                     NavigationLink {
                         UploaderSpaceLibraryPage(
-                            owner: viewModel.seedOwner, kind: section == .favorites ? .favorites : .bangumi)
+                            owner: viewModel.seedOwner, kind: section == .favorites ? .favorites : .bangumi
+                        ).bottomBarBackButton()
                     } label: {
                         Label("查看更多", systemImage: "chevron.right")
                     }.font(.subheadline)

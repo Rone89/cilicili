@@ -143,20 +143,83 @@ struct RootHiddenPageSwitcherButton: UIViewRepresentable {
     }
 }
 
+struct BottomBarBackButton: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.navigationHistoryContext) private var navigationHistory
+    @Environment(\.navigationHistoryBackAction) private var envBackAction
+    var allowsHistoryMenu = true
+    var onBack: (() -> Void)? = nil
+    var accessibilityIdentifier = "navigation.bottomBar.back"
+    private func performBack() {
+        if let onBack {
+            onBack()
+        } else if let envBackAction {
+            envBackAction()
+        } else {
+            dismiss()
+        }
+    }
+    var body: some View {
+        if allowsHistoryMenu, let navigationHistory {
+            VideoDetailHistoryBackMenu(
+                history: navigationHistory, onBack: performBack, accessibilityIdentifier: accessibilityIdentifier)
+        } else {
+            Button(action: performBack) {
+                Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(Circle())
+            }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("返回").accessibilityIdentifier(
+                accessibilityIdentifier)
+        }
+    }
+}
+
+private struct BottomBarBackButtonModifier: ViewModifier {
+    let isEnabled: Bool
+    let showsToolbar: Bool
+    let allowsHistoryMenu: Bool
+    let onBack: (() -> Void)?
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.navigationBarBackButtonHidden(true).toolbar {
+                if showsToolbar {
+                    ToolbarItem(placement: .bottomBar) {
+                        BottomBarBackButton(allowsHistoryMenu: allowsHistoryMenu, onBack: onBack)
+                    }
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                }
+            }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(
+                showsToolbar ? .visible : .automatic, for: .bottomBar
+            ).nativeBottomScrollEdgeBlur(isEnabled: showsToolbar).background {
+                VideoDetailSystemBackGestureBridge(onNavigationGestureBegan: {}, allowsSingleControllerNavigation: false)
+                    .frame(width: 0, height: 0).allowsHitTesting(false)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func bottomBarBackButton(
+        isEnabled: Bool = true, showsToolbar: Bool = true, allowsHistoryMenu: Bool = true, onBack: (() -> Void)? = nil
+    ) -> some View {
+        modifier(
+            BottomBarBackButtonModifier(
+                isEnabled: isEnabled, showsToolbar: showsToolbar, allowsHistoryMenu: allowsHistoryMenu, onBack: onBack))
+    }
+}
+
 struct RootMineNavigationDestination: View {
     let route: MineOverlayRoute
     @ObservedObject var holder: MineViewModelHolder
     @ObservedObject var libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     let api: BiliAPIClient
+    private var managesOwnBottomBar: Bool { route == .history || route == .favorites || route == .watchLater }
     var body: some View {
         Group { if route.isSettingsRoute { destinationContent.labelStyle(.titleOnly) } else { destinationContent } }
             .toolbarVisibility(.visible, for: .navigationBar).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .nativeBottomScrollEdgeBlurVisibility(isHidden: true).background(
-                Color(uiColor: .systemBackground).ignoresSafeArea()
-            ).background(
-                VideoDetailSystemBackGestureBridge(onNavigationGestureBegan: {}, allowsSingleControllerNavigation: true)
-            )
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .bottomBarBackButton(isEnabled: !managesOwnBottomBar)
     }
     @ViewBuilder private var destinationContent: some View {
         switch route {
@@ -187,7 +250,7 @@ struct RootMineNavigationDestination: View {
         if let viewModel = holder.viewModel {
             AccountLibraryListPage(kind: kind, viewModel: viewModel)
         } else {
-            ProgressView()
+            ProgressView().bottomBarBackButton()
         }
     }
 }

@@ -842,17 +842,16 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
             } else {
                 NavigationStack {
                     commentContent.toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("返回", systemImage: "chevron.left", action: toolbarConfiguration.onDismiss).tint(
-                                .primary
-                            ).accessibilityLabel("返回")
+                        ToolbarItem(placement: .bottomBar) {
+                            BottomBarBackButton(allowsHistoryMenu: false, onBack: toolbarConfiguration.onDismiss)
                         }
+                        ToolbarSpacer(.flexible, placement: .bottomBar)
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh).tint(
                                 .primary
                             ).accessibilityLabel("刷新评论")
                         }
-                    }
+                    }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar)
                 }.toolbar(.visible, for: .navigationBar)
             }
         }.commentOwnerProfileSheet(route: $profileRoute)
@@ -903,23 +902,25 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
             } else {
                 NavigationStack(path: $path) {
                     wrappedContent(rootContent()).toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("返回", systemImage: "chevron.left", action: onDismiss).tint(.primary)
-                                .accessibilityLabel("返回")
+                        ToolbarItem(placement: .bottomBar) {
+                            BottomBarBackButton(allowsHistoryMenu: false, onBack: onDismiss)
                         }
+                        ToolbarSpacer(.flexible, placement: .bottomBar)
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot).tint(.primary)
                                 .accessibilityLabel("刷新评论")
                         }
-                    }.navigationDestination(for: Destination.self) { destination in
-                        wrappedContent(destinationContent(destination)).toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("刷新", systemImage: "arrow.clockwise") { onRefreshDestination(destination) }.tint(
-                                    .primary
-                                ).accessibilityLabel("刷新对话")
-                            }
+                    }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar)
+                        .navigationDestination(for: Destination.self) { destination in
+                            wrappedContent(destinationContent(destination)).bottomBarBackButton(allowsHistoryMenu: false)
+                                .toolbar {
+                                    ToolbarItem(placement: .topBarTrailing) {
+                                        Button("刷新", systemImage: "arrow.clockwise") {
+                                            onRefreshDestination(destination)
+                                        }.tint(.primary).accessibilityLabel("刷新对话")
+                                    }
+                                }
                         }
-                    }
                 }.toolbar(.visible, for: .navigationBar)
             }
         }.commentOwnerProfileSheet(route: $profileRoute)

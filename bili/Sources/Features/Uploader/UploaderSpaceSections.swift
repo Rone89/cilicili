@@ -125,7 +125,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink {
-                UploaderFavoriteFolderContentPage(folder: item.folder)
+                UploaderFavoriteFolderContentPage(folder: item.folder).bottomBarBackButton()
             } label: {
                 HStack(spacing: 8) {
                     Text(item.folder.displayTitle).font(.headline).foregroundStyle(.primary)

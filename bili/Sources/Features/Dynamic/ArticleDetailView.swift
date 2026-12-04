@@ -33,7 +33,8 @@ struct ArticleDetailDestination: View {
                 title: "专栏详情", isNavigationTitleHidden: isNavigationTitleHidden, owner: resolvedAuthorOwner,
                 avatarURLString: resolvedAuthorOwner?.face,
                 avatarAccessibilityLabel: resolvedAuthorOwner.map { "查看作者 \($0.name)" } ?? "")
-        }.softTopScrollEdgeContainer().navigationHistoryTitle("专栏详情").task(id: route) { await loadDetail() }
+        }.softTopScrollEdgeContainer().bottomBarBackButton(showsToolbar: detail == nil).navigationHistoryTitle("专栏详情")
+            .task(id: route) { await loadDetail() }
     }
     private var resolvedAuthorOwner: VideoOwner? {
         guard let mid = detail?.authorMID ?? route.authorMID, mid > 0 else { return nil }
@@ -182,7 +183,9 @@ private struct ArticleDetailView: View {
                 } else {
                     withAnimation(.smooth(duration: 0.18)) { isNavigationTitleHidden = isHidden }
                 }
-            }.refreshable { await refreshArticleAndComments() }.background(Color(.systemBackground)).toolbar {
+            }.refreshable { await refreshArticleAndComments() }.background(Color(.systemBackground)).toolbarBackground(
+                .automatic, for: .bottomBar
+            ).toolbar {
                 DetailMoreToolbarMenu(
                     shareURL: detail.webURL ?? route.webURL, identifier: "article.detail.more",
                     onCopyToast: { commentActionCoordinator.showToast("已复制链接") },
@@ -584,6 +587,8 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
         DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount)
     }
     @ToolbarContentBuilder var body: some ToolbarContent {
+        ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
+        ToolbarSpacer(.fixed, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) { commentButton }
         ToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItemGroup(placement: .bottomBar) {

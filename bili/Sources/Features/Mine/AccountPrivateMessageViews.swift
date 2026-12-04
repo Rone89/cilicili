@@ -588,8 +588,9 @@ struct AccountPrivateMessageConversationView: View {
                 scrollToLatest(using: proxy)
                 _ = await readAcknowledgement
                 await synchronizeLoop(using: proxy)
-            }.toolbar {
+            }.bottomBarBackButton(showsToolbar: false).toolbar {
                 if !showsMessageComposer {
+                    ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) {
                         Button {
@@ -604,9 +605,10 @@ struct AccountPrivateMessageConversationView: View {
                     }
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                 }
-            }.nativeBottomScrollEdgeBlur().nativeBottomScrollEdgeBlurVisibility(isHidden: showsMessageComposer).toolbar(
-                showsMessageComposer ? .hidden : .automatic, for: .bottomBar
-            ).fullScreenCover(isPresented: $showsMessageComposer) {
+            }.toolbarBackground(.automatic, for: .bottomBar).nativeBottomScrollEdgeBlur()
+                .nativeBottomScrollEdgeBlurVisibility(isHidden: showsMessageComposer).toolbar(
+                    showsMessageComposer ? .hidden : .automatic, for: .bottomBar
+                ).fullScreenCover(isPresented: $showsMessageComposer) {
                 NativePrivateMessageComposerPresentation(onDismiss: { showsMessageComposer = false }) { focus in
                     composer(using: proxy, focus: focus).sheet(isPresented: $showsEmotePicker) {
                         AccountPrivateMessageEmotePicker(emotes: Array(viewModel.inlineEmotes.values)) { token in

@@ -9,7 +9,7 @@ struct MineDeveloperDiagnosticsView: View {
         Form {
             Section("诊断") {
                 NavigationLink {
-                    PerformanceAcceptanceSelfTestView(libraryStore: libraryStore)
+                    PerformanceAcceptanceSelfTestView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(title: "一键性能验收自测", subtitle: "自动测冷启、缓存、动态、接口与滚动帧率，一键复制报告")
                 }.accessibilityIdentifier("mine.diagnostics.performanceSelfTest")
@@ -20,22 +20,23 @@ struct MineDeveloperDiagnosticsView: View {
                     get: { libraryStore.remoteImageDiagnosticsEnabled },
                     set: { libraryStore.setRemoteImageDiagnosticsEnabled($0) })
                 NavigationLink {
-                    RemoteImageDiagnosticsView(libraryStore: libraryStore)
+                    RemoteImageDiagnosticsView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(title: "图片加载诊断", subtitle: "缓存命中、CDN 节点和最近加载事件")
                 }
                 NavigationLink {
-                    MineHomeRecommendDiagnosticsView()
+                    MineHomeRecommendDiagnosticsView().bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(title: "首页推荐诊断", subtitle: "推荐来源、请求状态和快照")
                 }
                 NavigationLink {
                     MinePlaybackSettingsView(libraryStore: libraryStore, api: api, mode: .developer)
+                        .bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(title: "播放与网络诊断", subtitle: "播放性能、网络线路、导航时延和性能日志")
                 }
                 NavigationLink {
-                    ResourceLoadingDiagnosticsView(libraryStore: libraryStore)
+                    ResourceLoadingDiagnosticsView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(title: "资源加载诊断", subtitle: "资源命中、耗时和最近加载事件")
                 }
@@ -56,7 +57,7 @@ struct MineDeveloperDiagnosticsView: View {
             }
             Section("缓存与资源") {
                 NavigationLink {
-                    ResourceCacheManagementView(mode: .developer)
+                    ResourceCacheManagementView(mode: .developer).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(title: "资源缓存实现", subtitle: "详细占用、缓存上限和分类清理")
                 }

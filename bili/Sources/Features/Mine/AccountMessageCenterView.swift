@@ -11,21 +11,21 @@ struct AccountMessageCenterView: View {
             if sessionStore.isLoggedIn {
                 Section {
                     NavigationLink {
-                        AccountPrivateMessageSessionsView(viewModel: viewModel)
+                        AccountPrivateMessageSessionsView(viewModel: viewModel).bottomBarBackButton()
                     } label: {
                         AccountMessageCategoryRow(
                             title: "私信", systemImage: "bubble.left.and.bubble.right",
                             unreadText: viewModel.privateMessageUnreadBadgeText)
                     }
                     NavigationLink {
-                        AccountMessageInboxView(viewModel: viewModel)
+                        AccountMessageInboxView(viewModel: viewModel).bottomBarBackButton()
                     } label: {
                         AccountMessageCategoryRow(
                             title: "全部通知", systemImage: "tray.full", unreadText: viewModel.unreadSummary.badgeText())
                     }
                     ForEach(AccountMessageCategory.allCases) { category in
                         NavigationLink {
-                            AccountMessageFeedView(category: category, viewModel: viewModel)
+                            AccountMessageFeedView(category: category, viewModel: viewModel).bottomBarBackButton()
                         } label: {
                             AccountMessageCategoryRow(
                                 title: category.title, systemImage: category.systemImage,
@@ -33,7 +33,7 @@ struct AccountMessageCenterView: View {
                         }
                     }
                     NavigationLink {
-                        AccountMessageFollowersView(viewModel: viewModel)
+                        AccountMessageFollowersView(viewModel: viewModel).bottomBarBackButton()
                     } label: {
                         AccountMessageCategoryRow(title: "新增粉丝", systemImage: "person.badge.plus", unreadText: nil)
                     }
@@ -309,7 +309,7 @@ private struct AccountMessageFeedRow: View {
             AccountMessageAvatar(item: item)
             if item.canShowLikeDetail {
                 NavigationLink {
-                    AccountMessageLikeDetailView(item: item, viewModel: viewModel)
+                    AccountMessageLikeDetailView(item: item, viewModel: viewModel).bottomBarBackButton()
                 } label: {
                     messageContent
                 }.buttonStyle(.plain)
