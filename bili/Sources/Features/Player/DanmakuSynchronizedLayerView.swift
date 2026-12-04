@@ -147,14 +147,23 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
 enum DanmakuSharedTextGlyphCache {
     private nonisolated static let cache: NSCache<NSString, DanmakuSyncCachedText> = {
         let cache = NSCache<NSString, DanmakuSyncCachedText>()
-        cache.totalCostLimit = 32 * 1024 * 1024
-        cache.countLimit = 768
+        cache.totalCostLimit = 24 * 1024 * 1024
+        cache.countLimit = 640
         return cache
+    }()
+    private nonisolated static let lifecycleRegistration: Void = {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { _ in removeAll() }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { _ in removeAll() }
     }()
     nonisolated fileprivate static func object(forKey key: NSString) -> DanmakuSyncCachedText? {
         cache.object(forKey: key)
     }
     nonisolated fileprivate static func setObject(_ value: DanmakuSyncCachedText, forKey key: NSString, cost: Int) {
+        _ = lifecycleRegistration
         cache.setObject(value, forKey: key, cost: cost)
     }
     nonisolated static func removeAll() { cache.removeAllObjects() }
@@ -227,13 +236,15 @@ enum DanmakuSharedTextGlyphCache {
     private static let maxSpeculativePlacementsPerTick = 8
     private static let pacingContinuationInterval: Duration = .milliseconds(24)
     private static let prewarmLookAhead: Double = 8.0
+    private static let prewarmCoalesceLeadThreshold: Double = 4.5
+    private static let minimumCoalescedPrewarmBatchCount = 6
     private static let maximumPrewarmItemsPerPass = 48
     private static let minimumRollingStartInterval: Double = 0.01
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
     private static let recycleGrace: Double = 0.2
     private static let lateEntryGrace: Double = 3
-    private static let maximumPooledLayers = 256
+    private static let maximumPooledLayers = 96
     private static let emoteRetryCooldown: Duration = .seconds(15)
     private var configuration: DanmakuOverlayConfiguration?
     private var layoutParameters: SyncLayoutParameters?
@@ -248,6 +259,7 @@ enum DanmakuSharedTextGlyphCache {
     private weak var timeObserverPlayer: AVPlayer?
     private var timeJumpObserver: NSObjectProtocol?
     private var memoryWarningObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
     private var activePrewarmTasks: [UUID: Task<Void, Never>] = [:]
     private var inFlightPrewarmKeys: Set<String> = []
     private let backgroundPrewarmCountLock = OSAllocatedUnfairLock(initialState: 0)
@@ -292,6 +304,7 @@ enum DanmakuSharedTextGlyphCache {
     private(set) var debugPlacedBulletCount = 0
     private(set) var debugLastPassBusyCount = 0
     private(set) var debugResyncCount = 0
+    private(set) var debugDispatchedPrewarmBatchCount = 0
     var debugBackgroundPrewarmRasterizationCount: Int { backgroundPrewarmCountLock.withLock { $0 } }
     var telemetrySnapshot: DanmakuRendererTelemetrySnapshot {
         DanmakuRendererTelemetrySnapshot(
@@ -368,14 +381,23 @@ enum DanmakuSharedTextGlyphCache {
         clipsToBounds = true
         layer.allowsGroupOpacity = false
         scratchRollingStarts.reserveCapacity(256)
-        textCache.totalCostLimit = 64 * 1024 * 1024
-        textCache.countLimit = 1_536
+        textCache.totalCostLimit = 32 * 1024 * 1024
+        textCache.countLimit = 768
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.textCache.removeAllObjects()
+                self?.layerPool.removeAll(keepingCapacity: false)
                 DanmakuSharedTextGlyphCache.removeAll()
+            }
+        }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.textCache.removeAllObjects()
+                self?.layerPool.removeAll(keepingCapacity: false)
             }
         }
     }
@@ -398,6 +420,8 @@ enum DanmakuSharedTextGlyphCache {
         MainActor.assumeIsolated {
             if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
             memoryWarningObserver = nil
+            if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+            backgroundObserver = nil
             cancelEmoteLoads()
             currentItemObservation?.invalidate()
             currentItemObservation = nil
@@ -633,6 +657,7 @@ enum DanmakuSharedTextGlyphCache {
         incompleteCacheKeysByURL.removeAll()
         failedEmoteCooldownByURL.removeAll()
         teardownRendering()
+        layerPool.removeAll(keepingCapacity: false)
     }
     func attachPlaybackPlayer(_ player: AVPlayer?) {
         guard playbackPlayer !== player else { return }
@@ -870,6 +895,7 @@ enum DanmakuSharedTextGlyphCache {
             resynchronizePresentation(at: now)
             return }
         lastObservedPlaybackTime = now
+        if activeEntries.isEmpty && cursor >= sortedItems.count { return }
         recycleExpiredLayers(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now, respectSpeculativeBudget: true)
     }
@@ -915,9 +941,17 @@ enum DanmakuSharedTextGlyphCache {
     private func scheduleItems(through horizon: Double, currentTime: Double, respectSpeculativeBudget: Bool = false) {
         guard let configuration else { return }
         if clockMode == .standalone, bounds.width <= 0 || bounds.height <= 0 { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        if cursor >= sortedItems.count || sortedItems[cursor].time > horizon {
+            debugLastPassBusyCount = 0
+            pacingContinuationTask?.cancel()
+            pacingContinuationTask = nil
+            prewarmUpcomingTextCache(
+                after: horizon, through: currentTime + Self.prewarmLookAhead,
+                currentTime: currentTime, configuration: configuration)
+            return
+        }
+        var didBeginTransaction = false
+        defer { if didBeginTransaction { CATransaction.commit() } }
         let parameters = layoutParameters ?? resolveLayoutParameters(for: configuration)
         let maximumActiveCount = DanmakuRenderPolicy.maximumActiveCount(
             width: viewportWidth, settings: configuration.settings, rate: configuration.playbackRate,
@@ -945,7 +979,8 @@ enum DanmakuSharedTextGlyphCache {
                 item, parameters: parameters, configuration: configuration,
                 frameRateRanges: frameRateRanges, currentTime: currentTime,
                 horizon: horizon, maximumActiveCount: maximumActiveCount,
-                sortedActiveRollingStarts: &scratchRollingStarts)
+                sortedActiveRollingStarts: &scratchRollingStarts,
+                didBeginTransaction: &didBeginTransaction)
             if outcome == .busy {
                 busyInPass += 1
                 if firstBusyIndex == nil { firstBusyIndex = index }
@@ -963,13 +998,15 @@ enum DanmakuSharedTextGlyphCache {
             pacingContinuationTask = nil
         }
         prewarmUpcomingTextCache(
-            after: horizon, through: currentTime + Self.prewarmLookAhead, configuration: configuration)
+            after: horizon, through: currentTime + Self.prewarmLookAhead,
+            currentTime: currentTime, configuration: configuration)
     }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
         frameRateRanges: (scrolling: CAFrameRateRange, staticAnchored: CAFrameRateRange),
         currentTime: Double, horizon: Double, maximumActiveCount: Int,
-        sortedActiveRollingStarts: inout [Double]
+        sortedActiveRollingStarts: inout [Double],
+        didBeginTransaction: inout Bool
     ) -> ItemSchedulingOutcome {
         guard !materializedAheadIds.contains(item.id) else { return .skipped }
         guard item.isSelfSent || activeEntries.count < maximumActiveCount else { return .busy }
@@ -1016,6 +1053,11 @@ enum DanmakuSharedTextGlyphCache {
         }
         guard let lane else { return .busy }
         if mode == .scroll { Self.insertSortedStart(effectiveStart, into: &sortedActiveRollingStarts) }
+        if !didBeginTransaction {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            didBeginTransaction = true
+        }
         materialize(item, cached: cached, mode: mode, lane: lane, parameters: parameters,
             frameRateRanges: frameRateRanges, effectiveStart: effectiveStart, duration: duration)
         materializedAheadIds.insert(item.id)
@@ -1119,6 +1161,7 @@ enum DanmakuSharedTextGlyphCache {
             let existingTo = (existing?.toValue as? NSNumber)?.doubleValue
             let matchesTrack = existingFrom.map { abs($0 - Double(track.startX)) <= 0.5 } ?? false
                 && existingTo.map { abs($0 - Double(track.endX)) <= 0.5 } ?? false
+                && existing?.preferredFrameRateRange == frameRateRanges.scrolling
             if !matchesTrack {
                 let movement = CABasicAnimation(keyPath: "position.x")
                 movement.fromValue = track.startX
@@ -1137,11 +1180,13 @@ enum DanmakuSharedTextGlyphCache {
     {
         let environment = PlaybackEnvironment.current
         let displayMax = window?.windowScene?.screen.maximumFramesPerSecond ?? 60
+        let isCompactInlineViewport = viewportWidth <= 500 && bounds.height > 0 && bounds.height <= 360
         let scrolling = DanmakuFrameRatePolicy.scrollingFrameRateRange(
             displayMaximum: displayMax,
             isLoadShedding: configuration.isLoadShedding,
             isLowPowerMode: environment.isLowPowerModeEnabled,
-            isThermallyConstrained: environment.isThermallyConstrained)
+            isThermallyConstrained: environment.isThermallyConstrained,
+            isCompactInlineViewport: isCompactInlineViewport)
         let staticAnchored = DanmakuFrameRatePolicy.staticFrameRateRange(
             displayMaximum: displayMax,
             isLoadShedding: configuration.isLoadShedding,
@@ -1161,13 +1206,17 @@ enum DanmakuSharedTextGlyphCache {
     }
     private func recycleExpiredLayers(at now: Double) {
         guard !activeEntries.isEmpty else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        var didBeginTransaction = false
+        defer { if didBeginTransaction { CATransaction.commit() } }
         var writeIndex = 0
         for readIndex in activeEntries.indices {
             let entry = activeEntries[readIndex]
             if entry.endTime + Self.recycleGrace <= now {
+                if !didBeginTransaction {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    didBeginTransaction = true
+                }
                 recycleLayer(entry.layer)
             } else {
                 if writeIndex != readIndex { activeEntries[writeIndex] = entry }
@@ -1397,7 +1446,8 @@ enum DanmakuSharedTextGlyphCache {
         for key in keys { inFlightPrewarmKeys.remove(key) }
     }
     private func prewarmUpcomingTextCache(
-        after startHorizon: Double, through endHorizon: Double, configuration: DanmakuOverlayConfiguration) {
+        after startHorizon: Double, through endHorizon: Double, currentTime: Double? = nil,
+        configuration: DanmakuOverlayConfiguration) {
         guard endHorizon > startHorizon, !sortedItems.isEmpty else { return }
         let settings = configuration.settings.normalized
         let width = max(viewportWidth, 1)
@@ -1462,11 +1512,20 @@ enum DanmakuSharedTextGlyphCache {
         lastPrewarmedHorizon = earliestDeferredTime.map { min(rawHorizon, $0) } ?? rawHorizon
         if !emoteURLsToPrefetch.isEmpty { requestEmoteImages(emoteURLsToPrefetch) }
         guard !jobs.isEmpty else { return }
+        let resolvedCurrentTime = currentTime ?? startHorizon
+        if let firstJobTime = jobs.first?.item.time,
+            firstJobTime - resolvedCurrentTime > Self.prewarmCoalesceLeadThreshold,
+            jobs.count < Self.minimumCoalescedPrewarmBatchCount
+        {
+            lastPrewarmedHorizon = earliestDeferredTime.map { min($0, firstJobTime) } ?? firstJobTime
+            return
+        }
         let queuedKeys = jobs.map(\.key)
         for key in queuedKeys { inFlightPrewarmKeys.insert(key) }
         let taskID = UUID()
         let cache = textCache
         let countLock = backgroundPrewarmCountLock
+        debugDispatchedPrewarmBatchCount &+= 1
         activePrewarmTasks[taskID] = Task.detached(priority: .utility) { [weak self] in
             for job in jobs {
                 if Task.isCancelled { break }

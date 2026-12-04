@@ -7082,3 +7082,19 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 410，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：更新 `testPooledBulletLayersDetachFromSyncSubtreeAndReattachOnReuse` 并新增 `testDeferredEmotePrewarmIsNotSkippedByPrewarmHorizonCursor` 与 `testInspectorAttributesDanmakuVsExternalSevereHitchesAndDecodesLegacyJSON`，运行 `DanmakuSynchronizedLayerTests`（44/44）与 `DanmakuStabilityDiagnosticsTests`（5/5），共计 **49/49 全部通过，0 失败**（`** TEST EXECUTE SUCCEEDED **`）。
   - **真机安装（Build 411）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 411`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；设备当时处于锁屏状态，解锁后直接打开即可）。
 - **待真机验收**：在 `RCe2027` 上复测 Build 411，确认 `sync=0`、5 秒周期尖刺消失，并通过新增「卡顿归因」字段核查是否仍有外部/系统源卡顿。
+
+## 2026-12-05 弹幕功耗、内存与巡检判定最终收尾优化（Build 413）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `00ab4997`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (412)`，真机安装版本 `2.0.1 (413)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **Build 411 真机 3 分钟巡检基线（`BV1UikpzNEa7` · `1080P+` · `iPhone19,7` / `iOS 27.3` · 横屏）**：
+  - 帧率达 `119.3 fps`（`P99 = 8.33ms`），同屏峰值 `62` 条 / 累计 `282` 条，**`sync = 0`（命中率 `100.0%`）**，**弹幕主线程单帧峰值耗时仅 `1.26ms`**，**`danmakuSevereHitchCount = 0`**，温控全程 `nominal`；剩余 `17` 次 `34.7–43.5ms` 均为低密段视频层 ProMotion VRR 单拍步进（`externalSevereHitchCount = 17`）。
+- **已实现**：
+  1. **横竖屏 120/60Hz 智能分档**：在 [DanmakuOverlayView.swift](bili/Sources/Features/Player/DanmakuOverlayView.swift) `DanmakuFrameRatePolicy.scrollingFrameRateRange` 新增 `isCompactInlineViewport` 参数，[DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 针对竖屏小窗（`viewportWidth <= 500 && bounds.height <= 360`）限制 `60Hz`、横屏/竖屏全屏保持 `80...120Hz`，并在 `remapAnimations` 中随布局切换动态更新 `preferredFrameRateRange`。
+  2. **后台预热攒批合并**：`prewarmUpcomingTextCache` 新增 `prewarmCoalesceLeadThreshold = 4.5s` 与 `minimumCoalescedPrewarmBatchCount = 6`，距上屏超过 `4.5s` 且待预热不足 6 条时暂缓启动 `Task.detached`，显著减少小批后台唤醒。
+  3. **缓存与图层池内存收紧 + 退后台自动释放**：`DanmakuSharedTextGlyphCache` 收紧至 `24MB / 640` 并监听 `didReceiveMemoryWarningNotification` 与 `didEnterBackgroundNotification` 自动清空；实例 `textCache` 收紧至 `32MB / 768`、`maximumPooledLayers` 收紧至 `96`，退后台、`memoryWarning` 与 `stop()` 时同步清理空闲层与缓存。
+  4. **按需惰性 `CATransaction` 与空屏快退**：`handleSchedulerTick` 在空屏且已调度至尾部时零开销早退；`recycleExpiredLayers` 与 `scheduleItems` 改为仅在真正发生图层改动时才开启 `CATransaction`。
+  5. **巡检 VRR 步进判定校准**：在 [DanmakuStabilityDiagnostics.swift](bili/Sources/Features/Player/DanmakuStabilityDiagnostics.swift) 保留全部原始卡顿计数器，新增 `majorHitchCount`（`lateness > 42ms`，即超过完整 `24fps` 视频帧周期的真实跨帧阻塞），校准 `PASS / WARN / FAIL` 结论以区分真实阻塞与正常视频层 VRR 单拍步进。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 412，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：补充 `isCompactInlineViewport` 断言并新增 `testPrewarmBatchCoalescingHoldsTinyFarAheadItemsUntilBatchOrLeadThreshold`、`testSharedGlyphCacheClearsOnDidEnterBackgroundNotification` 与 `testVerdictPassesZeroDanmakuHitchesWithMinorVRRStepsAndFailsMajorStalls`，运行 `DanmakuSynchronizedLayerTests`（46/46）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **52/52 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机安装（Build 413）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 413`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
+- **待真机验收**：在 `RCe2027` 上复测 Build 413 的横屏 3 分钟巡检与竖屏小窗续航/温控表现。

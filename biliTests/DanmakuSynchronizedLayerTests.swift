@@ -915,6 +915,12 @@ import XCTest
         XCTAssertEqual(scroll120.minimum, 80)
         XCTAssertEqual(scroll120.preferred, 120)
         XCTAssertEqual(scroll120.maximum, 120)
+        let scrollCompact60 = DanmakuFrameRatePolicy.scrollingFrameRateRange(
+            displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false,
+            isCompactInlineViewport: true)
+        XCTAssertEqual(scrollCompact60.minimum, 60)
+        XCTAssertEqual(scrollCompact60.preferred, 60)
+        XCTAssertEqual(scrollCompact60.maximum, 60)
         let scrollLoadShed = DanmakuFrameRatePolicy.scrollingFrameRateRange(
             displayMaximum: 120, isLoadShedding: true, isLowPowerMode: false, isThermallyConstrained: false)
         XCTAssertEqual(scrollLoadShed.minimum, 30)
@@ -1250,6 +1256,69 @@ import XCTest
         view.debugScheduleForTesting(at: 3.5)
         XCTAssertEqual(view.activeDanmakuCount, 1)
         XCTAssertEqual(view.telemetrySnapshot.syncRasterizationCount, 0)
+    }
+    func testPrewarmBatchCoalescingHoldsTinyFarAheadItemsUntilBatchOrLeadThreshold() async throws {
+        DanmakuSharedTextGlyphCache.removeAll()
+        defer { DanmakuSharedTextGlyphCache.removeAll() }
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let farItems = [
+            DanmakuItem(id: "coal-1", time: 6.5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "攒批预热弹幕一"),
+            DanmakuItem(id: "coal-2", time: 6.8, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "攒批预热弹幕二"),
+        ]
+        let settings = DanmakuSettings()
+        view.apply(configuration: Self.configuration(items: farItems, settings: settings))
+        view.debugScheduleForTesting(at: 0.0)
+        XCTAssertEqual(view.debugDispatchedPrewarmBatchCount, 0, "距上屏 >4.5s 且不足6条时应暂缓起后台任务")
+        XCTAssertFalse(view.debugIsTextCached(for: farItems[0], settings: settings))
+
+        view.debugScheduleForTesting(at: 2.5)
+        XCTAssertEqual(view.debugDispatchedPrewarmBatchCount, 1, "进入 4.5s 提前量后应合并为单批后台预热")
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !view.debugIsTextCached(for: farItems[1], settings: settings), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(view.debugIsTextCached(for: farItems[0], settings: settings))
+        XCTAssertTrue(view.debugIsTextCached(for: farItems[1], settings: settings))
+        let syncBefore = view.debugSynchronousTextRasterizationCount
+        view.debugScheduleForTesting(at: 5.5)
+        XCTAssertEqual(view.debugSynchronousTextRasterizationCount, syncBefore)
+    }
+    func testSharedGlyphCacheClearsOnDidEnterBackgroundNotification() async throws {
+        DanmakuSharedTextGlyphCache.removeAll()
+        defer { DanmakuSharedTextGlyphCache.removeAll() }
+        let item = DanmakuItem(
+            id: "bg-purge-1", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "退后台清理共享缓存")
+        let settings = DanmakuSettings()
+        DanmakuSharedTextGlyphCache.prewarmPlainLiveItems([item], settings: settings)
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        view.apply(configuration: Self.configuration(items: [item], settings: settings))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while view.debugPlacedBulletCount == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(20))
+        view.stop()
+
+        let (freshView, freshWindow) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            freshView.stop()
+            freshWindow.isHidden = true
+            freshWindow.rootViewController = nil
+        }
+        freshView.apply(configuration: Self.configuration(items: [item], settings: settings))
+        freshView.debugScheduleForTesting(at: 0.5)
+        XCTAssertEqual(freshView.debugSynchronousTextRasterizationCount, 1, "退后台通知应清空全局共享字形缓存")
     }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width

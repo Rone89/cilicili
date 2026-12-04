@@ -205,4 +205,48 @@ import XCTest
         XCTAssertEqual(decoded.severeHitchCount, 2)
         XCTAssertNil(decoded.danmakuSevereHitchCount)
     }
+
+    func testVerdictPassesZeroDanmakuHitchesWithMinorVRRStepsAndFailsMajorStalls() throws {
+        DanmakuStabilityReportStore.shared.clear()
+        let inspector = DanmakuStabilityInspector.shared
+        defer {
+            _ = inspector.stop(completedNormally: false)
+            inspector.dismissCompletionBanner()
+            DanmakuStabilityReportStore.shared.clear()
+        }
+
+        // 1) 6 次无弹幕关联的单帧 40ms VRR 步进（lateness ~31.7ms <= 42ms，占比 ~7.5‰ < 8.0‰），应判定 PASS
+        inspector.start(mode: .continuousManual, installDisplayLink: false)
+        let frame120 = 1.0 / 120.0
+        var timestamp: CFTimeInterval = 400.0
+        inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+        for index in 1...3_000 {
+            if index.isMultiple(of: 500) {
+                timestamp += 0.040
+            } else {
+                timestamp += frame120
+            }
+            inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+        }
+        let vrrReport = try XCTUnwrap(inspector.stop(completedNormally: true))
+        XCTAssertEqual(vrrReport.danmakuSevereHitchCount, 0)
+        XCTAssertEqual(vrrReport.majorHitchCount, 0)
+        XCTAssertEqual(vrrReport.verdict, .pass)
+
+        // 2) 6 次 >50ms 跨帧卡顿（lateness ~51.7ms > 42ms），应判定 FAIL
+        inspector.start(mode: .continuousManual, installDisplayLink: false)
+        timestamp = 500.0
+        inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+        for index in 1...600 {
+            if index.isMultiple(of: 90) {
+                timestamp += 0.060
+            } else {
+                timestamp += frame120
+            }
+            inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+        }
+        let stallReport = try XCTUnwrap(inspector.stop(completedNormally: true))
+        XCTAssertEqual(stallReport.majorHitchCount, 6)
+        XCTAssertEqual(stallReport.verdict, .fail)
+    }
 }

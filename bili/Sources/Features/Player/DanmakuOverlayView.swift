@@ -478,19 +478,23 @@ enum DanmakuFrameRatePolicy {
         return min(max(displayMaximum > 0 ? displayMaximum : 60, 30), 120)
     }
     static func scrollingFrameRateRange(
-        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
+        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool,
+        isCompactInlineViewport: Bool = false
     ) -> CAFrameRateRange {
-        let preferred = Float(preferredFramesPerSecond(
+        let basePreferred = preferredFramesPerSecond(
             displayMaximum: displayMaximum, isLoadShedding: isLoadShedding,
-            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained))
-        let minimum: Float
+            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained)
         if isLoadShedding || isLowPowerMode || isThermallyConstrained {
-            minimum = min(preferred, 30)
-        } else if preferred >= 120 {
-            minimum = 80
-        } else {
-            minimum = min(preferred, 60)
+            let capped = Float(min(basePreferred, 30))
+            return CAFrameRateRange(minimum: capped, maximum: capped, preferred: capped)
         }
+        if isCompactInlineViewport {
+            let compactPreferred = Float(min(basePreferred, 60))
+            return CAFrameRateRange(
+                minimum: min(compactPreferred, 60), maximum: compactPreferred, preferred: compactPreferred)
+        }
+        let preferred = Float(basePreferred)
+        let minimum: Float = preferred >= 120 ? 80 : min(preferred, 60)
         return CAFrameRateRange(minimum: minimum, maximum: preferred, preferred: preferred)
     }
     static func staticFrameRateRange(

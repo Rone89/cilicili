@@ -110,6 +110,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     var maxDanmakuWorkMilliseconds: Double? = nil
     var danmakuSevereHitchCount: Int? = nil
     var externalSevereHitchCount: Int? = nil
+    var majorHitchCount: Int? = nil
     let peakActiveBullets: Int
     let averageActiveBullets: Double
     let peakPooledLayers: Int
@@ -353,6 +354,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     private var severeHitchCount = 0
     private var danmakuSevereHitchCount = 0
     private var externalSevereHitchCount = 0
+    private var majorHitchCount = 0
     private var hangCount = 0
     private var maxDanmakuWorkMilliseconds: Double = 0
     private var windowMaxDanmakuWorkMilliseconds: Double = 0
@@ -454,6 +456,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         severeHitchCount = 0
         danmakuSevereHitchCount = 0
         externalSevereHitchCount = 0
+        majorHitchCount = 0
         hangCount = 0
         maxDanmakuWorkMilliseconds = 0
         windowMaxDanmakuWorkMilliseconds = 0
@@ -560,12 +563,19 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
 
         let verdict: DanmakuStabilityVerdict
         let summary: String
-        if hitchRatioPromille > 10.0 || severeHitchCount >= 6 || hangCount >= 1 {
+        if hangCount >= 1 || danmakuSevereHitchCount >= 3 || majorHitchCount >= 6 || hitchRatioPromille > 12.0
+            || (placedDelta >= 20 && cacheHitRate < 85.0)
+        {
             verdict = .fail
-            summary = "检测到明显卡顿或停顿，建议结合 5 秒分段定位峰值阶段"
-        } else if hitchRatioPromille > 5.0 || severeHitchCount >= 2 {
+            summary = "检测到明显主线程阻塞或弹幕同步掉帧，建议结合 5 秒分段定位峰值阶段"
+        } else if danmakuSevereHitchCount >= 1 || majorHitchCount >= 2 || hitchRatioPromille > 8.0
+            || (placedDelta >= 10 && syncRasterDelta >= 4)
+        {
             verdict = .warn
-            summary = "整体较流畅，存在少数轻微掉帧波动"
+            summary = "整体较流畅，存在少量跨帧卡顿波动"
+        } else if externalSevereHitchCount > 0 {
+            verdict = .pass
+            summary = "弹幕调度全程零卡顿（存在少量视频层 ProMotion VRR 帧步进波动）"
         } else {
             verdict = .pass
             summary = "帧率与弹幕调度全程稳定"
@@ -610,6 +620,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             maxDanmakuWorkMilliseconds: maxDanmakuWorkMilliseconds,
             danmakuSevereHitchCount: danmakuSevereHitchCount,
             externalSevereHitchCount: externalSevereHitchCount,
+            majorHitchCount: majorHitchCount,
             peakActiveBullets: max(peakActiveBullets, latestTelemetry.activeCount),
             averageActiveBullets: avgActive,
             peakPooledLayers: max(peakPooledLayers, latestTelemetry.pooledCount),
@@ -690,6 +701,9 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
                 } else {
                     externalSevereHitchCount += 1
                 }
+            }
+            if lateness > 0.042 {
+                majorHitchCount += 1
             }
             if lateness > 0.250 {
                 hangCount += 1
