@@ -816,7 +816,7 @@ enum DanmakuSharedTextGlyphCache {
         let maximumActiveCount = DanmakuRenderPolicy.maximumActiveCount(
             width: viewportWidth, settings: configuration.settings, rate: configuration.playbackRate,
             loadShedding: configuration.isLoadShedding)
-        let frameRateRange = resolvedFrameRateRange(for: configuration)
+        let frameRateRanges = resolvedFrameRateRanges(for: configuration)
         scratchRollingStarts.removeAll(keepingCapacity: true)
         for entry in activeEntries where entry.mode == .scroll {
             Self.insertSortedStart(entry.startTime, into: &scratchRollingStarts)
@@ -827,7 +827,7 @@ enum DanmakuSharedTextGlyphCache {
         while index < sortedItems.count, sortedItems[index].time <= horizon {
             let outcome = scheduleItem(
                 sortedItems[index], parameters: parameters, configuration: configuration,
-                frameRateRange: frameRateRange, currentTime: currentTime,
+                frameRateRanges: frameRateRanges, currentTime: currentTime,
                 horizon: horizon, maximumActiveCount: maximumActiveCount,
                 sortedActiveRollingStarts: &scratchRollingStarts)
             if outcome == .busy {
@@ -843,7 +843,8 @@ enum DanmakuSharedTextGlyphCache {
     }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
-        frameRateRange: CAFrameRateRange, currentTime: Double, horizon: Double, maximumActiveCount: Int,
+        frameRateRanges: (scrolling: CAFrameRateRange, staticAnchored: CAFrameRateRange),
+        currentTime: Double, horizon: Double, maximumActiveCount: Int,
         sortedActiveRollingStarts: inout [Double]
     ) -> ItemSchedulingOutcome {
         guard !materializedAheadIds.contains(item.id) else { return .skipped }
@@ -889,20 +890,21 @@ enum DanmakuSharedTextGlyphCache {
         guard let lane else { return .busy }
         if mode == .scroll { Self.insertSortedStart(effectiveStart, into: &sortedActiveRollingStarts) }
         materialize(item, cached: cached, mode: mode, lane: lane, parameters: parameters,
-            frameRateRange: frameRateRange, effectiveStart: effectiveStart, duration: duration)
+            frameRateRanges: frameRateRanges, effectiveStart: effectiveStart, duration: duration)
         materializedAheadIds.insert(item.id)
         return .placed
     }
     private func materialize(_ item: DanmakuItem, cached: DanmakuSyncCachedText, mode: DanmakuSyncMode, lane: Int,
-        parameters: SyncLayoutParameters, frameRateRange: CAFrameRateRange, effectiveStart: Double,
-        duration: Double) {
+        parameters: SyncLayoutParameters,
+        frameRateRanges: (scrolling: CAFrameRateRange, staticAnchored: CAFrameRateRange),
+        effectiveStart: Double, duration: Double) {
         guard let containerLayer else { return }
         let bulletLayer = dequeueLayer()
         bulletLayer.configure(image: cached.image, size: cached.size, contentsScale: resolvedDisplayScale)
         containerLayer.addSublayer(bulletLayer)
         debugPlacedBulletCount &+= 1
         configureAnimations(on: bulletLayer, bulletSize: cached.size, mode: mode, lane: lane, parameters: parameters,
-            frameRateRange: frameRateRange, startTime: effectiveStart, duration: duration)
+            frameRateRanges: frameRateRanges, startTime: effectiveStart, duration: duration)
         activeEntries.append(SyncActiveEntry(
                 layer: bulletLayer, mode: mode, lane: lane, size: cached.size, startTime: effectiveStart,
                 endTime: effectiveStart + duration, item: item, missingEmoteURLs: cached.missingEmoteURLs))
@@ -949,8 +951,9 @@ enum DanmakuSharedTextGlyphCache {
     }
     private func configureAnimations(
         on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
-        parameters: SyncLayoutParameters, frameRateRange: CAFrameRateRange, startTime: Double,
-        duration: Double) {
+        parameters: SyncLayoutParameters,
+        frameRateRanges: (scrolling: CAFrameRateRange, staticAnchored: CAFrameRateRange),
+        startTime: Double, duration: Double) {
         let track = laneGeometry(bulletSize: bulletSize, mode: mode, lane: lane, parameters: parameters)
         switch mode {
         case .scroll: layer.position = CGPoint(x: track.endX, y: track.y)
@@ -959,7 +962,7 @@ enum DanmakuSharedTextGlyphCache {
             movement.fromValue = track.startX
             movement.toValue = track.endX
             configureAnimation(movement, beginTime: startTime, duration: duration,
-                timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRange)
+                timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRanges.scrolling)
             layer.add(movement, forKey: "danmaku.sync.scroll")
         case .top, .bottom:
             let staticX = alignedStaticCenterX(bulletWidth: bulletSize.width, contentFrame: parameters.contentFrame)
@@ -971,13 +974,14 @@ enum DanmakuSharedTextGlyphCache {
             visibility.calculationMode = .linear
             configureAnimation(
                 visibility, beginTime: startTime, duration: duration, timingFunction: nil,
-                frameRateRange: frameRateRange)
+                frameRateRange: frameRateRanges.staticAnchored)
             layer.add(visibility, forKey: "danmaku.sync.visibility")
         }
     }
     private func remapAnimations(on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
-        parameters: SyncLayoutParameters, frameRateRange: CAFrameRateRange, startTime: Double,
-        duration: Double) {
+        parameters: SyncLayoutParameters,
+        frameRateRanges: (scrolling: CAFrameRateRange, staticAnchored: CAFrameRateRange),
+        startTime: Double, duration: Double) {
         let track = laneGeometry(bulletSize: bulletSize, mode: mode, lane: lane, parameters: parameters)
         switch mode {
         case .scroll: layer.position = CGPoint(x: track.endX, y: track.y)
@@ -991,7 +995,7 @@ enum DanmakuSharedTextGlyphCache {
                 movement.fromValue = track.startX
                 movement.toValue = track.endX
                 configureAnimation(movement, beginTime: startTime, duration: duration,
-                    timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRange)
+                    timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRanges.scrolling)
                 layer.add(movement, forKey: "danmaku.sync.scroll")
             }
         case .top, .bottom:
@@ -999,14 +1003,22 @@ enum DanmakuSharedTextGlyphCache {
             layer.position = CGPoint(x: staticX, y: track.y)
         }
     }
-    private func resolvedFrameRateRange(for configuration: DanmakuOverlayConfiguration) -> CAFrameRateRange {
+    private func resolvedFrameRateRanges(for configuration: DanmakuOverlayConfiguration)
+        -> (scrolling: CAFrameRateRange, staticAnchored: CAFrameRateRange)
+    {
         let environment = PlaybackEnvironment.current
-        let frameRate = Float(DanmakuFrameRatePolicy.preferredFramesPerSecond(
-            displayMaximum: window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
+        let displayMax = window?.windowScene?.screen.maximumFramesPerSecond ?? 60
+        let scrolling = DanmakuFrameRatePolicy.scrollingFrameRateRange(
+            displayMaximum: displayMax,
             isLoadShedding: configuration.isLoadShedding,
             isLowPowerMode: environment.isLowPowerModeEnabled,
-            isThermallyConstrained: environment.isThermallyConstrained))
-        return CAFrameRateRange(minimum: min(frameRate, 30), maximum: frameRate, preferred: frameRate)
+            isThermallyConstrained: environment.isThermallyConstrained)
+        let staticAnchored = DanmakuFrameRatePolicy.staticFrameRateRange(
+            displayMaximum: displayMax,
+            isLoadShedding: configuration.isLoadShedding,
+            isLowPowerMode: environment.isLowPowerModeEnabled,
+            isThermallyConstrained: environment.isThermallyConstrained)
+        return (scrolling, staticAnchored)
     }
     private func configureAnimation(
         _ animation: CAAnimation, beginTime: Double, duration: Double, timingFunction: CAMediaTimingFunction?,
@@ -1097,7 +1109,7 @@ enum DanmakuSharedTextGlyphCache {
             rebuildAllocatorIfNeeded(parameters: parameters)
             lastRemappedParameters = parameters
         } else if lastRemappedParameters != parameters {
-            let frameRateRange = resolvedFrameRateRange(for: configuration)
+            let frameRateRanges = resolvedFrameRateRanges(for: configuration)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for index in activeEntries.indices {
@@ -1108,7 +1120,7 @@ enum DanmakuSharedTextGlyphCache {
                 let remappedLane = entry.lane < laneCount ? entry.lane : (entry.lane % laneCount)
                 activeEntries[index].lane = remappedLane
                 remapAnimations(on: entry.layer, bulletSize: entry.size, mode: entry.mode, lane: remappedLane,
-                    parameters: parameters, frameRateRange: frameRateRange, startTime: entry.startTime,
+                    parameters: parameters, frameRateRanges: frameRateRanges, startTime: entry.startTime,
                     duration: duration)
             }
             CATransaction.commit()

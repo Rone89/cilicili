@@ -316,6 +316,10 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     private var runStartDate = Date()
     private var runStartTimestamp: CFTimeInterval?
     private var lastFrameTimestamp: CFTimeInterval?
+    private var expectedNextFrameTimestamp: CFTimeInterval?
+    private var previousExpectedDuration: CFTimeInterval = 1.0 / 60.0
+    private var maxHitchLatenessSeconds: Double = 0
+    private var windowMaxLatenessSeconds: Double = 0
     private var lastSecondSampleTimestamp: CFTimeInterval = 0
     private var windowStartTimestamp: CFTimeInterval = 0
     private var windowIndex = 0
@@ -398,12 +402,16 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         activeMode = mode
         isRunning = true
         runStartDate = Date()
+        let maxFPS = activeScreen()?.maximumFramesPerSecond ?? 60
         runStartTimestamp = nil
         lastFrameTimestamp = nil
+        expectedNextFrameTimestamp = nil
+        previousExpectedDuration = 1.0 / Double(max(maxFPS, 60))
+        maxHitchLatenessSeconds = 0
+        windowMaxLatenessSeconds = 0
         lastSecondSampleTimestamp = 0
         windowStartTimestamp = 0
         windowIndex = 0
-        let maxFPS = activeScreen()?.maximumFramesPerSecond ?? 60
         targetFrameDuration = 1.0 / Double(max(maxFPS, 60))
 
         allIntervals.removeAll(keepingCapacity: true)
@@ -461,6 +469,9 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         }
         if installDisplayLink {
             let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            let maxFPSFloat = Float(max(maxFPS, 60))
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: maxFPSFloat, maximum: maxFPSFloat, preferred: maxFPSFloat)
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
@@ -515,16 +526,22 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
 
         let verdict: DanmakuStabilityVerdict
         let summary: String
-        if hitchRatioPromille > 15 || severeHitchCount >= 6 || hangCount >= 1 {
+        if hitchRatioPromille > 10.0 || severeHitchCount >= 6 || hangCount >= 1 {
             verdict = .fail
             summary = "检测到明显卡顿或停顿，建议结合 5 秒分段定位峰值阶段"
-        } else if hitchRatioPromille > 5 || severeHitchCount >= 2 {
+        } else if hitchRatioPromille > 5.0 || severeHitchCount >= 2 {
             verdict = .warn
             summary = "整体较流畅，存在少数轻微掉帧波动"
         } else {
             verdict = .pass
             summary = "帧率与弹幕调度全程稳定"
         }
+
+        let summaryLog = String(
+            format: "danmakuInspectSummary mode=%@ fps=%.1f minWindowFps=%.1f p95Ms=%.1f hitchPromille=%.2f micro=%d severe=%d hang=%d peak=%d hit=%.1f%%",
+            mode.rawValue, averageFPS, minWindowFPS, p95MS, hitchRatioPromille,
+            microHitchCount, severeHitchCount, hangCount, max(peakActiveBullets, latestTelemetry.activeCount), cacheHitRate)
+        PlayerMetricsLog.record(.playbackHitch, metricsID: currentVideoID, message: summaryLog)
 
         let targetFPS = max(Int((1.0 / max(targetFrameDuration, 0.001)).rounded()), 60)
         let report = DanmakuStabilityReport(
@@ -576,12 +593,18 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         return report
     }
 
-    func recordFrameTimestampForTesting(_ timestamp: CFTimeInterval, targetDuration: CFTimeInterval) {
+    func recordFrameTimestampForTesting(
+        _ timestamp: CFTimeInterval, targetTimestamp explicitTargetTimestamp: CFTimeInterval? = nil,
+        targetDuration: CFTimeInterval
+    ) {
         guard isRunning else { return }
         if targetDuration > 0.001 { targetFrameDuration = targetDuration }
+        let resolvedNextTarget = explicitTargetTimestamp ?? (timestamp + max(targetDuration, 0.001))
         guard let start = runStartTimestamp else {
             runStartTimestamp = timestamp
             lastFrameTimestamp = timestamp
+            expectedNextFrameTimestamp = resolvedNextTarget
+            previousExpectedDuration = max(resolvedNextTarget - timestamp, 0.001)
             lastSecondSampleTimestamp = timestamp
             windowStartTimestamp = timestamp
             return
@@ -590,21 +613,28 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             let interval = max(0, timestamp - prev)
             allIntervals.append(interval)
             windowIntervals.append(interval)
-            let microThreshold = max(targetFrameDuration * 1.5, 0.014)
-            if interval > microThreshold {
+        }
+        if let expected = expectedNextFrameTimestamp {
+            let lateness = max(0, timestamp - expected)
+            let microLatenessThreshold = max(previousExpectedDuration * 0.5, 0.0045)
+            if lateness > microLatenessThreshold {
                 microHitchCount += 1
                 windowMicroHitchCount += 1
-                hitchExcessSeconds += max(0, interval - targetFrameDuration)
+                hitchExcessSeconds += lateness
+                maxHitchLatenessSeconds = max(maxHitchLatenessSeconds, lateness)
+                windowMaxLatenessSeconds = max(windowMaxLatenessSeconds, lateness)
             }
-            if interval > 0.034 {
+            if lateness > 0.025 {
                 severeHitchCount += 1
                 windowSevereHitchCount += 1
             }
-            if interval > 0.250 {
+            if lateness > 0.250 {
                 hangCount += 1
             }
         }
         lastFrameTimestamp = timestamp
+        expectedNextFrameTimestamp = resolvedNextTarget
+        previousExpectedDuration = max(resolvedNextTarget - timestamp, 0.001)
 
         if timestamp - lastSecondSampleTimestamp >= 1.0 {
             sampleTelemetryAndSystem()
@@ -634,7 +664,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     @objc private func handleDisplayLink(_ link: CADisplayLink) {
         guard UIApplication.shared.applicationState == .active else { return }
         let target = max(link.targetTimestamp - link.timestamp, 0.001)
-        recordFrameTimestampForTesting(link.timestamp, targetDuration: target)
+        recordFrameTimestampForTesting(link.timestamp, targetTimestamp: link.targetTimestamp, targetDuration: target)
     }
 
     private func sampleTelemetryAndSystem() {
@@ -698,18 +728,11 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             availableMemoryMB: windowMinMemoryMB == Int.max ? -1 : windowMinMemoryMB,
             thermalState: Self.thermalTitle(rank: windowPeakThermalRank))
         windows.append(sample)
-
-        let logMsg = String(
-            format: "danmakuInspect w=%d fps=%.1f p95Ms=%.1f maxMs=%.1f micro=%d severe=%d peak=%d placed=%d sync=%d prewarm=%d memMB=%d thermal=%@",
-            sample.index, sample.fps, sample.p95FrameMilliseconds, sample.maxFrameMilliseconds,
-            sample.microHitchCount, sample.severeHitchCount, sample.peakActiveBullets, sample.placedDelta,
-            sample.syncRasterDelta, sample.prewarmDelta, sample.availableMemoryMB, sample.thermalState)
-        PlayerMetricsLog.record(.playbackHitch, metricsID: currentVideoID, message: logMsg)
-
         windowStartTimestamp = timestamp
         windowIntervals.removeAll(keepingCapacity: true)
         windowMicroHitchCount = 0
         windowSevereHitchCount = 0
+        windowMaxLatenessSeconds = 0
         windowBaselineTelemetry = current
         windowPeakActiveBullets = current.activeCount
         windowDeferredBusyPeak = current.deferredBusyCount

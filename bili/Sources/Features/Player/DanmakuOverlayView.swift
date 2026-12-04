@@ -477,6 +477,30 @@ enum DanmakuFrameRatePolicy {
         guard !isLoadShedding, !isLowPowerMode, !isThermallyConstrained else { return 30 }
         return min(max(displayMaximum > 0 ? displayMaximum : 60, 30), 120)
     }
+    static func scrollingFrameRateRange(
+        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
+    ) -> CAFrameRateRange {
+        let preferred = Float(preferredFramesPerSecond(
+            displayMaximum: displayMaximum, isLoadShedding: isLoadShedding,
+            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained))
+        let minimum: Float
+        if isLoadShedding || isLowPowerMode || isThermallyConstrained {
+            minimum = min(preferred, 30)
+        } else if preferred >= 120 {
+            minimum = 80
+        } else {
+            minimum = min(preferred, 60)
+        }
+        return CAFrameRateRange(minimum: minimum, maximum: preferred, preferred: preferred)
+    }
+    static func staticFrameRateRange(
+        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
+    ) -> CAFrameRateRange {
+        let preferred = Float(min(preferredFramesPerSecond(
+            displayMaximum: displayMaximum, isLoadShedding: isLoadShedding,
+            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained), 60))
+        return CAFrameRateRange(minimum: min(preferred, 30), maximum: preferred, preferred: preferred)
+    }
 }
 
 enum DanmakuVideoViewport {

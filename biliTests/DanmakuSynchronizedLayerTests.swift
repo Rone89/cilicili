@@ -910,6 +910,16 @@ import XCTest
         XCTAssertEqual(
             DanmakuFrameRatePolicy.preferredFramesPerSecond(
                 displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: true), 30)
+        let scroll120 = DanmakuFrameRatePolicy.scrollingFrameRateRange(
+            displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false)
+        XCTAssertEqual(scroll120.minimum, 80)
+        XCTAssertEqual(scroll120.preferred, 120)
+        XCTAssertEqual(scroll120.maximum, 120)
+        let scrollLoadShed = DanmakuFrameRatePolicy.scrollingFrameRateRange(
+            displayMaximum: 120, isLoadShedding: true, isLowPowerMode: false, isThermallyConstrained: false)
+        XCTAssertEqual(scrollLoadShed.minimum, 30)
+        XCTAssertEqual(scrollLoadShed.preferred, 30)
+        XCTAssertEqual(scrollLoadShed.maximum, 30)
     }
     func testVideoViewportAspectFitScrollingCanvasAndFullscreenInsets() {
         let letterboxBounds = CGRect(x: 12, y: 24, width: 500, height: 900)

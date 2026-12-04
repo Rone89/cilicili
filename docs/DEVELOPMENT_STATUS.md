@@ -7038,3 +7038,17 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 404，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：新增 [DanmakuStabilityDiagnosticsTests.swift](biliTests/DanmakuStabilityDiagnosticsTests.swift)（2/2）与 `DanmakuSynchronizedLayerTests`（40/40），共计 **42/42 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机安装（Build 405）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 405`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；因设备当时处于锁屏状态，自动拉起报 `Locked`，App 已完整安装，解锁后直接打开即可）。
 - **待真机验收**：真机上运行「60秒/3分钟真实视频巡检」与「高密弹幕墙压测」后导出报告复查实际帧率与缓存命中率表现。
+
+## 2026-12-05 修复滚动弹幕 ProMotion 降频与校准巡检真掉帧算法（Build 407）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `41c42a6a`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (406)`，真机安装版本 `2.0.1 (407)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **Build 405 真机 3 分钟巡检分析（`BV1UikpzNEa7` · `1080P+` · `iPhone19,7` / `iOS 27.3`）**：
+  - 弹幕自身性能零阻塞：209 条上屏后台预热 198 条，**主线程同步光栅化兜底 = 0（缓存命中率 100.0%）**，重同步 0 次，同屏峰值 30 条段仍保持 `118.0–119.0 fps`（`P95 = 8.33ms`），可用内存稳定 `6490+ MB`、温控全程 `nominal`。
+  - 定位到两项 ProMotion 动态刷新率问题：1) 滚动弹幕 `CAFrameRateRange.minimum = 30` 在视频播放时会被系统主动降频到 `60Hz`；2) 巡检器 `CADisplayLink` 未锁屏率且用上一帧节拍 `~37.5ms` 直接判定掉帧，产生 VRR 省电唤醒假阳性。
+- **已实现**：
+  1. **滚动弹幕 80–120Hz 高刷防偷降频**：在 [DanmakuOverlayView.swift](bili/Sources/Features/Player/DanmakuOverlayView.swift) `DanmakuFrameRatePolicy` 新增 `scrollingFrameRateRange`（正常 120Hz 屏锁定 `80...120Hz`，省电/降载/温控下回落 `30Hz`）与 `staticFrameRateRange`（顶/底部静止弹幕 `30...60Hz`），并在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 分别应用于滚动位移与静态显隐动画。
+  2. **Apple 标准 `targetTimestamp` 掉帧校准**：在 [DanmakuStabilityDiagnostics.swift](bili/Sources/Features/Player/DanmakuStabilityDiagnostics.swift) 为巡检 `CADisplayLink` 锁定屏幕最高刷新率，改用 `max(0, timestamp - previousTargetTimestamp)` 统计真实 VSync 超时（micro `> max(expected * 0.5, 4.5ms)`、severe `> 25ms`、hang `> 250ms`），并将诊断日志写入延后到巡检结束后统一落盘以消除每 5 秒磁盘扰动。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 406，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：更新 `DanmakuSynchronizedLayerTests`（40/40，含 `scrollingFrameRateRange` 校验）与 `DanmakuStabilityDiagnosticsTests`（3/3，含 `testInspectorIgnoresIntentionalProMotionCadenceShiftsWithoutFalseHitches`），共计 **43/43 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机安装（Build 407）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 407`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；手机锁屏致自动拉起报 `Locked`，App 已安装完成，解锁后即可使用）。
+- **待真机验收**：在 `RCe2027` 上复测 Build 407 的「真实视频巡检」与「高密弹幕墙压测」以确认真实掉帧统计归零及高刷滚动观感。

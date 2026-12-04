@@ -95,4 +95,34 @@ import XCTest
         XCTAssertEqual(decoded.placedBulletsDelta, report.placedBulletsDelta)
         XCTAssertEqual(decoded.severeHitchCount, 1)
     }
+
+    func testInspectorIgnoresIntentionalProMotionCadenceShiftsWithoutFalseHitches() throws {
+        DanmakuStabilityReportStore.shared.clear()
+        let inspector = DanmakuStabilityInspector.shared
+        defer {
+            _ = inspector.stop(completedNormally: false)
+            inspector.dismissCompletionBanner()
+            DanmakuStabilityReportStore.shared.clear()
+        }
+
+        inspector.start(mode: .continuousManual, installDisplayLink: false)
+        let cadences: [CFTimeInterval] = [1.0 / 120.0, 1.0 / 60.0, 1.0 / 30.0, 0.0375, 1.0 / 24.0]
+        var timestamp: CFTimeInterval = 200.0
+        var nextDuration = cadences[0]
+        inspector.recordFrameTimestampForTesting(
+            timestamp, targetTimestamp: timestamp + nextDuration, targetDuration: nextDuration)
+        for index in 1...300 {
+            timestamp += nextDuration
+            nextDuration = cadences[(index / 25) % cadences.count]
+            inspector.recordFrameTimestampForTesting(
+                timestamp, targetTimestamp: timestamp + nextDuration, targetDuration: nextDuration)
+        }
+
+        let report = try XCTUnwrap(inspector.stop(completedNormally: true))
+        XCTAssertEqual(report.microHitchCount, 0)
+        XCTAssertEqual(report.severeHitchCount, 0)
+        XCTAssertEqual(report.hangCount, 0)
+        XCTAssertEqual(report.hitchTimeRatioPromille, 0, accuracy: 0.001)
+        XCTAssertEqual(report.verdict, .pass)
+    }
 }
