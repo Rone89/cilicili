@@ -6795,3 +6795,13 @@
   - **核心 UI 交互回归测试（`biliUITests`）**：CI `interaction-regression` 全组 12 项 + `LiveFullscreenFlowUITests`（3/3）+ `MineTopBarUITests`（2/2）合计 **17/17 全部通过，0 失败**（覆盖根 `TabBar` 折叠与回顶、搜索作用域切换与取消、动态详情与楼中楼分页、原生富文本评论输入、视频详情分层页面与暂停评论锚点、直播全屏进退与重试、我的页内联搜索）。
 - **待真机验收**：
   - 如需安装至测试 iPhone 实测，可在该 worktree 执行 `make device-install`（构建前按规范递增 Build 号），真机复核首页/动态/搜索/直播/我的/视频详情与横竖屏过渡体验。
+
+## 2026-12-04 代码精简优化版真机安装验收包（Build 367）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `504c2cbf`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持完全干净未改动），版本同步递增至 `2.0.1 (367)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已验证（本地编译、签名、安装与启动）**：
+  - 复用原仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 完成 `Release` 真机编译（`** BUILD SUCCEEDED **`），未在工作树内生成重复永久缓存。
+  - 通过 `Scripts/install_device.sh` 使用本机 `18pm证书` 完成重签与 `codesign --verify --deep --strict` 校验（Bundle ID `app.bamboo2779.brussels691`，主二进制 SHA-256 `c0967bbf2a120fdf39075ffeba78f601e9a117d837ecc70f0712f899557d9bd7`；源码工程 `cc.bili` 未改动）。
+  - 已原位覆盖安装至测试真机 **RCe2027**（iPhone 18 Pro Max，UDID `00008160-001C311028434036`）并成功拉起应用。
+- **待真机人工验收**：
+  - 在 `RCe2027` 上实机复核 `2.0.1 (367)` 的首页、动态、搜索、直播、我的、视频详情分层过渡、横竖屏切换及播放恢复表现（安装与启动成功不等同于真机交互与音画体验已人工验收）。
