@@ -21,6 +21,7 @@ struct LiveRoomDetailView: View {
                     hidesSystemChrome: $hidesSystemChrome).ignoresSafeArea()
             } initialContent: {
                 LiveRoomInitialPlaceholder(room: seedRoom).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: .trailing)
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar)
             }
         }.toolbar {

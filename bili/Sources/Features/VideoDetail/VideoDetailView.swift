@@ -859,6 +859,7 @@ struct VideoDetailView: View {
                 ).environment(
                     \.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset
                 ).environment(\.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)
+                    .ignoresSafeArea(.container, edges: .trailing)
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task { configureInitial() }
             }.environment(\.videoDetailHasOuterBottomBar, true).modifier(
                 VideoDetailBottomToolbarModifier(

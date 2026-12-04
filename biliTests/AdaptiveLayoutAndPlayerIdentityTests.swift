@@ -855,20 +855,27 @@ import XCTest
         let widerRail = AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
             containerBounds: duoFoldedBounds, safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 92))
         XCTAssertEqual(widerRail?.width, 374)
-        // VideoDetailShellLayout constrains player + content to the left 381pt strip while
-        // keeping full-width container bounds for the extended background.
+        // VideoDetailShellLayout extends player + content full-width across the Duo folded
+        // trailing toolbar column while hiding the playback status bar on the cover display.
         let detailLayout = VideoDetailShellLayout.resolve(
             bounds: duoFoldedBounds, safeAreaTop: 0, safeAreaBottom: 0, safeAreaLeading: 0, safeAreaTrailing: 84,
             videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
             isPortraitFullscreen: false, horizontalSizeClass: .compact)
         XCTAssertEqual(detailLayout.adaptiveMode, .compactStacked)
-        XCTAssertTrue(detailLayout.usesDuoFoldedHorizontalBounds)
+        XCTAssertFalse(detailLayout.usesDuoFoldedHorizontalBounds)
         XCTAssertEqual(detailLayout.playerFrame.minX, 0)
-        XCTAssertEqual(detailLayout.playerFrame.width, 381)
-        XCTAssertEqual(detailLayout.playerFrame.height, 214)  // round(381 * 9 / 16)
+        XCTAssertEqual(detailLayout.playerFrame.width, 466)
+        XCTAssertEqual(detailLayout.playerFrame.height, 262)  // round(466 * 9 / 16)
         XCTAssertEqual(detailLayout.contentFrame.minX, 0)
-        XCTAssertEqual(detailLayout.contentFrame.width, 381)
+        XCTAssertEqual(detailLayout.contentFrame.width, 466)
         XCTAssertEqual(detailLayout.contentFrame.height, 678)
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+                containerSize: duoFoldedBounds.size, safeAreaInsets: duoFoldedInsets))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+                containerSize: CGSize(width: 393, height: 852),
+                safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)))
         // Fullscreen playback on Duo cover still fills full bounds.
         let fullscreenLayout = VideoDetailShellLayout.resolve(
             bounds: duoFoldedBounds, safeAreaTop: 0, safeAreaBottom: 0, safeAreaLeading: 0, safeAreaTrailing: 84,

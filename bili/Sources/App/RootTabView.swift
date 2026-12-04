@@ -9,6 +9,7 @@ struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var usesVideoStatusBarContrast = false
+    @State private var hidesPlaybackStatusBar = false
     @State private var videoContentColorScheme: ColorScheme?
     @State private var isDuoInnerFullscreenActive = false
     @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
@@ -79,9 +80,14 @@ struct RootTabView: View {
             }
         }.environment(\.isDuoUnfoldedInnerDisplay, isDuoInnerFullscreenActive).environment(
             \.restrictsHomeFeedLayoutToAdaptiveGrid, restrictsHomeFeedLayoutToAdaptiveGrid
-        ).adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive).background {
-            if isDuoInnerFullscreenActive {
-                StatusBarStyleBridge(style: .default, isHidden: true).frame(width: 0, height: 0).allowsHitTesting(false)
+        ).adaptiveDuoFullscreenChrome(
+            isHidden: isDuoInnerFullscreenActive, statusBarHidden: isDuoInnerFullscreenActive || hidesPlaybackStatusBar,
+            persistentOverlaysHidden: isDuoInnerFullscreenActive
+        ).background {
+            if isDuoInnerFullscreenActive || hidesPlaybackStatusBar {
+                StatusBarStyleBridge(
+                    style: .default, isHidden: true, disablesVerticalBar: isDuoInnerFullscreenActive
+                ).frame(width: 0, height: 0).allowsHitTesting(false)
             }
         }.environment(\.openVideoAction, openVideo).environment(\.openLiveRoomAction, openLiveRoom).environment(
             \.prewarmVideoRouteAction, beginPlaybackPreload
@@ -109,6 +115,8 @@ struct RootTabView: View {
                 guard usesVideoStatusBarContrast != effectiveActive else { return }
                 videoContentColorScheme = effectiveActive ? systemColorScheme : nil
                 usesVideoStatusBarContrast = effectiveActive
+            }.onPreferenceChange(PlaybackDetailStatusBarHiddenPreferenceKey.self) { hidden in
+                if hidesPlaybackStatusBar != hidden { hidesPlaybackStatusBar = hidden }
             }.onChange(of: systemColorScheme) { _, newScheme in
                 if (runtimeSettings.appearanceMode.preferredColorScheme ?? newScheme) == .dark,
                     usesVideoStatusBarContrast

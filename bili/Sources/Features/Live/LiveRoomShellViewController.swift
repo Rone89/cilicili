@@ -81,9 +81,26 @@ import UIKit
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { AppOrientationLock.supportedOrientations }
-    override var prefersStatusBarHidden: Bool { hidesSystemChrome }
+    private var isDuoFoldedCoverDisplay: Bool {
+        AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+            containerSize: view.bounds.size,
+            safeAreaInsets: EdgeInsets(
+                top: view.safeAreaInsets.top, leading: view.safeAreaInsets.left, bottom: view.safeAreaInsets.bottom,
+                trailing: view.safeAreaInsets.right))
+            || AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(for: view.window)
+    }
+    override var prefersStatusBarHidden: Bool { hidesSystemChrome || isDuoFoldedCoverDisplay }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersHomeIndicatorAutoHidden: Bool { hidesSystemChrome }
+    @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
+        if hidesSystemChrome
+            || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+        {
+            return .disabled
+        }
+        return .automatic
+    }
     override func viewDidLoad() {
         super.viewDidLoad()
         applyAppearanceMode(dependencies.libraryStore.appearanceMode)
@@ -157,6 +174,10 @@ import UIKit
         super.viewDidLayoutSubviews()
         if isSystemRotationTransitioning { applyRotationSurfaceLayout() } else { applyLayout() }
         restoreSystemBackGestures()
+    }
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        setNeedsStatusBarAppearanceUpdate()
     }
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
@@ -290,21 +311,24 @@ import UIKit
             contentHost.view.frame = bounds
             playerContainer.frame = bounds
         } else {
-            let duoFoldedBounds = AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(containerBounds: bounds,
-                safeAreaInsets: EdgeInsets(top: safeAreaTop, leading: safeAreaInsets.left, bottom: safeAreaBottom,
-                    trailing: safeAreaInsets.right))
-            let stageBounds = duoFoldedBounds.map {
-                    CGRect(x: $0.minX, y: bounds.minY, width: $0.width, height: bounds.height)
-                } ?? bounds
-            contentHost.view.frame = stageBounds
+            contentHost.view.frame = bounds
             playerContainer.frame = liveRoomPlayerFrame(
-                in: stageBounds, safeAreaTop: safeAreaTop, safeAreaBottom: safeAreaBottom)
+                in: bounds, safeAreaTop: safeAreaTop, safeAreaBottom: safeAreaBottom)
         }
         if publishesContentLayout {
             let effectiveContentBounds = contentHost.view.frame.size
+            let trailingChromeClearance: CGFloat =
+                (!usesFullscreenLayout
+                    && AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+                        containerSize: bounds.size,
+                        safeAreaInsets: EdgeInsets(
+                            top: safeAreaTop, leading: safeAreaInsets.left, bottom: safeAreaBottom,
+                            trailing: safeAreaInsets.right)))
+                ? max(safeAreaInsets.right, 0) : 0
             contentState.update(layoutWidth: effectiveContentBounds.width, layoutHeight: effectiveContentBounds.height,
                 topSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaTop,
                 bottomSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaBottom,
+                trailingChromeClearance: trailingChromeClearance,
                 playerHeight: !usesFullscreenLayout ? playerContainer.bounds.height : 0)
         }
         loadingHost.view.frame = playerContainer.bounds

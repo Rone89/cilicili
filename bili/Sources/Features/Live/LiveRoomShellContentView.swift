@@ -93,7 +93,7 @@ struct LiveRoomChatTimelineSnapshot: Equatable {
 struct LiveRoomShellContentView: View {
     @MainActor final class State: ObservableObject {
         struct Layout: Equatable {
-            var width, height, topSafeAreaInset, bottomSafeAreaInset, playerHeight: CGFloat
+            var width, height, topSafeAreaInset, bottomSafeAreaInset, trailingChromeClearance, playerHeight: CGFloat
         }
         @Published private(set) var layout: Layout
         let chatTimelineState: LiveRoomChatTimelineState
@@ -101,21 +101,24 @@ struct LiveRoomShellContentView: View {
         var layoutHeight: CGFloat { layout.height }
         var topSafeAreaInset: CGFloat { layout.topSafeAreaInset }
         var bottomSafeAreaInset: CGFloat { layout.bottomSafeAreaInset }
+        var trailingChromeClearance: CGFloat { layout.trailingChromeClearance }
         var playerHeight: CGFloat { layout.playerHeight }
         init(layoutWidth: CGFloat = 393, layoutHeight: CGFloat = 852, chatStore: LiveDanmakuRenderStore,
             rotationState: LiveRotationSurfaceAlignmentState) {
             self.layout = Layout(
-                width: layoutWidth, height: layoutHeight, topSafeAreaInset: 0, bottomSafeAreaInset: 0, playerHeight: 0)
+                width: layoutWidth, height: layoutHeight, topSafeAreaInset: 0, bottomSafeAreaInset: 0,
+                trailingChromeClearance: 0, playerHeight: 0)
             self.chatTimelineState = LiveRoomChatTimelineState(store: chatStore, rotationState: rotationState)
         }
         func setChatUpdatesDeferred(_ deferred: Bool) { chatTimelineState.setUpdatesDeferred(deferred) }
         func update(
             layoutWidth: CGFloat, layoutHeight: CGFloat, topSafeAreaInset: CGFloat, bottomSafeAreaInset: CGFloat,
-            playerHeight: CGFloat) {
+            trailingChromeClearance: CGFloat = 0, playerHeight: CGFloat) {
             let nextLayout = Layout(
                 width: resolved(layout.width, layoutWidth), height: resolved(layout.height, layoutHeight),
                 topSafeAreaInset: resolved(layout.topSafeAreaInset, topSafeAreaInset),
                 bottomSafeAreaInset: resolved(layout.bottomSafeAreaInset, bottomSafeAreaInset),
+                trailingChromeClearance: resolved(layout.trailingChromeClearance, trailingChromeClearance),
                 playerHeight: resolved(layout.playerHeight, playerHeight))
             if nextLayout != layout { layout = nextLayout }
         }
@@ -159,6 +162,7 @@ private struct LiveRoomPlainDanmakuTimeline: View {
     let isDanmakuEnabled: Bool
     let bottomSafeAreaInset: CGFloat
     var additionalBottomInset: CGFloat = 0
+    var trailingChromeClearance: CGFloat = 0
     var usesDarkForeground = true
     let onEnableDanmaku: () -> Void
     @State private var followState = LiveRoomChatFollowState()
@@ -226,7 +230,8 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                             Label("最新弹幕", systemImage: "arrow.down.to.line").font(.footnote.weight(.semibold))
                                 .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Capsule())
                         }.buttonStyle(.plain).foregroundStyle(usesDarkForeground ? Color.white : Color.primary)
-                            .biliRegularGlassEffect(interactive: true, in: Capsule()).padding(.trailing, 12)
+                            .biliRegularGlassEffect(interactive: true, in: Capsule())
+                            .padding(.trailing, 12 + trailingChromeClearance)
                             .padding(.bottom, bottomContentInset + LiveRoomChatLayoutMetrics.chatOverlaySpacing)
                             .accessibilityLabel("回到最新弹幕")
                     }
@@ -289,7 +294,8 @@ private struct LiveRoomPortraitLayoutView: View {
             )
             LiveRoomPlainDanmakuTimeline(
                 renderState: state.chatTimelineState, isDanmakuEnabled: viewModel.isDanmakuEnabled,
-                bottomSafeAreaInset: 0, usesDarkForeground: false,
+                bottomSafeAreaInset: 0, trailingChromeClearance: state.trailingChromeClearance,
+                usesDarkForeground: false,
                 onEnableDanmaku: { viewModel.setDanmakuEnabled(true) }).padding(.bottom, state.bottomSafeAreaInset)
         }.background(liveRoomGroupedBackground).ignoresSafeArea().sheet(isPresented: $showsRoomInfo) {
             LiveRoomInfoSheet(viewModel: viewModel).softTopScrollEdgeContainer().presentationDetents([.medium, .large])

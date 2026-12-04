@@ -9,6 +9,11 @@ struct PlaybackDetailChromeHiddenPreferenceKey: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+struct PlaybackDetailStatusBarHiddenPreferenceKey: PreferenceKey {
+    static var defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 private struct PlaybackDetailViewChrome: ViewModifier {
     let navigationBarVisibility: Visibility?
     let hidesBackButton: Bool
@@ -29,11 +34,24 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoInnerDisplay
     let isHidden: Bool
     let statusBarStyle: UIStatusBarStyle
+    @State private var isDuoFoldedCover = false
     func body(content: Content) -> some View {
-        let effectiveHidden = isHidden || isDuoInnerDisplay
-        content.adaptiveDuoFullscreenChrome(isHidden: effectiveHidden).background {
-            StatusBarStyleBridge(style: statusBarStyle, isHidden: effectiveHidden).frame(width: 0, height: 0)
-                .allowsHitTesting(false)
+        let disablesVerticalBar = isHidden || isDuoInnerDisplay
+        let effectiveStatusBarHidden = disablesVerticalBar || isDuoFoldedCover
+        content.onGeometryChange(for: Bool.self) { proxy in
+            AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+                containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
+                || AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+                    for: UIApplication.shared.playbackDetailForegroundKeyWindow)
+        } action: { nextValue in
+            if isDuoFoldedCover != nextValue { isDuoFoldedCover = nextValue }
+        }.adaptiveDuoFullscreenChrome(
+            isHidden: disablesVerticalBar, statusBarHidden: effectiveStatusBarHidden,
+            persistentOverlaysHidden: disablesVerticalBar
+        ).preference(key: PlaybackDetailStatusBarHiddenPreferenceKey.self, value: effectiveStatusBarHidden).background {
+            StatusBarStyleBridge(
+                style: statusBarStyle, isHidden: effectiveStatusBarHidden, disablesVerticalBar: disablesVerticalBar
+            ).frame(width: 0, height: 0).allowsHitTesting(false)
         }
     }
 }
@@ -109,20 +127,26 @@ extension UIWindow {
 struct StatusBarStyleBridge: UIViewControllerRepresentable {
     let style: UIStatusBarStyle
     let isHidden: Bool
-    func makeUIViewController(context _: Context) -> Controller { Controller(style: style, isHidden: isHidden) }
+    var disablesVerticalBar: Bool? = nil
+    private var effectiveDisablesVerticalBar: Bool { disablesVerticalBar ?? isHidden }
+    func makeUIViewController(context _: Context) -> Controller {
+        Controller(style: style, isHidden: isHidden, disablesVerticalBar: effectiveDisablesVerticalBar)
+    }
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
-        uiViewController.update(style: style, isHidden: isHidden)
+        uiViewController.update(style: style, isHidden: isHidden, disablesVerticalBar: effectiveDisablesVerticalBar)
     }
     final class Controller: UIViewController {
         private(set) var style: UIStatusBarStyle
         private(set) var isHidden: Bool
+        private(set) var disablesVerticalBar: Bool
         private var isChromeActive = false
         private weak var styledNavigationBar: UINavigationBar?
         private var savedBarStyle: UIBarStyle?
         private var savedBarInterfaceStyle: UIUserInterfaceStyle?
-        init(style: UIStatusBarStyle, isHidden: Bool) {
+        init(style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool) {
             self.style = style
             self.isHidden = isHidden
+            self.disablesVerticalBar = disablesVerticalBar
             super.init(nibName: nil, bundle: nil)
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
@@ -130,10 +154,10 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         override var preferredStatusBarStyle: UIStatusBarStyle { style }
         override var prefersStatusBarHidden: Bool { isHidden }
-        override var prefersHomeIndicatorAutoHidden: Bool { isHidden }
-        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { isHidden ? .all : [] }
+        override var prefersHomeIndicatorAutoHidden: Bool { disablesVerticalBar }
+        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { disablesVerticalBar ? .all : [] }
         @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
-            isHidden ? .disabled : .automatic
+            disablesVerticalBar ? .disabled : .automatic
         }
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
@@ -156,10 +180,12 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
                 setChromeActive(false)
             } else if isChromeActive { setChromeActive(true) }
         }
-        func update(style: UIStatusBarStyle, isHidden: Bool) {
-            let changed = self.style != style || self.isHidden != isHidden
+        func update(style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool) {
+            let changed =
+                self.style != style || self.isHidden != isHidden || self.disablesVerticalBar != disablesVerticalBar
             self.style = style
             self.isHidden = isHidden
+            self.disablesVerticalBar = disablesVerticalBar
             if isChromeActive && style == .lightContent && !isHidden {
                 applyNavigationBarStyleIfNeeded()
             } else { restoreNavigationBarStyle() }

@@ -593,13 +593,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             containerSize: size, horizontalSizeClass: horizontalSizeClass,
             isFullscreenActive: rotationCoordinator.layoutLandscape || rotationCoordinator.isPortraitFullscreen,
             adaptiveEnabled: true)
-        let effectiveCompactWidth =
-            AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
-                containerBounds: CGRect(origin: .zero, size: size),
-                safeAreaInsets: EdgeInsets(
-                    top: safeAreaTop, leading: safeAreaLeading, bottom: safeAreaBottom, trailing: safeAreaTrailing))?
-            .width ?? size.width
-        let effectiveCompactBounds = CGSize(width: effectiveCompactWidth, height: size.height)
+        let effectiveCompactBounds = size
         if targetMode == .compactStacked { lastCompactStageBoundsSize = effectiveCompactBounds }
         let effectivePlayerHeight: CGFloat?
         if targetMode == .compactStacked {
@@ -1921,7 +1915,15 @@ struct VideoRotationFrameReportFloatingWindow: View {
         DispatchQueue.main.async { [weak self] in self?.updateNavigationHistory(history) }
     }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { AppOrientationLock.supportedOrientations }
-    override var prefersStatusBarHidden: Bool { isImmersivePlayback }
+    private var isDuoFoldedCoverDisplay: Bool {
+        AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+            containerSize: view.bounds.size,
+            safeAreaInsets: EdgeInsets(
+                top: view.safeAreaInsets.top, leading: view.safeAreaInsets.left, bottom: view.safeAreaInsets.bottom,
+                trailing: view.safeAreaInsets.right))
+            || AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(for: view.window)
+    }
+    override var prefersStatusBarHidden: Bool { isImmersivePlayback || isDuoFoldedCoverDisplay }
     override var preferredStatusBarStyle: UIStatusBarStyle {
         isStatusBarCoveredBySheet && !isImmersivePlayback ? .default : .lightContent
     }
@@ -2050,10 +2052,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
+        setNeedsStatusBarAppearanceUpdate()
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isViewActive = true
+        setNeedsStatusBarAppearanceUpdate()
         didRegisterNavigationStopCompletion = false
         contentController.viewModel.clearExitingVideoDetailRoute()
         rotationCoordinator.activate(

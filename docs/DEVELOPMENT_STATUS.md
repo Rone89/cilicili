@@ -6838,3 +6838,21 @@
   - 已原位覆盖安装至测试真机 **RCe2027**（iPhone 18 Pro Max，UDID `00008160-001C311028434036`）、核验设备应用列表版本为 `2.0.1 (372)` 并成功拉起应用。
 - **待真机人工验收**：
   - 在 `RCe2027` 实机切换评论排序与打开「暂无可显示的评论」视频，确认空态图标与顶部「加入评论大军……」输入栏不再发生重叠错位。
+
+## 2026-12-04 优化 iPhone Duo 外屏视频与直播播放页全宽延伸并隐藏状态栏（Build 376）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `5a91f108`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (376)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **解耦状态栏隐藏与右侧竖向工具栏控制**：
+     - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增 `hidesPlaybackStatusBarOnDuoFoldedCover` 判定，并将 `adaptiveDuoFullscreenChrome` 扩展为支持独立 `statusBarHidden` 与 `persistentOverlaysHidden`（在 iOS 27.0+ 同步使用 `.toolbarVisibility(.hidden, for: .statusBar)` 与 `.statusBarHidden`），在不禁用右侧竖向工具栏（`toolbarVerticalBehavior(.automatic)`）的前提下单独隐藏信号与时间状态栏。
+     - 在 [PlaybackDetailShell.swift](bili/Sources/Features/Player/PlaybackDetailShell.swift) 与 [RootTabView.swift](bili/Sources/App/RootTabView.swift) 接入 `PlaybackDetailStatusBarHiddenPreferenceKey` 与 `StatusBarStyleBridge.disablesVerticalBar` 解耦传递，确保播放页进入 Duo 外屏时彻底隐藏右上角时间与信号圆环，返回首页等非播放页时自动恢复显示。
+  2. **视频播放页外屏全宽延伸**：
+     - 在 [VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)（`VideoDetailShellLayout.resolve`）、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift) 与 [VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift) 解除 Duo 外屏非全屏态对播放器与内容区 `381pt` 的宽度裁剪，使播放器（`466×262pt`）与简介/评论区默认延伸覆盖右侧工具栏列，并在 `VideoDetailRotationBridgeViewController` 覆写 `prefersStatusBarHidden` 接入外屏隐藏。
+     - 在 [VideoDetailCommentsTableViewHost.swift](bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift) 将 `VideoDetailCommentsTableView.insetsContentViewsToSafeArea` 设为 `false`，避免 UIKit 按右侧 `84pt` 安全区自动内缩评论表头与列表 Cell 内容。
+  3. **直播播放页外屏全宽延伸**：
+     - 在 [LiveRoomShellViewController.swift](bili/Sources/Features/Live/LiveRoomShellViewController.swift) 与 [LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift) 解除 Duo 外屏 `381pt` 横向裁剪，使直播播放器、主播信息栏与弹幕列表完整铺满 `466pt` 全宽并隐藏状态栏，同时覆写 `preferredVerticalBarBehavior` 保持右侧竖向工具栏。
+     - 在 [LiveRoomShellContentView.swift](bili/Sources/Features/Live/LiveRoomShellContentView.swift) 透传 `trailingChromeClearance`，让右下角「最新弹幕」悬浮按钮自动避让右侧竖向工具栏。
+- **已验证（本地模拟器）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，共享 `Xcode-27` 缓存）**：更新 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 中 Duo 外屏视频详情全宽与状态栏隐藏断言，执行 `AdaptiveLayoutAndPlayerIdentityTests`（Duo 专项 3/3）+ `CommentPhaseThreeEnhancementTests`（空态防重叠 1/1）+ `PlaybackDetailSharedLayoutTests`（55/55），合计 **59/59 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **iPhone Duo 外屏实拍核验（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，外屏 `1398×2034` / `466×678pt`）**：安装 `Build 376` Debug 产物并分别截取首页、视频播放页与直播播放页外屏画面，确认视频页与直播页均已全宽延伸至右侧边缘、右上角时间与信号圆环已完全隐藏、右下角竖向工具栏正常悬浮可用，且首页原有 `381pt` 排版与右上角状态栏保持不变。
+- **待真机验收**：如需实机体验，后续可安装至真机或重新导出未签名 IPA 复核横竖屏及真机交互。

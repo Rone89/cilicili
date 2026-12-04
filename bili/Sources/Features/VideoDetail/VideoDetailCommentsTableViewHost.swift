@@ -303,6 +303,7 @@ private struct VideoDetailCommentRowHostView: View {
             view.sectionHeaderHeight = 0
             view.sectionFooterHeight = 0
             view.contentInsetAdjustmentBehavior = .never
+            view.insetsContentViewsToSafeArea = false
             view.alwaysBounceVertical = true
             view.showsVerticalScrollIndicator = false
             view.showsHorizontalScrollIndicator = false

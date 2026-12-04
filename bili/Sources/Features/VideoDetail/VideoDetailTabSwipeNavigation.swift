@@ -91,12 +91,9 @@ import UIKit
                 danmakuCanvasSize: playerFrame.size, contentFrame: contentFrame, contentTopInset: 0,
                 usesFullscreenLayout: false, usesDuoFoldedHorizontalBounds: false)
         }
-        let duoFoldedBounds = AdaptiveLayoutPolicy.duoFoldedContentHorizontalBounds(
-            containerBounds: bounds,
-            safeAreaInsets: EdgeInsets(
-                top: safeAreaTop, leading: safeAreaLeading, bottom: safeAreaBottom, trailing: safeAreaTrailing))
-        let stageMinX = duoFoldedBounds?.minX ?? bounds.minX
-        let stageWidth = duoFoldedBounds?.width ?? bounds.width
+        _ = (safeAreaBottom, safeAreaLeading, safeAreaTrailing)
+        let stageMinX = bounds.minX
+        let stageWidth = bounds.width
         let stageBoundsSize = CGSize(width: stageWidth, height: bounds.height)
         let expandedHeight = expandedPlayerHeight(bounds: stageBoundsSize, videoAspectRatio: videoAspectRatio)
         let playerHeight = resolvedPlayerHeight(
@@ -110,7 +107,7 @@ import UIKit
             contentFrame: CGRect(
                 x: stageMinX, y: bounds.minY + max(0, safeAreaTop), width: stageWidth,
                 height: max(bounds.height - max(0, safeAreaTop), 0)), contentTopInset: expandedHeight,
-            usesFullscreenLayout: false, usesDuoFoldedHorizontalBounds: duoFoldedBounds != nil)
+            usesFullscreenLayout: false, usesDuoFoldedHorizontalBounds: false)
     }
 }
 

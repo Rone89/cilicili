@@ -187,6 +187,12 @@ nonisolated enum AdaptiveLayoutPolicy {
         return usesVerticalTrailingChromeRail(
             containerSize: window.bounds.size, safeAreaInsets: edgeInsets(for: window))
     }
+    static func hidesPlaybackStatusBarOnDuoFoldedCover(containerSize: CGSize, safeAreaInsets: EdgeInsets) -> Bool {
+        usesVerticalTrailingChromeRail(containerSize: containerSize, safeAreaInsets: safeAreaInsets)
+    }
+    @MainActor static func hidesPlaybackStatusBarOnDuoFoldedCover(for window: UIWindow?) -> Bool {
+        usesVerticalTrailingChromeRail(for: window)
+    }
     static func duoFoldedContentHorizontalBounds(containerBounds: CGRect, safeAreaInsets: EdgeInsets) -> (
         minX: CGFloat, width: CGFloat
     )? {
@@ -399,12 +405,23 @@ extension View {
                 maxWidth: maxWidth, fixedWidth: fixedWidth, horizontalInset: horizontalInset,
                 trailingChromeClearance: trailingChromeClearance))
     }
-    @ViewBuilder func adaptiveDuoFullscreenChrome(isHidden: Bool) -> some View {
+    @ViewBuilder func adaptiveDuoFullscreenChrome(
+        isHidden: Bool, statusBarHidden: Bool? = nil, persistentOverlaysHidden: Bool? = nil
+    ) -> some View {
+        let effectiveStatusBarHidden = statusBarHidden ?? isHidden
+        let effectiveOverlaysHidden = persistentOverlaysHidden ?? isHidden
         if #available(iOS 27.1, *) {
-            self.toolbarVerticalBehavior(isHidden ? .disabled : .automatic).statusBarHidden(isHidden)
-                .persistentSystemOverlays(isHidden ? .hidden : .visible)
+            self.toolbarVerticalBehavior(isHidden ? .disabled : .automatic)
+                .toolbarVisibility(effectiveStatusBarHidden ? .hidden : .automatic, for: .statusBar)
+                .statusBarHidden(effectiveStatusBarHidden)
+                .persistentSystemOverlays(effectiveOverlaysHidden ? .hidden : .visible)
+        } else if #available(iOS 27.0, *) {
+            self.toolbarVisibility(effectiveStatusBarHidden ? .hidden : .automatic, for: .statusBar)
+                .statusBarHidden(effectiveStatusBarHidden)
+                .persistentSystemOverlays(effectiveOverlaysHidden ? .hidden : .visible)
         } else {
-            self.statusBarHidden(isHidden).persistentSystemOverlays(isHidden ? .hidden : .visible)
+            self.statusBarHidden(effectiveStatusBarHidden)
+                .persistentSystemOverlays(effectiveOverlaysHidden ? .hidden : .visible)
         }
     }
 }
