@@ -6805,3 +6805,12 @@
   - 已原位覆盖安装至测试真机 **RCe2027**（iPhone 18 Pro Max，UDID `00008160-001C311028434036`）并成功拉起应用。
 - **待真机人工验收**：
   - 在 `RCe2027` 上实机复核 `2.0.1 (367)` 的首页、动态、搜索、直播、我的、视频详情分层过渡、横竖屏切换及播放恢复表现（安装与启动成功不等同于真机交互与音画体验已人工验收）。
+
+## 2026-12-04 代码精简优化版未签名 Release IPA 构建（Build 368）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `ef81cf1f`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (368)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已验证（本地未签名 IPA 构建与产物校验）**：
+  - 复用原仓库共享缓存 `/Users/rayc/Desktop/ccswift/build/DerivedData/Xcode-27` 执行 [build-release-unsigned-ipa.sh](Scripts/build-release-unsigned-ipa.sh) 完成未签名 `Release` 构建，未在工作树内生成重复缓存。
+  - 产物路径：`/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40/build/release-unsigned-ipa/bili-release-unsigned.ipa`（及同目录 `bili-release-unsigned.ipa.sha256`、`build-info.json`）。
+  - 核验通过：Bundle ID `com.rayc.cilicili`，版本 `2.0.1 (368)`，最低系统 `iOS 26.1`，包内含 `Payload/bili.app/bili` 且零 `embedded.mobileprovision` / `_CodeSignature` 残留；IPA SHA-256 为 `dd7aab002a60140588933e15822417936fec9c705f9c7ed50549ce6e209d29b2`。
+- **待验收**：可将该未签名 IPA 导入第三方自签工具重签分发或实机验收。
