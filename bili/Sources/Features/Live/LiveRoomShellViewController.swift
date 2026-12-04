@@ -156,6 +156,11 @@ import UIKit
         container.addSubview(child.view)
         child.didMove(toParent: self)
     }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updatePlaybackSystemChrome()
+        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+    }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isViewActive = true
@@ -226,6 +231,7 @@ import UIKit
                 self.refreshSurfaceLayoutImmediately()
                 self.setNeedsStatusBarAppearanceUpdate()
                 self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
                 self.rotationFrameProbe.mark("系统动画布局完成")
             }, completion: { [weak self] _ in
                 guard let self, self.rotationGeneration == generation else { return }
@@ -257,6 +263,7 @@ import UIKit
     private func updatePlaybackSystemChrome() {
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
+        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
         let isHidden = hidesSystemChrome
         if reportedSystemChromeHidden != isHidden {
             reportedSystemChromeHidden = isHidden

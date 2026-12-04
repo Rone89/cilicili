@@ -248,11 +248,22 @@ nonisolated enum AdaptiveLayoutPolicy {
             containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom,
             outerAxis: outerAxis, innerAxis: innerAxis)
     }
+    static func supportsDuoNativeVerticalBar(
+        containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom
+    ) -> Bool {
+        if isDuoFoldedCoverDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom) {
+            return containerSize.height >= containerSize.width
+        }
+        if isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom) {
+            return containerSize.width > containerSize.height
+        }
+        return false
+    }
     static func usesVerticalRailForTwoColumnVideoDetail(
         containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom, innerAxis: DuoBarAxisPreference
     ) -> Bool {
         isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)
-            && !innerAxis.disablesVerticalBar
+            && containerSize.width > containerSize.height && !innerAxis.disablesVerticalBar
     }
     @MainActor static func usesVerticalRailForTwoColumnVideoDetail(
         for window: UIWindow?, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
@@ -261,7 +272,7 @@ nonisolated enum AdaptiveLayoutPolicy {
         if let window {
             let winIdiom = window.traitCollection.userInterfaceIdiom
             if isDuoUnfoldedInnerDisplay(containerSize: window.bounds.size, userInterfaceIdiom: winIdiom) {
-                return !innerAxis.disablesVerticalBar
+                return window.bounds.size.width > window.bounds.size.height && !innerAxis.disablesVerticalBar
             }
         }
         return usesVerticalRailForTwoColumnVideoDetail(
@@ -439,10 +450,9 @@ extension EnvironmentValues {
     @Entry var isDuoUnfoldedInnerDisplay = false
     @Entry var isDuoFoldedCoverDisplay = false
     @Entry var disablesDuoVerticalBar = false
+    @Entry var isDuoVerticalBarSupported = false
     @Entry var restrictsHomeFeedLayoutToAdaptiveGrid = false
-    var usesDuoVerticalBar: Bool {
-        (isDuoUnfoldedInnerDisplay || isDuoFoldedCoverDisplay) && !disablesDuoVerticalBar
-    }
+    var usesDuoVerticalBar: Bool { isDuoVerticalBarSupported && !disablesDuoVerticalBar }
 }
 
 private struct DuoCoverFullWidthContainerModifier: ViewModifier {

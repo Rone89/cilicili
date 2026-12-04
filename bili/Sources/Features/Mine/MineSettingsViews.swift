@@ -293,8 +293,8 @@ struct MineDisplaySettingsSection: View {
                 ForEach(DuoBarAxisPreference.allCases) { axis in Text(axis.title).tag(axis) }
             }.accessibilityIdentifier("settings.display.duoOuterBarAxis")
             MineSettingsMenuPicker(
-                "内屏 TabBar 与工具栏方向",
-                info: "选择 iPhone Duo 展开内屏竖屏时使用底部横向栏或右侧竖向栏。",
+                "内屏横屏 TabBar 与工具栏方向",
+                info: "选择 iPhone Duo 展开内屏横屏时使用底部横向栏或右侧竖向栏；内屏竖屏由系统固定采用底部横向栏。",
                 get: { libraryStore.duoInnerBarAxis },
                 set: { libraryStore.setDuoInnerBarAxis($0) }
             ) {

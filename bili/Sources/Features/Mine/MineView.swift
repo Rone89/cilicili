@@ -8,7 +8,6 @@ struct MineView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.isRootTabContent) private var isRootTabContent
     @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
-    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @ObservedObject var holder: MineViewModelHolder
     @Binding var searchText: String
     var isSearchFocused: FocusState<Bool>.Binding
@@ -34,18 +33,9 @@ struct MineView: View {
             .duoCoverFullWidthContainer().rootFloatingFeedTitle(
                 AppTab.mine.title, state: titleState, accessibilityID: "mine.feed.title", isEnabled: isRootTabContent
             ).toolbar {
-            if isRootTabContent && !usesDuoVerticalBar, let rootHiddenPageSwitcher {
+            if isRootTabContent, let rootHiddenPageSwitcher {
                 ToolbarItem(placement: .topBarTrailing) {
                     RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher)
-                }
-            }
-        }.duoVerticalFloatingActionRail(isEnabled: isRootTabContent && usesDuoVerticalBar && rootHiddenPageSwitcher != nil)
-        {
-            if let rootHiddenPageSwitcher {
-                DuoVerticalActionCapsule {
-                    RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher).frame(
-                        width: DuoVerticalFloatingRailMetrics.capsuleWidth,
-                        height: DuoVerticalFloatingRailMetrics.buttonHeight)
                 }
             }
         }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline).sheet(item: $loginSheet) {

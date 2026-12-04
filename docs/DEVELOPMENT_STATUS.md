@@ -6934,3 +6934,21 @@
     - 在内屏横屏右侧竖栏模式下安装并拉起 `cc.bili`（`2.0.1 (390)`），实拍首页确认「推荐」标题恢复顶边位置、右上角悬浮 `[ ⊞ / 头像 ]` 液态玻璃胶囊稳定下移至 `y ≈ 104pt`、右距 `24.0pt` 与底部原生竖栏像素级同轴对齐且头像严格居中；
     - 实拍视频详情页（`BV1GJ411x7h7`）确认双栏模式已移除底部横向栏，右侧竖栏正常呈现原生「返回 / 简介 / 评论 / 发弹幕」控件，且无首页悬浮按钮渗漏。
 - **待真机验收**：真机折叠屏各一级页面悬浮竖栏触控、菜单弹出及视频详情页双栏/全屏切换交互仍待实机验收。
+
+## 2026-12-04 修复内屏竖屏竖栏判定、回退原生顶栏与对齐直播间工具栏（Build 392）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `5834123a`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本同步递增至 `2.0.1 (392)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **修正内屏竖屏系统竖栏支持判定与设置说明**：
+     - 在 [AdaptiveLayoutPolicy.swift](bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift) 新增 `supportsDuoNativeVerticalBar`（仅 Duo 外屏竖屏与内屏横屏返回 `true`，内屏竖屏由 iOS 27.1 固定使用横向底栏因此返回 `false`）及 `EnvironmentValues.isDuoVerticalBarSupported`，同步收紧 `usesVerticalRailForTwoColumnVideoDetail` 与 `EnvironmentValues.usesDuoVerticalBar`；
+     - 在 [RootTabView.swift](bili/Sources/App/RootTabView.swift) 注入 `isDuoVerticalBarSupported`，在 [VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift) 结合 `disablesDuoVerticalBar` 避免内屏竖屏误切竖栏控件；
+     - 在 [MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift) 将内屏栏位设置标题与说明更新为「内屏横屏 TabBar 与工具栏方向」（注明内屏竖屏由系统固定采用底部横向栏）。
+  2. **一级页面顶部按钮回退至原生 `.toolbar`**：
+     - 移除自定义悬浮胶囊修饰器，恢复 [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)、[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[LiveFeedView.swift](bili/Sources/Features/Live/LiveFeedView.swift)、[DynamicView.swift](bili/Sources/Features/Dynamic/DynamicView.swift)、[SearchView.swift](bili/Sources/Features/Search/SearchView.swift) 与 [MineView.swift](bili/Sources/Features/Mine/MineView.swift) 使用原生 `.topBarTrailing` `.toolbar`，同时保留竖栏模式下 `HomeTopBarProfileButtonContent` 的头像居中对齐（`offset(x: isVerticalBar ? 0 : 5)`）。
+  3. **直播间工具栏与横/竖栏切换对齐**：
+     - 在 [LiveRoomShellViewController.swift](bili/Sources/Features/Live/LiveRoomShellViewController.swift) 的 `viewWillAppear`、`updatePlaybackSystemChrome()` 与 `viewWillTransition` 中补齐 `setNeedsUpdateOfVerticalBarConfiguration()`；
+     - 在 [LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift) 根据真实竖栏状态区分底栏排布（竖栏模式下 `.fixed` 紧凑归组，横向模式下 `.flexible` 对称分布），并补充 `.toolbarBackground(.automatic, for: .bottomBar)`。
+- **已验证（本地模拟器）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 391，共享 `Xcode-27` 缓存）**：更新并新增 `testSupportsDuoNativeVerticalBarMatchesSystemOrientations` 后运行 `AdaptiveLayoutAndPlayerIdentityTests` 与 `FeedChromeTitleStateTests`（跳过无关既有评论线程时序用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`），**33/33 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **iPhone Duo 模拟器实拍与安装（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，Build 392）**：在内屏竖屏（`669×951pt`，用户保留「右侧竖栏」设置）下安装并实拍首页与直播页（`--start-tab live`），确认顶部按钮均正确回归原生横向 `.toolbar`，无右侧漂浮胶囊误触，底部横栏与控件对齐正常。
+- **待真机验收**：真机折叠屏展开/折叠及直播间横竖栏切换交互仍待实机验收。

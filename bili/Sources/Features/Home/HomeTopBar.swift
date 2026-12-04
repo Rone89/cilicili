@@ -71,80 +71,6 @@ struct HomeTopBarActions {
         accountMessageViewModel: nil, onOpenProfile: {}, onOpenMessages: {}, onOpenRootPage: { _ in })
 }
 
-enum DuoVerticalFloatingRailMetrics {
-    static let capsuleWidth: CGFloat = 48
-    static let buttonHeight: CGFloat = 46
-    static let capsuleVerticalPadding: CGFloat = 4
-    static let capsuleSpacing: CGFloat = 12
-    static let trailingInset: CGFloat = 24
-    static let topOffset: CGFloat = 104
-}
-
-struct DuoVerticalActionCapsule<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    var body: some View {
-        VStack(spacing: 0) { content() }.padding(.vertical, DuoVerticalFloatingRailMetrics.capsuleVerticalPadding)
-            .frame(width: DuoVerticalFloatingRailMetrics.capsuleWidth).glassEffect(.regular.interactive(), in: Capsule())
-    }
-}
-
-private struct DuoVerticalFloatingActionRailModifier<Actions: View>: ViewModifier {
-    let isEnabled: Bool
-    let topOffset: CGFloat
-    @ViewBuilder let actions: () -> Actions
-    func body(content: Content) -> some View {
-        content.overlay {
-            if isEnabled {
-                ZStack(alignment: .topTrailing) {
-                    Color.clear.allowsHitTesting(false)
-                    GlassEffectContainer(spacing: DuoVerticalFloatingRailMetrics.capsuleSpacing) {
-                        VStack(spacing: DuoVerticalFloatingRailMetrics.capsuleSpacing) { actions() }
-                    }.padding(.top, topOffset).padding(.trailing, DuoVerticalFloatingRailMetrics.trailingInset)
-                }.ignoresSafeArea(.container, edges: [.top, .trailing])
-            }
-        }
-    }
-}
-
-extension View {
-    func duoVerticalFloatingActionRail<Actions: View>(
-        isEnabled: Bool, topOffset: CGFloat = DuoVerticalFloatingRailMetrics.topOffset,
-        @ViewBuilder actions: @escaping () -> Actions
-    ) -> some View {
-        modifier(DuoVerticalFloatingActionRailModifier(isEnabled: isEnabled, topOffset: topOffset, actions: actions))
-    }
-}
-
-struct HomeVerticalFloatingTopBarActions: View {
-    let selection: HomePageSelection
-    let hiddenTabs: [AppTab]
-    let actions: HomeTopBarActions
-    let liveViewModel: LiveViewModel?
-    let onRefreshLive: () -> Void
-    let onSelect: (HomePageSelection) -> Void
-    var body: some View {
-        if let liveViewModel {
-            DuoVerticalActionCapsule { LiveFeedVerticalActionButtons(viewModel: liveViewModel, onRefresh: onRefreshLive) }
-        }
-        DuoVerticalActionCapsule {
-            HomeModeMenuButton(
-                selection: selection, hiddenTabs: hiddenTabs, onSelect: onSelect, onOpenRootPage: actions.onOpenRootPage
-            ).frame(width: DuoVerticalFloatingRailMetrics.capsuleWidth, height: DuoVerticalFloatingRailMetrics.buttonHeight)
-            Group {
-                if let vm = actions.accountMessageViewModel {
-                    HomeTopBarProfileButtonWithUnread(
-                        viewModel: vm, usesVerticalBar: true, action: actions.onOpenProfile,
-                        onOpenMessages: actions.onOpenMessages)
-                } else {
-                    HomeTopBarProfileButtonContent(
-                        hasUnread: false, usesVerticalBar: true, action: actions.onOpenProfile,
-                        onOpenMessages: actions.onOpenMessages)
-                }
-            }.frame(width: DuoVerticalFloatingRailMetrics.capsuleWidth, height: DuoVerticalFloatingRailMetrics.buttonHeight)
-        }
-    }
-}
-
 struct HomeTopBar: ToolbarContent {
     let selection: HomePageSelection
     let titleState: FeedChromeTitleState
@@ -155,26 +81,24 @@ struct HomeTopBar: ToolbarContent {
     let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
     var body: some ToolbarContent {
-        if !usesDuoVerticalBar {
-            if let liveViewModel {
-                LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                HomeModeMenuButton(
-                    selection: selection, hiddenTabs: hiddenTabs, onSelect: onSelect,
-                    onOpenRootPage: actions.onOpenRootPage)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if let vm = actions.accountMessageViewModel {
-                    HomeTopBarProfileButtonWithUnread(
-                        viewModel: vm, usesVerticalBar: false, action: actions.onOpenProfile,
-                        onOpenMessages: actions.onOpenMessages)
-                } else {
-                    HomeTopBarProfileButtonContent(
-                        hasUnread: false, usesVerticalBar: false, action: actions.onOpenProfile,
-                        onOpenMessages: actions.onOpenMessages)
-                }
+        if let liveViewModel {
+            LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            HomeModeMenuButton(
+                selection: selection, hiddenTabs: hiddenTabs, onSelect: onSelect,
+                onOpenRootPage: actions.onOpenRootPage)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            if let vm = actions.accountMessageViewModel {
+                HomeTopBarProfileButtonWithUnread(
+                    viewModel: vm, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
+                    onOpenMessages: actions.onOpenMessages)
+            } else {
+                HomeTopBarProfileButtonContent(
+                    hasUnread: false, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
+                    onOpenMessages: actions.onOpenMessages)
             }
         }
     }

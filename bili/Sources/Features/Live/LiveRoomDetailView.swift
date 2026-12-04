@@ -5,12 +5,16 @@ import UIKit
 struct LiveRoomDetailView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
+    @Environment(\.usesDuoVerticalBar) private var envUsesDuoVerticalBar
     let seedRoom: LiveRoom
     var usesTransparentNavigationBar = false
     @StateObject private var holder = LiveRoomViewModelHolder()
     @State private var hidesSystemChrome = false
     @State private var isShowingPortraitPlaybackSettings = false
+    @State private var usesVerticalRightRail = false
     var body: some View {
+        let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
         PlaybackDetailPageHost(
             hidesSystemChrome: $hidesSystemChrome, background: VideoDetailTheme.background, hidesBackButton: true,
             statusBarStyle: .lightContent, performanceContext: .live(seedRoom), lifecycleActions: pageLifecycleActions
@@ -24,6 +28,17 @@ struct LiveRoomDetailView: View {
                     .ignoresSafeArea(.container, edges: .trailing)
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar)
             }
+        }.onGeometryChange(for: Bool.self) { proxy in
+            AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+                containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
+                || AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+                    for: UIApplication.shared.playbackDetailForegroundKeyWindow)
+        } action: { nextValue in
+            usesVerticalRightRail = nextValue
+        }.onChange(of: envUsesDuoVerticalBar) { _, nextValue in
+            usesVerticalRightRail = nextValue
+        }.onChange(of: disablesDuoVerticalBar) { _, isDisabled in
+            if isDisabled { usesVerticalRightRail = false }
         }.toolbar {
             ToolbarItem(placement: .bottomBar) {
                 Button {
@@ -36,10 +51,15 @@ struct LiveRoomDetailView: View {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             if let viewModel = holder.viewModel {
                 LiveRoomToolbarQuickActions(viewModel: viewModel)
-                ToolbarSpacer(.flexible, placement: .bottomBar)
+                if isVerticalRightRail {
+                    ToolbarSpacer(.fixed, placement: .bottomBar)
+                } else {
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                }
                 ToolbarItem(placement: .bottomBar) { LiveRoomMoreMenu(viewModel: viewModel) }
             }
-        }.toolbarVisibility(hidesSystemChrome ? .hidden : .visible, for: .bottomBar)
+        }.toolbarBackground(.automatic, for: .bottomBar)
+            .toolbarVisibility(hidesSystemChrome ? .hidden : .visible, for: .bottomBar)
             .toolbarVisibility(usesTransparentNavigationBar && !hidesSystemChrome ? .visible : .hidden,
                 for: .navigationBar)
             .task(id: seedRoom.id) { configureAndStartPlaybackIfNeeded() }

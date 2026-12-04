@@ -1341,7 +1341,7 @@ import XCTest
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
                 containerSize: CGSize(width: 951, height: 669), userInterfaceIdiom: .phone, innerAxis: .horizontal))
-        XCTAssertTrue(
+        XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
                 containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone, innerAxis: .vertical))
         XCTAssertFalse(
@@ -1353,5 +1353,22 @@ import XCTest
         XCTAssertFalse(
             AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
                 containerSize: CGSize(width: 1180, height: 820), userInterfaceIdiom: .pad, innerAxis: .vertical))
+    }
+    func testSupportsDuoNativeVerticalBarMatchesSystemOrientations() {
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: CGSize(width: 466, height: 678), userInterfaceIdiom: .phone))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: CGSize(width: 951, height: 669), userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: CGSize(width: 669, height: 951), userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: CGSize(width: 390, height: 844), userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: CGSize(width: 1180, height: 820), userInterfaceIdiom: .pad))
     }
 }

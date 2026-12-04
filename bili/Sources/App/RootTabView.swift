@@ -2,7 +2,8 @@ import Foundation
 import SwiftUI
 
 nonisolated private struct RootDisplayLayoutTraits: Equatable, Sendable {
-    let isDuoUnfoldedInnerDisplay, isDuoFoldedCoverDisplay, restrictsHomeFeedLayoutToAdaptiveGrid, isLandscape: Bool
+    let isDuoUnfoldedInnerDisplay, isDuoFoldedCoverDisplay, isDuoVerticalBarSupported,
+        restrictsHomeFeedLayoutToAdaptiveGrid, isLandscape: Bool
 }
 
 struct RootTabView: View {
@@ -13,6 +14,7 @@ struct RootTabView: View {
     @State private var videoContentColorScheme: ColorScheme?
     @State private var isDuoInnerFullscreenActive = RootTabView.initialDuoDisplayState().isInner
     @State private var isDuoFoldedCoverActive = RootTabView.initialDuoDisplayState().isCover
+    @State private var isDuoVerticalBarSupported = RootTabView.initialDuoDisplayState().isVerticalBarSupported
     @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
     @EnvironmentObject var dependencies: AppDependencies
     @StateObject var runtimeSettings = RootRuntimeSettingsStore()
@@ -45,15 +47,18 @@ struct RootTabView: View {
     let startBVID = Self.argumentValue(after: "--start-bvid")
     let startLiveRoomID = Self.argumentInt(after: "--start-live-room")
     let startUploaderMID = Self.argumentInt(after: "--start-uploader-mid")
-    private static func initialDuoDisplayState() -> (isInner: Bool, isCover: Bool) {
+    private static func initialDuoDisplayState() -> (isInner: Bool, isCover: Bool, isVerticalBarSupported: Bool) {
         let window = UIApplication.shared.playbackDetailForegroundKeyWindow
-        let size = window?.bounds.size
+        let size =
+            window?.bounds.size
             ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds.size
             ?? .zero
         let idiom = window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
         let isInner = AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(containerSize: size, userInterfaceIdiom: idiom)
         let isCover = !isInner && AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: size, userInterfaceIdiom: idiom)
-        return (isInner, isCover)
+        let isVerticalBarSupported = AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+            containerSize: size, userInterfaceIdiom: idiom)
+        return (isInner, isCover, isVerticalBarSupported)
     }
     var body: some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
@@ -82,8 +87,12 @@ struct RootTabView: View {
                     containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, userInterfaceIdiom: idiom)
                 || AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(for: window)
             let activeSize = (window?.bounds.size).flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? proxy.size
+            let activeIdiom = window?.traitCollection.userInterfaceIdiom ?? idiom
+            let supportsVerticalBar = AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: activeSize, userInterfaceIdiom: activeIdiom)
             return RootDisplayLayoutTraits(
                 isDuoUnfoldedInnerDisplay: isDuoUnfolded, isDuoFoldedCoverDisplay: isDuoFolded,
+                isDuoVerticalBarSupported: supportsVerticalBar,
                 restrictsHomeFeedLayoutToAdaptiveGrid: restrictsHomeLayout,
                 isLandscape: activeSize.width > activeSize.height)
         } action: { nextValue in
@@ -91,6 +100,9 @@ struct RootTabView: View {
             if didChangeDuoDisplayMode { isDuoInnerFullscreenActive = nextValue.isDuoUnfoldedInnerDisplay }
             let didChangeDuoCoverMode = isDuoFoldedCoverActive != nextValue.isDuoFoldedCoverDisplay
             if didChangeDuoCoverMode { isDuoFoldedCoverActive = nextValue.isDuoFoldedCoverDisplay }
+            if isDuoVerticalBarSupported != nextValue.isDuoVerticalBarSupported {
+                isDuoVerticalBarSupported = nextValue.isDuoVerticalBarSupported
+            }
             if restrictsHomeFeedLayoutToAdaptiveGrid != nextValue.restrictsHomeFeedLayoutToAdaptiveGrid {
                 restrictsHomeFeedLayoutToAdaptiveGrid = nextValue.restrictsHomeFeedLayoutToAdaptiveGrid
             }
@@ -104,8 +116,8 @@ struct RootTabView: View {
         }.environment(\.isDuoUnfoldedInnerDisplay, isDuoInnerFullscreenActive).environment(
             \.isDuoFoldedCoverDisplay, isDuoFoldedCoverActive
         ).environment(\.disablesDuoVerticalBar, disablesDuoVerticalBar).environment(
-            \.restrictsHomeFeedLayoutToAdaptiveGrid, restrictsHomeFeedLayoutToAdaptiveGrid
-        ).adaptiveDuoFullscreenChrome(
+            \.isDuoVerticalBarSupported, isDuoVerticalBarSupported
+        ).environment(\.restrictsHomeFeedLayoutToAdaptiveGrid, restrictsHomeFeedLayoutToAdaptiveGrid).adaptiveDuoFullscreenChrome(
             isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
             persistentOverlaysHidden: isDuoInnerFullscreenActive
         ).background {
