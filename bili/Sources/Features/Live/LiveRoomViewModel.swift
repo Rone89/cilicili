@@ -810,7 +810,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         liveDanmakuClockTask?.cancel()
         liveDanmakuClockTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, let liveDanmakuStartDate = self.liveDanmakuStartDate else { return }

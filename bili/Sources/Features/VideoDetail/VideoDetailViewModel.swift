@@ -272,8 +272,8 @@ extension UIApplication {
         didSet { scheduleRenderStoreSync([.interaction, .networkDiagnostics]) }
     }
     @Published var transientFeedbackToast: VideoDetailTransientToast?
-    @Published var danmakuItems: [DanmakuItem] = []
-    @Published var danmakuItemsRevision = 0
+    var danmakuItems: [DanmakuItem] = []
+    var danmakuItemsRevision = 0
     @Published var danmakuState: LoadingState = .idle
     @Published var isDanmakuEnabled = true {
         didSet { scheduleRenderStoreSync([.playback, .danmakuSettings, .danmaku]) }

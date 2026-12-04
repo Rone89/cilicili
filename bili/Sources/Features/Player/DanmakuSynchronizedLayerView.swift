@@ -1,6 +1,8 @@
 import AVFoundation
+import CoreText
 import OSLog
 import UIKit
+import os
 
 struct DanmakuSyncLaneAllocator {
     private(set) var scrollingFreeAt: [Double]
@@ -63,7 +65,6 @@ struct DanmakuSyncLaneAllocator {
 }
 
 final class DanmakuSyncBulletLayer: CALayer {
-    private let contentLayer = CALayer()
     override init() {
         super.init()
         setup()
@@ -74,29 +75,28 @@ final class DanmakuSyncBulletLayer: CALayer {
         setup()
     }
     private func setup() {
-        let nullActions = [
-            "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "contents": NSNull(), "sublayers": NSNull(),]
-        actions = nullActions
-        contentLayer.actions = nullActions
-        contentLayer.contentsGravity = .resize
-        addSublayer(contentLayer)
+        actions = [
+            "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(),
+            "contents": NSNull(), "contentsScale": NSNull(), "sublayers": NSNull(),
+        ]
+        contentsGravity = .resize
+        allowsGroupOpacity = false
+        isOpaque = false
     }
     func configure(image: CGImage, size: CGSize, contentsScale: CGFloat) {
         bounds = CGRect(origin: .zero, size: size)
-        contentLayer.contentsScale = contentsScale
-        contentLayer.frame = bounds
-        contentLayer.contents = image
+        self.contentsScale = contentsScale
+        contents = image
         shouldRasterize = false
     }
     var debugContentLayerImage: CGImage? {
-        guard let raw = contentLayer.contents, CFGetTypeID(raw as CFTypeRef) == CGImage.typeID else { return nil }
+        guard let raw = contents, CFGetTypeID(raw as CFTypeRef) == CGImage.typeID else { return nil }
         return unsafeBitCast(raw as CFTypeRef, to: CGImage.self)
     }
-    var contentLayerContentsPresent: Bool { contentLayer.contents != nil }
+    var contentLayerContentsPresent: Bool { contents != nil }
     func prepareForReuse() {
         removeAllAnimations()
-        contentLayer.removeAllAnimations()
-        contentLayer.contents = nil
+        contents = nil
         opacity = 1
         removeFromSuperlayer()
     }
@@ -121,6 +121,56 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     let fontScale: Double
     let scale: CGFloat
     let emotes: [URL: DanmakuEmoteBitmap]
+}
+
+enum DanmakuSharedTextGlyphCache {
+    private nonisolated static let cache: NSCache<NSString, DanmakuSyncCachedText> = {
+        let cache = NSCache<NSString, DanmakuSyncCachedText>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        cache.countLimit = 768
+        return cache
+    }()
+    nonisolated fileprivate static func object(forKey key: NSString) -> DanmakuSyncCachedText? {
+        cache.object(forKey: key)
+    }
+    nonisolated fileprivate static func setObject(_ value: DanmakuSyncCachedText, forKey key: NSString, cost: Int) {
+        cache.setObject(value, forKey: key, cost: cost)
+    }
+    nonisolated static func removeAll() { cache.removeAllObjects() }
+    @MainActor static func prewarmPlainLiveItems(_ items: [DanmakuItem], settings: DanmakuSettings) {
+        guard !items.isEmpty else { return }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let viewportWidth = max(scene?.screen.bounds.width ?? 430, 1)
+        let scale = max(scene?.screen.scale ?? 3, 1)
+        let normalized = settings.normalized
+        var jobs: [DanmakuPrewarmRawJob] = []
+        jobs.reserveCapacity(min(items.count, 32))
+        var seenKeys = Set<String>()
+        for item in items {
+            if jobs.count >= 32 { break }
+            guard item.inlineEmotes.isEmpty, DanmakuRenderPolicy.supports(item, settings: normalized) else { continue }
+            let key = DanmakuSynchronizedLayerView.cacheKey(
+                for: item, viewportWidth: viewportWidth, settings: normalized)
+            guard seenKeys.insert(key).inserted, cache.object(forKey: key as NSString) == nil else { continue }
+            jobs.append(DanmakuPrewarmRawJob(
+                key: key, item: item, viewportWidth: viewportWidth,
+                fontWeight: normalized.danmakuKit.fontWeight, fontScale: normalized.danmakuKit.fontScale,
+                scale: scale, emotes: [:]))
+        }
+        guard !jobs.isEmpty else { return }
+        Task.detached(priority: .userInitiated) {
+            for job in jobs {
+                let nsKey = job.key as NSString
+                if cache.object(forKey: nsKey) != nil { continue }
+                let built = DanmakuSynchronizedLayerView.buildTextGlyph(
+                    item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
+                    fontScale: job.fontScale, scale: job.scale, cachedEmotes: [:])
+                cache.setObject(
+                    built.cached, forKey: nsKey,
+                    cost: built.cached.image.bytesPerRow * built.cached.image.height)
+            }
+        }
+    }
 }
 
 @MainActor final class DanmakuSynchronizedLayerView: UIView {
@@ -152,8 +202,8 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     }
     private static let schedulerInterval: Double = 0.25
     private static let schedulingLookAhead: Double = 2
-    private static let prewarmLookAhead: Double = 4.5
-    private static let maximumPrewarmItemsPerPass = 24
+    private static let prewarmLookAhead: Double = 8.0
+    private static let maximumPrewarmItemsPerPass = 48
     private static let minimumRollingStartInterval: Double = 0.01
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
@@ -173,7 +223,10 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     private var timeObserver: Any?
     private weak var timeObserverPlayer: AVPlayer?
     private var timeJumpObserver: NSObjectProtocol?
-    private var prewarmTask: Task<Void, Never>?
+    private var memoryWarningObserver: NSObjectProtocol?
+    private var activePrewarmTasks: [UUID: Task<Void, Never>] = [:]
+    private var inFlightPrewarmKeys: Set<String> = []
+    private let backgroundPrewarmCountLock = OSAllocatedUnfairLock(initialState: 0)
     private var activeEmoteLoadTasks: [URL: Task<Void, Never>] = [:]
     private var incompleteCacheKeysByURL: [URL: Set<String>] = [:]
     private var failedEmoteCooldownByURL: [URL: ContinuousClock.Instant] = [:]
@@ -208,18 +261,21 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     var activeDanmakuCount: Int { activeEntries.count }
     var pooledLayerCount: Int { layerPool.count }
     private(set) var debugSynchronousTextRasterizationCount = 0
-    private(set) var debugBackgroundPrewarmRasterizationCount = 0
+    var debugBackgroundPrewarmRasterizationCount: Int { backgroundPrewarmCountLock.withLock { $0 } }
+    var debugContainerAllowsGroupOpacity: Bool? { containerLayer?.allowsGroupOpacity }
+    var debugTimelineAllowsGroupOpacity: Bool? { activeTimelineLayer?.allowsGroupOpacity }
+    var debugFirstActiveBulletSublayerCount: Int? { activeEntries.first.map { $0.layer.sublayers?.count ?? 0 } }
     var debugPendingDanmakuCount: Int { max(0, sortedItems.count - cursor) }
     var debugScrollLaneCount: Int { layoutParameters?.scrollLaneCount ?? 0 }
     var debugContentFrameHeight: CGFloat { layoutParameters?.contentFrame.height ?? 0 }
     var debugContentFrame: CGRect? { layoutParameters?.contentFrame }
     func debugIsTextCached(for item: DanmakuItem, settings: DanmakuSettings) -> Bool {
         textCache.object(
-            forKey: cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
+            forKey: Self.cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
                 as NSString) != nil
     }
     func debugCachedTextHasMissingEmotes(for item: DanmakuItem, settings: DanmakuSettings) -> Bool? {
-        let key = cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
+        let key = Self.cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
         return textCache.object(forKey: key as NSString).map { !$0.missingEmoteURLs.isEmpty }
     }
     func debugActiveBulletContents(for itemID: String) -> CGImage? {
@@ -253,8 +309,17 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         backgroundColor = .clear
         isUserInteractionEnabled = false
         clipsToBounds = true
-        textCache.totalCostLimit = 24 * 1024 * 1024
-        textCache.countLimit = 768
+        layer.allowsGroupOpacity = false
+        textCache.totalCostLimit = 64 * 1024 * 1024
+        textCache.countLimit = 1_536
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.textCache.removeAllObjects()
+                DanmakuSharedTextGlyphCache.removeAll()
+            }
+        }
     }
     required init?(coder: NSCoder) { nil }
     override func didMoveToWindow() {
@@ -268,6 +333,8 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     }
     deinit {
         MainActor.assumeIsolated {
+            if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
+            memoryWarningObserver = nil
             cancelEmoteLoads()
             currentItemObservation?.invalidate()
             currentItemObservation = nil
@@ -305,12 +372,12 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             itemsChanged = false
         } else {
             lastAppliedItemsRevision = configuration.itemsRevision
-            let merged = Self.mergedById(current: sortedItems, incoming: configuration.items)
-            let didChange = merged != sortedItems
-            sortedItems = merged
-            pruneExpiredHistoryIfNeeded(
-                currentTime: resolvedPlaybackTime(), incomingIDs: Set(configuration.items.map(\.id)))
-            itemsChanged = didChange
+            let mergeResult = Self.mergedByIdTrackingChanges(
+                current: sortedItems, incoming: configuration.items,
+                incomingIsSortedUnique: configuration.itemsAreSortedUnique)
+            sortedItems = mergeResult.items
+            pruneExpiredHistoryIfNeeded(currentTime: resolvedPlaybackTime(), incomingItems: configuration.items)
+            itemsChanged = mergeResult.didChange
         }
         if sortedItems.isEmpty || (previousMaxVisibleCount.map { nextMaxVisibleCount < $0 } ?? false) {
             if parametersChanged { rebuildAllocatorIfNeeded(parameters: parameters) }
@@ -342,8 +409,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         } else if activeTimelineLayer == nil { updateRenderingActivity() }
         updateRenderingActivity()
     }
-    private func pruneExpiredHistoryIfNeeded(currentTime: Double, incomingIDs: Set<String>) {
+    private func pruneExpiredHistoryIfNeeded(currentTime: Double, incomingItems: [DanmakuItem]) {
         guard sortedItems.count > 600, currentTime > 60 else { return }
+        let incomingIDs = Set(incomingItems.map(\.id))
         let cutoff = currentTime - 45
         let activeIDs = Set(activeEntries.map(\.item.id))
         let originalCount = sortedItems.count
@@ -355,13 +423,44 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         positionCursor(at: currentTime)
     }
     nonisolated static func mergedById(current: [DanmakuItem], incoming: [DanmakuItem]) -> [DanmakuItem] {
-        let sortedIncoming = isSortedByTime(incoming) ? incoming : incoming.sorted { $0.time < $1.time }
-        var seen = Set<String>()
+        mergedByIdTrackingChanges(current: current, incoming: incoming).items
+    }
+    nonisolated static func mergedByIdTrackingChanges(
+        current: [DanmakuItem], incoming: [DanmakuItem], incomingIsSortedUnique: Bool = false
+    ) -> (items: [DanmakuItem], didChange: Bool) {
         if current.isEmpty {
+            if incomingIsSortedUnique && isSortedByTime(incoming) {
+                return (incoming, !incoming.isEmpty)
+            }
+            let sortedIncoming = isSortedByTime(incoming) ? incoming : incoming.sorted { $0.time < $1.time }
+            var seen = Set<String>()
             seen.reserveCapacity(sortedIncoming.count)
-            return sortedIncoming.filter { seen.insert($0.id).inserted }
+            let deduped = sortedIncoming.filter { seen.insert($0.id).inserted }
+            return (deduped, !deduped.isEmpty)
         }
+        if !incoming.isEmpty, incoming.count >= current.count, let lastCurrent = current.last,
+            incoming.first?.id == current.first?.id, incoming[current.count - 1].id == lastCurrent.id,
+            zip(current, incoming).allSatisfy({ $0.id == $1.id })
+        {
+            if incoming.count == current.count { return (current, false) }
+            let tail = incoming[current.count...]
+            if let firstTail = tail.first, firstTail.time >= lastCurrent.time, isSortedByTime(Array(tail)) {
+                var seen = Set<String>(minimumCapacity: incoming.count)
+                for item in current { seen.insert(item.id) }
+                var result = current
+                result.reserveCapacity(incoming.count)
+                var appended = false
+                for item in tail where seen.insert(item.id).inserted {
+                    result.append(item)
+                    appended = true
+                }
+                return (result, appended)
+            }
+        }
+        let sortedIncoming =
+            (incomingIsSortedUnique || isSortedByTime(incoming)) ? incoming : incoming.sorted { $0.time < $1.time }
         let sortedCurrent = isSortedByTime(current) ? current : current.sorted { $0.time < $1.time }
+        var seen = Set<String>()
         seen.reserveCapacity(sortedCurrent.count + sortedIncoming.count)
         var merged: [DanmakuItem] = []
         merged.reserveCapacity(sortedCurrent.count + sortedIncoming.count)
@@ -378,7 +477,8 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
         for item in sortedCurrent[i...] where seen.insert(item.id).inserted { merged.append(item) }
         for item in sortedIncoming[j...] where seen.insert(item.id).inserted { merged.append(item) }
-        return merged
+        let didChange = merged.count != current.count || !zip(merged, current).allSatisfy { $0.id == $1.id }
+        return (merged, didChange)
     }
     private nonisolated static func isSortedByTime(_ items: [DanmakuItem]) -> Bool {
         guard items.count > 1 else { return true }
@@ -462,8 +562,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
     }
     private func teardownRendering() {
-        prewarmTask?.cancel()
-        prewarmTask = nil
+        for task in activePrewarmTasks.values { task.cancel() }
+        activePrewarmTasks.removeAll()
+        inFlightPrewarmKeys.removeAll()
         teardownSynchronizedLayer()
         teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
@@ -474,9 +575,11 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         timelineLayer.actions = actions
         timelineLayer.frame = bounds
         timelineLayer.masksToBounds = true
+        timelineLayer.allowsGroupOpacity = false
         let container = CALayer()
         container.frame = bounds
         container.actions = actions
+        container.allowsGroupOpacity = false
         if let layoutParameters { container.opacity = Float(layoutParameters.opacity) }
         timelineLayer.addSublayer(container)
         layer.addSublayer(timelineLayer)
@@ -665,16 +768,21 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     private func scheduleItems(through horizon: Double, currentTime: Double) {
         guard let configuration else { return }
         if clockMode == .standalone, bounds.width <= 0 || bounds.height <= 0 { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let parameters = layoutParameters ?? resolveLayoutParameters(for: configuration)
         let maximumActiveCount = DanmakuRenderPolicy.maximumActiveCount(
             width: viewportWidth, settings: configuration.settings, rate: configuration.playbackRate,
             loadShedding: configuration.isLoadShedding)
+        let frameRateRange = resolvedFrameRateRange(for: configuration)
         var sortedActiveRollingStarts = activeEntries.compactMap { $0.mode == .scroll ? $0.startTime : nil }.sorted()
         var firstBusyIndex: Int?
         var index = cursor
         while index < sortedItems.count, sortedItems[index].time <= horizon {
             let outcome = scheduleItem(
-                sortedItems[index], parameters: parameters, configuration: configuration, currentTime: currentTime,
+                sortedItems[index], parameters: parameters, configuration: configuration,
+                frameRateRange: frameRateRange, currentTime: currentTime,
                 horizon: horizon, maximumActiveCount: maximumActiveCount,
                 sortedActiveRollingStarts: &sortedActiveRollingStarts)
             if outcome == .busy, firstBusyIndex == nil { firstBusyIndex = index }
@@ -686,7 +794,8 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
-        currentTime: Double, horizon: Double, maximumActiveCount: Int, sortedActiveRollingStarts: inout [Double]
+        frameRateRange: CAFrameRateRange, currentTime: Double, horizon: Double, maximumActiveCount: Int,
+        sortedActiveRollingStarts: inout [Double]
     ) -> ItemSchedulingOutcome {
         guard !materializedAheadIds.contains(item.id) else { return .skipped }
         guard item.isSelfSent || activeEntries.count < maximumActiveCount else { return .busy }
@@ -730,20 +839,20 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
         guard let lane else { return .busy }
         if mode == .scroll { Self.insertSortedStart(effectiveStart, into: &sortedActiveRollingStarts) }
-        materialize(item, cached: cached, mode: mode, lane: lane, parameters: parameters, configuration: configuration,
-            effectiveStart: effectiveStart, duration: duration)
+        materialize(item, cached: cached, mode: mode, lane: lane, parameters: parameters,
+            frameRateRange: frameRateRange, effectiveStart: effectiveStart, duration: duration)
         materializedAheadIds.insert(item.id)
         return .placed
     }
     private func materialize(_ item: DanmakuItem, cached: DanmakuSyncCachedText, mode: DanmakuSyncMode, lane: Int,
-        parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration, effectiveStart: Double,
+        parameters: SyncLayoutParameters, frameRateRange: CAFrameRateRange, effectiveStart: Double,
         duration: Double) {
         guard let containerLayer else { return }
         let bulletLayer = dequeueLayer()
         bulletLayer.configure(image: cached.image, size: cached.size, contentsScale: resolvedDisplayScale)
         containerLayer.addSublayer(bulletLayer)
         configureAnimations(on: bulletLayer, bulletSize: cached.size, mode: mode, lane: lane, parameters: parameters,
-            configuration: configuration, startTime: effectiveStart, duration: duration)
+            frameRateRange: frameRateRange, startTime: effectiveStart, duration: duration)
         activeEntries.append(SyncActiveEntry(
                 layer: bulletLayer, mode: mode, lane: lane, size: cached.size, startTime: effectiveStart,
                 endTime: effectiveStart + duration, item: item, missingEmoteURLs: cached.missingEmoteURLs))
@@ -778,11 +887,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     }
     private func configureAnimations(
         on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
-        parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration, startTime: Double,
+        parameters: SyncLayoutParameters, frameRateRange: CAFrameRateRange, startTime: Double,
         duration: Double) {
         let track = laneGeometry(bulletSize: bulletSize, mode: mode, lane: lane, parameters: parameters)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         switch mode {
         case .scroll: layer.position = CGPoint(x: track.endX, y: track.y)
             layer.opacity = 1
@@ -790,7 +897,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             movement.fromValue = track.startX
             movement.toValue = track.endX
             configureAnimation(movement, beginTime: startTime, duration: duration,
-                timingFunction: CAMediaTimingFunction(name: .linear), configuration: configuration)
+                timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRange)
             layer.add(movement, forKey: "danmaku.sync.scroll")
         case .top, .bottom: layer.position = CGPoint(x: parameters.contentFrame.midX, y: track.y)
             layer.opacity = 0
@@ -799,17 +906,15 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             visibility.keyTimes = [0, 0.001, 0.999, 1]
             visibility.calculationMode = .linear
             configureAnimation(
-                visibility, beginTime: startTime, duration: duration, timingFunction: nil, configuration: configuration)
+                visibility, beginTime: startTime, duration: duration, timingFunction: nil,
+                frameRateRange: frameRateRange)
             layer.add(visibility, forKey: "danmaku.sync.visibility")
         }
-        CATransaction.commit()
     }
     private func remapAnimations(on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
-        parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration, startTime: Double,
+        parameters: SyncLayoutParameters, frameRateRange: CAFrameRateRange, startTime: Double,
         duration: Double) {
         let track = laneGeometry(bulletSize: bulletSize, mode: mode, lane: lane, parameters: parameters)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         switch mode {
         case .scroll: layer.position = CGPoint(x: track.endX, y: track.y)
             let existing = layer.animation(forKey: "danmaku.sync.scroll") as? CABasicAnimation
@@ -822,31 +927,36 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
                 movement.fromValue = track.startX
                 movement.toValue = track.endX
                 configureAnimation(movement, beginTime: startTime, duration: duration,
-                    timingFunction: CAMediaTimingFunction(name: .linear), configuration: configuration)
+                    timingFunction: CAMediaTimingFunction(name: .linear), frameRateRange: frameRateRange)
                 layer.add(movement, forKey: "danmaku.sync.scroll")
             }
         case .top, .bottom: layer.position = CGPoint(x: parameters.contentFrame.midX, y: track.y)
         }
-        CATransaction.commit()
+    }
+    private func resolvedFrameRateRange(for configuration: DanmakuOverlayConfiguration) -> CAFrameRateRange {
+        let environment = PlaybackEnvironment.current
+        let frameRate = Float(DanmakuFrameRatePolicy.preferredFramesPerSecond(
+            displayMaximum: window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
+            isLoadShedding: configuration.isLoadShedding,
+            isLowPowerMode: environment.isLowPowerModeEnabled,
+            isThermallyConstrained: environment.isThermallyConstrained))
+        return CAFrameRateRange(minimum: min(frameRate, 30), maximum: frameRate, preferred: frameRate)
     }
     private func configureAnimation(
         _ animation: CAAnimation, beginTime: Double, duration: Double, timingFunction: CAMediaTimingFunction?,
-        configuration: DanmakuOverlayConfiguration) {
+        frameRateRange: CAFrameRateRange) {
         animation.beginTime = beginTime > 0 ? beginTime : AVCoreAnimationBeginTimeAtZero
         animation.duration = max(0.001, duration)
         animation.fillMode = .both
         animation.isRemovedOnCompletion = false
         animation.timingFunction = timingFunction
-        let frameRate = Float(DanmakuFrameRatePolicy.preferredFramesPerSecond(
-                displayMaximum: window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
-                isLoadShedding: configuration.isLoadShedding,
-                isLowPowerMode: PlaybackEnvironment.current.isLowPowerModeEnabled,
-                isThermallyConstrained: PlaybackEnvironment.current.isThermallyConstrained))
-        animation.preferredFrameRateRange = CAFrameRateRange(
-            minimum: min(frameRate, 30), maximum: frameRate, preferred: frameRate)
+        animation.preferredFrameRateRange = frameRateRange
     }
     private func recycleExpiredLayers(at now: Double) {
         guard !activeEntries.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         var writeIndex = 0
         for readIndex in activeEntries.indices {
             let entry = activeEntries[readIndex]
@@ -860,6 +970,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         if writeIndex < activeEntries.count { activeEntries.removeSubrange(writeIndex...) }
     }
     private func recycleAllActiveLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         for entry in activeEntries { recycleLayer(entry.layer) }
         activeEntries.removeAll()
         lastRemappedParameters = nil
@@ -917,6 +1030,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             rebuildAllocatorIfNeeded(parameters: parameters)
             lastRemappedParameters = parameters
         } else if lastRemappedParameters != parameters {
+            let frameRateRange = resolvedFrameRateRange(for: configuration)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             for index in activeEntries.indices {
                 let entry = activeEntries[index]
                 let duration = max(0.001, entry.endTime - entry.startTime)
@@ -925,9 +1041,10 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
                 let remappedLane = entry.lane < laneCount ? entry.lane : (entry.lane % laneCount)
                 activeEntries[index].lane = remappedLane
                 remapAnimations(on: entry.layer, bulletSize: entry.size, mode: entry.mode, lane: remappedLane,
-                    parameters: parameters, configuration: configuration, startTime: entry.startTime, duration: duration
-                )
+                    parameters: parameters, frameRateRange: frameRateRange, startTime: entry.startTime,
+                    duration: duration)
             }
+            CATransaction.commit()
             rebuildAllocatorFromActiveEntries(parameters: parameters)
             lastRemappedParameters = parameters
         }
@@ -992,7 +1109,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
         return lower
     }
-    private func cacheKey(for item: DanmakuItem, viewportWidth: CGFloat, settings: DanmakuSettings) -> String {
+    nonisolated static func cacheKey(for item: DanmakuItem, viewportWidth: CGFloat, settings: DanmakuSettings) -> String {
         let widthBucket = viewportWidth > 640 ? 1 : 0
         var base =
             "\(item.text)|\(item.color)|\(Int(item.fontSize))|\(item.mode)|\(widthBucket)|\(settings.danmakuKit.fontWeight)|\(settings.danmakuKit.fontScale)"
@@ -1026,7 +1143,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     {
         let settings = configuration.settings.normalized
         let width = max(viewportWidth, 1)
-        let key = cacheKey(for: item, viewportWidth: width, settings: settings)
+        let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings)
         let nsKey = key as NSString
         if let cached = textCache.object(forKey: nsKey) {
             if cached.missingEmoteURLs.isEmpty { return cached }
@@ -1036,18 +1153,32 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             }
             textCache.removeObject(forKey: nsKey)
         }
+        if clockMode == .standalone, item.inlineEmotes.isEmpty,
+            let shared = DanmakuSharedTextGlyphCache.object(forKey: nsKey)
+        {
+            textCache.setObject(shared, forKey: nsKey, cost: shared.image.bytesPerRow * shared.image.height)
+            return shared
+        }
         debugSynchronousTextRasterizationCount += 1
         let snapshots = emoteSnapshots(for: referencedEmoteURLs(for: item)).snapshots
         let built = Self.buildTextGlyph(item: item, viewportWidth: width, fontWeight: settings.danmakuKit.fontWeight,
             fontScale: settings.danmakuKit.fontScale, scale: resolvedDisplayScale, cachedEmotes: snapshots,
             placeholderProvider: { BiliEmoteImageStore.shared.placeholderImage(size: $0) })
         let result = built.cached
-        textCache.setObject(result, forKey: nsKey, cost: result.image.bytesPerRow * result.image.height)
+        let cost = result.image.bytesPerRow * result.image.height
+        textCache.setObject(result, forKey: nsKey, cost: cost)
+        if clockMode == .standalone, item.inlineEmotes.isEmpty {
+            DanmakuSharedTextGlyphCache.setObject(result, forKey: nsKey, cost: cost)
+        }
         if !built.missingImageURLs.isEmpty {
             for url in built.missingImageURLs { incompleteCacheKeysByURL[url, default: []].insert(key) }
             requestEmoteImages(built.missingImageURLs)
         }
         return result
+    }
+    private func finishPrewarmTask(id: UUID, keys: [String]) {
+        activePrewarmTasks.removeValue(forKey: id)
+        for key in keys { inFlightPrewarmKeys.remove(key) }
     }
     private func prewarmUpcomingTextCache(
         after startHorizon: Double, through endHorizon: Double, configuration: DanmakuOverlayConfiguration) {
@@ -1066,8 +1197,10 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             let item = sortedItems[index]
             index += 1
             guard DanmakuRenderPolicy.supports(item, settings: settings) else { continue }
-            let key = cacheKey(for: item, viewportWidth: width, settings: settings)
-            guard seenKeys.insert(key).inserted, textCache.object(forKey: key as NSString) == nil else { continue }
+            let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings)
+            guard !inFlightPrewarmKeys.contains(key), seenKeys.insert(key).inserted,
+                textCache.object(forKey: key as NSString) == nil
+            else { continue }
             let lookup = emoteSnapshots(for: referencedEmoteURLs(for: item))
             if !lookup.missingURLs.isEmpty {
                 var shouldDeferPlaceholderPrewarm = false
@@ -1083,25 +1216,25 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
         if !emoteURLsToPrefetch.isEmpty { requestEmoteImages(emoteURLsToPrefetch) }
         guard !jobs.isEmpty else { return }
-        prewarmTask?.cancel()
+        let queuedKeys = jobs.map(\.key)
+        for key in queuedKeys { inFlightPrewarmKeys.insert(key) }
+        let taskID = UUID()
         let cache = textCache
-        prewarmTask = Task.detached(priority: .utility) { [weak self] in
-            var builtEntries: [(key: NSString, cached: DanmakuSyncCachedText, cost: Int)] = []
-            builtEntries.reserveCapacity(jobs.count)
+        let countLock = backgroundPrewarmCountLock
+        activePrewarmTasks[taskID] = Task.detached(priority: .utility) { [weak self] in
             for job in jobs {
-                if Task.isCancelled { return }
+                if Task.isCancelled { break }
                 let nsKey = job.key as NSString
                 if cache.object(forKey: nsKey) != nil { continue }
                 let built = Self.buildTextGlyph(
                     item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
                     fontScale: job.fontScale, scale: job.scale, cachedEmotes: job.emotes)
-                builtEntries.append((nsKey, built.cached, built.cached.image.bytesPerRow * built.cached.image.height))
+                let cost = built.cached.image.bytesPerRow * built.cached.image.height
+                countLock.withLock { $0 += 1 }
+                cache.setObject(built.cached, forKey: nsKey, cost: cost)
             }
-            if !builtEntries.isEmpty, !Task.isCancelled {
-                await MainActor.run { [weak self] in
-                    for entry in builtEntries { cache.setObject(entry.cached, forKey: entry.key, cost: entry.cost) }
-                    self?.debugBackgroundPrewarmRasterizationCount += builtEntries.count
-                }
+            await MainActor.run { [weak self] in
+                self?.finishPrewarmTask(id: taskID, keys: queuedKeys)
             }
         }
     }
@@ -1150,7 +1283,17 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         for task in activeEmoteLoadTasks.values { task.cancel() }
         activeEmoteLoadTasks.removeAll()
     }
-    private nonisolated static func buildTextGlyph(
+    private nonisolated static let sharedColorSpace: CGColorSpace =
+        CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private nonisolated static let sharedVIPGradient: CGGradient? = {
+        let gradientColors: [CGColor] = [
+            UIColor(red: 1.0, green: 0.42, blue: 0.62, alpha: 1.0).cgColor,
+            UIColor(red: 1.0, green: 0.60, blue: 0.38, alpha: 1.0).cgColor,
+            UIColor(red: 1.0, green: 0.82, blue: 0.40, alpha: 1.0).cgColor,
+        ]
+        return CGGradient(colorsSpace: sharedColorSpace, colors: gradientColors as CFArray, locations: [0.0, 0.52, 1.0])
+    }()
+    fileprivate nonisolated static func buildTextGlyph(
         item: DanmakuItem, viewportWidth: CGFloat, fontWeight: DanmakuFontWeightOption, fontScale: Double,
         scale: CGFloat, cachedEmotes: [URL: DanmakuEmoteBitmap], placeholderProvider: ((CGFloat) -> UIImage)? = nil
     ) -> (cached: DanmakuSyncCachedText, missingImageURLs: [URL]) {
@@ -1160,18 +1303,26 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         let color = UIColor(
             red: CGFloat((item.color >> 16) & 0xFF) / 255, green: CGFloat((item.color >> 8) & 0xFF) / 255,
             blue: CGFloat(item.color & 0xFF) / 255, alpha: 1)
+        let horizontalPadding: CGFloat = item.isSelfSent ? 16 : 12
+        let verticalPadding: CGFloat = item.isSelfSent ? 8 : 6
+        if item.inlineEmotes.isEmpty {
+            let cgImage = rasterizePlainTextCoreText(
+                text: item.text, font: font, color: color, scale: scale,
+                horizontalPadding: horizontalPadding, verticalPadding: verticalPadding,
+                isVIPGradientColorful: item.isVIPGradientColorful, isSelfSent: item.isSelfSent)
+            return (DanmakuSyncCachedText(
+                image: cgImage.image, size: cgImage.size, missingEmoteURLs: []), [])
+        }
         let textShadow = NSShadow()
         textShadow.shadowColor = UIColor.black.withAlphaComponent(0.86)
-        textShadow.shadowOffset = CGSize(width: 0, height: 1)
-        textShadow.shadowBlurRadius = 1.4
+        textShadow.shadowOffset = CGSize(width: 1, height: 1)
+        textShadow.shadowBlurRadius = 0
         let rendered = DanmakuEmoteAttributedTextRenderer.render(
             item.text, emotes: item.inlineEmotes, font: font, color: color, shadow: textShadow,
             cachedImageForURL: { cachedEmotes[$0]?.uiImage }, placeholderImageForSize: placeholderProvider)
         let textSize = rendered.attributedText.boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
-        let horizontalPadding: CGFloat = item.isSelfSent ? 16 : 12
-        let verticalPadding: CGFloat = item.isSelfSent ? 8 : 6
         let clampedSize = CGSize(width: min(ceil(max(textSize.width, font.pointSize) + horizontalPadding), 4096),
             height: min(ceil(max(textSize.height, font.lineHeight) + verticalPadding), 512))
         let cgImage = rasterizeTextGlyph(attributedText: rendered.attributedText, size: clampedSize, scale: scale,
@@ -1179,6 +1330,86 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         return (DanmakuSyncCachedText(
                 image: cgImage, size: clampedSize, missingEmoteURLs: Set(rendered.missingImageURLs)),
             rendered.missingImageURLs)
+    }
+    private nonisolated static func rasterizePlainTextCoreText(
+        text: String, font: UIFont, color: UIColor, scale: CGFloat,
+        horizontalPadding: CGFloat, verticalPadding: CGFloat,
+        isVIPGradientColorful: Bool, isSelfSent: Bool
+    ) -> (image: CGImage, size: CGSize) {
+        let attributed = NSAttributedString(
+            string: text, attributes: [.font: font, .foregroundColor: isVIPGradientColorful ? UIColor.white : color])
+        let line = CTLineCreateWithAttributedString(attributed)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        if ascent + descent <= 0 {
+            ascent = font.ascender
+            descent = -font.descender
+        }
+        let textHeight = max(ascent + descent, font.lineHeight)
+        let clampedSize = CGSize(
+            width: min(ceil(max(lineWidth, font.pointSize) + horizontalPadding), 4096),
+            height: min(ceil(textHeight + verticalPadding), 512))
+        let resolvedScale = max(scale, 1)
+        let pixelWidth = max(1, Int((clampedSize.width * resolvedScale).rounded(.up)))
+        let pixelHeight = max(1, Int((clampedSize.height * resolvedScale).rounded(.up)))
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let cgContext = CGContext(
+            data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0,
+            space: sharedColorSpace, bitmapInfo: bitmapInfo)
+        else {
+            return (fallbackClearImage(), clampedSize)
+        }
+        cgContext.scaleBy(x: resolvedScale, y: resolvedScale)
+        if isSelfSent {
+            let rect = CGRect(origin: .zero, size: clampedSize).insetBy(dx: 1.5, dy: 1.5)
+            let borderPath = CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+            cgContext.saveGState()
+            cgContext.setStrokeColor(UIColor.white.withAlphaComponent(0.92).cgColor)
+            cgContext.setLineWidth(1.25)
+            cgContext.addPath(borderPath)
+            cgContext.strokePath()
+            cgContext.restoreGState()
+        }
+        let originX = horizontalPadding * 0.5
+        let baselineY = max((clampedSize.height - (ascent + descent)) * 0.5, 0) + descent
+        let strokeWidth = min(max(font.pointSize * 0.11, 1.6), 2.6)
+        cgContext.saveGState()
+        cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+        cgContext.setTextDrawingMode(.stroke)
+        cgContext.setLineWidth(strokeWidth)
+        cgContext.setLineJoin(.round)
+        cgContext.setLineCap(.round)
+        cgContext.setStrokeColor(UIColor.black.withAlphaComponent(0.88).cgColor)
+        CTLineDraw(line, cgContext)
+        cgContext.restoreGState()
+        if isVIPGradientColorful, let gradient = sharedVIPGradient {
+            cgContext.saveGState()
+            cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+            cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+            cgContext.setTextDrawingMode(.fill)
+            CTLineDraw(line, cgContext)
+            cgContext.setBlendMode(.sourceAtop)
+            let textRect = CGRect(x: originX, y: 0, width: max(lineWidth, 1), height: clampedSize.height)
+            cgContext.drawLinearGradient(
+                gradient, start: CGPoint(x: textRect.minX, y: textRect.midY),
+                end: CGPoint(x: textRect.maxX, y: textRect.midY),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            cgContext.endTransparencyLayer()
+            cgContext.restoreGState()
+        } else {
+            cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+            cgContext.setTextDrawingMode(.fill)
+            CTLineDraw(line, cgContext)
+        }
+        return (cgContext.makeImage() ?? fallbackClearImage(), clampedSize)
+    }
+    private nonisolated static func fallbackClearImage() -> CGImage {
+        UIGraphicsImageRenderer(size: .init(width: 1, height: 1)).image { _ in
+            UIColor.clear.setFill()
+            UIBezierPath(rect: CGRect(x: 0, y: 0, width: 1, height: 1)).fill()
+        }.cgImage!
     }
     private nonisolated static func rasterizeTextGlyph(
         attributedText: NSAttributedString, size clampedSize: CGSize, scale: CGFloat, isVIPGradientColorful: Bool,
@@ -1193,23 +1424,15 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             if isSelfSent {
                 let borderPath = UIBezierPath(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 5)
                 cgContext.saveGState()
-                cgContext.setShadow(offset: CGSize(width: 0, height: 0.5), blur: 1.5,
-                    color: UIColor.black.withAlphaComponent(0.75).cgColor)
                 UIColor.white.withAlphaComponent(0.92).setStroke()
                 borderPath.lineWidth = 1.25
                 borderPath.stroke()
                 cgContext.restoreGState()
             }
             attributedText.draw(in: textRect)
-            guard isVIPGradientColorful else { return }
+            guard isVIPGradientColorful, let gradient = sharedVIPGradient else { return }
             let unshadowed = NSMutableAttributedString(attributedString: attributedText)
             unshadowed.removeAttribute(.shadow, range: NSRange(location: 0, length: unshadowed.length))
-            let gradientColors: [CGColor] = [UIColor(red: 1.0, green: 0.42, blue: 0.62, alpha: 1.0).cgColor,
-                UIColor(red: 1.0, green: 0.60, blue: 0.38, alpha: 1.0).cgColor,
-                UIColor(red: 1.0, green: 0.82, blue: 0.40, alpha: 1.0).cgColor, ]
-            guard let gradient = CGGradient(
-                    colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: gradientColors as CFArray,
-                    locations: [0.0, 0.52, 1.0]) else { return }
             cgContext.saveGState()
             cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
             unshadowed.draw(in: textRect)
@@ -1220,10 +1443,6 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             cgContext.endTransparencyLayer()
             cgContext.restoreGState()
         }
-        if let cgImage = image.cgImage { return cgImage }
-        return UIGraphicsImageRenderer(size: .init(width: 1, height: 1)).image { _ in
-            UIColor.clear.setFill()
-            UIBezierPath(rect: CGRect(x: 0, y: 0, width: 1, height: 1)).fill()
-        }.cgImage!
+        return image.cgImage ?? fallbackClearImage()
     }
 }

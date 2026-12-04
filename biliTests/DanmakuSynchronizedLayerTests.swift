@@ -947,4 +947,88 @@ import XCTest
                 bottomInset: 84, videoAspectRatio: 9.0 / 16.0))
         XCTAssertEqual(syncView.debugContentFrameHeight, nineSixteenHeight - 8 - 84, accuracy: 0.5)
     }
+    func testContainerDisablesGroupOpacityAndFlattensBulletSublayers() throws {
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let items = [
+            DanmakuItem(id: "flat-1", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "扁平图层一"),
+            DanmakuItem(id: "flat-2", time: 0.3, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "扁平图层二"),
+        ]
+        view.apply(configuration: Self.configuration(items: items, settings: DanmakuSettings()))
+        XCTAssertEqual(view.activeDanmakuCount, 2)
+        XCTAssertFalse(view.layer.allowsGroupOpacity)
+        XCTAssertEqual(view.debugTimelineAllowsGroupOpacity, false)
+        XCTAssertEqual(view.debugContainerAllowsGroupOpacity, false)
+        XCTAssertEqual(view.debugFirstActiveBulletSublayerCount, 0)
+    }
+    func testStreamingPrewarmSurvivesRepeatedSchedulerTicksWithoutCancellingInFlightWork() async throws {
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let upcomingItems = (0..<20).map { index in
+            DanmakuItem(
+                id: "stream-\(index)", time: 3.0 + Double(index) * 0.15, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "流式预热弹幕 \(index)")
+        }
+        let settings = DanmakuSettings()
+        view.apply(configuration: Self.configuration(items: upcomingItems, settings: settings))
+        view.debugScheduleForTesting(at: 0.0)
+        view.debugScheduleForTesting(at: 0.1)
+        view.debugScheduleForTesting(at: 0.2)
+        view.debugScheduleForTesting(at: 0.3)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while upcomingItems.contains(where: { !view.debugIsTextCached(for: $0, settings: settings) }),
+            ContinuousClock.now < deadline
+        {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        for item in upcomingItems {
+            XCTAssertTrue(view.debugIsTextCached(for: item, settings: settings), "预热条目 \(item.id) 应在连续调度拍后仍完成入库")
+        }
+        let syncBefore = view.debugSynchronousTextRasterizationCount
+        view.debugScheduleForTesting(at: 5.0)
+        XCTAssertEqual(view.debugSynchronousTextRasterizationCount, syncBefore, "流式预热命中后入场不得再触发同步光栅化")
+    }
+    func testLiveBatchPrewarmPopulatesSharedCacheBeforeStandaloneMaterialization() async throws {
+        DanmakuSharedTextGlyphCache.removeAll()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let screenBounds = scene.screen.bounds
+        let settings = DanmakuSettings(hidesInPortrait: false)
+        let store = LiveDanmakuRenderStore(
+            isEnabled: true, settings: settings, diagnostics: LiveDanmakuDiagnosticSnapshot(roomID: 999))
+        let liveItems = [
+            DanmakuItem(id: "live-pre-1", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "直播预热弹幕甲"),
+            DanmakuItem(id: "live-pre-2", time: 1.05, mode: 1, fontSize: 25, color: 0xFFAA02, text: "直播预热弹幕乙"),
+        ]
+        store.appendItems(liveItems, retainingLimit: 20)
+        try await Task.sleep(nanoseconds: LivePlaybackPolicy.danmakuRenderBatchWindowNanoseconds + 250_000_000)
+        XCTAssertEqual(store.items.count, 2)
+        let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: screenBounds.width, height: 400))
+        view.setClockMode(.standalone)
+        let window = UIWindow(windowScene: scene)
+        window.isHidden = false
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(view)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+            DanmakuSharedTextGlyphCache.removeAll()
+        }
+        view.layoutIfNeeded()
+        view.apply(
+            configuration: DanmakuOverlayConfiguration(
+                items: store.items, itemsRevision: store.itemsRevision, currentTime: 1.1, isPlaying: true,
+                playbackRate: 1, isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+                settings: settings, topInset: 8, bottomInset: 54))
+        XCTAssertEqual(view.activeDanmakuCount, 2)
+        XCTAssertEqual(view.debugSynchronousTextRasterizationCount, 0, "直播弹幕在 150ms 合批窗口内完成共享预热后上屏应零同步光栅化")
+    }
 }

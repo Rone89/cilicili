@@ -17,26 +17,26 @@ struct DanmakuOverlayConfiguration {
     let settings: DanmakuSettings
     let topInset, bottomInset: CGFloat
     var videoAspectRatio: CGFloat? = nil
+    var itemsAreSortedUnique = false
 }
 
 struct DanmakuOverlayView: UIViewRepresentable {
     fileprivate struct ConfigurationSignature: Equatable {
         let itemsRevision: Int
         let clockMode: DanmakuTimelineClockMode
-        let videoAspectRatioMilli, currentTimeBucket: Int?
+        let videoAspectRatioMilli: Int?
         let isPlaying: Bool
         let playbackRateTenths: Int
         let isEnabled, hasPresentedPlayback, isLoadShedding: Bool
         let settings: DanmakuSettings
         let topInsetTenths, bottomInsetTenths: Int
         init(itemsRevision: Int, clockMode: DanmakuTimelineClockMode, videoAspectRatio: CGFloat?,
-            currentTime: TimeInterval, usesExternalClock: Bool, isPlaying: Bool, playbackRate: Double, isEnabled: Bool,
+            isPlaying: Bool, playbackRate: Double, isEnabled: Bool,
             hasPresentedPlayback: Bool, isLoadShedding: Bool, settings: DanmakuSettings, topInset: CGFloat,
             bottomInset: CGFloat) {
             self.itemsRevision = itemsRevision
             self.clockMode = clockMode
             videoAspectRatioMilli = videoAspectRatio.flatMap { $0.isFinite ? Int(($0 * 1_000).rounded()) : nil }
-            currentTimeBucket = usesExternalClock ? nil : Int(max(0, currentTime) * 2)
             self.isPlaying = isPlaying
             playbackRateTenths = Int((max(playbackRate, 0.1) * 10).rounded())
             self.isEnabled = isEnabled
@@ -62,12 +62,13 @@ struct DanmakuOverlayView: UIViewRepresentable {
     let isLayoutTransitioning: Bool
     let playbackClock: PlayerPlaybackClock?
     let onPlaybackTime: ((TimeInterval, Bool) -> Void)?
+    let itemsAreSortedUnique: Bool
     init(items: [DanmakuItem], itemsRevision: Int, currentTime: TimeInterval = 0, isPlaying: Bool, playbackRate: Double,
         isEnabled: Bool, hasPresentedPlayback: Bool, isLoadShedding: Bool = false, settings: DanmakuSettings,
         topInset: CGFloat, bottomInset: CGFloat, isLayoutTransitioning: Bool = false,
         playbackClock: PlayerPlaybackClock? = nil, onPlaybackTime: ((TimeInterval, Bool) -> Void)? = nil,
         clockMode: DanmakuTimelineClockMode = .avPlayer, syncPlayer: AVPlayer? = nil, logicalCanvasSize: CGSize? = nil,
-        videoAspectRatio: CGFloat? = nil) {
+        videoAspectRatio: CGFloat? = nil, itemsAreSortedUnique: Bool = false) {
         self.clockMode = clockMode
         self.syncPlayer = syncPlayer
         self.videoAspectRatio = videoAspectRatio
@@ -86,6 +87,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
         self.isLayoutTransitioning = isLayoutTransitioning
         self.playbackClock = playbackClock
         self.onPlaybackTime = onPlaybackTime
+        self.itemsAreSortedUnique = itemsAreSortedUnique
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> DanmakuRendererHostView {
@@ -96,7 +98,8 @@ struct DanmakuOverlayView: UIViewRepresentable {
         view.setLayoutTransitioning(isLayoutTransitioning)
         let resolvedCurrentTime = playbackClock?.currentTime ?? currentTime
         view.apply(configuration: makeConfiguration(resolvedCurrentTime: resolvedCurrentTime))
-        context.coordinator.markApplied(configurationSignature(resolvedCurrentTime: resolvedCurrentTime))
+        context.coordinator.markApplied(
+            configurationSignature(), standaloneTime: playbackClock == nil ? resolvedCurrentTime : nil)
         context.coordinator.bind(
             clock: playbackClock, uiView: view, isEnabled: isEnabled, onPlaybackTime: onPlaybackTime)
         return view
@@ -107,10 +110,14 @@ struct DanmakuOverlayView: UIViewRepresentable {
         if isLayoutTransitioning { uiView.setLayoutTransitioning(true) }
         uiView.setLogicalCanvasSize(logicalCanvasSize)
         let resolvedCurrentTime = playbackClock?.currentTime ?? currentTime
-        let signature = configurationSignature(resolvedCurrentTime: resolvedCurrentTime)
+        let signature = configurationSignature()
         if context.coordinator.shouldApply(signature) {
             uiView.apply(configuration: makeConfiguration(resolvedCurrentTime: resolvedCurrentTime))
-            context.coordinator.markApplied(signature)
+            context.coordinator.markApplied(
+                signature, standaloneTime: playbackClock == nil ? resolvedCurrentTime : nil)
+        } else if playbackClock == nil, context.coordinator.shouldSyncStandaloneTime(resolvedCurrentTime) {
+            uiView.synchronizePlaybackTime(resolvedCurrentTime)
+            context.coordinator.recordStandaloneTime(resolvedCurrentTime)
         }
         if !isLayoutTransitioning { uiView.setLayoutTransitioning(false) }
         context.coordinator.bind(
@@ -121,13 +128,13 @@ struct DanmakuOverlayView: UIViewRepresentable {
             items: items, itemsRevision: itemsRevision, currentTime: resolvedCurrentTime, isPlaying: isPlaying,
             playbackRate: playbackRate, isEnabled: isEnabled, hasPresentedPlayback: hasPresentedPlayback,
             isLoadShedding: isLoadShedding, settings: settings, topInset: topInset, bottomInset: bottomInset,
-            videoAspectRatio: videoAspectRatio)
+            videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: itemsAreSortedUnique)
     }
-    private func configurationSignature(resolvedCurrentTime: TimeInterval) -> ConfigurationSignature {
+    private func configurationSignature() -> ConfigurationSignature {
         ConfigurationSignature(itemsRevision: itemsRevision, clockMode: clockMode, videoAspectRatio: videoAspectRatio,
-            currentTime: resolvedCurrentTime, usesExternalClock: playbackClock != nil, isPlaying: isPlaying,
-            playbackRate: playbackRate, isEnabled: isEnabled, hasPresentedPlayback: hasPresentedPlayback,
-            isLoadShedding: isLoadShedding, settings: settings, topInset: topInset, bottomInset: bottomInset)
+            isPlaying: isPlaying, playbackRate: playbackRate, isEnabled: isEnabled,
+            hasPresentedPlayback: hasPresentedPlayback, isLoadShedding: isLoadShedding, settings: settings,
+            topInset: topInset, bottomInset: bottomInset)
     }
     static func dismantleUIView(_ uiView: DanmakuRendererHostView, coordinator: Coordinator) {
         coordinator.unbind()
@@ -141,8 +148,18 @@ struct DanmakuOverlayView: UIViewRepresentable {
         private var isLoadShedding = false
         private var isClockBoundEnabled = false
         private var lastAppliedSignature: ConfigurationSignature?
+        private var lastStandaloneSyncTime: TimeInterval?
         fileprivate func shouldApply(_ signature: ConfigurationSignature) -> Bool { lastAppliedSignature != signature }
-        fileprivate func markApplied(_ signature: ConfigurationSignature) { lastAppliedSignature = signature }
+        fileprivate func markApplied(_ signature: ConfigurationSignature, standaloneTime: TimeInterval?) {
+            lastAppliedSignature = signature
+            lastStandaloneSyncTime = standaloneTime
+        }
+        fileprivate func shouldSyncStandaloneTime(_ time: TimeInterval) -> Bool {
+            guard let lastStandaloneSyncTime else { return true }
+            if lastStandaloneSyncTime > 0 && time == 0 { return true }
+            return abs(time - lastStandaloneSyncTime) >= 0.35
+        }
+        fileprivate func recordStandaloneTime(_ time: TimeInterval) { lastStandaloneSyncTime = time }
         func bind(clock: PlayerPlaybackClock?, uiView: DanmakuRendererHostView, isEnabled: Bool,
             onPlaybackTime: ((TimeInterval, Bool) -> Void)?) {
             self.onPlaybackTime = onPlaybackTime
@@ -172,6 +189,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
             isClockBoundEnabled = false
             lastReportedPlaybackSecond = nil
             lastAppliedSignature = nil
+            lastStandaloneSyncTime = nil
             onPlaybackTime = nil
         }
         private func reportPlaybackTime(_ playbackTime: TimeInterval, force: Bool = false) {

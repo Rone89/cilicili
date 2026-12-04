@@ -319,7 +319,7 @@ private struct VideoDetailDanmakuOverlayBody: View {
             bottomInset: (usesLandscapePlaybackChrome ? 84 : 54) + max(0, additionalBottomInset),
             isLayoutTransitioning: isLayoutTransitioning, playbackClock: clock, onPlaybackTime: onPlaybackTime,
             clockMode: .avPlayer, syncPlayer: playerViewModel.danmakuSyncPlayer, logicalCanvasSize: logicalCanvasSize,
-            videoAspectRatio: videoAspectRatio
+            videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: true
         ).frame(maxWidth: .infinity, maxHeight: .infinity).clipped().onAppear {
             state.setUsesLandscapePlaybackChrome(usesLandscapePlaybackChrome)
             PlaybackHitchMonitor.shared.updateDanmakuContext(itemCount: snapshot.items.count, isEnabled: visible)
