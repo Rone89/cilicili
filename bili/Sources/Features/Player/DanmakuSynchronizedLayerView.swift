@@ -2,17 +2,10 @@ import AVFoundation
 import OSLog
 import UIKit
 
-// MARK: - Timeline lane allocator
-
-/// 时间轴记账式泳道分配。占用控制的是碰撞放置而非容量：全部泳道繁忙时选最早
-/// 可复用的一条。滚动泳道在“新弹幕进场点扫过旧弹幕尾端”的时刻即可复用
-/// （开始 + 时长 × 位图宽/(画布宽+位图宽)）：短弹幕比固定比例复用得更早，
-/// 长弹幕自动延后，两个方向都不产生碰撞；静态泳道占用整个展示时长。
 struct DanmakuSyncLaneAllocator {
     private(set) var scrollingFreeAt: [Double]
     private(set) var topFreeAt: [Double]
     private(set) var bottomFreeAt: [Double]
-    /// 下一次优先尝试的滚动泳道：轮转铺开，避免弹幕永远挤在最上面几条泳道。
     private var scrollingCursor = 0
     init(laneCount: Int) {
         let resolvedCount = max(1, laneCount)
@@ -21,8 +14,6 @@ struct DanmakuSyncLaneAllocator {
         topFreeAt = Array(repeating: 0, count: staticCount)
         bottomFreeAt = Array(repeating: 0, count: staticCount)
     }
-    /// `reusableAt` = 本次弹幕自己的“尾端被下一发进场点扫过”的绝对时刻。
-    /// 从上次分配位置开始轮转找空闲泳道，使弹幕在垂直方向铺满可用区域。
     mutating func reserveScrollingLane(at entryTime: Double, reusableAt: Double, allowsOverlap: Bool) -> Int? {
         let count = scrollingFreeAt.count
         guard count > 0 else { return nil }
@@ -47,23 +38,19 @@ struct DanmakuSyncLaneAllocator {
         Self.reserveStaticLane(in: &bottomFreeAt, at: startTime, duration: duration, allowsOverlap: allowsOverlap)
     }
     mutating func markScrollingLane(_ lane: Int, reusableAt: Double) {
-        guard scrollingFreeAt.indices.contains(lane) else { return }
-        scrollingFreeAt[lane] = max(scrollingFreeAt[lane], reusableAt)
+        if scrollingFreeAt.indices.contains(lane) { scrollingFreeAt[lane] = max(scrollingFreeAt[lane], reusableAt) }
     }
     mutating func markTopLane(_ lane: Int, freeAt: Double) {
-        guard topFreeAt.indices.contains(lane) else { return }
-        topFreeAt[lane] = max(topFreeAt[lane], freeAt)
+        if topFreeAt.indices.contains(lane) { topFreeAt[lane] = max(topFreeAt[lane], freeAt) }
     }
     mutating func markBottomLane(_ lane: Int, freeAt: Double) {
-        guard bottomFreeAt.indices.contains(lane) else { return }
-        bottomFreeAt[lane] = max(bottomFreeAt[lane], freeAt)
+        if bottomFreeAt.indices.contains(lane) { bottomFreeAt[lane] = max(bottomFreeAt[lane], freeAt) }
     }
     private static func earliestFreeLane(in pool: [Double]) -> Int {
         pool.indices.min(by: { pool[$0] < pool[$1] }) ?? 0
     }
     private static func reserveStaticLane(
-        in pool: inout [Double], at startTime: Double, duration: Double, allowsOverlap: Bool
-    ) -> Int? {
+        in pool: inout [Double], at startTime: Double, duration: Double, allowsOverlap: Bool) -> Int? {
         if let lane = pool.firstIndex(where: { $0 <= startTime }) {
             pool[lane] = startTime + duration
             return lane
@@ -75,28 +62,20 @@ struct DanmakuSyncLaneAllocator {
     }
 }
 
-// MARK: - Bullet layer
-
-/// 位图子弹层：内容是预渲染的 CoreText/表情富文本位图，动画完全交给
-/// AVSynchronizedLayer 的媒体时间轴。NSNull actions 阻止隐式动画干扰。
 final class DanmakuSyncBulletLayer: CALayer {
     private let contentLayer = CALayer()
     override init() {
         super.init()
         setup()
     }
-    override init(layer: Any) {
-        // Core Animation 为 presentation() 复制子树时不得重复 setup。
-        super.init(layer: layer)
-    }
+    override init(layer: Any) { super.init(layer: layer) }
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         setup()
     }
     private func setup() {
         let nullActions = [
-            "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "contents": NSNull(), "sublayers": NSNull(),
-        ]
+            "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "contents": NSNull(), "sublayers": NSNull(),]
         actions = nullActions
         contentLayer.actions = nullActions
         contentLayer.contentsGravity = .resize
@@ -123,8 +102,6 @@ final class DanmakuSyncBulletLayer: CALayer {
     }
 }
 
-// MARK: - Text bitmap cache
-
 private nonisolated final class DanmakuSyncCachedText: @unchecked Sendable {
     let image: CGImage
     let size: CGSize
@@ -146,17 +123,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     let emotes: [URL: DanmakuEmoteBitmap]
 }
 
-// MARK: - Synchronized-layer renderer
-
-/// 挂在 `AVSynchronizedLayer(playerItem:)` 上的弹幕渲染后端：动画的 beginTime
-/// 直接使用媒体时间，暂停/seek/倍速由 Core Animation 随媒体时钟自动呈现，
-/// 主线程仅做 0.25s 一次的物化/回收排程，不做逐帧绘制。
-@MainActor final class DanmakuSynchronizedLayerView: UIView, DanmakuOverlayRendering {
-    private enum DanmakuSyncMode: Equatable {
-        case scroll
-        case top
-        case bottom
-    }
+@MainActor final class DanmakuSynchronizedLayerView: UIView {
+    private enum DanmakuSyncMode: Equatable { case scroll, top, bottom }
+    private enum ItemSchedulingOutcome { case placed, skipped, busy }
     private struct SyncActiveEntry {
         let layer: DanmakuSyncBulletLayer
         let mode: DanmakuSyncMode
@@ -189,20 +158,15 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
     private static let recycleGrace: Double = 0.2
-    /// 排队宽限：弹幕因泳道/容量繁忙而等待超过该时长后放弃。泳道复用最坏
-    /// 等待 ≈ 时长 × 0.5（位图与画布等宽的极端弹幕），3.0s 覆盖绝大多数排队。
     private static let lateEntryGrace: Double = 3
     private static let maximumPooledLayers = 256
-    private static let baseFontSize: CGFloat = 18
     private static let emoteRetryCooldown: Duration = .seconds(15)
-    // MARK: Configuration state
     private var configuration: DanmakuOverlayConfiguration?
     private var layoutParameters: SyncLayoutParameters?
     private var lastAppliedMaxVisibleCount: Int?
     private var lastAppliedFilterPolicy: SyncFilterPolicy?
     private var lastAppliedItemsRevision: Int?
     private var viewportWidth: CGFloat { max(bounds.width, 1) }
-    // MARK: Timeline state
     private var clockMode: DanmakuTimelineClockMode = .avPlayer
     private weak var playbackPlayer: AVPlayer?
     private var currentItemObservation: NSKeyValueObservation?
@@ -227,57 +191,40 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     private var laneAllocator = DanmakuSyncLaneAllocator(laneCount: 14)
     private var activeEntries: [SyncActiveEntry] = []
     private var layerPool: [DanmakuSyncBulletLayer] = []
-    // 已物化且光标仍在其后方的物品 id：防止合并重排后光标回落导致重复物化
-    //（重复体占满 maximumActiveCount 配额，新弹幕停止进场）。
     private var materializedAheadIds: Set<String> = []
     private var lastObservedPlaybackTime: Double?
     private var lastRemappedParameters: SyncLayoutParameters?
-    private var layoutResynchronizationWork: DispatchWorkItem?
     private var lastLayoutSize: CGSize = .zero
     private var isTransitioning = false
     private(set) var isLoadSheddingValue = false
+    private let textCache = NSCache<NSString, DanmakuSyncCachedText>()
     private var activeTimelineLayer: CALayer? { synchronizedLayer ?? standaloneClockLayer }
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        // 挂窗前 install/apply 时 isRenderingActive 为 false（无窗口），进入窗口后
-        // 必须重触发，否则排程观察器永远不会添加，弹幕整体不可见。
-        updateRenderingActivity()
-    }
     var cachedEmoteImageProvider: (URL) -> UIImage? = { BiliEmoteImageStore.shared.cachedImage(for: $0) }
     var loadEmoteImageHandler: (URL) async -> UIImage? = { await BiliEmoteImageStore.shared.image(for: $0) }
-    // MARK: Test hooks（@testable 使用）
     var isSyncLayerInstalled: Bool { synchronizedLayer != nil }
     var isStandaloneClockInstalled: Bool { standaloneClockLayer != nil }
-    var isTimelineLayerInstalled: Bool { activeTimelineLayer != nil }
     var debugStandaloneClockLayer: CALayer? { standaloneClockLayer }
     var debugResolvedPlaybackTime: Double { resolvedPlaybackTime() }
     var activeDanmakuCount: Int { activeEntries.count }
     var pooledLayerCount: Int { layerPool.count }
     private(set) var debugSynchronousTextRasterizationCount = 0
     private(set) var debugBackgroundPrewarmRasterizationCount = 0
-    /// 游标之后尚未处理的物品数（含排队等待泳道的弹幕）。
     var debugPendingDanmakuCount: Int { max(0, sortedItems.count - cursor) }
-    /// 当前布局解析出的滚动泳道数（显示区域占比验证用）。
     var debugScrollLaneCount: Int { layoutParameters?.scrollLaneCount ?? 0 }
     var debugContentFrameHeight: CGFloat { layoutParameters?.contentFrame.height ?? 0 }
     var debugContentFrame: CGRect? { layoutParameters?.contentFrame }
     func debugIsTextCached(for item: DanmakuItem, settings: DanmakuSettings) -> Bool {
-        let key = cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
-        return textCache.object(forKey: key as NSString) != nil
+        textCache.object(
+            forKey: cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
+                as NSString) != nil
     }
     func debugCachedTextHasMissingEmotes(for item: DanmakuItem, settings: DanmakuSettings) -> Bool? {
         let key = cacheKey(for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized)
-        guard let cached = textCache.object(forKey: key as NSString) else { return nil }
-        return !cached.missingEmoteURLs.isEmpty
+        return textCache.object(forKey: key as NSString).map { !$0.missingEmoteURLs.isEmpty }
     }
     func debugActiveBulletContents(for itemID: String) -> CGImage? {
-        activeEntries.first(where: { $0.item.id == itemID })?.layer.debugContentLayerImage
+        activeEntries.first { $0.item.id == itemID }?.layer.debugContentLayerImage
     }
-    func debugPrewarmForTesting(at now: Double) {
-        guard let configuration else { return }
-        prewarmUpcomingTextCache(after: now, through: now + Self.prewarmLookAhead, configuration: configuration)
-    }
-    /// 以显式媒体时刻驱动一次排程/回收（单测与诊断用，绕过真实播放器时钟）。
     func debugScheduleForTesting(at now: Double) {
         guard isRenderingActive, activeTimelineLayer != nil else { return }
         lastObservedPlaybackTime = now
@@ -285,33 +232,21 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
     }
     func debugResynchronizeForTesting(at now: Double) { resynchronizePresentation(at: now) }
-    /// 首颗滚动弹幕动画的 beginTime（媒体时间）：断言迟到弹幕被钳制到右缘进场。
     var debugFirstScrollAnimationBeginTime: Double? {
-        for entry in activeEntries {
-            if let animation = entry.layer.animation(forKey: "danmaku.sync.scroll") { return animation.beginTime }
-        }
-        return nil
+        activeEntries.lazy.compactMap { $0.layer.animation(forKey: "danmaku.sync.scroll")?.beginTime }.first
     }
     var debugScrollAnimationBeginTimes: [Double] {
-        activeEntries.compactMap { entry in entry.layer.animation(forKey: "danmaku.sync.scroll")?.beginTime }.sorted()
+        activeEntries.compactMap { $0.layer.animation(forKey: "danmaku.sync.scroll")?.beginTime }.sorted()
     }
-    /// 诊断：同步层/容器/首个活动子弹的 frame、opacity、contents 状态。
     var debugLayerSummary: String {
         let bullet = activeEntries.first?.layer
-        let bulletFrame = bullet?.frame ?? .zero
-        let bulletOpacity = bullet?.opacity ?? -1
-        let hasContents = bullet?.contentLayerContentsPresent ?? false
-        let presentationFrame = bullet?.presentation()?.frame ?? .zero
-        let animationKeys = (bullet?.animationKeys() ?? []).joined(separator: ",")
-        return [
-            "syncFrame=\(activeTimelineLayer?.frame ?? .zero)", "containerFrame=\(containerLayer?.frame ?? .zero)",
+        return ["syncFrame=\(activeTimelineLayer?.frame ?? .zero)", "containerFrame=\(containerLayer?.frame ?? .zero)",
             "bounds=\(bounds)", "active=\(activeEntries.count)", "pending=\(debugPendingDanmakuCount)",
-            "bulletFrame=\(bulletFrame)", "presentationFrame=\(presentationFrame)", "bulletOpacity=\(bulletOpacity)",
-            "bulletContents=\(hasContents)", "animKeys=\(animationKeys)",
-            "playerTime=\(String(format: "%.2f", resolvedPlaybackTime()))",
-        ].joined(separator: " ")
+            "bulletFrame=\(bullet?.frame ?? .zero)", "presentationFrame=\(bullet?.presentation()?.frame ?? .zero)",
+            "bulletOpacity=\(bullet?.opacity ?? -1)", "bulletContents=\(bullet?.contentLayerContentsPresent ?? false)",
+            "animKeys=\((bullet?.animationKeys() ?? []).joined(separator: ","))",
+            "playerTime=\(String(format: "%.2f", resolvedPlaybackTime()))", ].joined(separator: " ")
     }
-    private let textCache = NSCache<NSString, DanmakuSyncCachedText>()
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
@@ -322,6 +257,10 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         textCache.countLimit = 768
     }
     required init?(coder: NSCoder) { nil }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateRenderingActivity()
+    }
     private var resolvedDisplayScale: CGFloat {
         if let scale = window?.windowScene?.screen.scale, scale > 0 { return scale }
         let traitScale = traitCollection.displayScale
@@ -335,7 +274,6 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             teardownRendering()
         }
     }
-    // MARK: DanmakuOverlayRendering
     func apply(configuration: DanmakuOverlayConfiguration) {
         let previousParameters = layoutParameters
         let previousMaxVisibleCount = lastAppliedMaxVisibleCount
@@ -358,14 +296,10 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             sortedItems = []
             restartSchedulingAtPlaybackTime()
             updateRenderingActivity()
-            return
-        }
+            return }
         let didStandaloneTimeJump = syncStandaloneClock(
             currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
             playbackRate: configuration.playbackRate)
-        // 窗口滑动（每 8s 重算 + 状态变化）走增量合并：飞行中子弹保留，
-        // 不清场。全量重放仅限空集合、可见上限收紧与禁用切换；几何/布局参数
-        // 变更（如横竖屏旋转、inset 切换）保留在途弹幕并重映射坐标。
         let itemsChanged: Bool
         if lastAppliedItemsRevision == configuration.itemsRevision {
             itemsChanged = false
@@ -390,22 +324,19 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         } else if parametersChanged {
             relayoutActiveEntriesForGeometryChange()
         } else if let previousMaxVisibleCount, nextMaxVisibleCount > previousMaxVisibleCount, isRenderingActive,
-            activeTimelineLayer != nil
-        {
+            activeTimelineLayer != nil {
             let now = resolvedPlaybackTime()
             positionCursor(at: now)
             scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         } else if itemsChanged {
             let now = resolvedPlaybackTime()
             positionCursor(at: now)
-            let shouldScheduleImmediately =
-                clockMode == .standalone
+            let shouldScheduleImmediately = clockMode == .standalone
                 || sortedItems.contains { $0.isSelfSent && !materializedAheadIds.contains($0.id) }
             if shouldScheduleImmediately, isRenderingActive, activeTimelineLayer != nil {
                 scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
             } else if isRenderingActive {
-                prewarmUpcomingTextCache(
-                    after: now + Self.schedulingLookAhead, through: now + Self.prewarmLookAhead,
+                prewarmUpcomingTextCache(after: now + Self.schedulingLookAhead, through: now + Self.prewarmLookAhead,
                     configuration: configuration)
             }
         } else if activeTimelineLayer == nil { updateRenderingActivity() }
@@ -420,46 +351,33 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             item.time < cutoff && !activeIDs.contains(item.id) && !incomingIDs.contains(item.id)
         }
         guard sortedItems.count != originalCount else { return }
-        let retainedIDs = Set(sortedItems.map(\.id)).union(activeIDs)
-        materializedAheadIds.formIntersection(retainedIDs)
+        materializedAheadIds.formIntersection(Set(sortedItems.map(\.id)).union(activeIDs))
         positionCursor(at: currentTime)
     }
-    /// 按 id 去重的增量合并（当前集合保留，新窗口物品并入），保持时间序。
     nonisolated static func mergedById(current: [DanmakuItem], incoming: [DanmakuItem]) -> [DanmakuItem] {
         let sortedIncoming = isSortedByTime(incoming) ? incoming : incoming.sorted { $0.time < $1.time }
+        var seen = Set<String>()
         if current.isEmpty {
-            var seen = Set<String>()
             seen.reserveCapacity(sortedIncoming.count)
             return sortedIncoming.filter { seen.insert($0.id).inserted }
         }
         let sortedCurrent = isSortedByTime(current) ? current : current.sorted { $0.time < $1.time }
-        var seen = Set<String>()
         seen.reserveCapacity(sortedCurrent.count + sortedIncoming.count)
         var merged: [DanmakuItem] = []
         merged.reserveCapacity(sortedCurrent.count + sortedIncoming.count)
         var i = 0
         var j = 0
         while i < sortedCurrent.count, j < sortedIncoming.count {
-            let lhs = sortedCurrent[i]
-            let rhs = sortedIncoming[j]
-            if lhs.time <= rhs.time {
-                if seen.insert(lhs.id).inserted { merged.append(lhs) }
+            if sortedCurrent[i].time <= sortedIncoming[j].time {
+                if seen.insert(sortedCurrent[i].id).inserted { merged.append(sortedCurrent[i]) }
                 i += 1
             } else {
-                if seen.insert(rhs.id).inserted { merged.append(rhs) }
+                if seen.insert(sortedIncoming[j].id).inserted { merged.append(sortedIncoming[j]) }
                 j += 1
             }
         }
-        while i < sortedCurrent.count {
-            let item = sortedCurrent[i]
-            if seen.insert(item.id).inserted { merged.append(item) }
-            i += 1
-        }
-        while j < sortedIncoming.count {
-            let item = sortedIncoming[j]
-            if seen.insert(item.id).inserted { merged.append(item) }
-            j += 1
-        }
+        for item in sortedCurrent[i...] where seen.insert(item.id).inserted { merged.append(item) }
+        for item in sortedIncoming[j...] where seen.insert(item.id).inserted { merged.append(item) }
         return merged
     }
     private nonisolated static func isSortedByTime(_ items: [DanmakuItem]) -> Bool {
@@ -469,11 +387,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     }
     func synchronizePlaybackTime(_ time: TimeInterval, force: Bool) {
         switch clockMode {
-        case .avPlayer:
-            guard synchronizedLayer != nil else { return }
+        case .avPlayer: guard synchronizedLayer != nil else { return }
             let mediaTime = resolvedPlaybackTime()
-            guard force || abs(mediaTime - time) > Self.seekResyncThreshold else { return }
-            resynchronizePresentation(at: mediaTime)
+            if force || abs(mediaTime - time) > Self.seekResyncThreshold { resynchronizePresentation(at: mediaTime) }
         case .standalone:
             let didJump = syncStandaloneClock(
                 currentTime: time, isPlaying: standaloneIsPlaying, playbackRate: standalonePlaybackRate,
@@ -491,11 +407,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     func setLayoutTransitioning(_ transitioning: Bool) {
         guard isTransitioning != transitioning else { return }
         isTransitioning = transitioning
-        if !transitioning {
-            layoutResynchronizationWork?.cancel()
-            layoutResynchronizationWork = nil
-            relayoutActiveEntriesForGeometryChange()
-        }
+        if !transitioning { relayoutActiveEntriesForGeometryChange() }
     }
     func stop() {
         lastAppliedItemsRevision = nil
@@ -521,43 +433,32 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             }
         }
     }
-    // MARK: Rendering activity
     private var isRenderingActive: Bool {
         guard let configuration, configuration.isEnabled, configuration.hasPresentedPlayback, window != nil else {
             return false
         }
-        switch clockMode {
-        case .avPlayer: return playbackPlayer != nil
-        case .standalone: return true
-        }
+        return clockMode == .standalone || playbackPlayer != nil
     }
     private func updateRenderingActivity() {
         guard isRenderingActive else {
             teardownRendering()
-            return
-        }
+            return }
         switch clockMode {
-        case .avPlayer:
-            removeStandaloneSchedulerIfNeeded()
+        case .avPlayer: removeStandaloneSchedulerIfNeeded()
             teardownStandaloneClockLayer()
             guard let player = playbackPlayer else {
                 teardownRendering()
-                return
-            }
+                return }
             installSynchronizedLayerIfNeeded(for: player.currentItem)
-            guard synchronizedLayer != nil else { return }
-            if timeObserver == nil { addScheduler(to: player) }
-        case .standalone:
-            removeTimeObserverIfNeeded()
+            if synchronizedLayer != nil, timeObserver == nil { addScheduler(to: player) }
+        case .standalone: removeTimeObserverIfNeeded()
             teardownSynchronizedLayer()
             if let configuration, !hasStandaloneTimeAnchor {
-                syncStandaloneClock(
-                    currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
+                syncStandaloneClock(currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
                     playbackRate: configuration.playbackRate)
             }
             installStandaloneClockLayerIfNeeded()
-            guard standaloneClockLayer != nil else { return }
-            addStandaloneSchedulerIfNeeded()
+            if standaloneClockLayer != nil { addStandaloneSchedulerIfNeeded() }
         }
     }
     private func teardownRendering() {
@@ -567,31 +468,30 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
         removeStandaloneSchedulerIfNeeded()
-        layoutResynchronizationWork?.cancel()
-        layoutResynchronizationWork = nil
         lastObservedPlaybackTime = nil
     }
-    // MARK: Synchronized layer lifecycle
+    private func installContainerLayer(on timelineLayer: CALayer, actions: [String: CAAction]) {
+        timelineLayer.actions = actions
+        timelineLayer.frame = bounds
+        timelineLayer.masksToBounds = true
+        let container = CALayer()
+        container.frame = bounds
+        container.actions = actions
+        if let layoutParameters { container.opacity = Float(layoutParameters.opacity) }
+        timelineLayer.addSublayer(container)
+        layer.addSublayer(timelineLayer)
+        containerLayer = container
+    }
     private func installSynchronizedLayerIfNeeded(for item: AVPlayerItem?) {
         if let synchronizedLayer, synchronizedLayer.playerItem === item { return }
         teardownSynchronizedLayer()
         guard let item else { return }
         let nullActions: [String: CAAction] = [
             "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "opacity": NSNull(), "sublayers": NSNull(),
-            "masksToBounds": NSNull(),
-        ]
+            "masksToBounds": NSNull(), ]
         let syncLayer = AVSynchronizedLayer(playerItem: item)
-        syncLayer.actions = nullActions
-        syncLayer.frame = bounds
-        syncLayer.masksToBounds = true
-        let container = CALayer()
-        container.frame = bounds
-        container.actions = nullActions
-        if let layoutParameters { container.opacity = Float(layoutParameters.opacity) }
-        syncLayer.addSublayer(container)
-        layer.addSublayer(syncLayer)
+        installContainerLayer(on: syncLayer, actions: nullActions)
         synchronizedLayer = syncLayer
-        containerLayer = container
         PlayerMetricsLog.logger.info("danmakuSync installed")
         timeJumpObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemTimeJumped, object: item, queue: .main
@@ -602,21 +502,11 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         guard standaloneClockLayer == nil else { return }
         let nullActions: [String: CAAction] = [
             "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "opacity": NSNull(), "sublayers": NSNull(),
-            "masksToBounds": NSNull(), "speed": NSNull(), "timeOffset": NSNull(), "beginTime": NSNull(),
-        ]
+            "masksToBounds": NSNull(), "speed": NSNull(), "timeOffset": NSNull(), "beginTime": NSNull(), ]
         let clockLayer = CALayer()
-        clockLayer.actions = nullActions
-        clockLayer.frame = bounds
-        clockLayer.masksToBounds = true
         clockLayer.fillMode = .both
-        let container = CALayer()
-        container.frame = bounds
-        container.actions = nullActions
-        if let layoutParameters { container.opacity = Float(layoutParameters.opacity) }
-        clockLayer.addSublayer(container)
-        layer.addSublayer(clockLayer)
+        installContainerLayer(on: clockLayer, actions: nullActions)
         standaloneClockLayer = clockLayer
-        containerLayer = container
         applyStandaloneClockLayerTiming()
         PlayerMetricsLog.logger.info("danmakuSync standalone clock installed")
         restartSchedulingAtPlaybackTime()
@@ -629,8 +519,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         if synchronizedLayer == nil { containerLayer = nil }
     }
     @discardableResult private func syncStandaloneClock(
-        currentTime rawTime: TimeInterval, isPlaying: Bool, playbackRate: Double, forceResync: Bool = false
-    ) -> Bool {
+        currentTime rawTime: TimeInterval, isPlaying: Bool, playbackRate: Double, forceResync: Bool = false) -> Bool {
         guard clockMode == .standalone else { return false }
         let sanitizedTime = rawTime.isFinite ? max(0, rawTime) : 0
         let sanitizedRate = playbackRate.isFinite ? max(0.1, playbackRate) : 1
@@ -649,14 +538,11 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         let rateChanged = abs(standalonePlaybackRate - sanitizedRate) > 0.001
         let delta = sanitizedTime - previousLogical
         let isDiscontinuousJump = forceResync || hasDiscontinuousTimeJump(from: previousLogical, to: sanitizedTime)
-        // 避免每 0.5s 周期上报在正常漂移范围内改写 CALayer.beginTime 造成微抖动。
-        let needsReanchor = isDiscontinuousJump || playingChanged || rateChanged || abs(delta) > 0.35
-        if needsReanchor {
+        if isDiscontinuousJump || playingChanged || rateChanged || abs(delta) > 0.35 {
             if isDiscontinuousJump {
                 standaloneAnchorLogicalTime = sanitizedTime
             } else if playingChanged || rateChanged {
-                standaloneAnchorLogicalTime =
-                    isPlaying && !standaloneIsPlaying
+                standaloneAnchorLogicalTime = isPlaying && !standaloneIsPlaying
                     ? (abs(delta) <= 0.5 ? previousLogical : sanitizedTime) : previousLogical
             } else { standaloneAnchorLogicalTime = sanitizedTime }
             standaloneAnchorHostTime = nowHost
@@ -718,11 +604,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     private func handleTimeJumpNotification() {
         guard isRenderingActive, synchronizedLayer != nil else { return }
         let now = resolvedPlaybackTime()
-        if let lastObservedPlaybackTime, !hasDiscontinuousTimeJump(from: lastObservedPlaybackTime, to: now) {
-            // AVPlayer 在暂停/恢复播放及倍速切换时也会发出 AVPlayerItemTimeJumped；
-            // 若媒体时间未真正跳变，直接交给 AVSynchronizedLayer 顺延继续，避免清屏重排。
-            return
-        }
+        if let lastObservedPlaybackTime, !hasDiscontinuousTimeJump(from: lastObservedPlaybackTime, to: now) { return }
         resynchronizePresentation(at: now)
     }
     private func hasDiscontinuousTimeJump(from previous: Double, to current: Double) -> Bool {
@@ -737,7 +619,6 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         synchronizedLayer = nil
         if standaloneClockLayer == nil { containerLayer = nil }
     }
-    // MARK: Scheduling
     private func removeTimeObserverIfNeeded() {
         if let timeObserver, let observerPlayer = timeObserverPlayer { observerPlayer.removeTimeObserver(timeObserver) }
         timeObserver = nil
@@ -757,8 +638,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         if clockMode == .standalone, !standaloneIsPlaying { return }
         if let lastObservedPlaybackTime, hasDiscontinuousTimeJump(from: lastObservedPlaybackTime, to: now) {
             resynchronizePresentation(at: now)
-            return
-        }
+            return }
         lastObservedPlaybackTime = now
         recycleExpiredLayers(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
@@ -775,8 +655,6 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     private func resynchronizePresentation(at explicitTime: Double? = nil) {
         guard activeTimelineLayer != nil, bounds.width > 0, bounds.height > 0 else { return }
         let now = explicitTime ?? resolvedPlaybackTime()
-        // 时间轴跳变（seek/循环）= 全量回收 + 重放，已物化记录一并清空，
-        // 否则重放窗口内的物品全部被去重集合挡住，弹幕从此消失。
         materializedAheadIds.removeAll()
         lastObservedPlaybackTime = now
         recycleAllActiveLayers()
@@ -791,50 +669,30 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         let maximumActiveCount = DanmakuRenderPolicy.maximumActiveCount(
             width: viewportWidth, settings: configuration.settings, rate: configuration.playbackRate,
             loadShedding: configuration.isLoadShedding)
-        // 从游标向后扫描到 horizon。队头被泳道/容量阻塞时保留游标下一拍重试，
-        // 后续弹幕仍可占用当前空闲的泳道（与 B 站逐泳道取弹幕一致，避免一条
-        // 长弹幕堵住整条队列造成进场断流）；已放置/放弃的物品由去重集合记账。
-        var sortedActiveRollingStarts: [Double] = activeEntries.compactMap { $0.mode == .scroll ? $0.startTime : nil }
-            .sorted()
+        var sortedActiveRollingStarts = activeEntries.compactMap { $0.mode == .scroll ? $0.startTime : nil }.sorted()
         var firstBusyIndex: Int?
         var index = cursor
         while index < sortedItems.count, sortedItems[index].time <= horizon {
-            let item = sortedItems[index]
-            switch scheduleItem(
-                item, parameters: parameters, configuration: configuration, currentTime: currentTime, horizon: horizon,
-                maximumActiveCount: maximumActiveCount, sortedActiveRollingStarts: &sortedActiveRollingStarts)
-            {
-            case .placed, .skipped: index += 1
-            case .busy:
-                if firstBusyIndex == nil { firstBusyIndex = index }
-                index += 1
-            }
+            let outcome = scheduleItem(
+                sortedItems[index], parameters: parameters, configuration: configuration, currentTime: currentTime,
+                horizon: horizon, maximumActiveCount: maximumActiveCount,
+                sortedActiveRollingStarts: &sortedActiveRollingStarts)
+            if outcome == .busy, firstBusyIndex == nil { firstBusyIndex = index }
+            index += 1
         }
         cursor = firstBusyIndex ?? min(index, sortedItems.count)
         prewarmUpcomingTextCache(
             after: horizon, through: currentTime + Self.prewarmLookAhead, configuration: configuration)
     }
-    private enum ItemSchedulingOutcome {
-        case placed
-        case skipped
-        case busy
-    }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
         currentTime: Double, horizon: Double, maximumActiveCount: Int, sortedActiveRollingStarts: inout [Double]
     ) -> ItemSchedulingOutcome {
-        // 游标会因窗口重发而回退重扫：已物化的物品必须跳过，否则同一句
-        // 弹幕会被重复放置并叠在原弹幕上（Build 165 背压改造遗漏的判重）。
         guard !materializedAheadIds.contains(item.id) else { return .skipped }
         guard item.isSelfSent || activeEntries.count < maximumActiveCount else { return .busy }
-        guard item.isSelfSent || DanmakuRenderPolicy.supports(item, settings: configuration.settings) else {
-            materializedAheadIds.insert(item.id)
-            return .skipped
-        }
         let plannedStart = max(0, item.time)
-        // 重放回看窗口或排队迟到的弹幕：宽限内从右缘立即进场（钳制开始时刻），
-        // 超过宽限直接放弃；绝不按过去的 beginTime 从屏幕中间冒出。
-        guard plannedStart >= currentTime - Self.lateEntryGrace else {
+        guard (item.isSelfSent || DanmakuRenderPolicy.supports(item, settings: configuration.settings))
+                && plannedStart >= currentTime - Self.lateEntryGrace else {
             materializedAheadIds.insert(item.id)
             return .skipped
         }
@@ -845,30 +703,20 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         let cached: DanmakuSyncCachedText
         let duration: Double
         let lane: Int?
-        if item.isTopAnchored {
-            mode = .top
+        if item.isTopAnchored || item.isBottomAnchored {
+            mode = item.isTopAnchored ? .top : .bottom
             duration = DanmakuRenderPolicy.duration(for: item, viewportWidth: viewportWidth)
-            guard
-                let reservedLane = laneAllocator.reserveTopLane(
-                    at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap)
-            else { return .busy }
-            lane = reservedLane
-            cached = cachedText(for: item, configuration: configuration)
-        } else if item.isBottomAnchored {
-            mode = .bottom
-            duration = DanmakuRenderPolicy.duration(for: item, viewportWidth: viewportWidth)
-            guard
-                let reservedLane = laneAllocator.reserveBottomLane(
-                    at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap)
-            else { return .busy }
-            lane = reservedLane
+            let reserved = item.isTopAnchored
+                ? laneAllocator.reserveTopLane(at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap)
+                : laneAllocator.reserveBottomLane(at: effectiveStart, duration: duration, allowsOverlap: allowsOverlap)
+            guard let reserved else { return .busy }
+            lane = reserved
             cached = cachedText(for: item, configuration: configuration)
         } else {
             mode = .scroll
             if let spacedStart = rollingStartTime(
                 afterSpacingFromSortedStarts: sortedActiveRollingStarts, requestedStart: requestedStart,
-                horizon: horizon, latestAllowedStart: plannedStart + Self.lateEntryGrace)
-            {
+                horizon: horizon, latestAllowedStart: plannedStart + Self.lateEntryGrace) {
                 effectiveStart = spacedStart
             } else if item.isSelfSent {
                 effectiveStart = requestedStart
@@ -876,48 +724,33 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             cached = cachedText(for: item, configuration: configuration)
             duration = DanmakuRenderPolicy.scrollDuration(viewportWidth: viewportWidth, bitmapWidth: cached.size.width)
             let bitmapWidth = max(cached.size.width, 1)
-            let canvasWidth = max(viewportWidth, 1)
-            // 新弹幕进场点（画布右缘）扫过旧弹幕尾端后才复用该泳道。
-            let reusableAt = effectiveStart + duration * Double(bitmapWidth / (canvasWidth + bitmapWidth))
-            guard
-                let reservedLane = laneAllocator.reserveScrollingLane(
-                    at: effectiveStart, reusableAt: reusableAt, allowsOverlap: allowsOverlap)
-            else { return .busy }
-            lane = reservedLane
+            let reusableAt = effectiveStart + duration * Double(bitmapWidth / (max(viewportWidth, 1) + bitmapWidth))
+            lane = laneAllocator.reserveScrollingLane(
+                at: effectiveStart, reusableAt: reusableAt, allowsOverlap: allowsOverlap)
         }
         guard let lane else { return .busy }
         if mode == .scroll { Self.insertSortedStart(effectiveStart, into: &sortedActiveRollingStarts) }
-        materialize(
-            item, cached: cached, mode: mode, lane: lane, parameters: parameters, configuration: configuration,
+        materialize(item, cached: cached, mode: mode, lane: lane, parameters: parameters, configuration: configuration,
             effectiveStart: effectiveStart, duration: duration)
         materializedAheadIds.insert(item.id)
         return .placed
     }
-    private func materialize(
-        _ item: DanmakuItem, cached: DanmakuSyncCachedText, mode: DanmakuSyncMode, lane: Int,
+    private func materialize(_ item: DanmakuItem, cached: DanmakuSyncCachedText, mode: DanmakuSyncMode, lane: Int,
         parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration, effectiveStart: Double,
-        duration: Double
-    ) {
+        duration: Double) {
         guard let containerLayer else { return }
-        let endTime = effectiveStart + duration
         let bulletLayer = dequeueLayer()
         bulletLayer.configure(image: cached.image, size: cached.size, contentsScale: resolvedDisplayScale)
         containerLayer.addSublayer(bulletLayer)
-        configureAnimations(
-            on: bulletLayer, bulletSize: cached.size, mode: mode, lane: lane, parameters: parameters,
+        configureAnimations(on: bulletLayer, bulletSize: cached.size, mode: mode, lane: lane, parameters: parameters,
             configuration: configuration, startTime: effectiveStart, duration: duration)
-        activeEntries.append(
-            SyncActiveEntry(
+        activeEntries.append(SyncActiveEntry(
                 layer: bulletLayer, mode: mode, lane: lane, size: cached.size, startTime: effectiveStart,
-                endTime: endTime, item: item, missingEmoteURLs: cached.missingEmoteURLs))
+                endTime: effectiveStart + duration, item: item, missingEmoteURLs: cached.missingEmoteURLs))
     }
-    /// Stagger only starts that would bunch against already admitted rolling comments.
-    /// The active list is bounded by the existing load cap, and old starts disappear as
-    /// their layers recycle, so this adds no separate queue or timeline state.
     private func rollingStartTime(
         afterSpacingFromSortedStarts existingStarts: [Double], requestedStart: Double, horizon: Double,
-        latestAllowedStart: Double
-    ) -> Double? {
+        latestAllowedStart: Double) -> Double? {
         var candidate = requestedStart
         let spacingTolerance = 0.000_001
         for existingStart in existingStarts {
@@ -925,8 +758,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             if candidate <= existingStart - Self.minimumRollingStartInterval + spacingTolerance { break }
             candidate = existingStart + Self.minimumRollingStartInterval
         }
-        guard candidate <= horizon, candidate <= latestAllowedStart else { return nil }
-        return candidate
+        return candidate <= horizon && candidate <= latestAllowedStart ? candidate : nil
     }
     private static func insertSortedStart(_ start: Double, into sortedStarts: inout [Double]) {
         var low = 0
@@ -937,36 +769,30 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
         sortedStarts.insert(start, at: low)
     }
-    // MARK: Animation construction
+    private func laneGeometry(bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int, parameters: SyncLayoutParameters
+    ) -> (startX: CGFloat, endX: CGFloat, y: CGFloat) {
+        let frame = parameters.contentFrame
+        let offset = parameters.laneHeight * (CGFloat(lane) + 0.5)
+        let y = mode == .bottom ? frame.maxY - offset : frame.minY + offset
+        return (frame.maxX + bulletSize.width / 2, frame.minX - bulletSize.width / 2, y)
+    }
     private func configureAnimations(
         on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
         parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration, startTime: Double,
-        duration: Double
-    ) {
-        let contentFrame = parameters.contentFrame
+        duration: Double) {
+        let track = laneGeometry(bulletSize: bulletSize, mode: mode, lane: lane, parameters: parameters)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let laneHeight = parameters.laneHeight
         switch mode {
-        case .scroll:
-            let y = contentFrame.minY + laneHeight * (CGFloat(lane) + 0.5)
-            let startX = contentFrame.maxX + bulletSize.width / 2
-            let endX = contentFrame.minX - bulletSize.width / 2
-            layer.position = CGPoint(x: endX, y: y)
+        case .scroll: layer.position = CGPoint(x: track.endX, y: track.y)
             layer.opacity = 1
             let movement = CABasicAnimation(keyPath: "position.x")
-            movement.fromValue = startX
-            movement.toValue = endX
-            configureAnimation(
-                movement, beginTime: startTime, duration: duration,
+            movement.fromValue = track.startX
+            movement.toValue = track.endX
+            configureAnimation(movement, beginTime: startTime, duration: duration,
                 timingFunction: CAMediaTimingFunction(name: .linear), configuration: configuration)
             layer.add(movement, forKey: "danmaku.sync.scroll")
-        case .top, .bottom:
-            let y: CGFloat
-            if mode == .top {
-                y = contentFrame.minY + laneHeight * (CGFloat(lane) + 0.5)
-            } else { y = contentFrame.maxY - laneHeight * (CGFloat(lane) + 0.5) }
-            layer.position = CGPoint(x: contentFrame.midX, y: y)
+        case .top, .bottom: layer.position = CGPoint(x: parameters.contentFrame.midX, y: track.y)
             layer.opacity = 0
             let visibility = CAKeyframeAnimation(keyPath: "opacity")
             visibility.values = [0, 1, 1, 0]
@@ -978,64 +804,47 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
         CATransaction.commit()
     }
-    private func remapAnimations(
-        on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
+    private func remapAnimations(on layer: DanmakuSyncBulletLayer, bulletSize: CGSize, mode: DanmakuSyncMode, lane: Int,
         parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration, startTime: Double,
-        duration: Double
-    ) {
-        let contentFrame = parameters.contentFrame
-        let laneHeight = parameters.laneHeight
+        duration: Double) {
+        let track = laneGeometry(bulletSize: bulletSize, mode: mode, lane: lane, parameters: parameters)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         switch mode {
-        case .scroll:
-            let y = contentFrame.minY + laneHeight * (CGFloat(lane) + 0.5)
-            let startX = contentFrame.maxX + bulletSize.width / 2
-            let endX = contentFrame.minX - bulletSize.width / 2
-            layer.position = CGPoint(x: endX, y: y)
+        case .scroll: layer.position = CGPoint(x: track.endX, y: track.y)
             let existing = layer.animation(forKey: "danmaku.sync.scroll") as? CABasicAnimation
             let existingFrom = (existing?.fromValue as? NSNumber)?.doubleValue
             let existingTo = (existing?.toValue as? NSNumber)?.doubleValue
-            let matchesTrack =
-                existingFrom.map { abs($0 - Double(startX)) <= 0.5 } ?? false
-                && existingTo.map { abs($0 - Double(endX)) <= 0.5 } ?? false
+            let matchesTrack = existingFrom.map { abs($0 - Double(track.startX)) <= 0.5 } ?? false
+                && existingTo.map { abs($0 - Double(track.endX)) <= 0.5 } ?? false
             if !matchesTrack {
                 let movement = CABasicAnimation(keyPath: "position.x")
-                movement.fromValue = startX
-                movement.toValue = endX
-                configureAnimation(
-                    movement, beginTime: startTime, duration: duration,
+                movement.fromValue = track.startX
+                movement.toValue = track.endX
+                configureAnimation(movement, beginTime: startTime, duration: duration,
                     timingFunction: CAMediaTimingFunction(name: .linear), configuration: configuration)
                 layer.add(movement, forKey: "danmaku.sync.scroll")
             }
-        case .top, .bottom:
-            let y: CGFloat
-            if mode == .top {
-                y = contentFrame.minY + laneHeight * (CGFloat(lane) + 0.5)
-            } else { y = contentFrame.maxY - laneHeight * (CGFloat(lane) + 0.5) }
-            layer.position = CGPoint(x: contentFrame.midX, y: y)
+        case .top, .bottom: layer.position = CGPoint(x: parameters.contentFrame.midX, y: track.y)
         }
         CATransaction.commit()
     }
     private func configureAnimation(
         _ animation: CAAnimation, beginTime: Double, duration: Double, timingFunction: CAMediaTimingFunction?,
-        configuration: DanmakuOverlayConfiguration
-    ) {
+        configuration: DanmakuOverlayConfiguration) {
         animation.beginTime = beginTime > 0 ? beginTime : AVCoreAnimationBeginTimeAtZero
         animation.duration = max(0.001, duration)
         animation.fillMode = .both
         animation.isRemovedOnCompletion = false
         animation.timingFunction = timingFunction
-        let frameRate = DanmakuFrameRatePolicy.preferredFramesPerSecond(
-            displayMaximum: window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
-            isLoadShedding: configuration.isLoadShedding,
-            isLowPowerMode: PlaybackEnvironment.current.isLowPowerModeEnabled,
-            isThermallyConstrained: PlaybackEnvironment.current.isThermallyConstrained)
-        let frameRateValue = Float(frameRate)
+        let frameRate = Float(DanmakuFrameRatePolicy.preferredFramesPerSecond(
+                displayMaximum: window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
+                isLoadShedding: configuration.isLoadShedding,
+                isLowPowerMode: PlaybackEnvironment.current.isLowPowerModeEnabled,
+                isThermallyConstrained: PlaybackEnvironment.current.isThermallyConstrained))
         animation.preferredFrameRateRange = CAFrameRateRange(
-            minimum: min(frameRateValue, 30), maximum: frameRateValue, preferred: frameRateValue)
+            minimum: min(frameRate, 30), maximum: frameRate, preferred: frameRate)
     }
-    // MARK: Recycling
     private func recycleExpiredLayers(at now: Double) {
         guard !activeEntries.isEmpty else { return }
         var writeIndex = 0
@@ -1054,20 +863,13 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         for entry in activeEntries { recycleLayer(entry.layer) }
         activeEntries.removeAll()
         lastRemappedParameters = nil
-        // 全量回收后泳道占用账本必须清零：若保留 freeAt，已回收子弹会以幽灵
-        // 占位挡住重物化（resync 后画面清空），参数变化重建分配器则会放新弹幕
-        // 叠上仍在飞的旧弹幕。重放按时间序确定性还原泳道。
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, layoutParameters?.scrollLaneCount ?? 14))
     }
     private func recycleLayer(_ layer: DanmakuSyncBulletLayer) {
         layer.prepareForReuse()
         if layerPool.count < Self.maximumPooledLayers { layerPool.append(layer) }
     }
-    private func dequeueLayer() -> DanmakuSyncBulletLayer {
-        if let pooled = layerPool.popLast() { return pooled }
-        return DanmakuSyncBulletLayer()
-    }
-    // MARK: Layout
+    private func dequeueLayer() -> DanmakuSyncBulletLayer { layerPool.popLast() ?? DanmakuSyncBulletLayer() }
     override func layoutSubviews() {
         super.layoutSubviews()
         UIView.performWithoutAnimation {
@@ -1076,89 +878,15 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             activeTimelineLayer?.frame = bounds
             containerLayer?.frame = bounds
             CATransaction.commit()
-            guard bounds.width > 0, bounds.height > 0 else { return }
-            guard abs(lastLayoutSize.width - bounds.width) > 0.5 || abs(lastLayoutSize.height - bounds.height) > 0.5
+            guard bounds.width > 0, bounds.height > 0,
+                abs(lastLayoutSize.width - bounds.width) > 0.5 || abs(lastLayoutSize.height - bounds.height) > 0.5
             else { return }
             lastLayoutSize = bounds.size
             layoutParameters = configuration.map { resolveLayoutParameters(for: $0) }
-            layoutResynchronizationWork?.cancel()
-            layoutResynchronizationWork = nil
             relayoutActiveEntriesForGeometryChange()
         }
     }
-    private func relayoutActiveEntriesForGeometryChange(at explicitTime: Double? = nil) {
-        guard isRenderingActive, activeTimelineLayer != nil, bounds.width > 0, bounds.height > 0, let configuration
-        else {
-            if let parameters = layoutParameters { rebuildAllocatorIfNeeded(parameters: parameters) }
-            return
-        }
-        let parameters = resolveLayoutParameters(for: configuration)
-        layoutParameters = parameters
-        if lastRemappedParameters == parameters { return }
-        let now = explicitTime ?? resolvedPlaybackTime()
-        lastObservedPlaybackTime = now
-        recycleExpiredLayers(at: now)
-        if activeEntries.isEmpty {
-            rebuildAllocatorIfNeeded(parameters: parameters)
-            lastRemappedParameters = parameters
-        } else if lastRemappedParameters != parameters {
-            var nextAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))
-            let canvasWidth = max(viewportWidth, 1)
-            for index in activeEntries.indices {
-                let entry = activeEntries[index]
-                let duration = max(0.001, entry.endTime - entry.startTime)
-                let laneCount =
-                    entry.mode == .scroll ? max(1, parameters.scrollLaneCount) : max(1, parameters.staticLaneCount)
-                let remappedLane = entry.lane < laneCount ? entry.lane : (entry.lane % laneCount)
-                activeEntries[index].lane = remappedLane
-                remapAnimations(
-                    on: entry.layer, bulletSize: entry.size, mode: entry.mode, lane: remappedLane,
-                    parameters: parameters, configuration: configuration, startTime: entry.startTime, duration: duration
-                )
-                switch entry.mode {
-                case .scroll:
-                    let bitmapWidth = max(entry.size.width, 1)
-                    let reusableAt = entry.startTime + duration * Double(bitmapWidth / (canvasWidth + bitmapWidth))
-                    nextAllocator.markScrollingLane(remappedLane, reusableAt: reusableAt)
-                case .top: nextAllocator.markTopLane(remappedLane, freeAt: entry.endTime)
-                case .bottom: nextAllocator.markBottomLane(remappedLane, freeAt: entry.endTime)
-                }
-            }
-            laneAllocator = nextAllocator
-            lastRemappedParameters = parameters
-        }
-        positionCursor(at: now)
-        scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
-    }
-    // MARK: Layout parameters
-    private func resolveLayoutParameters(for configuration: DanmakuOverlayConfiguration) -> SyncLayoutParameters {
-        let settings = configuration.settings.normalized
-        let contentFrame = DanmakuVideoViewport.insetContentFrame(
-            in: bounds, aspectRatio: configuration.videoAspectRatio, topInset: configuration.topInset,
-            bottomInset: configuration.bottomInset, settings: settings.danmakuKit)
-        let font = DanmakuRenderPolicy.font(
-            for: DanmakuItem(id: "probe", time: 0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "0"),
-            viewportWidth: max(viewportWidth, 1), scale: settings.danmakuKit.fontScale, weight: .regular)
-        let laneHeight = max(CGFloat(settings.danmakuKit.trackHeight), font.lineHeight + 8)
-        let scrollRegionHeight = contentFrame.height * CGFloat(settings.danmakuKit.displayArea.fraction)
-        let scrollLaneCount = max(1, Int(scrollRegionHeight / laneHeight))
-        let staticLaneCount = max(2, scrollLaneCount / 3)
-        let opacity = CGFloat(min(max(settings.danmakuKit.opacity, 0.25), 1))
-        return SyncLayoutParameters(
-            laneHeight: laneHeight, scrollLaneCount: scrollLaneCount, staticLaneCount: staticLaneCount,
-            contentFrame: contentFrame, opacity: opacity)
-    }
-    private func reconcileActiveEntriesForFilterPolicyChange(
-        configuration: DanmakuOverlayConfiguration, parameters: SyncLayoutParameters
-    ) {
-        var survivingEntries: [SyncActiveEntry] = []
-        survivingEntries.reserveCapacity(activeEntries.count)
-        for entry in activeEntries {
-            if entry.item.isSelfSent || DanmakuRenderPolicy.supports(entry.item, settings: configuration.settings) {
-                survivingEntries.append(entry)
-            } else { recycleLayer(entry.layer) }
-        }
-        activeEntries = survivingEntries
+    private func rebuildAllocatorFromActiveEntries(parameters: SyncLayoutParameters) {
         var nextAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))
         let canvasWidth = max(viewportWidth, 1)
         for entry in activeEntries {
@@ -1173,6 +901,65 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             }
         }
         laneAllocator = nextAllocator
+    }
+    private func relayoutActiveEntriesForGeometryChange(at explicitTime: Double? = nil) {
+        guard isRenderingActive, activeTimelineLayer != nil, bounds.width > 0, bounds.height > 0, let configuration
+        else {
+            if let parameters = layoutParameters { rebuildAllocatorIfNeeded(parameters: parameters) }
+            return }
+        let parameters = resolveLayoutParameters(for: configuration)
+        layoutParameters = parameters
+        if lastRemappedParameters == parameters { return }
+        let now = explicitTime ?? resolvedPlaybackTime()
+        lastObservedPlaybackTime = now
+        recycleExpiredLayers(at: now)
+        if activeEntries.isEmpty {
+            rebuildAllocatorIfNeeded(parameters: parameters)
+            lastRemappedParameters = parameters
+        } else if lastRemappedParameters != parameters {
+            for index in activeEntries.indices {
+                let entry = activeEntries[index]
+                let duration = max(0.001, entry.endTime - entry.startTime)
+                let laneCount =
+                    entry.mode == .scroll ? max(1, parameters.scrollLaneCount) : max(1, parameters.staticLaneCount)
+                let remappedLane = entry.lane < laneCount ? entry.lane : (entry.lane % laneCount)
+                activeEntries[index].lane = remappedLane
+                remapAnimations(on: entry.layer, bulletSize: entry.size, mode: entry.mode, lane: remappedLane,
+                    parameters: parameters, configuration: configuration, startTime: entry.startTime, duration: duration
+                )
+            }
+            rebuildAllocatorFromActiveEntries(parameters: parameters)
+            lastRemappedParameters = parameters
+        }
+        positionCursor(at: now)
+        scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
+    }
+    private func resolveLayoutParameters(for configuration: DanmakuOverlayConfiguration) -> SyncLayoutParameters {
+        let settings = configuration.settings.normalized
+        let contentFrame = DanmakuVideoViewport.insetContentFrame(
+            in: bounds, aspectRatio: configuration.videoAspectRatio, topInset: configuration.topInset,
+            bottomInset: configuration.bottomInset, settings: settings.danmakuKit)
+        let font = DanmakuRenderPolicy.font(
+            for: DanmakuItem(id: "probe", time: 0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "0"),
+            viewportWidth: max(viewportWidth, 1), scale: settings.danmakuKit.fontScale, weight: .regular)
+        let laneHeight = max(CGFloat(settings.danmakuKit.trackHeight), font.lineHeight + 8)
+        let scrollLaneCount = max(1,
+            Int((contentFrame.height * CGFloat(settings.danmakuKit.displayArea.fraction)) / laneHeight))
+        return SyncLayoutParameters(
+            laneHeight: laneHeight, scrollLaneCount: scrollLaneCount, staticLaneCount: max(2, scrollLaneCount / 3),
+            contentFrame: contentFrame, opacity: CGFloat(min(max(settings.danmakuKit.opacity, 0.25), 1)))
+    }
+    private func reconcileActiveEntriesForFilterPolicyChange(
+        configuration: DanmakuOverlayConfiguration, parameters: SyncLayoutParameters) {
+        activeEntries = activeEntries.filter { entry in
+            guard entry.item.isSelfSent || DanmakuRenderPolicy.supports(entry.item, settings: configuration.settings)
+            else {
+                recycleLayer(entry.layer)
+                return false
+            }
+            return true
+        }
+        rebuildAllocatorFromActiveEntries(parameters: parameters)
         materializedAheadIds = Set(activeEntries.map(\.item.id))
         if isRenderingActive, activeTimelineLayer != nil {
             let now = resolvedPlaybackTime()
@@ -1189,11 +976,9 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         containerLayer?.opacity = Float(parameters.opacity)
         CATransaction.commit()
     }
-    // MARK: Time
     private func resolvedPlaybackTime() -> Double {
         switch clockMode {
-        case .avPlayer:
-            guard let seconds = playbackPlayer?.currentTime().seconds, seconds.isFinite else { return 0 }
+        case .avPlayer: guard let seconds = playbackPlayer?.currentTime().seconds, seconds.isFinite else { return 0 }
             return max(0, seconds)
         case .standalone: return currentStandaloneLogicalTime(at: CACurrentMediaTime())
         }
@@ -1207,7 +992,6 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         }
         return lower
     }
-    // MARK: Text bitmaps
     private func cacheKey(for item: DanmakuItem, viewportWidth: CGFloat, settings: DanmakuSettings) -> String {
         let widthBucket = viewportWidth > 640 ? 1 : 0
         var base =
@@ -1215,23 +999,18 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         if item.colorful != 0 { base += "|c\(item.colorful)" }
         if item.isSelfSent { base += "|self" }
         if !item.inlineEmotes.isEmpty {
-            let emoteDigest = item.inlineEmotes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.url)" }.joined(
-                separator: ",")
-            base += "|\(emoteDigest)"
+            base += "|" + item.inlineEmotes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.url)" }.joined(separator: ",")
         }
         return base
     }
     private func referencedEmoteURLs(for item: DanmakuItem) -> [URL] {
         guard !item.inlineEmotes.isEmpty else { return [] }
-        var urls: [URL] = []
         var seen = Set<URL>()
-        for (token, emote) in item.inlineEmotes {
+        return item.inlineEmotes.compactMap { token, emote in
             guard !token.isEmpty, item.text.contains(token), let urlString = emote.displayURL,
-                let url = URL(string: urlString), seen.insert(url).inserted
-            else { continue }
-            urls.append(url)
+                let url = URL(string: urlString), seen.insert(url).inserted else { return nil }
+            return url
         }
-        return urls
     }
     private func emoteSnapshots(for urls: [URL]) -> (snapshots: [URL: DanmakuEmoteBitmap], missingURLs: [URL]) {
         var snapshots: [URL: DanmakuEmoteBitmap] = [:]
@@ -1251,18 +1030,15 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         let nsKey = key as NSString
         if let cached = textCache.object(forKey: nsKey) {
             if cached.missingEmoteURLs.isEmpty { return cached }
-            let anyNewlyAvailable = cached.missingEmoteURLs.contains { cachedEmoteImageProvider($0) != nil }
-            if !anyNewlyAvailable {
+            if !cached.missingEmoteURLs.contains(where: { cachedEmoteImageProvider($0) != nil }) {
                 requestEmoteImages(Array(cached.missingEmoteURLs))
                 return cached
             }
             textCache.removeObject(forKey: nsKey)
         }
         debugSynchronousTextRasterizationCount += 1
-        let emoteURLs = referencedEmoteURLs(for: item)
-        let snapshots = emoteSnapshots(for: emoteURLs).snapshots
-        let built = Self.buildTextGlyph(
-            item: item, viewportWidth: width, fontWeight: settings.danmakuKit.fontWeight,
+        let snapshots = emoteSnapshots(for: referencedEmoteURLs(for: item)).snapshots
+        let built = Self.buildTextGlyph(item: item, viewportWidth: width, fontWeight: settings.danmakuKit.fontWeight,
             fontScale: settings.danmakuKit.fontScale, scale: resolvedDisplayScale, cachedEmotes: snapshots,
             placeholderProvider: { BiliEmoteImageStore.shared.placeholderImage(size: $0) })
         let result = built.cached
@@ -1274,8 +1050,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         return result
     }
     private func prewarmUpcomingTextCache(
-        after startHorizon: Double, through endHorizon: Double, configuration: DanmakuOverlayConfiguration
-    ) {
+        after startHorizon: Double, through endHorizon: Double, configuration: DanmakuOverlayConfiguration) {
         guard endHorizon > startHorizon, !sortedItems.isEmpty else { return }
         let settings = configuration.settings.normalized
         let width = max(viewportWidth, 1)
@@ -1287,29 +1062,22 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         var seenPrefetchURLs = Set<URL>()
         var seenKeys = Set<String>()
         while index < sortedItems.count, sortedItems[index].time <= endHorizon,
-            jobs.count < Self.maximumPrewarmItemsPerPass
-        {
+            jobs.count < Self.maximumPrewarmItemsPerPass {
             let item = sortedItems[index]
             index += 1
             guard DanmakuRenderPolicy.supports(item, settings: settings) else { continue }
             let key = cacheKey(for: item, viewportWidth: width, settings: settings)
-            guard seenKeys.insert(key).inserted else { continue }
-            guard textCache.object(forKey: key as NSString) == nil else { continue }
-            let emoteURLs = referencedEmoteURLs(for: item)
-            let lookup = emoteSnapshots(for: emoteURLs)
+            guard seenKeys.insert(key).inserted, textCache.object(forKey: key as NSString) == nil else { continue }
+            let lookup = emoteSnapshots(for: referencedEmoteURLs(for: item))
             if !lookup.missingURLs.isEmpty {
                 var shouldDeferPlaceholderPrewarm = false
-                for url in lookup.missingURLs {
-                    let isCoolingDown = failedEmoteCooldownByURL[url].map { $0 > nowClock } ?? false
-                    if !isCoolingDown {
-                        shouldDeferPlaceholderPrewarm = true
-                        if seenPrefetchURLs.insert(url).inserted { emoteURLsToPrefetch.append(url) }
-                    }
+                for url in lookup.missingURLs where !(failedEmoteCooldownByURL[url].map { $0 > nowClock } ?? false) {
+                    shouldDeferPlaceholderPrewarm = true
+                    if seenPrefetchURLs.insert(url).inserted { emoteURLsToPrefetch.append(url) }
                 }
                 if shouldDeferPlaceholderPrewarm { continue }
             }
-            jobs.append(
-                DanmakuPrewarmRawJob(
+            jobs.append(DanmakuPrewarmRawJob(
                     key: key, item: item, viewportWidth: width, fontWeight: settings.danmakuKit.fontWeight,
                     fontScale: settings.danmakuKit.fontScale, scale: scale, emotes: lookup.snapshots))
         }
@@ -1327,8 +1095,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
                 let built = Self.buildTextGlyph(
                     item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
                     fontScale: job.fontScale, scale: job.scale, cachedEmotes: job.emotes)
-                let cost = built.cached.image.bytesPerRow * built.cached.image.height
-                builtEntries.append((nsKey, built.cached, cost))
+                builtEntries.append((nsKey, built.cached, built.cached.image.bytesPerRow * built.cached.image.height))
             }
             if !builtEntries.isEmpty, !Task.isCancelled {
                 await MainActor.run { [weak self] in
@@ -1341,8 +1108,7 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     private func requestEmoteImages(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         let now = ContinuousClock.now
-        for url in urls {
-            guard activeEmoteLoadTasks[url] == nil else { continue }
+        for url in urls where activeEmoteLoadTasks[url] == nil {
             if let retryAfter = failedEmoteCooldownByURL[url], retryAfter > now { continue }
             if cachedEmoteImageProvider(url) != nil { continue }
             let loader = loadEmoteImageHandler
@@ -1357,14 +1123,12 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
         let dependentKeys = incompleteCacheKeysByURL.removeValue(forKey: url) ?? []
         guard image != nil else {
             failedEmoteCooldownByURL[url] = ContinuousClock.now + Self.emoteRetryCooldown
-            return
-        }
+            return }
         failedEmoteCooldownByURL.removeValue(forKey: url)
         for key in dependentKeys { textCache.removeObject(forKey: key as NSString) }
         if let configuration, !activeEntries.isEmpty {
             var didBeginTransaction = false
-            for index in activeEntries.indices {
-                guard activeEntries[index].missingEmoteURLs.contains(url) else { continue }
+            for index in activeEntries.indices where activeEntries[index].missingEmoteURLs.contains(url) {
                 let updated = cachedText(for: activeEntries[index].item, configuration: configuration)
                 activeEntries[index].missingEmoteURLs = updated.missingEmoteURLs
                 if !didBeginTransaction {
@@ -1405,39 +1169,31 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             cachedImageForURL: { cachedEmotes[$0]?.uiImage }, placeholderImageForSize: placeholderProvider)
         let textSize = rendered.attributedText.boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
-        ).size
+            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
         let horizontalPadding: CGFloat = item.isSelfSent ? 16 : 12
         let verticalPadding: CGFloat = item.isSelfSent ? 8 : 6
-        let size = CGSize(
-            width: ceil(max(textSize.width, font.pointSize) + horizontalPadding),
-            height: ceil(max(textSize.height, font.lineHeight) + verticalPadding))
-        let clampedSize = CGSize(width: min(size.width, 4096), height: min(size.height, 512))
-        let cgImage = rasterizeTextGlyph(
-            attributedText: rendered.attributedText, size: clampedSize, scale: scale,
+        let clampedSize = CGSize(width: min(ceil(max(textSize.width, font.pointSize) + horizontalPadding), 4096),
+            height: min(ceil(max(textSize.height, font.lineHeight) + verticalPadding), 512))
+        let cgImage = rasterizeTextGlyph(attributedText: rendered.attributedText, size: clampedSize, scale: scale,
             isVIPGradientColorful: item.isVIPGradientColorful, isSelfSent: item.isSelfSent)
-        let cached = DanmakuSyncCachedText(
-            image: cgImage, size: clampedSize, missingEmoteURLs: Set(rendered.missingImageURLs))
-        return (cached, rendered.missingImageURLs)
+        return (DanmakuSyncCachedText(
+                image: cgImage, size: clampedSize, missingEmoteURLs: Set(rendered.missingImageURLs)),
+            rendered.missingImageURLs)
     }
     private nonisolated static func rasterizeTextGlyph(
         attributedText: NSAttributedString, size clampedSize: CGSize, scale: CGFloat, isVIPGradientColorful: Bool,
-        isSelfSent: Bool
-    ) -> CGImage {
+        isSelfSent: Bool) -> CGImage {
         let format = UIGraphicsImageRendererFormat()
         format.opaque = false
         format.scale = scale
-        let renderer = UIGraphicsImageRenderer(size: clampedSize, format: format)
         let rect = CGRect(origin: .zero, size: clampedSize)
         let textRect = isSelfSent ? rect.insetBy(dx: 8, dy: 4) : rect
-        let image = renderer.image { context in
+        let image = UIGraphicsImageRenderer(size: clampedSize, format: format).image { context in
             let cgContext = context.cgContext
             if isSelfSent {
-                let borderRect = rect.insetBy(dx: 1.5, dy: 1.5)
-                let borderPath = UIBezierPath(roundedRect: borderRect, cornerRadius: 5)
+                let borderPath = UIBezierPath(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 5)
                 cgContext.saveGState()
-                cgContext.setShadow(
-                    offset: CGSize(width: 0, height: 0.5), blur: 1.5,
+                cgContext.setShadow(offset: CGSize(width: 0, height: 0.5), blur: 1.5,
                     color: UIColor.black.withAlphaComponent(0.75).cgColor)
                 UIColor.white.withAlphaComponent(0.92).setStroke()
                 borderPath.lineWidth = 1.25
@@ -1448,22 +1204,17 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
             guard isVIPGradientColorful else { return }
             let unshadowed = NSMutableAttributedString(attributedString: attributedText)
             unshadowed.removeAttribute(.shadow, range: NSRange(location: 0, length: unshadowed.length))
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
-            let gradientColors: [CGColor] = [
-                UIColor(red: 1.0, green: 0.42, blue: 0.62, alpha: 1.0).cgColor,
+            let gradientColors: [CGColor] = [UIColor(red: 1.0, green: 0.42, blue: 0.62, alpha: 1.0).cgColor,
                 UIColor(red: 1.0, green: 0.60, blue: 0.38, alpha: 1.0).cgColor,
-                UIColor(red: 1.0, green: 0.82, blue: 0.40, alpha: 1.0).cgColor,
-            ]
-            guard
-                let gradient = CGGradient(
-                    colorsSpace: colorSpace, colors: gradientColors as CFArray, locations: [0.0, 0.52, 1.0])
-            else { return }
+                UIColor(red: 1.0, green: 0.82, blue: 0.40, alpha: 1.0).cgColor, ]
+            guard let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: gradientColors as CFArray,
+                    locations: [0.0, 0.52, 1.0]) else { return }
             cgContext.saveGState()
             cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
             unshadowed.draw(in: textRect)
             cgContext.setBlendMode(.sourceAtop)
-            cgContext.drawLinearGradient(
-                gradient, start: CGPoint(x: textRect.minX, y: textRect.midY),
+            cgContext.drawLinearGradient(gradient, start: CGPoint(x: textRect.minX, y: textRect.midY),
                 end: CGPoint(x: textRect.maxX, y: textRect.midY),
                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             cgContext.endTransparencyLayer()

@@ -1,32 +1,30 @@
+import AVFoundation
+import CoreGraphics
 import Foundation
 import OSLog
 
 struct BiliHLSPlaybackManifest: Sendable {
     let masterPlaylistURL: URL
     let bridge: LocalHLSBridge?
-    let progressiveLoader: BiliHeaderResourceLoaderDelegate?
     let headers: [String: String]
     let mediaTimeOffset: TimeInterval
 }
 
 enum BiliHLSManifestBuilderError: LocalizedError {
-    case missingVideoURL
-    case missingAudioURL
-    case unsupportedCodec
+    case missingVideoURL, missingAudioURL, unsupportedCodec
     case manifestGenerationFailed(String)
     var errorDescription: String? {
         switch self {
-        case .missingVideoURL: return "DASH video URL is missing."
-        case .missingAudioURL: return "DASH audio URL is missing."
-        case .unsupportedCodec: return "This DASH codec is not supported by Apple's hardware decoder."
-        case .manifestGenerationFailed(let message): return "Failed to generate local HLS manifest: \(message)"
+        case .missingVideoURL: "DASH video URL is missing."
+        case .missingAudioURL: "DASH audio URL is missing."
+        case .unsupportedCodec: "This DASH codec is not supported by Apple's hardware decoder."
+        case .manifestGenerationFailed(let message): "Failed to generate local HLS manifest: \(message)"
         }
     }
 }
 
 enum BiliHLSManifestBuilder {
-    static func make(
-        source: PlayerStreamSource, shouldValidateHardwareDecoding: Bool = true,
+    static func make(source: PlayerStreamSource, shouldValidateHardwareDecoding: Bool = true,
         includesAlternateVideoRenditions: Bool = true, onRemoteFailure: HLSRemoteFailureHandler? = nil
     ) async throws -> BiliHLSPlaybackManifest {
         if source.playbackContentMode == .audioOnly {
@@ -38,40 +36,30 @@ enum BiliHLSManifestBuilder {
             PlayerMetricsLog.logger.error("hlsManifestRejected reason=missingVideoURL")
             throw BiliHLSManifestBuilderError.missingVideoURL
         }
-        guard let audioURL = source.audioURL else {
-            return try await makeProgressiveManifest(
-                mediaURL: videoURL, source: source, shouldValidateHardwareDecoding: shouldValidateHardwareDecoding)
-        }
+        guard let audioURL = source.audioURL else { throw BiliHLSManifestBuilderError.missingAudioURL }
         if shouldValidateHardwareDecoding { try validateHardwareDecoding(for: source) }
         let headers = source.httpHeaders
         let bridge: LocalHLSBridge
         do {
-            let primaryVideoTrack = HLSBridgeTrack(
-                url: videoURL,
+            let primaryVideoTrack = HLSBridgeTrack(url: videoURL,
                 fallbackURLs: source.videoStream?.backupPlayURLs(cdnPreference: source.cdnPreference) ?? [],
                 stream: source.videoStream, mediaType: .video, dynamicRange: source.dynamicRange)
-            let alternateVideoTracks =
-                includesAlternateVideoRenditions
+            let alternateVideoTracks = includesAlternateVideoRenditions
                 ? source.alternateVideoRenditions.map { rendition in
-                    HLSBridgeTrack(
-                        url: rendition.videoURL,
+                    HLSBridgeTrack(url: rendition.videoURL,
                         fallbackURLs: rendition.videoStream.backupPlayURLs(cdnPreference: source.cdnPreference),
                         stream: rendition.videoStream, mediaType: .video, dynamicRange: rendition.dynamicRange)
                 } : []
-            bridge = try await LocalHLSBridge.make(
-                videoTracks: [primaryVideoTrack] + alternateVideoTracks,
-                audioTrack: HLSBridgeTrack(
-                    url: audioURL,
-                    fallbackURLs: source.audioStream?.fallbackPlayURLs(
-                        cdnPreference: source.cdnPreference, selectedURL: audioURL) ?? [], stream: source.audioStream,
-                    mediaType: .audio), durationHint: source.durationHint, headers: headers,
+            bridge = try await LocalHLSBridge.make(videoTracks: [primaryVideoTrack] + alternateVideoTracks,
+                audioTrack: HLSBridgeTrack(url: audioURL, fallbackURLs: source.audioStream?.fallbackPlayURLs(
+                        cdnPreference: source.cdnPreference, selectedURL: audioURL) ?? [],
+                    stream: source.audioStream, mediaType: .audio), durationHint: source.durationHint, headers: headers,
                 metricsID: source.metricsID, onRemoteFailure: onRemoteFailure)
         } catch {
             PlayerMetricsLog.logger.error("hlsManifestFailed error=\(error.localizedDescription, privacy: .public)")
             throw BiliHLSManifestBuilderError.manifestGenerationFailed(error.localizedDescription)
         }
-        return BiliHLSPlaybackManifest(
-            masterPlaylistURL: bridge.masterPlaylistURL, bridge: bridge, progressiveLoader: nil, headers: headers,
+        return BiliHLSPlaybackManifest(masterPlaylistURL: bridge.masterPlaylistURL, bridge: bridge, headers: headers,
             mediaTimeOffset: bridge.mediaTimeOffset)
     }
     private static func makeAudioOnlyManifest(
@@ -83,20 +71,17 @@ enum BiliHLSManifestBuilder {
         }
         if shouldValidateHardwareDecoding { try validateHardwareDecoding(for: source) }
         guard let audioStream = source.audioStream, audioStream.segmentBase?.indexByteRange != nil else {
-            return try await makeProgressiveManifest(
-                mediaURL: audioURL, source: source, shouldValidateHardwareDecoding: false)
+            throw BiliHLSManifestBuilderError.unsupportedCodec
         }
         let headers = source.httpHeaders
         do {
-            let bridge = try await LocalHLSBridge.makeAudioOnly(
-                audioTrack: HLSBridgeTrack(
-                    url: audioURL,
-                    fallbackURLs: audioStream.fallbackPlayURLs(
-                        cdnPreference: source.cdnPreference, selectedURL: audioURL), stream: audioStream,
-                    mediaType: .audio), durationHint: source.durationHint, headers: headers,
+            let bridge = try await LocalHLSBridge.makeAudioOnly(audioTrack: HLSBridgeTrack(
+                    url: audioURL, fallbackURLs: audioStream.fallbackPlayURLs(
+                        cdnPreference: source.cdnPreference, selectedURL: audioURL),
+                    stream: audioStream, mediaType: .audio), durationHint: source.durationHint, headers: headers,
                 metricsID: source.metricsID, onRemoteFailure: onRemoteFailure)
             return BiliHLSPlaybackManifest(
-                masterPlaylistURL: bridge.masterPlaylistURL, bridge: bridge, progressiveLoader: nil, headers: headers,
+                masterPlaylistURL: bridge.masterPlaylistURL, bridge: bridge, headers: headers,
                 mediaTimeOffset: bridge.mediaTimeOffset)
         } catch {
             PlayerMetricsLog.logger.error(
@@ -105,24 +90,12 @@ enum BiliHLSManifestBuilder {
         }
     }
     static func httpHeaders(referer: String, cookieHeader: String? = nil) -> [String: String] {
-        var headers = [
-            "User-Agent":
+        var headers = ["User-Agent":
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
-            "Referer": referer, "Origin": "https://www.bilibili.com", "Accept": "*/*",
-            "Accept-Language": "zh-CN,zh;q=0.9",
-        ]
+            "Referer": referer, "Origin": "https://www.bilibili.com",
+            "Accept": "*/*", "Accept-Language": "zh-CN,zh;q=0.9", ]
         if let cookieHeader, !cookieHeader.isEmpty { headers["Cookie"] = cookieHeader }
         return headers
-    }
-    private static func makeProgressiveManifest(
-        mediaURL: URL, source: PlayerStreamSource, shouldValidateHardwareDecoding: Bool = true
-    ) async throws -> BiliHLSPlaybackManifest {
-        if shouldValidateHardwareDecoding { try validateHardwareDecoding(for: source) }
-        let headers = source.httpHeaders
-        let loader = BiliHeaderResourceLoaderDelegate(originalURL: mediaURL, headers: headers)
-        return BiliHLSPlaybackManifest(
-            masterPlaylistURL: loader.assetURL, bridge: nil, progressiveLoader: loader, headers: headers,
-            mediaTimeOffset: 0)
     }
     private static func validateHardwareDecoding(for source: PlayerStreamSource) throws {
         if source.playbackContentMode == .video {
@@ -157,5 +130,156 @@ enum BiliHLSManifestBuilder {
             PlayerMetricsLog.logger.error("hlsManifestRejected media=audio codec=missing")
             throw BiliHLSManifestBuilderError.missingAudioURL
         }
+    }
+}
+
+struct HLSBridgeTrack: Sendable {
+    nonisolated enum MediaType: String, Codable, Sendable {
+        case video, audio
+        nonisolated var isVideo: Bool { self == .video }
+        nonisolated var logLabel: String { self == .video ? "video" : "audio" }
+    }
+    let url: URL
+    let fallbackURLs: [URL]
+    let stream: DASHStream?
+    let mediaType: MediaType
+    let dynamicRange: BiliVideoDynamicRange
+    nonisolated init(url: URL, fallbackURLs: [URL] = [], stream: DASHStream?, mediaType: MediaType,
+        dynamicRange: BiliVideoDynamicRange = .sdr) {
+        self.url = url
+        self.fallbackURLs = fallbackURLs.filter { $0 != url }
+        self.stream = stream
+        self.mediaType = mediaType
+        self.dynamicRange = mediaType == .video ? dynamicRange : .sdr
+    }
+    nonisolated init(stream: DASHStream, mediaType: MediaType, dynamicRange: BiliVideoDynamicRange = .sdr,
+        cdnPreference: PlaybackCDNPreference = .automatic) throws {
+        guard let url = stream.playURL(cdnPreference: cdnPreference) else { throw PlayerEngineError.missingVideoURL }
+        self.init(url: url, fallbackURLs: stream.backupPlayURLs(cdnPreference: cdnPreference), stream: stream,
+            mediaType: mediaType, dynamicRange: dynamicRange)
+    }
+    nonisolated var cacheIdentity: String { ([url] + fallbackURLs).map(\.absoluteString).joined(separator: ",") }
+}
+
+struct HLSBridgeSourceDiagnosticsSnapshot: Identifiable, Equatable, Sendable {
+    let host: String
+    let order: Int
+    let averageMilliseconds: Int?
+    let averageKilobytesPerSecond, successCount, failureCount: Int
+    let isSessionAvoided: Bool
+    let avoidanceReason: String?
+    let avoidanceExpiresAt: Date?
+    var id: String { host }
+    var attemptCount: Int { successCount + failureCount }
+    var failureRatePercent: Int {
+        attemptCount > 0 ? Int((Double(failureCount) / Double(attemptCount) * 100).rounded()) : 0
+    }
+}
+
+struct HLSBridgeSeekMap: Sendable {
+    let sourceURLs: [URL]
+    let initialization: HTTPByteRange
+    let segments: [HLSBridgeSeekSegment]
+    let includeExtraSegment: Bool
+    nonisolated func alignedSeekTime(near playbackTime: TimeInterval) -> TimeInterval? {
+        guard let index = segmentIndex(near: playbackTime), let segment = segments[safe: index] else { return nil }
+        let offset = playbackTime - segment.startTime
+        let alignmentWindow = min(max(segment.duration * 0.65, 0.8), 3.2)
+        return offset.isFinite && offset >= 0 && offset <= alignmentWindow ? segment.startTime : nil
+    }
+    nonisolated func warmRanges(around playbackTime: TimeInterval) -> [HTTPByteRange] {
+        guard let index = segmentIndex(near: playbackTime) else { return [initialization] }
+        return [initialization] + segments[index..<min(segments.count, index + 1)].map(\.range)
+    }
+    private nonisolated func segmentIndex(near playbackTime: TimeInterval) -> Int? {
+        guard playbackTime.isFinite, playbackTime >= 0, !segments.isEmpty else { return nil }
+        return segments.lastIndex { $0.startTime <= playbackTime } ?? 0
+    }
+}
+
+struct HLSBridgeSeekSegment: Sendable {
+    let startTime, duration: TimeInterval
+    let range: HTTPByteRange
+}
+
+struct SIDXParser {
+    nonisolated struct Reference: Codable, Sendable {
+        let range: HTTPByteRange
+        let duration, startTime: TimeInterval
+        let startTimeTicks: UInt64
+        let timescale: UInt32
+    }
+    nonisolated static func parseReferences(from data: Data, sidxStartOffset: Int64) throws -> [Reference] {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 12 else { throw PlayerEngineError.unsupportedMedia }
+        var offset = 0
+        if String(bytes: bytes[4..<min(8, bytes.count)], encoding: .ascii) != "sidx" {
+            while offset + 8 <= bytes.count {
+                let size = Int(readUInt32(bytes, offset: offset))
+                guard size >= 8, offset + size <= bytes.count else { break }
+                if String(bytes: bytes[(offset + 4)..<(offset + 8)], encoding: .ascii) == "sidx" { break }
+                offset += size
+            }
+        }
+        guard offset + 12 <= bytes.count, String(bytes: bytes[(offset + 4)..<(offset + 8)], encoding: .ascii) == "sidx"
+        else { throw PlayerEngineError.unsupportedMedia }
+        let boxSize = Int64(readUInt32(bytes, offset: offset))
+        let version = bytes[offset + 8]
+        var cursor = offset + 12
+        guard cursor + 8 <= bytes.count else { throw PlayerEngineError.unsupportedMedia }
+        cursor += 4
+        let timescaleValue = readUInt32(bytes, offset: cursor)
+        let timescale = Double(timescaleValue)
+        cursor += 4
+        guard timescale > 0 else { throw PlayerEngineError.unsupportedMedia }
+        let firstOffset: Int64
+        let earliestPresentationTime: UInt64
+        if version == 0 {
+            guard cursor + 8 <= bytes.count else { throw PlayerEngineError.unsupportedMedia }
+            earliestPresentationTime = UInt64(readUInt32(bytes, offset: cursor))
+            firstOffset = Int64(readUInt32(bytes, offset: cursor + 4))
+            cursor += 8
+        } else {
+            guard cursor + 16 <= bytes.count else { throw PlayerEngineError.unsupportedMedia }
+            earliestPresentationTime = readUInt64(bytes, offset: cursor)
+            firstOffset = Int64(readUInt64(bytes, offset: cursor + 8))
+            cursor += 16
+        }
+        guard cursor + 4 <= bytes.count else { throw PlayerEngineError.unsupportedMedia }
+        let referenceCount = Int(readUInt16(bytes, offset: cursor + 2))
+        cursor += 4
+        var mediaOffset = sidxStartOffset + boxSize + firstOffset
+        var presentationTime = TimeInterval(earliestPresentationTime) / timescale
+        var elapsedTicks: UInt64 = 0
+        var references = [Reference]()
+        references.reserveCapacity(referenceCount)
+        for _ in 0..<referenceCount {
+            guard cursor + 12 <= bytes.count else { break }
+            let typeAndSize = readUInt32(bytes, offset: cursor)
+            let durationTicks = readUInt32(bytes, offset: cursor + 4)
+            cursor += 12
+            let isSubsegment = (typeAndSize & 0x8000_0000) != 0
+            let size = Int64(typeAndSize & 0x7fff_ffff)
+            guard !isSubsegment, size > 0 else { continue }
+            let duration = TimeInterval(durationTicks) / timescale
+            references.append(Reference(
+                    range: HTTPByteRange(start: mediaOffset, endInclusive: mediaOffset + size - 1), duration: duration,
+                    startTime: presentationTime, startTimeTicks: earliestPresentationTime + elapsedTicks,
+                    timescale: timescaleValue))
+            mediaOffset += size
+            elapsedTicks += UInt64(durationTicks)
+            presentationTime += duration
+        }
+        return references
+    }
+    private nonisolated static func readUInt16(_ bytes: [UInt8], offset: Int) -> UInt16 {
+        (UInt16(bytes[offset]) << 8) | UInt16(bytes[offset + 1])
+    }
+    private nonisolated static func readUInt32(_ bytes: [UInt8], offset: Int) -> UInt32 {
+        (UInt32(bytes[offset]) << 24) | (UInt32(bytes[offset + 1]) << 16) | (UInt32(bytes[offset + 2]) << 8)
+            | UInt32(bytes[offset + 3])
+    }
+    private nonisolated static func readUInt64(_ bytes: [UInt8], offset: Int) -> UInt64 {
+        (UInt64(readUInt32(bytes, offset: offset)) << 32) | UInt64(readUInt32(bytes, offset: offset + 4))
     }
 }

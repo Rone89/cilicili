@@ -8,7 +8,66 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
     let rootID, parentID: Int?
 }
 
-/// Rich session recovery with debounced, account-scoped text/emote persistence.
+nonisolated struct StoredCommentDraft: Codable, Sendable {
+    nonisolated struct Part: Codable, Sendable { let kind, value: String }
+    let key: ScopedCommentDraftKey
+    let parts: [Part]
+    let selectionLocation, selectionLength: Int?
+    let authorName: String?
+    let imageCount: Int
+    let updatedAt: Date
+}
+
+actor CommentDraftDiskStore {
+    nonisolated private struct Archive: Codable, Sendable {
+        let version: Int
+        let drafts: [StoredCommentDraft]
+    }
+    private let directory: URL
+    private let maximumBytes: Int
+    private var resetsBeforeLoading: Bool
+    private var latestRevision: UInt64 = 0
+    init(directory: URL, maximumBytes: Int = 1024 * 1024, resetsBeforeLoading: Bool = false) {
+        self.directory = directory
+        self.maximumBytes = maximumBytes
+        self.resetsBeforeLoading = resetsBeforeLoading
+    }
+    func load() throws -> [StoredCommentDraft] {
+        let manager = FileManager.default
+        if resetsBeforeLoading {
+            resetsBeforeLoading = false
+            if manager.fileExists(atPath: directory.path) { try manager.removeItem(at: directory) }
+        }
+        let file = directory.appendingPathComponent("drafts-v1.json")
+        guard manager.fileExists(atPath: file.path) else { return [] }
+        let attributes = try manager.attributesOfItem(atPath: file.path)
+        guard let size = attributes[.size] as? NSNumber, size.intValue <= maximumBytes else {
+            throw CocoaError(.fileReadTooLarge)
+        }
+        let archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: file))
+        guard archive.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+        return archive.drafts
+    }
+    func save(_ drafts: [StoredCommentDraft], revision: UInt64 = 0) throws {
+        guard revision >= latestRevision else { return }
+        latestRevision = revision
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var protectedDirectory = directory
+        try protectedDirectory.setResourceValues(values)
+        let file = directory.appendingPathComponent("drafts-v1.json")
+        if drafts.isEmpty {
+            if manager.fileExists(atPath: file.path) { try manager.removeItem(at: file) }
+            return
+        }
+        let data = try JSONEncoder().encode(Archive(version: 1, drafts: drafts))
+        guard data.count <= maximumBytes else { throw CocoaError(.fileWriteOutOfSpace) }
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}
+
 @MainActor final class ScopedCommentDraftCache: ObservableObject {
     static let shared: ScopedCommentDraftCache = {
         #if DEBUG
@@ -38,13 +97,13 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
     }
     @Published private var entries: [ScopedCommentDraftKey: Entry] = [:]
     @Published private(set) var persistenceError: String?
+    @Published private(set) var didLoad = false
     private var sequence: UInt64 = 0
     private var saveRevision: UInt64 = 0
     private let maximumEntries, byteBudget: Int
     private let retention: TimeInterval
     private let now: () -> Date
     private let persistence: CommentDraftDiskStore?
-    @Published private(set) var didLoad = false
     private var loadTask: Task<[StoredCommentDraft], Error>?
     private var saveTask: Task<Void, Never>?
     private var changedBeforeLoad = Set<ScopedCommentDraftKey>()
@@ -71,7 +130,9 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
         if draft.hasContent {
             sequence &+= 1
             next[key] = entry(draft, date: date)
-        } else { next[key] = nil }
+        } else {
+            next[key] = nil
+        }
         trim(&next, preserving: key)
         entries = next
         scheduleSave()
@@ -112,13 +173,13 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
                 if let location = record.selectionLocation, let length = record.selectionLength, location >= 0,
                     length >= 0, location <= draft.displayText.utf16.count,
                     length <= draft.displayText.utf16.count - location
-                { draft.selection = RichCommentSelection(NSRange(location: location, length: length)) }
+                {
+                    draft.selection = RichCommentSelection(NSRange(location: location, length: length))
+                }
                 guard draft.hasContent else { continue }
                 sequence &+= 1
                 next[record.key] = entry(draft, date: record.updatedAt)
             }
-            // Hydration must never make older disk entries newer than input
-            // already entered in this process, especially at the capacity limit.
             for (key, value) in entries.sorted(by: { $0.value.sequence < $1.value.sequence }) {
                 sequence &+= 1
                 next[key] = entry(value.draft, date: value.updatedAt)
@@ -134,7 +195,6 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
         changedBeforeLoad.removeAll()
         removedAccountsBeforeLoad.removeAll()
     }
-    /// Composer dismissal/backgrounding bypasses the debounce.
     func flush() async {
         saveTask?.cancel()
         saveTask = nil
@@ -147,8 +207,8 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
                 key: key,
                 parts: value.draft.elements.map {
                     switch $0 {
-                    case .text(let value): return .init(kind: "text", value: value)
-                    case .emote(let value): return .init(kind: "emote", value: value)
+                    case .text(let v): .init(kind: "text", value: v)
+                    case .emote(let v): .init(kind: "emote", value: v)
                     }
                 }, selectionLocation: value.draft.selection?.location, selectionLength: value.draft.selection?.length,
                 authorName: value.draft.replyTarget?.authorName,
@@ -158,16 +218,13 @@ nonisolated struct ScopedCommentDraftKey: Hashable, Codable, Sendable {
         do {
             try await persistence.save(records, revision: revision)
             if revision == saveRevision { persistenceError = nil }
-        } catch {
-            guard revision == saveRevision else { return }
-            persistenceError = "草稿暂未保存到本机，请保留此页面并稍后重试"
-        }
+        } catch { if revision == saveRevision { persistenceError = "草稿暂未保存到本机，请保留此页面并稍后重试" } }
     }
     private func scheduleSave(immediate: Bool = false) {
         guard persistence != nil else { return }
         saveTask?.cancel()
         saveTask = Task { @MainActor [weak self] in
-            if !immediate { do { try await Task.sleep(for: .milliseconds(500)) } catch { return } }
+            if !immediate, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
             guard !Task.isCancelled else { return }
             await self?.flush()
         }
@@ -204,13 +261,13 @@ struct ScopedRichCommentComposerView: View {
     let contentTarget: CommentLikeTarget?
     let api: BiliAPIClient
     let horizontalPadding: CGFloat
-    var extras: RichCommentComposerExtras? = nil
+    var extras: RichCommentComposerExtras?
     let submit: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
     var submitWithMetadata:
         (
             (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws
                 -> Void
-        )? = nil
+        )?
     let onDismiss: () -> Void
     var body: some View {
         let snapshot = api.requestSnapshot(purpose: .interaction)
@@ -256,13 +313,10 @@ struct ScopedRichCommentComposerView: View {
         guard let key else { return $localDraft }
         return Binding(
             get: {
-                guard isCurrent(snapshot) else { return RichCommentDraft(replyTarget: target) }
-                return cache.draft(for: key) ?? RichCommentDraft(replyTarget: target)
-            },
-            set: { value in
-                guard isCurrent(snapshot) else { return }
-                cache.set(value, for: key)
-            })
+                isCurrent(snapshot)
+                    ? (cache.draft(for: key) ?? RichCommentDraft(replyTarget: target))
+                    : RichCommentDraft(replyTarget: target)
+            }, set: { value in if isCurrent(snapshot) { cache.set(value, for: key) } })
     }
     private func isCurrent(_ snapshot: BiliAPIClient.RequestSnapshot) -> Bool {
         let current = api.requestSnapshot(purpose: .interaction)

@@ -1,8 +1,66 @@
+import Foundation
 import SwiftUI
+
+extension String {
+    var nilIfEmpty: String? {
+        let value = trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
+struct LiveView: View {
+    @StateObject private var holder = LiveViewModelHolder()
+    @StateObject private var titleState = FeedChromeTitleState()
+    var body: some View {
+        LiveFeedScreenContent(holder: holder, showsNativeToolbar: true).environment(\.feedChromeTitleState, titleState)
+            .contentMargins(.top, 12, for: .scrollContent)
+            .rootFloatingFeedTitle(AppTab.live.title, state: titleState, accessibilityID: "live.feed.title")
+            .toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline).navigationTitle("")
+    }
+}
+
+struct LiveFeedScreenContent: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @EnvironmentObject private var dependencies: AppDependencies
+    @ObservedObject var holder: LiveViewModelHolder
+    var showsNativeToolbar = false
+    var body: some View {
+        if let viewModel = holder.viewModel {
+            LiveFeedView(viewModel: viewModel, showsNativeToolbar: showsNativeToolbar,
+                followedViewModel: holder.followedViewModel, refreshAction: holder.refresh)
+        } else {
+            GeometryReader { proxy in
+                let metrics = liveFeedGridMetrics(
+                    size: AdaptiveLayoutPolicy.safeContentSize(for: proxy), horizontalSizeClass: horizontalSizeClass)
+                ScrollView {
+                    LiveFeedSkeletonList(columnCount: metrics.columnCount).adaptiveCenteredFeedContainer(
+                        maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: metrics.inset,
+                        trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
+                }.rootFloatingTabBarContentPadding().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
+                    .background(Color(.systemBackground))
+            }.task { holder.configure(api: dependencies.api) }
+        }
+    }
+}
+
+private func liveFeedGridMetrics(size: CGSize, horizontalSizeClass: UserInterfaceSizeClass?) -> (
+    inset: CGFloat, columnCount: Int) {
+    guard size.width > 0 else { return (LibraryStore.standardPageHorizontalInset, 2) }
+    let inset = AdaptiveLayoutPolicy.horizontalInset(
+        for: size.width, horizontalSizeClass: horizontalSizeClass, containerHeight: size.height, adaptiveEnabled: true)
+    let columns = AdaptiveLayoutPolicy.feedGridColumnCount(
+        containerWidth: size.width, containerHeight: size.height, horizontalSizeClass: horizontalSizeClass,
+        horizontalInset: inset, columnSpacing: 12, adaptiveEnabled: true)
+    return (inset, columns)
+}
 
 nonisolated private struct LiveFeedViewportGeometry: Equatable, Sendable {
     let safeSize: CGSize
     let trailingChromeClearance: CGFloat
+}
+
+private struct LiveTitleScrollSample: Equatable {
+    let offset, topInset: CGFloat
 }
 
 struct LiveFeedView: View {
@@ -15,18 +73,8 @@ struct LiveFeedView: View {
     var refreshAction: (() async -> Void)?
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
-    private var horizontalInset: CGFloat {
-        containerSize.width > 0
-            ? AdaptiveLayoutPolicy.horizontalInset(
-                for: containerSize.width, horizontalSizeClass: horizontalSizeClass,
-                containerHeight: containerSize.height, adaptiveEnabled: true) : LibraryStore.standardPageHorizontalInset
-    }
-    private var columnCount: Int {
-        containerSize.width > 0
-            ? AdaptiveLayoutPolicy.feedGridColumnCount(
-                containerWidth: containerSize.width, containerHeight: containerSize.height,
-                horizontalSizeClass: horizontalSizeClass, horizontalInset: horizontalInset, columnSpacing: 12,
-                adaptiveEnabled: true) : 2
+    private var gridMetrics: (inset: CGFloat, columnCount: Int) {
+        liveFeedGridMetrics(size: containerSize, horizontalSizeClass: horizontalSizeClass)
     }
     var body: some View {
         ScrollViewReader { proxy in
@@ -34,19 +82,18 @@ struct LiveFeedView: View {
         }
     }
     private var feed: some View {
-        ScrollView {
+        let metrics = gridMetrics
+        return ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 0).id("live.feed.top")
                 if let followedViewModel { LiveFeedFollowedSection(viewModel: followedViewModel) }
-                LiveFeedContent(viewModel: viewModel, columnCount: columnCount)
+                LiveFeedContent(viewModel: viewModel, columnCount: metrics.columnCount)
                 LiveFeedPaginationFooter(viewModel: viewModel)
             }.adaptiveCenteredFeedContainer(
-                maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: horizontalInset,
-                trailingChromeClearance: trailingChromeClearance
-            ).padding(.bottom, 22)
+                maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: metrics.inset,
+                trailingChromeClearance: trailingChromeClearance).padding(.bottom, 22)
         }.onGeometryChange(for: LiveFeedViewportGeometry.self) { geometry in
-            LiveFeedViewportGeometry(
-                safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
+            LiveFeedViewportGeometry(safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
                 trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
         } action: { _, geometry in
             let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
@@ -57,8 +104,7 @@ struct LiveFeedView: View {
                 trailingChromeClearance = geometry.trailingChromeClearance
             }
         }.rootFloatingTabBarContentPadding().contentMargins(.top, 0, for: .scrollContent).onScrollGeometryChange(
-            for: LiveTitleScrollSample.self
-        ) { geometry in
+            for: LiveTitleScrollSample.self) { geometry in
             LiveTitleScrollSample(
                 offset: geometry.contentOffset.y + geometry.contentInsets.top, topInset: geometry.contentInsets.top)
         } action: { _, sample in
@@ -77,10 +123,6 @@ struct LiveFeedView: View {
             }
     }
     private func refresh() async { if let refreshAction { await refreshAction() } else { await viewModel.refresh() } }
-}
-
-private struct LiveTitleScrollSample: Equatable {
-    let offset, topInset: CGFloat
 }
 
 private struct LiveFeedFollowedSection: View {
@@ -102,17 +144,15 @@ private struct LiveFeedFollowedSection: View {
             if viewModel.hasMore {
                 Button("继续查找关注直播", action: loadMore).disabled(viewModel.isLoadingMore).frame(minHeight: 44)
             } else { Text(viewModel.emptyTitle).foregroundStyle(.secondary).padding(.vertical, 12) }
-        } else { avatarStrip }
-    }
-    private var avatarStrip: some View {
-        let items = viewModel.rooms.map { room in
-            DynamicTopUploaderStripItem(
-                owner: VideoOwner(mid: room.uid ?? 0, name: room.uname, face: room.face), liveRoom: room)
+        } else {
+            let items = viewModel.rooms.map { room in
+                DynamicTopUploaderStripItem(
+                    owner: VideoOwner(mid: room.uid ?? 0, name: room.uname, face: room.face), liveRoom: room)
+            }
+            FollowedLiveStrip(
+                items: items, isLoading: viewModel.state == .idle || viewModel.state.isLoading, title: "我关注的直播",
+                isLoadingMore: viewModel.isLoadingMore, onLoadMore: viewModel.hasMore ? { loadMore() } : nil)
         }
-        let loadMoreAction: (() -> Void)? = viewModel.hasMore ? { loadMore() } : nil
-        return FollowedLiveStrip(
-            items: items, isLoading: viewModel.state == .idle || viewModel.state.isLoading, title: "我关注的直播",
-            isLoadingMore: viewModel.isLoadingMore, onLoadMore: loadMoreAction)
     }
     private func loadMore() { Task { await viewModel.loadMore() } }
 }
@@ -132,10 +172,8 @@ private struct LiveCategoryToolbarButton: View {
     @ObservedObject var viewModel: LiveViewModel
     private var selectedTitle: String {
         guard let selected = viewModel.selectedCategory,
-            let group = viewModel.categories.first(where: { $0.id == selected.parentID })
-        else { return "推荐" }
-        let area = group.children.first { $0.id == selected.areaID }
-        return area.map { "\(group.name)，\($0.name)" } ?? group.name
+            let group = viewModel.categories.first(where: { $0.id == selected.parentID }) else { return "推荐" }
+        return group.children.first { $0.id == selected.areaID }.map { "\(group.name)，\($0.name)" } ?? group.name
     }
     var body: some View {
         Menu {
@@ -148,9 +186,7 @@ private struct LiveCategoryToolbarButton: View {
                 Section("直播分区") { ForEach(viewModel.categories) { group in groupMenu(group) } }
             }
         } label: {
-            Label(
-                "直播分类",
-                systemImage: viewModel.selectedCategory == nil
+            Label("直播分类", systemImage: viewModel.selectedCategory == nil
                     ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
             ).labelStyle(.iconOnly)
         }.tint(.primary).menuOrder(.fixed).accessibilityLabel("直播分类").accessibilityValue(selectedTitle)
@@ -185,57 +221,6 @@ private struct LiveCategoryToolbarButton: View {
     }
 }
 
-private struct LiveFeedContent: View {
-    @ObservedObject var viewModel: LiveViewModel
-    let columnCount: Int
-    var body: some View {
-        VStack(spacing: 0) {
-            if viewModel.rooms.isEmpty && (viewModel.state == .idle || viewModel.state.isLoading) {
-                LiveFeedLoadingState(columnCount: columnCount)
-            } else if viewModel.rooms.isEmpty, case .failed(let message) = viewModel.state {
-                ErrorStateView(title: "直播加载失败", message: message) { Task { await viewModel.refresh() } }.padding(
-                    .top, 76)
-            } else if viewModel.rooms.isEmpty {
-                EmptyStateView(
-                    title: viewModel.hasMore ? "本页暂无直播" : viewModel.emptyTitle, systemImage: "play.tv",
-                    message: viewModel.hasMore ? "继续加载以查看后续直播间。" : "下拉刷新或稍后再来看看。"
-                ).frame(maxWidth: .infinity).padding(.top, 76)
-            } else { LiveFeedRoomList(rooms: viewModel.rooms, columnCount: columnCount) }
-        }
-    }
-}
-
-private struct LiveFeedLoadingState: View {
-    let columnCount: Int
-    var body: some View { LiveFeedSkeletonList(columnCount: columnCount).allowsHitTesting(false) }
-}
-
-private struct LiveFeedRoomList: View {
-    let rooms: [LiveRoom]
-    let columnCount: Int
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: max(columnCount, 1)) }
-    var body: some View {
-        LazyVGrid(columns: columns, spacing: 18) { ForEach(rooms) { room in LiveFeedRoomLink(room: room) } }
-    }
-}
-
-private struct LiveFeedRoomLink: View {
-    let room: LiveRoom
-    @Environment(\.openLiveRoomAction) private var openLiveRoom
-    @ViewBuilder var body: some View {
-        if let openLiveRoom {
-            Button {
-                openLiveRoom(room)
-            } label: {
-                LiveRoomCard(room: room)
-            }.buttonStyle(.plain).accessibilityIdentifier("live.feed.card.\(room.id)")
-        } else {
-            NavigationLink(value: room) { LiveRoomCard(room: room) }.buttonStyle(.plain).accessibilityIdentifier(
-                "live.feed.card.\(room.id)")
-        }
-    }
-}
-
 private struct LiveRefreshToolbarButton: View {
     @ObservedObject var viewModel: LiveViewModel
     let onRefresh: () -> Void
@@ -246,6 +231,43 @@ private struct LiveRefreshToolbarButton: View {
                 ProgressView().controlSize(.small)
             } else { Label("刷新直播", systemImage: "arrow.clockwise").labelStyle(.iconOnly) }
         }.tint(.primary).disabled(isLoading).accessibilityLabel("刷新直播").accessibilityIdentifier("live.feed.refresh")
+    }
+}
+
+private struct LiveFeedContent: View {
+    @Environment(\.openLiveRoomAction) private var openLiveRoom
+    @ObservedObject var viewModel: LiveViewModel
+    let columnCount: Int
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: max(columnCount, 1)) }
+    var body: some View {
+        VStack(spacing: 0) {
+            if viewModel.rooms.isEmpty && (viewModel.state == .idle || viewModel.state.isLoading) {
+                LiveFeedSkeletonList(columnCount: columnCount).allowsHitTesting(false)
+            } else if viewModel.rooms.isEmpty, case .failed(let message) = viewModel.state {
+                ErrorStateView(title: "直播加载失败", message: message) { Task { await viewModel.refresh() } }
+                    .padding(.top, 76)
+            } else if viewModel.rooms.isEmpty {
+                EmptyStateView(title: viewModel.hasMore ? "本页暂无直播" : viewModel.emptyTitle, systemImage: "play.tv",
+                    message: viewModel.hasMore ? "继续加载以查看后续直播间。" : "下拉刷新或稍后再来看看。"
+                ).frame(maxWidth: .infinity).padding(.top, 76)
+            } else {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(viewModel.rooms) { room in roomLink(for: room) }
+                }
+            }
+        }
+    }
+    @ViewBuilder private func roomLink(for room: LiveRoom) -> some View {
+        if let openLiveRoom {
+            Button {
+                openLiveRoom(room)
+            } label: {
+                LiveRoomCard(room: room)
+            }.buttonStyle(.plain).accessibilityIdentifier("live.feed.card.\(room.id)")
+        } else {
+            NavigationLink(value: room) { LiveRoomCard(room: room) }.buttonStyle(.plain)
+                .accessibilityIdentifier("live.feed.card.\(room.id)")
+        }
     }
 }
 
@@ -271,5 +293,78 @@ private struct LiveFeedPaginationFooter: View {
                 Task { await viewModel.loadMore() }
             }
         }
+    }
+}
+
+struct LiveFeedSkeletonList: View {
+    var columnCount: Int = 2
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: max(columnCount, 1)) }
+    var body: some View {
+        SkeletonLoadingContainer {
+            LazyVGrid(columns: columns, spacing: 18) {
+                ForEach(0..<max(6, columnCount * 3), id: \.self) { _ in LiveRoomSkeletonCard() }
+            }
+        }.padding(.bottom, 22).allowsHitTesting(false)
+    }
+}
+
+struct LiveFeedFooter: View {
+    let text: String
+    let showsProgress: Bool
+    var body: some View {
+        HStack(spacing: 8) {
+            if showsProgress { ProgressView().controlSize(.small) }
+            Text(text).font(.footnote).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity).padding(.vertical, 10)
+    }
+}
+
+struct LiveRoomCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let room: LiveRoom
+    private var title: String { room.title.nilIfEmpty ?? "直播间" }
+    private var anchorName: String { room.uname.nilIfEmpty ?? "UP 主" }
+    private func coverThumbnail(_ raw: String?) -> URL? {
+        raw.map { $0.biliCoverThumbnailURL(width: 420, height: 236) }.flatMap(URL.init(string:))
+    }
+    private var avatarFallbackURL: URL? {
+        room.face.flatMap { URL(string: $0.normalizedBiliURL().biliAvatarThumbnailURL(size: 240)) }
+    }
+    var body: some View {
+        let candidates = room.coverCandidates
+        VStack(alignment: .leading, spacing: 8) {
+            Color.gray.opacity(0.14).aspectRatio(16 / 10, contentMode: .fit).overlay {
+                CachedRemoteImage(
+                    url: coverThumbnail(candidates.first), fallbackURL: coverThumbnail(candidates.dropFirst().first),
+                    targetPixelSize: 420, animatesAppearance: false) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    coverFallbackPlaceholder
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            }.videoCardBorderedCover(cornerRadius: 16)
+            VStack(alignment: .leading, spacing: 5) {
+                StableVideoTitleText(title, style: .homeCompact).frame(
+                    minHeight: StableVideoTitleText.minimumTwoLineHeight(
+                        for: .homeCompact, dynamicTypeSize: dynamicTypeSize), alignment: .topLeading
+                ).frame(maxWidth: .infinity, alignment: .leading)
+                Text(anchorName).appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                    .foregroundStyle(CommentPalette.authorName).lineLimit(1)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.bottom, 10)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)
+            .contentShape(Rectangle()).accessibilityElement(children: .combine)
+            .accessibilityLabel("\(title)，\(anchorName)")
+    }
+    @ViewBuilder private var coverFallbackPlaceholder: some View {
+        let base = Color.gray.opacity(0.14).overlay {
+            Image(systemName: "play.tv").font(.title3).foregroundStyle(.secondary)
+        }
+        if let avatarFallbackURL {
+            CachedRemoteImage(url: avatarFallbackURL, targetPixelSize: 420, animatesAppearance: false) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                base
+            }
+        } else { base }
     }
 }

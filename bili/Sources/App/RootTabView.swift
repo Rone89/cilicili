@@ -45,29 +45,22 @@ struct RootTabView: View {
     let startUploaderMID = Self.argumentInt(after: "--start-uploader-mid")
     var body: some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        let resolvedContentScheme =
+            rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
         return rootTabBar.onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
             let idiom = UIDevice.current.userInterfaceIdiom
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
-            let isDuoUnfolded: Bool = {
-                if AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(containerSize: proxy.size, userInterfaceIdiom: idiom)
-                { return true }
-                if let window {
-                    return AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                        containerSize: window.bounds.size, userInterfaceIdiom: window.traitCollection.userInterfaceIdiom
-                    )
-                }
-                return false
-            }()
+            let isDuoUnfolded =
+                AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(containerSize: proxy.size, userInterfaceIdiom: idiom)
+                || (window.map {
+                    AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                        containerSize: $0.bounds.size, userInterfaceIdiom: $0.traitCollection.userInterfaceIdiom)
+                } ?? false)
             let restrictsHomeLayout =
                 AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
                     containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, userInterfaceIdiom: idiom)
                 || AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(for: window)
-            let activeSize: CGSize = {
-                if let windowSize = window?.bounds.size, windowSize.width > 0, windowSize.height > 0 {
-                    return windowSize
-                }
-                return proxy.size
-            }()
+            let activeSize = (window?.bounds.size).flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? proxy.size
             return RootDisplayLayoutTraits(
                 isDuoUnfoldedInnerDisplay: isDuoUnfolded, restrictsHomeFeedLayoutToAdaptiveGrid: restrictsHomeLayout,
                 isLandscape: activeSize.width > activeSize.height)
@@ -108,10 +101,7 @@ struct RootTabView: View {
                     openAppURL(url)
                     return .handled
                 }
-            ).environment(
-                \.colorScheme,
-                rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
-            ).preferredColorScheme(
+            ).environment(\.colorScheme, resolvedContentScheme).preferredColorScheme(
                 usesVideoStatusBarContrast ? .dark : rootSettings.appearanceMode.preferredColorScheme
             ).onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { active in
                 let resolvedAppearance = runtimeSettings.appearanceMode.preferredColorScheme ?? systemColorScheme
@@ -120,8 +110,9 @@ struct RootTabView: View {
                 videoContentColorScheme = effectiveActive ? systemColorScheme : nil
                 usesVideoStatusBarContrast = effectiveActive
             }.onChange(of: systemColorScheme) { _, newScheme in
-                let resolvedAppearance = runtimeSettings.appearanceMode.preferredColorScheme ?? newScheme
-                if resolvedAppearance == .dark, usesVideoStatusBarContrast {
+                if (runtimeSettings.appearanceMode.preferredColorScheme ?? newScheme) == .dark,
+                    usesVideoStatusBarContrast
+                {
                     videoContentColorScheme = nil
                     usesVideoStatusBarContrast = false
                 }
@@ -135,19 +126,15 @@ struct RootTabView: View {
                         in: UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene)
                 }
             }.task {
-                // Let the initial tab hierarchy commit a frame before configuring
-                // nonessential feature holders and startup maintenance. Otherwise a
-                // cold launch can present only the window background while this
-                // work occupies the main actor.
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 runtimeSettings.bind(dependencies.libraryStore)
                 AppIconController.apply(runtimeSettings.appIconPreference)
-                PictureInPictureRestoreCoordinator.shared.restoreHandler = { video in
-                    await restoreVideoPlaybackUIForPictureInPicture(video)
+                PictureInPictureRestoreCoordinator.shared.restoreHandler = {
+                    await restoreVideoPlaybackUIForPictureInPicture($0)
                 }
-                PictureInPictureRestoreCoordinator.shared.restoreLiveRoomHandler = { room in
-                    await restoreLiveRoomPlaybackUIForPictureInPicture(room)
+                PictureInPictureRestoreCoordinator.shared.restoreLiveRoomHandler = {
+                    await restoreLiveRoomPlaybackUIForPictureInPicture($0)
                 }
                 hostedRootTabs = runtimeSettings.visibleRootTabs
                 mineViewModelHolder.configure(
@@ -159,11 +146,8 @@ struct RootTabView: View {
                 openStartupLiveRoomIfNeeded()
                 openStartupUploaderIfNeeded()
                 dependencies.scheduleStartupWorkIfNeeded()
-            }.task(id: homeMessageUnreadRefreshTaskID) { await refreshHomeMessageUnreadIfNeeded() }.onChange(
-                of: runtimeSettings.visibleRootTabs
-            ) { _, tabs in
-                // Keep the mounted navigation hierarchy stable throughout settings
-                // edits; apply its new tab configuration after returning to a root.
+            }.task(id: dependencies.sessionStore.playbackCredentialVersion) { await refreshHomeMessageUnreadIfNeeded() }
+            .onChange(of: runtimeSettings.visibleRootTabs) { _, tabs in
                 guard activeRootNavigationPathIsEmpty else { return }
                 repairSelectedTabIfNeeded(visibleTabs: tabs)
                 hostedRootTabs = tabs
@@ -201,33 +185,11 @@ struct RootTabView: View {
     private var rootTabBar: some View {
         Group {
             if displayedRootTabs == [.home] {
-                // There is no tab switcher in the one-page configuration. A plain
-                // navigation stack cannot resurrect a tab bar during a pop.
                 rootTabSlot(.home)
             } else {
-                // Declare tabs with static conditional branches instead of `ForEach`:
-                // iOS 26/27 `UISearchTab` only activates the bottom TabBar morph when sibling tabs
-                // are declared statically alongside `Tab(value: .search, role: .search)`.
                 TabView(selection: tabSelection) {
-                    if displayedRootTabs.contains(.home) {
-                        Tab(AppTab.home.title, systemImage: AppTab.home.systemImage, value: AppTab.home) {
-                            rootTabSlot(.home)
-                        }
-                    }
-                    if displayedRootTabs.contains(.dynamic) {
-                        Tab(AppTab.dynamic.title, systemImage: AppTab.dynamic.systemImage, value: AppTab.dynamic) {
-                            rootTabSlot(.dynamic)
-                        }
-                    }
-                    if displayedRootTabs.contains(.live) {
-                        Tab(AppTab.live.title, systemImage: AppTab.live.systemImage, value: AppTab.live) {
-                            rootTabSlot(.live)
-                        }
-                    }
-                    if displayedRootTabs.contains(.mine) {
-                        Tab(AppTab.mine.title, systemImage: AppTab.mine.systemImage, value: AppTab.mine) {
-                            rootTabSlot(.mine)
-                        }
+                    ForEach([AppTab.home, .dynamic, .live, .mine].filter(displayedRootTabs.contains)) { tab in
+                        Tab(tab.title, systemImage: tab.systemImage, value: tab) { rootTabSlot(tab) }
                     }
                     if displayedRootTabs.contains(.search) {
                         Tab(value: AppTab.search, role: .search) {
@@ -238,13 +200,29 @@ struct RootTabView: View {
             }
         }.toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar).tint(
             runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor
-        ).tabBarMinimizeBehavior(rootTabBarMinimizeBehavior)
+        ).tabBarMinimizeBehavior(runtimeSettings.minimizesTabBarOnScroll ? .onScrollDown : .never)
     }
     private func rootTabSlot(_ tab: AppTab) -> some View {
         let page = tab == .home && isShowingHiddenRootPage ? selectedTab : tab
         return rootTabNavigationStack(
             for: page, detailPath: rootNavigationPathBinding(for: page), showsPageSwitcher: page != tab
         ).id(page)
+    }
+    private func attachRootDestinations<Content: View>(
+        to content: Content, detailPath: Binding<NavigationPath>, usesTransparentPlaybackNavigationBar: Bool,
+        navigationBarColorScheme: ColorScheme?
+    ) -> some View {
+        content.navigationDestination(for: MineOverlayRoute.self) { route in
+            RootMineNavigationDestination(
+                route: route, holder: mineViewModelHolder, libraryStore: dependencies.libraryStore,
+                sessionStore: dependencies.sessionStore, api: dependencies.api
+            ).adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive).toolbarColorScheme(
+                navigationBarColorScheme, for: .navigationBar
+            ).navigationHistoryTitle(route.navigationDisplayTitle)
+        }.videoDestinations(
+            usesTransparentNavigationBar: usesTransparentPlaybackNavigationBar,
+            navigationBarColorScheme: navigationBarColorScheme
+        ).dynamicDetailDestinations(path: detailPath, api: dependencies.api)
     }
     @ViewBuilder private func rootTabNavigationStack(
         for tab: AppTab, detailPath: Binding<NavigationPath>, showsPageSwitcher: Bool
@@ -256,90 +234,70 @@ struct RootTabView: View {
         let navigationBarColorScheme =
             rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
         NavigationStack(path: detailPath) {
-            rootTabContentWithChrome(for: tab, detailPath: detailPath).adaptiveDuoFullscreenChrome(
-                isHidden: isDuoInnerFullscreenActive
-            ).environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
-                \.showsHiddenRootPageSwitcher, showsPageSwitcher
-            ).environment(
-                \.rootHiddenPageSwitcher,
-                showsPageSwitcher && [.search, .mine].contains(tab)
-                    ? RootHiddenPageSwitcher(
-                        currentPage: tab, pages: [.home] + hiddenRootPages, onSelect: { selectRootPageFromMenu($0) })
-                    : nil
-            ).toolbarBackground(.hidden, for: .navigationBar).toolbarColorScheme(
-                navigationBarColorScheme, for: .navigationBar
-            ).navigationTitle("").navigationHistoryTitle(tab.title).toolbarTitleDisplayMode(.inline).toolbar {
-                if showsPageSwitcher && ![.search, .mine].contains(tab) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu("切换页面", systemImage: "line.3.horizontal.decrease") {
-                            ForEach([AppTab.home] + hiddenRootPages) { page in
-                                Button {
-                                    selectRootPageFromMenu(page)
-                                } label: {
-                                    Label(page.title, systemImage: page == tab ? "checkmark" : page.systemImage)
-                                }
-                            }
-                        }.labelStyle(.iconOnly).tint(.primary).accessibilityIdentifier("root.hiddenPageSwitcher")
-                    }
-                }
-            }.navigationDestination(for: MineOverlayRoute.self) { route in
-                RootMineNavigationDestination(
-                    route: route, holder: mineViewModelHolder, libraryStore: dependencies.libraryStore,
-                    sessionStore: dependencies.sessionStore, api: dependencies.api
-                ).adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive).toolbarColorScheme(
+            attachRootDestinations(
+                to: rootTabContentWithChrome(for: tab, detailPath: detailPath).adaptiveDuoFullscreenChrome(
+                    isHidden: isDuoInnerFullscreenActive
+                ).environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
+                    \.showsHiddenRootPageSwitcher, showsPageSwitcher
+                ).environment(
+                    \.rootHiddenPageSwitcher,
+                    showsPageSwitcher && [.search, .mine].contains(tab)
+                        ? RootHiddenPageSwitcher(
+                            currentPage: tab, pages: [.home] + hiddenRootPages, onSelect: { selectRootPageFromMenu($0) }
+                        ) : nil
+                ).toolbarBackground(.hidden, for: .navigationBar).toolbarColorScheme(
                     navigationBarColorScheme, for: .navigationBar
-                ).navigationHistoryTitle(route.navigationDisplayTitle)
-            }.videoDestinations(
-                usesTransparentNavigationBar: usesTransparentPlaybackNavigationBar,
-                navigationBarColorScheme: navigationBarColorScheme
-            ).dynamicDetailDestinations(path: detailPath, api: dependencies.api)
+                ).navigationTitle("").navigationHistoryTitle(tab.title).toolbarTitleDisplayMode(.inline).toolbar {
+                    if showsPageSwitcher && ![.search, .mine].contains(tab) {
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu("切换页面", systemImage: "line.3.horizontal.decrease") {
+                                ForEach([AppTab.home] + hiddenRootPages) { page in
+                                    Button {
+                                        selectRootPageFromMenu(page)
+                                    } label: {
+                                        Label(page.title, systemImage: page == tab ? "checkmark" : page.systemImage)
+                                    }
+                                }
+                            }.labelStyle(.iconOnly).tint(.primary).accessibilityIdentifier("root.hiddenPageSwitcher")
+                        }
+                    }
+                }, detailPath: detailPath, usesTransparentPlaybackNavigationBar: usesTransparentPlaybackNavigationBar,
+                navigationBarColorScheme: navigationBarColorScheme)
         }.coordinatesRootTabBarTransitions(
             isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
             onRootTabTap: selectedTab == tab ? { tabSelection.wrappedValue = showsPageSwitcher ? .home : tab } : nil,
             capturesSelectedTabTap: showsPageSwitcher, isSearchTab: false
-        ).navigationHistoryStack(path: detailPath, rootTitle: tab.title)
-            // Configure the native scrolling boundary without adding an overlay or changing safe areas.
-            .nativeBottomScrollEdgeBlur()
+        ).navigationHistoryStack(path: detailPath, rootTitle: tab.title).nativeBottomScrollEdgeBlur()
     }
-    /// Dedicated root `NavigationStack` for `Tab(value: .search, role: .search)`.
-    /// Keeps `.searchable` unconditional, directly after the navigation bar chrome and before
-    /// `navigationDestination`, so iOS 26/27 `UISearchTab` automatically activates and morphs
-    /// the bottom TabBar into the integrated Liquid Glass search field.
     private func searchRootTabNavigationStack(detailPath: Binding<NavigationPath>) -> some View {
         let navigationBarColorScheme =
             runtimeSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
         return NavigationStack(path: detailPath) {
-            SearchView(
-                holder: searchViewModelHolder, accessoryStore: searchBottomAccessoryStore,
-                searchText: rootSearchQueryBinding, isSearchFocused: $isRootSearchFocused,
-                activationRequestID: rootSearchActivationRequestID, usesTabBarSearchIntegration: true,
-                onSubmit: submitRootSearch
-            ).environment(\.isRootTabContent, true).adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive)
-                .environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
+            attachRootDestinations(
+                to: SearchView(
+                    holder: searchViewModelHolder, accessoryStore: searchBottomAccessoryStore,
+                    searchText: rootSearchQueryBinding, isSearchFocused: $isRootSearchFocused,
+                    activationRequestID: rootSearchActivationRequestID, usesTabBarSearchIntegration: true,
+                    onSubmit: submitRootSearch
+                ).environment(\.isRootTabContent, true).adaptiveDuoFullscreenChrome(
+                    isHidden: isDuoInnerFullscreenActive
+                ).environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
                     \.showsHiddenRootPageSwitcher, false
                 ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)
-                .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationTitle("")
-                .navigationHistoryTitle(AppTab.search.title).toolbarTitleDisplayMode(.inline).searchable(
-                    text: rootSearchQueryBinding, prompt: searchViewModelHolder.viewModel?.searchPrompt ?? "搜索"
-                ).searchPresentationToolbarBehavior(.avoidHidingContent).searchFocused($isRootSearchFocused).onSubmit(
-                    of: .search
-                ) {
-                    isRootSearchFocused = false
-                    submitRootSearch()
-                }.navigationDestination(for: MineOverlayRoute.self) { route in
-                    RootMineNavigationDestination(
-                        route: route, holder: mineViewModelHolder, libraryStore: dependencies.libraryStore,
-                        sessionStore: dependencies.sessionStore, api: dependencies.api
-                    ).adaptiveDuoFullscreenChrome(isHidden: isDuoInnerFullscreenActive).toolbarColorScheme(
-                        navigationBarColorScheme, for: .navigationBar
-                    ).navigationHistoryTitle(route.navigationDisplayTitle)
-                }.videoDestinations(
-                    usesTransparentNavigationBar: true, navigationBarColorScheme: navigationBarColorScheme
-                ).dynamicDetailDestinations(path: detailPath, api: dependencies.api).coordinatesRootTabBarTransitions(
-                    isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
-                    onRootTabTap: selectedTab == .search ? { tabSelection.wrappedValue = .search } : nil,
-                    capturesSelectedTabTap: false, isSearchTab: false)
+                    .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationTitle("")
+                    .navigationHistoryTitle(AppTab.search.title).toolbarTitleDisplayMode(.inline).searchable(
+                        text: rootSearchQueryBinding, prompt: searchViewModelHolder.viewModel?.searchPrompt ?? "搜索"
+                    ).searchPresentationToolbarBehavior(.avoidHidingContent).searchFocused($isRootSearchFocused)
+                    .onSubmit(of: .search) {
+                        isRootSearchFocused = false
+                        submitRootSearch()
+                    }, detailPath: detailPath, usesTransparentPlaybackNavigationBar: true,
+                navigationBarColorScheme: navigationBarColorScheme
+            ).coordinatesRootTabBarTransitions(
+                isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
+                onRootTabTap: selectedTab == .search ? { tabSelection.wrappedValue = .search } : nil,
+                capturesSelectedTabTap: false, isSearchTab: false)
         }.navigationHistoryStack(path: detailPath, rootTitle: AppTab.search.title).nativeBottomScrollEdgeBlur()
     }
     @ViewBuilder private func rootTabContentWithChrome(for tab: AppTab, detailPath: Binding<NavigationPath>)
@@ -356,15 +314,34 @@ struct RootTabView: View {
                                 let mid = user.mid, mid > 0
                             {
                                 openVideoOwnerRoute(VideoOwner(mid: mid, name: user.uname ?? "", face: user.face))
-                            } else { openMineOverlayRoute(.accountManagement) }
+                            } else {
+                                openMineOverlayRoute(.accountManagement)
+                            }
                         }, onOpenMessages: { openMineOverlayRoute(.accountMessages) },
                         onOpenRootPage: selectRootPageFromMenu))
-            } else { rootTabContent(for: tab, detailPath: detailPath) }
+            } else {
+                rootTabContent(for: tab, detailPath: detailPath)
+            }
         }.environment(\.isRootTabContent, true)
     }
     @ViewBuilder private func rootTabContent(for tab: AppTab, detailPath: Binding<NavigationPath>) -> some View {
         switch tab {
-        case .home: homePage(detailPath: detailPath)
+        case .home:
+            if let viewModel = homeViewModelHolder.viewModel {
+                HomeView(
+                    viewModel: viewModel, detailPath: detailPath, showsLiveFeed: $showsHomeLiveFeed,
+                    actionStore: homeActionStore,
+                    launchConfiguration: HomeFeedLaunchConfiguration(
+                        autoOpenDetail: shouldAutoOpenDetail, startVideo: startBVID.map(Self.seedVideo),
+                        onVideoSelect: openVideo))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
+                    .toolbarVisibility(.hidden, for: .navigationBar).task {
+                        homeViewModelHolder.configure(
+                            api: dependencies.api, libraryStore: dependencies.libraryStore,
+                            sessionStore: dependencies.sessionStore, initialMode: .recommend)
+                    }
+            }
         case .dynamic: DynamicView()
         case .live: LiveView()
         case .mine:
@@ -379,30 +356,10 @@ struct RootTabView: View {
                 usesTabBarSearchIntegration: displayedRootTabs.contains(.search), onSubmit: submitRootSearch)
         }
     }
-    private var rootTabBarMinimizeBehavior: TabBarMinimizeBehavior {
-        return runtimeSettings.minimizesTabBarOnScroll ? .onScrollDown : .never
-    }
     private func cancelMediaWarmupsIfEnvironmentConstrained() {
         let environment = PlaybackEnvironment.current
         guard environment.shouldPreferConservativePlayback || environment.isThermallyElevated else { return }
         Task { await VideoPreloadCenter.shared.cancelMediaWarmups(clearCache: false) }
-    }
-    @ViewBuilder private func homePage(detailPath: Binding<NavigationPath>) -> some View {
-        if let viewModel = homeViewModelHolder.viewModel {
-            HomeView(
-                viewModel: viewModel, detailPath: detailPath, showsLiveFeed: $showsHomeLiveFeed,
-                actionStore: homeActionStore,
-                launchConfiguration: HomeFeedLaunchConfiguration(
-                    autoOpenDetail: shouldAutoOpenDetail, startVideo: startBVID.map(Self.seedVideo),
-                    onVideoSelect: openVideo))
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
-                .toolbarVisibility(.hidden, for: .navigationBar).task {
-                    homeViewModelHolder.configure(
-                        api: dependencies.api, libraryStore: dependencies.libraryStore,
-                        sessionStore: dependencies.sessionStore, initialMode: .recommend)
-                }
-        }
     }
     private var rootSearchQueryBinding: Binding<String> {
         Binding(
@@ -420,7 +377,9 @@ struct RootTabView: View {
         if !rootSearchQueryBuffer.isEmpty, viewModel.query != rootSearchQueryBuffer {
             viewModel.query = rootSearchQueryBuffer
             viewModel.queryChanged()
-        } else { rootSearchQueryBuffer = viewModel.query }
+        } else {
+            rootSearchQueryBuffer = viewModel.query
+        }
     }
     private func submitRootSearch() {
         guard let viewModel = searchViewModelHolder.viewModel else { return }
@@ -432,24 +391,15 @@ struct RootTabView: View {
     var activeRootNavigationPathIsEmpty: Bool { activeRootNavigationPath.wrappedValue.isEmpty }
     var activeRootNavigationPathCount: Int { activeRootNavigationPath.wrappedValue.count }
     func appendActiveRootRoute<Route: Hashable>(_ route: Route) { activeRootNavigationPath.wrappedValue.append(route) }
-    func replaceActiveRootNavigationPath(with path: NavigationPath) { activeRootNavigationPath.wrappedValue = path }
-    func removeLastRootRoute() {
-        let path = activeRootNavigationPath
-        guard !path.wrappedValue.isEmpty else { return }
-        path.wrappedValue.removeLast()
-    }
     private var activeRootNavigationPath: Binding<NavigationPath> { rootNavigationPathBinding(for: selectedTab) }
     private func rootNavigationPathBinding(for tab: AppTab) -> Binding<NavigationPath> {
         switch tab {
-        case .home: return $homeNavigationPath
-        case .search: return $searchNavigationPath
-        case .dynamic: return $dynamicNavigationPath
-        case .live: return $liveNavigationPath
-        case .mine: return $mineNavigationPath
+        case .home: $homeNavigationPath
+        case .search: $searchNavigationPath
+        case .dynamic: $dynamicNavigationPath
+        case .live: $liveNavigationPath
+        case .mine: $mineNavigationPath
         }
-    }
-    private var homeMessageUnreadRefreshTaskID: HomeMessageUnreadRefreshTaskID {
-        HomeMessageUnreadRefreshTaskID(credentialVersion: dependencies.sessionStore.playbackCredentialVersion)
     }
     private func refreshHomeMessageUnreadIfNeeded() async {
         mineViewModelHolder.configure(
@@ -460,9 +410,133 @@ struct RootTabView: View {
         else { return }
         await accountMessageViewModel.refreshUnread()
     }
+    var shouldAutoOpenDetail: Bool { !didConsumeStartupVideo && shouldStartDetail && startBVID == nil }
+    func openStartupVideoIfNeeded() {
+        if !didConsumeStartupVideo, let startBVID { openVideo(Self.seedVideo(bvid: startBVID)) }
+    }
+    func openStartupLiveRoomIfNeeded() {
+        guard !didConsumeStartupLiveRoom, let startLiveRoomID else { return }
+        didConsumeStartupLiveRoom = true
+        DispatchQueue.main.async { openLiveRoomFromLink(Self.seedLiveRoom(roomID: startLiveRoomID)) }
+    }
+    func openStartupUploaderIfNeeded() {
+        guard !didConsumeStartupUploader, let startUploaderMID, startUploaderMID > 0 else { return }
+        didConsumeStartupUploader = true
+        selectAvailableRootTab(.home)
+        DispatchQueue.main.async { openVideoOwnerRoute(Self.seedUploader(mid: startUploaderMID)) }
+    }
+    func openAppURL(_ url: URL) {
+        guard AppLinkRouter.canHandle(url) else { return }
+        Task { @MainActor in routeAppLinkDestination(await AppLinkRouter.destination(for: url, api: dependencies.api)) }
+    }
+    func routeAppLinkDestination(_ destination: AppLinkDestination) {
+        switch destination {
+        case .video(let video): openVideo(video)
+        case .videoComment(let route): openVideoComment(route)
+        case .liveRoom(let room): openLiveRoomFromLink(room)
+        case .user(let owner): openVideoOwnerRoute(owner)
+        case .article(let route): pushRootRoute(route)
+        case .browser(let url): inAppBrowserItem = InAppBrowserItem(url: url)
+        }
+    }
+    func openPgcSeasonRoute(_ route: PgcSeasonRoute) { pushRootRoute(route) }
+    func openVideoOwnerRoute(_ owner: VideoOwner) { if owner.mid > 0 { pushRootRoute(owner) } }
+    private func pushRootRoute<Route: Hashable>(_ route: Route) {
+        AppOrientationLock.restorePortrait()
+        withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(route) }
+    }
+    func openLiveRoomFromLink(_ room: LiveRoom) {
+        showsHomeLiveFeed = true
+        selectAvailableRootTab(.home)
+        openLiveRoom(room)
+    }
+    func openLiveRoom(_ room: LiveRoom) {
+        AppOrientationLock.restorePortrait()
+        SystemMiniPlayerCoordinator.shared.prepareForOpeningLiveRoom(room)
+        if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.stopActivePlayback() }
+        withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(room) }
+    }
+    func openMineOverlayRoute(_ route: MineOverlayRoute) {
+        withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(route) }
+    }
+    func openVideo(_ video: VideoItem) { openVideoPayload(video: video, route: video, traceSource: "openVideo") }
+    func openVideoComment(_ route: VideoCommentRoute) {
+        openVideoPayload(video: route.video, route: route, traceSource: "openVideoComment")
+    }
+    private func openVideoPayload<Route: Hashable>(video: VideoItem, route: Route, traceSource: String) {
+        AppOrientationLock.restorePortrait()
+        SystemMiniPlayerCoordinator.shared.prepareForOpeningVideo(video)
+        PlayerMetricsLog.record(.routeOpen, metricsID: video.bvid, title: video.title)
+        if dependencies.libraryStore.videoDetailNavigationLatencyDiagnosticsEnabled {
+            PlaybackDetailPerformanceMonitor.shared.beginNavigation(
+                to: .video(video),
+                detail: "source=\(traceSource) \(VideoDetailFormalPerformancePolicy.navigationTraceDetail)")
+        }
+        if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) { beginPlaybackPreload(for: video) }
+        if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.pauseActivePlaybackForNavigation() }
+        let opensFromStartup = shouldStartDetail && !didConsumeStartupVideo
+        didConsumeStartupVideo = true
+        let push = { appendActiveRootRoute(route) }
+        if opensFromStartup {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction, push)
+        } else {
+            withAnimation(.smooth(duration: 0.30), push)
+        }
+    }
+    func beginPlaybackPreload(for video: VideoItem) {
+        guard !video.bvid.isEmpty, !video.bvid.hasPrefix("av"), !video.isPGCEpisode,
+            recentPlaybackPreloadGate.shouldBeginPreload(for: video.bvid)
+        else { return }
+        let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
+        let cdnPreference = dependencies.libraryStore.effectivePlaybackCDNPreference
+        let api = dependencies.api
+        let allowsCloudHistoryPrefetch =
+            video.aid.map { $0 > 0 } == true && !dependencies.libraryStore.incognitoModeEnabled
+        Task.detached(priority: .userInitiated) {
+            await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+            await VideoPreloadCenter.shared.prioritizePlayback(for: video)
+            if allowsCloudHistoryPrefetch, let aid = video.aid {
+                await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
+            }
+            await VideoPreloadCenter.shared.preloadPlayInfo(
+                video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                priority: .userInitiated, warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0,
+                preloadSource: "manual")
+        }
+    }
+    func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {
+        didConsumeStartupLiveRoom = true
+        let released = await restorePictureInPictureRoute(room, maxAttempts: 35) {
+            !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
+        }
+        return released && !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
+    }
+    func restoreVideoPlaybackUIForPictureInPicture(_ video: VideoItem) async -> Bool {
+        if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) { beginPlaybackPreload(for: video) }
+        didConsumeStartupVideo = true
+        return await restorePictureInPictureRoute(video, maxAttempts: 25) {
+            !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video)
+        }
+    }
+    private func restorePictureInPictureRoute<Route: Hashable>(
+        _ route: Route, maxAttempts: Int, isSessionReleased: () -> Bool
+    ) async -> Bool {
+        AppOrientationLock.restorePortrait()
+        let targetCount = activeRootNavigationPathCount + 1
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { appendActiveRootRoute(route) }
+        for _ in 0..<maxAttempts {
+            await Task.yield()
+            if activeRootNavigationPathCount >= targetCount, isSessionReleased() { break }
+            try? await Task.sleep(nanoseconds: 12_000_000)
+        }
+        return activeRootNavigationPathCount >= targetCount
+    }
 }
-
-private struct HomeMessageUnreadRefreshTaskID: Hashable { let credentialVersion: Int }
 
 @MainActor final class RecentPlaybackPreloadGate {
     private var recentTimes: [String: Date] = [:]

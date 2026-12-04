@@ -1,0 +1,678 @@
+import Combine
+import Foundation
+import SwiftUI
+
+struct VideoDetailPageSelectorRenderSnapshot: Equatable {
+    var pages: [VideoPage] = []
+    var coverDisplay: VideoCardDisplayModel?
+    var selectedCID: Int?
+    var pageCountText = "0P"
+    var shouldShowPageSelector: Bool { pages.count > 1 }
+    init() {}
+    init(playback: VideoDetailPlaybackRenderSnapshot) {
+        pages = playback.pages
+        coverDisplay = playback.coverDisplay
+        selectedCID = playback.selectedCID
+        pageCountText = "\(playback.pages.count)P"
+    }
+}
+
+@MainActor final class VideoDetailPageSelectorRenderStore: ObservableObject {
+    @Published private var snapshot = VideoDetailPageSelectorRenderSnapshot()
+    private var deferredSnapshot = VideoDetailDeferredValue<VideoDetailPageSelectorRenderSnapshot>()
+    var pages: [VideoPage] { snapshot.pages }
+    var coverDisplay: VideoCardDisplayModel? { snapshot.coverDisplay }
+    var selectedCID: Int? { snapshot.selectedCID }
+    var pageCountText: String { snapshot.pageCountText }
+    var shouldShowPageSelector: Bool { snapshot.shouldShowPageSelector }
+    func update(_ next: VideoDetailPageSelectorRenderSnapshot) {
+        guard let next = deferredSnapshot.submit(next, current: snapshot, isEquivalent: ==) else { return }
+        snapshot = next
+    }
+    func setUpdatesDeferred(_ deferred: Bool) {
+        guard let pending = deferredSnapshot.setDeferred(deferred), pending != snapshot else { return }
+        snapshot = pending
+    }
+}
+
+struct VideoDetailCompactSelectionItem: Identifiable, Equatable {
+    let id: Int
+    let displayTitle: String
+    let numberLabel, durationText, badgeText, coverURLString: String?
+    let isSelected, isSelectable: Bool
+    let selectVideo: VideoItem?
+}
+
+extension VideoDetailCompactSelectionItem {
+    init(page: VideoPage, isSelected: Bool, fallbackCoverURL: String?) {
+        let number = "P\(page.page ?? 1)"
+        let part = page.part?.trimmedNonEmpty ?? ""
+        self.init(
+            id: page.cid, displayTitle: part.isEmpty ? number : part, numberLabel: number,
+            durationText: page.duration.map(BiliFormatters.duration), badgeText: nil, coverURLString: fallbackCoverURL,
+            isSelected: isSelected, isSelectable: true, selectVideo: nil)
+    }
+    init(ugcSeasonEpisode episode: UgcSeasonEpisode, season: UgcSeason, isSelected: Bool) {
+        let video = episode.videoItem(in: season)
+        let title = episode.displayTitle
+        self.init(
+            id: episode.id ?? episode.cid ?? episode.aid ?? 0, displayTitle: title.isEmpty ? "合集视频" : title,
+            numberLabel: nil, durationText: episode.durationSeconds.map(BiliFormatters.duration), badgeText: nil,
+            coverURLString: episode.resolvedCover ?? season.normalizedCover, isSelected: isSelected,
+            isSelectable: video != nil, selectVideo: video)
+    }
+    init(episode: PgcEpisode, season: PgcSeasonInfo, isSelected: Bool) {
+        let video = episode.videoItem(in: season)
+        let cover =
+            episode.cover?.trimmedNonEmpty?.normalizedBiliURL() ?? season.cover?.trimmedNonEmpty?.normalizedBiliURL()
+        let selectable = video != nil && cover != nil
+        self.init(
+            id: episode.id, displayTitle: episode.displayTitle, numberLabel: nil,
+            durationText: episode.durationSeconds.map(BiliFormatters.duration),
+            badgeText: episode.badge?.trimmedNonEmpty, coverURLString: cover, isSelected: isSelected,
+            isSelectable: selectable, selectVideo: selectable ? video : nil)
+    }
+}
+
+struct VideoDetailCompactEntryButton: View {
+    let sectionTitle, countUnit: String
+    let items: [VideoDetailCompactSelectionItem]
+    let accessibilityIdentifier: String
+    @Binding var showsSheet: Bool
+    private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    private var currentItem: VideoDetailCompactSelectionItem? { items.first { $0.isSelected } ?? items.first }
+    var body: some View {
+        Button {
+            showsSheet = true
+        } label: {
+            HStack(spacing: 8) {
+                Text(sectionTitle).appTypography(.videoDetailMetaAuthor, fallback: .footnote.weight(.semibold))
+                    .foregroundStyle(CommentPalette.authorName)
+                Circle().fill(CommentPalette.tertiaryMeta).frame(width: 3, height: 3).accessibilityHidden(true)
+                Text(currentText).appTypography(.videoDetailEntryValue, fallback: .subheadline.weight(.medium))
+                    .foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 8)
+                Text("共 \(items.count) \(countUnit)").appTypography(.commentMeta, fallback: .caption).monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
+                    CommentPalette.tertiaryMeta
+                ).accessibilityHidden(true)
+            }.padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).background(
+                VideoDetailTheme.surface, in: shape
+            ).contentShape(shape)
+        }.buttonStyle(.plain).accessibilityLabel(accessibilityText).accessibilityHint("点按查看全部\(sectionTitle)")
+            .accessibilityIdentifier(accessibilityIdentifier)
+    }
+    private var currentText: String {
+        guard let current = currentItem else { return "" }
+        guard let numberLabel = current.numberLabel, current.displayTitle != numberLabel else {
+            return current.displayTitle
+        }
+        return "\(numberLabel) · \(current.displayTitle)"
+    }
+    private var accessibilityText: String {
+        guard let current = currentItem else { return sectionTitle }
+        let numberPart = current.numberLabel.map { "\($0) " } ?? ""
+        return "\(sectionTitle)，当前 \(numberPart)\(current.displayTitle)，共 \(items.count) \(countUnit)"
+    }
+}
+
+struct VideoDetailCompactSelectionSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
+    @Environment(\.videoDetailBelowPlayerSheetMaxHeight) private var belowPlayerMaxHeight
+    @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let sectionTitle: String
+    let items: [VideoDetailCompactSelectionItem]
+    let selectItem: (VideoDetailCompactSelectionItem) -> Void
+    @State private var isReverseOrder = false
+    private var displayedItems: [VideoDetailCompactSelectionItem] { isReverseOrder ? items.reversed() : items }
+    private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
+    var body: some View {
+        Group {
+            if splitSheetDismiss != nil {
+                selectionScrollView.scrollContentBackground(.hidden).background(.clear).frame(
+                    maxWidth: .infinity, maxHeight: .infinity
+                ).safeAreaInset(edge: .top, spacing: 0) { inlineSplitHeader }.softTopScrollEdgeContainer().background(
+                    .clear)
+            } else {
+                let policy = VideoDetailSheetHeightPolicy.compactSelectionDetents(
+                    itemCount: items.count,
+                    belowVideoMaxHeight: belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight,
+                    containerHeight: UIScreen.main.bounds.height)
+                NavigationStack {
+                    selectionScrollView.hiddenInlineNavigationTitle().nativeTopScrollEdgeEffect()
+                        .scrollContentBackground(.hidden).background(.clear).toolbar {
+                            ToolbarItem(placement: .topBarLeading) { closeToolbarButton }
+                            ToolbarItem(placement: .topBarTrailing) { reverseOrderToolbarButton }
+                        }
+                }.softTopScrollEdgeContainer().presentationDetents(policy.detents).presentationContentInteraction(
+                    .scrolls
+                ).presentationDragIndicator(.visible).presentationBackground(.clear)
+            }
+        }.accessibilityIdentifier("video.detail.pageSheet")
+    }
+    private var inlineSplitHeader: some View {
+        HStack(spacing: 12) {
+            closeToolbarButton.frame(width: 36, height: 36).glassEffect(.regular.interactive(), in: .circle)
+            Text(sectionTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).frame(
+                maxWidth: .infinity)
+            reverseOrderToolbarButton.frame(width: 36, height: 36).glassEffect(.regular.interactive(), in: .circle)
+        }.padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding).padding(
+            .top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding
+        ).padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
+    }
+    private var selectionScrollView: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(displayedItems.enumerated()), id: \.element.id) { index, item in
+                    selectionRow(item)
+                    if index < displayedItems.count - 1 { Divider() }
+                }
+            }.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 18)
+        }
+    }
+    private func selectionRow(_ item: VideoDetailCompactSelectionItem) -> some View {
+        let rowLabel =
+            (item.numberLabel != nil && item.numberLabel != item.displayTitle)
+            ? "\(item.numberLabel!) \(item.displayTitle)" : item.displayTitle
+        return Button {
+            guard item.isSelectable else { return }
+            closeSheet()
+            if !item.isSelected { selectItem(item) }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                rowCover(item.coverURLString).frame(width: 108, height: 61).clipShape(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.displayTitle).appTypography(
+                        .videoDetailEntryValue, fallback: .subheadline.weight(.medium)
+                    ).fontWeight(item.isSelected ? .semibold : .medium).foregroundStyle(
+                        item.isSelected ? appTintColor : Color.primary
+                    ).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        if item.isSelected {
+                            HStack(spacing: 3) {
+                                Image(systemName: "waveform").font(.caption2.weight(.semibold))
+                                Text("正在播放")
+                            }
+                        }
+                        if let numberLabel = item.numberLabel, numberLabel != item.displayTitle { Text(numberLabel) }
+                        if let durationText = item.durationText { Text(durationText) }
+                        if let badgeText = item.badgeText, !badgeText.isEmpty { SearchSoftPill(badgeText) }
+                    }.appTypography(.commentMeta, fallback: .caption).monospacedDigit().foregroundStyle(
+                        item.isSelected ? appTintColor.opacity(0.82) : CommentPalette.secondaryMeta
+                    ).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 10).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).background(
+                item.isSelected ? appTintColor.opacity(0.10) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            ).contentShape(Rectangle())
+        }.buttonStyle(.plain).opacity(item.isSelectable ? 1 : 0.55).accessibilityLabel(rowLabel).accessibilityValue(
+            item.isSelected ? "当前播放" : (item.isSelectable ? "" : "暂不可播放"))
+    }
+    @ViewBuilder private func rowCover(_ urlString: String?) -> some View {
+        if let normalized = urlString?.normalizedBiliURL(), let fallbackURL = URL(string: normalized) {
+            let thumbnailURL = URL(string: normalized.biliCoverThumbnailURL(width: 320, height: 180)) ?? fallbackURL
+            CachedRemoteImage(
+                url: thumbnailURL, fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL, targetPixelSize: 320,
+                animatesAppearance: false
+            ) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                BiliMediaPlaceholder(style: .video, iconSize: 16)
+            }
+        } else {
+            BiliMediaPlaceholder(style: .video, iconSize: 16)
+        }
+    }
+    private var closeToolbarButton: some View {
+        Button(action: closeSheet) {
+            Image(systemName: "chevron.down").font(.body.weight(.semibold)).foregroundStyle(.secondary)
+        }.buttonStyle(.plain).tint(.secondary).accessibilityLabel("关闭").accessibilityIdentifier(
+            "video.detail.pageSheet.close")
+    }
+    private var reverseOrderToolbarButton: some View {
+        Button {
+            withAnimation(.smooth(duration: 0.2)) { isReverseOrder.toggle() }
+        } label: {
+            Image(systemName: isReverseOrder ? "arrow.down" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(
+                .secondary)
+        }.buttonStyle(.plain).tint(.secondary).accessibilityLabel(isReverseOrder ? "正序" : "倒序").accessibilityIdentifier(
+            "video.detail.pageSheet.order")
+    }
+}
+
+private struct VideoDetailCompactEntryWithSheet: View {
+    @Environment(\.videoDetailSplitColumnOverlay) private var splitOverlay
+    let sectionTitle, sheetTitle, countUnit: String
+    let items: [VideoDetailCompactSelectionItem]
+    let accessibilityIdentifier: String
+    let selectItem: (VideoDetailCompactSelectionItem) -> Void
+    @State private var isSheetPresented = false
+    var body: some View {
+        VideoDetailCompactEntryButton(
+            sectionTitle: sectionTitle, countUnit: countUnit, items: items,
+            accessibilityIdentifier: accessibilityIdentifier,
+            showsSheet: Binding(
+                get: { isSheetPresented },
+                set: { shouldShow in
+                    if shouldShow, let splitOverlay, splitOverlay.isSplitColumnMode {
+                        splitOverlay.selectionSheet = VideoDetailSplitSelectionSheetPayload(
+                            sectionTitle: sheetTitle, items: items, selectItem: selectItem)
+                        isSheetPresented = false
+                    } else {
+                        isSheetPresented = shouldShow
+                    }
+                })
+        ).sheet(isPresented: $isSheetPresented) {
+            VideoDetailCompactSelectionSheet(sectionTitle: sheetTitle, items: items, selectItem: selectItem)
+        }
+    }
+}
+
+struct VideoDetailPageMenu: View {
+    @ObservedObject var store: VideoDetailPageSelectorRenderStore
+    let selectPage: (VideoPage) -> Void
+    var body: some View {
+        if store.shouldShowPageSelector {
+            let items = store.pages.map { page in
+                VideoDetailCompactSelectionItem(
+                    page: page, isSelected: page.cid == store.selectedCID,
+                    fallbackCoverURL: store.coverDisplay?.sourceCoverURL?.absoluteString)
+            }
+            VideoDetailCompactEntryWithSheet(
+                sectionTitle: "分P", sheetTitle: "全部分P", countUnit: "P", items: items,
+                accessibilityIdentifier: "video.detail.pageMenu.compact"
+            ) { item in if let page = store.pages.first(where: { $0.cid == item.id }) { selectPage(page) } }
+        }
+    }
+}
+
+struct VideoDetailUgcSeasonSection: View {
+    let season: UgcSeason?
+    let detail: VideoItem
+    let selectEpisode: (VideoItem) -> Void
+    var body: some View {
+        if let season, season.episodes.count > 1 {
+            let items = season.episodes.map { episode in
+                VideoDetailCompactSelectionItem(
+                    ugcSeasonEpisode: episode, season: season, isSelected: episode.matches(detail: detail))
+            }
+            VideoDetailCompactEntryWithSheet(
+                sectionTitle: "合集", sheetTitle: "全部合集", countUnit: "个", items: items,
+                accessibilityIdentifier: "video.detail.seasonMenu.compact"
+            ) { item in if let video = item.selectVideo { selectEpisode(video) } }
+        }
+    }
+}
+
+extension UgcSeasonEpisode { func matches(detail: VideoItem) -> Bool { bvid == detail.bvid } }
+
+struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let detail: VideoItem
+    let api: BiliAPIClient
+    var defaultExpandDescription: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    let selectEpisode: (VideoItem) -> Void
+    @ViewBuilder let actionContent: () -> ActionContent
+    @State private var season: PgcSeasonInfo?
+    @State private var state: LoadingState = .idle
+    private var resolvedEpisodeID: Int? { detail.pgcEpisodeID ?? detail.bvid.pgcRouteEpisodeID }
+    var body: some View {
+        Group {
+            if let season {
+                VStack(alignment: .leading, spacing: 18) {
+                    VideoDetailPgcSeasonInfoBlock(
+                        season: season, detail: detail, defaultExpanded: defaultExpandDescription)
+                    actionContent()
+                    if season.selectableEpisodes.count > 1 {
+                        let items = season.selectableEpisodes.map { episode in
+                            VideoDetailCompactSelectionItem(
+                                episode: episode, season: season, isSelected: episode.matches(detail: detail))
+                        }
+                        VideoDetailCompactEntryWithSheet(
+                            sectionTitle: "分集", sheetTitle: "全部分集", countUnit: "集", items: items,
+                            accessibilityIdentifier: "video.detail.episodeMenu.compact"
+                        ) { item in if let video = item.selectVideo { selectEpisode(video) } }
+                    }
+                }
+            } else if state == .idle || state.isLoading {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("分集").font(.headline).foregroundStyle(.secondary)
+                        Spacer()
+                        SkeletonBlock(width: 54, height: 13, shape: .capsule)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(0..<8, id: \.self) { _ in SkeletonBlock(width: 118, height: 56, shape: .rounded(12))
+                            }
+                        }
+                    }.scrollDisabled(true)
+                }.allowsHitTesting(false).accessibilityLabel("正在加载分集")
+            } else if case .failed(let message) = state {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("分集").font(.headline)
+                        Spacer()
+                        Button("重试") { Task { await load(force: true) } }.font(.caption.weight(.semibold)).buttonStyle(
+                            .plain
+                        ).foregroundStyle(appTintColor)
+                    }
+                    Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).task(
+            id: "\(detail.pgcSeasonID ?? 0)-\(resolvedEpisodeID ?? 0)-\(detail.cid ?? 0)"
+        ) { await load(force: false) }
+    }
+    private func load(force: Bool) async {
+        guard force || season == nil, detail.cid != nil else { return }
+        let epID = resolvedEpisodeID
+        guard detail.pgcSeasonID != nil || epID != nil else {
+            state = .failed("暂无分集信息")
+            return
+        }
+        state = .loading
+        do {
+            season = try await api.fetchPgcSeasonInfo(seasonID: detail.pgcSeasonID, epID: epID)
+            state = .loaded
+        } catch is CancellationError { return } catch { state = .failed(error.localizedDescription) }
+    }
+}
+
+extension PgcEpisode {
+    fileprivate func matches(detail: VideoItem) -> Bool {
+        if let episodeID = detail.pgcEpisodeID ?? detail.bvid.pgcRouteEpisodeID,
+            epID == episodeID || idValue == episodeID
+        {
+            return true
+        }
+        if let cid = detail.cid, self.cid == cid { return true }
+        if let bvid = bvid?.trimmedNonEmpty, bvid == detail.bvid { return true }
+        return false
+    }
+}
+
+extension String {
+    fileprivate var pgcRouteEpisodeID: Int? {
+        guard hasPrefix("ep") else { return nil }
+        return Int(dropFirst(2))
+    }
+    fileprivate var trimmedNonEmpty: String? {
+        let value = trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
+struct VideoDetailPgcSeasonInfoBlock: View {
+    let season: PgcSeasonInfo
+    let detail: VideoItem
+    let defaultExpanded: Bool
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @State private var isDescriptionExpanded: Bool
+    init(
+        season: PgcSeasonInfo, detail: VideoItem,
+        defaultExpanded: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    ) {
+        self.season = season
+        self.detail = detail
+        self.defaultExpanded = defaultExpanded
+        _isDescriptionExpanded = State(initialValue: defaultExpanded)
+    }
+    private var episodeCount: Int { season.selectableEpisodes.count }
+    private var descriptionText: String? { normalizedText(season.evaluate) }
+    private var subtitleText: String? { normalizedText(season.subtitle) }
+    private var effectiveIsDescriptionExpanded: Bool { defaultExpanded || isDescriptionExpanded }
+    private var needsDescriptionExpansion: Bool {
+        guard let descriptionText else { return false }
+        return descriptionText.count > 88 || descriptionText.contains("\n")
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                seasonCoverView
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(season.displayTitle).appTypography(.videoDetailTitle, fallback: .headline).foregroundStyle(
+                        .primary
+                    ).lineLimit(2)
+                    HStack(spacing: 8) {
+                        if let score = season.rating?.displayScore {
+                            Label("评分 \(score)", systemImage: "star.fill").foregroundStyle(.orange)
+                        }
+                        if episodeCount > 0 { Text("共 \(episodeCount) 集") }
+                    }.appTypography(.commentMeta, fallback: .caption).monospacedDigit().foregroundStyle(
+                        CommentPalette.secondaryMeta)
+                    if let subtitleText { Text(subtitleText).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let descriptionText {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(descriptionText).appTypography(.videoDetailBody, fallback: .subheadline).lineSpacing(3.5)
+                        .foregroundStyle(CommentPalette.authorName).lineLimit(effectiveIsDescriptionExpanded ? nil : 3)
+                        .textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 12).frame(
+                            maxWidth: .infinity, alignment: .leading
+                        ).background(
+                            VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    if needsDescriptionExpansion && !defaultExpanded {
+                        Button(isDescriptionExpanded ? "收起简介" : "展开简介") {
+                            withAnimation(.snappy(duration: 0.22)) { isDescriptionExpanded.toggle() }
+                        }.font(.footnote.weight(.semibold)).foregroundStyle(appTintColor).buttonStyle(.plain)
+                    }
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine).accessibilityLabel(
+            "番剧 \(season.displayTitle)"
+        ).onChange(of: season.seasonID) { oldValue, newValue in
+            guard oldValue != newValue else { return }
+            isDescriptionExpanded = defaultExpanded
+        }.onChange(of: defaultExpanded) { _, newValue in isDescriptionExpanded = newValue }
+    }
+    private var seasonCoverView: some View {
+        let normalized = season.normalizedCover?.normalizedBiliURL()
+        let fallbackURL = normalized.flatMap(URL.init(string:))
+        let thumbnailURL =
+            normalized.map { $0.biliImageThumbnailURL(maxSide: 360) }.flatMap(URL.init(string:)) ?? fallbackURL
+        return CachedRemoteImage(
+            url: thumbnailURL, fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL, targetPixelSize: 360,
+            animatesAppearance: true
+        ) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            BiliMediaPlaceholder(style: .video, iconSize: 24)
+        }.frame(width: 88, height: 118).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .accessibilityHidden(true)
+    }
+    private func normalizedText(_ text: String?) -> String? {
+        let value = (text ?? "").removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
+struct VideoDetailPgcResolutionPlaceholder: View {
+    @ObservedObject var store: VideoDetailPlayerPlaceholderRenderStore
+    let episodeID: Int
+    let retry: () async -> Void
+    @State private var retryRevision = 0
+    @State private var isRetrying = false
+    var body: some View {
+        ZStack {
+            Color.black
+            if let message = store.failedMessage {
+                VStack(spacing: 12) {
+                    Text(message).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
+                    HStack {
+                        Button("重试") {
+                            isRetrying = true
+                            retryRevision &+= 1
+                        }.buttonStyle(.borderedProminent).disabled(isRetrying || store.isDetailLoading)
+                            .accessibilityIdentifier("pgc.detail.retry")
+                        if let url = URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)") {
+                            AppLinkButton(url: url) { Text("网页查看") }
+                        }
+                    }
+                }.padding()
+            }
+        }.task(id: retryRevision) {
+            guard retryRevision > 0 else { return }
+            defer { isRetrying = false }
+            await retry()
+        }
+    }
+}
+
+extension VideoDetailViewModel {
+    func resumeDurationHint(for cid: Int?) -> TimeInterval? {
+        if let cid, let pageDuration = detail.pages?.first(where: { $0.cid == cid })?.duration, pageDuration > 0 {
+            return TimeInterval(pageDuration)
+        }
+        return detail.duration.map(TimeInterval.init)
+    }
+    func startPagePlayURLLoadTask(matchesCurrent: @escaping (VideoDetailViewModel, UUID) -> Bool) {
+        pageLoadingTask?.cancel()
+        let token = UUID()
+        pageLoadingToken = token
+        pageLoadingTask = Task(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            defer { self.clearPageLoadingTaskIfCurrent(token) }
+            guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, matchesCurrent(self, token) else {
+                return
+            }
+            await self.loadPlayURL()
+        }
+    }
+    func selectPage(_ page: VideoPage, cancelsCompletionTask: Bool = true) {
+        guard !isPlaybackTerminatedForNavigation else { return }
+        if cancelsCompletionTask {
+            playbackCompletionTask?.cancel()
+            playbackCompletionTask = nil
+            playbackCompletionTaskToken = nil
+        }
+        captureVideoListenPlaybackIntentForContentSwitch()
+        isPlaybackInvalidatedForNavigation = false
+        cancelBackgroundTasks()
+        manuallySelectedPageCID = page.cid
+        pendingPlaybackHistoryResumeTime = nil
+        pendingPlaybackHistoryResumeCID = nil
+        didResolveCloudHistoryResume = true
+        selectedCID = page.cid
+        resetPlaybackStateForSelectedPage()
+        startPagePlayURLLoadTask { vm, token in vm.pageLoadingToken == token && vm.selectedCID == page.cid }
+    }
+    func resetPlaybackStateForSelectedPage() {
+        resetDanmakuLoad(clearItems: true)
+        currentPlayURLData = nil
+        clearVideoListenAudioVariants()
+        playVariants = []
+        selectedPlayVariant = nil
+        playURLElapsedMilliseconds = nil
+        lastPlayURLSource = nil
+        clearManualPlayVariantSelection()
+        failedPlayVariantIDs.removeAll()
+        playbackRecoveryAttemptCount = 0
+        playbackRecoveryCoordinator.reset()
+        lastBufferingCDNRefreshCount = 0
+        cancelPlaybackRecoveryReloadTask()
+        cancelBufferingCDNRefreshTask()
+        finishPlaybackStartupWaiters(with: nil)
+        stopAndClearStablePlayer()
+        playbackFallbackMessage = nil
+        cancelPlayVariantSwitchTask()
+        cancelCommentsLoadingTask()
+        clearCommentThreadLoads()
+        cancelStartupPlayURLTask()
+        cancelHLSRenditionPrebuildTask()
+        cancelSponsorBlockTask()
+        sponsorBlockSegments = []
+        sponsorBlockIdentity = nil
+        playURLState = .idle
+    }
+    func clearManualPlayVariantSelection() {
+        didSelectPlayVariantManually = false
+        manuallySelectedPlayVariantQuality = nil
+    }
+    func selectPgcEpisode(_ video: VideoItem, startsFromBeginning: Bool = false) {
+        guard !isPlaybackTerminatedForNavigation, video.isPGCEpisode,
+            video.bvid != detail.bvid || video.cid != selectedCID
+        else { return }
+        switchEpisodeContent(to: video, startsFromBeginning: startsFromBeginning, reloadsInlineContent: false)
+    }
+    func selectUgcSeasonEpisode(_ video: VideoItem, startsFromBeginning: Bool = false) {
+        guard !isPlaybackTerminatedForNavigation, video.bvid != detail.bvid else { return }
+        switchEpisodeContent(
+            to: video, startsFromBeginning: startsFromBeginning, reloadsInlineContent: startsFromBeginning)
+        let switchedBVID = video.bvid
+        Task(priority: .userInitiated) { [weak self] in
+            guard let self, self.detail.bvid == switchedBVID else { return }
+            await self.refreshDetailMetadata()
+        }
+    }
+    func applySwitchedVideoContent(
+        _ video: VideoItem, targetCID: Int?, didResolveResume: Bool, reloadsInlineContent: Bool,
+        setsLoadedState: Bool = false, beforeReset: () -> Void = {}
+    ) {
+        saveCurrentPlaybackProgressBeforeContentSwitch()
+        isPlaybackInvalidatedForNavigation = false
+        cancelBackgroundTasks()
+        detail = video
+        selectedCID = targetCID
+        hasResolvedDetailMetadata = true
+        manuallySelectedPageCID = nil
+        didResolveCloudHistoryResume = didResolveResume
+        pendingPlaybackHistoryResumeTime = nil
+        pendingPlaybackHistoryResumeCID = nil
+        resumeDiagnostics = .none
+        beforeReset()
+        resetPlaybackStateForSelectedPage()
+        resetInlineStateForContentSwitch()
+        if setsLoadedState { state = .loaded }
+        syncCommentsRenderStore()
+        syncRelatedRenderStore()
+        if reloadsInlineContent {
+            scheduleRelatedLoadIfNeeded()
+            scheduleUploaderAndInteractionLoadIfNeeded()
+            beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
+        }
+    }
+    private func switchEpisodeContent(to video: VideoItem, startsFromBeginning: Bool, reloadsInlineContent: Bool) {
+        if !startsFromBeginning {
+            playbackCompletionTask?.cancel()
+            playbackCompletionTask = nil
+            playbackCompletionTaskToken = nil
+        }
+        captureVideoListenPlaybackIntentForContentSwitch()
+        let targetCID = video.cid ?? video.pages?.first?.cid
+        applySwitchedVideoContent(
+            video, targetCID: targetCID, didResolveResume: startsFromBeginning,
+            reloadsInlineContent: reloadsInlineContent)
+        startPagePlayURLLoadTask { vm, token in
+            vm.pageLoadingToken == token && vm.detail.bvid == video.bvid && vm.selectedCID == targetCID
+        }
+    }
+    func resetInlineStateForContentSwitch() {
+        comments = []
+        commentCursor = ""
+        commentsEnd = false
+        commentState = .idle
+        commentLoadMoreState = .idle
+        didCompleteInitialCommentLoad = false
+        resetCommentThreadStateForNewComments()
+        related = []
+        relatedState = .idle
+        lastRelatedLoadTimedOut = false
+        interactionState = VideoInteractionState()
+        interactionMessage = nil
+        favoriteFolders = []
+        favoriteFolderState = .idle
+        uploaderProfile = nil
+    }
+    func saveCurrentPlaybackProgressBeforeContentSwitch() {
+        guard playbackOptions.recordsPlaybackHistory else { return }
+        Self.flushPlaybackHistoryProgress(
+            video: detail, cid: selectedCID ?? detail.cid, resumeTime: currentPlaybackResumeTime(),
+            libraryStore: libraryStore, api: api)
+    }
+}

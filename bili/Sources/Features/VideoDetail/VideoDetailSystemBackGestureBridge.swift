@@ -24,7 +24,9 @@ struct VideoDetailSystemBackGestureBridge: UIViewControllerRepresentable {
         uiViewController.preservesSystemGestureDelegates = preservesSystemGestureDelegates
         if onNavigationGestureBegan == nil {
             uiViewController.detachFromSystemBackGestures()
-        } else { uiViewController.restoreSystemBackGestures() }
+        } else {
+            uiViewController.restoreSystemBackGestures()
+        }
     }
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var configuredContentPopID: ObjectIdentifier?
@@ -48,7 +50,11 @@ struct VideoDetailSystemBackGestureBridge: UIViewControllerRepresentable {
             if parent == nil {
                 detachFromSystemBackGestures()
                 onNavigationGestureBegan = nil
-            } else { restoreSoon() }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    if let self, self.parent != nil { self.restoreSystemBackGestures() }
+                }
+            }
         }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
@@ -56,14 +62,80 @@ struct VideoDetailSystemBackGestureBridge: UIViewControllerRepresentable {
         }
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
-            guard !preservesSystemGestureDelegates else { return }
-            restoreSystemBackGestures()
+            if !preservesSystemGestureDelegates { restoreSystemBackGestures() }
         }
-        private func restoreSoon() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.parent != nil else { return }
-                self.restoreSystemBackGestures()
+        func scrollViews(in rootView: UIView) -> [UIScrollView] {
+            var result = [UIScrollView]()
+            var stack = rootView.subviews
+            while let view = stack.popLast() {
+                if let scrollView = view as? UIScrollView { result.append(scrollView) }
+                stack.append(contentsOf: view.subviews)
             }
+            return result
+        }
+        func enclosingNavigationController() -> UINavigationController? {
+            if let navigationController { return navigationController }
+            var current = parent
+            while let viewController = current {
+                if let nav = viewController as? UINavigationController { return nav }
+                if let nav = viewController.navigationController { return nav }
+                current = viewController.parent
+            }
+            var responder: UIResponder? = view
+            while let current = responder {
+                if let vc = current as? UIViewController, let nav = vc.navigationController { return nav }
+                responder = current.next
+            }
+            return nil
+        }
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let nav = attachedNavigationController ?? enclosingNavigationController(),
+                allowsSingleControllerNavigation || nav.viewControllers.count > 1, nav.transitionCoordinator == nil
+            else { return false }
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: nav.view)
+            guard velocity.x > 0 && abs(velocity.x) > abs(velocity.y) else { return false }
+            onNavigationGestureBegan?()
+            return true
+        }
+        func restoreSystemBackGestures() {
+            guard parent != nil, let nav = enclosingNavigationController() else { return }
+            attachedNavigationController = nav
+            if !preservesSystemGestureDelegates, let pop = nav.interactivePopGestureRecognizer {
+                pop.isEnabled = true
+                pop.delegate = self
+            }
+            guard let contentPop = nav.interactiveContentPopGestureRecognizer else { return }
+            if !preservesSystemGestureDelegates {
+                contentPop.isEnabled = true
+                contentPop.delegate = self
+            }
+            prioritizeSystemContentPopGesture(contentPop, in: nav.view)
+        }
+        func prioritizeSystemContentPopGesture(_ contentPopGesture: UIGestureRecognizer, in rootView: UIView) {
+            let contentPopID = ObjectIdentifier(contentPopGesture)
+            if configuredContentPopID != contentPopID {
+                configuredContentPopID = contentPopID
+                configuredScrollPanIDs.removeAll()
+            }
+            for scrollView in scrollViews(in: rootView) {
+                let pan = scrollView.panGestureRecognizer
+                if configuredScrollPanIDs.insert(ObjectIdentifier(pan)).inserted {
+                    pan.require(toFail: contentPopGesture)
+                }
+            }
+        }
+        func detachFromSystemBackGestures() {
+            guard let nav = attachedNavigationController else { return }
+            if nav.interactivePopGestureRecognizer?.delegate === self {
+                nav.interactivePopGestureRecognizer?.delegate = nil
+            }
+            if nav.interactiveContentPopGestureRecognizer?.delegate === self {
+                nav.interactiveContentPopGestureRecognizer?.delegate = nil
+            }
+            attachedNavigationController = nil
+            configuredContentPopID = nil
+            configuredScrollPanIDs.removeAll()
         }
     }
 }

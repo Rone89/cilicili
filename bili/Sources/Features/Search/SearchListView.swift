@@ -5,6 +5,8 @@ nonisolated private struct SearchListViewportGeometry: Equatable, Sendable {
     let trailingChromeClearance: CGFloat
 }
 
+private struct SearchTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+
 struct SearchListView: View {
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -18,7 +20,6 @@ struct SearchListView: View {
     @State private var isPaginationVisible = false
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
-    // Offset samples do not drive UI updates while the user scrolls.
     @State private var scrollOffsets = ScrollOffsets()
     private final class ScrollOffsets {
         var current: CGFloat = 0
@@ -51,17 +52,19 @@ struct SearchListView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if !viewModel.showsDiscovery {
-                    SearchScopeBar(viewModel: viewModel, horizontalInset: horizontalInset).padding(
-                        .horizontal, -horizontalInset)
-                }
+                if !viewModel.showsDiscovery { scopeBar.padding(.horizontal, -horizontalInset) }
                 if viewModel.showsDiscovery {
                     discoveryContent
                 } else if viewModel.results.isEmpty && viewModel.state.isLoading {
                     SearchLoadingContent(scope: viewModel.selectedScope, columnCount: resultColumnCount)
                 } else if viewModel.showsEmptyResults {
-                    emptyResultsView
-                } else { resultsContent }
+                    EmptyStateView(
+                        title: viewModel.emptyResultsTitle, systemImage: viewModel.selectedScope.systemImage,
+                        message: "换个关键词或切换搜索类型试试。"
+                    ).padding(.top, 10)
+                } else {
+                    resultsContent
+                }
             }.adaptiveCenteredFeedContainer(
                 maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,
                 trailingChromeClearance: trailingChromeClearance
@@ -103,6 +106,31 @@ struct SearchListView: View {
             .defersRemoteImageLoadsDuringFastScroll().background(Color(.systemGroupedBackground))
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
     }
+    private var scopeBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SearchScope.allCases) { scope in
+                    let selected = scope == viewModel.selectedScope
+                    Button {
+                        Task { await viewModel.selectScope(scope) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: scope.systemImage)
+                            if selected { Text(scope.title).lineLimit(1) }
+                        }.font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: false).padding(
+                            .horizontal, selected ? 16 : 0
+                        ).frame(minWidth: 44, minHeight: 44).foregroundStyle(
+                            selected ? Color(.systemBackground) : Color.primary
+                        ).background(selected ? Color.primary : Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .animation(.smooth(duration: 0.25), value: selected)
+                    }.buttonStyle(.plain).accessibilityLabel("搜索类型：\(scope.title)").accessibilityValue(
+                        selected ? "已选中" : "未选中"
+                    ).accessibilityAddTraits(selected ? [.isSelected] : []).accessibilityIdentifier(
+                        "search.scope.\(scope.rawValue)")
+                }
+            }.padding(.horizontal, horizontalInset)
+        }.padding(.vertical, 8).background(Color(.systemGroupedBackground))
+    }
     private func resetScrollPosition() {
         scrollOffsets.saved = nil
         var transaction = Transaction()
@@ -111,61 +139,95 @@ struct SearchListView: View {
     }
     @ViewBuilder private var discoveryContent: some View {
         if viewModel.showsSuggestions {
-            let trimmedQuery = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let entries = viewModel.displayedSuggestions
-            VStack(spacing: 0) {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    if index > 0 { Divider().padding(.leading, 44) }
-                    SearchSuggestionRow(
-                        entry: entry, query: trimmedQuery, index: index,
-                        onSearch: {
-                            onDismissKeyboard?()
-                            Task { await viewModel.searchSuggestion(entry) }
-                        },
-                        onFill: {
-                            viewModel.applySuggestionToQuery(entry.value)
-                            onFocusSearch?()
-                        })
-                }
-                if !trimmedQuery.isEmpty {
-                    if !entries.isEmpty { Divider().padding(.leading, 44) }
-                    Button {
-                        onDismissKeyboard?()
-                        Task { await viewModel.search(trimmedQuery) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).frame(width: 20)
-                            Text("搜索「\(trimmedQuery)」").font(.body).lineLimit(1)
-                            Spacer(minLength: 8)
-                        }.foregroundStyle(Color.accentColor).padding(.horizontal, 14).frame(
-                            maxWidth: .infinity, minHeight: 46, alignment: .leading
-                        ).contentShape(Rectangle())
-                    }.buttonStyle(SearchSuggestionRowButtonStyle()).accessibilityLabel("直接搜索 \(trimmedQuery)")
-                        .accessibilityIdentifier("search.suggestion.direct")
-                }
-            }.background(
-                Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            ).overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(
-                    Color(.separator).opacity(0.12), lineWidth: 0.6)
-            }
+            suggestionsCard
         } else {
             if !viewModel.searchHistory.isEmpty { searchHistorySection }
             if !showsHotSearches {
-                if viewModel.searchHistory.isEmpty { SearchDiscoveryEmptyCard(title: "开始搜索", message: "输入关键词后搜索内容。") }
+                if viewModel.searchHistory.isEmpty {
+                    EmptyStateView(title: "开始搜索", systemImage: "magnifyingglass", message: "输入关键词后搜索内容。").padding(
+                        .top, 10)
+                }
             } else if viewModel.hotSearchState.isLoading {
-                SearchDiscoveryLoadingCard(columnCount: discoveryColumnCount)
-            } else if viewModel.hotSearches.isEmpty {
-                if viewModel.searchHistory.isEmpty { SearchDiscoveryEmptyCard(title: "暂无热门搜索", message: "输入关键词后搜索。") }
-            } else {
-                SearchContentSection(title: "大家都在搜", systemImage: "flame.fill") {
-                    LazyVGrid(columns: discoveryColumns, alignment: .leading, spacing: 10) {
-                        ForEach(displayedHotSearches) { item in
-                            SearchDiscoveryChip(item: item) { Task { await viewModel.searchHotSearch(item) } }
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("大家都在搜", systemImage: "flame.fill").font(.headline).labelStyle(.titleAndIcon).foregroundStyle(
+                        .primary)
+                    SkeletonLoadingContainer {
+                        LazyVGrid(columns: discoveryColumns, spacing: 10) {
+                            ForEach(0..<10, id: \.self) { _ in SkeletonBlock(height: 44, shape: .rounded(14)) }
                         }
                     }
+                }.frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("正在加载热门搜索")
+            } else if viewModel.hotSearches.isEmpty {
+                if viewModel.searchHistory.isEmpty {
+                    EmptyStateView(title: "暂无热门搜索", systemImage: "magnifyingglass", message: "输入关键词后搜索。").padding(
+                        .top, 10)
                 }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("大家都在搜", systemImage: "flame.fill").font(.headline).labelStyle(.titleAndIcon).foregroundStyle(
+                        .primary)
+                    LazyVGrid(columns: discoveryColumns, alignment: .leading, spacing: 10) {
+                        ForEach(Array(viewModel.hotSearches.prefix(10))) { item in
+                            Button {
+                                Task { await viewModel.searchHotSearch(item) }
+                            } label: {
+                                HStack {
+                                    Text(item.showName ?? item.keyword).font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                                    Spacer(minLength: 0)
+                                }.padding(.horizontal, 12).frame(
+                                    maxWidth: .infinity, minHeight: 44, alignment: .leading
+                                ).background(Color(.secondarySystemGroupedBackground)).clipShape(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                ).overlay {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(
+                                        Color(.separator).opacity(0.10), lineWidth: 0.6)
+                                }
+                            }.buttonStyle(.plain).accessibilityLabel("热门搜索，\(item.showName ?? item.keyword)")
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+    private var suggestionsCard: some View {
+        let trimmedQuery = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entries = viewModel.displayedSuggestions
+        return VStack(spacing: 0) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { Divider().padding(.leading, 44) }
+                SearchSuggestionRow(
+                    entry: entry, query: trimmedQuery, index: index,
+                    onSearch: {
+                        onDismissKeyboard?()
+                        Task { await viewModel.searchSuggestion(entry) }
+                    },
+                    onFill: {
+                        viewModel.applySuggestionToQuery(entry.value)
+                        onFocusSearch?()
+                    })
+            }
+            if !trimmedQuery.isEmpty {
+                if !entries.isEmpty { Divider().padding(.leading, 44) }
+                Button {
+                    onDismissKeyboard?()
+                    Task { await viewModel.search(trimmedQuery) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).frame(width: 20)
+                        Text("搜索「\(trimmedQuery)」").font(.body).lineLimit(1)
+                        Spacer(minLength: 8)
+                    }.foregroundStyle(Color.accentColor).padding(.horizontal, 14).frame(
+                        maxWidth: .infinity, minHeight: 46, alignment: .leading
+                    ).contentShape(Rectangle())
+                }.buttonStyle(SearchSuggestionRowButtonStyle()).accessibilityLabel("直接搜索 \(trimmedQuery)")
+                    .accessibilityIdentifier("search.suggestion.direct")
+            }
+        }.background(
+            Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        ).overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(
+                Color(.separator).opacity(0.12), lineWidth: 0.6)
         }
     }
     private var searchHistorySection: some View {
@@ -219,92 +281,6 @@ struct SearchListView: View {
         guard isPaginationVisible, viewModel.state == .loaded else { return }
         Task { await viewModel.loadMoreIfNeeded(current: viewModel.results.last) }
     }
-    private var displayedHotSearches: [HotSearchItem] { Array(viewModel.hotSearches.prefix(10)) }
-    private var emptyResultsView: some View {
-        EmptyStateView(
-            title: viewModel.emptyResultsTitle, systemImage: viewModel.selectedScope.systemImage,
-            message: "换个关键词或切换搜索类型试试。"
-        ).padding(.top, 10)
-    }
-}
-
-enum SearchSuggestionHighlightFormatter {
-    struct Segment: Equatable, Sendable {
-        let text: String
-        let isHighlighted: Bool
-    }
-    static func segments(value: String, markup: String?, query: String) -> [Segment] {
-        if let markup, !markup.isEmpty {
-            let parsed = parseEmMarkup(markup)
-            if parsed.contains(where: \.isHighlighted) { return parsed }
-        }
-        return fallbackSegments(value: value, query: query)
-    }
-    static func attributedText(value: String, markup: String?, query: String) -> AttributedString {
-        var result = AttributedString()
-        for segment in segments(value: value, markup: markup, query: query) {
-            var part = AttributedString(segment.text)
-            if segment.isHighlighted {
-                part.foregroundColor = .accentColor
-                part.font = .body.weight(.semibold)
-            } else {
-                part.foregroundColor = .primary
-                part.font = .body
-            }
-            result.append(part)
-        }
-        return result
-    }
-    private static func parseEmMarkup(_ markup: String) -> [Segment] {
-        var segments: [Segment] = []
-        var cursor = markup.startIndex
-        while cursor < markup.endIndex {
-            guard let openStart = markup.range(of: "<em", options: .caseInsensitive, range: cursor..<markup.endIndex),
-                let openEnd = markup[openStart.upperBound...].firstIndex(of: ">")
-            else {
-                let tail = decodeEntities(String(markup[cursor..<markup.endIndex]))
-                if !tail.isEmpty { segments.append(Segment(text: tail, isHighlighted: false)) }
-                break
-            }
-            if openStart.lowerBound > cursor {
-                let plain = decodeEntities(String(markup[cursor..<openStart.lowerBound]))
-                if !plain.isEmpty { segments.append(Segment(text: plain, isHighlighted: false)) }
-            }
-            let contentStart = markup.index(after: openEnd)
-            if let closeRange = markup.range(
-                of: "</em>", options: .caseInsensitive, range: contentStart..<markup.endIndex)
-            {
-                let highlighted = decodeEntities(String(markup[contentStart..<closeRange.lowerBound]))
-                if !highlighted.isEmpty { segments.append(Segment(text: highlighted, isHighlighted: true)) }
-                cursor = closeRange.upperBound
-            } else {
-                let rest = decodeEntities(String(markup[contentStart..<markup.endIndex]))
-                if !rest.isEmpty { segments.append(Segment(text: rest, isHighlighted: false)) }
-                break
-            }
-        }
-        return segments
-    }
-    private static func fallbackSegments(value: String, query: String) -> [Segment] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-            let range = value.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive])
-        else { return [Segment(text: value, isHighlighted: false)] }
-        var segments: [Segment] = []
-        if range.lowerBound > value.startIndex {
-            segments.append(Segment(text: String(value[..<range.lowerBound]), isHighlighted: false))
-        }
-        segments.append(Segment(text: String(value[range]), isHighlighted: true))
-        if range.upperBound < value.endIndex {
-            segments.append(Segment(text: String(value[range.upperBound...]), isHighlighted: false))
-        }
-        return segments
-    }
-    private static func decodeEntities(_ text: String) -> String {
-        text.replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-    }
 }
 
 private struct SearchSuggestionRowButtonStyle: ButtonStyle {
@@ -344,62 +320,6 @@ private struct SearchSuggestionRow: View {
     }
 }
 
-private struct SearchContentSection<Content: View>: View {
-    let title, systemImage: String
-    let content: Content
-    init(title: String, systemImage: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.systemImage = systemImage
-        self.content = content()
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage).font(.headline).labelStyle(.titleAndIcon).foregroundStyle(.primary)
-            content
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct SearchDiscoveryChip: View {
-    let item: HotSearchItem
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(item.showName ?? item.keyword).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                    .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 0)
-            }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).background(
-                Color(.secondarySystemGroupedBackground)
-            ).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(
-                    Color(.separator).opacity(0.10), lineWidth: 0.6)
-            }
-        }.buttonStyle(.plain).accessibilityLabel("热门搜索，\(item.showName ?? item.keyword)")
-    }
-}
-
-private struct SearchDiscoveryLoadingCard: View {
-    var columnCount: Int = 2
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 10), count: max(columnCount, 1)) }
-    var body: some View {
-        SearchContentSection(title: "大家都在搜", systemImage: "flame.fill") {
-            SkeletonLoadingContainer {
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(0..<10, id: \.self) { _ in SkeletonBlock(height: 44, shape: .rounded(14)) }
-                }
-            }
-        }.accessibilityLabel("正在加载热门搜索")
-    }
-}
-
-private struct SearchDiscoveryEmptyCard: View {
-    let title, message: String
-    var body: some View {
-        EmptyStateView(title: title, systemImage: "magnifyingglass", message: message).padding(.top, 10)
-    }
-}
-
 private struct SearchStructuredResultCard: View, Equatable {
     let result: SearchResultItem
     var body: some View {
@@ -410,6 +330,36 @@ private struct SearchStructuredResultCard: View, Equatable {
                 SearchResultRouteRow(result: result).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .compactVideoResultSurface(cornerRadius: 18).buttonStyle(.plain)
             }
+        }
+    }
+}
+
+struct SearchLoadingList: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    var body: some View {
+        GeometryReader { proxy in
+            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+            let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+            let horizontalInset =
+                safeSize.width > 0
+                ? AdaptiveLayoutPolicy.horizontalInset(
+                    for: safeSize.width, horizontalSizeClass: horizontalSizeClass, containerHeight: safeSize.height,
+                    adaptiveEnabled: true) : LibraryStore.standardPageHorizontalInset
+            let columnCount =
+                safeSize.width > 0
+                ? AdaptiveLayoutPolicy.listCardColumnCount(
+                    containerWidth: safeSize.width, containerHeight: safeSize.height,
+                    horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true) : 1
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    SearchLoadingContent(scope: .video, columnCount: columnCount)
+                }.adaptiveCenteredFeedContainer(
+                    maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,
+                    trailingChromeClearance: trailingChromeClearance
+                ).padding(.bottom, 18)
+            }.contentMargins(.top, 0, for: .scrollContent).scrollDismissesKeyboard(.immediately).scrollBounceBehavior(
+                .always, axes: .vertical
+            ).background(Color(.systemBackground)).nativeTopScrollEdgeEffect()
         }
     }
 }
@@ -427,20 +377,14 @@ struct SearchLoadingContent: View {
                     Label("正在搜索", systemImage: "magnifyingglass").font(.headline).labelStyle(.titleAndIcon)
                 }
                 if columnCount > 1 {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(0..<count, id: \.self) { _ in SearchScopedResultSkeletonRow(scope: scope) }
-                    }
+                    LazyVGrid(columns: columns, spacing: 12) { ForEach(0..<count, id: \.self) { _ in skeletonRow } }
                 } else {
-                    ForEach(0..<count, id: \.self) { _ in SearchScopedResultSkeletonRow(scope: scope) }
+                    ForEach(0..<count, id: \.self) { _ in skeletonRow }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.allowsHitTesting(false)
     }
-}
-
-private struct SearchScopedResultSkeletonRow: View {
-    let scope: SearchScope
-    var body: some View {
+    @ViewBuilder private var skeletonRow: some View {
         switch scope {
         case .user: SearchNonVideoResultSkeletonRow(style: .user)
         case .bangumi, .movie: SearchNonVideoResultSkeletonRow(style: .media)
@@ -451,91 +395,44 @@ private struct SearchScopedResultSkeletonRow: View {
 }
 
 private struct SearchNonVideoResultSkeletonRow: View {
-    enum Style {
-        case user
-        case media
-        case article
-    }
+    enum Style { case user, media, article }
     let style: Style
-    private let cornerRadius: CGFloat = 18
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            leadingBlock
-            textColumn
-        }.padding(14).frame(maxWidth: .infinity, alignment: .topLeading).compactVideoResultSurface(
-            cornerRadius: cornerRadius
-        ).allowsHitTesting(false).accessibilityLabel("正在加载搜索结果")
-    }
-    @ViewBuilder private var leadingBlock: some View {
-        switch style {
-        case .user: SkeletonBlock(width: 54, height: 54, shape: .circle)
-        case .media: SkeletonBlock(width: 76, height: 102, shape: .rounded(10))
-        case .article: SkeletonBlock(width: 78, height: 78, shape: .rounded(8))
-        }
-    }
-    private var textColumn: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SkeletonBlock(width: 132, height: 15, shape: .rounded(5))
             switch style {
-            case .user:
-                SkeletonBlock(width: 188, height: 12, shape: .capsule)
-                Spacer(minLength: 0)
-                HStack(spacing: 12) {
-                    SkeletonBlock(width: 62, height: 11, shape: .capsule)
-                    SkeletonBlock(width: 72, height: 11, shape: .capsule)
-                }
-            case .media:
-                SkeletonBlock(width: 92, height: 18, shape: .capsule)
-                SkeletonBlock(width: 150, height: 11, shape: .capsule)
-                SkeletonBlock(height: 12, shape: .rounded(5))
-                SkeletonBlock(width: 180, height: 12, shape: .rounded(5))
-            case .article:
-                SkeletonBlock(width: 168, height: 15, shape: .rounded(5))
-                SkeletonBlock(width: 112, height: 11, shape: .capsule)
-                SkeletonBlock(height: 11, shape: .rounded(5))
+            case .user: SkeletonBlock(width: 54, height: 54, shape: .circle)
+            case .media: SkeletonBlock(width: 76, height: 102, shape: .rounded(10))
+            case .article: SkeletonBlock(width: 78, height: 78, shape: .rounded(8))
             }
-        }.frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 6) {
+                SkeletonBlock(width: 132, height: 15, shape: .rounded(5))
+                switch style {
+                case .user:
+                    SkeletonBlock(width: 188, height: 12, shape: .capsule)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 12) {
+                        SkeletonBlock(width: 62, height: 11, shape: .capsule)
+                        SkeletonBlock(width: 72, height: 11, shape: .capsule)
+                    }
+                case .media:
+                    SkeletonBlock(width: 92, height: 18, shape: .capsule)
+                    SkeletonBlock(width: 150, height: 11, shape: .capsule)
+                    SkeletonBlock(height: 12, shape: .rounded(5))
+                    SkeletonBlock(width: 180, height: 12, shape: .rounded(5))
+                case .article:
+                    SkeletonBlock(width: 168, height: 15, shape: .rounded(5))
+                    SkeletonBlock(width: 112, height: 11, shape: .capsule)
+                    SkeletonBlock(height: 11, shape: .rounded(5))
+                }
+            }.frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
+        }.padding(14).frame(maxWidth: .infinity, alignment: .topLeading).compactVideoResultSurface(cornerRadius: 18)
+            .allowsHitTesting(false).accessibilityLabel("正在加载搜索结果")
     }
     private var minimumHeight: CGFloat {
         switch style {
-        case .user: return 58
-        case .media: return 102
-        case .article: return 78
+        case .user: 58
+        case .media: 102
+        case .article: 78
         }
     }
-}
-
-/// Horizontally scrollable category row; the first capsule rests 20pt from the screen edge.
-private struct SearchScopeBar: View {
-    @ObservedObject var viewModel: SearchViewModel
-    var horizontalInset: CGFloat = 20
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(SearchScope.allCases) { scope in
-                    let selected = scope == viewModel.selectedScope
-                    Button {
-                        Task { await viewModel.selectScope(scope) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: scope.systemImage)
-                            if selected { Text(scope.title).lineLimit(1) }
-                        }.font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: false).padding(
-                            .horizontal, selected ? 16 : 0
-                        ).frame(minWidth: 44, minHeight: 44).foregroundStyle(
-                            selected ? Color(.systemBackground) : Color.primary
-                        ).background(selected ? Color.primary : Color(.secondarySystemGroupedBackground), in: Capsule())
-                            .animation(.smooth(duration: 0.25), value: selected)
-                    }.buttonStyle(.plain).accessibilityLabel("搜索类型：\(scope.title)").accessibilityValue(
-                        selected ? "已选中" : "未选中"
-                    ).accessibilityAddTraits(selected ? [.isSelected] : []).accessibilityIdentifier(
-                        "search.scope.\(scope.rawValue)")
-                }
-            }.padding(.horizontal, horizontalInset)
-        }.padding(.vertical, 8).background(Color(.systemGroupedBackground))
-    }
-}
-
-private struct SearchTitleScrollSample: Equatable {
-    let sum, insetsTop: CGFloat
 }

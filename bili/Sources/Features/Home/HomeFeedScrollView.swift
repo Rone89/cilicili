@@ -1,5 +1,136 @@
+import Combine
 import SwiftUI
 import UIKit
+
+extension HomeFeedLayout {
+    var homeFeedBackground: Color {
+        switch self {
+        case .borderedSingleColumn, .borderedDoubleColumn: Color(.systemGroupedBackground)
+        case .singleColumn, .doubleColumn: Color(.systemBackground)
+        }
+    }
+}
+
+struct HomeFeedViewportState: Equatable {
+    private(set) var feedContainerWidth: CGFloat = 0
+    private(set) var viewportHeight: CGFloat = 0
+    var currentPullRefreshDistance: CGFloat = 0
+    mutating func updateFeedContainerWidth(_ width: CGFloat) {
+        let rounded = width.rounded(.down)
+        if abs(rounded - feedContainerWidth) > 0.5 { feedContainerWidth = rounded }
+    }
+    mutating func updateViewportHeight(_ height: CGFloat) -> CGFloat? {
+        let rounded = height.rounded(.down)
+        guard rounded > 0, abs(rounded - viewportHeight) > 0.5 else { return nil }
+        viewportHeight = rounded
+        return rounded
+    }
+    func layoutMetrics(for mode: HomeFeedLayout, horizontalSizeClass: UserInterfaceSizeClass? = nil)
+        -> HomeFeedLayoutMetrics
+    {
+        HomeFeedLayoutMetrics(
+            mode: mode, containerWidth: feedContainerWidth, viewportHeight: viewportHeight > 0 ? viewportHeight : 900,
+            horizontalSizeClass: horizontalSizeClass)
+    }
+}
+
+struct HomeFeedLayoutMetrics: Equatable {
+    static func == (lhs: HomeFeedLayoutMetrics, rhs: HomeFeedLayoutMetrics) -> Bool {
+        lhs.mode == rhs.mode && lhs.doubleColumns.count == rhs.doubleColumns.count
+            && lhs.singleColumnColumns.count == rhs.singleColumnColumns.count
+            && lhs.singleColumnGridSpacing == rhs.singleColumnGridSpacing && lhs.feedSpacing == rhs.feedSpacing
+            && lhs.feedHorizontalPadding == rhs.feedHorizontalPadding
+            && lhs.singleColumnHorizontalPadding == rhs.singleColumnHorizontalPadding
+            && lhs.maxContentWidth == rhs.maxContentWidth
+            && lhs.singleColumnFixedCoverSize == rhs.singleColumnFixedCoverSize
+            && lhs.doubleColumnFixedCoverSize == rhs.doubleColumnFixedCoverSize
+            && lhs.borderedSingleColumnCoverSize == rhs.borderedSingleColumnCoverSize
+    }
+    let mode: HomeFeedLayout
+    let doubleColumns, feedColumns, singleColumnColumns: [GridItem]
+    let singleColumnGridSpacing, feedSpacing, feedHorizontalPadding, singleColumnHorizontalPadding: CGFloat
+    let maxContentWidth: CGFloat?
+    let singleColumnFixedCoverSize, doubleColumnFixedCoverSize, borderedSingleColumnCoverSize: CGSize?
+    init(
+        mode: HomeFeedLayout, containerWidth: CGFloat, viewportHeight: CGFloat = 900,
+        horizontalSizeClass: UserInterfaceSizeClass? = nil
+    ) {
+        self.mode = mode
+        let effectiveInset = AdaptiveLayoutPolicy.horizontalInset(
+            for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
+            adaptiveEnabled: true)
+        let doubleSpacing: CGFloat = mode == .borderedDoubleColumn ? 12 : 14
+        let doubleRatio: CGFloat = mode == .borderedDoubleColumn ? 10 / 16 : 9 / 16
+        let doubleCount = AdaptiveLayoutPolicy.feedGridColumnCount(
+            containerWidth: containerWidth, containerHeight: viewportHeight, horizontalSizeClass: horizontalSizeClass,
+            horizontalInset: effectiveInset, columnSpacing: doubleSpacing, adaptiveEnabled: true)
+        doubleColumns = Array(repeating: GridItem(.flexible(), spacing: doubleSpacing), count: doubleCount)
+        singleColumnHorizontalPadding = effectiveInset
+        let tier = AdaptiveLayoutPolicy.widthTier(
+            containerSize: CGSize(width: containerWidth, height: viewportHeight),
+            horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true)
+        let singleCount: Int =
+            switch mode {
+            case .borderedSingleColumn:
+                AdaptiveLayoutPolicy.listCardColumnCount(
+                    containerWidth: containerWidth, containerHeight: viewportHeight,
+                    horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true)
+            case .singleColumn: (containerWidth >= 920 && tier >= .expanded) ? 2 : 1
+            case .doubleColumn, .borderedDoubleColumn: 1
+            }
+        let singleSpacing: CGFloat = mode == .borderedSingleColumn ? 12 : 18
+        singleColumnGridSpacing = singleSpacing
+        singleColumnColumns = Array(repeating: GridItem(.flexible(), spacing: singleSpacing), count: singleCount)
+        if tier != .compact {
+            switch mode {
+            case .doubleColumn, .borderedDoubleColumn: maxContentWidth = AdaptiveLayoutPolicy.multiColumnFeedMaxWidth
+            case .borderedSingleColumn: maxContentWidth = AdaptiveLayoutPolicy.searchResultsMaxWidth
+            case .singleColumn: maxContentWidth = singleCount > 1 ? 1120 : AdaptiveLayoutPolicy.singleColumnFeedMaxWidth
+            }
+        } else {
+            maxContentWidth = nil
+        }
+        switch mode {
+        case .singleColumn, .borderedSingleColumn:
+            feedColumns = [GridItem(.flexible(minimum: 0), spacing: 0)]
+            feedSpacing = 0
+            feedHorizontalPadding = 0
+        case .doubleColumn:
+            feedColumns = doubleColumns
+            feedSpacing = 22
+            feedHorizontalPadding = effectiveInset
+        case .borderedDoubleColumn:
+            feedColumns = doubleColumns
+            feedSpacing = 18
+            feedHorizontalPadding = effectiveInset
+        }
+        let effectiveWidth = maxContentWidth.map { min(containerWidth, $0) } ?? containerWidth
+        let singleWidth =
+            singleCount > 1
+            ? (effectiveWidth - singleColumnHorizontalPadding * 2 - singleSpacing * CGFloat(singleCount - 1))
+                / CGFloat(singleCount) : effectiveWidth - singleColumnHorizontalPadding * 2
+        singleColumnFixedCoverSize = singleWidth > 0 ? CGSize(width: singleWidth, height: singleWidth * 9 / 16) : nil
+        borderedSingleColumnCoverSize = singleWidth > 0 ? CGSize(width: 140, height: 88) : nil
+        let doubleWidth =
+            (effectiveWidth - feedHorizontalPadding * 2 - doubleSpacing * CGFloat(max(doubleCount - 1, 0)))
+            / CGFloat(max(doubleCount, 1))
+        doubleColumnFixedCoverSize =
+            doubleWidth > 0 ? CGSize(width: doubleWidth, height: doubleWidth * doubleRatio) : nil
+    }
+}
+
+@MainActor final class HomeNativeRefreshActionStore { var action: RefreshAction? }
+
+@MainActor final class HomeFeedScrollActions: ObservableObject {
+    @Published private(set) var topScrollRequestID = 0
+    @Published private(set) var programmaticRefreshRequestID = 0
+    private(set) var topScrollRequestIsAnimated = true
+    func requestScrollToTop(animated: Bool = true) {
+        topScrollRequestIsAnimated = animated
+        topScrollRequestID &+= 1
+    }
+    func requestProgrammaticRefresh() { programmaticRefreshRequestID &+= 1 }
+}
 
 private enum HomeFeedScrollAnchor { static let top = "home-feed-top" }
 
@@ -34,10 +165,9 @@ struct HomeFeedScrollView<FeedContent: View>: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    HomeFeedScrollContent(
-                        isShowingInitialPlaceholder: viewModel.videos.isEmpty
-                            && (viewModel.state == .idle || viewModel.state.isLoading),
-                        isEmpty: viewModel.videos.isEmpty, mode: viewModel.mode, feedContent: feedContent)
+                    ZStack(alignment: .top) {
+                        if viewModel.mode == .recommend { feedStateContent } else { feedStateContent }
+                    }.clipped().padding(.bottom, 18)
                 }.padding(.top, 6).padding(.trailing, trailingChromeClearance).id(HomeFeedScrollAnchor.top).background {
                     NativeFeedRefreshControlTrigger(
                         requestID: scrollActions.programmaticRefreshRequestID, action: viewModel.refreshFromUserPull
@@ -53,9 +183,10 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                     safeWidth: safeSize.width, viewportHeight: safeSize.height,
                     trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
             } action: { geometry in
-                var updatedState = scrollActions.updateFeedContainerWidth(geometry.safeWidth, state: viewportState)
-                updatedState = scrollActions.updateViewportHeight(geometry.viewportHeight, state: updatedState)
-                if updatedState != viewportState { viewportState = updatedState }
+                var next = viewportState
+                next.updateFeedContainerWidth(geometry.safeWidth)
+                _ = next.updateViewportHeight(geometry.viewportHeight)
+                if next != viewportState { viewportState = next }
                 if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
                     trailingChromeClearance = geometry.trailingChromeClearance
                 }
@@ -75,13 +206,24 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                     if !viewModel.isRefreshing, !viewModel.isUserRefreshing {
                         scrollActions.requestProgrammaticRefresh()
                     }
-                } else { scrollActions.requestScrollToTop() }
+                } else {
+                    scrollActions.requestScrollToTop()
+                }
             }.scrollBounceBehavior(.always, axes: .vertical).defersRemoteImageLoadsDuringFastScroll().background(
                 layout.homeFeedBackground
             ).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).animation(
                 reduceMotion ? nil : .smooth(duration: 0.24), value: layout
-            ).homeFeedScrollOverlays(viewModel: viewModel).onChange(of: scrollActions.topScrollRequestID) { _, _ in
-                scrollToTop(proxy, animated: scrollActions.topScrollRequestIsAnimated)
+            ).overlay {
+                if case .failed(let message) = viewModel.state, viewModel.videos.isEmpty {
+                    ErrorStateView(title: "加载失败", message: message) { Task { await viewModel.refresh() } }
+                }
+            }.onChange(of: scrollActions.topScrollRequestID) { _, _ in
+                chromeTitleState?.reset()
+                if reduceMotion || !scrollActions.topScrollRequestIsAnimated {
+                    proxy.scrollTo(HomeFeedScrollAnchor.top, anchor: .top)
+                } else {
+                    withAnimation(.smooth(duration: 0.34)) { proxy.scrollTo(HomeFeedScrollAnchor.top, anchor: .top) }
+                }
             }.transaction { transaction in
                 if reduceMotion {
                     transaction.animation = nil
@@ -90,12 +232,16 @@ struct HomeFeedScrollView<FeedContent: View>: View {
             }
         }
     }
-    private func scrollToTop(_ proxy: ScrollViewProxy, animated: Bool) {
-        chromeTitleState?.reset()
-        if reduceMotion || !animated {
-            proxy.scrollTo(HomeFeedScrollAnchor.top, anchor: .top)
-        } else {
-            withAnimation(.smooth(duration: 0.34)) { proxy.scrollTo(HomeFeedScrollAnchor.top, anchor: .top) }
+    @ViewBuilder private var feedStateContent: some View {
+        let isInitialPlaceholder = viewModel.videos.isEmpty && (viewModel.state == .idle || viewModel.state.isLoading)
+        VStack(spacing: 6) {
+            if isInitialPlaceholder || !viewModel.videos.isEmpty {
+                feedContent()
+            } else {
+                EmptyStateView(title: "暂无内容", systemImage: "play.rectangle", message: "下拉刷新或切换频道再试。").frame(
+                    maxWidth: .infinity
+                ).padding(.top, 120)
+            }
         }
     }
 }
@@ -185,10 +331,10 @@ private struct HomeFeedBottomSafeAreaPadding: ViewModifier {
 
 extension UIView {
     fileprivate var enclosingScrollView: UIScrollView? {
-        var currentView = superview
-        while let view = currentView {
+        var current = superview
+        while let view = current {
             if let scrollView = view as? UIScrollView { return scrollView }
-            currentView = view.superview
+            current = view.superview
         }
         return nil
     }

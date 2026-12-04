@@ -1,6 +1,784 @@
+import CoreGraphics
+import Foundation
 import SwiftUI
+import UIKit
 
-extension EnvironmentValues { @Entry var videoDetailUsesTransparentNavigationBar = false }
+enum VideoDetailTheme {
+    static let background = Color(.systemGroupedBackground)
+    static let surface = Color(.secondarySystemGroupedBackground)
+    static let secondarySurface = Color(.tertiarySystemGroupedBackground)
+}
+
+enum VideoDetailSkeletonStyle {
+    static let actionStripFillOpacity = 0.92
+    static let commentAvatarSize: CGFloat = 38
+    static let commentRowVerticalPadding: CGFloat = 9
+    static let commentRowSpacing: CGFloat = 10
+    static let commentLineSpacing: CGFloat = 8
+    static let commentLineCornerRadius: CGFloat = 4
+    static let commentNameWidth: CGFloat = 132
+    static let commentMetaWidth: CGFloat = 82
+    static let commentLikeWidth: CGFloat = 52
+    static let commentBodyShortWidth: CGFloat = 230
+    static let commentReplyWidth: CGFloat = 136
+    static let commentNameHeight: CGFloat = 16
+    static let commentMetaHeight: CGFloat = 14
+    static let commentBodyHeight: CGFloat = 18
+    static let commentReplyHeight: CGFloat = 16
+}
+
+struct NativeLoadingIndicator: View {
+    var body: some View { DelayedLoadingContent { ProgressView().progressViewStyle(.circular) } }
+}
+
+struct VideoDetailDoneToolbar: ToolbarContent {
+    let finish: () -> Void
+    let accessibilityIdentifier: String
+    init(finish: @escaping () -> Void, accessibilityIdentifier: String = "") {
+        self.finish = finish
+        self.accessibilityIdentifier = accessibilityIdentifier
+    }
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("完成", action: finish).accessibilityIdentifier(accessibilityIdentifier)
+        }
+    }
+}
+
+struct VideoDetailStatusBarBackdrop: View {
+    let isHidden: Bool
+    var body: some View {
+        GeometryReader { proxy in
+            if !isHidden {
+                Color.black.frame(height: proxy.safeAreaInsets.top).frame(
+                    maxWidth: .infinity, maxHeight: .infinity, alignment: .top
+                ).ignoresSafeArea(.container, edges: .top)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct VideoDetailStatusBarContrastPreferenceKey: PreferenceKey {
+    static var defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+extension EnvironmentValues {
+    @Entry var videoDetailUsesTransparentNavigationBar = false
+    @Entry var videoDetailStandardHorizontalInset: CGFloat = 20
+    @Entry var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
+}
+
+enum VideoDetailContentPageMetrics { static let commentsTopPadding: CGFloat = 4 }
+
+enum VideoDetailContentTab: String, CaseIterable, Identifiable {
+    case detail, comments
+    var id: Self { self }
+    var title: String { self == .detail ? "详情" : "评论" }
+    var pickerTitle: String { self == .detail ? "简介" : "评论" }
+    var systemImage: String { self == .detail ? "text.alignleft" : "bubble.left.and.bubble.right" }
+}
+
+enum VideoDetailInitialVideoGeometry {
+    static let defaultAspectRatio: CGFloat = 16.0 / 9.0
+    static func metadataAspectRatio(for video: VideoItem) -> CGFloat? {
+        for candidate in [video.dimension?.aspectRatio, video.pages?.first?.dimension?.aspectRatio] {
+            guard let candidate else { continue }
+            let ratio = CGFloat(candidate)
+            if ratio.isFinite, ratio > 0.1 { return ratio }
+        }
+        return nil
+    }
+}
+
+private struct InitialRelatedSection: View {
+    @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    let layoutWidth: CGFloat
+    var body: some View {
+        let layout = VideoDetailRelatedListLayout(layoutWidth: layoutWidth, horizontalPadding: standardHorizontalInset)
+        VStack(alignment: .leading, spacing: VideoDetailRelatedStyle.sectionSpacing) {
+            VideoDetailRelatedHeader(isLoading: true).padding(.horizontal, layout.horizontalPadding)
+            VideoDetailRelatedPlaceholderList(layout: layout).padding(.horizontal, layout.horizontalPadding)
+        }.frame(width: layoutWidth, alignment: .leading).padding(.top, VideoDetailRelatedStyle.sectionTopPadding)
+            .padding(.bottom, VideoDetailRelatedStyle.sectionBottomPadding).allowsHitTesting(false)
+    }
+}
+
+private struct VideoDetailInitialContent: View {
+    @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    let seedVideo: VideoItem
+    @Binding var selectedContentTab: VideoDetailContentTab
+    let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
+    var body: some View {
+        GeometryReader { proxy in
+            let aspectRatio =
+                VideoDetailInitialVideoGeometry.metadataAspectRatio(for: seedVideo)
+                ?? VideoDetailInitialVideoGeometry.defaultAspectRatio
+            let width = PlaybackDetailStableLayout.portraitWidth(
+                containerSize: proxy.size, fullscreenSize: proxy.fullscreenContainerGeometry.size,
+                windowSize: UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size)
+            let standardHeight = PlaybackDetailPlayerMetrics.standardHeight(for: width)
+            let playerHeight: CGFloat = {
+                if VideoDetailShellLayout.usesFullWidthAspectRatioVideo(videoAspectRatio: aspectRatio) {
+                    return width / aspectRatio
+                } else if aspectRatio < 0.9 {
+                    return max(
+                        standardHeight,
+                        min(max(proxy.size.height * 0.65, width), max(standardHeight, proxy.size.height * 0.72)))
+                }
+                return standardHeight
+            }()
+            PlaybackDetailPlayerStage(
+                screenSize: CGSize(width: width, height: proxy.size.height), background: VideoDetailTheme.background
+            ) {
+                VideoDetailNativeContentTabView(
+                    selection: $selectedContentTab, layoutWidth: width, topInset: playerHeight,
+                    standardHorizontalInset: standardHorizontalInset,
+                    mountsSecondaryContent: !runtimeSettings.defersVideoDetailSecondaryContent,
+                    onScrollOffsetChange: nil
+                ) { tab, mountsSecondaryContent in
+                    PlaybackDetailContentPage(
+                        layoutWidth: width, topPadding: PlaybackDetailContentMetrics.topPadding,
+                        spacing: PlaybackDetailContentMetrics.spacing, background: VideoDetailTheme.background
+                    ) { _ in
+                        initialPageBody(layoutWidth: width, tab: tab, mountsSecondaryContent: mountsSecondaryContent)
+                    }
+                }
+            } player: {
+                PlaybackDetailPlayerSurface(width: width, height: playerHeight) {
+                    PlayerLoadingPlaceholder(
+                        progress: 0.08, message: "加载视频信息", isFinishing: false, showsChromeSkeleton: true,
+                        showsProgress: false
+                    ).overlay(alignment: .bottom) {
+                        if runtimeSettings.showsPinnedProgressBar {
+                            VideoDetailPinnedStaticProgressTrack(progress: 0).accessibilityHidden(true).frame(
+                                width: width, height: VideoDetailPinnedProgressBar.height)
+                        }
+                    }
+                }
+            }.overlay(alignment: .top) { VideoDetailStatusBarBackdrop(isHidden: false) }.background(
+                VideoDetailTheme.background)
+        }
+    }
+    @ViewBuilder private func initialPageBody(
+        layoutWidth: CGFloat, tab: VideoDetailContentTab, mountsSecondaryContent: Bool
+    ) -> some View {
+        switch tab {
+        case .detail:
+            let inset = PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
+            let contentWidth = PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset)
+            let stripLayout = VideoDetailActionStripLayout(contentWidth: contentWidth)
+            let fill = VideoDetailTheme.secondarySurface.opacity(VideoDetailSkeletonStyle.actionStripFillOpacity)
+            VStack(alignment: .leading, spacing: 12) {
+                VideoDetailInfoLoadingPlaceholder(titleText: seedVideo.title)
+                HStack(spacing: stripLayout.actionSpacing) {
+                    Circle().fill(fill).frame(width: stripLayout.avatarImageSide, height: stripLayout.avatarImageSide)
+                        .frame(width: stripLayout.avatarColumnWidth, height: stripLayout.rowHeight).padding(
+                            .trailing, stripLayout.avatarActionSpacing - stripLayout.actionSpacing)
+                    ForEach(0..<4, id: \.self) { _ in
+                        Circle().fill(fill).frame(
+                            width: stripLayout.actionLabelSide, height: stripLayout.actionLabelSide
+                        ).frame(width: stripLayout.columnWidth, height: stripLayout.rowHeight)
+                    }
+                }.frame(width: contentWidth, height: stripLayout.rowHeight, alignment: .leading).accessibilityHidden(
+                    true)
+            }.frame(width: contentWidth, alignment: .leading).allowsHitTesting(false).padding(.horizontal, inset)
+            if !seedVideo.isPGCEpisode && (seedVideo.pages?.count ?? 1) > 1 {
+                HStack(spacing: 10) {
+                    Text("分P").font(.headline).foregroundStyle(.secondary)
+                    if let pageCount = seedVideo.pages?.count {
+                        Text("\(pageCount) P").font(.caption).foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                    SkeletonBlock(width: 120, height: 14, shape: .capsule)
+                }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                    .allowsHitTesting(false).accessibilityHidden(true).padding(.horizontal, inset)
+            }
+            if !seedVideo.isPGCEpisode { InitialRelatedSection(layoutWidth: layoutWidth) }
+        case .comments:
+            if mountsSecondaryContent {
+                InitialVideoDetailCommentsContentPage()
+            } else {
+                Color.clear.frame(minHeight: 320).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct VideoDetailSummaryCard: View {
+    let viewModel: VideoDetailViewModel
+    let contentWidth: CGFloat
+    let showsNetworkDiagnosticsButton: Bool
+    var showsVideoInfo = true
+    var defaultExpandDescription = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    let onShowNetworkDiagnostics: () -> Void
+    let onShowFavoriteFolders: () -> Void
+    let onShowCoinPicker: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if showsVideoInfo {
+                VideoDetailInfoBlock(store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription)
+            }
+            VideoDetailActionStripContainer(
+                descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
+                contentWidth: contentWidth, aid: viewModel.detail.aid,
+                onFollow: {
+                    Haptics.light()
+                    Task { [weak viewModel] in if await viewModel?.toggleFollow() == true { Haptics.success() } }
+                },
+                onLike: {
+                    Haptics.light()
+                    Task { [weak viewModel] in if await viewModel?.toggleLike() == true { Haptics.success() } }
+                },
+                onCoin: {
+                    Haptics.medium()
+                    onShowCoinPicker()
+                },
+                onFavorite: {
+                    Haptics.light()
+                    onShowFavoriteFolders()
+                })
+            if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
+            VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
+            VideoDetailPlayURLNotice(
+                placeholderStore: viewModel.playbackRenderStore.placeholderStore,
+                retry: { Task { [weak viewModel] in await viewModel?.retryPlayURL() } })
+        }.frame(width: contentWidth, alignment: .leading)
+    }
+}
+
+struct VideoDetailLoadedDetailContentPage: View {
+    @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    let viewModel: VideoDetailViewModel
+    let detail: VideoItem
+    let layoutWidth: CGFloat
+    let mountsSecondaryContent: Bool
+    let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
+    let onShowNetworkDiagnostics: () -> Void
+    let onShowFavoriteFolders: () -> Void
+    let onShowCoinPicker: () -> Void
+    var showsSummary = true
+    var showsRecommendations = true
+    var body: some View {
+        let inset = PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
+        let contentWidth = PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset)
+        if showsSummary {
+            if detail.isPGCEpisode {
+                VideoDetailPgcEpisodeSection(
+                    detail: detail, api: viewModel.api,
+                    defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                    selectEpisode: { [weak viewModel] in viewModel?.selectPgcEpisode($0) }
+                ) {
+                    VideoDetailSummaryCard(
+                        viewModel: viewModel, contentWidth: contentWidth,
+                        showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
+                        showsVideoInfo: false,
+                        defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                        onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker)
+                }.padding(.horizontal, inset)
+            } else {
+                VideoDetailSummaryCard(
+                    viewModel: viewModel, contentWidth: contentWidth,
+                    showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
+                    defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                    onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
+                    onShowCoinPicker: onShowCoinPicker
+                ).padding(.horizontal, inset)
+                VideoDetailUgcSeasonSection(
+                    season: detail.ugcSeason, detail: detail,
+                    selectEpisode: { [weak viewModel] in viewModel?.selectUgcSeasonEpisode($0) }
+                ).padding(.horizontal, inset)
+                VideoDetailPageMenu(
+                    store: viewModel.playbackRenderStore.pageSelectorStore,
+                    selectPage: { [weak viewModel] in viewModel?.selectPage($0) }
+                ).padding(.horizontal, inset)
+            }
+        }
+        if showsRecommendations {
+            if mountsSecondaryContent {
+                if !detail.isPGCEpisode {
+                    VideoDetailRelatedSection(
+                        store: viewModel.relatedRenderStore, layoutWidth: layoutWidth, runtimeSettings: runtimeSettings,
+                        retryRelated: { [weak viewModel] in await viewModel?.retryRelated() })
+                }
+            } else if !detail.isPGCEpisode {
+                InitialRelatedSection(layoutWidth: layoutWidth)
+            }
+        }
+    }
+}
+
+struct VideoDetailContentPage: View {
+    let viewModel: VideoDetailViewModel
+    let layoutWidth: CGFloat
+    let tab: VideoDetailContentTab
+    let mountsSecondaryContent: Bool
+    let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
+    let onShowNetworkDiagnostics: () -> Void
+    let onShowFavoriteFolders: () -> Void
+    let onShowCoinPicker: () -> Void
+    let onReply: (Comment) -> Void
+    var onReplyInThread: ((Comment, Comment) -> Void)? = nil
+    var showsSummary = true
+    var onComposeReply: ((Comment) -> Void)? = nil
+    var onOpenCommentComposer: (() -> Void)? = nil
+    var body: some View {
+        let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+        PlaybackDetailContentPage(
+            layoutWidth: layoutWidth, topPadding: PlaybackDetailContentMetrics.topPadding,
+            spacing: PlaybackDetailContentMetrics.spacing, background: VideoDetailTheme.background
+        ) { _ in
+            switch tab {
+            case .detail:
+                VideoDetailLoadedDetailContentPage(
+                    viewModel: viewModel, detail: viewModel.detail, layoutWidth: layoutWidth,
+                    mountsSecondaryContent: mountsSecondaryContent, runtimeSettings: runtimeSettings,
+                    onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
+                    onShowCoinPicker: onShowCoinPicker, showsSummary: showsSummary)
+            case .comments:
+                if mountsSecondaryContent {
+                    VideoDetailLoadedCommentsContentPage(
+                        viewModel: viewModel, onReply: onReply, onReplyInThread: onReplyInThread,
+                        onComposeReply: onComposeReply, onOpenCommentComposer: onOpenCommentComposer)
+                } else {
+                    Color.clear.frame(minHeight: 320).accessibilityHidden(true)
+                }
+            }
+        }.commentLikeTarget(oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer)
+            .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
+                \.commentModerationContext, viewModel.makeCommentModerationContext()
+            ).environment(\.commentActionCoordinator, viewModel.commentActionCoordinator)
+    }
+}
+
+struct VideoDetailCoinSheetHost: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @ObservedObject var viewModel: VideoDetailViewModel
+    @State private var selectedCoinCount = 1
+    @State private var shouldLike = true
+    @State private var isSubmitting = false
+    private var remainingCoinCount: Int { max(0, 2 - viewModel.interactionState.coinCount) }
+    private var availableCoinCounts: [Int] { remainingCoinCount > 0 ? Array(1...remainingCoinCount) : [] }
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                Text("已投 \(viewModel.interactionState.coinCount) / 2 枚 · \(shouldLike ? "投币时同时点赞" : "投币，不点赞")").font(
+                    .subheadline
+                ).foregroundStyle(.secondary)
+                Picker("投币数量", selection: $selectedCoinCount) {
+                    ForEach(availableCoinCounts, id: \.self) { Text("\($0) 枚").tag($0) }
+                }.pickerStyle(.wheel).labelsHidden().frame(height: 150).clipped().disabled(
+                    isSubmitting || availableCoinCounts.isEmpty)
+                if let message = viewModel.interactionMessage, !message.isEmpty {
+                    Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).lineLimit(2)
+                }
+                Button(action: submit) {
+                    Group {
+                        if isSubmitting {
+                            ProgressView()
+                        } else {
+                            Label("投 \(selectedCoinCount) 枚", systemImage: "bitcoinsign.circle")
+                        }
+                    }.frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent).tint(appTintColor).controlSize(.large).disabled(
+                    isSubmitting || availableCoinCounts.isEmpty)
+            }.padding(.horizontal, 24).padding(.bottom, 18).navigationTitle("投币").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }.foregroundStyle(.primary).disabled(isSubmitting)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            shouldLike.toggle()
+                        } label: {
+                            Image(systemName: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup").foregroundStyle(
+                                shouldLike ? .primary : .secondary)
+                        }.tint(.primary).disabled(isSubmitting).accessibilityLabel(shouldLike ? "投币同时点赞：开" : "投币同时点赞：关")
+                    }
+                }
+        }.presentationDetents([.height(330)]).presentationDragIndicator(.visible).interactiveDismissDisabled(
+            isSubmitting
+        ).onAppear {
+            viewModel.interactionMessage = nil
+            normalizeSelection()
+        }.onChange(of: remainingCoinCount) { _, _ in normalizeSelection() }
+    }
+    private func normalizeSelection() { selectedCoinCount = min(max(selectedCoinCount, 1), max(remainingCoinCount, 1)) }
+    private func submit() {
+        guard !isSubmitting, availableCoinCounts.contains(selectedCoinCount) else { return }
+        let coinCount = selectedCoinCount
+        isSubmitting = true
+        Task { @MainActor in
+            let succeeded = await viewModel.addCoin(count: coinCount, like: shouldLike)
+            isSubmitting = false
+            if succeeded {
+                Haptics.success()
+                dismiss()
+            }
+        }
+    }
+}
+
+@MainActor final class VideoDetailMoreControlsSheetPresentation: Identifiable {
+    let id = UUID()
+    let playerViewModel: PlayerStateViewModel
+    private let onDismiss: () -> Void
+    private var hasFinished = false
+    init(playerViewModel: PlayerStateViewModel, onDismiss: @escaping () -> Void) {
+        self.playerViewModel = playerViewModel
+        self.onDismiss = onDismiss
+    }
+    func finish() {
+        guard !hasFinished else { return }
+        hasFinished = true
+        onDismiss()
+    }
+}
+
+struct VideoDetailCommentThreadSheetPresentation: Identifiable {
+    let id = UUID()
+    let rootComment: Comment
+    let secondaryID: Int?
+    var targetReply: Comment? = nil
+    var opensDialogDirectly: Bool = true
+}
+
+@MainActor enum VideoDetailSheetRoute: Identifiable {
+    case commentThread(VideoDetailCommentThreadSheetPresentation)
+    case moreControls(VideoDetailMoreControlsSheetPresentation)
+    var id: UUID {
+        switch self {
+        case .commentThread(let p): p.id
+        case .moreControls(let p): p.id
+        }
+    }
+}
+
+private struct VideoDetailSheetHostModifier: ViewModifier {
+    @ObservedObject var viewModel: VideoDetailViewModel
+    @ObservedObject var libraryStore: LibraryStore
+    @ObservedObject var splitColumnOverlay: VideoDetailSplitColumnOverlayController
+    @State private var isShowingSubtitleSelection = false
+    @State private var isShowingQualitySelection = false
+    var route: Binding<VideoDetailSheetRoute?>
+    var isShowingFavoriteFolders, isShowingCoinPicker, isShowingDanmakuSettings,
+        isShowingNetworkDiagnostics: Binding<Bool>
+    let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
+    let submitReplyWithMetadata:
+        (
+            (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws
+                -> Void
+        )?
+    func body(content: Content) -> some View {
+        let maxHeight = splitColumnOverlay.stackedBelowPlayerSheetMaxHeight
+        content.sheet(item: sheetRouteBinding) { activeRoute in
+            switch activeRoute {
+            case .commentThread(let presentation):
+                let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+                let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+                viewModel.makeCommentRepliesSheet(
+                    presentation: presentation, submitReply: submitReply,
+                    submitReplyWithMetadata: submitReplyWithMetadata
+                ).environment(\.videoDetailStandardHorizontalInset, libraryStore.standardPageHorizontalInset)
+                    .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight).environment(
+                        \.commentContentOwnerMID, viewModel.detail.owner?.mid
+                    ).commentLikeTarget(
+                        oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer
+                    ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
+                        \.commentModerationContext, viewModel.makeCommentModerationContext())
+            case .moreControls(let presentation):
+                SurfaceOnlyMoreControlsSheet(
+                    detailViewModel: viewModel, viewModel: presentation.playerViewModel,
+                    qualityStore: viewModel.playbackRenderStore.qualityControlStore,
+                    selectPlayVariant: { viewModel.selectPlayVariant($0) },
+                    onToggleDanmaku: { viewModel.toggleDanmaku() }, close: { sheetRouteBinding.wrappedValue = nil }
+                ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+            }
+        }.sheet(isPresented: isShowingFavoriteFolders) {
+            FavoriteFolderSelectionSheet(
+                store: viewModel.favoriteFolderRenderStore,
+                loadFavoriteFolders: { [weak viewModel] in
+                    await viewModel?.loadFavoriteFoldersForCurrentVideo(forceRefresh: $0)
+                },
+                saveFavoriteFolders: { [weak viewModel] in await viewModel?.setFavoriteFolders(selectedIDs: $0) ?? false
+                }
+            ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+        }.sheet(isPresented: isShowingCoinPicker) {
+            VideoDetailCoinSheetHost(viewModel: viewModel).softTopScrollEdgeContainer()
+        }.sheet(isPresented: isShowingDanmakuSettings) {
+            DanmakuSettingsSheet(
+                store: viewModel.danmakuSettingsRenderStore,
+                toggleDanmaku: { [weak viewModel] in viewModel?.toggleDanmaku() },
+                updateDanmakuSettings: { [weak viewModel] in viewModel?.updateDanmakuSettings($0) }
+            ).videoDetailBelowPlayerSheetDetents(fallback: [.medium]).environment(
+                \.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+        }.sheet(isPresented: isShowingNetworkDiagnostics) {
+            PlaybackNetworkDiagnosticsSheet(
+                diagnosticsStore: viewModel.networkDiagnosticsRenderStore, relatedStore: viewModel.relatedRenderStore,
+                libraryStore: libraryStore
+            ).softTopScrollEdgeContainer()
+        }.onChange(of: viewModel.isShowingSubtitleSelection) { _, isShowing in
+            syncUtilitySheet(
+                isShowing: isShowing, localFlag: $isShowingSubtitleSelection,
+                resetModelFlag: { viewModel.isShowingSubtitleSelection = false }
+            ) { AnyView(subtitleSheet(close: $0)) }
+        }.sheet(isPresented: $isShowingSubtitleSelection, onDismiss: { viewModel.isShowingSubtitleSelection = false }) {
+            subtitleSheet(close: { isShowingSubtitleSelection = false }).environment(
+                \.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+        }.onChange(of: viewModel.isShowingQualitySelection) { _, isShowing in
+            syncUtilitySheet(
+                isShowing: isShowing, localFlag: $isShowingQualitySelection,
+                resetModelFlag: { viewModel.isShowingQualitySelection = false }
+            ) { AnyView(qualitySheet(close: $0)) }
+        }.sheet(isPresented: $isShowingQualitySelection, onDismiss: { viewModel.isShowingQualitySelection = false }) {
+            qualitySheet(close: { isShowingQualitySelection = false }).environment(
+                \.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+        }
+    }
+    private func subtitleSheet(close: @escaping () -> Void) -> some View {
+        VideoDetailSubtitleSelectionSheet(
+            store: viewModel.subtitleRenderStore,
+            onSelect: { lan in Task { await viewModel.selectSubtitleTrack(lan: lan) } }, close: close
+        ).commentSheetPresentation()
+    }
+    private func qualitySheet(close: @escaping () -> Void) -> some View {
+        VideoDetailQuickQualitySelectionSheet(
+            store: viewModel.playbackRenderStore.qualityControlStore,
+            selectPlayVariant: { viewModel.selectPlayVariant($0) }, close: close)
+    }
+    private func syncUtilitySheet(
+        isShowing: Bool, localFlag: Binding<Bool>, resetModelFlag: @escaping () -> Void,
+        buildContent: (@escaping () -> Void) -> AnyView
+    ) {
+        if splitColumnOverlay.isSplitColumnMode {
+            if isShowing {
+                splitColumnOverlay.utilitySheet = VideoDetailSplitUtilitySheetPayload(
+                    content: buildContent {
+                        resetModelFlag()
+                        splitColumnOverlay.utilitySheet = nil
+                    }, onDismiss: resetModelFlag)
+            } else if splitColumnOverlay.utilitySheet != nil {
+                splitColumnOverlay.utilitySheet = nil
+            }
+            localFlag.wrappedValue = false
+        } else {
+            localFlag.wrappedValue = isShowing
+        }
+    }
+    private var sheetRouteBinding: Binding<VideoDetailSheetRoute?> {
+        Binding(
+            get: {
+                let current = route.wrappedValue
+                if splitColumnOverlay.isSplitColumnMode, case .commentThread = current { return nil }
+                return current
+            },
+            set: { nextRoute in
+                let current = route.wrappedValue
+                if splitColumnOverlay.isSplitColumnMode, case .commentThread = current, nextRoute == nil { return }
+                guard current?.id != nextRoute?.id else { return }
+                if let current {
+                    switch current {
+                    case .commentThread: viewModel.clearDeepLinkCommentThreadAnchor()
+                    case .moreControls(let p): p.finish()
+                    }
+                }
+                route.wrappedValue = nextRoute
+            })
+    }
+}
+
+struct VideoDetailViewPresentationState {
+    var selectedContentTab: VideoDetailContentTab = .detail
+    var sheetRoute: VideoDetailSheetRoute?
+    var isShowingDanmakuSettings = false
+    var isShowingFavoriteFolders = false
+    var isShowingCoinPicker = false
+    var isShowingNetworkDiagnostics = false
+    var isClosingDetail = false
+    static func resolveInitialContentTab(
+        explicitTab: VideoDetailContentTab? = nil, initialCommentAnchor: VideoCommentAnchor? = nil,
+        defaultTab: VideoDetailContentTab
+    ) -> VideoDetailContentTab { initialCommentAnchor != nil ? .comments : (explicitTab ?? defaultTab) }
+}
+
+private struct VideoDetailViewContentResolver: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @EnvironmentObject private var libraryStore: LibraryStore
+    @EnvironmentObject private var sessionStore: SessionStore
+    let seedVideo: VideoItem
+    @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
+    @ObservedObject var viewModel: VideoDetailViewModel
+    @Binding var selectedContentTab: VideoDetailContentTab
+    @Binding var sheetRoute: VideoDetailSheetRoute?
+    @Binding var pendingCommentAnchor: VideoCommentAnchor?
+    @Binding var hidesSystemChrome: Bool
+    @Binding var hidesBottomToolbarForInlineOverlay: Bool
+    @Binding var usesAdaptiveStatusBarStyle: Bool
+    @Binding var isPausedCollapsedToolbarVisible: Bool
+    @Binding var isShowingDanmakuSettings: Bool
+    @Binding var isShowingFavoriteFolders: Bool
+    @Binding var isShowingCoinPicker: Bool
+    @Binding var isShowingNetworkDiagnostics: Bool
+    let collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge
+    let danmakuComposerRequestID: Int
+    let onNavigateBack: () -> Void
+    @State private var commentComposerTarget: DynamicCommentComposerTarget?
+    @State private var danmakuComposerTarget: VideoDetailDanmakuComposerTarget?
+    @State private var danmakuBlockedAlertMessage: String?
+    @State private var danmakuToastMessage: String?
+    @State private var danmakuToastTask: Task<Void, Never>?
+    @StateObject private var commentComposerDrafts = RichCommentDraftStore()
+    @StateObject private var splitColumnOverlay = VideoDetailSplitColumnOverlayController()
+    var body: some View {
+        VideoDetailShellRepresentable(
+            seedVideo: seedVideo, viewModel: viewModel, runtimeSettings: runtimeSettings,
+            selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute, hidesSystemChrome: $hidesSystemChrome,
+            hidesBottomToolbarForInlineOverlay: $hidesBottomToolbarForInlineOverlay,
+            usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
+            isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
+            isShowingDanmakuSettings: $isShowingDanmakuSettings, isShowingFavoriteFolders: $isShowingFavoriteFolders,
+            isShowingCoinPicker: $isShowingCoinPicker, isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
+            collapsedHeaderBridge: collapsedHeaderBridge, splitColumnOverlay: splitColumnOverlay,
+            submitReply: {
+                try await viewModel.submitCommentDraft(target: $0, message: $1, pictures: $2, metadata: .empty)
+            }, onOpenCommentComposer: openCommentComposer(for:), onOpenDanmakuComposer: openDanmakuComposer,
+            onNavigateBack: onNavigateBack
+        ).ignoresSafeArea().onChange(of: danmakuComposerRequestID) { _, _ in openDanmakuComposer() }.onChange(
+            of: viewModel.transientFeedbackToast
+        ) { _, toast in if let toast { showDanmakuToast(toast.message) } }.overlay(alignment: .top) {
+            if let danmakuToastMessage {
+                Text(danmakuToastMessage).font(.footnote.weight(.medium)).foregroundStyle(.primary).padding(
+                    .horizontal, 14
+                ).padding(.vertical, 8).biliGlassEffect(interactive: false, in: Capsule()).padding(.top, 58).transition(
+                    .move(edge: .top).combined(with: .opacity)
+                ).allowsHitTesting(false).accessibilityIdentifier("video.detail.danmaku.toast")
+            }
+        }.animation(.snappy(duration: 0.22), value: danmakuToastMessage).alert(
+            "无法发送弹幕",
+            isPresented: Binding(
+                get: { danmakuBlockedAlertMessage != nil }, set: { if !$0 { danmakuBlockedAlertMessage = nil } })
+        ) {
+            Button("好", role: .cancel) { danmakuBlockedAlertMessage = nil }
+        } message: {
+            Text(danmakuBlockedAlertMessage ?? "")
+        }.modifier(
+            VideoDetailSheetHostModifier(
+                viewModel: viewModel, libraryStore: dependencies.libraryStore, splitColumnOverlay: splitColumnOverlay,
+                route: $sheetRoute, isShowingFavoriteFolders: $isShowingFavoriteFolders,
+                isShowingCoinPicker: $isShowingCoinPicker, isShowingDanmakuSettings: $isShowingDanmakuSettings,
+                isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
+                submitReply: {
+                    try await viewModel.submitCommentDraft(target: $0, message: $1, pictures: $2, metadata: .empty)
+                },
+                submitReplyWithMetadata: {
+                    try await viewModel.submitCommentDraft(target: $0, message: $1, pictures: $2, metadata: $3)
+                })
+        ).commentActionModals(
+            coordinator: viewModel.commentActionCoordinator, libraryStore: dependencies.libraryStore,
+            onToast: showDanmakuToast
+        ).background {
+            ZStack {
+                RichCommentComposerPresenter(
+                    target: $commentComposerTarget, draft: { commentComposerDrafts.binding(for: $0) },
+                    api: dependencies.api, horizontalPadding: dependencies.libraryStore.standardPageHorizontalInset,
+                    contentTarget: CommentLikeTarget(
+                        oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: ""),
+                    extras: viewModel.makeRichCommentComposerExtras(),
+                    submit: {
+                        try await viewModel.submitCommentDraft(target: $0, message: $1, pictures: $2, metadata: .empty)
+                    },
+                    submitWithMetadata: {
+                        try await viewModel.submitCommentDraft(target: $0, message: $1, pictures: $2, metadata: $3)
+                    })
+                VideoDetailDanmakuComposerPresenter(
+                    target: $danmakuComposerTarget,
+                    style: Binding(
+                        get: { libraryStore.danmakuSendStyle }, set: { libraryStore.setDanmakuSendStyle($0) }),
+                    initialDraft: viewModel.danmakuDraft(for: danmakuComposerTarget?.cid ?? viewModel.selectedCID),
+                    isVIPAccount: sessionStore.isInteractionAccountVIP, isLoggedIn: sessionStore.isLoggedIn,
+                    horizontalPadding: dependencies.libraryStore.standardPageHorizontalInset,
+                    onDraftChange: {
+                        viewModel.updateDanmakuDraft($0, for: danmakuComposerTarget?.cid ?? viewModel.selectedCID)
+                    },
+                    onSubmit: { message, style in
+                        let progress =
+                            danmakuComposerTarget?.progressMilliseconds
+                            ?? max(0, Int(((viewModel.stablePlayerViewModel?.currentTime ?? 0) * 1_000).rounded()))
+                        _ = try await viewModel.sendVideoDanmaku(
+                            message: message, progressMilliseconds: progress, style: style)
+                    }, onDismiss: handleDanmakuComposerDismiss)
+            }.environment(\.videoDetailSplitColumnOverlay, splitColumnOverlay).allowsHitTesting(false)
+        }.onDisappear {
+            danmakuToastTask?.cancel()
+            danmakuToastTask = nil
+        }.task(
+            id:
+                "\(viewModel.detail.aid ?? 0)-\(libraryStore.accountFavoriteChangeRevision)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.accountConfigurationVersion)"
+        ) { await viewModel.loadFavoriteFoldersForCurrentVideo(forceRefresh: true) }.task(id: commentAnchorTaskID) {
+            await presentPendingCommentIfPossible()
+        }
+    }
+    private var commentAnchorTaskID: String {
+        guard let pendingCommentAnchor else { return "none" }
+        return
+            "\(pendingCommentAnchor.rootID)|\(pendingCommentAnchor.secondaryID.map(String.init) ?? "-")|\(viewModel.commentTarget?.contextKey ?? "pending-detail")"
+    }
+    private func openDanmakuComposer() {
+        guard danmakuComposerTarget == nil, !viewModel.isVideoListenModeEnabled, let cid = viewModel.selectedCID,
+            cid > 0, !viewModel.detail.bvid.isEmpty
+        else { return }
+        if viewModel.isDanmakuClosedByOwner {
+            danmakuBlockedAlertMessage = "UP 主已关闭弹幕"
+            return
+        }
+        let player = viewModel.stablePlayerViewModel
+        let wasPlaying = player?.isPlaying == true
+        let progressMS = max(0, Int(((player?.currentTime ?? 0) * 1_000).rounded()))
+        if wasPlaying { player?.pause() }
+        danmakuComposerTarget = VideoDetailDanmakuComposerTarget(
+            cid: cid, bvid: viewModel.detail.bvid, progressMilliseconds: progressMS, wasPlayingBeforeOpen: wasPlaying)
+    }
+    private func handleDanmakuComposerDismiss(_ dismissedTarget: VideoDetailDanmakuComposerTarget, didSend: Bool) {
+        if dismissedTarget.wasPlayingBeforeOpen { viewModel.stablePlayerViewModel?.play() }
+        if didSend {
+            let isLandscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
+            let message = (!isLandscape && libraryStore.danmakuSettings.hidesInPortrait) ? "弹幕已发送（竖屏已开启隐藏弹幕）" : "弹幕已发送"
+            showDanmakuToast(message)
+        }
+    }
+    private func showDanmakuToast(_ message: String) {
+        danmakuToastTask?.cancel()
+        danmakuToastMessage = message
+        danmakuToastTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(2_200))
+            guard !Task.isCancelled else { return }
+            danmakuToastMessage = nil
+            danmakuToastTask = nil
+        }
+    }
+    private func openCommentComposer(for comment: Comment?) {
+        guard viewModel.commentTarget != nil else { return }
+        if let control = viewModel.commentListState.subjectControl, control.inputDisable {
+            showDanmakuToast(control.rootText ?? "当前评论区暂不支持发表评论")
+            return
+        }
+        commentComposerTarget = comment.map { .reply(root: $0, parent: $0) } ?? .dynamic
+    }
+    private func presentPendingCommentIfPossible() async {
+        guard let anchor = pendingCommentAnchor, viewModel.commentTarget != nil else { return }
+        let loadedThread = await viewModel.loadCommentRoot(for: anchor)
+        guard !Task.isCancelled, pendingCommentAnchor == anchor else { return }
+        pendingCommentAnchor = nil
+        selectedContentTab = .comments
+        guard let loadedThread else { return }
+        sheetRoute = .commentThread(
+            VideoDetailCommentThreadSheetPresentation(
+                rootComment: loadedThread.rootComment, secondaryID: loadedThread.focusedReplyID))
+    }
+}
 
 struct VideoDetailView: View {
     @EnvironmentObject private var dependencies: AppDependencies
@@ -18,8 +796,10 @@ struct VideoDetailView: View {
     @State private var hasAppliedInitialDefaultTab = false
     @State private var pendingCommentAnchor: VideoCommentAnchor?
     @State private var hidesSystemChrome = false
+    @State private var hidesBottomToolbarForInlineOverlay = false
     @State private var usesAdaptiveStatusBarStyle = false
     @State private var isPausedCollapsedToolbarVisible = false
+    @State private var danmakuComposerRequestID = 0
     @State private var collapsedHeaderBridge = VideoDetailCollapsedHeaderBridge()
     init(
         seedVideo: VideoItem, playbackOptions: VideoDetailPlaybackOptions = VideoDetailPlaybackOptions(),
@@ -39,27 +819,58 @@ struct VideoDetailView: View {
         _pendingCommentAnchor = State(initialValue: initialCommentAnchor)
     }
     var body: some View {
+        let showCollapsedBar = isPausedCollapsedToolbarVisible && !hidesSystemChrome
         PlaybackDetailPageHost(
-            hidesSystemChrome: $hidesSystemChrome,
-            background: isPausedCollapsedToolbarVisible && !hidesSystemChrome ? VideoDetailTheme.background : .black,
-            navigationBarBackgroundVisibility: isPausedCollapsedToolbarVisible && !hidesSystemChrome
-                ? .automatic : .hidden, hidesBackButton: true,
+            hidesSystemChrome: $hidesSystemChrome, background: showCollapsedBar ? VideoDetailTheme.background : .black,
+            navigationBarBackgroundVisibility: showCollapsedBar ? .automatic : .hidden, hidesBackButton: true,
             statusBarStyle: usesAdaptiveStatusBarStyle ? .default : .lightContent,
-            performanceContext: .video(seedVideo), lifecycleActions: pageLifecycleActions
+            performanceContext: .video(seedVideo),
+            lifecycleActions: PlaybackDetailPageLifecycleActions(
+                onAppear: {
+                    guard let viewModel = holder.viewModel else { return }
+                    Task { await viewModel.resumePlaybackAfterCoveredNavigationIfNeeded() }
+                },
+                onDisappear: {
+                    let mediaURLs = holder.viewModel?.performanceTestMediaURLs ?? []
+                    holder.viewModel?.stopPlaybackForNavigation()
+                    guard playbackOptions == .performanceTest else { return }
+                    clearPerformanceTestCache(bvid: seedVideo.bvid, mediaURLs: mediaURLs)
+                })
         ) {
-            VideoDetailViewContent(
-                seedVideo: seedVideo, holder: holder, runtimeSettings: runtimeSettings,
-                selectedContentTab: $presentationState.selectedContentTab, sheetRoute: $presentationState.sheetRoute,
-                pendingCommentAnchor: $pendingCommentAnchor, hidesSystemChrome: $hidesSystemChrome,
-                usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
-                isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
-                isShowingDanmakuSettings: $presentationState.isShowingDanmakuSettings,
-                isShowingFavoriteFolders: $presentationState.isShowingFavoriteFolders,
-                isShowingCoinPicker: $presentationState.isShowingCoinPicker,
-                isShowingNetworkDiagnostics: $presentationState.isShowingNetworkDiagnostics,
-                collapsedHeaderBridge: collapsedHeaderBridge, onNavigateBack: popOneVideoLevel,
-                lifecycleActions: contentLifecycleActions
-            ).environment(\.markRelatedVideoNavigation) { video in
+            PlaybackDetailLoadedStatePage(holder.viewModel, performanceContext: .video(seedVideo)) { viewModel in
+                VideoDetailViewContentResolver(
+                    seedVideo: seedVideo, runtimeSettings: runtimeSettings, viewModel: viewModel,
+                    selectedContentTab: $presentationState.selectedContentTab,
+                    sheetRoute: $presentationState.sheetRoute, pendingCommentAnchor: $pendingCommentAnchor,
+                    hidesSystemChrome: $hidesSystemChrome,
+                    hidesBottomToolbarForInlineOverlay: $hidesBottomToolbarForInlineOverlay,
+                    usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
+                    isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
+                    isShowingDanmakuSettings: $presentationState.isShowingDanmakuSettings,
+                    isShowingFavoriteFolders: $presentationState.isShowingFavoriteFolders,
+                    isShowingCoinPicker: $presentationState.isShowingCoinPicker,
+                    isShowingNetworkDiagnostics: $presentationState.isShowingNetworkDiagnostics,
+                    collapsedHeaderBridge: collapsedHeaderBridge, danmakuComposerRequestID: danmakuComposerRequestID,
+                    onNavigateBack: popOneVideoLevel)
+            } initialContent: {
+                VideoDetailInitialContent(
+                    seedVideo: seedVideo, selectedContentTab: $presentationState.selectedContentTab,
+                    runtimeSettings: runtimeSettings.snapshot
+                ).environment(
+                    \.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset
+                ).environment(\.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)
+                    .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task { configureInitial() }
+            }.environment(\.videoDetailHasOuterBottomBar, true).modifier(
+                VideoDetailBottomToolbarModifier(
+                    isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
+                    isPausedCollapsedToolbarVisible: showCollapsedBar, selection: $presentationState.selectedContentTab,
+                    onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
+                    collapsedToolbarTitleStore: holder.viewModel?.descriptionRenderStore,
+                    collapsedToolbarFallbackTitle: seedVideo.title,
+                    onResumeFromCollapsedToolbar: { collapsedHeaderBridge.onResumePlayback?() },
+                    onExpandFromCollapsedToolbar: { collapsedHeaderBridge.onExpandPausedPlayer?() })
+            ).environment(\.navigationHistoryBackAction, popOneVideoLevel).environment(\.markRelatedVideoNavigation) {
+                video in
                 #if DEBUG
                     if let cid = video.cid { PlayerMetricsLog.markRelatedCandidateClicked(bvid: video.bvid, cid: cid) }
                 #endif
@@ -68,62 +879,51 @@ struct VideoDetailView: View {
         }.toolbarVisibility(
             (usesTransparentNavigationBar || isPausedCollapsedToolbarVisible) && !hidesSystemChrome
                 ? .visible : .hidden, for: .navigationBar
-        ).scrollEdgeEffectStyle(isPausedCollapsedToolbarVisible && !hidesSystemChrome ? .hard : nil, for: .top)
-            .navigationHistoryTitle(seedVideo.title).environment(\.navigationHistoryBackAction, historyBackAction)
+        ).scrollEdgeEffectStyle(showCollapsedBar ? .hard : nil, for: .top).navigationHistoryTitle(seedVideo.title)
+            .environment(\.navigationHistoryBackAction, popOneVideoLevel)
     }
-    private var historyBackAction: (() -> Void)? { return { popOneVideoLevel() } }
-    private var contentLifecycleActions: VideoDetailViewContentLifecycleActions {
-        VideoDetailViewContentLifecycleActions(configureViewModel: {
-            if !hasAppliedInitialDefaultTab {
-                hasAppliedInitialDefaultTab = true
-                let resolvedTab = VideoDetailViewPresentationState.resolveInitialContentTab(
-                    explicitTab: explicitInitialContentTab, initialCommentAnchor: pendingCommentAnchor,
-                    defaultTab: dependencies.libraryStore.videoDetailDefaultContentTab)
-                if presentationState.selectedContentTab != resolvedTab {
-                    presentationState.selectedContentTab = resolvedTab
-                }
+    private func configureInitial() {
+        if !hasAppliedInitialDefaultTab {
+            hasAppliedInitialDefaultTab = true
+            let resolvedTab = VideoDetailViewPresentationState.resolveInitialContentTab(
+                explicitTab: explicitInitialContentTab, initialCommentAnchor: pendingCommentAnchor,
+                defaultTab: dependencies.libraryStore.videoDetailDefaultContentTab)
+            if presentationState.selectedContentTab != resolvedTab {
+                presentationState.selectedContentTab = resolvedTab
             }
-            viewActions.configureViewModel()
-        })
-    }
-    private var pageLifecycleActions: PlaybackDetailPageLifecycleActions {
-        PlaybackDetailPageLifecycleActions(
-            onAppear: {
-                guard let viewModel = holder.viewModel else { return }
-                Task { await viewModel.resumePlaybackAfterCoveredNavigationIfNeeded() }
-            },
-            onDisappear: {
-                let performanceTestMediaURLs = holder.viewModel?.performanceTestMediaURLs ?? []
-                holder.viewModel?.stopPlaybackForNavigation()
-                guard playbackOptions == .performanceTest else { return }
-                clearPerformanceTestCache(bvid: seedVideo.bvid, mediaURLs: performanceTestMediaURLs)
-            })
+        }
+        holder.configure(
+            seedVideo: seedVideo, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService,
+            playbackOptions: playbackOptions)
     }
     private func clearPerformanceTestCache(bvid: String, mediaURLs: Set<String>) {
-        let application = UIApplication.shared
-        let backgroundTaskID = application.beginBackgroundTask(withName: "cc.bili.playback-performance-test-cache")
+        let app = UIApplication.shared
+        let taskID = app.beginBackgroundTask(withName: "cc.bili.playback-performance-test-cache")
         Task(priority: .utility) {
             await ResourceCacheCenter.clearPlaybackPerformanceTestCache(
                 bvid: bvid, mediaURLs: mediaURLs, api: dependencies.api)
-            await MainActor.run {
-                guard backgroundTaskID != .invalid else { return }
-                application.endBackgroundTask(backgroundTaskID)
-            }
+            await MainActor.run { if taskID != .invalid { app.endBackgroundTask(taskID) } }
         }
     }
-    private var resolvedPopOne: (() -> Void)? {
-        if let onPopOne { return onPopOne }
-        if let navigationHistory {
-            return { if !navigationHistory.path.wrappedValue.isEmpty { navigationHistory.popOne() } else { dismiss() } }
+    private func popOneVideoLevel() {
+        guard !presentationState.isClosingDetail else { return }
+        presentationState.isClosingDetail = true
+        PlayerMetricsLog.diagnostic("detailClose performExit id=\(holder.viewModel?.detail.bvid ?? "-")")
+        holder.viewModel?.markExitingVideoDetailRoute()
+        holder.viewModel?.stopPlaybackForNavigation()
+        if let onPopOne {
+            onPopOne()
+        } else if let navigationHistory {
+            if !navigationHistory.path.wrappedValue.isEmpty { navigationHistory.popOne() } else { dismiss() }
+        } else if let onRequestClose {
+            onRequestClose()
+        } else {
+            dismiss()
         }
-        return nil
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            presentationState.isClosingDetail = false
+        }
     }
-    private var viewActions: VideoDetailViewActions {
-        VideoDetailViewActionsBuilder(
-            seedVideo: seedVideo, playbackOptions: playbackOptions, dependencies: dependencies, holder: holder,
-            dismiss: dismiss, onRequestClose: onRequestClose, onPopOne: resolvedPopOne
-        ).actions
-    }
-    private func dismissVideoDetail() { viewActions.dismissVideoDetail(presentationState: $presentationState) }
-    private func popOneVideoLevel() { viewActions.popOneVideoLevel(presentationState: $presentationState) }
 }

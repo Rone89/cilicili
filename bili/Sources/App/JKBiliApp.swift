@@ -1,11 +1,36 @@
 import SwiftUI
 import UIKit
 
+enum AppIconPreference: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色图标"
+        case .dark: "深色图标"
+        }
+    }
+    fileprivate var alternateIconName: String? {
+        switch self {
+        case .system: nil
+        case .light: "AppIconLight"
+        case .dark: "AppIconDark"
+        }
+    }
+}
+
+@MainActor enum AppIconController {
+    static func apply(_ preference: AppIconPreference) {
+        let app = UIApplication.shared
+        guard app.supportsAlternateIcons, app.alternateIconName != preference.alternateIconName else { return }
+        app.setAlternateIconName(preference.alternateIconName)
+    }
+}
+
 @main @MainActor struct JKBiliApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     init() {
-        // API and remote image caches each own dedicated managed URLCache instances
-        // in BiliURLSessionFactory; keep URLCache.shared modest for auxiliary links.
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 32 * 1024 * 1024)
         if UITestFixtureScenario.current != nil { UIView.setAnimationsEnabled(UITestFixtureScenario.animationsEnabled) }
         RefreshRateManager.shared.restorePersistedPreference()
@@ -33,7 +58,9 @@ private struct MainInterfaceHost: View {
             } else {
                 UITestFixtureRootView(scenario: fixture).transaction { $0.disablesAnimations = true }
             }
-        } else { ProductionMainInterfaceHost() }
+        } else {
+            ProductionMainInterfaceHost()
+        }
     }
 }
 
@@ -55,11 +82,11 @@ private struct AppFontSizePreferenceInstaller: UIViewRepresentable {
     @ObservedObject var libraryStore: LibraryStore
     func makeUIView(context _: Context) -> AppFontSizePreferenceView {
         let view = AppFontSizePreferenceView(frame: .zero)
-        update(view)
+        updateUIView(view)
         return view
     }
-    func updateUIView(_ uiView: AppFontSizePreferenceView, context _: Context) { update(uiView) }
-    private func update(_ view: AppFontSizePreferenceView) {
+    func updateUIView(_ uiView: AppFontSizePreferenceView, context _: Context) { updateUIView(uiView) }
+    private func updateUIView(_ view: AppFontSizePreferenceView) {
         view.apply(
             followsSystemFontSize: libraryStore.followsSystemFontSize,
             manualContentSizeCategory: libraryStore.manualFontSize.contentSizeCategory)

@@ -1,5 +1,113 @@
 import SwiftUI
 
+enum MediaShadowLevel {
+    case control, subtle, regular, prominent
+    var radius: CGFloat {
+        switch self {
+        case .control: 8
+        case .subtle: 6
+        case .regular: 10
+        case .prominent: 14
+        }
+    }
+    var yOffset: CGFloat {
+        switch self {
+        case .control: 3
+        case .subtle: 2
+        case .regular: 4
+        case .prominent: 6
+        }
+    }
+    func opacity(colorScheme: ColorScheme) -> Double {
+        switch (self, colorScheme) {
+        case (.control, .light), (.subtle, .light): 0.08
+        case (.control, .dark): 0.14
+        case (.regular, .light): 0.11
+        case (.prominent, .light): 0.15
+        case (.subtle, .dark): 0.18
+        case (.regular, .dark): 0.24
+        case (.prominent, .dark): 0.30
+        case (_, _): 0.18
+        }
+    }
+}
+
+private struct MediaShadowModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let level: MediaShadowLevel
+    let opacityScale: Double
+    func body(content: Content) -> some View {
+        content.shadow(
+            color: .black.opacity(level.opacity(colorScheme: colorScheme) * opacityScale), radius: level.radius, x: 0,
+            y: level.yOffset)
+    }
+}
+
+extension View {
+    func mediaShadow(_ level: MediaShadowLevel = .regular, opacityScale: Double = 1) -> some View {
+        modifier(MediaShadowModifier(level: level, opacityScale: opacityScale))
+    }
+    func videoCoverSurface(
+        cornerRadius: CGFloat, shadowLevel: MediaShadowLevel? = nil, emphasizesBorder: Bool = false,
+        shadowOpacityScale: Double = 1, borderOpacityScale: Double = 1, appliesUnifiedBorder: Bool = true
+    ) -> some View {
+        videoCoverSurface(
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), shadowLevel: shadowLevel,
+            emphasizesBorder: emphasizesBorder, shadowOpacityScale: shadowOpacityScale,
+            borderOpacityScale: borderOpacityScale, appliesUnifiedBorder: appliesUnifiedBorder)
+    }
+    func videoCoverSurface<CoverShape: InsettableShape>(
+        in shape: CoverShape, shadowLevel: MediaShadowLevel? = nil, emphasizesBorder: Bool = false,
+        shadowOpacityScale: Double = 1, borderOpacityScale: Double = 1, appliesUnifiedBorder: Bool = true
+    ) -> some View {
+        modifier(
+            VideoCoverSurfaceModifier(
+                shape: shape, shadowLevel: shadowLevel, emphasizesBorder: emphasizesBorder,
+                shadowOpacityScale: shadowOpacityScale, borderOpacityScale: borderOpacityScale,
+                appliesUnifiedBorder: appliesUnifiedBorder))
+    }
+    func unifiedVideoCoverBorder<BorderShape: Shape>(in shape: BorderShape, opacityScale: Double = 1) -> some View {
+        modifier(UnifiedVideoCoverBorderModifier(shape: shape, opacityScale: opacityScale))
+    }
+}
+
+private struct VideoCoverSurfaceModifier<CoverShape: InsettableShape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let shape: CoverShape
+    let shadowLevel: MediaShadowLevel?
+    let emphasizesBorder: Bool
+    let shadowOpacityScale, borderOpacityScale: Double
+    let appliesUnifiedBorder: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        let baseSurface = content.background(Color(.secondarySystemGroupedBackground)).clipShape(shape)
+        if appliesUnifiedBorder {
+            baseSurface.unifiedVideoCoverBorder(in: shape, opacityScale: borderOpacityScale)
+        } else {
+            let outerOpacity = (emphasizesBorder ? 1.18 : 1.0) * borderOpacityScale
+            let outerColor =
+                colorScheme == .dark
+                ? Color.white.opacity(0.18 * outerOpacity) : Color.black.opacity(0.10 * outerOpacity)
+            let innerColor = Color.white.opacity((colorScheme == .dark ? 0.10 : 0.34) * borderOpacityScale)
+            baseSurface.overlay { shape.strokeBorder(outerColor, lineWidth: emphasizesBorder ? 0.9 : 0.7) }.overlay {
+                shape.inset(by: 1).strokeBorder(innerColor, lineWidth: 0.6)
+            }
+        }
+    }
+}
+
+private struct UnifiedVideoCoverBorderModifier<BorderShape: Shape>: ViewModifier {
+    @Environment(\.displayScale) private var displayScale
+    let shape: BorderShape
+    let opacityScale: Double
+    func body(content: Content) -> some View {
+        let lineWidth = max(0.5, 1 / max(displayScale, 1))
+        content.overlay {
+            shape.stroke(Color(.separator).opacity(0.72 * min(max(opacityScale, 0), 1)), lineWidth: lineWidth).padding(
+                lineWidth * 0.5)
+        }
+    }
+}
+
 enum VideoCoverBadgeShadow {
     static let storageKey = "cc.bili.display.videoCoverBadgeShadowOpacity.v1"
     static let defaultOpacity = 0.0
@@ -19,15 +127,9 @@ enum VideoCoverDurationBadgeSettings {
     static let defaultIsEnabled = false
 }
 
-private struct VideoCoverDurationBadgesVisibilityKey: EnvironmentKey {
-    static let defaultValue = VideoCoverDurationBadgeSettings.defaultIsEnabled
-}
-
 extension EnvironmentValues {
-    var showsVideoCoverDurationBadges: Bool {
-        get { self[VideoCoverDurationBadgesVisibilityKey.self] }
-        set { self[VideoCoverDurationBadgesVisibilityKey.self] = newValue }
-    }
+    @Entry var showsVideoCoverDurationBadges = VideoCoverDurationBadgeSettings.defaultIsEnabled
+    @Entry var showsVideoCoverStats = false
 }
 
 enum VideoCoverBadgeContrastBacking {
@@ -40,10 +142,7 @@ enum VideoCoverBadgeContrastBacking {
 }
 
 struct VideoCoverDurationBadge: View {
-    enum Style {
-        case capsule
-        case lightweight
-    }
+    enum Style { case capsule, lightweight }
     @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let duration: String
     private let maxWidth: CGFloat
@@ -55,22 +154,20 @@ struct VideoCoverDurationBadge: View {
     }
     var body: some View {
         if showsVideoCoverDurationBadges {
+            let base = Text(duration).monospacedDigit().lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.86)
+                .allowsTightening(true)
             switch style {
             case .capsule:
-                Text(duration).font(.system(size: 11, weight: .semibold)).monospacedDigit().videoCoverBadgeForeground(
-                    opacity: 0
-                ).lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.86).allowsTightening(true).padding(
+                base.font(.system(size: 11, weight: .semibold)).videoCoverBadgeForeground(opacity: 0).padding(
                     .horizontal, 6
                 ).padding(.vertical, 4).videoCoverBadgeBackground(style: .clear, in: Capsule()).fixedSize(
                     horizontal: true, vertical: false
                 ).frame(maxWidth: maxWidth, alignment: .trailing).clipped().accessibilityLabel("视频时长 \(duration)")
             case .lightweight:
-                Text(duration).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(
-                    Color.white.opacity(0.94)
-                ).shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1).lineLimit(1).truncationMode(.tail)
-                    .minimumScaleFactor(0.86).allowsTightening(true).fixedSize(horizontal: true, vertical: false).frame(
-                        maxWidth: maxWidth, alignment: .trailing
-                    ).clipped().accessibilityLabel("视频时长 \(duration)")
+                base.font(.caption2.weight(.semibold)).foregroundStyle(Color.white.opacity(0.94)).shadow(
+                    color: .black.opacity(0.45), radius: 2, x: 0, y: 1
+                ).fixedSize(horizontal: true, vertical: false).frame(maxWidth: maxWidth, alignment: .trailing).clipped()
+                    .accessibilityLabel("视频时长 \(duration)")
             }
         }
     }
@@ -84,7 +181,7 @@ struct VideoCoverPlayBadge: View {
             Image(systemName: "play.fill").font(.system(size: iconSize, weight: .bold)).videoCoverBadgeForeground(
                 opacity: 0
             ).offset(x: 1).frame(width: size, height: size).videoCoverBadgeBackground(style: .clear, in: Circle())
-                .videoCoverControlShadow().accessibilityHidden(true)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -92,15 +189,12 @@ struct VideoCoverPlayBadge: View {
 struct VideoCoverBottomScrim: View {
     var opacity: Double = 0.42
     var heightFraction: CGFloat = 0.40
-    private var fadeStartLocation: Double {
-        let clampedFraction = min(max(Double(heightFraction), 0.12), 0.9)
-        return max(0, 1.0 - clampedFraction)
-    }
     var body: some View {
-        let midLocation = fadeStartLocation + (1.0 - fadeStartLocation) * 0.55
+        let fadeStart = max(0, 1.0 - min(max(Double(heightFraction), 0.12), 0.9))
+        let midLocation = fadeStart + (1.0 - fadeStart) * 0.55
         LinearGradient(
             stops: [
-                .init(color: .clear, location: fadeStartLocation),
+                .init(color: .clear, location: fadeStart),
                 .init(color: Color.black.opacity(opacity * 0.40), location: midLocation),
                 .init(color: Color.black.opacity(opacity), location: 1.0),
             ], startPoint: .top, endPoint: .bottom
@@ -108,10 +202,7 @@ struct VideoCoverBottomScrim: View {
     }
 }
 
-enum VideoCoverBadgeGlassStyle {
-    case clear
-    case regular
-}
+enum VideoCoverBadgeGlassStyle { case clear, regular }
 
 private struct VideoCoverBadgeBackgroundModifier<BadgeShape: InsettableShape>: ViewModifier {
     let shape: BadgeShape
@@ -126,47 +217,125 @@ private struct VideoCoverBadgeBackgroundModifier<BadgeShape: InsettableShape>: V
     }
 }
 
-extension View {
-    func videoCoverBadgeBackground<S: InsettableShape>(style: VideoCoverBadgeGlassStyle, in shape: S) -> some View {
-        modifier(VideoCoverBadgeBackgroundModifier(shape: shape, style: style))
-    }
-    func videoCoverBadgeForeground(opacity: Double) -> some View {
-        modifier(VideoCoverBadgeForegroundModifier(opacity: opacity))
-    }
-    func videoCoverBadgeForegroundShadow(opacity: Double) -> some View { self }
-    func videoCoverReadableBacking<S: InsettableShape>(style: VideoCoverBadgeGlassStyle, in shape: S) -> some View {
-        modifier(VideoCoverReadableBackingModifier(shape: shape, style: style))
-    }
-}
-
-private struct VideoCoverBadgeForegroundModifier: ViewModifier {
-    let opacity: Double
-    func body(content: Content) -> some View { content.biliLiquidGlassForeground(shadowOpacity: 0) }
-}
-
-extension View { fileprivate func videoCoverControlShadow() -> some View { self } }
-
 private struct VideoCoverReadableBackingModifier<BadgeShape: InsettableShape>: ViewModifier {
     @AppStorage(VideoCoverBadgeContrastBacking.storageKey) private var contrastOpacity = VideoCoverBadgeContrastBacking
         .defaultOpacity
     let shape: BadgeShape
     let style: VideoCoverBadgeGlassStyle
     func body(content: Content) -> some View {
-        content.background { shape.fill(Color.black.opacity(backingOpacity)) }.overlay {
-            shape.strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: 0.5)
+        let normalized = VideoCoverBadgeContrastBacking.normalized(contrastOpacity)
+        let backing = VideoCoverBadgeContrastBacking.normalized(normalized + (style == .clear ? 0.05 : -0.05))
+        let stroke = style == .clear ? 0.18 : 0.12
+        content.background { shape.fill(Color.black.opacity(backing)) }.overlay {
+            shape.strokeBorder(Color.white.opacity(stroke), lineWidth: 0.5)
         }
     }
-    private var backingOpacity: Double {
-        let normalizedOpacity = VideoCoverBadgeContrastBacking.normalized(contrastOpacity)
-        switch style {
-        case .clear: return VideoCoverBadgeContrastBacking.normalized(normalizedOpacity + 0.05)
-        case .regular: return VideoCoverBadgeContrastBacking.normalized(normalizedOpacity - 0.05)
+}
+
+extension View {
+    func videoCoverBadgeBackground<S: InsettableShape>(style: VideoCoverBadgeGlassStyle, in shape: S) -> some View {
+        modifier(VideoCoverBadgeBackgroundModifier(shape: shape, style: style))
+    }
+    func videoCoverBadgeForeground(opacity _: Double) -> some View { biliLiquidGlassForeground(shadowOpacity: 0) }
+    func videoCoverReadableBacking<S: InsettableShape>(style: VideoCoverBadgeGlassStyle, in shape: S) -> some View {
+        modifier(VideoCoverReadableBackingModifier(shape: shape, style: style))
+    }
+}
+
+enum VideoCoverStatsSettings { static let storageKey = "cc.bili.display.videoCoverStatsEnabled.v1" }
+
+struct VideoCoverMetaOverlay: View {
+    @Environment(\.showsVideoCoverStats) private var showsVideoCoverStats
+    @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
+    let viewText: String
+    var durationText = ""
+    var usesLightweightDuration = false
+    var horizontalPadding: CGFloat = 8
+    var bottomPadding: CGFloat = 6
+    var playBadge: VideoCoverPlayBadge?
+    private var showsViewCount: Bool { showsVideoCoverStats && !viewText.isEmpty && !viewText.hasPrefix("-") }
+    private var showsDuration: Bool { showsVideoCoverDurationBadges && !durationText.isEmpty }
+    var body: some View {
+        if showsViewCount || showsDuration || playBadge != nil {
+            ZStack(alignment: .bottom) {
+                VideoCoverBottomScrim(opacity: showsViewCount ? 0.60 : 0.42)
+                if let playBadge {
+                    playBadge.padding(horizontalPadding).frame(
+                        maxWidth: .infinity, maxHeight: .infinity, alignment: showsViewCount ? .center : .bottomLeading)
+                }
+                if showsViewCount || showsDuration {
+                    HStack(spacing: 5) {
+                        if showsViewCount {
+                            HStack(spacing: 3) {
+                                Image(systemName: "play.rectangle")
+                                Text(viewText).minimumScaleFactor(0.75)
+                            }.font(.caption2.monospacedDigit().weight(.medium)).foregroundStyle(.white).shadow(
+                                color: .black.opacity(0.45), radius: 2, y: 1
+                            ).lineLimit(1).accessibilityElement(children: .ignore).accessibilityLabel("播放量 \(viewText)")
+                        }
+                        if showsDuration {
+                            Spacer(minLength: 0)
+                            VideoCoverDurationBadge(
+                                durationText, style: usesLightweightDuration || showsViewCount ? .lightweight : .capsule
+                            ).layoutPriority(1)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, horizontalPadding).padding(
+                        .bottom, bottomPadding)
+                }
+            }.allowsHitTesting(false)
         }
     }
-    private var strokeOpacity: Double {
-        switch style {
-        case .clear: return 0.18
-        case .regular: return 0.12
+}
+
+struct AdaptiveVideoCoverImage: View {
+    enum Style { case exactCrop, maxSide }
+    let display: VideoCardDisplayModel
+    let style: Style
+    var fixedSize: CGSize?
+    var maximumPixelLength = 1280
+    var showsViewCount = true
+    var showsDurationBadge = true
+    var usesLightweightDuration = false
+    var metadataInset: CGFloat = 8
+    var playBadge: VideoCoverPlayBadge?
+    @Environment(\.displayScale) private var displayScale
+    var body: some View {
+        if let fixedSize {
+            remoteImage(fitting: fixedSize).frame(width: fixedSize.width, height: fixedSize.height).clipped()
+        } else {
+            GeometryReader { proxy in
+                if proxy.size.width > 1, proxy.size.height > 1 {
+                    remoteImage(fitting: proxy.size).frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                } else {
+                    BiliMediaPlaceholder(style: .video, iconSize: 18)
+                }
+            }
+        }
+    }
+    @ViewBuilder private func remoteImage(fitting size: CGSize) -> some View {
+        let thumbURL =
+            style == .exactCrop
+            ? display.coverThumbnailURL(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength)
+            : display.largeThumbnailURL(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength)
+        let fallback =
+            style == .exactCrop
+            ? (display.sourceCoverURL
+                ?? display.largeThumbnailURL(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength))
+            : display.sourceCoverURL
+        CachedRemoteImage(
+            url: thumbURL, fallbackURL: fallback,
+            targetPixelSize: display.coverTargetPixelSize(
+                fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength), animatesAppearance: false
+        ) { image in
+            image.resizable().scaledToFill().frame(width: size.width, height: size.height).clipped().overlay {
+                VideoCoverMetaOverlay(
+                    viewText: showsViewCount ? display.viewText : "",
+                    durationText: showsDurationBadge && display.durationText != "--:--" ? display.durationText : "",
+                    usesLightweightDuration: usesLightweightDuration, horizontalPadding: metadataInset,
+                    bottomPadding: max(metadataInset - 2, 0), playBadge: playBadge)
+            }
+        } phasePlaceholder: { phase, _ in
+            BiliMediaPlaceholder(style: .video, phase: phase, showsSpinner: phase == .loading, iconSize: 18)
         }
     }
 }

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -17,8 +18,7 @@ struct LiveRoomDetailView: View {
             PlaybackDetailLoadedStatePage(holder.viewModel, performanceContext: .live(seedRoom)) { viewModel in
                 LiveRoomShellRepresentable(
                     viewModel: viewModel, usesTransparentNavigationBar: usesTransparentNavigationBar,
-                    hidesSystemChrome: $hidesSystemChrome
-                ).ignoresSafeArea()
+                    hidesSystemChrome: $hidesSystemChrome).ignoresSafeArea()
             } initialContent: {
                 LiveRoomInitialPlaceholder(room: seedRoom).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar)
@@ -38,35 +38,32 @@ struct LiveRoomDetailView: View {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) { LiveRoomMoreMenu(viewModel: viewModel) }
             }
-        }.toolbarVisibility(hidesSystemChrome ? .hidden : .visible, for: .bottomBar).toolbarVisibility(
-            usesTransparentNavigationBar && !hidesSystemChrome ? .visible : .hidden, for: .navigationBar
-        ).task(id: seedRoom.id) { configureAndStartPlaybackIfNeeded() }.onChange(
-            of: holder.viewModel?.isShowingPortraitPlaybackSettings ?? false, initial: true
-        ) { _, isShowing in
-            if isShowingPortraitPlaybackSettings != isShowing { isShowingPortraitPlaybackSettings = isShowing }
-        }.onChange(of: isShowingPortraitPlaybackSettings) { _, isShowing in
-            if let viewModel = holder.viewModel, viewModel.isShowingPortraitPlaybackSettings != isShowing {
-                viewModel.isShowingPortraitPlaybackSettings = isShowing
-            }
-        }.sheet(
-            isPresented: $isShowingPortraitPlaybackSettings,
-            onDismiss: {
-                guard let viewModel = holder.viewModel, viewModel.pendingInAppMiniPlayerAfterSettingsDismiss else {
-                    return
+        }.toolbarVisibility(hidesSystemChrome ? .hidden : .visible, for: .bottomBar)
+            .toolbarVisibility(usesTransparentNavigationBar && !hidesSystemChrome ? .visible : .hidden,
+                for: .navigationBar)
+            .task(id: seedRoom.id) { configureAndStartPlaybackIfNeeded() }
+            .onChange(of: holder.viewModel?.isShowingPortraitPlaybackSettings ?? false, initial: true) { _, isShowing in
+                if isShowingPortraitPlaybackSettings != isShowing { isShowingPortraitPlaybackSettings = isShowing }
+            }.onChange(of: isShowingPortraitPlaybackSettings) { _, isShowing in
+                if let viewModel = holder.viewModel, viewModel.isShowingPortraitPlaybackSettings != isShowing {
+                    viewModel.isShowingPortraitPlaybackSettings = isShowing
                 }
-                viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = false
-                viewModel.requestInAppMiniPlayer()
+            }.sheet(isPresented: $isShowingPortraitPlaybackSettings, onDismiss: {
+                    guard let viewModel = holder.viewModel, viewModel.pendingInAppMiniPlayerAfterSettingsDismiss else {
+                        return }
+                    viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = false
+                    viewModel.requestInAppMiniPlayer()
+                }) {
+                if let viewModel = holder.viewModel {
+                    LiveRoomPortraitPlaybackSettings(viewModel: viewModel).softTopScrollEdgeContainer()
+                        .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large])
+                            .presentationDragIndicator(.visible)
+                }
+            }.background {
+                LiveRoomNavigationExitObserver(onConfirmedNavigationExit: {
+                    _ = performMiniPlayerHandoffIfNeeded(force: false)
+                }).frame(width: 0, height: 0).allowsHitTesting(false)
             }
-        ) {
-            if let viewModel = holder.viewModel {
-                LiveRoomPortraitPlaybackSettings(viewModel: viewModel).softTopScrollEdgeContainer()
-                    .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
-            }
-        }.background {
-            LiveRoomNavigationExitObserver(onConfirmedNavigationExit: {
-                _ = performMiniPlayerHandoffIfNeeded(force: false)
-            }).frame(width: 0, height: 0).allowsHitTesting(false)
-        }
     }
     private var pageLifecycleActions: PlaybackDetailPageLifecycleActions {
         PlaybackDetailPageLifecycleActions(
@@ -78,10 +75,8 @@ struct LiveRoomDetailView: View {
                 case .background: viewModel.suspendLiveDanmaku()
                 default: break
                 }
-            },
-            onDisappear: {
-                if !holder.transferredToMiniPlayer,
-                    !holder.transferToMiniPlayerIfPossible(
+            }, onDisappear: {
+                if !holder.transferredToMiniPlayer, !holder.transferToMiniPlayerIfPossible(
                         room: seedRoom, api: dependencies.api, libraryStore: dependencies.libraryStore)
                 { holder.viewModel?.stopPlaybackForNavigation() }
             })
@@ -102,6 +97,171 @@ struct LiveRoomDetailView: View {
         if holder.transferredToMiniPlayer { return true }
         return holder.transferToMiniPlayerIfPossible(
             room: seedRoom, api: dependencies.api, libraryStore: dependencies.libraryStore, force: force)
+    }
+}
+
+struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.navigationHistoryContext) private var navigationHistory
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let usesTransparentNavigationBar: Bool
+    @Binding var hidesSystemChrome: Bool
+    func makeUIViewController(context _: Context) -> LiveRoomShellViewController {
+        let chromeVisibility = $hidesSystemChrome
+        return LiveRoomShellViewController(viewModel: viewModel, dependencies: dependencies,
+            usesTransparentNavigationBar: usesTransparentNavigationBar,
+            onSystemChromeVisibilityChange: { isHidden in chromeVisibility.wrappedValue = isHidden },
+            onOpenAnchorProfile: { owner in
+                if let openVideoOwnerRoute {
+                    openVideoOwnerRoute(owner)
+                } else { navigationHistory?.path.wrappedValue.append(owner) }
+            })
+    }
+    func updateUIViewController(_: LiveRoomShellViewController, context _: Context) {}
+    static func dismantleUIViewController(_ controller: LiveRoomShellViewController, coordinator _: Void) {
+        controller.dismantleSurfaceHostIfNeeded()
+        controller.restoreNavigationBarInteraction()
+    }
+}
+
+struct LiveRoomInitialPlaceholder: View {
+    let room: LiveRoom
+    var body: some View {
+        LivePlayerLoadingPlaceholder(
+            title: room.title.nilIfEmpty ?? "正在进入直播间", subtitle: room.uname.nilIfEmpty ?? "准备直播信息"
+        ).frame(maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(VideoDetailTheme.background)
+            .overlay(alignment: .top) { VideoDetailStatusBarBackdrop(isHidden: false) }
+    }
+}
+
+struct LivePlayerLoadingPlaceholder: View {
+    let title, subtitle: String
+    var body: some View {
+        ZStack {
+            Color.black
+            DelayedLoadingContent {
+                VStack(spacing: 10) {
+                    ProgressView().tint(.white)
+                    VStack(spacing: 4) {
+                        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.90))
+                            .lineLimit(1).minimumScaleFactor(0.82)
+                        Text(subtitle).font(.caption2).foregroundStyle(.white.opacity(0.58))
+                            .lineLimit(1).minimumScaleFactor(0.78)
+                    }.padding(.horizontal, 24)
+                }
+            }
+        }
+    }
+}
+
+struct LivePlayerFailurePlaceholder: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let message: String
+    let retry: () -> Void
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.orange)
+            Text("直播加载失败").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.92))
+            Text(message).font(.caption2).foregroundStyle(.white.opacity(0.62)).multilineTextAlignment(.center)
+                .lineLimit(2).padding(.horizontal, 28)
+            Button(action: retry) { Label("重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)) }
+                .buttonStyle(.borderedProminent).controlSize(.small).tint(appTintColor)
+        }
+    }
+}
+
+@MainActor final class LiveRoomViewModelHolder: ObservableObject {
+    @Published var viewModel: LiveRoomViewModel?
+    private var cancellable: AnyCancellable?
+    private var cleanupPlayback: (@Sendable () -> Void)?
+    private var lastSnapshot: LiveRoomToolbarSnapshot?
+    private(set) var transferredToMiniPlayer = false
+    var requestInAppMiniPlayerOnExit = false
+    var surfacePlacementProvider: (() -> (frameInWindow: CGRect?, window: UIWindow?))?
+    var surfaceTransferPrepareHandler: (() -> Void)?
+    func configure(room: LiveRoom, api: BiliAPIClient, libraryStore: LibraryStore) {
+        guard viewModel == nil else { return }
+        let retainedSession = SystemMiniPlayerCoordinator.shared.claimLiveSessionIfMatching(roomID: room.roomID)
+        let viewModel = LiveRoomViewModel(seedRoom: room, api: api, libraryStore: libraryStore)
+        if let retainedSession {
+            viewModel.adoptRetainedPlayerViewModel(
+                retainedSession.playerViewModel, isRestoringUserInterface: retainedSession.isRestoringUserInterface)
+        }
+        self.viewModel = viewModel
+        cleanupPlayback = { [weak self, viewModel] in
+            Task { @MainActor [weak self, viewModel] in
+                guard self?.transferredToMiniPlayer != true else { return }
+                viewModel.stopPlaybackForNavigation()
+            }
+        }
+        lastSnapshot = LiveRoomToolbarSnapshot(viewModel)
+        cancellable = viewModel.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor [weak self, weak viewModel] in
+                guard let self, let viewModel else { return }
+                let snapshot = LiveRoomToolbarSnapshot(viewModel)
+                guard snapshot != self.lastSnapshot else { return }
+                self.lastSnapshot = snapshot
+                self.objectWillChange.send()
+            }
+        }
+    }
+    func transferToMiniPlayerIfPossible(
+        room: LiveRoom, api: BiliAPIClient, libraryStore: LibraryStore, force: Bool = false,
+        preferredFrameInWindow: CGRect? = nil, preferredWindow: UIWindow? = nil) -> Bool {
+        guard !transferredToMiniPlayer,
+            force || requestInAppMiniPlayerOnExit || libraryStore.autoPictureInPictureOnExitEnabled, let viewModel,
+            let playerViewModel = viewModel.playerViewModel else { return false }
+        if force, playerViewModel.playbackContentMode == .video, !playerViewModel.isPlaying { playerViewModel.play() }
+        guard SystemMiniPlayerCoordinator.shared.canStartMiniPlayer(for: playerViewModel) else { return false }
+        let placeholderVideo = VideoItem(
+            bvid: "LIVE-\(room.roomID)", aid: nil, title: viewModel.title.isEmpty ? room.title : viewModel.title,
+            pic: room.cover, desc: nil, duration: nil, pubdate: nil, owner: viewModel.anchorOwner, stat: nil, cid: nil,
+            pages: nil, dimension: nil, isChargingExclusive: false)
+        let session = SystemMiniPlayerCoordinator.RetainedSession(
+            video: placeholderVideo, selectedCID: nil, playVariants: [], selectedPlayVariant: nil,
+            currentPlayURLData: nil, isDanmakuEnabled: viewModel.isDanmakuEnabled, hasResolvedDetailMetadata: true,
+            stablePlayerIdentity: "live-\(room.roomID)", playerViewModel: playerViewModel,
+            recordsPlaybackHistory: false, api: api, libraryStore: libraryStore, liveRoom: room)
+        let placement = (preferredFrameInWindow == nil && preferredWindow == nil)
+            ? (surfacePlacementProvider?() ?? viewModel.surfaceWindowPlacementProvider?()) : nil
+        surfaceTransferPrepareHandler?()
+        viewModel.prepareForSystemMiniPlayerTransfer()
+        guard SystemMiniPlayerCoordinator.shared.beginMiniPlayer(
+                with: session, preferredFrameInWindow: preferredFrameInWindow ?? placement?.frameInWindow,
+                preferredWindow: preferredWindow ?? placement?.window) else {
+            viewModel.didTransferToSystemMiniPlayer = false
+            return false
+        }
+        if force, playerViewModel.playbackContentMode == .video, !playerViewModel.isPlaying { playerViewModel.play() }
+        transferredToMiniPlayer = true
+        surfacePlacementProvider = nil
+        surfaceTransferPrepareHandler = nil
+        viewModel.detachPlaybackForMiniPlayerTransfer()
+        return true
+    }
+    deinit { cleanupPlayback?() }
+}
+
+private struct LiveRoomToolbarSnapshot: Equatable {
+    let roomID: Int
+    let title: String
+    let anchorOwner: VideoOwner
+    let liveTimeText: String?
+    let isLive, isFollowingAnchor, isMutatingAnchorFollow: Bool
+    let anchorUIDForFollow: Int?
+    let isShowingPortraitPlaybackSettings: Bool
+    init(_ viewModel: LiveRoomViewModel) {
+        roomID = viewModel.roomID
+        title = viewModel.title
+        anchorOwner = viewModel.anchorOwner
+        liveTimeText = viewModel.liveTimeText
+        isLive = viewModel.isLive
+        isFollowingAnchor = viewModel.isFollowingAnchor
+        isMutatingAnchorFollow = viewModel.isMutatingAnchorFollow
+        anchorUIDForFollow = viewModel.anchorUIDForFollow
+        isShowingPortraitPlaybackSettings = viewModel.isShowingPortraitPlaybackSettings
     }
 }
 

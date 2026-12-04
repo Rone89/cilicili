@@ -1,14 +1,234 @@
 import CoreGraphics
 import Foundation
 
+nonisolated struct ArticleRoute: Identifiable, Hashable, Sendable {
+    enum Source: Hashable, Sendable {
+        case cv(id: Int)
+        case opus(id: String)
+        case url(URL)
+    }
+    let source: Source
+    let title: String
+    let coverURL: URL?
+    let authorName: String?
+    let authorMID: Int?
+    let authorAvatarURL: URL?
+    let commentOID: String?
+    let commentType: Int?
+    let webURL: URL?
+    let dynamicID: String?
+    let initialIsLiked: Bool
+    let initialLikeCount: Int?
+    init(
+        source: Source, title: String, coverURL: URL? = nil, authorName: String? = nil, authorMID: Int? = nil,
+        authorAvatarURL: URL? = nil, commentOID: String? = nil, commentType: Int? = nil, webURL: URL? = nil,
+        dynamicID: String? = nil, initialIsLiked: Bool = false, initialLikeCount: Int? = nil
+    ) {
+        self.source = source
+        self.title = title
+        self.coverURL = coverURL
+        self.authorName = authorName
+        self.authorMID = authorMID
+        self.authorAvatarURL = authorAvatarURL
+        self.commentOID = commentOID
+        self.commentType = commentType
+        self.webURL = webURL
+        self.dynamicID = dynamicID
+        self.initialIsLiked = initialIsLiked
+        self.initialLikeCount = initialLikeCount
+    }
+    var id: String {
+        switch source {
+        case .cv(let id): "cv:\(id)"
+        case .opus(let id): "opus:\(id)"
+        case .url(let url): "url:\(url.absoluteString)"
+        }
+    }
+    var supportsNativeReader: Bool {
+        switch source {
+        case .cv, .opus: return true
+        case .url(let url):
+            if case .url = Self.parseSource(from: url) { return false }
+            return true
+        }
+    }
+    var canonicalWebURL: URL? {
+        if let webURL { return webURL }
+        return switch source {
+        case .cv(let id): URL(string: "https://www.bilibili.com/read/cv\(id)")
+        case .opus(let id): URL(string: "https://www.bilibili.com/opus/\(id)")
+        case .url(let url): url
+        }
+    }
+    private static let cvSourceRegex = try? NSRegularExpression(
+        pattern: #"/read/(?:mobile/)?cv(\d+)"#, options: [.caseInsensitive])
+    private static let opusSourceRegex = try? NSRegularExpression(pattern: #"/opus/(\d+)"#, options: [.caseInsensitive])
+    static func parseSource(from url: URL) -> Source {
+        let absolute = url.absoluteString
+        if let cvID = extractMatch(using: cvSourceRegex, in: absolute).flatMap(Int.init), cvID > 0 {
+            return .cv(id: cvID)
+        }
+        if let opusID = extractMatch(using: opusSourceRegex, in: absolute), !opusID.isEmpty { return .opus(id: opusID) }
+        return .url(url)
+    }
+    private static func extractMatch(using regex: NSRegularExpression?, in text: String) -> String? {
+        guard let regex,
+            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
+            match.numberOfRanges > 1, let captureRange = Range(match.range(at: 1), in: text)
+        else { return nil }
+        return String(text[captureRange])
+    }
+}
+
+nonisolated enum ArticleTextAlignment: Hashable, Sendable { case leading, center, trailing }
+
+nonisolated struct ArticleTextRun: Hashable, Sendable {
+    let text: String
+    let isBold, isItalic, isStrikethrough, isCode: Bool
+    let linkURL: URL?
+    init(
+        text: String, isBold: Bool = false, isItalic: Bool = false, isStrikethrough: Bool = false, isCode: Bool = false,
+        linkURL: URL? = nil
+    ) {
+        self.text = text
+        self.isBold = isBold
+        self.isItalic = isItalic
+        self.isStrikethrough = isStrikethrough
+        self.isCode = isCode
+        self.linkURL = linkURL
+    }
+}
+
+nonisolated enum ArticleBlock: Identifiable, Hashable, Sendable {
+    case heading(id: String, level: Int, text: String)
+    case paragraph(id: String, runs: [ArticleTextRun], alignment: ArticleTextAlignment)
+    case blockquote(id: String, runs: [ArticleTextRun])
+    case list(id: String, ordered: Bool, items: [[ArticleTextRun]])
+    case code(id: String, language: String?, text: String)
+    case image(id: String, url: URL, caption: String?, width: CGFloat?, height: CGFloat?)
+    case divider(id: String)
+    case linkCard(id: String, title: String, subtitle: String?, coverURL: URL?, url: URL?)
+    var id: String {
+        switch self {
+        case .heading(let id, _, _), .paragraph(let id, _, _), .blockquote(let id, _), .list(let id, _, _),
+            .code(let id, _, _), .image(let id, _, _, _, _), .divider(let id), .linkCard(let id, _, _, _, _):
+            id
+        }
+    }
+}
+
+nonisolated struct ArticleStats: Hashable, Sendable {
+    let viewCount, likeCount, favoriteCount, replyCount, coinCount: Int?
+}
+
+nonisolated struct ArticleDetail: Hashable, Sendable {
+    let title: String
+    let summary: String?
+    let coverURL: URL?
+    let authorName: String?
+    let authorMID: Int?
+    let authorAvatarURL: URL?
+    let publishTime: Int?
+    let categoryName: String?
+    let wordCount: Int?
+    let stats: ArticleStats?
+    let commentOID: String?
+    let commentType: Int?
+    let webURL: URL?
+    let dynamicID: String?
+    let cvID: Int?
+    let isLiked: Bool
+    let blocks: [ArticleBlock]
+    var imageURLs: [URL] {
+        var urls = coverURL.map { [$0] } ?? []
+        for case .image(_, let url, _, _, _) in blocks where !urls.contains(url) { urls.append(url) }
+        return urls
+    }
+}
+
+nonisolated struct DynamicArticle: Hashable {
+    let title: String
+    let summary, cover: String?
+    let url: URL?
+    let articleID: Int?
+    let opusID: String?
+    init?(raw: DynamicJSONValue?) {
+        guard let object = raw?.objectValueForDynamicParsing, !object.isEmpty else { return nil }
+        title = object["title"]?.textValueForDynamicParsing ?? "专栏"
+        summary = object["desc"]?.textValueForDynamicParsing
+        let covers: [DynamicJSONValue] = if case .array(let values) = object["covers"] { values } else { [] }
+        cover =
+            (object["cover"]?.textValueForDynamicParsing ?? covers.first?.textValueForDynamicParsing
+            ?? object["covers"]?.dynamicImageItems.first?.normalizedURL)?.normalizedBiliURL()
+        let parsedID = object["id"]?.intValueForDynamicParsing
+        articleID = (parsedID ?? 0) > 0 ? parsedID : nil
+        opusID = nil
+        if let rawURL = object["jump_url"]?.textValueForDynamicParsing,
+            let normalizedURL = ArticleContentParser.normalizedWebURL(rawURL)
+        {
+            url = normalizedURL
+        } else if let id = parsedID, id > 0 {
+            url = URL(string: "https://www.bilibili.com/read/cv\(id)")
+        } else {
+            url = nil
+        }
+    }
+    init(opus: DynamicOpus, dynamicID: String) {
+        title = opus.title ?? "专栏"
+        summary = opus.displayText
+        cover = opus.pics?.first?.normalizedURL
+        articleID = nil
+        let resolvedOpusID = opus.opusID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        opusID = (resolvedOpusID?.isEmpty == false ? resolvedOpusID : nil) ?? dynamicID
+        url =
+            opus.jumpURL.flatMap(ArticleContentParser.normalizedWebURL)
+            ?? URL(string: "https://www.bilibili.com/opus/\(opus.opusID ?? dynamicID)")
+    }
+    func route(from item: DynamicFeedItem? = nil) -> ArticleRoute? {
+        let source: ArticleRoute.Source
+        if let articleID, articleID > 0 {
+            source = .cv(id: articleID)
+        } else if let url {
+            let parsed = ArticleRoute.parseSource(from: url)
+            if case .url = parsed, let opusID, !opusID.isEmpty { source = .opus(id: opusID) } else { source = parsed }
+        } else if let opusID, !opusID.isEmpty {
+            source = .opus(id: opusID)
+        } else if let item, !item.id.isEmpty {
+            source = .opus(id: item.id)
+        } else {
+            return nil
+        }
+        return ArticleRoute(
+            source: source, title: title, coverURL: cover.flatMap(URL.init(string:)), authorName: item?.author?.name,
+            authorMID: item?.author?.mid,
+            authorAvatarURL: item?.author?.face.map { $0.normalizedBiliURL() }.flatMap(URL.init(string:)),
+            commentOID: item?.commentOID, commentType: item?.commentType, webURL: url, dynamicID: item?.idStr,
+            initialIsLiked: item?.isLiked ?? false, initialLikeCount: item?.likeCount)
+    }
+}
+
+extension DynamicFeedItem {
+    var article: DynamicArticle? {
+        if let article = modules?.moduleDynamic?.major?.article { return article }
+        return type == "DYNAMIC_TYPE_ARTICLE" ? opusArticle : nil
+    }
+    var opusArticle: DynamicArticle? {
+        modules?.moduleDynamic?.major?.opus.map { DynamicArticle(opus: $0, dynamicID: idStr) }
+    }
+}
+
 nonisolated enum ArticleContentParser {
-    // MARK: - Opus Paragraphs
     static func parseOpusParagraphs(_ paragraphs: [DynamicJSONValue]) -> [ArticleBlock] {
         var blocks: [ArticleBlock] = []
         for (index, rawParagraph) in paragraphs.enumerated() {
             guard let object = rawParagraph.objectValueForDynamicParsing else { continue }
             let paraType = object["para_type"]?.intValueForDynamicParsing ?? 1
-            let alignment = alignment(from: object["align"]?.intValueForDynamicParsing)
+            let alignment: ArticleTextAlignment =
+                switch object["align"]?.intValueForDynamicParsing {
+                case 1: .center
+                case 2: .trailing
+                default: .leading
+                }
             switch paraType {
             case 1:
                 let runs = parseOpusTextRuns(object["text"])
@@ -16,10 +236,11 @@ nonisolated enum ArticleContentParser {
                 if isOpusHeadingParagraph(object["text"], runs: runs) {
                     let combined = runs.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
                     if !combined.isEmpty { blocks.append(.heading(id: "opus-h-\(index)", level: 2, text: combined)) }
-                } else { blocks.append(.paragraph(id: "opus-p-\(index)", runs: runs, alignment: alignment)) }
+                } else {
+                    blocks.append(.paragraph(id: "opus-p-\(index)", runs: runs, alignment: alignment))
+                }
             case 2:
-                let pics = opusPics(from: object["pic"])
-                for (picIndex, pic) in pics.enumerated() {
+                for (picIndex, pic) in opusPics(from: object["pic"]).enumerated() {
                     blocks.append(
                         .image(
                             id: "opus-img-\(index)-\(picIndex)", url: pic.url, caption: pic.caption, width: pic.width,
@@ -35,11 +256,9 @@ nonisolated enum ArticleContentParser {
                 {
                     let ordered = (listObj["style"]?.intValueForDynamicParsing ?? 0) == 1
                     let items = rawItems.compactMap { item -> [ArticleTextRun]? in
-                        if let nodes = item.objectValueForDynamicParsing?["nodes"] {
-                            let runs = parseOpusTextNodes(nodes)
-                            return runs.isEmpty ? nil : runs
-                        }
-                        let runs = parseOpusTextRuns(item)
+                        let runs =
+                            item.objectValueForDynamicParsing?["nodes"].map(parseOpusTextNodes)
+                            ?? parseOpusTextRuns(item)
                         return runs.isEmpty ? nil : runs
                     }
                     if !items.isEmpty { blocks.append(.list(id: "opus-list-\(index)", ordered: ordered, items: items)) }
@@ -48,7 +267,6 @@ nonisolated enum ArticleContentParser {
                 if let cardObj = object["link_card"]?.objectValueForDynamicParsing?["card"]?
                     .objectValueForDynamicParsing ?? object["link_card"]?.objectValueForDynamicParsing
                 {
-                    let cardType = cardObj["type"]?.textValueForDynamicParsing
                     let common =
                         cardObj["common"]?.objectValueForDynamicParsing ?? cardObj["ugc"]?.objectValueForDynamicParsing
                         ?? cardObj["opus"]?.objectValueForDynamicParsing ?? cardObj["goods"]?
@@ -58,7 +276,8 @@ nonisolated enum ArticleContentParser {
                         ?? common["desc"]?.textValueForDynamicParsing ?? "相关内容"
                     let subtitle =
                         common["desc_first"]?.textValueForDynamicParsing ?? common["desc_second"]?
-                        .textValueForDynamicParsing ?? common["sub_title"]?.textValueForDynamicParsing ?? cardType
+                        .textValueForDynamicParsing ?? common["sub_title"]?.textValueForDynamicParsing
+                        ?? cardObj["type"]?.textValueForDynamicParsing
                     let cover = common["cover"]?.textValueForDynamicParsing.map { $0.normalizedBiliURL() }.flatMap(
                         URL.init(string:))
                     let url =
@@ -72,8 +291,10 @@ nonisolated enum ArticleContentParser {
                 if let codeObj = object["code"]?.objectValueForDynamicParsing,
                     let content = codeObj["content"]?.textValueForDynamicParsing, !content.isEmpty
                 {
-                    let lang = codeObj["lang"]?.textValueForDynamicParsing
-                    blocks.append(.code(id: "opus-code-\(index)", language: lang, text: content))
+                    blocks.append(
+                        .code(
+                            id: "opus-code-\(index)", language: codeObj["lang"]?.textValueForDynamicParsing,
+                            text: content))
                 }
             default:
                 let runs = parseOpusTextRuns(object["text"])
@@ -82,29 +303,18 @@ nonisolated enum ArticleContentParser {
         }
         return blocks
     }
-    private static func alignment(from raw: Int?) -> ArticleTextAlignment {
-        switch raw {
-        case 1: return .center
-        case 2: return .trailing
-        default: return .leading
-        }
-    }
     private static func isOpusHeadingParagraph(_ rawText: DynamicJSONValue?, runs: [ArticleTextRun]) -> Bool {
-        guard let nodes = rawText?.objectValueForDynamicParsing?["nodes"], case .array(let array) = nodes,
-            !array.isEmpty
-        else { return false }
-        let hasLargeWord = array.contains { node in
-            guard let word = node.objectValueForDynamicParsing?["word"]?.objectValueForDynamicParsing else {
-                return false
-            }
-            let fontSize = word["font_size"]?.intValueForDynamicParsing ?? 0
-            return fontSize >= 20
+        guard case .array(let array)? = rawText?.objectValueForDynamicParsing?["nodes"], !array.isEmpty else {
+            return false
+        }
+        let hasLargeWord = array.contains {
+            ($0.objectValueForDynamicParsing?["word"]?.objectValueForDynamicParsing?["font_size"]?
+                .intValueForDynamicParsing ?? 0) >= 20
         }
         return hasLargeWord && runs.map(\.text).joined().count <= 80
     }
     private static func parseOpusTextRuns(_ rawText: DynamicJSONValue?) -> [ArticleTextRun] {
-        guard let textObj = rawText?.objectValueForDynamicParsing else { return [] }
-        return parseOpusTextNodes(textObj["nodes"])
+        parseOpusTextNodes(rawText?.objectValueForDynamicParsing?["nodes"])
     }
     private static func parseOpusTextNodes(_ rawNodes: DynamicJSONValue?) -> [ArticleTextRun] {
         guard case .array(let nodes)? = rawNodes else { return [] }
@@ -126,16 +336,17 @@ nonisolated enum ArticleContentParser {
                 let text =
                     rich["orig_text"]?.textValueForDynamicParsing ?? rich["text"]?.textValueForDynamicParsing ?? ""
                 guard !text.isEmpty else { continue }
-                let linkURL = rich["jump_url"]?.textValueForDynamicParsing.flatMap(normalizedWebURL)
                 let style = rich["style"]?.objectValueForDynamicParsing
                 runs.append(
                     ArticleTextRun(
                         text: text, isBold: boolFlag(style?["bold"]), isItalic: boolFlag(style?["italic"]),
-                        isStrikethrough: boolFlag(style?["strikethrough"]), linkURL: linkURL))
-            } else if nodeType == "TEXT_NODE_TYPE_EMOJI" || obj["emoji"] != nil {
-                if let emojiText = obj["emoji"]?.objectValueForDynamicParsing?["text"]?.textValueForDynamicParsing,
-                    !emojiText.isEmpty
-                { runs.append(ArticleTextRun(text: emojiText)) }
+                        isStrikethrough: boolFlag(style?["strikethrough"]),
+                        linkURL: rich["jump_url"]?.textValueForDynamicParsing.flatMap(normalizedWebURL)))
+            } else if nodeType == "TEXT_NODE_TYPE_EMOJI" || obj["emoji"] != nil,
+                let emojiText = obj["emoji"]?.objectValueForDynamicParsing?["text"]?.textValueForDynamicParsing,
+                !emojiText.isEmpty
+            {
+                runs.append(ArticleTextRun(text: emojiText))
             }
         }
         return runs
@@ -143,17 +354,17 @@ nonisolated enum ArticleContentParser {
     private static func opusPics(from rawPic: DynamicJSONValue?) -> [(
         url: URL, caption: String?, width: CGFloat?, height: CGFloat?
     )] {
-        guard let picObj = rawPic?.objectValueForDynamicParsing, case .array(let rawPics)? = picObj["pics"] else {
-            return []
-        }
+        guard case .array(let rawPics)? = rawPic?.objectValueForDynamicParsing?["pics"] else { return [] }
         return rawPics.compactMap { entry in
             guard let obj = entry.objectValueForDynamicParsing,
                 let rawURL = obj["url"]?.textValueForDynamicParsing?.normalizedBiliURL(), let url = URL(string: rawURL)
             else { return nil }
-            let width = obj["width"]?.intValueForDynamicParsing.map(CGFloat.init)
-            let height = obj["height"]?.intValueForDynamicParsing.map(CGFloat.init)
             let caption = obj["caption"]?.textValueForDynamicParsing?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (url, caption?.isEmpty == true ? nil : caption, width, height)
+            return (
+                url, caption?.isEmpty == true ? nil : caption,
+                obj["width"]?.intValueForDynamicParsing.map(CGFloat.init),
+                obj["height"]?.intValueForDynamicParsing.map(CGFloat.init)
+            )
         }
     }
     private static func boolFlag(_ value: DynamicJSONValue?) -> Bool {
@@ -161,7 +372,6 @@ nonisolated enum ArticleContentParser {
         if case .bool(let flag) = value { return flag }
         return (value.intValueForDynamicParsing ?? 0) != 0
     }
-    // MARK: - Classic HTML
     static func parseHTML(_ html: String) -> [ArticleBlock] {
         guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         var blocks: [ArticleBlock] = []
@@ -170,23 +380,22 @@ nonisolated enum ArticleContentParser {
             blockCounter += 1
             return "\(prefix)-\(blockCounter)"
         }
-        // Tokenize top-level and nested HTML tags cleanly.
         let tokens = tokenizeHTML(html)
         var index = 0
         func appendParagraphRuns(_ runs: [ArticleTextRun], alignment: ArticleTextAlignment = .leading) {
             let trimmedRuns = trimBoundaryWhitespace(runs)
-            guard !trimmedRuns.isEmpty else { return }
-            blocks.append(.paragraph(id: nextID("html-p"), runs: trimmedRuns, alignment: alignment))
+            if !trimmedRuns.isEmpty {
+                blocks.append(.paragraph(id: nextID("html-p"), runs: trimmedRuns, alignment: alignment))
+            }
         }
         while index < tokens.count {
-            let token = tokens[index]
-            switch token {
+            switch tokens[index] {
             case .text(let rawText):
                 let decoded = decodeHTMLEntities(rawText).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !decoded.isEmpty { appendParagraphRuns([ArticleTextRun(text: decoded)]) }
                 index += 1
             case .tag(let name, let attrs, let isClosing, let isSelfClosing):
-                if isClosing {
+                guard !isClosing else {
                     index += 1
                     continue
                 }
@@ -208,7 +417,9 @@ nonisolated enum ArticleContentParser {
                     let captionText = extractPlainText(from: inner, insideTag: "figcaption")
                     if case .tag(_, let imgAttrs, _, _) = imgTag,
                         let imgBlock = makeImageBlock(id: nextID("html-fig"), attrs: imgAttrs, caption: captionText)
-                    { blocks.append(imgBlock) }
+                    {
+                        blocks.append(imgBlock)
+                    }
                     index = nextIdx
                 case "h1", "h2", "h3", "h4":
                     let level = Int(String(name.dropFirst())) ?? 2
@@ -234,19 +445,17 @@ nonisolated enum ArticleContentParser {
                     }
                     index = nextIdx
                 case "ul", "ol":
-                    let ordered = name == "ol"
                     let (inner, nextIdx) =
                         isSelfClosing ? ([], index + 1) : collectUntilClosing(name, tokens: tokens, from: index + 1)
                     let listItems = extractListItems(from: inner)
                     if !listItems.isEmpty {
-                        blocks.append(.list(id: nextID("html-list"), ordered: ordered, items: listItems))
+                        blocks.append(.list(id: nextID("html-list"), ordered: name == "ol", items: listItems))
                     }
                     index = nextIdx
                 case "p":
                     let (inner, nextIdx) =
                         isSelfClosing ? ([], index + 1) : collectUntilClosing("p", tokens: tokens, from: index + 1)
                     let alignment = htmlAlignment(from: attrs["style"])
-                    // Split paragraph if an inline <img> is embedded inside <p>
                     var currentInline: [HTMLToken] = []
                     for item in inner {
                         if case .tag("img", let imgAttrs, false, _) = item {
@@ -255,7 +464,9 @@ nonisolated enum ArticleContentParser {
                             if let imgBlock = makeImageBlock(id: nextID("html-pimg"), attrs: imgAttrs, caption: nil) {
                                 blocks.append(imgBlock)
                             }
-                        } else { currentInline.append(item) }
+                        } else {
+                            currentInline.append(item)
+                        }
                     }
                     appendParagraphRuns(parseInlineTokens(currentInline), alignment: alignment)
                     index = nextIdx
@@ -312,14 +523,13 @@ nonisolated enum ArticleContentParser {
             let body = isClosing ? String(rawTag.dropFirst()).trimmingCharacters(in: .whitespaces) : rawTag
             let isExplicitSelfClosing = body.hasSuffix("/")
             let cleanBody = isExplicitSelfClosing ? String(body.dropLast()).trimmingCharacters(in: .whitespaces) : body
-            let parts = cleanBody.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+            let parts = cleanBody.split(maxSplits: 1, whereSeparator: \.isWhitespace)
             guard let tagNameRaw = parts.first else { continue }
             let tagName = tagNameRaw.lowercased()
-            let attrs = parts.count > 1 ? parseHTMLAttributes(String(parts[1])) : [:]
             tokens.append(
                 .tag(
-                    name: tagName, attributes: attrs, isClosing: isClosing,
-                    isSelfClosing: isExplicitSelfClosing || selfClosingTags.contains(tagName)))
+                    name: tagName, attributes: parts.count > 1 ? parseHTMLAttributes(String(parts[1])) : [:],
+                    isClosing: isClosing, isSelfClosing: isExplicitSelfClosing || selfClosingTags.contains(tagName)))
         }
         return tokens
     }
@@ -329,13 +539,10 @@ nonisolated enum ArticleContentParser {
     private static func parseHTMLAttributes(_ raw: String) -> [String: String] {
         var result: [String: String] = [:]
         guard raw.contains("="), let regex = htmlAttributeRegex else { return result }
-        let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
-        for match in regex.matches(in: raw, range: range) {
+        for match in regex.matches(in: raw, range: NSRange(raw.startIndex..<raw.endIndex, in: raw)) {
             guard let keyRange = Range(match.range(at: 1), in: raw) else { continue }
-            let key = raw[keyRange].lowercased()
             let valueRange = [2, 3, 4].compactMap { Range(match.range(at: $0), in: raw) }.first
-            let value = valueRange.map { decodeHTMLEntities(String(raw[$0])) } ?? ""
-            result[key] = value
+            result[raw[keyRange].lowercased()] = valueRange.map { decodeHTMLEntities(String(raw[$0])) } ?? ""
         }
         return result
     }
@@ -351,7 +558,9 @@ nonisolated enum ArticleContentParser {
                 if isClosing {
                     depth -= 1
                     if depth == 0 { return (collected, idx + 1) }
-                } else if !isSelfClosing { depth += 1 }
+                } else if !isSelfClosing {
+                    depth += 1
+                }
             }
             collected.append(token)
             idx += 1
@@ -360,18 +569,15 @@ nonisolated enum ArticleContentParser {
     }
     private static func makeImageBlock(id: String, attrs: [String: String], caption: String?) -> ArticleBlock? {
         let rawSource =
-            (attrs["data-src"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            ?? (attrs["src"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-        guard let rawSource else { return nil }
-        let normalized = rawSource.normalizedBiliURL()
-        guard let url = URL(string: normalized), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-            return nil
-        }
-        let width = attrs["width"].flatMap(Double.init).map { CGFloat($0) }
-        let height = attrs["height"].flatMap(Double.init).map { CGFloat($0) }
-        let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
+            attrs["data-src"]?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? attrs["src"]?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        guard let rawSource, let url = URL(string: rawSource.normalizedBiliURL()),
+            ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+        else { return nil }
+        let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         return .image(
-            id: id, url: url, caption: cleanCaption?.isEmpty == true ? nil : cleanCaption, width: width, height: height)
+            id: id, url: url, caption: cleanCaption, width: attrs["width"].flatMap(Double.init).map { CGFloat($0) },
+            height: attrs["height"].flatMap(Double.init).map { CGFloat($0) })
     }
     private static func extractListItems(from tokens: [HTMLToken]) -> [[ArticleTextRun]] {
         var items: [[ArticleTextRun]] = []
@@ -383,7 +589,9 @@ nonisolated enum ArticleContentParser {
                 let runs = trimBoundaryWhitespace(parseInlineTokens(inner))
                 if !runs.isEmpty { items.append(runs) }
                 idx = nextIdx
-            } else { idx += 1 }
+            } else {
+                idx += 1
+            }
         }
         return items
     }
@@ -391,14 +599,12 @@ nonisolated enum ArticleContentParser {
         from tokens: [HTMLToken], insideTag targetTag: String? = nil, preservesLineBreaks: Bool = false
     ) -> String {
         if let targetTag {
-            var idx = 0
-            while idx < tokens.count {
-                if case .tag(let name, _, false, let isSelfClosing) = tokens[idx], name == targetTag {
+            for (idx, token) in tokens.enumerated() {
+                if case .tag(let name, _, false, let isSelfClosing) = token, name == targetTag {
                     let (inner, _) =
                         isSelfClosing ? ([], idx + 1) : collectUntilClosing(name, tokens: tokens, from: idx + 1)
                     return extractPlainText(from: inner, preservesLineBreaks: preservesLineBreaks)
                 }
-                idx += 1
             }
             return ""
         }
@@ -409,7 +615,9 @@ nonisolated enum ArticleContentParser {
             case .tag(let name, _, let isClosing, _):
                 if !isClosing && name == "br" {
                     buffer += "\n"
-                } else if preservesLineBreaks && isClosing && (name == "p" || name == "div") { buffer += "\n" }
+                } else if preservesLineBreaks && isClosing && (name == "p" || name == "div") {
+                    buffer += "\n"
+                }
             }
         }
         return buffer
@@ -441,7 +649,9 @@ nonisolated enum ArticleContentParser {
                 case "a":
                     if isClosing {
                         if !linkStack.isEmpty { linkStack.removeLast() }
-                    } else { linkStack.append(attrs["href"].flatMap(normalizedWebURL)) }
+                    } else {
+                        linkStack.append(attrs["href"].flatMap(normalizedWebURL))
+                    }
                 default: break
                 }
             }
@@ -452,25 +662,25 @@ nonisolated enum ArticleContentParser {
         var result = runs
         while let first = result.first {
             let trimmed = first.text.replacingOccurrences(of: #"^\s+"#, with: "", options: .regularExpression)
-            if trimmed.isEmpty {
+            guard !trimmed.isEmpty else {
                 result.removeFirst()
-            } else {
-                result[0] = ArticleTextRun(
-                    text: trimmed, isBold: first.isBold, isItalic: first.isItalic,
-                    isStrikethrough: first.isStrikethrough, isCode: first.isCode, linkURL: first.linkURL)
-                break
+                continue
             }
+            result[0] = ArticleTextRun(
+                text: trimmed, isBold: first.isBold, isItalic: first.isItalic, isStrikethrough: first.isStrikethrough,
+                isCode: first.isCode, linkURL: first.linkURL)
+            break
         }
         while let last = result.last {
             let trimmed = last.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
-            if trimmed.isEmpty {
+            guard !trimmed.isEmpty else {
                 result.removeLast()
-            } else {
-                result[result.count - 1] = ArticleTextRun(
-                    text: trimmed, isBold: last.isBold, isItalic: last.isItalic, isStrikethrough: last.isStrikethrough,
-                    isCode: last.isCode, linkURL: last.linkURL)
-                break
+                continue
             }
+            result[result.count - 1] = ArticleTextRun(
+                text: trimmed, isBold: last.isBold, isItalic: last.isItalic, isStrikethrough: last.isStrikethrough,
+                isCode: last.isCode, linkURL: last.linkURL)
+            break
         }
         return result
     }
@@ -480,12 +690,12 @@ nonisolated enum ArticleContentParser {
         if lower.contains("text-align:right") || lower.contains("text-align: right") { return .trailing }
         return .leading
     }
-    private static func normalizedWebURL(_ raw: String) -> URL? {
+    static func normalizedWebURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let normalized = trimmed.hasPrefix("//") ? "https:" + trimmed : trimmed
-        guard let url = URL(string: normalized), let scheme = url.scheme?.lowercased(),
-            ["http", "https"].contains(scheme), url.host != nil
+        guard let url = URL(string: normalized), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            url.host != nil
         else { return nil }
         return url
     }
@@ -495,16 +705,16 @@ nonisolated enum ArticleContentParser {
             .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'")
         guard output.contains("&#"), let regex = htmlNumericEntityRegex else { return output }
-        let matches = regex.matches(in: output, range: NSRange(output.startIndex..<output.endIndex, in: output))
-        for match in matches.reversed() {
+        for match in regex.matches(in: output, range: NSRange(output.startIndex..<output.endIndex, in: output))
+            .reversed()
+        {
             guard let fullRange = Range(match.range(at: 0), in: output),
                 let codeRange = Range(match.range(at: 1), in: output)
             else { continue }
             let rawCode = String(output[codeRange])
-            let scalarValue: UInt32?
-            if rawCode.lowercased().hasPrefix("x") {
-                scalarValue = UInt32(rawCode.dropFirst(), radix: 16)
-            } else { scalarValue = UInt32(rawCode, radix: 10) }
+            let scalarValue =
+                rawCode.lowercased().hasPrefix("x")
+                ? UInt32(rawCode.dropFirst(), radix: 16) : UInt32(rawCode, radix: 10)
             if let scalarValue, let scalar = UnicodeScalar(scalarValue) {
                 output.replaceSubrange(fullRange, with: String(scalar))
             }

@@ -22,8 +22,7 @@ import UIKit
     private let player = AVPlayer()
     private let audioSession: PlaybackAudioSession
     private weak var viewModel: PlayerStateViewModel?
-    nonisolated(unsafe) private var itemEndObserver, itemFailedObserver, itemStalledObserver: Any?
-    nonisolated(unsafe) private var itemAccessLogObserver: Any?
+    nonisolated(unsafe) private var itemNotificationObservers: [NSObjectProtocol] = []
     private var itemReadinessTimeoutTask, firstFrameWatchdogTask: Task<Void, Never>?
     private var firstFrameWatchdogGeneration = 0
     private var playerObservers: [NSKeyValueObservation] = []
@@ -47,7 +46,6 @@ import UIKit
     private var hlsBridge: LocalHLSBridge?
     private var currentItemCreatedAt: CFTimeInterval?
     private var didLogCurrentItemReady = false
-    private var liveHLSProxy: LocalLiveHLSProxy?
     private var mediaTimeOffset: TimeInterval = 0
     private var retainedAssets: [AVAsset] = []
     private var currentRate: Float = 1
@@ -134,18 +132,16 @@ import UIKit
             frameRate: isAudioOnly ? nil : source?.videoStream?.displayFrameRate,
             bandwidth: isAudioOnly ? source?.audioStream?.bandwidth : source?.videoStream?.bandwidth,
             dynamicRange: isAudioOnly ? .sdr : (source?.dynamicRange ?? .sdr), isDASH: source?.audioURL != nil,
-            usesLocalHLSBridge: hlsBridge != nil || liveHLSProxy != nil, localPlaylistURL: diagnosticsLocalPlaylistURL,
+            usesLocalHLSBridge: hlsBridge != nil, localPlaylistURL: diagnosticsLocalPlaylistURL,
             sourceVideoHost: isAudioOnly ? nil : source?.videoURL?.host, sourceAudioHost: source?.audioURL?.host,
             cellularBiliTrafficCompatibility: CellularBiliTrafficCompatibility.currentState,
             hlsVideoVariantCount: hlsBridge?.videoVariantCount ?? 0,
             hlsVideoVariantQualities: hlsBridge?.videoVariantQualities ?? [],
             hlsVideoVariantDetails: diagnosticVideoVariantDetails,
             preferredForwardBufferDuration: player.currentItem?.preferredForwardBufferDuration, maxBufferDuration: nil,
-            asynchronousDecompressionEnabled: false,
-            hardwareDecodeRequested: isAudioOnly
+            asynchronousDecompressionEnabled: false, hardwareDecodeRequested: isAudioOnly
                 ? source?.audioStream != nil : (source?.videoStream != nil || source?.audioURL != nil),
-            isHardwareDecodeCompatible: isAudioOnly
-                ? source?.audioStream?.isHardwareDecodingCompatibleAudio
+            isHardwareDecodeCompatible: isAudioOnly ? source?.audioStream?.isHardwareDecodingCompatibleAudio
                 : source?.videoStream?.isHardwareDecodingCompatibleVideo,
             environmentSummary: PlaybackEnvironment.current.diagnosticSummary)
     }
@@ -156,13 +152,9 @@ import UIKit
     }
     private var diagnosticVideoVariantDetails: [String] { hlsBridge?.videoVariantDetails ?? [] }
     private var diagnosticsPlaybackPipeline: PlayerEngineDiagnostics.PlaybackPipeline {
-        if hlsBridge != nil { return .dashLocalHLS }
-        if liveHLSProxy != nil { return .liveHLSProxy }
-        return .directAVURLAsset
+        hlsBridge != nil ? .dashLocalHLS : .directAVURLAsset
     }
-    private var diagnosticsLocalPlaylistURL: String? {
-        hlsBridge?.masterPlaylistURL.absoluteString ?? liveHLSProxy?.playlistURL.absoluteString
-    }
+    private var diagnosticsLocalPlaylistURL: String? { hlsBridge?.masterPlaylistURL.absoluteString }
     var volume: Float { targetVolume }
     var isMuted: Bool { targetMuted }
     var onPlaybackStateChange: (@MainActor (PlayerEnginePlaybackState) -> Void)?
@@ -192,10 +184,8 @@ import UIKit
         itemObservers.removeAll()
         layerReadyForDisplayObserver = nil
         controllerReadyForDisplayObserver = nil
-        if let itemEndObserver { NotificationCenter.default.removeObserver(itemEndObserver) }
-        if let itemFailedObserver { NotificationCenter.default.removeObserver(itemFailedObserver) }
-        if let itemStalledObserver { NotificationCenter.default.removeObserver(itemStalledObserver) }
-        if let itemAccessLogObserver { NotificationCenter.default.removeObserver(itemAccessLogObserver) }
+        itemNotificationObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        itemNotificationObservers.removeAll()
         if let periodicTimeObserver { player.removeTimeObserver(periodicTimeObserver) }
         seekProtectionReleaseTask?.cancel()
         seekWarmupTask?.cancel()
@@ -230,8 +220,7 @@ import UIKit
         pendingSurfaceDetachTask = Task { @MainActor [weak self, weak detachedSurface] in
             await Task.yield()
             guard let self, let detachedSurface, !Task.isCancelled,
-                self.surfaceView == nil || self.surfaceView === detachedSurface
-            else { return }
+                self.surfaceView == nil || self.surfaceView === detachedSurface else { return }
             self.removePlayerLayer()
             self.pendingSurfaceDetachTask = nil
         }
@@ -256,8 +245,7 @@ import UIKit
         #endif
         configureAudioSession()
         if let playerViewController {
-            let needsControllerRebind =
-                forcingControllerRebind || playerViewController.player !== player
+            let needsControllerRebind = forcingControllerRebind || playerViewController.player !== player
                 || !playerViewController.isReadyForDisplay
             if needsControllerRebind {
                 // AVPlayerViewController owns the active video layer for normal video
@@ -271,8 +259,7 @@ import UIKit
                 playerViewController.view.setNeedsDisplay()
                 playerViewController.view.layer.setNeedsDisplay()
             }
-            return
-        }
+            return }
         guard let surfaceView else { return }
         let layer = ensurePlayerLayer(in: surfaceView)
         if layer.player != nil { layer.player = nil }
@@ -283,19 +270,30 @@ import UIKit
         layer.setNeedsLayout()
         layer.setNeedsDisplay()
     }
-    @discardableResult func refreshVideoOutputForPlaybackRecovery() -> Bool {
-        guard source?.playbackContentMode != .audioOnly else {
-            recoverSurface()
-            return false
-        }
-        guard !isStopped, let item = playerItem, player.currentItem === item else {
-            recoverSurface()
-            return false
-        }
+    private func cancelFrameSeedTasks() {
         asyncFirstFrameSeedTask?.cancel()
         asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
+    }
+    private func resetSeekProtectionAndWatchdogs() {
+        seekProtectionReleaseTask?.cancel()
+        seekProtectionReleaseTask = nil
+        seekProtectionTargetTime = nil
+        seekProtectionAppliedAt = nil
+        automaticallyWaitsBeforeSeekProtection = nil
+        lastSeekFinishedAt = nil
+        isSeekProtectionActive = false
+        cancelFirstFrameWatchdog()
+        cancelTerminalStallWatchdog()
+    }
+    @discardableResult func refreshVideoOutputForPlaybackRecovery() -> Bool {
+        guard source?.playbackContentMode != .audioOnly, !isStopped, let item = playerItem, player.currentItem === item
+        else {
+            recoverSurface()
+            return false
+        }
+        cancelFrameSeedTasks()
         if let videoOutput { item.remove(videoOutput) }
         videoOutput = nil
         attachVideoOutput(to: item)
@@ -304,9 +302,8 @@ import UIKit
         return true
     }
     @discardableResult func rebuildPlayerItemForPlaybackRecovery(at time: TimeInterval) -> TimeInterval? {
-        guard !isStopped, let source, let bridge = hlsBridge, liveHLSProxy == nil, !isDirectLiveHLS,
-            let oldItem = playerItem, player.currentItem === oldItem
-        else { return nil }
+        guard !isStopped, let source, let bridge = hlsBridge, !isDirectLiveHLS,
+            let oldItem = playerItem, player.currentItem === oldItem else { return nil }
         let startedAt = CACurrentMediaTime()
         let targetTime = time.isFinite ? max(time, 0) : 0
         let recoveryGeneration = playbackGeneration &+ 1
@@ -326,19 +323,8 @@ import UIKit
         if let videoOutput { oldItem.remove(videoOutput) }
         itemReadinessTimeoutTask?.cancel()
         itemReadinessTimeoutTask = nil
-        cancelFirstFrameWatchdog()
-        cancelTerminalStallWatchdog()
-        asyncFirstFrameSeedTask?.cancel()
-        asyncFirstFrameSeedTask = nil
-        recoveryFrameCacheTask?.cancel()
-        recoveryFrameCacheTask = nil
-        seekProtectionReleaseTask?.cancel()
-        seekProtectionReleaseTask = nil
-        seekProtectionTargetTime = nil
-        seekProtectionAppliedAt = nil
-        automaticallyWaitsBeforeSeekProtection = nil
-        lastSeekFinishedAt = nil
-        isSeekProtectionActive = false
+        cancelFrameSeedTasks()
+        resetSeekProtectionAndWatchdogs()
         isPerformingSeek = false
         seekGeneration &+= 1
         videoOutput = nil
@@ -365,8 +351,7 @@ import UIKit
         let restoredTime = seek(toTime: targetTime) ?? targetTime
         recoverSurface()
         if item.status == .readyToPlay { handleCurrentItemReadyToPlay(item) }
-        recordPrepareStage(
-            source: source, stage: "recovery-item", startedAt: startedAt,
+        recordPrepareStage(source: source, stage: "recovery-item", startedAt: startedAt,
             extra: "bridge=reused target=\(String(format: "%.2fs", restoredTime))")
         return restoredTime
     }
@@ -459,8 +444,7 @@ import UIKit
         tearDownCurrentItemForReplacement()
         audioSession.prewarmIfNeeded()
         self.source = source
-        PlayerMetricsLog.record(
-            .manifestStage, metricsID: source.metricsID, title: source.title,
+        PlayerMetricsLog.record(.manifestStage, metricsID: source.metricsID, title: source.title,
             message: "streamInfo" + " video=\(source.videoStream?.codecs ?? "-")"
                 + " res=\(source.videoStream?.resolutionLabel ?? "-")" + " fps=\(source.videoStream?.frameRate ?? "-")"
                 + " audio=\(source.audioStream?.codecs ?? "-")" + " range=\(source.dynamicRange.rawValue)"
@@ -474,24 +458,16 @@ import UIKit
         manualPreferredPeakBitRate = nil
         lastRecordedAccessLogStallCount = 0
         lastPlaybackFailureReason = nil
-        isSeekProtectionActive = false
-        seekProtectionReleaseTask?.cancel()
-        seekProtectionReleaseTask = nil
         seekWarmupTask?.cancel()
         seekWarmupTask = nil
-        seekProtectionTargetTime = nil
-        seekProtectionAppliedAt = nil
-        automaticallyWaitsBeforeSeekProtection = nil
-        lastSeekFinishedAt = nil
-        cancelFirstFrameWatchdog()
+        resetSeekProtectionAndWatchdogs()
         applyTargetAudioState()
         onLoadingProgressChange?(0.18)
         recordPrepareStage(source: source, stage: "start", startedAt: prepareStart)
         publishPlaybackState(.preparing)
         let prepared: PreparedPlayerItem
         do {
-            prepared = try await Self.makePlayerItem(
-                source: source,
+            prepared = try await Self.makePlayerItem(source: source,
                 onRemoteFailure: { [weak self] reason in self?.handleHLSRemoteFailure(reason, generation: generation) })
         } catch {
             lastPlaybackFailureReason = prepareFailureReason(for: error, source: source)
@@ -500,12 +476,9 @@ import UIKit
         guard !Task.isCancelled, isCurrentPlaybackGeneration(generation) else {
             discardPreparedPlayerItem(prepared)
             signpostMessage = "id=\(source.metricsID) cancelled"
-            return
-        }
+            return }
         onLoadingProgressChange?(0.58)
-        recordPrepareStage(
-            source: source, stage: "item", startedAt: prepareStart,
-            extra:
+        recordPrepareStage(source: source, stage: "item", startedAt: prepareStart, extra:
                 "directLive=\(prepared.isDirectLiveHLS) bridge=\(prepared.bridge != nil) assets=\(prepared.assets.count)"
         )
         removeCurrentItemObservers()
@@ -513,21 +486,16 @@ import UIKit
         hlsBridge = prepared.bridge
         currentItemCreatedAt = prepared.createdAt
         didLogCurrentItemReady = false
-        liveHLSProxy = prepared.liveProxy
         mediaTimeOffset = prepared.bridge?.mediaTimeOffset ?? 0
         retainedAssets = prepared.assets
         isDirectLiveHLS = prepared.isDirectLiveHLS
-        isStartupFastStartActive =
-            !prepared.isDirectLiveHLS
-            || LiveHLSFastStartPolicy.activatesForDirectLiveHLS(
+        isStartupFastStartActive = !prepared.isDirectLiveHLS || LiveHLSFastStartPolicy.activatesForDirectLiveHLS(
                 isDirectLiveHLS: prepared.isDirectLiveHLS, isLiveStream: source.isLiveStream)
         let item = prepared.item
         configureStartupBuffering(for: item, source: source)
         attachVideoOutput(to: item)
         player.replaceCurrentItem(with: item)
-        recordPrepareStage(
-            source: source, stage: "installed", startedAt: prepareStart,
-            extra:
+        recordPrepareStage(source: source, stage: "installed", startedAt: prepareStart, extra:
                 "buffer=\(String(format: "%.2f", item.preferredForwardBufferDuration))s peak=\(Int(item.preferredPeakBitRate.rounded())) fastStart=\(isStartupFastStartActive)"
         )
         player.automaticallyWaitsToMinimizeStalling = NativePlaybackControlsExperiment.stored()
@@ -543,8 +511,7 @@ import UIKit
         onLoadingProgressChange?(0.72)
         guard !Task.isCancelled, isCurrentPlaybackGeneration(generation), isCurrentPlayerItem(item) else {
             signpostMessage = "id=\(source.metricsID) cancelled"
-            return
-        }
+            return }
         if item.status == .readyToPlay {
             onLoadingProgressChange?(0.86)
             handleCurrentItemReadyToPlay(item)
@@ -568,8 +535,7 @@ import UIKit
                 let audioMilliseconds = (audioSessionFinishedAt - playCommandStartedAt) * 1_000
                 let postAudioMilliseconds = (finishedAt - audioSessionFinishedAt) * 1_000
                 let totalMilliseconds = (finishedAt - playCommandStartedAt) * 1_000
-                PlayerMetricsLog.record(
-                    .playbackRecovery, metricsID: source.metricsID, title: source.title,
+                PlayerMetricsLog.record(.playbackRecovery, metricsID: source.metricsID, title: source.title,
                     message: "stage=resumePlayCommand" + " audioSession=\(String(format: "%.0f", audioMilliseconds))ms"
                         + " postAudio=\(String(format: "%.0f", postAudioMilliseconds))ms"
                         + " total=\(String(format: "%.0f", totalMilliseconds))ms")
@@ -583,8 +549,7 @@ import UIKit
         applyTargetAudioState()
         guard !isAwaitingAudioSessionActivation else {
             publishPlaybackState(.buffering)
-            return
-        }
+            return }
         guard item.status == .readyToPlay else {
             if let source {
                 item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
@@ -595,8 +560,7 @@ import UIKit
             if item.status == .unknown { beginPlayback() }
             onLoadingProgressChange?(0.72)
             publishPlaybackState(.buffering)
-            return
-        }
+            return }
         if let source {
             item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
             if isStartupFastStartActive {
@@ -615,16 +579,25 @@ import UIKit
         }
         reportFirstFrameIfPossible(currentTime: currentTime)
     }
-    func pause() { pause(deactivatesAudioSession: true, notifiesStateChange: true) }
-    func pauseForUserScrub() { pause(deactivatesAudioSession: false, notifiesStateChange: false) }
-    private func pause(deactivatesAudioSession: Bool, notifiesStateChange: Bool) {
-        guard !isStopped else { return }
-        PlaybackHitchMonitor.shared.stop(owner: self)
+    private func resetActivePlaybackIntentState() {
         invalidateAudioSessionActivation()
         shouldPrerollPausedRecoveryAfterSeek = false
         wantsPlayback = false
         hasObservedActivePlaybackForCurrentIntent = false
         cancelTerminalStallWatchdog()
+    }
+    private func cancelNavigationItemBuffering() {
+        guard let item = player.currentItem else { return }
+        item.cancelPendingSeeks()
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+        item.preferredForwardBufferDuration = 0.001
+    }
+    func pause() { pause(deactivatesAudioSession: true, notifiesStateChange: true) }
+    func pauseForUserScrub() { pause(deactivatesAudioSession: false, notifiesStateChange: false) }
+    private func pause(deactivatesAudioSession: Bool, notifiesStateChange: Bool) {
+        guard !isStopped else { return }
+        PlaybackHitchMonitor.shared.stop(owner: self)
+        resetActivePlaybackIntentState()
         player.pause()
         if deactivatesAudioSession { deactivateAudioSessionIfPossible() }
         if notifiesStateChange { publishPlaybackState(.paused) } else { lastPlaybackState = .paused }
@@ -634,11 +607,7 @@ import UIKit
             debugRecoveryEvent("sessionEnded", fields: ["reason": "appBackground"])
         #endif
         guard !isStopped else { return }
-        invalidateAudioSessionActivation()
-        shouldPrerollPausedRecoveryAfterSeek = false
-        wantsPlayback = false
-        hasObservedActivePlaybackForCurrentIntent = false
-        cancelTerminalStallWatchdog()
+        resetActivePlaybackIntentState()
         player.rate = 0
         player.pause()
         player.cancelPendingPrerolls()
@@ -650,21 +619,11 @@ import UIKit
             debugRecoveryEvent("sessionEnded", fields: ["reason": "itemOrSessionTransition"])
         #endif
         guard !isStopped else { return }
-        invalidateAudioSessionActivation()
-        shouldPrerollPausedRecoveryAfterSeek = false
-        wantsPlayback = false
-        hasObservedActivePlaybackForCurrentIntent = false
-        cancelTerminalStallWatchdog()
+        resetActivePlaybackIntentState()
         player.rate = 0
         player.pause()
-        if let item = player.currentItem {
-            item.cancelPendingSeeks()
-            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
-            item.preferredForwardBufferDuration = 0.001
-        }
+        cancelNavigationItemBuffering()
         player.cancelPendingPrerolls()
-        // Keep the session active across foreground player handoffs. Deactivation
-        // can synchronously block the main thread before the navigation starts.
         publishPlaybackState(.paused)
     }
     func suspendForNavigation() {
@@ -672,18 +631,9 @@ import UIKit
             debugRecoveryEvent("sessionEnded", fields: ["reason": "itemOrSessionTransition"])
         #endif
         guard !isStopped else { return }
-        invalidateAudioSessionActivation()
-        shouldPrerollPausedRecoveryAfterSeek = false
-        wantsPlayback = false
-        hasObservedActivePlaybackForCurrentIntent = false
-        cancelTerminalStallWatchdog()
+        resetActivePlaybackIntentState()
         silencePlayerImmediately()
-        if let item = player.currentItem {
-            item.cancelPendingSeeks()
-            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
-            item.preferredForwardBufferDuration = 0.001
-        }
-        // The next detail player reuses the same playback session immediately.
+        cancelNavigationItemBuffering()
         publishPlaybackState(.paused)
     }
     func stop() {
@@ -693,13 +643,9 @@ import UIKit
         PlaybackHitchMonitor.shared.stop(owner: self)
         PlaybackHitchMonitor.shared.setNetworkSnapshotProvider(nil)
         playbackGeneration &+= 1
-        invalidateAudioSessionActivation()
         isStopped = true
         isVideoSurfaceSuspendedForBackgroundPlayback = false
-        shouldPrerollPausedRecoveryAfterSeek = false
-        wantsPlayback = false
-        hasObservedActivePlaybackForCurrentIntent = false
-        cancelTerminalStallWatchdog()
+        resetActivePlaybackIntentState()
         pendingSurfaceDetachTask?.cancel()
         pendingSurfaceDetachTask = nil
         isPlaybackFailureRecoveryInProgress = false
@@ -753,23 +699,29 @@ import UIKit
             player.volume = 0
         } else { applyTargetAudioState() }
     }
-    func seek(toTime time: TimeInterval) -> TimeInterval? {
-        guard !isStopped, player.currentItem != nil else { return nil }
-        let target = playerTime(fromDisplayTime: max(time, 0))
-        let displayTarget = displayTime(fromPlayerTime: target)
+    private func performTrackedSeek(
+        playerTarget: TimeInterval, displayTarget: TimeInterval, toleranceBefore: CMTime, toleranceAfter: CMTime,
+        warmsTarget: Bool) -> TimeInterval {
         let seekPlaybackGeneration = playbackGeneration
         let generation = beginSeekTransaction(targetDisplayTime: displayTarget)
         if wantsPlayback || isPerformingSeek { publishPlaybackState(.buffering) }
-        warmSeekTargetIfNeeded(displayTarget)
+        if warmsTarget { warmSeekTargetIfNeeded(displayTarget) }
         player.currentItem?.cancelPendingSeeks()
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        { [weak self] finished in
+        player.seek(to: CMTime(seconds: playerTarget, preferredTimescale: 600), toleranceBefore: toleranceBefore,
+            toleranceAfter: toleranceAfter) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.isCurrentPlaybackGeneration(seekPlaybackGeneration) else { return }
                 self.finishSeekTransaction(generation: generation, finished: finished, shouldResume: self.wantsPlayback)
             }
         }
         return displayTarget
+    }
+    func seek(toTime time: TimeInterval) -> TimeInterval? {
+        guard !isStopped, player.currentItem != nil else { return nil }
+        let target = playerTime(fromDisplayTime: max(time, 0))
+        return performTrackedSeek(
+            playerTarget: target, displayTarget: displayTime(fromPlayerTime: target), toleranceBefore: .zero,
+            toleranceAfter: .zero, warmsTarget: true)
     }
     func seekToLiveEdge() -> TimeInterval? {
         guard !isStopped, let item = player.currentItem, let range = item.seekableTimeRanges.last?.timeRangeValue else {
@@ -778,72 +730,30 @@ import UIKit
         let start = range.start.seconds
         let duration = range.duration.seconds
         guard start.isFinite, duration.isFinite, duration > 0 else { return nil }
-        // Stop just short of the reported edge so AVPlayer has a playable HLS segment.
         let playerTarget = max(start + duration - 1.0, start)
-        let displayTarget = displayTime(fromPlayerTime: playerTarget)
-        let seekPlaybackGeneration = playbackGeneration
-        let generation = beginSeekTransaction(targetDisplayTime: displayTarget)
-        if wantsPlayback || isPerformingSeek { publishPlaybackState(.buffering) }
-        item.cancelPendingSeeks()
-        player.seek(
-            to: CMTime(seconds: playerTarget, preferredTimescale: 600),
-            toleranceBefore: CMTime(seconds: 0.5, preferredTimescale: 600), toleranceAfter: .zero
-        ) { [weak self] finished in
-            Task { @MainActor [weak self] in
-                guard let self, self.isCurrentPlaybackGeneration(seekPlaybackGeneration) else { return }
-                self.finishSeekTransaction(generation: generation, finished: finished, shouldResume: self.wantsPlayback)
-            }
-        }
-        return displayTarget
+        return performTrackedSeek(playerTarget: playerTarget, displayTarget: displayTime(fromPlayerTime: playerTarget),
+            toleranceBefore: CMTime(seconds: 0.5, preferredTimescale: 600), toleranceAfter: .zero, warmsTarget: false)
     }
     func seek(toProgress progress: Double, duration: TimeInterval?) -> TimeInterval? {
         guard !isStopped, player.currentItem != nil else { return nil }
         let resolvedDuration = resolvedDuration(durationHint: duration)
         guard resolvedDuration > 0 else { return nil }
         let displayTarget = alignedInteractiveSeekTime(min(max(progress, 0), 1) * resolvedDuration)
-        let target = playerTime(fromDisplayTime: displayTarget)
-        let seekPlaybackGeneration = playbackGeneration
-        let generation = beginSeekTransaction(targetDisplayTime: displayTarget)
-        if wantsPlayback || isPerformingSeek { publishPlaybackState(.buffering) }
-        warmSeekTargetIfNeeded(displayTarget)
-        let targetTime = CMTime(seconds: target, preferredTimescale: 600)
-        player.currentItem?.cancelPendingSeeks()
-        player.seek(
-            to: targetTime, toleranceBefore: Self.interactiveSeekTolerance,
-            toleranceAfter: Self.interactiveSeekTolerance
-        ) { [weak self] finished in
-            Task { @MainActor [weak self] in
-                guard let self, self.isCurrentPlaybackGeneration(seekPlaybackGeneration) else { return }
-                self.finishSeekTransaction(generation: generation, finished: finished, shouldResume: self.wantsPlayback)
-            }
-        }
-        return displayTarget
+        return performTrackedSeek(
+            playerTarget: playerTime(fromDisplayTime: displayTarget), displayTarget: displayTarget,
+            toleranceBefore: Self.interactiveSeekTolerance, toleranceAfter: Self.interactiveSeekTolerance,
+            warmsTarget: true)
     }
     func seek(by interval: TimeInterval, from currentTime: TimeInterval, duration: TimeInterval?) -> TimeInterval? {
         guard !isStopped, player.currentItem != nil else { return nil }
         let resolvedDuration = resolvedDuration(durationHint: duration)
-        let target =
-            resolvedDuration > 0
+        let target = resolvedDuration > 0
             ? min(max(currentTime + interval, 0), resolvedDuration) : max(currentTime + interval, 0)
-        let playerTarget = playerTime(fromDisplayTime: target)
-        let displayTarget = alignedInteractiveSeekTime(displayTime(fromPlayerTime: playerTarget))
-        let alignedPlayerTarget = playerTime(fromDisplayTime: displayTarget)
-        let seekPlaybackGeneration = playbackGeneration
-        let generation = beginSeekTransaction(targetDisplayTime: displayTarget)
-        if wantsPlayback || isPerformingSeek { publishPlaybackState(.buffering) }
-        warmSeekTargetIfNeeded(displayTarget)
-        let targetTime = CMTime(seconds: alignedPlayerTarget, preferredTimescale: 600)
-        player.currentItem?.cancelPendingSeeks()
-        player.seek(
-            to: targetTime, toleranceBefore: CMTime(seconds: 0.35, preferredTimescale: 600),
-            toleranceAfter: CMTime(seconds: 0.35, preferredTimescale: 600)
-        ) { [weak self] finished in
-            Task { @MainActor [weak self] in
-                guard let self, self.isCurrentPlaybackGeneration(seekPlaybackGeneration) else { return }
-                self.finishSeekTransaction(generation: generation, finished: finished, shouldResume: self.wantsPlayback)
-            }
-        }
-        return displayTarget
+        let displayTarget = alignedInteractiveSeekTime(displayTime(fromPlayerTime: playerTime(fromDisplayTime: target)))
+        return performTrackedSeek(
+            playerTarget: playerTime(fromDisplayTime: displayTarget), displayTarget: displayTarget,
+            toleranceBefore: Self.interactiveSeekTolerance, toleranceAfter: Self.interactiveSeekTolerance,
+            warmsTarget: true)
     }
     func scrubLivePreview(toProgress progress: Double, duration: TimeInterval?) {
         guard !isStopped, player.currentItem != nil else { return }
@@ -879,8 +789,7 @@ import UIKit
             [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isCurrentPlaybackGeneration(seekPlaybackGeneration),
-                    self.liveScrubSeekGeneration == scrubGeneration
-                else { return }
+                    self.liveScrubSeekGeneration == scrubGeneration else { return }
                 self.isLiveScrubSeekInFlight = false
                 if self.pendingLiveScrubSeekDisplayTime != nil { self.dispatchNextLiveScrubSeek() }
             }
@@ -906,12 +815,9 @@ import UIKit
             let recoveryID = debugRecoveryTraceID
             debugRecoveryTarget = displayTarget
             debugRecoverySeekCompleted = false
-            debugRecoveryEvent(
-                "seekAligned",
-                fields: [
-                    "rawTarget": String(requestedDisplayTarget), "alignedTarget": String(displayTarget),
-                    "toleranceBefore": String(seekTolerance.seconds), "toleranceAfter": String(seekTolerance.seconds),
-                ])
+            debugRecoveryEvent("seekAligned",
+                fields: ["rawTarget": String(requestedDisplayTarget), "alignedTarget": String(displayTarget),
+                    "toleranceBefore": String(seekTolerance.seconds), "toleranceAfter": String(seekTolerance.seconds),])
             hlsBridge?.debugAttachRecovery(traceID: recoveryID, target: displayTarget)
         #endif
         wantsPlayback = false
@@ -964,8 +870,7 @@ import UIKit
         let isActivelySeeking = isPerformingSeek || viewModel?.isUserSeeking == true
         return PlayerPlaybackSnapshot(
             currentTime: currentSeconds.isFinite && currentSeconds >= 0 ? currentSeconds : nil,
-            renderedVideoTime: shouldReportRenderedVideoTimeForSeekRecovery
-                ? sampledRenderedVideoTime(
+            renderedVideoTime: shouldReportRenderedVideoTimeForSeekRecovery ? sampledRenderedVideoTime(
                     cachesFrameImage: !isActivelySeeking && playerViewController == nil, prefersAsyncFrameCache: true)
                 : nil, requiresRenderedVideoTimeForRecovery: shouldReportRenderedVideoTimeForSeekRecovery,
             duration: durationSeconds > 0 ? durationSeconds : durationHint, isPlaying: player.rate > 0,
@@ -1065,8 +970,7 @@ import UIKit
         guard !isStopped, player.currentItem != nil else { return }
         guard !isAwaitingAudioSessionActivation, !audioSession.isDeactivating else { return }
         if let source, !source.isLiveStream, source.playbackContentMode == .video {
-            PlaybackHitchMonitor.shared.start(
-                owner: self, metricsID: source.metricsID, quality: source.videoStream?.id,
+            PlaybackHitchMonitor.shared.start(owner: self, metricsID: source.metricsID, quality: source.videoStream?.id,
                 dynamicRange: source.dynamicRange)
         }
         applyTargetAudioState()
@@ -1079,8 +983,7 @@ import UIKit
         #endif
         if LiveHLSFastStartPolicy.usesImmediatePlayback(
             isDirectLiveHLS: isDirectLiveHLS, isLiveStream: source?.isLiveStream == true,
-            isStartupFastStartActive: isStartupFastStartActive)
-        {
+            isStartupFastStartActive: isStartupFastStartActive) {
             player.playImmediately(atRate: currentRate)
         } else if isDirectLiveHLS {
             player.play()
@@ -1094,8 +997,7 @@ import UIKit
         guard !isTemporaryAudioSuppressed else {
             player.volume = 0
             player.isMuted = true
-            return
-        }
+            return }
         player.volume = targetVolume
         player.isMuted = targetMuted
     }
@@ -1113,30 +1015,23 @@ import UIKit
         #endif
         let oldItem = player.currentItem
         let oldBridge = hlsBridge
-        let oldLiveProxy = liveHLSProxy
         silencePlayerImmediately()
         oldItem?.cancelPendingSeeks()
         oldItem?.asset.cancelLoading()
         if let videoOutput { oldItem?.remove(videoOutput) }
         itemReadinessTimeoutTask?.cancel()
         itemReadinessTimeoutTask = nil
-        cancelFirstFrameWatchdog()
-        asyncFirstFrameSeedTask?.cancel()
-        asyncFirstFrameSeedTask = nil
-        recoveryFrameCacheTask?.cancel()
-        recoveryFrameCacheTask = nil
+        cancelFrameSeedTasks()
         videoOutput = nil
         lastVideoFrameImage = nil
         removeCurrentItemObservers()
         removePeriodicTimeObserver()
         if oldItem != nil { player.replaceCurrentItem(with: nil) }
         oldBridge?.stop()
-        oldLiveProxy?.stop()
         playerItem = nil
         hlsBridge = nil
         currentItemCreatedAt = nil
         didLogCurrentItemReady = false
-        liveHLSProxy = nil
         mediaTimeOffset = 0
         retainedAssets = []
         isDirectLiveHLS = false
@@ -1145,15 +1040,7 @@ import UIKit
         cancelLiveScrubPreview()
         isPerformingSeek = false
         seekGeneration &+= 1
-        isSeekProtectionActive = false
-        seekProtectionReleaseTask?.cancel()
-        seekProtectionReleaseTask = nil
-        seekProtectionTargetTime = nil
-        seekProtectionAppliedAt = nil
-        automaticallyWaitsBeforeSeekProtection = nil
-        lastSeekFinishedAt = nil
-        cancelTerminalStallWatchdog()
-        cancelFirstFrameWatchdog()
+        resetSeekProtectionAndWatchdogs()
         isStartupFastStartActive = false
         manualPreferredPeakBitRate = nil
         lastRecordedAccessLogStallCount = 0
@@ -1161,8 +1048,7 @@ import UIKit
     private func attachVideoOutput(to item: AVPlayerItem) {
         guard source?.playbackContentMode != .audioOnly else {
             videoOutput = nil
-            return
-        }
+            return }
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         output.suppressesPlayerRendering = false
         item.add(output)
@@ -1186,13 +1072,24 @@ import UIKit
         return UIImage(cgImage: cgImage)
     }
     nonisolated static func pixelBufferLooksLikeBlackFrame(_ pixelBuffer: CVPixelBuffer) -> Bool? {
-        let lockResult = CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
-        guard lockResult == kCVReturnSuccess else { return nil }
+        guard CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         let gridSize = 8
+        func evaluateGrid(width: Int, height: Int, lumaAt: (Int, Int) -> Int) -> Bool {
+            var lumaSum = 0
+            var brightPixelCount = 0
+            for row in 0..<gridSize {
+                let clampedY = min((row * height) / gridSize + max(height / (gridSize * 2), 0), height - 1)
+                for col in 0..<gridSize {
+                    let clampedX = min((col * width) / gridSize + max(width / (gridSize * 2), 0), width - 1)
+                    let luma = lumaAt(clampedX, clampedY)
+                    lumaSum += luma
+                    if luma > 18 { brightPixelCount += 1 }
+                }
+            }
+            return Double(lumaSum) / Double(gridSize * gridSize) < 10 && brightPixelCount <= 1
+        }
         let pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer)
-        var lumaSum = 0
-        var brightPixelCount = 0
         switch pixelFormat {
         case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
             guard let baseAddress = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
@@ -1202,18 +1099,9 @@ import UIKit
             guard width > 0, height > 0, bytesPerRow >= width else { return nil }
             let ptr = baseAddress.assumingMemoryBound(to: UInt8.self)
             let isVideoRange = pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-            for row in 0..<gridSize {
-                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
-                let clampedY = min(y, height - 1)
-                let rowOffset = clampedY * bytesPerRow
-                for col in 0..<gridSize {
-                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
-                    let clampedX = min(x, width - 1)
-                    let rawY = Int(ptr[rowOffset + clampedX])
-                    let luma = isVideoRange ? max(0, (rawY - 16) * 255 / 219) : rawY
-                    lumaSum += luma
-                    if luma > 18 { brightPixelCount += 1 }
-                }
+            return evaluateGrid(width: width, height: height) { x, y in
+                let rawY = Int(ptr[y * bytesPerRow + x])
+                return isVideoRange ? max(0, (rawY - 16) * 255 / 219) : rawY
             }
         case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
             guard let baseAddress = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
@@ -1222,18 +1110,9 @@ import UIKit
             let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
             guard width > 0, height > 0, bytesPerRow >= width * 2 else { return nil }
             let isVideoRange = pixelFormat == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-            for row in 0..<gridSize {
-                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
-                let clampedY = min(y, height - 1)
-                let rowPtr = baseAddress.advanced(by: clampedY * bytesPerRow).assumingMemoryBound(to: UInt16.self)
-                for col in 0..<gridSize {
-                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
-                    let clampedX = min(x, width - 1)
-                    let rawY8 = Int(rowPtr[clampedX] >> 8)
-                    let luma = isVideoRange ? max(0, (rawY8 - 16) * 255 / 219) : rawY8
-                    lumaSum += luma
-                    if luma > 18 { brightPixelCount += 1 }
-                }
+            return evaluateGrid(width: width, height: height) { x, y in
+                let rawY8 = Int(baseAddress.advanced(by: y * bytesPerRow).assumingMemoryBound(to: UInt16.self)[x] >> 8)
+                return isVideoRange ? max(0, (rawY8 - 16) * 255 / 219) : rawY8
             }
         case kCVPixelFormatType_32BGRA:
             guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
@@ -1242,26 +1121,12 @@ import UIKit
             let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
             guard width > 0, height > 0, bytesPerRow >= width * 4 else { return nil }
             let ptr = baseAddress.assumingMemoryBound(to: UInt8.self)
-            for row in 0..<gridSize {
-                let y = (row * height) / gridSize + max(height / (gridSize * 2), 0)
-                let clampedY = min(y, height - 1)
-                let rowOffset = clampedY * bytesPerRow
-                for col in 0..<gridSize {
-                    let x = (col * width) / gridSize + max(width / (gridSize * 2), 0)
-                    let clampedX = min(x, width - 1)
-                    let offset = rowOffset + clampedX * 4
-                    let b = Int(ptr[offset])
-                    let g = Int(ptr[offset + 1])
-                    let r = Int(ptr[offset + 2])
-                    let luma = (r * 299 + g * 587 + b * 114) / 1000
-                    lumaSum += luma
-                    if luma > 18 { brightPixelCount += 1 }
-                }
+            return evaluateGrid(width: width, height: height) { x, y in
+                let offset = y * bytesPerRow + x * 4
+                return (Int(ptr[offset + 2]) * 299 + Int(ptr[offset + 1]) * 587 + Int(ptr[offset]) * 114) / 1000
             }
         default: return nil
         }
-        let averageLuma = Double(lumaSum) / Double(gridSize * gridSize)
-        return averageLuma < 10 && brightPixelCount <= 1
     }
     private func makeImage(from pixelBuffer: CVPixelBuffer) -> UIImage? {
         #if DEBUG
@@ -1296,8 +1161,7 @@ import UIKit
                 return Self.makeRecoveryImage(from: box.buffer)
             }.value
             guard let self, !Task.isCancelled, self.isCurrentPlaybackGeneration(generation), self.playerItem === item,
-                self.player.currentItem === item
-            else { return }
+                self.player.currentItem === item else { return }
             self.asyncFirstFrameSeedTask = nil
             guard let image else { return }
             if requiresBlackFrameCheck, image.biliLooksLikeBlackFrame { return }
@@ -1315,8 +1179,7 @@ import UIKit
         itemReadinessTimeoutTask = Task { @MainActor [weak self, weak item] in
             try? await Task.sleep(nanoseconds: Self.itemReadinessTimeoutNanoseconds)
             guard let self, let item, !Task.isCancelled, self.isCurrentPlaybackGeneration(generation),
-                self.isCurrentPlayerItem(item), item.status == .unknown
-            else { return }
+                self.isCurrentPlayerItem(item), item.status == .unknown else { return }
             let message = PrepareReadinessError.timedOut.localizedDescription
             self.lastPlaybackFailureReason = HLSBridgeFailureReason(
                 layer: .avPlayerItem, category: .timeout, statusCode: nil, urlHost: nil, rangeDescription: nil,
@@ -1373,7 +1236,6 @@ import UIKit
     }
     private func discardPreparedPlayerItem(_ prepared: PreparedPlayerItem) {
         prepared.bridge?.stop()
-        prepared.liveProxy?.stop()
         prepared.item.cancelPendingSeeks()
         prepared.item.asset.cancelLoading()
         prepared.assets.forEach { $0.cancelLoading() }
@@ -1384,12 +1246,10 @@ import UIKit
         if LiveHLSFastStartPolicy.defersInitialLiveEdgeSeek(streamFormat: source?.liveHLSFormat) {
             didSeekDirectLiveHLS = true
             if let source {
-                PlayerMetricsLog.record(
-                    .startupBreakdown, metricsID: source.metricsID, title: source.title,
+                PlayerMetricsLog.record(.startupBreakdown, metricsID: source.metricsID, title: source.title,
                     message: "directLiveHLSInitialEdgeSeek=deferred format=\(source.liveHLSFormat ?? "-")")
             }
-            return
-        }
+            return }
         guard let range = item.seekableTimeRanges.last?.timeRangeValue else { return }
         let start = range.start.seconds
         let duration = range.duration.seconds
@@ -1399,10 +1259,8 @@ import UIKit
         PlayerMetricsLog.logger.info(
             "directLiveHLSSeekToEdge start=\(start, format: .fixed(precision: 2), privacy: .public) duration=\(duration, format: .fixed(precision: 2), privacy: .public) target=\(liveEdge, format: .fixed(precision: 2), privacy: .public)"
         )
-        player.seek(
-            to: CMTime(seconds: liveEdge, preferredTimescale: 600),
-            toleranceBefore: CMTime(seconds: 0.5, preferredTimescale: 600), toleranceAfter: .zero
-        ) { [weak self] _ in
+        player.seek(to: CMTime(seconds: liveEdge, preferredTimescale: 600),
+            toleranceBefore: CMTime(seconds: 0.5, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.wantsPlayback, self.isCurrentPlayerItem(item) else { return }
                 self.beginPlayback()
@@ -1428,11 +1286,9 @@ import UIKit
     }
     private func installContentOverlayIfPossible() {
         guard let overlay = contentOverlay, let playerViewController,
-            let containerView = playerViewController.contentOverlayView
-        else {
+            let containerView = playerViewController.contentOverlayView else {
             if contentOverlay == nil { removeContentOverlayHostingController() }
-            return
-        }
+            return }
         if contentOverlayContainerView !== containerView { removeContentOverlayHostingController() }
         containerView.backgroundColor = .clear
         containerView.isOpaque = false
@@ -1451,8 +1307,7 @@ import UIKit
                 hostingController.view.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
                 hostingController.view.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
                 hostingController.view.topAnchor.constraint(equalTo: containerView.topAnchor),
-                hostingController.view.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
-            ])
+                hostingController.view.bottomAnchor.constraint(equalTo: containerView.bottomAnchor), ])
             contentOverlayHostingController = hostingController
             contentOverlayContainerView = containerView
         }
@@ -1460,8 +1315,7 @@ import UIKit
     private func removeContentOverlayHostingController() {
         guard let contentOverlayHostingController else {
             contentOverlayContainerView = nil
-            return
-        }
+            return }
         if contentOverlayHostingController.parent != nil { contentOverlayHostingController.willMove(toParent: nil) }
         contentOverlayHostingController.view.removeFromSuperview()
         if contentOverlayHostingController.parent != nil { contentOverlayHostingController.removeFromParent() }
@@ -1510,36 +1364,29 @@ import UIKit
     }
     private func applyDisplayDynamicRangePolicy(to controller: AVPlayerViewController) {
         let isHDR = source?.dynamicRange.isHDR == true
-        var policyParts = ["target=controller", "hdr=\(isHDR)"]
-        // HDR 源显式申请高动态范围并关闭 tone mapping，确保原生 AVPlayerViewController 正确激活 EDR。
         let preferredRange: AVDisplayDynamicRange = isHDR ? .high : .standard
         if controller.preferredDisplayDynamicRange != preferredRange {
             controller.preferredDisplayDynamicRange = preferredRange
         }
         let toneMapMode: CALayer.ToneMapMode = isHDR ? .never : .automatic
         if controller.view.layer.toneMapMode != toneMapMode { controller.view.layer.toneMapMode = toneMapMode }
-        policyParts.append("preferred=\(isHDR ? "high" : "standard")")
-        policyParts.append("toneMap=\(isHDR ? "never" : "automatic")")
-        logDisplayDynamicRangePolicyIfNeeded(policyParts.joined(separator: " "))
+        logDisplayDynamicRangePolicyIfNeeded(target: "controller", isHDR: isHDR)
     }
     private func applyDisplayDynamicRangePolicy(to layer: AVPlayerLayer) {
         let isHDR = source?.dynamicRange.isHDR == true
-        var policyParts = ["target=layer", "hdr=\(isHDR)"]
-        // 只在取值变化时写入，避免重复触发 CALayer/EDR 合成配置。
         let preferredRange: CALayer.DynamicRange =
             isHDR ? (PlaybackDiagnosticsExperiment.constrainedHighHDR ? .constrainedHigh : .high) : .standard
         if layer.preferredDynamicRange != preferredRange { layer.preferredDynamicRange = preferredRange }
         let toneMapMode: CALayer.ToneMapMode = isHDR ? .never : .automatic
         if layer.toneMapMode != toneMapMode { layer.toneMapMode = toneMapMode }
-        policyParts.append("preferred=\(isHDR ? "high" : "standard")")
-        policyParts.append("toneMap=\(isHDR ? "never" : "automatic")")
-        logDisplayDynamicRangePolicyIfNeeded(policyParts.joined(separator: " "))
+        logDisplayDynamicRangePolicyIfNeeded(target: "layer", isHDR: isHDR)
     }
-    private func logDisplayDynamicRangePolicyIfNeeded(_ summary: String) {
+    private func logDisplayDynamicRangePolicyIfNeeded(target: String, isHDR: Bool) {
+        let summary =
+            "target=\(target) hdr=\(isHDR) preferred=\(isHDR ? "high" : "standard") toneMap=\(isHDR ? "never" : "automatic")"
         guard lastDisplayDynamicRangePolicySummary != summary else { return }
         lastDisplayDynamicRangePolicySummary = summary
         PlayerMetricsLog.logger.info("avPlayerDisplayDynamicRangePolicy \(summary, privacy: .public)")
-        // 同时持久化到 player-diagnostics.log，便于真机验收确认 HDR 输出策略。
         guard let metricsID = source?.metricsID, !metricsID.isEmpty else { return }
         Task { @MainActor [summary] in
             PlayerMetricsLog.record(.manifestStage, metricsID: metricsID, message: "displayPolicy \(summary)")
@@ -1559,8 +1406,7 @@ import UIKit
             let traceID = debugRecoveryTraceID
             RecoveryTraceStore.shared.event(traceID, "audioSessionActivationStart", fields: ["phase": phase])
         #endif
-        audioSession.activate(
-            when: { [weak self] in
+        audioSession.activate(when: { [weak self] in
                 guard let self, !self.isStopped, self.audioSessionActivationGeneration == generation else {
                     return false
                 }
@@ -1570,13 +1416,11 @@ import UIKit
                     return isActive
                 }
                 return true
-            },
-            completion: { [weak self] succeeded in
+            }, completion: { [weak self] succeeded in
                 guard let self else { return }
                 self.isAwaitingAudioSessionActivation = false
                 #if DEBUG
-                    RecoveryTraceStore.shared.event(
-                        traceID, "audioSessionActivationComplete",
+                    RecoveryTraceStore.shared.event(traceID, "audioSessionActivationComplete",
                         fields: ["phase": phase, "succeeded": String(succeeded)])
                 #endif
                 // As before, playback can proceed if the system declines activation.
@@ -1606,8 +1450,7 @@ import UIKit
         } else if source.audioURL == nil { item.preferredPeakBitRate = 0 }
     }
     private func recordPrepareStage(
-        source: PlayerStreamSource, stage: String, startedAt: CFTimeInterval, extra: String? = nil
-    ) {
+        source: PlayerStreamSource, stage: String, startedAt: CFTimeInterval, extra: String? = nil) {
         let elapsedMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: startedAt)
         PlayerMetricsLog.logger.info(
             "avPlayerBridgePrepareStage id=\(source.metricsID, privacy: .public) stage=\(stage, privacy: .public) elapsedMs=\(elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public)"
@@ -1619,11 +1462,9 @@ import UIKit
         PlayerMetricsLog.record(.startupBreakdown, metricsID: source.metricsID, title: source.title, message: message)
     }
     private func preferredForwardBufferDuration(
-        for source: PlayerStreamSource, environment: PlaybackEnvironment = .current
-    ) -> TimeInterval {
+        for source: PlayerStreamSource, environment: PlaybackEnvironment = .current) -> TimeInterval {
         if isStartupFastStartActive, currentRate < 1.75 { return environment.startupForwardBufferDuration }
-        let baseDuration =
-            source.audioURL == nil
+        let baseDuration = source.audioURL == nil
             ? environment.preferredForwardBufferDuration : environment.separatedTrackForwardBufferDuration
         guard currentRate >= 1.75, !isDirectLiveHLS else { return baseDuration }
         let highRateMultiplier: Double = currentRate >= 2.5 ? 1.5 : 1.0
@@ -1633,8 +1474,7 @@ import UIKit
         guard let item = player.currentItem, let source else { return }
         if isSeekProtectionActive {
             applySeekProtection(to: item, source: source, shouldRecordMetric: false)
-            return
-        }
+            return }
         item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: source)
     }
     static func preferredAudioTimePitchAlgorithm(forRate rate: Float) -> AVAudioTimePitchAlgorithm {
@@ -1649,10 +1489,8 @@ import UIKit
         if item.audioTimePitchAlgorithm != desiredAlgorithm { item.audioTimePitchAlgorithm = desiredAlgorithm }
     }
     #if DEBUG
-        func debugInstallCurrentItemForRateTest(
-            _ item: AVPlayerItem, preferredForwardBufferDuration: TimeInterval,
-            audioTimePitchAlgorithm: AVAudioTimePitchAlgorithm? = nil
-        ) {
+        func debugInstallCurrentItemForRateTest(_ item: AVPlayerItem, preferredForwardBufferDuration: TimeInterval,
+            audioTimePitchAlgorithm: AVAudioTimePitchAlgorithm? = nil) {
             playerItem = item
             item.preferredForwardBufferDuration = preferredForwardBufferDuration
             if let audioTimePitchAlgorithm {
@@ -1663,8 +1501,7 @@ import UIKit
         var debugDefaultRate: Float { player.defaultRate }
     #endif
     private func observePlayerState() {
-        playerObservers = [
-            player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+        playerObservers = [player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
                 let status = player.timeControlStatus
                 #if DEBUG
                     let observedAt = CACurrentMediaTime()
@@ -1679,8 +1516,7 @@ import UIKit
                     // the current state, not the KVO event's obsolete snapshot.
                     self.handleTimeControlStatus(player.timeControlStatus)
                 }
-            },
-            player.observe(\.rate, options: [.new]) { [weak self] player, _ in
+            }, player.observe(\.rate, options: [.new]) { [weak self] player, _ in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped, player.currentItem === self.playerItem else { return }
                     let rate = player.rate
@@ -1697,17 +1533,14 @@ import UIKit
                     } else if timeControlStatus == .paused, itemStatus == .readyToPlay {
                         self.handlePausedTimeControlStatus(itemStatus: itemStatus)
                     } else if self.wantsPlayback, itemStatus == .readyToPlay,
-                        timeControlStatus == .waitingToPlayAtSpecifiedRate
-                    {
+                        timeControlStatus == .waitingToPlayAtSpecifiedRate {
                         self.publishPlaybackState(.buffering)
                         self.scheduleTerminalStallWatchdog(reason: "rate-waiting")
                     }
                 }
-            },
-        ]
+            }, ]
         #if DEBUG
-            playerObservers.append(
-                player.observe(\.reasonForWaitingToPlay, options: [.new]) { [weak self] player, _ in
+            playerObservers.append(player.observe(\.reasonForWaitingToPlay, options: [.new]) { [weak self] player, _ in
                     let observedAt = CACurrentMediaTime()
                     let reason = player.reasonForWaitingToPlay?.rawValue
                     let status = player.timeControlStatus
@@ -1718,16 +1551,14 @@ import UIKit
         #endif
     }
     private func observeCurrentItem(_ item: AVPlayerItem) {
-        itemObservers = [
-            item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+        itemObservers = [item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                 let status = item.status
                 let rawErrorMessage = item.error?.localizedDescription
                 Task { @MainActor [weak self] in
                     guard let self, self.isCurrentPlayerItem(item) else { return }
                     switch status {
                     case .readyToPlay: self.handleCurrentItemReadyToPlay(item)
-                    case .failed:
-                        self.itemReadinessTimeoutTask?.cancel()
+                    case .failed: self.itemReadinessTimeoutTask?.cancel()
                         self.itemReadinessTimeoutTask = nil
                         self.cancelTerminalStallWatchdog()
                         self.logPlayerItemFailure(item)
@@ -1742,8 +1573,7 @@ import UIKit
                     @unknown default: break
                     }
                 }
-            },
-            item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] item, _ in
+            }, item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] item, _ in
                 let isPlaybackLikelyToKeepUp = item.isPlaybackLikelyToKeepUp
                 Task { @MainActor [weak self] in
                     guard let self, self.wantsPlayback, self.isCurrentPlayerItem(item) else { return }
@@ -1757,74 +1587,63 @@ import UIKit
                         self.scheduleTerminalStallWatchdog(reason: "keepup-false")
                     }
                 }
-            },
-            item.observe(\.loadedTimeRanges, options: [.initial, .new]) { [weak self] item, _ in
+            }, item.observe(\.loadedTimeRanges, options: [.initial, .new]) { [weak self] item, _ in
                 Task { @MainActor [weak self] in
                     guard let self, self.isCurrentPlayerItem(item) else { return }
                     self.handleLoadedTimeRangesChanged(for: item)
                 }
-            },
-            item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] item, _ in
+            }, item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] item, _ in
                 let isPlaybackBufferEmpty = item.isPlaybackBufferEmpty
                 Task { @MainActor [weak self] in
                     guard let self, self.wantsPlayback, isPlaybackBufferEmpty, self.isCurrentPlayerItem(item) else {
-                        return
-                    }
+                        return }
                     self.publishPlaybackState(.buffering)
                     self.scheduleTerminalStallWatchdog(reason: "buffer-empty")
                 }
-            },
-            item.observe(\.seekableTimeRanges, options: [.new]) { [weak self] item, _ in
+            }, item.observe(\.seekableTimeRanges, options: [.new]) { [weak self] item, _ in
                 Task { @MainActor [weak self] in
                     guard let self, self.isCurrentPlayerItem(item) else { return }
                     self.seekDirectLiveHLSToLiveEdgeIfNeeded(item)
                 }
-            },
-        ]
-        itemEndObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isCurrentPlayerItem(item) else { return }
-                self.cancelTerminalStallWatchdog()
-                self.wantsPlayback = false
-                self.hasObservedActivePlaybackForCurrentIntent = false
-                self.publishPlaybackState(.ended)
-            }
+            }, ]
+        func observeNotification(
+            _ name: Notification.Name, handler: @escaping @MainActor (AVPlayerHLSBridgeEngine,
+                Notification) async -> Void
+        ) {
+            itemNotificationObservers.append(
+                NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) {
+                    [weak self] notification in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isCurrentPlayerItem(item) else { return }
+                        await handler(self, notification)
+                    }
+                })
         }
-        itemFailedObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
-        ) { [weak self] notification in
+        observeNotification(.AVPlayerItemDidPlayToEndTime) { engine, _ in
+            engine.cancelTerminalStallWatchdog()
+            engine.wantsPlayback = false
+            engine.hasObservedActivePlaybackForCurrentIntent = false
+            engine.publishPlaybackState(.ended)
+        }
+        observeNotification(.AVPlayerItemFailedToPlayToEndTime) { engine, notification in
             let rawErrorMessage = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?
                 .localizedDescription
-            Task { @MainActor [weak self] in
-                guard let self, self.isCurrentPlayerItem(item) else { return }
-                self.cancelTerminalStallWatchdog()
-                self.logPlayerItemFailure(item)
-                self.lastPlaybackFailureReason = self.playbackFailureReason(for: item, fallback: rawErrorMessage)
-                let errorMessage = self.normalizedPlaybackFailureMessage(for: item, fallback: rawErrorMessage)
-                if await self.recoverFromPlaybackFailureIfPossible(
-                    item: item, errorMessage: errorMessage, reason: "failedToEnd")
-                { return }
-                self.publishPlaybackState(.failed(errorMessage))
-            }
+            engine.cancelTerminalStallWatchdog()
+            engine.logPlayerItemFailure(item)
+            engine.lastPlaybackFailureReason = engine.playbackFailureReason(for: item, fallback: rawErrorMessage)
+            let errorMessage = engine.normalizedPlaybackFailureMessage(for: item, fallback: rawErrorMessage)
+            if await engine.recoverFromPlaybackFailureIfPossible(
+                item: item, errorMessage: errorMessage, reason: "failedToEnd")
+            { return }
+            engine.publishPlaybackState(.failed(errorMessage))
         }
-        itemStalledObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.wantsPlayback, self.isCurrentPlayerItem(item) else { return }
-                self.publishPlaybackState(.buffering)
-                self.scheduleTerminalStallWatchdog(reason: "playback-stalled")
-            }
+        observeNotification(.AVPlayerItemPlaybackStalled) { engine, _ in
+            guard engine.wantsPlayback else { return }
+            engine.publishPlaybackState(.buffering)
+            engine.scheduleTerminalStallWatchdog(reason: "playback-stalled")
         }
-        itemAccessLogObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemNewAccessLogEntry, object: item, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isCurrentPlayerItem(item) else { return }
-                self.recordAccessLogEntry(for: item)
-            }
+        observeNotification(.AVPlayerItemNewAccessLogEntry) { engine, _ in
+            engine.recordAccessLogEntry(for: item)
         }
     }
     private func logPlayerItemFailure(_ item: AVPlayerItem) {
@@ -1892,11 +1711,9 @@ import UIKit
         return true
     }
     private func recoverFromPlaybackFailureIfPossible(item: AVPlayerItem, errorMessage: String?, reason: String) async
-        -> Bool
-    {
+        -> Bool {
         guard !isPlaybackFailureRecoveryInProgress else {
-            PlayerMetricsLog.record(
-                .network, metricsID: source?.metricsID ?? "-", title: source?.title,
+            PlayerMetricsLog.record(.network, metricsID: source?.metricsID ?? "-", title: source?.title,
                 message: "hlsRecover=alreadyInProgress reason=\(reason)")
             return true
         }
@@ -1906,8 +1723,7 @@ import UIKit
         guard shouldAttemptSameSourceRecovery(item: item, errorMessage: errorMessage) else {
             await recordPlaybackFailureAvoidance(source: source, reason: reason, errorMessage: errorMessage)
             guard isCurrentPlayerItem(item), recoveryGeneration == playbackGeneration else { return true }
-            PlayerMetricsLog.record(
-                .network, metricsID: source.metricsID, title: source.title,
+            PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title,
                 message: "hlsRecover=skip reason=\(reason) error=\(errorMessage ?? "-")")
             return false
         }
@@ -1917,8 +1733,7 @@ import UIKit
         playbackFailureRecoveryAttempts[recoveryKey] = attempt + 1
         isPlaybackFailureRecoveryInProgress = true
         defer { isPlaybackFailureRecoveryInProgress = false }
-        let restoreTime =
-            snapshot(durationHint: source.durationHint).currentTime
+        let restoreTime = snapshot(durationHint: source.durationHint).currentTime
             ?? displayTime(fromPlayerTime: player.currentTime().seconds)
         let recoverySource = source.withResumeTime(max(restoreTime, 0))
         let shouldResume = wantsPlayback || player.rate > 0
@@ -1927,9 +1742,7 @@ import UIKit
         onLoadingProgressChange?(0.16)
         await recordPlaybackFailureAvoidance(source: source, reason: reason, errorMessage: errorMessage)
         guard isCurrentPlayerItem(item), recoveryGeneration == playbackGeneration else { return true }
-        PlayerMetricsLog.record(
-            .network, metricsID: source.metricsID, title: source.title,
-            message:
+        PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title, message:
                 "hlsRecover reason=\(reason) attempt=\(attempt + 1) time=\(String(format: "%.2fs", max(restoreTime, 0)))"
         )
         let preparedRecoveryGeneration = recoveryGeneration &+ 1
@@ -1939,8 +1752,7 @@ import UIKit
             setPlaybackRate(Double(restoreRate))
             if restoreTime > 0.35 { _ = seek(toTime: restoreTime) }
             if shouldResume { play() } else { pause() }
-            PlayerMetricsLog.record(
-                .network, metricsID: source.metricsID, title: source.title,
+            PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title,
                 message: "hlsRecover=ok attempt=\(attempt + 1)")
             return true
         } catch {
@@ -1948,8 +1760,7 @@ import UIKit
             PlayerMetricsLog.logger.error(
                 "hlsRecoverFailed attempt=\(attempt + 1, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
             )
-            PlayerMetricsLog.record(
-                .network, metricsID: source.metricsID, title: source.title,
+            PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title,
                 message: "hlsRecover=failed attempt=\(attempt + 1) \(error.localizedDescription)")
             return false
         }
@@ -1989,8 +1800,7 @@ import UIKit
         let feedbackHost = recordPlaybackURLFeedback(
             source: source, observedKilobitsPerSecond: observedKbps, transferMilliseconds: transferMilliseconds,
             bytes: event.numberOfBytesTransferred, stallDelta: stallDelta)
-        let message = [
-            "observedKbps=\(max(observedKbps, 0))", "indicatedKbps=\(max(indicatedKbps, 0))",
+        let message = ["observedKbps=\(max(observedKbps, 0))", "indicatedKbps=\(max(indicatedKbps, 0))",
             "stalls=\(event.numberOfStalls)", "stallDelta=\(stallDelta)", "transfer=\(max(transferMilliseconds, 0))ms",
             "startup=\(max(startupMilliseconds, 0))ms", "bytes=\(event.numberOfBytesTransferred)",
             "requests=\(event.numberOfMediaRequests)", "host=\(feedbackHost ?? "-")", "server=\(server)",
@@ -1999,8 +1809,7 @@ import UIKit
     }
     private func recordPlaybackURLFeedback(
         source: PlayerStreamSource, observedKilobitsPerSecond: Int, transferMilliseconds: Int, bytes: Int64,
-        stallDelta: Int
-    ) -> String? {
+        stallDelta: Int) -> String? {
         let networkClass = PlaybackEnvironment.current.networkClass
         guard observedKilobitsPerSecond > 0 || bytes > 0 || stallDelta > 0 else { return nil }
         guard let videoURL = source.videoURL ?? source.audioURL else { return nil }
@@ -2035,8 +1844,7 @@ import UIKit
             let layerIdentity = ObjectIdentifier(layer)
             Task { @MainActor [weak self] in
                 guard let self, !self.isStopped, self.isCurrentPlayerLayer(layerIdentity),
-                    self.player.currentItem === self.playerItem
-                else { return }
+                    self.player.currentItem === self.playerItem else { return }
                 self.reportFirstFrameIfPossible()
             }
         }
@@ -2057,8 +1865,7 @@ import UIKit
     private func ensurePeriodicTimeObserver() {
         guard periodicTimeObserver == nil else { return }
         periodicTimeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
             let seconds = time.seconds
             Task { @MainActor [weak self] in
                 guard let self, !self.isStopped, self.player.currentItem === self.playerItem else { return }
@@ -2073,22 +1880,8 @@ import UIKit
     }
     private func removeCurrentItemObservers() {
         itemObservers.removeAll()
-        if let itemEndObserver {
-            NotificationCenter.default.removeObserver(itemEndObserver)
-            self.itemEndObserver = nil
-        }
-        if let itemFailedObserver {
-            NotificationCenter.default.removeObserver(itemFailedObserver)
-            self.itemFailedObserver = nil
-        }
-        if let itemStalledObserver {
-            NotificationCenter.default.removeObserver(itemStalledObserver)
-            self.itemStalledObserver = nil
-        }
-        if let itemAccessLogObserver {
-            NotificationCenter.default.removeObserver(itemAccessLogObserver)
-            self.itemAccessLogObserver = nil
-        }
+        itemNotificationObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        itemNotificationObservers.removeAll()
     }
     private func beginSeekTransaction(targetDisplayTime: TimeInterval?) -> Int {
         seekGeneration &+= 1
@@ -2111,13 +1904,11 @@ import UIKit
         guard finished else {
             shouldPrerollPausedRecoveryAfterSeek = false
             releaseSeekProtection(reason: "cancelled")
-            return
-        }
+            return }
         guard shouldResume else {
             releaseSeekProtection(reason: "paused")
             startPausedRecoveryPrerollIfNeeded()
-            return
-        }
+            return }
         shouldPrerollPausedRecoveryAfterSeek = false
         scheduleSeekProtectionRelease(generation: generation)
         beginPlayback()
@@ -2132,8 +1923,7 @@ import UIKit
         player.preroll(atRate: max(currentRate, 1)) { [weak self, weak item] finished in
             Task { @MainActor [weak self, weak item] in
                 guard let self, let item, finished, !self.wantsPlayback, self.isCurrentPlaybackGeneration(generation),
-                    self.isCurrentPlayerItem(item)
-                else { return }
+                    self.isCurrentPlayerItem(item) else { return }
                 self.onLoadingProgressChange?(0.92)
                 self.publishPlaybackState(.ready)
                 self.recoverSurface()
@@ -2171,9 +1961,7 @@ import UIKit
             item.preferredPeakBitRate = Double(bandwidth) * multiplier
         }
         guard shouldRecordMetric, !wasActive else { return }
-        PlayerMetricsLog.record(
-            .network, metricsID: source.metricsID, title: source.title,
-            message:
+        PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title, message:
                 "seekProtect=on buffer=\(String(format: "%.1f", protectedBuffer))s peak=\(Int(item.preferredPeakBitRate.rounded()))"
         )
     }
@@ -2206,17 +1994,14 @@ import UIKit
         guard let item = player.currentItem, let source else { return }
         configureStartupBuffering(for: item, source: source)
         applyRateAwareBuffering()
-        PlayerMetricsLog.record(
-            .network, metricsID: source.metricsID, title: source.title,
-            message:
+        PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title, message:
                 "seekProtect=off reason=\(reason) elapsed=\(elapsedMilliseconds.map { "\($0)ms" } ?? "-") buffer=\(String(format: "%.1f", item.preferredForwardBufferDuration))s peak=\(Int(item.preferredPeakBitRate.rounded()))"
         )
     }
     private func scheduleTerminalStallWatchdog(reason: String) {
         guard terminalStallTask == nil, wantsPlayback, !isPerformingSeek, !isSeekProtectionActive, player.rate == 0,
             player.timeControlStatus == .waitingToPlayAtSpecifiedRate, let item = player.currentItem,
-            isCurrentPlayerItem(item), item.status == .readyToPlay, !item.isPlaybackLikelyToKeepUp
-        else { return }
+            isCurrentPlayerItem(item), item.status == .readyToPlay, !item.isPlaybackLikelyToKeepUp else { return }
         terminalStallGeneration &+= 1
         let stallGeneration = terminalStallGeneration
         let generation = playbackGeneration
@@ -2226,8 +2011,7 @@ import UIKit
             guard let self else { return }
             defer { if self.terminalStallGeneration == stallGeneration { self.terminalStallTask = nil } }
             guard let item, !Task.isCancelled, self.terminalStallGeneration == stallGeneration,
-                self.shouldTreatPlaybackAsTerminallyStalled(item: item, generation: generation)
-            else { return }
+                self.shouldTreatPlaybackAsTerminallyStalled(item: item, generation: generation) else { return }
             await self.handleTerminalPlaybackStall(item: item, reason: reason, startedAt: startedAt)
         }
     }
@@ -2239,8 +2023,7 @@ import UIKit
     private func shouldTreatPlaybackAsTerminallyStalled(item: AVPlayerItem, generation: Int) -> Bool {
         guard isCurrentPlaybackGeneration(generation), isCurrentPlayerItem(item), wantsPlayback, !isPerformingSeek,
             !isSeekProtectionActive, player.rate == 0, player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
-            item.status == .readyToPlay, !item.isPlaybackLikelyToKeepUp
-        else { return false }
+            item.status == .readyToPlay, !item.isPlaybackLikelyToKeepUp else { return false }
         return bufferAhead(for: item) < 0.45
     }
     private func handleTerminalPlaybackStall(item: AVPlayerItem, reason: String, startedAt: CFTimeInterval) async {
@@ -2253,9 +2036,7 @@ import UIKit
         PlayerMetricsLog.logger.error(
             "avPlayerTerminalStall reason=\(reason, privacy: .public) elapsedMs=\(elapsedMilliseconds, privacy: .public) id=\(source.metricsID, privacy: .public)"
         )
-        PlayerMetricsLog.record(
-            .network, metricsID: source.metricsID, title: source.title,
-            message:
+        PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title, message:
                 "terminalStall reason=\(reason) elapsed=\(elapsedMilliseconds)ms buffer=\(String(format: "%.2fs", bufferAhead(for: item)))"
         )
         if await recoverFromPlaybackFailureIfPossible(
@@ -2277,20 +2058,17 @@ import UIKit
         guard let resolvedItem, player.currentItem === resolvedItem else { return }
         if player.timeControlStatus == .playing {
             releaseSeekProtection(reason: reason)
-            return
-        }
+            return }
         if resolvedItem.isPlaybackLikelyToKeepUp {
             releaseSeekProtection(reason: reason)
-            return
-        }
+            return }
         guard let targetTime = seekProtectionTargetTime else { return }
         let coverage = seekProtectionBufferCoverage(for: resolvedItem, around: targetTime)
         guard coverage >= 0.62 else { return }
         releaseSeekProtection(reason: "\(reason)-coverage\(Int((coverage * 100).rounded()))")
     }
     private func seekProtectionBufferCoverage(for item: AVPlayerItem, around targetTime: TimeInterval) -> Double {
-        PlayerPlaybackSnapshot(
-            currentTime: nil, duration: nil, isPlaying: player.rate > 0, isSeekable: true,
+        PlayerPlaybackSnapshot(currentTime: nil, duration: nil, isPlaying: player.rate > 0, isSeekable: true,
             bufferedRanges: bufferedRanges(for: item)
         ).bufferedCoverageProgress(around: targetTime, preroll: 0.25, forward: 1.45)
     }
@@ -2317,11 +2095,9 @@ import UIKit
         }
         guard !ranges.isEmpty else { return 0 }
         let tolerance = Self.loadedRangeContinuityTolerance
-        guard
-            let containingIndex = ranges.firstIndex(where: { range in
+        guard let containingIndex = ranges.firstIndex(where: { range in
                 range.start - tolerance <= currentSeconds && currentSeconds <= range.end + tolerance
-            })
-        else { return 0 }
+            }) else { return 0 }
         var bufferedEnd = max(ranges[containingIndex].end, currentSeconds)
         for range in ranges[(containingIndex + 1)...] {
             guard range.start <= bufferedEnd + tolerance else { break }
@@ -2341,13 +2117,11 @@ import UIKit
         guard !isStopped, player.currentItem != nil else { return }
         switch status {
         case .paused: handlePausedTimeControlStatus(itemStatus: player.currentItem?.status)
-        case .waitingToPlayAtSpecifiedRate:
-            if wantsPlayback || isPerformingSeek {
+        case .waitingToPlayAtSpecifiedRate: if wantsPlayback || isPerformingSeek {
                 publishPlaybackState(.buffering)
                 scheduleTerminalStallWatchdog(reason: "timeControl-waiting")
             }
-        case .playing:
-            guard player.rate > 0 else { return }
+        case .playing: guard player.rate > 0 else { return }
             hasObservedActivePlaybackForCurrentIntent = true
             cancelTerminalStallWatchdog()
             updatePlaybackIntent(true)
@@ -2362,14 +2136,12 @@ import UIKit
             wantsPlayback: wantsPlayback, hasObservedActivePlayback: hasObservedActivePlaybackForCurrentIntent,
             isPerformingSeek: isPerformingSeek, isAwaitingAudioSessionActivation: isAwaitingAudioSessionActivation,
             isAudioSessionDeactivating: audioSession.isDeactivating, lastPlaybackState: lastPlaybackState,
-            itemStatus: itemStatus)
-        {
+            itemStatus: itemStatus) {
             hasObservedActivePlaybackForCurrentIntent = false
             cancelTerminalStallWatchdog()
             updatePlaybackIntent(false)
             publishPlaybackState(.paused)
-            return
-        }
+            return }
         if isPerformingSeek || wantsPlayback {
             publishPlaybackState(.buffering)
         } else {
@@ -2381,8 +2153,7 @@ import UIKit
     nonisolated static func shouldTreatExternalPauseAsPausedIntent(
         wantsPlayback: Bool, hasObservedActivePlayback: Bool, isPerformingSeek: Bool,
         isAwaitingAudioSessionActivation: Bool, isAudioSessionDeactivating: Bool,
-        lastPlaybackState: PlayerEnginePlaybackState, itemStatus: AVPlayerItem.Status?
-    ) -> Bool {
+        lastPlaybackState: PlayerEnginePlaybackState, itemStatus: AVPlayerItem.Status?) -> Bool {
         wantsPlayback && hasObservedActivePlayback && !isPerformingSeek && !isAwaitingAudioSessionActivation
             && !isAudioSessionDeactivating && lastPlaybackState != .ended && itemStatus == .readyToPlay
     }
@@ -2404,8 +2175,7 @@ import UIKit
             let resolvedTime = currentTime ?? displayTime(fromPlayerTime: player.currentTime().seconds)
             onFirstFrame?(resolvedTime.isFinite ? max(resolvedTime, 0) : 0)
             restoreSteadyStateBufferingAfterFirstFrame()
-            return
-        }
+            return }
         let isBaseLayerReady = playerViewController?.isReadyForDisplay == true || playerLayer?.isReadyForDisplay == true
         // A layer can retain `isReadyForDisplay == true` across a long lock or an
         // item replacement even while it has no fresh drawable. Pair it with a
@@ -2434,8 +2204,7 @@ import UIKit
         guard lastVideoFrameImage == nil else {
             recoveryFrameCacheTask?.cancel()
             recoveryFrameCacheTask = nil
-            return
-        }
+            return }
         recoveryFrameCacheTask?.cancel()
         let generation = playbackGeneration
         let item = playerItem
@@ -2446,17 +2215,14 @@ import UIKit
             for delay: UInt64 in [40_000_000, 140_000_000, 420_000_000, 900_000_000] {
                 try? await Task.sleep(nanoseconds: delay)
                 guard let self, !Task.isCancelled, self.isCurrentPlaybackGeneration(generation),
-                    self.playerItem === item, self.player.currentItem === item
-                else { return }
+                    self.playerItem === item, self.player.currentItem === item else { return }
                 if self.lastVideoFrameImage != nil {
                     self.recoveryFrameCacheTask = nil
-                    return
-                }
+                    return }
                 _ = self.currentVideoFrameImage()
                 if self.lastVideoFrameImage != nil {
                     self.recoveryFrameCacheTask = nil
-                    return
-                }
+                    return }
             }
             guard let self, self.isCurrentPlaybackGeneration(generation) else { return }
             self.recoveryFrameCacheTask = nil
@@ -2464,8 +2230,7 @@ import UIKit
     }
     private func scheduleFirstFrameWatchdogIfNeeded(reason: String) {
         guard firstFrameWatchdogTask == nil, !didReportFirstFrame, wantsPlayback, source?.dynamicRange.isHDR == true,
-            let item = player.currentItem, isCurrentPlayerItem(item)
-        else { return }
+            let item = player.currentItem, isCurrentPlayerItem(item) else { return }
         firstFrameWatchdogGeneration &+= 1
         let generation = playbackGeneration
         let watchdogGeneration = firstFrameWatchdogGeneration
@@ -2476,8 +2241,7 @@ import UIKit
             defer { if self.firstFrameWatchdogGeneration == watchdogGeneration { self.firstFrameWatchdogTask = nil } }
             guard let item, !Task.isCancelled, !self.didReportFirstFrame, self.wantsPlayback,
                 self.isCurrentPlaybackGeneration(generation), self.isCurrentPlayerItem(item),
-                self.source?.dynamicRange.isHDR == true
-            else { return }
+                self.source?.dynamicRange.isHDR == true else { return }
             await self.handleHDRFirstFrameTimeout(item: item, reason: reason, startedAt: startedAt)
         }
     }
@@ -2497,9 +2261,7 @@ import UIKit
         PlayerMetricsLog.logger.error(
             "avPlayerHDRFirstFrameTimeout dynamicRange=\(source.dynamicRange.rawValue, privacy: .public) reason=\(reason, privacy: .public) elapsedMs=\(elapsedMilliseconds, privacy: .public) id=\(source.metricsID, privacy: .public)"
         )
-        PlayerMetricsLog.record(
-            .network, metricsID: source.metricsID, title: source.title,
-            message:
+        PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title, message:
                 "hdrFirstFrameTimeout dynamicRange=\(source.dynamicRange.rawValue) reason=\(reason) elapsed=\(elapsedMilliseconds)ms status=\(item.status.rawValue) keepUp=\(item.isPlaybackLikelyToKeepUp) buffer=\(String(format: "%.2fs", bufferAhead(for: item)))"
         )
         if await recoverFromPlaybackFailureIfPossible(item: item, errorMessage: message, reason: "hdrFirstFrameTimeout")
@@ -2515,9 +2277,7 @@ import UIKit
         guard !isSeekProtectionActive, let item = player.currentItem, let source = self.source else { return }
         configureStartupBuffering(for: item, source: source)
         applyRateAwareBuffering()
-        PlayerMetricsLog.record(
-            .startupBreakdown, metricsID: source.metricsID, title: source.title,
-            message:
+        PlayerMetricsLog.record(.startupBreakdown, metricsID: source.metricsID, title: source.title, message:
                 "bridge=steadyBuffer buffer=\(String(format: "%.2fs", item.preferredForwardBufferDuration)) waits=\(player.automaticallyWaitsToMinimizeStalling)"
         )
     }
@@ -2572,8 +2332,7 @@ import UIKit
     #if DEBUG
         func debugBeginRecoveryTrace(type: String, at: Double, fields: [String: String]) {
             guard !isStopped, player.currentItem != nil, source?.isLiveStream != true,
-                source?.playbackContentMode != .audioOnly
-            else { return }
+                source?.playbackContentMode != .audioOnly else { return }
             debugRecoveryEvent("superseded", fields: [:])
             debugRecoveryType = type
             debugRecoveryStartedAt = at
@@ -2595,8 +2354,7 @@ import UIKit
             context["currentTime"] = String(debugRecoveryBaseline)
             context["frameObservation"] = "videoOutput+surfaceReady"
             if let item = player.currentItem {
-                let coverage = RecoveryTraceDiagnostics.bufferCoverage(
-                    currentTime: player.currentTime().seconds,
+                let coverage = RecoveryTraceDiagnostics.bufferCoverage(currentTime: player.currentTime().seconds,
                     ranges: item.loadedTimeRanges.map { value in
                         let range = value.timeRangeValue
                         return .init(start: range.start.seconds, duration: range.duration.seconds)
@@ -2632,8 +2390,7 @@ import UIKit
         }
         private func debugStartRecoveryFrameObservation() {
             guard let id = debugRecoveryTraceID, !debugRecoveryFrameObserved, debugRecoveryFrameTask == nil else {
-                return
-            }
+                return }
             debugRecoveryFrameTask = Task { @MainActor [weak self] in
                 // Short-lived DEBUG sampling uses the existing output; no image conversion or rendering changes.
                 for _ in 0..<900 {
@@ -2646,31 +2403,24 @@ import UIKit
         }
         private func debugObserveRecoveryVideoSample(_ frameTime: Double?, origin: RecoveryVideoObservation.Origin) {
             guard let id = debugRecoveryTraceID, debugRecoveryType == "userSeek", debugRecoverySeekCompleted,
-                debugRecoveryPlayAt != nil
-            else { return }
+                debugRecoveryPlayAt != nil else { return }
             let surfaceReady = playerViewController?.isReadyForDisplay == true || playerLayer?.isReadyForDisplay == true
-            let qualifies =
-                frameTime.map {
-                    surfaceReady
-                        && RecoveryTraceDiagnostics.isRecoveryFrame(
+            let qualifies = frameTime.map {
+                    surfaceReady && RecoveryTraceDiagnostics.isRecoveryFrame(
                             type: debugRecoveryType, frameTime: $0, baseline: debugRecoveryBaseline,
                             target: debugRecoveryTarget, seekCompleted: true, playCalled: true)
                 } ?? false
             let at = CACurrentMediaTime()
             if let event = debugRecoveryVideoObservation.observe(
-                frameTime: frameTime, qualifies: qualifies, origin: origin, at: at)
-            {
+                frameTime: frameTime, qualifies: qualifies, origin: origin, at: at) {
                 let status = player.timeControlStatus
                 let statusLabel =
                     status == .playing ? "playing" : status == .waitingToPlayAtSpecifiedRate ? "waiting" : "paused"
-                RecoveryTraceStore.shared.event(
-                    id, event, at: at,
-                    fields: [
-                        "origin": origin.rawValue, "frameTime": frameTime.map { String($0) } ?? "-",
+                RecoveryTraceStore.shared.event(id, event, at: at,
+                    fields: ["origin": origin.rawValue, "frameTime": frameTime.map { String($0) } ?? "-",
                         "timeControlStatus": statusLabel,
                         "waitingReason": player.reasonForWaitingToPlay?.rawValue ?? "-", "targetWindowSeconds": "0.75",
-                        "observation": "videoOutputTimestampNotDisplayPresentation",
-                    ])
+                        "observation": "videoOutputTimestampNotDisplayPresentation", ])
             }
         }
         private func debugRecordRecoveryWork(_ prefix: String, startedAt: Double?) {
@@ -2680,10 +2430,8 @@ import UIKit
         }
         private func debugRecordRecoveryVideoObservationSummary(traceID: String, boundary: String) {
             var fields = debugRecoveryVideoObservation.fields
-            for prefix in [
-                "snapshotCopy", "renderedTimeCopy", "frameImageCopy", "debugPollCopy", "frameImageConvert",
-                "blackFrameCheck", "surfaceSnapshot",
-            ] {
+            for prefix in ["snapshotCopy", "renderedTimeCopy", "frameImageCopy", "debugPollCopy", "frameImageConvert",
+                "blackFrameCheck", "surfaceSnapshot", ] {
                 fields.merge((debugRecoveryWorkTimings[prefix] ?? RecoveryWorkTiming()).fields(prefix: prefix)) {
                     _, new in new
                 }
@@ -2695,8 +2443,7 @@ import UIKit
         }
         private func debugPollRecoveryFrame(traceID: String) -> Bool {
             guard debugRecoveryTraceID == traceID, !isStopped, !debugRecoveryFrameObserved, let output = videoOutput,
-                player.currentItem === playerItem
-            else { return false }
+                player.currentItem === playerItem else { return false }
             let itemTime = output.itemTime(forHostTime: CACurrentMediaTime())
             guard output.hasNewPixelBuffer(forItemTime: itemTime) else {
                 debugObserveRecoveryVideoSample(nil, origin: .debugPoll)
@@ -2714,12 +2461,10 @@ import UIKit
             guard playerViewController?.isReadyForDisplay == true || playerLayer?.isReadyForDisplay == true else {
                 return true
             }
-            guard
-                RecoveryTraceDiagnostics.isRecoveryFrame(
+            guard RecoveryTraceDiagnostics.isRecoveryFrame(
                     type: debugRecoveryType, frameTime: frameTime, baseline: debugRecoveryBaseline,
                     target: debugRecoveryTarget, seekCompleted: debugRecoverySeekCompleted,
-                    playCalled: debugRecoveryPlayAt != nil)
-            else { return true }
+                    playCalled: debugRecoveryPlayAt != nil) else { return true }
             // A cached frame at the old playhead is not evidence of moving/target video.
             guard abs(frameTime - debugRecoveryBaseline) > 0.001 else { return true }
             debugRecoveryFrameObserved = true
@@ -2749,9 +2494,23 @@ import UIKit
         guard mediaTimeOffset > 0 else { return time }
         return max(time - mediaTimeOffset, 0)
     }
+    private static func makePreparedItem(
+        url: URL, options: [String: Any]? = nil, bridge: LocalHLSBridge? = nil, isDirectLiveHLS: Bool = false,
+        source: PlayerStreamSource, traceAsset: String, traceTrack: String, appliesDolbyVision: Bool
+    ) -> PreparedPlayerItem {
+        let asset = AVURLAsset(url: url, options: options)
+        let item = AVPlayerItem(asset: asset)
+        #if DEBUG
+            PlayerMetricsLog.recordStartupTraceEvent(metricsID: source.metricsID, event: "playerItemCreated",
+                fields: ["asset": traceAsset, "track": traceTrack])
+        #endif
+        if appliesDolbyVision { applyDolbyVisionMetadataPolicy(to: item, source: source) }
+        item.preferredForwardBufferDuration =
+            isDirectLiveHLS ? 0.5 : PlaybackEnvironment.current.startupForwardBufferDuration
+        return PreparedPlayerItem(item: item, bridge: bridge, assets: [asset], isDirectLiveHLS: isDirectLiveHLS)
+    }
     private static func makePlayerItem(source: PlayerStreamSource, onRemoteFailure: HLSRemoteFailureHandler? = nil)
-        async throws -> PreparedPlayerItem
-    {
+        async throws -> PreparedPlayerItem {
         try enforceHardwareDecodingCompatibility(for: source)
         let headers = source.httpHeaders
         if source.playbackContentMode == .audioOnly {
@@ -2760,80 +2519,43 @@ import UIKit
                 let manifest = try await BiliHLSManifestBuilder.make(
                     source: source, shouldValidateHardwareDecoding: true, includesAlternateVideoRenditions: false,
                     onRemoteFailure: onRemoteFailure)
-                let asset = AVURLAsset(url: manifest.masterPlaylistURL)
-                let item = AVPlayerItem(asset: asset)
-                #if DEBUG
-                    PlayerMetricsLog.recordStartupTraceEvent(
-                        metricsID: source.metricsID, event: "playerItemCreated",
-                        fields: ["asset": "localHLS", "track": "audio"])
-                #endif
-                item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
-                return PreparedPlayerItem(
-                    item: item, bridge: manifest.bridge, liveProxy: nil, assets: [asset], isDirectLiveHLS: false)
+                return makePreparedItem(
+                    url: manifest.masterPlaylistURL, bridge: manifest.bridge, source: source, traceAsset: "localHLS",
+                    traceTrack: "audio", appliesDolbyVision: false)
             }
-            let isDirectLiveHLS =
-                source.durationHint == nil
+            let isDirectLiveHLS = source.durationHint == nil
                 && (audioURL.isLikelyHLSManifest || (source.isLiveStream && source.isLiveHLS))
-            let asset = AVURLAsset(url: audioURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-            let item = AVPlayerItem(asset: asset)
-            #if DEBUG
-                PlayerMetricsLog.recordStartupTraceEvent(
-                    metricsID: source.metricsID, event: "playerItemCreated",
-                    fields: ["asset": isDirectLiveHLS ? "directLiveHLS" : "direct", "track": "audio"])
-            #endif
-            item.preferredForwardBufferDuration =
-                isDirectLiveHLS ? 0.5 : PlaybackEnvironment.current.startupForwardBufferDuration
-            return PreparedPlayerItem(
-                item: item, bridge: nil, liveProxy: nil, assets: [asset], isDirectLiveHLS: isDirectLiveHLS)
+            return makePreparedItem(
+                url: audioURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers], isDirectLiveHLS: isDirectLiveHLS,
+                source: source, traceAsset: isDirectLiveHLS ? "directLiveHLS" : "direct", traceTrack: "audio",
+                appliesDolbyVision: false)
         }
         guard let videoURL = source.videoURL else { throw PlayerEngineError.missingVideoURL }
         if source.audioURL != nil {
-            if let videoStream = source.videoStream, let audioStream = source.audioStream,
+            guard let videoStream = source.videoStream, let audioStream = source.audioStream,
                 videoStream.segmentBase?.indexByteRange != nil, audioStream.segmentBase?.indexByteRange != nil
-            {
-                do {
-                    // Keep AVPlayer on a standard HTTP HLS surface for device playback.
-                    // The bridge only accepts hardware-compatible video/audio inputs so
-                    // the decode path stays fully inside Apple's pipeline.
-                    let manifest = try await BiliHLSManifestBuilder.make(
-                        source: source, shouldValidateHardwareDecoding: true, onRemoteFailure: onRemoteFailure)
-                    guard let bridge = manifest.bridge else { throw PlayerEngineError.unsupportedMedia }
-                    let asset = AVURLAsset(url: manifest.masterPlaylistURL)
-                    let item = AVPlayerItem(asset: asset)
-                    #if DEBUG
-                        PlayerMetricsLog.recordStartupTraceEvent(
-                            metricsID: source.metricsID, event: "playerItemCreated",
-                            fields: ["asset": "localHLS", "track": "audioVideo"])
-                    #endif
-                    applyDolbyVisionMetadataPolicy(to: item, source: source)
-                    item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
-                    return PreparedPlayerItem(
-                        item: item, bridge: bridge, liveProxy: nil, assets: [asset], isDirectLiveHLS: false)
-                } catch {
-                    PlayerMetricsLog.logger.error(
-                        "avPlayerLocalHLSBridgeRejected reason=\(error.localizedDescription, privacy: .public)")
-                    throw error
-                }
+            else { throw PlayerEngineError.unsupportedMedia }
+            do {
+                let manifest = try await BiliHLSManifestBuilder.make(
+                    source: source, shouldValidateHardwareDecoding: true, onRemoteFailure: onRemoteFailure)
+                guard let bridge = manifest.bridge else { throw PlayerEngineError.unsupportedMedia }
+                return makePreparedItem(
+                    url: manifest.masterPlaylistURL, bridge: bridge, source: source, traceAsset: "localHLS",
+                    traceTrack: "audioVideo", appliesDolbyVision: true)
+            } catch {
+                PlayerMetricsLog.logger.error(
+                    "avPlayerLocalHLSBridgeRejected reason=\(error.localizedDescription, privacy: .public)")
+                throw error
             }
-            throw PlayerEngineError.unsupportedMedia
         }
         let isDirectLiveHLS =
             source.durationHint == nil && (videoURL.isLikelyHLSManifest || (source.isLiveStream && source.isLiveHLS))
-        let asset = AVURLAsset(url: videoURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let item = AVPlayerItem(asset: asset)
-        #if DEBUG
-            PlayerMetricsLog.recordStartupTraceEvent(
-                metricsID: source.metricsID, event: "playerItemCreated",
-                fields: ["asset": isDirectLiveHLS ? "directLiveHLS" : "direct", "track": "video"])
-        #endif
-        applyDolbyVisionMetadataPolicy(to: item, source: source)
-        item.preferredForwardBufferDuration =
-            isDirectLiveHLS ? 0.5 : PlaybackEnvironment.current.startupForwardBufferDuration
-        return PreparedPlayerItem(
-            item: item, bridge: nil, liveProxy: nil, assets: [asset], isDirectLiveHLS: isDirectLiveHLS)
+        return makePreparedItem(
+            url: videoURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers], isDirectLiveHLS: isDirectLiveHLS,
+            source: source, traceAsset: isDirectLiveHLS ? "directLiveHLS" : "direct", traceTrack: "video",
+            appliesDolbyVision: true)
     }
     private nonisolated static func applyDolbyVisionMetadataPolicy(to item: AVPlayerItem, source: PlayerStreamSource) {
-        // 统一关闭逐帧杜比动态元数据映射，避免 B 站 Profile 8.4 在 AVPlayer 上触发过曝。
         guard source.dynamicRange == .dolbyVision else { return }
         if #available(iOS 14.1, *) { item.appliesPerFrameHDRDisplayMetadata = false }
     }
@@ -2858,20 +2580,11 @@ import UIKit
             throw PlayerEngineError.unsupportedMedia
         }
     }
-    private nonisolated static func hlsBridgeTrack(
-        url: URL, stream: DASHStream?, mediaType: HLSBridgeTrack.MediaType, dynamicRange: BiliVideoDynamicRange = .sdr,
-        cdnPreference: PlaybackCDNPreference = .automatic
-    ) -> HLSBridgeTrack {
-        HLSBridgeTrack(
-            url: url, fallbackURLs: stream?.backupPlayURLs(cdnPreference: cdnPreference) ?? [], stream: stream,
-            mediaType: mediaType, dynamicRange: dynamicRange)
-    }
 }
 
 private struct PreparedPlayerItem {
     let item: AVPlayerItem
     let bridge: LocalHLSBridge?
-    let liveProxy: LocalLiveHLSProxy?
     let assets: [AVAsset]
     let isDirectLiveHLS: Bool
     let createdAt: CFTimeInterval = CACurrentMediaTime()
@@ -2932,12 +2645,10 @@ struct LocalHLSBridge: Sendable {
         seekPlanner?.alignedSeekTime(near: playbackTime)
     }
     nonisolated func warmSeekTarget(
-        around playbackTime: TimeInterval, metricsID: String?, recoveryTraceID: String? = nil
-    ) async {
+        around playbackTime: TimeInterval, metricsID: String?, recoveryTraceID: String? = nil) async {
         guard let seekPlanner else { return }
         #if DEBUG
-            await seekPlanner.warm(
-                around: playbackTime, metricsID: metricsID, recoveryScope: server.recoveryScope,
+            await seekPlanner.warm(around: playbackTime, metricsID: metricsID, recoveryScope: server.recoveryScope,
                 recoveryTraceID: recoveryTraceID)
         #else
             await seekPlanner.warm(around: playbackTime, metricsID: metricsID)
@@ -2947,15 +2658,12 @@ struct LocalHLSBridge: Sendable {
         videoTrack: HLSBridgeTrack, audioTrack: HLSBridgeTrack, durationHint: TimeInterval?, headers: [String: String],
         metricsID: String? = nil, onRemoteFailure: HLSRemoteFailureHandler? = nil, storesBridgeForReuse: Bool = false
     ) async throws -> LocalHLSBridge {
-        try await make(
-            videoTracks: [videoTrack], audioTrack: audioTrack, durationHint: durationHint, headers: headers,
+        try await make(videoTracks: [videoTrack], audioTrack: audioTrack, durationHint: durationHint, headers: headers,
             metricsID: metricsID, onRemoteFailure: onRemoteFailure, storesBridgeForReuse: storesBridgeForReuse)
     }
-    nonisolated static func make(
-        videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
+    nonisolated static func make(videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
         headers: [String: String], metricsID: String? = nil, onRemoteFailure: HLSRemoteFailureHandler? = nil,
-        storesBridgeForReuse: Bool = false
-    ) async throws -> LocalHLSBridge {
+        storesBridgeForReuse: Bool = false) async throws -> LocalHLSBridge {
         guard let primaryVideoTrack = videoTracks.first else { throw PlayerEngineError.missingVideoURL }
         let start = CACurrentMediaTime()
         PlayerMetricsLog.logger.info(
@@ -2980,8 +2688,7 @@ struct LocalHLSBridge: Sendable {
         } else {
             bridgeResult = (
                 try await build(from: plan, headers: headers, metricsID: metricsID, onRemoteFailure: onRemoteFailure),
-                .miss
-            )
+                .miss)
         }
         let bridge = bridgeResult.bridge.withCacheDiagnostics(
             routePlanState: planState, serverState: bridgeResult.state.rawValue)
@@ -2997,8 +2704,7 @@ struct LocalHLSBridge: Sendable {
             "hlsBridgeMakeReady routePlan=\(planState, privacy: .public) server=\(bridgeResult.state.rawValue, privacy: .public) elapsedMs=\(elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public)"
         )
         #if DEBUG
-            await recordManifestStage(
-                metricsID: metricsID,
+            await recordManifestStage(metricsID: metricsID,
                 "manifestBuildComplete bridge=\(planState) server=\(bridgeResult.state.rawValue) total=\(formatMilliseconds(elapsedMilliseconds))"
             )
         #endif
@@ -3006,8 +2712,7 @@ struct LocalHLSBridge: Sendable {
     }
     @discardableResult nonisolated static func prebuildBridge(
         videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
-        headers: [String: String], metricsID: String? = nil, waitsForDemuxWarmup _: Bool = true
-    ) async -> Bool {
+        headers: [String: String], metricsID: String? = nil, waitsForDemuxWarmup _: Bool = true) async -> Bool {
         do {
             _ = try await make(
                 videoTracks: videoTracks, audioTrack: audioTrack, durationHint: durationHint, headers: headers,
@@ -3021,8 +2726,7 @@ struct LocalHLSBridge: Sendable {
     }
     nonisolated static func makeAudioOnly(
         audioTrack: HLSBridgeTrack, durationHint: TimeInterval?, headers: [String: String], metricsID: String? = nil,
-        onRemoteFailure: HLSRemoteFailureHandler? = nil
-    ) async throws -> LocalHLSBridge {
+        onRemoteFailure: HLSRemoteFailureHandler? = nil) async throws -> LocalHLSBridge {
         let start = CACurrentMediaTime()
         let rendition = try await makeRendition(
             for: audioTrack, durationHint: durationHint, headers: headers, metricsID: metricsID)
@@ -3035,28 +2739,24 @@ struct LocalHLSBridge: Sendable {
         PlayerMetricsLog.logger.info(
             "audioOnlyHLSReady elapsedMs=\(elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public) routes=\(renderedPlaylists.routes.count, privacy: .public) codec=\(rendition.codec, privacy: .public)"
         )
-        await recordManifestStage(
-            metricsID: metricsID,
+        await recordManifestStage(metricsID: metricsID,
             "audioOnly=ready \(formatMilliseconds(elapsedMilliseconds)) refs=\(rendition.references.count)")
         return LocalHLSBridge(
             masterPlaylistURL: renderedPlaylists.masterPlaylistURL, mediaTimeOffset: 0, videoClockDelay: 0,
             videoVariantCount: 0, videoVariantQualities: [], videoVariantDetails: [], routePlanCacheState: "audioOnly",
-            serverCacheState: "miss",
-            seekPlanner: HLSBridgeSeekPlanner(
+            serverCacheState: "miss", seekPlanner: HLSBridgeSeekPlanner(
                 video: nil, audio: rendition.seekMap(includeExtraSegment: false), headers: headers), server: server)
     }
     @discardableResult nonisolated static func prebuildRoutePlan(
         videoTrack: HLSBridgeTrack, audioTrack: HLSBridgeTrack, durationHint: TimeInterval?, headers: [String: String],
-        metricsID: String? = nil
-    ) async -> Bool {
+        metricsID: String? = nil) async -> Bool {
         await prebuildRoutePlan(
             videoTracks: [videoTrack], audioTrack: audioTrack, durationHint: durationHint, headers: headers,
             metricsID: metricsID)
     }
     @discardableResult nonisolated static func prebuildRoutePlan(
         videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
-        headers: [String: String], metricsID: String? = nil
-    ) async -> Bool {
+        headers: [String: String], metricsID: String? = nil) async -> Bool {
         guard let primaryVideoTrack = videoTracks.first else { return false }
         guard let cacheKey = bridgeCacheKey(videoTracks: videoTracks, audioTrack: audioTrack, headers: headers) else {
             return false
@@ -3084,8 +2784,7 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func routePlan(
         videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
-        headers: [String: String], metricsID: String?
-    ) async throws -> (HLSBridgeRoutePlan, String) {
+        headers: [String: String], metricsID: String?) async throws -> (HLSBridgeRoutePlan, String) {
         guard let cacheKey = bridgeCacheKey(videoTracks: videoTracks, audioTrack: audioTrack, headers: headers) else {
             let plan = try await makeRoutePlan(
                 videoTracks: videoTracks, audioTrack: audioTrack, durationHint: durationHint, headers: headers,
@@ -3101,8 +2800,7 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func makeRoutePlan(
         videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
-        headers: [String: String], metricsID: String?
-    ) async throws -> HLSBridgeRoutePlan {
+        headers: [String: String], metricsID: String?) async throws -> HLSBridgeRoutePlan {
         guard !videoTracks.isEmpty else { throw PlayerEngineError.missingVideoURL }
         let start = CACurrentMediaTime()
         PlayerMetricsLog.logger.info(
@@ -3116,12 +2814,10 @@ struct LocalHLSBridge: Sendable {
         PlayerMetricsLog.logger.info(
             "hlsBridgeRenditionsReady elapsedMs=\(renditionMilliseconds, format: .fixed(precision: 1), privacy: .public) videoVariants=\(videoRenditions.count, privacy: .public) videoRefs=\(videoRenditions.first?.references.count ?? 0, privacy: .public) audioRefs=\(audioRendition.references.count, privacy: .public)"
         )
-        await recordManifestStage(
-            metricsID: metricsID,
+        await recordManifestStage(metricsID: metricsID,
             "renditions=\(formatMilliseconds(renditionMilliseconds)) video=\(qualitySummary(for: videoRenditions)) videoRefs=\(videoRenditions.first?.references.count ?? 0) audioRefs=\(audioRendition.references.count)"
         )
-        return HLSBridgeRoutePlan(
-            videoRenditions: videoRenditions, audioRendition: audioRendition,
+        return HLSBridgeRoutePlan(videoRenditions: videoRenditions, audioRendition: audioRendition,
             masterPlaylistVersion: masterPlaylistVersion(for: videoRenditions))
     }
     private nonisolated static func makeVideoRenditions(
@@ -3146,8 +2842,7 @@ struct LocalHLSBridge: Sendable {
         return [primaryRendition] + alternateRenditions
     }
     private nonisolated static func optionalVideoRenditions(from task: Task<[HLSRendition], Never>, waitBudget: UInt64)
-        async -> [HLSRendition]
-    {
+        async -> [HLSRendition] {
         guard waitBudget > 0 else { return [] }
         let timeoutTask = Task(priority: .utility) { () -> [HLSRendition] in
             try? await Task.sleep(nanoseconds: waitBudget)
@@ -3162,10 +2857,8 @@ struct LocalHLSBridge: Sendable {
             return renditions
         }
     }
-    private nonisolated static func build(
-        from plan: HLSBridgeRoutePlan, headers: [String: String], metricsID: String?,
-        onRemoteFailure: HLSRemoteFailureHandler?
-    ) async throws -> LocalHLSBridge {
+    private nonisolated static func build(from plan: HLSBridgeRoutePlan, headers: [String: String], metricsID: String?,
+        onRemoteFailure: HLSRemoteFailureHandler?) async throws -> LocalHLSBridge {
         guard let videoRendition = plan.videoRenditions.first else { throw PlayerEngineError.missingVideoURL }
         let start = CACurrentMediaTime()
         let videoRenditions = plan.videoRenditions
@@ -3188,8 +2881,7 @@ struct LocalHLSBridge: Sendable {
         let hdrManifestSummary = videoRenditions.filter { $0.dynamicRange.isHDR }.map { rendition in
             "q\(rendition.quality ?? -1) range=\(rendition.hlsVideoRangeValue ?? "-") color=\(rendition.videoColorInformation?.diagnosticSummary ?? "-") codec=\(rendition.hlsAdvertisedCodec)"
         }.joined(separator: ";")
-        await recordManifestStage(
-            metricsID: metricsID,
+        await recordManifestStage(metricsID: metricsID,
             "server=\(formatMilliseconds(serverMilliseconds)) routes=\(routes.count) variants=\(videoRenditions.count) codec=\(videoRendition.codec) version=\(plan.masterPlaylistVersion)\(hdrManifestSummary.isEmpty ? "" : " hdr=\(hdrManifestSummary)")"
         )
         let originalMediaTimeOffset =
@@ -3201,20 +2893,17 @@ struct LocalHLSBridge: Sendable {
                 "hlsBridgeTimelineNormalize audioStart=\(audioRendition.mediaTimeOffset, format: .fixed(precision: 3), privacy: .public) videoStart=\(videoRendition.mediaTimeOffset, format: .fixed(precision: 3), privacy: .public) originalVideoDelay=\(originalVideoClockDelay, format: .fixed(precision: 3), privacy: .public)"
             )
         }
-        return LocalHLSBridge(
-            masterPlaylistURL: masterPlaylistURL, mediaTimeOffset: 0, videoClockDelay: 0,
+        return LocalHLSBridge(masterPlaylistURL: masterPlaylistURL, mediaTimeOffset: 0, videoClockDelay: 0,
             videoVariantCount: videoRenditions.count, videoVariantQualities: videoRenditions.compactMap(\.quality),
             videoVariantDetails: videoRenditions.map(\.diagnosticSummary), routePlanCacheState: "-",
-            serverCacheState: "-",
-            seekPlanner: HLSBridgeSeekPlanner(
+            serverCacheState: "-", seekPlanner: HLSBridgeSeekPlanner(
                 video: videoRendition.seekMap(includeExtraSegment: true),
                 audio: audioRendition.seekMap(includeExtraSegment: false), headers: headers), server: server)
     }
     #if DEBUG
         nonisolated static func makeForTesting(
             from plan: HLSBridgeRoutePlan, headers: [String: String] = [:], metricsID: String? = nil,
-            onRemoteFailure: HLSRemoteFailureHandler? = nil
-        ) async throws -> LocalHLSBridge {
+            onRemoteFailure: HLSRemoteFailureHandler? = nil) async throws -> LocalHLSBridge {
             try await build(from: plan, headers: headers, metricsID: metricsID, onRemoteFailure: onRemoteFailure)
         }
     #endif
@@ -3240,8 +2929,7 @@ struct LocalHLSBridge: Sendable {
             """
         var routes: [String: HLSProxyRoute] = [
             "/master.m3u8": .data(Data(masterPlaylist.utf8), contentType: "application/vnd.apple.mpegurl"),
-            "/audio.m3u8": .data(Data(audioPlaylist.utf8), contentType: "application/vnd.apple.mpegurl"),
-        ]
+            "/audio.m3u8": .data(Data(audioPlaylist.utf8), contentType: "application/vnd.apple.mpegurl"), ]
         for (index, rendition) in plan.videoRenditions.enumerated() {
             let routePrefix = videoRoutePrefix(for: index)
             let playlist = rendition.playlist(baseURL: baseURL, routePrefix: routePrefix)
@@ -3252,8 +2940,7 @@ struct LocalHLSBridge: Sendable {
         return HLSBridgeRenderedPlaylists(masterPlaylistURL: masterPlaylistURL, routes: routes)
     }
     nonisolated static func renderAudioOnlyPlaylists(rendition: HLSRendition, baseURL: URL)
-        -> HLSBridgeRenderedPlaylists
-    {
+        -> HLSBridgeRenderedPlaylists {
         let audioPlaylistURL = baseURL.appendingPathComponent("audio.m3u8")
         let masterPlaylistURL = baseURL.appendingPathComponent("master.m3u8")
         let masterPlaylist = """
@@ -3265,16 +2952,13 @@ struct LocalHLSBridge: Sendable {
             """
         var routes: [String: HLSProxyRoute] = [
             "/master.m3u8": .data(Data(masterPlaylist.utf8), contentType: "application/vnd.apple.mpegurl"),
-            "/audio.m3u8": .data(
-                Data(rendition.playlist(baseURL: baseURL, routePrefix: "audio").utf8),
-                contentType: "application/vnd.apple.mpegurl"),
-        ]
+            "/audio.m3u8": .data(Data(rendition.playlist(baseURL: baseURL, routePrefix: "audio").utf8),
+                contentType: "application/vnd.apple.mpegurl"), ]
         rendition.registerRoutes(routePrefix: "audio", into: &routes)
         return HLSBridgeRenderedPlaylists(masterPlaylistURL: masterPlaylistURL, routes: routes)
     }
     private nonisolated static func normalizedVideoClockDelay(audioStart: TimeInterval, videoStart: TimeInterval)
-        -> TimeInterval
-    {
+        -> TimeInterval {
         guard audioStart.isFinite, videoStart.isFinite else { return 0 }
         let delay = audioStart - videoStart
         guard delay.isFinite, abs(delay) <= 60 else { return 0 }
@@ -3298,8 +2982,7 @@ struct LocalHLSBridge: Sendable {
         return 7
     }
     private nonisolated static func recordManifestStage(
-        metricsID: String?, _ message: String, at timestamp: CFTimeInterval? = nil
-    ) async {
+        metricsID: String?, _ message: String, at timestamp: CFTimeInterval? = nil) async {
         guard let metricsID, !metricsID.isEmpty else { return }
         #if DEBUG
             let eventTime = timestamp ?? CACurrentMediaTime()
@@ -3343,8 +3026,7 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func makeOptionalVideoRendition(
         for track: HLSBridgeTrack, index: Int, durationHint: TimeInterval?, headers: [String: String],
-        metricsID: String?, budget: UInt64
-    ) async -> (Int, HLSRendition)? {
+        metricsID: String?, budget: UInt64) async -> (Int, HLSRendition)? {
         let buildTask = Task(priority: .utility) { () -> HLSRendition? in
             guard !Task.isCancelled else { return nil }
             do {
@@ -3398,16 +3080,14 @@ struct LocalHLSBridge: Sendable {
         return "\(rounded)ms"
     }
     private nonisolated static func startupWarmRanges(initialization: HTTPByteRange, references: [SIDXParser.Reference])
-        -> [HTTPByteRange]
-    {
+        -> [HTTPByteRange] {
         var ranges = [initialization]
         ranges += references.prefix(1).map(\.range)
         return ranges
     }
     private nonisolated static func warmRanges(
         _ ranges: [HTTPByteRange], from urls: [URL], headers: [String: String], strategy: HLSByteRangeFetchStrategy,
-        delayStepNanoseconds: UInt64 = 180_000_000
-    ) async {
+        delayStepNanoseconds: UInt64 = 180_000_000) async {
         await withTaskGroup(of: Void.self) { group in
             for (index, range) in ranges.enumerated() {
                 group.addTask {
@@ -3427,62 +3107,35 @@ struct LocalHLSBridge: Sendable {
         for track: HLSBridgeTrack, durationHint: TimeInterval?, headers: [String: String], metricsID: String?
     ) async throws -> HLSRendition {
         guard let segmentBase = track.stream?.segmentBase, let initialization = segmentBase.initializationByteRange,
-            let indexRange = segmentBase.indexByteRange
-        else { throw PlayerEngineError.unsupportedMedia }
+            let indexRange = segmentBase.indexByteRange else { throw PlayerEngineError.unsupportedMedia }
         let start = CACurrentMediaTime()
         let mediaType = track.mediaType.logLabel
         PlayerMetricsLog.logger.info(
             "hlsBridgeRenditionStart media=\(mediaType, privacy: .public) quality=\(track.stream?.id ?? -1, privacy: .public) index=\(indexRange.start, privacy: .public)-\(indexRange.endInclusive, privacy: .public)"
         )
         let renditionResult = try await HLSRenditionCache.shared.cachedOrBuild(
-            for: renditionCacheKey(for: track, initialization: initialization, indexRange: indexRange)
-        ) {
+            for: renditionCacheKey(for: track, initialization: initialization, indexRange: indexRange)) {
             let fetchStart = CACurrentMediaTime()
             let sourceURLs = [track.url] + track.fallbackURLs
             #if DEBUG
+                func bootstrapSuffix(_ kind: String) -> String { kind == "initialization" ? "Init" : "Index" }
                 let onBootstrapRequestStart: @Sendable (String, HTTPByteRange) async -> Void = { kind, range in
-                    let suffix =
-                        switch kind {
-                        case "indexOnly": "Index"
-                        case "initialization": "Init"
-                        default: "Index"
-                        }
-                    await Self.recordManifestStage(
-                        metricsID: metricsID,
-                        "\(mediaType)\(suffix)RangeRequestStart range=\(range.start)-\(range.endInclusive) bytes=\(range.length) rangeKind=\(kind) initRange=\(initialization.start)-\(initialization.endInclusive) indexRange=\(indexRange.start)-\(indexRange.endInclusive) cdn=\(RelatedPrefetchDiagnostics.cdnHostLabel(track.url.host))"
+                    await Self.recordManifestStage(metricsID: metricsID,
+                        "\(mediaType)\(bootstrapSuffix(kind))RangeRequestStart range=\(range.start)-\(range.endInclusive) bytes=\(range.length) rangeKind=\(kind) initRange=\(initialization.start)-\(initialization.endInclusive) indexRange=\(indexRange.start)-\(indexRange.endInclusive) cdn=\(RelatedPrefetchDiagnostics.cdnHostLabel(track.url.host))"
                     )
                 }
                 let onBootstrapFirstByte: @Sendable (String, URL, Int, Double, CFTimeInterval) async -> Void = {
                     kind, url, byteCount, elapsedMilliseconds, timestamp in
-                    let suffix =
-                        switch kind {
-                        case "indexOnly": "Index"
-                        case "initialization": "Init"
-                        default: "Index"
-                        }
-                    await Self.recordManifestStage(
-                        metricsID: metricsID,
-                        "\(mediaType)\(suffix)RangeFirstByte rangeKind=\(kind) source=network cdn=\(RelatedPrefetchDiagnostics.cdnHostLabel(url.host)) firstByteCount=\(byteCount) ttfbMs=\(formatMilliseconds(elapsedMilliseconds))",
+                    await Self.recordManifestStage(metricsID: metricsID,
+                        "\(mediaType)\(bootstrapSuffix(kind))RangeFirstByte rangeKind=\(kind) source=network cdn=\(RelatedPrefetchDiagnostics.cdnHostLabel(url.host)) firstByteCount=\(byteCount) ttfbMs=\(formatMilliseconds(elapsedMilliseconds))",
                         at: timestamp)
                 }
                 let onBootstrapComplete:
                     @Sendable (String, VideoRangeCacheFetchSource, URL, Int, Double) async -> Void = {
                         kind, source, url, bytes, elapsedMilliseconds in
-                        let suffix =
-                            switch kind {
-                            case "indexOnly": "Index"
-                            case "initialization": "Init"
-                            default: "Index"
-                            }
-                        let sourceLabel: String
-                        switch source {
-                        case .remote: sourceLabel = "network"
-                        case .cache: sourceLabel = "memoryCache"
-                        case .pending: sourceLabel = "joined"
-                        }
-                        await Self.recordManifestStage(
-                            metricsID: metricsID,
-                            "\(mediaType)\(suffix)RangeComplete rangeKind=\(kind) source=\(sourceLabel) cdn=\(RelatedPrefetchDiagnostics.cdnHostLabel(url.host)) bytes=\(bytes) elapsedMs=\(formatMilliseconds(elapsedMilliseconds))"
+                        let sourceLabel = source == .remote ? "network" : (source == .cache ? "memoryCache" : "joined")
+                        await Self.recordManifestStage(metricsID: metricsID,
+                            "\(mediaType)\(bootstrapSuffix(kind))RangeComplete rangeKind=\(kind) source=\(sourceLabel) cdn=\(RelatedPrefetchDiagnostics.cdnHostLabel(url.host)) bytes=\(bytes) elapsedMs=\(formatMilliseconds(elapsedMilliseconds))"
                         )
                     }
             #else
@@ -3500,13 +3153,11 @@ struct LocalHLSBridge: Sendable {
                 headers: headers, onRequestStart: onBootstrapRequestStart, onFirstByte: onBootstrapFirstByte,
                 onComplete: onBootstrapComplete)
             let bootstrapMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: fetchStart)
-            await recordManifestStage(
-                metricsID: metricsID,
+            await recordManifestStage(metricsID: metricsID,
                 "\(mediaType)Boot=\(bootstrapPayload.mode) \(formatMilliseconds(PlayerMetricsLog.elapsedMilliseconds(since: fetchStart)))"
             )
             #if DEBUG
-                await recordManifestStage(
-                    metricsID: metricsID,
+                await recordManifestStage(metricsID: metricsID,
                     "sidxFetch media=\(mediaType) mode=\(bootstrapPayload.mode) indexBytes=\(bootstrapPayload.indexData.count) initBytes=\(initializationData?.count ?? 0) elapsedMs=\(formatMilliseconds(bootstrapMilliseconds))"
                 )
             #endif
@@ -3522,8 +3173,7 @@ struct LocalHLSBridge: Sendable {
                 from: bootstrapPayload.indexData, sidxStartOffset: indexRange.start)
             let parseMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: parseStart)
             #if DEBUG
-                await recordManifestStage(
-                    metricsID: metricsID,
+                await recordManifestStage(metricsID: metricsID,
                     "sidxParse media=\(mediaType) refs=\(references.count) elapsedMs=\(formatMilliseconds(parseMilliseconds))"
                 )
             #endif
@@ -3541,8 +3191,7 @@ struct LocalHLSBridge: Sendable {
                 for: track, initialization: initialization, initializationData: initializationData,
                 references: references, durationHint: durationHint, timelineOffsetOverride: resolvedTimelineOffset)
             #if DEBUG
-                await recordManifestStage(
-                    metricsID: metricsID,
+                await recordManifestStage(metricsID: metricsID,
                     "segmentMap media=\(mediaType) refs=\(references.count) elapsedMs=\(formatMilliseconds(PlayerMetricsLog.elapsedMilliseconds(since: mapStart))) timelineMs=\(formatMilliseconds(timelineMilliseconds))"
                 )
             #endif
@@ -3553,15 +3202,13 @@ struct LocalHLSBridge: Sendable {
         }
         let rendition = renditionResult.rendition
         let elapsedMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: start)
-        await recordManifestStage(
-            metricsID: metricsID,
+        await recordManifestStage(metricsID: metricsID,
             "\(mediaType)RenditionReady cache=\(renditionResult.state.rawValue) refs=\(rendition.references.count) elapsedMs=\(formatMilliseconds(elapsedMilliseconds))"
         )
         PlayerMetricsLog.logger.info(
             "hlsBridgeRenditionReady media=\(mediaType, privacy: .public) state=\(renditionResult.state.rawValue, privacy: .public) elapsedMs=\(elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public)"
         )
-        await recordManifestStage(
-            metricsID: metricsID,
+        await recordManifestStage(metricsID: metricsID,
             "\(mediaType)=\(renditionResult.state.rawValue) \(formatMilliseconds(elapsedMilliseconds)) refs=\(rendition.references.count)"
         )
         return rendition
@@ -3585,15 +3232,12 @@ struct LocalHLSBridge: Sendable {
                     combinedRange, from: urls, headers: headers, policy: strategy,
                     onFirstByte: { url, count, ttfb, at in
                         await onFirstByte?("combinedInitAndIndex", url, count, ttfb, at)
-                    },
-                    onComplete: { source, url, count, elapsed in
+                    }, onComplete: { source, url, count, elapsed in
                         await onComplete?("combinedInitAndIndex", source, url, count, elapsed)
                     })
                 if let initializationData = dataSlice(for: initialization, in: combinedData, baseRange: combinedRange),
-                    let indexData = dataSlice(for: indexRange, in: combinedData, baseRange: combinedRange)
-                {
-                    return HLSRenditionBootstrapPayload(
-                        initializationData: initializationData, indexData: indexData,
+                    let indexData = dataSlice(for: indexRange, in: combinedData, baseRange: combinedRange) {
+                    return HLSRenditionBootstrapPayload(initializationData: initializationData, indexData: indexData,
                         mode: "\(strategy.fetchStrategy.logLabel)+init")
                 }
             } catch {
@@ -3603,16 +3247,14 @@ struct LocalHLSBridge: Sendable {
             }
         }
         await onRequestStart?("indexOnly", indexRange)
-        let indexData = try await fetchByteRange(
-            indexRange, from: urls, headers: headers, policy: strategy,
+        let indexData = try await fetchByteRange(indexRange, from: urls, headers: headers, policy: strategy,
             onFirstByte: { url, count, ttfb, at in await onFirstByte?("indexOnly", url, count, ttfb, at) },
             onComplete: { source, url, count, elapsed in await onComplete?("indexOnly", source, url, count, elapsed) })
         return HLSRenditionBootstrapPayload(
             initializationData: nil, indexData: indexData, mode: strategy.fetchStrategy.logLabel)
     }
     private nonisolated static func combinedBootstrapRange(initialization: HTTPByteRange, indexRange: HTTPByteRange)
-        -> HTTPByteRange?
-    {
+        -> HTTPByteRange? {
         guard initialization.length > 0, indexRange.length > 0 else { return nil }
         let lowerBound = min(initialization.start, indexRange.start)
         let upperBound = max(initialization.endInclusive, indexRange.endInclusive)
@@ -3628,20 +3270,11 @@ struct LocalHLSBridge: Sendable {
         return HTTPByteRange(start: lowerBound, endInclusive: upperBound)
     }
     private nonisolated static func dataSlice(for range: HTTPByteRange, in data: Data, baseRange: HTTPByteRange)
-        -> Data?
-    {
+        -> Data? {
         guard range.start >= baseRange.start, range.endInclusive <= baseRange.endInclusive,
             let lowerBound = Int(exactly: range.start - baseRange.start), let length = Int(exactly: range.length),
-            length > 0, lowerBound >= 0, lowerBound + length <= data.count
-        else { return nil }
+            length > 0, lowerBound >= 0, lowerBound + length <= data.count else { return nil }
         return data.subdata(in: lowerBound..<(lowerBound + length))
-    }
-    private nonisolated static func fetchIndexRange(
-        indexRange: HTTPByteRange, from urls: [URL], headers: [String: String]
-    ) async throws -> (indexData: Data, mode: String) {
-        let strategy = bootstrapFetchStrategy(urlCount: urls.count)
-        let indexData = try await fetchByteRange(indexRange, from: urls, headers: headers, policy: strategy)
-        return (indexData, strategy.fetchStrategy.logLabel)
     }
     private nonisolated static func bootstrapFetchStrategy(urlCount: Int) -> HLSBootstrapFetchPolicy {
         HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(
@@ -3650,8 +3283,7 @@ struct LocalHLSBridge: Sendable {
     private nonisolated static let maxBootstrapCombinedRangeBytes: Int64 = 256 * 1024
     private nonisolated static let maxBootstrapCombinedGapBytes: Int64 = 32 * 1024
     fileprivate nonisolated static func fetchByteRange(_ range: HTTPByteRange, from url: URL, headers: [String: String])
-        async throws -> Data
-    {
+        async throws -> Data {
         try await VideoRangeCache.shared.cachedOrFetch(url: url, range: range) {
             try await fetchRemoteByteRangeWithRetry(range, from: url, headers: headers, policy: .default(for: range))
         }
@@ -3662,8 +3294,7 @@ struct LocalHLSBridge: Sendable {
         onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil,
         onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)? = nil
     ) async throws -> Data {
-        try await fetchByteRange(
-            range, from: urls, headers: headers,
+        try await fetchByteRange(range, from: urls, headers: headers,
             policy: HLSBootstrapFetchPolicy(fetchStrategy: strategy, remoteRequestPolicy: .default(for: range)),
             onFirstByte: onFirstByte, onComplete: onComplete)
     }
@@ -3678,13 +3309,11 @@ struct LocalHLSBridge: Sendable {
         let sourceURLs = await HLSSourcePreferenceCache.shared.preferredURLs(
             for: canonicalSourceURLs, networkClass: networkClass)
         guard policy.fetchStrategy.isFastFallback, sourceURLs.count > 1 else {
-            return try await fetchByteRangeSequential(
-                range, from: sourceURLs, primaryURL: primaryURL, headers: headers,
+            return try await fetchByteRangeSequential(range, from: sourceURLs, primaryURL: primaryURL, headers: headers,
                 remoteRequestPolicy: policy.remoteRequestPolicy, networkClass: networkClass, onFirstByte: onFirstByte,
                 onComplete: onComplete)
         }
-        return try await fetchByteRangeFastFallback(
-            range, from: sourceURLs, primaryURL: primaryURL, headers: headers,
+        return try await fetchByteRangeFastFallback(range, from: sourceURLs, primaryURL: primaryURL, headers: headers,
             remoteRequestPolicy: policy.remoteRequestPolicy, networkClass: networkClass, onFirstByte: onFirstByte,
             onComplete: onComplete)
     }
@@ -3692,8 +3321,7 @@ struct LocalHLSBridge: Sendable {
         _ range: HTTPByteRange, from sourceURLs: [URL], primaryURL: URL, headers: [String: String],
         remoteRequestPolicy: HLSRemoteByteRangeRequestPolicy, networkClass: PlaybackEnvironment.NetworkClass,
         onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)?,
-        onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)?
-    ) async throws -> Data {
+        onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)?) async throws -> Data {
         guard !sourceURLs.isEmpty else { throw PlayerEngineError.unsupportedMedia }
         var lastError: Error?
         for (index, url) in sourceURLs.enumerated() {
@@ -3708,8 +3336,7 @@ struct LocalHLSBridge: Sendable {
                 await onComplete?(
                     cacheResult.source, url, data.count, PlayerMetricsLog.elapsedMilliseconds(since: fetchStart))
                 if cacheResult.source == .remote {
-                    await HLSSourcePreferenceCache.shared.recordResult(
-                        url: url, for: sourceURLs,
+                    await HLSSourcePreferenceCache.shared.recordResult(url: url, for: sourceURLs,
                         elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: fetchStart),
                         bytes: Int64(data.count), succeeded: true, networkClass: networkClass)
                 }
@@ -3725,8 +3352,7 @@ struct LocalHLSBridge: Sendable {
                 }
                 return data
             } catch {
-                await HLSSourcePreferenceCache.shared.recordFailure(
-                    url: url, for: sourceURLs,
+                await HLSSourcePreferenceCache.shared.recordFailure(url: url, for: sourceURLs,
                     elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: fetchStart), error: error,
                     networkClass: networkClass)
                 lastError = error
@@ -3742,12 +3368,10 @@ struct LocalHLSBridge: Sendable {
         _ range: HTTPByteRange, from sourceURLs: [URL], primaryURL: URL, headers: [String: String],
         remoteRequestPolicy: HLSRemoteByteRangeRequestPolicy, networkClass: PlaybackEnvironment.NetworkClass,
         onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)?,
-        onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)?
-    ) async throws -> Data {
+        onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)?) async throws -> Data {
         let fallbackStart = CACurrentMediaTime()
         let result: Result<(index: Int, data: Data, source: VideoRangeCacheFetchSource), Error> = await withTaskGroup(
-            of: Result<(index: Int, data: Data, source: VideoRangeCacheFetchSource), Error>.self
-        ) { group in
+            of: Result<(index: Int, data: Data, source: VideoRangeCacheFetchSource), Error>.self) { group in
             for (index, url) in sourceURLs.enumerated() {
                 group.addTask(priority: .userInitiated) {
                     var fetchStart = CACurrentMediaTime()
@@ -3759,41 +3383,30 @@ struct LocalHLSBridge: Sendable {
                         // CDN scoring measures request work, excluding fallback scheduling delay.
                         fetchStart = CACurrentMediaTime()
                         let cacheResult = try await VideoRangeCache.shared.cachedOrFetchWithSource(
-                            url: url, range: range
-                        ) {
+                            url: url, range: range) {
                             try await fetchRemoteByteRangeWithRetry(
                                 range, from: url, headers: headers, policy: remoteRequestPolicy,
                                 onFirstByte: onFirstByte)
                         }
                         let data = cacheResult.data
                         if cacheResult.source == .remote {
-                            await HLSSourcePreferenceCache.shared.recordResult(
-                                url: url, for: sourceURLs,
+                            await HLSSourcePreferenceCache.shared.recordResult(url: url, for: sourceURLs,
                                 elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: fetchStart),
                                 bytes: Int64(data.count), succeeded: true, networkClass: networkClass)
                         }
                         #if DEBUG
-                            RecoveryRangeTaskContext.current?.record(
-                                "rangeCandidateReady", url: url, range: range,
-                                fields: [
-                                    "candidateIndex": String(index),
-                                    "source": cacheResult.source == .cache
-                                        ? "cache" : cacheResult.source == .pending ? "joined" : "network",
-                                ])
+                            RecoveryRangeTaskContext.current?.record("rangeCandidateReady", url: url, range: range,
+                                fields: ["candidateIndex": String(index), "source": cacheResult.source == .cache
+                                        ? "cache" : cacheResult.source == .pending ? "joined" : "network", ])
                         #endif
                         return .success((index, data, cacheResult.source))
                     } catch {
                         #if DEBUG
-                            RecoveryRangeTaskContext.current?.record(
-                                "rangeCandidateFailed", url: url, range: range,
-                                fields: [
-                                    "candidateIndex": String(index),
-                                    "cancelled": String(
-                                        error is CancellationError || (error as? URLError)?.code == .cancelled),
-                                ])
+                            RecoveryRangeTaskContext.current?.record("rangeCandidateFailed", url: url, range: range,
+                                fields: ["candidateIndex": String(index), "cancelled": String(
+                                        error is CancellationError || (error as? URLError)?.code == .cancelled), ])
                         #endif
-                        await HLSSourcePreferenceCache.shared.recordFailure(
-                            url: url, for: sourceURLs,
+                        await HLSSourcePreferenceCache.shared.recordFailure(url: url, for: sourceURLs,
                             elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: fetchStart), error: error,
                             networkClass: networkClass)
                         return .failure(error)
@@ -3820,8 +3433,7 @@ struct LocalHLSBridge: Sendable {
             RecoveryRangeTaskContext.current?.record("rangeFallbackGroupExited")
         #endif
         switch result {
-        case .success(let payload):
-            if let url = sourceURLs[safe: payload.index] {
+        case .success(let payload): if let url = sourceURLs[safe: payload.index] {
                 await onComplete?(
                     payload.source, url, payload.data.count, PlayerMetricsLog.elapsedMilliseconds(since: fallbackStart))
             }
@@ -3841,8 +3453,7 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func fetchRemoteByteRangeWithRetry(
         _ range: HTTPByteRange, from url: URL, headers: [String: String], policy: HLSRemoteByteRangeRequestPolicy,
-        onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil
-    ) async throws -> Data {
+        onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil) async throws -> Data {
         var lastError: Error?
         for attempt in 0..<policy.attempts {
             do {
@@ -3861,16 +3472,13 @@ struct LocalHLSBridge: Sendable {
         throw lastError ?? PlayerEngineError.unsupportedMedia
     }
     fileprivate nonisolated static func fetchRemoteByteRange(
-        _ range: HTTPByteRange, from url: URL, headers: [String: String]
-    ) async throws -> Data {
-        try await fetchRemoteByteRange(
-            range, from: url, headers: headers,
+        _ range: HTTPByteRange, from url: URL, headers: [String: String]) async throws -> Data {
+        try await fetchRemoteByteRange(range, from: url, headers: headers,
             timeoutInterval: HLSRemoteByteRangeRequestPolicy.default(for: range).timeoutInterval(for: range))
     }
     fileprivate nonisolated static func fetchRemoteByteRange(
         _ range: HTTPByteRange, from url: URL, headers: [String: String], timeoutInterval: TimeInterval,
-        onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil
-    ) async throws -> Data {
+        onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.timeoutInterval = timeoutInterval
@@ -3924,10 +3532,8 @@ struct LocalHLSBridge: Sendable {
     }
     @discardableResult nonisolated static func warmup(
         videoTrack: HLSBridgeTrack, audioTrack: HLSBridgeTrack?, headers: [String: String],
-        around playbackTime: TimeInterval? = nil, taskPriority: TaskPriority = .utility
-    ) async -> Bool {
-        await warmup(
-            videoTracks: [videoTrack], audioTrack: audioTrack, headers: headers, around: playbackTime,
+        around playbackTime: TimeInterval? = nil, taskPriority: TaskPriority = .utility) async -> Bool {
+        await warmup(videoTracks: [videoTrack], audioTrack: audioTrack, headers: headers, around: playbackTime,
             taskPriority: taskPriority)
     }
     nonisolated static func warmStartupPackets(
@@ -3940,8 +3546,7 @@ struct LocalHLSBridge: Sendable {
     }
     @discardableResult nonisolated static func warmup(
         videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack?, headers: [String: String],
-        around playbackTime: TimeInterval? = nil, taskPriority: TaskPriority = .utility
-    ) async -> Bool {
+        around playbackTime: TimeInterval? = nil, taskPriority: TaskPriority = .utility) async -> Bool {
         let tracks = videoTracks + [audioTrack].compactMap { $0 }
         guard !tracks.isEmpty else { return false }
         return await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
@@ -3960,8 +3565,7 @@ struct LocalHLSBridge: Sendable {
             await HLSBridgeRoutePlanCache.shared.removeAll()
             await LocalHLSBridgeInstanceCache.shared.removeAll()
             await HLSRenditionCache.shared.removeAll()
-            return
-        }
+            return }
         await HLSBridgeRoutePlanCache.shared.removeAll(containingAny: mediaURLs)
         await LocalHLSBridgeInstanceCache.shared.removeAll(containingAny: mediaURLs)
         await HLSRenditionCache.shared.removeAll(containingAny: mediaURLs)
@@ -3970,16 +3574,13 @@ struct LocalHLSBridge: Sendable {
         await HLSSourcePreferenceCache.shared.diagnostics(for: urls)
     }
     private nonisolated static func warmup(
-        track: HLSBridgeTrack, headers: [String: String], around playbackTime: TimeInterval? = nil
-    ) async -> Bool {
+        track: HLSBridgeTrack, headers: [String: String], around playbackTime: TimeInterval? = nil) async -> Bool {
         guard let segmentBase = track.stream?.segmentBase, let initialization = segmentBase.initializationByteRange,
-            let indexRange = segmentBase.indexByteRange
-        else { return false }
+            let indexRange = segmentBase.indexByteRange else { return false }
         do {
             let sourceURLs = [track.url] + track.fallbackURLs
             let renditionResult = try await HLSRenditionCache.shared.cachedOrBuild(
-                for: renditionCacheKey(for: track, initialization: initialization, indexRange: indexRange)
-            ) {
+                for: renditionCacheKey(for: track, initialization: initialization, indexRange: indexRange)) {
                 let bootstrapPayload = try await fetchRenditionBootstrapPayload(
                     initialization: initialization, indexRange: indexRange, from: sourceURLs, headers: headers)
                 let initializationData = try await resolvedInitializationData(
@@ -3995,8 +3596,7 @@ struct LocalHLSBridge: Sendable {
                     references: references, durationHint: nil, timelineOffsetOverride: resolvedTimelineOffset)
             }
             let strategy = bootstrapFetchStrategy(urlCount: sourceURLs.count)
-            await warmRanges(
-                warmRanges(
+            await warmRanges(warmRanges(
                     initialization: initialization, references: renditionResult.rendition.references,
                     mediaTimeOffset: renditionResult.rendition.mediaTimeOffset,
                     includeExtraVideoSegment: track.mediaType.isVideo, around: playbackTime), from: sourceURLs,
@@ -4006,8 +3606,7 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func warmRanges(
         initialization: HTTPByteRange, references: [SIDXParser.Reference], mediaTimeOffset: TimeInterval,
-        includeExtraVideoSegment: Bool, around playbackTime: TimeInterval?
-    ) -> [HTTPByteRange] {
+        includeExtraVideoSegment: Bool, around playbackTime: TimeInterval?) -> [HTTPByteRange] {
         guard let playbackTime, playbackTime.isFinite, playbackTime > 0 else {
             return startupWarmRanges(initialization: initialization, references: references)
         }
@@ -4021,37 +3620,28 @@ struct LocalHLSBridge: Sendable {
     private nonisolated static func makeRendition(
         for track: HLSBridgeTrack, initialization: HTTPByteRange, initializationData: Data?,
         references: [SIDXParser.Reference], durationHint: TimeInterval?,
-        timelineOffsetOverride: HLSRenditionTimelineOffset?
-    ) throws -> HLSRendition {
-        let timelineOffset =
-            timelineOffsetOverride
+        timelineOffsetOverride: HLSRenditionTimelineOffset?) throws -> HLSRendition {
+        let timelineOffset = timelineOffsetOverride
             ?? HLSRenditionTimelineOffset(baseMediaDecodeTimeTicks: references.first?.startTimeTicks ?? 0)
         let mediaTimeOffsetTicks = timelineOffset.baseMediaDecodeTimeTicks
         let timescale = references.first?.timescale ?? 0
-        let mediaTimeOffset =
-            timescale > 0
+        let mediaTimeOffset = timescale > 0
             ? TimeInterval(mediaTimeOffsetTicks) / TimeInterval(timescale) : references.first?.startTime ?? 0
         let dolbyVisionConfiguration = dolbyVisionConfiguration(for: track, initializationData: initializationData)
         let streamCodec = normalizedCodec(track.stream?.codecs, mediaType: track.mediaType)
-        let usesHEVCCompatibleHLS =
-            track.dynamicRange == .dolbyVision && dolbyVisionConfiguration == nil
+        let usesHEVCCompatibleHLS = track.dynamicRange == .dolbyVision && dolbyVisionConfiguration == nil
             ? false : usesHEVCCompatibleHLS(for: track, codec: streamCodec)
-        let hevcInitializationNormalization =
-            dolbyVisionConfiguration == nil && usesHEVCCompatibleHLS
+        let hevcInitializationNormalization = dolbyVisionConfiguration == nil && usesHEVCCompatibleHLS
             ? DolbyVisionCodecConfiguration.normalizedHEVCInitializationDataForHLS(
                 initializationData, dynamicRange: track.dynamicRange) : nil
         let initializationNormalization =
             dolbyVisionConfiguration?.normalizedInitializationDataForHLS(initializationData)
             ?? hevcInitializationNormalization
         let normalizedInitializationData = initializationNormalization?.data ?? initializationData
-        let videoColorInformation =
-            track.mediaType.isVideo
-            ? DolbyVisionCodecConfiguration.videoColorInformation(
+        let videoColorInformation = track.mediaType.isVideo ? DolbyVisionCodecConfiguration.videoColorInformation(
                 from: normalizedInitializationData ?? initializationData) : nil
-        let hlsBaseLayerCodec =
-            initializationNormalization?.hlsBaseLayerCodec
-            ?? (usesHEVCCompatibleHLS
-                ? DolbyVisionCodecConfiguration.hlsCompatibleHEVCCodec(
+        let hlsBaseLayerCodec = initializationNormalization?.hlsBaseLayerCodec
+            ?? (usesHEVCCompatibleHLS ? DolbyVisionCodecConfiguration.hlsCompatibleHEVCCodec(
                     from: streamCodec, initializationData: initializationData) : nil)
         let rendition = HLSRendition(
             sourceURL: track.url, fallbackSourceURLs: track.fallbackURLs, mediaType: track.mediaType,
@@ -4081,8 +3671,7 @@ struct LocalHLSBridge: Sendable {
     ) async throws -> Data? {
         guard existingData == nil, track.mediaType.isVideo, track.dynamicRange.isHDR else { return existingData }
         await onRequestStart?("initialization", initialization)
-        return try await fetchByteRange(
-            initialization, from: sourceURLs, headers: headers,
+        return try await fetchByteRange(initialization, from: sourceURLs, headers: headers,
             policy: bootstrapFetchStrategy(urlCount: sourceURLs.count),
             onFirstByte: { url, count, ttfb, at in await onFirstByte?("initialization", url, count, ttfb, at) },
             onComplete: { source, url, count, elapsed in
@@ -4090,8 +3679,7 @@ struct LocalHLSBridge: Sendable {
             })
     }
     private nonisolated static func dolbyVisionConfiguration(for track: HLSBridgeTrack, initializationData: Data?)
-        -> DolbyVisionCodecConfiguration?
-    {
+        -> DolbyVisionCodecConfiguration? {
         guard track.mediaType.isVideo, track.dynamicRange == .dolbyVision else { return nil }
         guard let configuration = DolbyVisionCodecConfiguration.parse(from: initializationData) else {
             PlayerMetricsLog.logger.info(
@@ -4115,22 +3703,18 @@ struct LocalHLSBridge: Sendable {
         return HLSRenditionTimelineOffset(baseMediaDecodeTimeTicks: firstReference.startTimeTicks)
     }
     private nonisolated static func renditionCacheKey(
-        for track: HLSBridgeTrack, initialization: HTTPByteRange, indexRange: HTTPByteRange
-    ) -> String {
-        let mediaType =
-            switch track.mediaType {
+        for track: HLSBridgeTrack, initialization: HTTPByteRange, indexRange: HTTPByteRange) -> String {
+        let mediaType = switch track.mediaType {
             case .audio: "audio"
             case .video: "video"
             }
-        return [
-            "timeline-v23-dv-compatible-base-layer", mediaType, track.cacheIdentity,
+        return ["timeline-v23-dv-compatible-base-layer", mediaType, track.cacheIdentity,
             "\(initialization.start)-\(initialization.endInclusive)", "\(indexRange.start)-\(indexRange.endInclusive)",
             "\(track.stream?.bandwidth ?? 0)", track.stream?.codecs ?? "", track.dynamicRange.rawValue,
         ].joined(separator: "|")
     }
     private nonisolated static func bridgeCacheKey(
-        videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, headers: [String: String]
-    ) -> String? {
+        videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, headers: [String: String]) -> String? {
         let videoKeys = videoTracks.compactMap(bridgeTrackCacheKey(for:))
         guard videoKeys.count == videoTracks.count, let audioKey = bridgeTrackCacheKey(for: audioTrack) else {
             return nil
@@ -4152,8 +3736,7 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func bridgeTrackCacheKey(for track: HLSBridgeTrack) -> String? {
         guard let segmentBase = track.stream?.segmentBase, let initialization = segmentBase.initializationByteRange,
-            let indexRange = segmentBase.indexByteRange
-        else { return nil }
+            let indexRange = segmentBase.indexByteRange else { return nil }
         return renditionCacheKey(for: track, initialization: initialization, indexRange: indexRange)
     }
     private nonisolated static func normalizedCodec(_ codec: String?, mediaType: HLSBridgeTrack.MediaType) -> String {
@@ -4183,7 +3766,23 @@ enum HLSPlaylistAttributeFormatter {
     }
 }
 
-struct HLSRendition: Sendable {
+extension BiliVideoDynamicRange: Codable {}
+
+extension HTTPByteRange: Codable {
+    private enum CodingKeys: String, CodingKey { case start, endInclusive }
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(start: c.decode(Int64.self, forKey: .start), endInclusive: c.decode(Int64.self,
+            forKey: .endInclusive))
+    }
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(start, forKey: .start)
+        try c.encode(endInclusive, forKey: .endInclusive)
+    }
+}
+
+nonisolated struct HLSRendition: Codable, Sendable {
     let sourceURL: URL
     let fallbackSourceURLs: [URL]
     let mediaType: HLSBridgeTrack.MediaType
@@ -4202,14 +3801,12 @@ struct HLSRendition: Sendable {
     let hlsBaseLayerCodec: String?
     let dimensions: CGSize?
     let frameRate: Double?
-    nonisolated init(
-        sourceURL: URL, fallbackSourceURLs: [URL], mediaType: HLSBridgeTrack.MediaType, quality: Int?,
+    nonisolated init(sourceURL: URL, fallbackSourceURLs: [URL], mediaType: HLSBridgeTrack.MediaType, quality: Int?,
         initialization: HTTPByteRange, initializationData: Data?, references: [SIDXParser.Reference],
         targetDuration: TimeInterval, bandwidth: Int, codec: String, mediaTimeOffset: TimeInterval,
         baseMediaDecodeTimeOffsetTicks: UInt64, dynamicRange: BiliVideoDynamicRange,
         dolbyVisionConfiguration: DolbyVisionCodecConfiguration?, videoColorInformation: VideoColorInformation? = nil,
-        hlsBaseLayerCodec: String?, dimensions: CGSize?, frameRate: Double?
-    ) {
+        hlsBaseLayerCodec: String?, dimensions: CGSize?, frameRate: Double?) {
         self.sourceURL = sourceURL
         self.fallbackSourceURLs = fallbackSourceURLs
         self.mediaType = mediaType
@@ -4259,8 +3856,7 @@ struct HLSRendition: Sendable {
     nonisolated static func hlsVideoRangeFallback(dynamicRange: BiliVideoDynamicRange, quality: Int?) -> String? {
         switch dynamicRange {
         case .hlg: return "HLG"
-        case .hdr10:
-            guard let quality, quality == 125 || quality == 129 else { return nil }
+        case .hdr10: guard let quality, quality == 125 || quality == 129 else { return nil }
             return "PQ"
         default: return nil
         }
@@ -4300,8 +3896,7 @@ struct HLSRendition: Sendable {
             """
     }
     nonisolated func registerRoutes(routePrefix: String, into routes: inout [String: HLSProxyRoute]) {
-        let contentType =
-            switch mediaType {
+        let contentType = switch mediaType {
             case .audio: "audio/mp4"
             case .video: "video/mp4"
             }
@@ -4312,8 +3907,7 @@ struct HLSRendition: Sendable {
                 url: sourceURL, fallbackURLs: fallbackSourceURLs, range: initialization, contentType: contentType,
                 transform: nil)
         }
-        let segmentTransform =
-            baseMediaDecodeTimeOffsetTicks > 0
+        let segmentTransform = baseMediaDecodeTimeOffsetTicks > 0
             ? HLSMediaSegmentTransform(baseMediaDecodeTimeOffset: baseMediaDecodeTimeOffsetTicks) : nil
         for (index, reference) in references.enumerated() {
             routes["/media/\(routePrefix)/segment-\(index).m4s"] = .remoteByteRange(
@@ -4366,8 +3960,7 @@ private struct HLSBridgeSeekPlanner: Sendable {
     }
     nonisolated func warm(
         around playbackTime: TimeInterval, metricsID: String?, recoveryScope: RecoveryRangeScope? = nil,
-        recoveryTraceID: String? = nil
-    ) async {
+        recoveryTraceID: String? = nil) async {
         guard !Task.isCancelled else { return }
         let start = CACurrentMediaTime()
         let videoRanges = video?.warmRanges(around: playbackTime) ?? []
@@ -4397,9 +3990,7 @@ private struct HLSBridgeSeekPlanner: Sendable {
             guard didWarm else { return }
             let elapsed = PlayerMetricsLog.elapsedMilliseconds(since: start)
             await MainActor.run {
-                PlayerMetricsLog.record(
-                    .mediaCache, metricsID: metricsID ?? "hls-seek-warm",
-                    message:
+                PlayerMetricsLog.record(.mediaCache, metricsID: metricsID ?? "hls-seek-warm", message:
                         "seekWarm target=\(String(format: "%.2fs", playbackTime)) elapsed=\(String(format: "%.0fms", elapsed))"
                 )
             }
@@ -4407,8 +3998,7 @@ private struct HLSBridgeSeekPlanner: Sendable {
     }
     private nonisolated static func warm(
         ranges: [HTTPByteRange], map: HLSBridgeSeekMap, headers: [String: String], track: String,
-        recoveryScope: RecoveryRangeScope?, recoveryTraceID: String?
-    ) async -> Bool {
+        recoveryScope: RecoveryRangeScope?, recoveryTraceID: String?) async -> Bool {
         guard !map.sourceURLs.isEmpty else { return false }
         var didWarm = false
         for range in ranges {
@@ -4426,8 +4016,7 @@ private struct HLSBridgeSeekPlanner: Sendable {
                 }
                 let onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)? = {
                     source, sourceURL, count, _ in
-                    recoveryScope?.event(
-                        ticket, "rangeComplete",
+                    recoveryScope?.event(ticket, "rangeComplete",
                         source: source == .cache ? "cache" : source == .pending ? "joined" : "network", bytes: count,
                         host: sourceURL.host)
                 }
@@ -4459,418 +4048,106 @@ private struct HLSBridgeSeekPlanner: Sendable {
     }
 }
 
-nonisolated private final class LocalLiveHLSProxy: @unchecked Sendable {
-    let playlistURL: URL
-    private let sourcePlaylistURL: URL
-    nonisolated(unsafe) private var headers: [String: String]
-    private let metricsID: String?
-    private let listener: NWListener
-    private let queue: DispatchQueue
-    nonisolated(unsafe) private var segmentRoutes: [String: URL] = [:]
-    nonisolated(unsafe) private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
-    nonisolated(unsafe) private var isStarted = false
-    nonisolated(unsafe) private var isClosed = false
-    private init(port: UInt16, sourcePlaylistURL: URL, headers: [String: String], metricsID: String?) throws {
-        guard let endpointPort = NWEndpoint.Port(rawValue: port), let baseURL = URL(string: "http://127.0.0.1:\(port)")
-        else { throw PlayerEngineError.unsupportedMedia }
-        self.playlistURL = baseURL.appendingPathComponent("live.m3u8")
-        self.sourcePlaylistURL = sourcePlaylistURL
-        self.headers = headers
-        self.metricsID = metricsID
-        self.listener = try NWListener(using: Self.listenerParameters(), on: endpointPort)
-        self.queue = DispatchQueue(label: "cc.bili.live-hls.\(port)", qos: .userInitiated)
-    }
-    deinit {
-        listener.cancel()
-        activeConnections.values.forEach { $0.cancel() }
-    }
-    nonisolated func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.isClosed = true
-            self.isStarted = false
-            self.segmentRoutes.removeAll(keepingCapacity: false)
-            self.listener.cancel()
-            self.activeConnections.values.forEach { $0.cancel() }
-            self.activeConnections.removeAll(keepingCapacity: false)
-        }
-    }
-    static func make(playlistURL: URL, headers: [String: String], metricsID: String?) async throws -> LocalLiveHLSProxy
-    {
-        var lastError: Error?
-        for _ in 0..<24 {
-            let port = UInt16.random(in: 49152...61000)
-            do {
-                let proxy = try LocalLiveHLSProxy(
-                    port: port, sourcePlaylistURL: playlistURL, headers: headers, metricsID: metricsID)
-                try await proxy.start()
-                PlayerMetricsLog.logger.info(
-                    "directLiveHLSProxyReady url=\(proxy.playlistURL.absoluteString, privacy: .public)")
-                return proxy
-            } catch { lastError = error }
-        }
-        throw lastError ?? PlayerEngineError.unsupportedMedia
-    }
-    private func start() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            queue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
-                    return
-                }
-                guard !self.isStarted else {
-                    continuation.resume()
-                    return
-                }
-                self.isStarted = true
-                let resumeGate = HLSContinuationResumeGate()
-                self.listener.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready:
-                        guard resumeGate.claim() else { return }
-                        continuation.resume()
-                    case .failed(let error):
-                        guard resumeGate.claim() else { return }
-                        continuation.resume(throwing: error)
-                    case .cancelled: break
-                    default: break
-                    }
-                }
-                self.listener.newConnectionHandler = { [weak self] connection in self?.handleConnection(connection) }
-                self.listener.start(queue: self.queue)
-            }
-        }
-    }
-    private func handleConnection(_ connection: NWConnection) {
-        guard !isClosed else {
-            connection.cancel()
-            return
-        }
-        guard Self.allowsConnectionEndpoint(connection.endpoint) else {
-            PlayerMetricsLog.logger.error(
-                "directLiveHLSRejectedNonLoopback endpoint=\(String(describing: connection.endpoint), privacy: .private)"
-            )
-            connection.cancel()
-            return
-        }
-        let identifier = ObjectIdentifier(connection)
-        activeConnections[identifier] = connection
-        connection.stateUpdateHandler = { [weak self] state in
-            switch state {
-            case .cancelled, .failed: self?.queue.async { [weak self] in self?.activeConnections[identifier] = nil }
-            default: break
-            }
-        }
-        connection.start(queue: queue)
-        receiveRequest(from: connection, accumulatedData: Data())
-    }
-    private func receiveRequest(from connection: NWConnection, accumulatedData: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) {
-            [weak self] data, _, isComplete, error in
-            guard let self else {
-                connection.cancel()
-                return
-            }
-            if error != nil {
-                connection.cancel()
-                return
-            }
-            var requestData = accumulatedData
-            if let data { requestData.append(data) }
-            if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
-                let singleRequestData = Data(requestData[..<headerEndRange.upperBound])
-                let trailingData = Data(requestData[headerEndRange.upperBound...])
-                self.respond(to: connection, requestData: singleRequestData, trailingData: trailingData)
-            } else if isComplete && requestData.isEmpty {
-                connection.cancel()
-            } else if isComplete || requestData.count > 64 * 1024 {
-                self.sendError(400, reason: "Bad Request", to: connection)
-            } else { self.receiveRequest(from: connection, accumulatedData: requestData) }
-        }
-    }
-    private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
-        guard isConnectionActive(ObjectIdentifier(connection)) else {
-            connection.cancel()
-            return
-        }
-        if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
-            let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
-            let remainingData = Data(bufferedData[headerEndRange.upperBound...])
-            respond(to: connection, requestData: singleRequestData, trailingData: remainingData)
-            return
-        }
-        receiveRequest(from: connection, accumulatedData: bufferedData)
-    }
-    private func respond(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
-        let connectionID = ObjectIdentifier(connection)
-        guard let request = HLSProxyRequest(data: requestData) else {
-            sendError(400, reason: "Bad Request", to: connection)
-            return
-        }
-        guard request.method == "GET" || request.method == "HEAD" else {
-            sendError(405, reason: "Method Not Allowed", to: connection)
-            return
-        }
-        if request.path == "/live.m3u8" {
-            Task.detached(priority: .userInitiated) { [headers, sourcePlaylistURL, playlistURL, metricsID] in
-                do {
-                    let start = CACurrentMediaTime()
-                    let (playlistData, routes) = try await Self.fetchRewrittenPlaylist(
-                        sourcePlaylistURL, headers: headers, localPlaylistURL: playlistURL)
-                    self.queue.async {
-                        guard self.isConnectionActive(connectionID) else { return }
-                        self.segmentRoutes.merge(routes) { _, new in new }
-                        self.sendData(
-                            playlistData, contentType: "application/vnd.apple.mpegurl", request: request,
-                            to: connection, closesConnection: request.shouldCloseConnection, trailingData: trailingData)
-                    }
-                    PlayerMetricsLog.logger.info(
-                        "directLiveHLSPlaylistProxy segments=\(routes.count, privacy: .public) elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: start), format: .fixed(precision: 1), privacy: .public)"
-                    )
-                    if let metricsID {
-                        await PlayerMetricsLog.record(
-                            .network, metricsID: metricsID, message: "live playlist \(routes.count) segments")
-                    }
-                } catch {
-                    PlayerMetricsLog.logger.error(
-                        "directLiveHLSPlaylistProxyFailed error=\(error.localizedDescription, privacy: .public)")
-                    self.queue.async {
-                        guard self.isConnectionActive(connectionID) else { return }
-                        self.sendError(502, reason: "Bad Gateway", to: connection)
-                    }
-                }
-            }
-            return
-        }
-        guard let remoteURL = segmentRoutes[request.path] else {
-            PlayerMetricsLog.logger.error("directLiveHLSSegmentMiss path=\(request.path, privacy: .public)")
-            sendError(404, reason: "Not Found", to: connection)
-            return
-        }
-        Task.detached(priority: .userInitiated) { [headers, metricsID] in
-            do {
-                let start = CACurrentMediaTime()
-                let (data, contentType) = try await Self.fetchSegment(remoteURL, headers: headers)
-                let responseData: Data
-                let servedRange: HTTPByteRange?
-                if let range = request.range?.clamped(toLength: Int64(data.count)),
-                    let lowerBound = Int(exactly: range.start),
-                    let upperBoundInclusive = Int(exactly: range.endInclusive), lowerBound >= 0,
-                    upperBoundInclusive < data.count
-                {
-                    responseData = data.subdata(in: lowerBound..<(upperBoundInclusive + 1))
-                    servedRange = range
-                } else {
-                    responseData = data
-                    servedRange = nil
-                }
-                self.queue.async {
-                    guard self.isConnectionActive(connectionID) else { return }
-                    self.sendData(
-                        responseData, contentType: contentType, request: request, totalLength: Int64(data.count),
-                        servedRange: servedRange, to: connection, closesConnection: request.shouldCloseConnection,
-                        trailingData: trailingData)
-                }
-                PlayerMetricsLog.logger.info(
-                    "directLiveHLSSegmentProxy bytes=\(data.count, privacy: .public) elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: start), format: .fixed(precision: 1), privacy: .public)"
-                )
-                if let metricsID {
-                    await PlayerMetricsLog.record(
-                        .network, metricsID: metricsID, message: "live segment \(data.count / 1024)KB")
-                }
-            } catch {
-                PlayerMetricsLog.logger.error(
-                    "directLiveHLSSegmentProxyFailed url=\(remoteURL.absoluteString, privacy: .private) error=\(error.localizedDescription, privacy: .public)"
-                )
-                self.queue.async {
-                    guard self.isConnectionActive(connectionID) else { return }
-                    self.sendError(502, reason: "Bad Gateway", to: connection)
-                }
-            }
-        }
-    }
-    private static func fetchRewrittenPlaylist(_ url: URL, headers: [String: String], localPlaylistURL: URL)
-        async throws -> (Data, [String: URL])
-    {
-        let data = try await fetchRemoteData(url, headers: headers, timeoutInterval: 8)
-        guard let playlist = String(data: data, encoding: .utf8) else { throw PlayerEngineError.unsupportedMedia }
-        var routes: [String: URL] = [:]
-        var hasIndependentSegments = false
-        var hasPlaylistType = false
-        var hasEndList = false
-        let lines = playlist.components(separatedBy: .newlines)
-        var rewrittenLines = lines.compactMap { line -> String? in
-            let trimmedLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedLine.hasPrefix("#EXT-X-INDEPENDENT-SEGMENTS") {
-                hasIndependentSegments = true
-            } else if trimmedLine.hasPrefix("#EXT-X-PLAYLIST-TYPE") {
-                hasPlaylistType = true
-            } else if trimmedLine.hasPrefix("#EXT-X-ENDLIST") { hasEndList = true }
-            guard !trimmedLine.isEmpty, !trimmedLine.hasPrefix("#") else { return line }
-            guard let remoteURL = URL(string: trimmedLine, relativeTo: url)?.absoluteURL else { return line }
-            let routePath = liveSegmentPath(for: remoteURL)
-            routes[routePath] = remoteURL
-            return URL(string: routePath, relativeTo: localPlaylistURL)?.absoluteString ?? line
-        }
-        if !hasIndependentSegments,
-            let insertionIndex = rewrittenLines.firstIndex(where: {
-                !$0.hasPrefix("#EXTM3U") && !$0.hasPrefix("#EXT-X-VERSION")
-            })
-        { rewrittenLines.insert("#EXT-X-INDEPENDENT-SEGMENTS", at: insertionIndex) }
-        if !hasPlaylistType, !hasEndList,
-            let insertionIndex = rewrittenLines.firstIndex(where: { $0.hasPrefix("#EXT-X-MEDIA-SEQUENCE") })
-        { rewrittenLines.insert("#EXT-X-PLAYLIST-TYPE:EVENT", at: insertionIndex) }
-        if rewrittenLines.last?.isEmpty != true { rewrittenLines.append("") }
-        return (Data(rewrittenLines.joined(separator: "\n").utf8), routes)
-    }
-    private static func fetchSegment(_ url: URL, headers: [String: String]) async throws -> (Data, String) {
-        let data = try await fetchRemoteData(url, headers: headers, timeoutInterval: 12)
-        let contentType =
-            url.pathExtension.localizedCaseInsensitiveCompare("m4s") == .orderedSame
-            ? "video/iso.segment" : "video/mp2t"
-        return (data, contentType)
-    }
-    fileprivate nonisolated static func listenerParameters() throws -> NWParameters {
-        try HLSLoopbackEndpointPolicy.tcpListenerParameters()
-    }
-    fileprivate nonisolated static func allowsConnectionEndpoint(_ endpoint: NWEndpoint) -> Bool {
-        HLSLoopbackEndpointPolicy.allows(endpoint)
-    }
-    private static func fetchRemoteData(_ url: URL, headers: [String: String], timeoutInterval: TimeInterval)
-        async throws -> Data
-    {
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.timeoutInterval = timeoutInterval
-        request.networkServiceType = .video
-        headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-        let (data, response) = try await BiliNetworkRetry.data(
-            sessionProvider: { BiliPlaybackNetworkSessionPool.shared.playbackDataSessionLease() }, request: request,
-            policy: .playbackShortResource)
-        if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
-            throw PlayerEngineError.unsupportedMedia
-        }
-        return data
-    }
-    private static func liveSegmentPath(for url: URL) -> String {
-        let filename = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !filename.isEmpty,
-            let encodedFilename = filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
-        { return "/live-segment/\(encodedFilename)" }
-        return "/live-segment/\(abs(url.absoluteString.hashValue)).ts"
-    }
-    private func sendData(
-        _ data: Data, contentType: String, request: HLSProxyRequest, totalLength: Int64? = nil,
-        servedRange: HTTPByteRange? = nil, to connection: NWConnection, closesConnection: Bool = true,
-        trailingData: Data = Data()
-    ) {
-        let body = request.method == "HEAD" ? Data() : data
-        var headers = [
-            "Content-Type": contentType, "Content-Length": "\(data.count)", "Accept-Ranges": "bytes",
-            "Cache-Control": request.path.hasSuffix(".m3u8") ? "no-cache" : "public, max-age=15",
-            "Connection": closesConnection ? "close" : "keep-alive",
-        ]
-        let statusLine: String
-        if let servedRange, let totalLength {
-            statusLine = "HTTP/1.1 206 Partial Content"
-            headers["Content-Range"] = "bytes \(servedRange.start)-\(servedRange.endInclusive)/\(totalLength)"
-        } else { statusLine = "HTTP/1.1 200 OK" }
-        sendResponse(
-            statusLine: statusLine, headers: headers, body: body, to: connection, closesConnection: closesConnection,
-            trailingData: trailingData)
-    }
-    private func sendError(_ statusCode: Int, reason: String, to connection: NWConnection) {
-        let body = Data(reason.utf8)
-        sendResponse(
-            statusLine: "HTTP/1.1 \(statusCode) \(reason)",
-            headers: [
-                "Content-Type": "text/plain; charset=utf-8", "Content-Length": "\(body.count)", "Connection": "close",
-            ], body: body, to: connection)
-    }
-    private func sendResponse(
-        statusLine: String, headers: [String: String], body: Data, to connection: NWConnection,
-        closesConnection: Bool = true, trailingData: Data = Data()
-    ) {
-        let headerText =
-            ([statusLine] + headers.map { "\($0.key): \($0.value)" }).joined(separator: "\r\n") + "\r\n\r\n"
-        var response = Data(headerText.utf8)
-        response.append(body)
-        connection.send(
-            content: response,
-            completion: .contentProcessed { [weak self] error in
-                guard error == nil, !closesConnection, let self else {
-                    connection.cancel()
-                    return
-                }
-                self.continueReceiving(from: connection, bufferedData: trailingData)
-            })
-    }
-    private func isConnectionActive(_ identifier: ObjectIdentifier) -> Bool {
-        !isClosed && activeConnections[identifier] != nil
-    }
-}
-
 #if DEBUG
     enum LocalLiveHLSProxyTesting {
         nonisolated static func listenerRequiredLocalEndpoint() throws -> NWEndpoint? {
-            try LocalLiveHLSProxy.listenerParameters().requiredLocalEndpoint
+            try HLSLoopbackEndpointPolicy.tcpListenerParameters().requiredLocalEndpoint
         }
         nonisolated static func allowsConnectionEndpoint(_ endpoint: NWEndpoint) -> Bool {
-            LocalLiveHLSProxy.allowsConnectionEndpoint(endpoint)
+            HLSLoopbackEndpointPolicy.allows(endpoint)
         }
     }
 #endif
 
+nonisolated private struct HLSTimedCache<Value: Sendable>: Sendable {
+    struct Entry: Sendable {
+        var value: Value
+        var date: Date
+    }
+    let ttl: TimeInterval
+    let maxCount: Int
+    private(set) var entries: [String: Entry] = [:]
+    mutating func value(for key: String, touch: Bool = true, onEvict: ((Value) -> Void)? = nil) -> Value? {
+        trimExpired(onEvict: onEvict)
+        guard var entry = entries[key] else { return nil }
+        if touch {
+            entry.date = Date()
+            entries[key] = entry
+        }
+        return entry.value
+    }
+    mutating func removeValue(forKey key: String) -> Value? { entries.removeValue(forKey: key)?.value }
+    mutating func insert(_ value: Value, for key: String, date: Date = Date(), onEvict: ((Value) -> Void)? = nil) {
+        entries[key] = Entry(value: value, date: date)
+        trimIfNeeded(onEvict: onEvict)
+    }
+    mutating func removeAll(onEvict: ((Value) -> Void)? = nil) {
+        if let onEvict { entries.values.forEach { onEvict($0.value) } }
+        entries.removeAll()
+    }
+    mutating func trimExpired(onEvict: ((Value) -> Void)? = nil) {
+        let expiry = Date().addingTimeInterval(-ttl)
+        for (key, entry) in entries where entry.date < expiry {
+            if let removed = entries.removeValue(forKey: key) { onEvict?(removed.value) }
+        }
+    }
+    mutating func trimIfNeeded(onEvict: ((Value) -> Void)? = nil) {
+        trimExpired(onEvict: onEvict)
+        guard entries.count > maxCount else { return }
+        let keptKeys = Set(entries.sorted { $0.value.date > $1.value.date }.prefix(maxCount).map(\.key))
+        for key in Array(entries.keys) where !keptKeys.contains(key) {
+            if let removed = entries.removeValue(forKey: key) { onEvict?(removed.value) }
+        }
+    }
+    static func keyMatches(_ key: String, mediaURLs: Set<String>) -> Bool {
+        mediaURLs.contains { key.contains($0) }
+    }
+}
+
 private actor HLSRenditionCache {
     static let shared = HLSRenditionCache()
-    enum State: String, Sendable {
-        case hit
-        case disk
-        case pending
-        case miss
+    enum State: String, Sendable { case hit, disk, pending, miss }
+    private struct PersistedEntry: Codable, Sendable {
+        let date: Date
+        let rendition: HLSRendition
+    }
+    private struct PendingBuild {
+        let id = UUID()
+        let task: Task<HLSRendition, Error>
     }
     private let ttl: TimeInterval = 8 * 60
-    private let maxCount = 48
     private let maxDiskCount = 96
     private let fileManager = FileManager.default
     private let rootURL: URL
-    private var cache: [String: Entry] = [:]
+    private var memory = HLSTimedCache<HLSRendition>(ttl: 8 * 60, maxCount: 48)
     private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
     private var pendingBuilds: [String: PendingBuild] = [:]
     private var storeCountSinceDiskTrim = 0
     private var diskTrimTask: Task<Void, Never>?
     init() {
         rootURL = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(
-            "HLSRenditionCache", isDirectory: true)
+            "HLSRenditionCache-v2", isDirectory: true)
     }
     func cachedOrBuild(for key: String, builder: @escaping @Sendable () async throws -> HLSRendition) async throws -> (
-        rendition: HLSRendition, state: State
-    ) {
-        trimExpired()
-        if let entry = cache[key] {
-            cache[key] = Entry(rendition: entry.rendition, date: Date())
-            return (entry.rendition, .hit)
-        }
-        if let entry = loadPersistedEntry(for: key) {
-            cache[key] = entry
-            trimIfNeeded()
-            return (entry.rendition, .disk)
+        rendition: HLSRendition, state: State) {
+        if let hit = memory.value(for: key) { return (hit, .hit) }
+        if let persisted = loadPersistedEntry(for: key) {
+            memory.insert(persisted.rendition, for: key, date: persisted.date)
+            return (persisted.rendition, .disk)
         }
         if let pendingBuild = pendingBuilds[key] {
             do {
-                let rendition = try await HLSCachePendingWaiter.value(
-                    of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds)
-                return (rendition, .pending)
+                return (try await HLSCachePendingWaiter.value(
+                        of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds), .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
                 let rescueTask = Task.detached(priority: .userInitiated) { try await builder() }
                 let (rendition, rescued) = try await HLSCachePendingWaiter.race(
                     existing: pendingBuild.task, rescue: rescueTask)
                 if rescued {
                     if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-                    let entry = Entry(rendition: rendition, date: Date())
-                    cache[key] = entry
-                    storePersistedEntry(entry, for: key)
-                    trimIfNeeded()
+                    let now = Date()
+                    memory.insert(rendition, for: key, date: now)
+                    storePersistedEntry(PersistedEntry(date: now, rendition: rendition), for: key)
                     return (rendition, .miss)
                 }
                 return (rendition, .pending)
@@ -4884,9 +4161,9 @@ private actor HLSRenditionCache {
         do {
             let rendition = try await pendingBuild.task.value
             pendingBuilds[key] = nil
-            cache[key] = Entry(rendition: rendition, date: Date())
-            storePersistedEntry(Entry(rendition: rendition, date: Date()), for: key)
-            trimIfNeeded()
+            let now = Date()
+            memory.insert(rendition, for: key, date: now)
+            storePersistedEntry(PersistedEntry(date: now, rendition: rendition), for: key)
             return (rendition, .miss)
         } catch {
             pendingBuilds[key] = nil
@@ -4896,96 +4173,68 @@ private actor HLSRenditionCache {
     func removeAll() {
         pendingBuilds.values.forEach { $0.task.cancel() }
         pendingBuilds.removeAll()
-        cache.removeAll()
+        memory.removeAll()
         try? fileManager.removeItem(at: rootURL)
     }
     func removeAll(containingAny mediaURLs: Set<String>) {
         guard !mediaURLs.isEmpty else { return }
-        let keys = Set(cache.keys).union(pendingBuilds.keys).filter { Self.key($0, containsAny: mediaURLs) }
+        let keys = Set(memory.entries.keys).union(pendingBuilds.keys).filter {
+            HLSTimedCache<HLSRendition>.keyMatches($0, mediaURLs: mediaURLs)
+        }
         for key in keys {
             pendingBuilds.removeValue(forKey: key)?.task.cancel()
-            cache[key] = nil
+            _ = memory.removeValue(forKey: key)
             try? fileManager.removeItem(at: cacheFileURL(for: key))
         }
         guard let files = try? fileManager.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil) else {
-            return
-        }
+            return }
         for fileURL in files {
             guard let data = try? Data(contentsOf: fileURL),
-                let entry = try? JSONDecoder().decode(PersistedEntry.self, from: data)
-            else { continue }
-            let sourceURLs = Set([entry.rendition.sourceURL] + entry.rendition.fallbackSourceURLs)
+                let entry = try? JSONDecoder().decode(PersistedEntry.self, from: data) else { continue }
+            let sourceURLs = Set(([entry.rendition.sourceURL] + entry.rendition.fallbackSourceURLs)
+                .map(\.absoluteString))
             if !sourceURLs.isDisjoint(with: mediaURLs) { try? fileManager.removeItem(at: fileURL) }
         }
     }
-    private nonisolated static func key(_ key: String, containsAny mediaURLs: Set<String>) -> Bool {
-        mediaURLs.contains { key.contains($0) }
-    }
-    private func trimExpired() {
-        let expiry = Date().addingTimeInterval(-ttl)
-        cache = cache.filter { $0.value.date >= expiry }
-    }
-    private func trimIfNeeded() {
-        trimExpired()
-        guard cache.count > maxCount else { return }
-        let keptKeys = Set(cache.sorted { $0.value.date > $1.value.date }.prefix(maxCount).map(\.key))
-        cache = cache.filter { keptKeys.contains($0.key) }
-    }
-    private struct Entry {
-        let rendition: HLSRendition
-        let date: Date
-    }
-    private func loadPersistedEntry(for key: String) -> Entry? {
+    private func loadPersistedEntry(for key: String) -> PersistedEntry? {
         let fileURL = cacheFileURL(for: key)
         guard fileManager.fileExists(atPath: fileURL.path), let data = try? Data(contentsOf: fileURL),
-            let persisted = try? JSONDecoder().decode(PersistedEntry.self, from: data)
-        else { return nil }
-        guard persisted.date >= Date().addingTimeInterval(-ttl), let rendition = persisted.rendition.makeRendition()
-        else {
+            let persisted = try? JSONDecoder().decode(PersistedEntry.self, from: data) else { return nil }
+        guard persisted.date >= Date().addingTimeInterval(-ttl) else {
             try? fileManager.removeItem(at: fileURL)
             return nil
         }
         try? fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
-        return Entry(rendition: rendition, date: persisted.date)
+        return persisted
     }
-    private func storePersistedEntry(_ entry: Entry, for key: String) {
-        guard let persisted = PersistedEntry(entry: entry) else { return }
+    private func storePersistedEntry(_ persisted: PersistedEntry, for key: String) {
         let fileURL = cacheFileURL(for: key)
         Task.detached(priority: .utility) {
             do {
                 try FileManager.default.createDirectory(
                     at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let data = try JSONEncoder().encode(persisted)
-                try data.write(to: fileURL, options: .atomic)
+                try JSONEncoder().encode(persisted).write(to: fileURL, options: .atomic)
             } catch {}
         }
-        scheduleDiskTrimIfNeeded()
-    }
-    private func scheduleDiskTrimIfNeeded() {
         storeCountSinceDiskTrim += 1
         guard diskTrimTask == nil, storeCountSinceDiskTrim >= 16 else { return }
         let actor = self
         diskTrimTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            await actor.trimDiskIfNeeded()
-            await actor.completeDiskTrim()
+            await actor.trimDiskAndResetCounter()
         }
     }
-    private func completeDiskTrim() {
-        diskTrimTask = nil
-        storeCountSinceDiskTrim = 0
-    }
-    private func trimDiskIfNeeded() {
-        guard
-            let files = try? fileManager.contentsOfDirectory(
-                at: rootURL, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])
-        else { return }
+    private func trimDiskAndResetCounter() {
+        defer {
+            diskTrimTask = nil
+            storeCountSinceDiskTrim = 0
+        }
+        guard let files = try? fileManager.contentsOfDirectory(
+                at: rootURL, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
         let expiry = Date().addingTimeInterval(-ttl)
-        let entries = files.compactMap { url -> (url: URL, date: Date, size: Int64)? in
-            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
-                return nil
-            }
-            return (url, values.contentModificationDate ?? .distantPast, Int64(values.fileSize ?? 0))
+        let entries = files.compactMap { url -> (url: URL, date: Date)? in
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]) else { return nil }
+            return (url, values.contentModificationDate ?? .distantPast)
         }
         for entry in entries where entry.date < expiry { try? fileManager.removeItem(at: entry.url) }
         let retained = entries.filter { $0.date >= expiry }
@@ -4998,129 +4247,8 @@ private actor HLSRenditionCache {
         rootURL.appendingPathComponent("\(Self.stableCacheHash(key)).json")
     }
     private nonisolated static func stableCacheHash(_ string: String) -> String {
-        let basis: UInt64 = 14_695_981_039_346_656_037
-        let prime: UInt64 = 1_099_511_628_211
-        let value = string.utf8.reduce(basis) { partial, byte in (partial ^ UInt64(byte)) &* prime }
+        let value = string.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
         return String(value, radix: 16)
-    }
-    private struct PersistedEntry: Codable {
-        let date: Date
-        let rendition: PersistedRendition
-        init?(entry: Entry) {
-            guard let rendition = PersistedRendition(rendition: entry.rendition) else { return nil }
-            self.date = entry.date
-            self.rendition = rendition
-        }
-    }
-    private struct PersistedRendition: Codable {
-        let sourceURL: String
-        let fallbackSourceURLs: [String]
-        let mediaType: String
-        let quality: Int?
-        let initialization: PersistedRange
-        let initializationData: Data?
-        let references: [PersistedReference]
-        let targetDuration: TimeInterval
-        let bandwidth: Int
-        let codec: String
-        let mediaTimeOffset: TimeInterval
-        let baseMediaDecodeTimeOffsetTicks: UInt64
-        let dynamicRange: String
-        let dolbyVisionConfiguration: PersistedDolbyVisionConfiguration?
-        let videoColorInformation: VideoColorInformation?
-        let hlsBaseLayerCodec: String?
-        let dimensionsWidth, dimensionsHeight, frameRate: Double?
-        init?(rendition: HLSRendition) {
-            self.sourceURL = rendition.sourceURL.absoluteString
-            self.fallbackSourceURLs = rendition.fallbackSourceURLs.map(\.absoluteString)
-            self.mediaType = rendition.mediaType.logLabel
-            self.quality = rendition.quality
-            self.initialization = PersistedRange(range: rendition.initialization)
-            self.initializationData = rendition.initializationData
-            self.references = rendition.references.map(PersistedReference.init(reference:))
-            self.targetDuration = rendition.targetDuration
-            self.bandwidth = rendition.bandwidth
-            self.codec = rendition.codec
-            self.mediaTimeOffset = rendition.mediaTimeOffset
-            self.baseMediaDecodeTimeOffsetTicks = rendition.baseMediaDecodeTimeOffsetTicks
-            self.dynamicRange = rendition.dynamicRange.rawValue
-            self.dolbyVisionConfiguration = rendition.dolbyVisionConfiguration.map(
-                PersistedDolbyVisionConfiguration.init(configuration:))
-            self.videoColorInformation = rendition.videoColorInformation
-            self.hlsBaseLayerCodec = rendition.hlsBaseLayerCodec
-            self.dimensionsWidth = rendition.dimensions.map { Double($0.width) }
-            self.dimensionsHeight = rendition.dimensions.map { Double($0.height) }
-            self.frameRate = rendition.frameRate
-        }
-        func makeRendition() -> HLSRendition? {
-            guard let sourceURL = URL(string: sourceURL) else { return nil }
-            let resolvedMediaType: HLSBridgeTrack.MediaType = mediaType == "audio" ? .audio : .video
-            let dimensions: CGSize?
-            if let dimensionsWidth, let dimensionsHeight, dimensionsWidth > 0, dimensionsHeight > 0 {
-                dimensions = CGSize(width: dimensionsWidth, height: dimensionsHeight)
-            } else { dimensions = nil }
-            return HLSRendition(
-                sourceURL: sourceURL, fallbackSourceURLs: fallbackSourceURLs.compactMap(URL.init(string:)),
-                mediaType: resolvedMediaType, quality: quality, initialization: initialization.makeRange(),
-                initializationData: initializationData, references: references.map(\.makeReference),
-                targetDuration: targetDuration, bandwidth: bandwidth, codec: codec, mediaTimeOffset: mediaTimeOffset,
-                baseMediaDecodeTimeOffsetTicks: baseMediaDecodeTimeOffsetTicks,
-                dynamicRange: BiliVideoDynamicRange(rawValue: dynamicRange) ?? .sdr,
-                dolbyVisionConfiguration: dolbyVisionConfiguration?.makeConfiguration(),
-                videoColorInformation: videoColorInformation, hlsBaseLayerCodec: hlsBaseLayerCodec,
-                dimensions: dimensions, frameRate: frameRate)
-        }
-    }
-    private struct PersistedDolbyVisionConfiguration: Codable {
-        let boxType: String
-        let profile, level: Int
-        let rpuPresent, enhancementLayerPresent, baseLayerPresent: Bool
-        let baseLayerSignalCompatibilityID: Int
-        init(configuration: DolbyVisionCodecConfiguration) {
-            self.boxType = configuration.boxType
-            self.profile = configuration.profile
-            self.level = configuration.level
-            self.rpuPresent = configuration.rpuPresent
-            self.enhancementLayerPresent = configuration.enhancementLayerPresent
-            self.baseLayerPresent = configuration.baseLayerPresent
-            self.baseLayerSignalCompatibilityID = configuration.baseLayerSignalCompatibilityID
-        }
-        func makeConfiguration() -> DolbyVisionCodecConfiguration {
-            DolbyVisionCodecConfiguration(
-                boxType: boxType, profile: profile, level: level, rpuPresent: rpuPresent,
-                enhancementLayerPresent: enhancementLayerPresent, baseLayerPresent: baseLayerPresent,
-                baseLayerSignalCompatibilityID: baseLayerSignalCompatibilityID)
-        }
-    }
-    private struct PersistedRange: Codable {
-        let start, endInclusive: Int64
-        init(range: HTTPByteRange) {
-            self.start = range.start
-            self.endInclusive = range.endInclusive
-        }
-        func makeRange() -> HTTPByteRange { HTTPByteRange(start: start, endInclusive: endInclusive) }
-    }
-    private struct PersistedReference: Codable {
-        let range: PersistedRange
-        let duration, startTime: TimeInterval
-        let startTimeTicks: UInt64
-        let timescale: UInt32
-        init(reference: SIDXParser.Reference) {
-            self.range = PersistedRange(range: reference.range)
-            self.duration = reference.duration
-            self.startTime = reference.startTime
-            self.startTimeTicks = reference.startTimeTicks
-            self.timescale = reference.timescale
-        }
-        var makeReference: SIDXParser.Reference {
-            SIDXParser.Reference(
-                range: range.makeRange(), duration: duration, startTime: startTime, startTimeTicks: startTimeTicks,
-                timescale: timescale)
-        }
-    }
-    private struct PendingBuild {
-        let id = UUID()
-        let task: Task<HLSRendition, Error>
     }
 }
 
@@ -5136,8 +4264,7 @@ nonisolated private final class PendingWaiterState<T: Sendable>: @unchecked Send
         if let result = finishedResult {
             lock.unlock()
             continuation.resume(with: result)
-            return
-        }
+            return }
         self.continuation = continuation
         lock.unlock()
     }
@@ -5210,8 +4337,7 @@ nonisolated enum HLSCachePendingWaiter {
     /// 当既有 `pending` 任务超过等待阈值时，并发发起高优救援任务并立刻返回最先成功者，
     /// 绝不等待慢的 `existing.value` 结束。
     static func race<T: Sendable>(existing: Task<T, Error>, rescue: Task<T, Error>) async throws -> (
-        value: T, rescued: Bool
-    ) {
+        value: T, rescued: Bool) {
         try Task.checkCancellation()
         let state = PendingWaiterState<(value: T, rescued: Bool)>(expectedFailureCount: 2)
         let existingWatcher = Task.detached(priority: .userInitiated) {
@@ -5239,38 +4365,28 @@ nonisolated enum HLSCachePendingWaiter {
 
 private actor HLSBridgeRoutePlanCache {
     static let shared = HLSBridgeRoutePlanCache()
-    enum State: String, Sendable {
-        case hit
-        case pending
-        case miss
-        case skippedPending
+    enum State: String, Sendable { case hit, pending, miss, skippedPending }
+    private struct PendingBuild {
+        let id = UUID()
+        let task: Task<HLSBridgeRoutePlan, Error>
     }
-    private let ttl: TimeInterval = 3 * 60
-    private let maxCount = 12
     private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
-    private var cache: [String: Entry] = [:]
+    private var memory = HLSTimedCache<HLSBridgeRoutePlan>(ttl: 3 * 60, maxCount: 12)
     private var pendingBuilds: [String: PendingBuild] = [:]
     func cachedOrBuild(for key: String, builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan) async throws
-        -> (plan: HLSBridgeRoutePlan, state: State)
-    {
-        trimExpired()
-        if let entry = cache[key] {
-            cache[key] = Entry(plan: entry.plan, date: Date())
-            return (entry.plan, .hit)
-        }
+        -> (plan: HLSBridgeRoutePlan, state: State) {
+        if let hit = memory.value(for: key) { return (hit, .hit) }
         if let pendingBuild = pendingBuilds[key] {
             do {
-                let plan = try await HLSCachePendingWaiter.value(
-                    of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds)
-                return (plan, .pending)
+                return (try await HLSCachePendingWaiter.value(
+                        of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds), .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
                 let rescueTask = Task.detached(priority: .userInitiated) { try await builder() }
                 let (plan, rescued) = try await HLSCachePendingWaiter.race(
                     existing: pendingBuild.task, rescue: rescueTask)
                 if rescued {
                     if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-                    cache[key] = Entry(plan: plan, date: Date())
-                    trimIfNeeded()
+                    memory.insert(plan, for: key)
                     return (plan, .skippedPending)
                 }
                 return (plan, .pending)
@@ -5284,8 +4400,7 @@ private actor HLSBridgeRoutePlanCache {
         do {
             let plan = try await pendingBuild.task.value
             pendingBuilds[key] = nil
-            cache[key] = Entry(plan: plan, date: Date())
-            trimIfNeeded()
+            memory.insert(plan, for: key)
             return (plan, .miss)
         } catch {
             pendingBuilds[key] = nil
@@ -5293,21 +4408,15 @@ private actor HLSBridgeRoutePlanCache {
         }
     }
     func prebuild(for key: String, builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan) async throws
-        -> State
-    {
-        trimExpired()
-        if let entry = cache[key] {
-            cache[key] = Entry(plan: entry.plan, date: Date())
-            return .hit
-        }
+        -> State {
+        if memory.value(for: key) != nil { return .hit }
         guard pendingBuilds[key] == nil else { return .skippedPending }
         let pendingBuild = PendingBuild(task: Task.detached(priority: .utility) { try await builder() })
         pendingBuilds[key] = pendingBuild
         do {
             let plan = try await pendingBuild.task.value
             if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-            cache[key] = Entry(plan: plan, date: Date())
-            trimIfNeeded()
+            memory.insert(plan, for: key)
             return .miss
         } catch {
             if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
@@ -5317,109 +4426,60 @@ private actor HLSBridgeRoutePlanCache {
     func removeAll() {
         pendingBuilds.values.forEach { $0.task.cancel() }
         pendingBuilds.removeAll()
-        cache.removeAll()
+        memory.removeAll()
     }
     func removeAll(containingAny mediaURLs: Set<String>) {
         guard !mediaURLs.isEmpty else { return }
-        let keys = Set(cache.keys).union(pendingBuilds.keys).filter { Self.key($0, containsAny: mediaURLs) }
-        for key in keys {
+        for key in Set(memory.entries.keys).union(pendingBuilds.keys)
+        where HLSTimedCache<HLSBridgeRoutePlan>.keyMatches(key, mediaURLs: mediaURLs) {
             pendingBuilds.removeValue(forKey: key)?.task.cancel()
-            cache[key] = nil
+            _ = memory.removeValue(forKey: key)
         }
-    }
-    private nonisolated static func key(_ key: String, containsAny mediaURLs: Set<String>) -> Bool {
-        mediaURLs.contains { key.contains($0) }
-    }
-    private func trimExpired() {
-        let expiry = Date().addingTimeInterval(-ttl)
-        cache = cache.filter { $0.value.date >= expiry }
-    }
-    private func trimIfNeeded() {
-        trimExpired()
-        guard cache.count > maxCount else { return }
-        let keptKeys = Set(cache.sorted { $0.value.date > $1.value.date }.prefix(maxCount).map(\.key))
-        cache = cache.filter { keptKeys.contains($0.key) }
-    }
-    private struct Entry {
-        let plan: HLSBridgeRoutePlan
-        let date: Date
-    }
-    private struct PendingBuild {
-        let id = UUID()
-        let task: Task<HLSBridgeRoutePlan, Error>
     }
 }
 
 private actor LocalHLSBridgeInstanceCache {
     static let shared = LocalHLSBridgeInstanceCache()
-    enum State: String, Sendable {
-        case hit
-        case pending
-        case miss
+    enum State: String, Sendable { case hit, pending, miss }
+    private struct PendingBuild {
+        let id = UUID()
+        let storesForReuse: Bool
+        let task: Task<LocalHLSBridge, Error>
     }
-    private let ttl: TimeInterval = 45
-    private let maxCount = 3
-    private var cache: [String: Entry] = [:]
+    private var memory = HLSTimedCache<LocalHLSBridge>(ttl: 45, maxCount: 3)
     private var pendingBuilds: [String: PendingBuild] = [:]
     func cachedOrBuild(
         for key: String, storesForReuse: Bool, builder: @escaping @Sendable () async throws -> LocalHLSBridge
     ) async throws -> (bridge: LocalHLSBridge, state: State) {
-        trimExpired()
+        memory.trimExpired { $0.stop() }
         if storesForReuse {
-            if let entry = cache[key] {
-                cache[key] = Entry(bridge: entry.bridge, date: Date())
-                return (entry.bridge, .hit)
-            }
-            if let pendingBuild = pendingBuilds[key] {
-                do {
-                    let bridge = try await pendingBuild.task.value
-                    if pendingBuilds[key]?.id == pendingBuild.id {
-                        pendingBuilds[key] = nil
-                        if pendingBuild.storesForReuse {
-                            cache[key] = Entry(bridge: bridge, date: Date())
-                            trimIfNeeded()
-                        }
-                    }
-                    return (bridge, .pending)
-                } catch {
-                    if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-                    throw error
-                }
-            }
-            let pendingBuild = PendingBuild(
-                storesForReuse: true, task: Task.detached(priority: .userInitiated) { try await builder() })
-            pendingBuilds[key] = pendingBuild
+            if let hit = memory.value(for: key) { return (hit, .hit) }
+        } else if let hit = memory.removeValue(forKey: key) { return (hit, .hit) }
+        if let pendingBuild = pendingBuilds[key] {
+            if !storesForReuse, pendingBuild.storesForReuse { pendingBuilds[key] = nil }
             do {
                 let bridge = try await pendingBuild.task.value
                 if pendingBuilds[key]?.id == pendingBuild.id {
                     pendingBuilds[key] = nil
-                    cache[key] = Entry(bridge: bridge, date: Date())
-                    trimIfNeeded()
+                    if storesForReuse, pendingBuild.storesForReuse {
+                        memory.insert(bridge, for: key) { $0.stop() }
+                    }
                 }
-                return (bridge, .miss)
+                return (bridge, .pending)
             } catch {
                 if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
                 throw error
             }
         }
-        if let entry = cache.removeValue(forKey: key) { return (entry.bridge, .hit) }
-        if let pendingBuild = pendingBuilds[key] {
-            if pendingBuild.storesForReuse { pendingBuilds[key] = nil }
-            do {
-                let bridge = try await pendingBuild.task.value
-                if !pendingBuild.storesForReuse, pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-                return (bridge, .pending)
-            } catch {
-                if !pendingBuild.storesForReuse, pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-                throw error
-            }
-        }
         let pendingBuild = PendingBuild(
-            storesForReuse: false, task: Task.detached(priority: .userInitiated) { try await builder() })
+            storesForReuse: storesForReuse, task: Task.detached(priority: .userInitiated) { try await builder() })
         pendingBuilds[key] = pendingBuild
         do {
             let bridge = try await pendingBuild.task.value
-            if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
+            if pendingBuilds[key]?.id == pendingBuild.id {
+                pendingBuilds[key] = nil
+                if storesForReuse { memory.insert(bridge, for: key) { $0.stop() } }
+            }
             return (bridge, .miss)
         } catch {
             if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
@@ -5429,40 +4489,15 @@ private actor LocalHLSBridgeInstanceCache {
     func removeAll() {
         pendingBuilds.values.forEach { $0.task.cancel() }
         pendingBuilds.removeAll()
-        cache.values.forEach { $0.bridge.stop() }
-        cache.removeAll()
+        memory.removeAll { $0.stop() }
     }
     func removeAll(containingAny mediaURLs: Set<String>) {
         guard !mediaURLs.isEmpty else { return }
-        let keys = Set(cache.keys).union(pendingBuilds.keys).filter { Self.key($0, containsAny: mediaURLs) }
-        for key in keys {
+        for key in Set(memory.entries.keys).union(pendingBuilds.keys)
+        where HLSTimedCache<LocalHLSBridge>.keyMatches(key, mediaURLs: mediaURLs) {
             pendingBuilds.removeValue(forKey: key)?.task.cancel()
-            cache.removeValue(forKey: key)?.bridge.stop()
+            memory.removeValue(forKey: key)?.stop()
         }
-    }
-    private nonisolated static func key(_ key: String, containsAny mediaURLs: Set<String>) -> Bool {
-        mediaURLs.contains { key.contains($0) }
-    }
-    private func trimExpired() {
-        let expiry = Date().addingTimeInterval(-ttl)
-        let expiredKeys = cache.filter { $0.value.date < expiry }.map(\.key)
-        for key in expiredKeys { cache.removeValue(forKey: key)?.bridge.stop() }
-    }
-    private func trimIfNeeded() {
-        trimExpired()
-        guard cache.count > maxCount else { return }
-        let keptKeys = Set(cache.sorted { $0.value.date > $1.value.date }.prefix(maxCount).map(\.key))
-        let removedKeys = cache.keys.filter { !keptKeys.contains($0) }
-        for key in removedKeys { cache.removeValue(forKey: key)?.bridge.stop() }
-    }
-    private struct Entry {
-        let bridge: LocalHLSBridge
-        let date: Date
-    }
-    private struct PendingBuild {
-        let id = UUID()
-        let storesForReuse: Bool
-        let task: Task<LocalHLSBridge, Error>
     }
 }
 
@@ -5512,8 +4547,7 @@ actor HLSSourcePreferenceCache {
                 to: demoteSessionAvoidedHosts(ordered, networkClass: networkClass), networkClass: networkClass)
         }
         guard let preferredURL = preferredURL(for: urls, networkClass: networkClass),
-            let preferredIndex = urls.firstIndex(of: preferredURL), preferredIndex > 0
-        else {
+            let preferredIndex = urls.firstIndex(of: preferredURL), preferredIndex > 0 else {
             return applyingCellularBiliTrafficCompatibility(
                 to: demoteSessionAvoidedHosts(urls, networkClass: networkClass), networkClass: networkClass)
         }
@@ -5523,18 +4557,15 @@ actor HLSSourcePreferenceCache {
         return applyingCellularBiliTrafficCompatibility(
             to: demoteSessionAvoidedHosts(reordered, networkClass: networkClass), networkClass: networkClass)
     }
-    private func applyingCellularBiliTrafficCompatibility(
-        to urls: [URL], networkClass: PlaybackEnvironment.NetworkClass
+    private func applyingCellularBiliTrafficCompatibility(to urls: [URL], networkClass: PlaybackEnvironment.NetworkClass
     ) -> [URL] {
         guard CellularBiliTrafficCompatibility.currentState.isActive else { return urls }
         let availableURLs = urls.filter { !isSessionAvoided($0.host, networkClass: networkClass) }
         let avoidedURLs = urls.filter { isSessionAvoided($0.host, networkClass: networkClass) }
         return CellularBiliTrafficCompatibility.prioritizedURLsForCurrentEnvironment(availableURLs) + avoidedURLs
     }
-    func recordPreferredURL(
-        _ url: URL, for urls: [URL],
-        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
-    ) {
+    func recordPreferredURL(_ url: URL, for urls: [URL],
+        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass) {
         loadStoreIfNeeded()
         guard urls.contains(url) else { return }
         let now = Date()
@@ -5548,11 +4579,9 @@ actor HLSSourcePreferenceCache {
         persistDirty = true
         schedulePersist()
     }
-    func recordResult(
-        url: URL, for urls: [URL], elapsedMilliseconds: Double, bytes: Int64, succeeded: Bool,
+    func recordResult(url: URL, for urls: [URL], elapsedMilliseconds: Double, bytes: Int64, succeeded: Bool,
         failureReason: String? = nil, failurePenaltyMultiplier: Int = 1, metricsID: String? = nil, title: String? = nil,
-        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
-    ) {
+        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass) {
         loadStoreIfNeeded()
         guard urls.contains(url), let host = url.host else { return }
         let now = Date()
@@ -5580,21 +4609,17 @@ actor HLSSourcePreferenceCache {
         persistDirty = true
         schedulePersist()
     }
-    func recordFailure(
-        url: URL, for urls: [URL], elapsedMilliseconds: Double, error: Error, metricsID: String? = nil,
+    func recordFailure(url: URL, for urls: [URL], elapsedMilliseconds: Double, error: Error, metricsID: String? = nil,
         title: String? = nil, networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
     ) {
         guard HLSBridgeRemoteFailure.shouldRecordSourceFailure(error) else { return }
-        recordResult(
-            url: url, for: urls, elapsedMilliseconds: elapsedMilliseconds, bytes: 0, succeeded: false,
+        recordResult(url: url, for: urls, elapsedMilliseconds: elapsedMilliseconds, bytes: 0, succeeded: false,
             failureReason: HLSBridgeRemoteFailure.sourceAvoidanceReason(for: error),
             failurePenaltyMultiplier: HLSBridgeRemoteFailure.sourceAvoidancePenaltyMultiplier(for: error),
             metricsID: metricsID, title: title, networkClass: networkClass)
     }
-    func recordSessionAvoidance(
-        host: String?, reason: String, metricsID: String?, title: String? = nil,
-        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
-    ) {
+    func recordSessionAvoidance(host: String?, reason: String, metricsID: String?, title: String? = nil,
+        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass) {
         loadStoreIfNeeded()
         guard let host else { return }
         markSessionAvoidedHost(
@@ -5655,8 +4680,7 @@ actor HLSSourcePreferenceCache {
     }
     private func markSessionAvoidedHost(
         _ host: String, reason: String, penaltyMultiplier: Int, metricsID: String?, title: String?,
-        networkClass: PlaybackEnvironment.NetworkClass
-    ) {
+        networkClass: PlaybackEnvironment.NetworkClass) {
         guard let host = normalizedHost(host) else { return }
         let key = hostScoreKey(host, networkClass: networkClass)
         trimSessionAvoidance()
@@ -5670,9 +4694,7 @@ actor HLSSourcePreferenceCache {
         )
         if let metricsID {
             Task { @MainActor in
-                PlayerMetricsLog.record(
-                    .network, metricsID: metricsID, title: title,
-                    message:
+                PlayerMetricsLog.record(.network, metricsID: metricsID, title: title, message:
                         "sessionAvoid host=\(host) network=\(networkClass.performanceSampleKey) reason=\(reason) failures=\(failureCount) ttl=\(Int(penaltySeconds))s"
                 )
             }
@@ -5751,8 +4773,7 @@ actor HLSSourcePreferenceCache {
         if persistDirty { schedulePersist() }
     }
     nonisolated private static func writePersistedEntries(
-        _ entries: [String: Entry], hostScores: [String: HostScore], to storeURL: URL, hostScoreStoreURL: URL
-    ) {
+        _ entries: [String: Entry], hostScores: [String: HostScore], to storeURL: URL, hostScoreStoreURL: URL) {
         do {
             try FileManager.default.createDirectory(
                 at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -5779,10 +4800,8 @@ actor HLSSourcePreferenceCache {
         var averageMilliseconds, averageKilobytesPerSecond: Double
         var successCount, failureCount: Int
         var date: Date
-        init(
-            averageMilliseconds: Double = 900, averageKilobytesPerSecond: Double = 0, successCount: Int = 0,
-            failureCount: Int = 0, date: Date = .distantPast
-        ) {
+        init(averageMilliseconds: Double = 900, averageKilobytesPerSecond: Double = 0, successCount: Int = 0,
+            failureCount: Int = 0, date: Date = .distantPast) {
             self.averageMilliseconds = averageMilliseconds
             self.averageKilobytesPerSecond = averageKilobytesPerSecond
             self.successCount = successCount
@@ -5868,8 +4887,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated var isStartupMediaHedgeActive: Bool { startupMediaHedgeState.withLock { $0 } }
     nonisolated func endStartupMediaHedge() { startupMediaHedgeState.withLock { $0 = false } }
     nonisolated private init(headers: [String: String], metricsID: String?, onRemoteFailure: HLSRemoteFailureHandler?)
-        throws
-    {
+        throws {
         self.headers = headers
         self.metricsID = metricsID
         self.remoteFailureHandler = onRemoteFailure
@@ -5919,36 +4937,29 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         Task { @MainActor in remoteFailureHandler(reason) }
     }
     nonisolated func start(renderPlaylists: @escaping @Sendable (URL) -> HLSBridgeRenderedPlaylists) async throws
-        -> HLSBridgeRenderedPlaylists
-    {
+        -> HLSBridgeRenderedPlaylists {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [weak self] in
                 guard let self else {
                     continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
-                    return
-                }
+                    return }
                 guard !self.isStarted else {
                     continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
-                    return
-                }
+                    return }
                 self.isStarted = true
                 let resumeGate = HLSContinuationResumeGate()
                 self.listener.stateUpdateHandler = { state in
                     switch state {
-                    case .ready:
-                        guard resumeGate.claim() else { return }
+                    case .ready: guard resumeGate.claim() else { return }
                         guard let port = self.listener.port,
-                            let baseURL = URL(string: "http://127.0.0.1:\(port.rawValue)")
-                        else {
+                            let baseURL = URL(string: "http://127.0.0.1:\(port.rawValue)") else {
                             self.listener.cancel()
                             continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
-                            return
-                        }
+                            return }
                         let renderedPlaylists = renderPlaylists(baseURL)
                         self.routes = renderedPlaylists.routes
                         continuation.resume(returning: renderedPlaylists)
-                    case .failed(let error):
-                        guard resumeGate.claim() else { return }
+                    case .failed(let error): guard resumeGate.claim() else { return }
                         continuation.resume(throwing: error)
                     case .cancelled: break
                     default: break
@@ -5962,14 +4973,12 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated private func handleConnection(_ connection: NWConnection) {
         guard !isClosed else {
             connection.cancel()
-            return
-        }
+            return }
         guard HLSLoopbackEndpointPolicy.allows(connection.endpoint) else {
             PlayerMetricsLog.logger.error(
                 "hlsProxyRejectedNonLoopback endpoint=\(String(describing: connection.endpoint), privacy: .private)")
             connection.cancel()
-            return
-        }
+            return }
         let identifier = ObjectIdentifier(connection)
         activeConnections[identifier] = connection
         connection.stateUpdateHandler = { [weak self] state in
@@ -5990,12 +4999,10 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             [weak self] data, _, isComplete, error in
             guard let self else {
                 connection.cancel()
-                return
-            }
+                return }
             if error != nil {
                 connection.cancel()
-                return
-            }
+                return }
             var requestData = accumulatedData
             if let data { requestData.append(data) }
             if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
@@ -6012,14 +5019,12 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
         guard isConnectionActive(ObjectIdentifier(connection)) else {
             connection.cancel()
-            return
-        }
+            return }
         if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
             let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
             let remainingData = Data(bufferedData[headerEndRange.upperBound...])
             respond(to: connection, requestData: singleRequestData, trailingData: remainingData)
-            return
-        }
+            return }
         receiveRequest(from: connection, accumulatedData: bufferedData)
     }
     nonisolated private func respond(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
@@ -6028,34 +5033,28 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         guard let request = HLSProxyRequest(data: requestData) else {
             PlayerMetricsLog.logger.error("hlsProxyBadRequest")
             sendError(400, reason: "Bad Request", to: connection)
-            return
-        }
+            return }
         guard request.method == "GET" || request.method == "HEAD" else {
             PlayerMetricsLog.logger.error(
                 "hlsProxyMethodRejected method=\(request.method, privacy: .public) path=\(request.path, privacy: .public)"
             )
             sendError(405, reason: "Method Not Allowed", to: connection)
-            return
-        }
+            return }
         guard let route = routes[request.path] else {
             PlayerMetricsLog.logger.error(
                 "hlsProxyRouteMiss method=\(request.method, privacy: .public) path=\(request.path, privacy: .public)")
             sendError(404, reason: "Not Found", to: connection)
-            return
-        }
+            return }
         totalRequestCount += 1
         if request.path.hasSuffix(".m3u8") { manifestRequestCount += 1 }
         switch route {
-        case .data(let data, let contentType):
-            PlayerMetricsLog.logger.debug(
+        case .data(let data, let contentType): PlayerMetricsLog.logger.debug(
                 "hlsProxyServeData method=\(request.method, privacy: .public) path=\(request.path, privacy: .public) type=\(contentType, privacy: .public) bytes=\(data.count, privacy: .public)"
             )
-            sendData(
-                data, contentType: contentType, request: request, to: connection,
+            sendData(data, contentType: contentType, request: request, to: connection,
                 closesConnection: request.shouldCloseConnection, trailingData: trailingData)
             Task.detached(priority: .utility) { [metricsID] in
-                await HLSProxyStartupMetrics.shared.record(
-                    metricsID: metricsID, path: request.path, bytes: data.count,
+                await HLSProxyStartupMetrics.shared.record(metricsID: metricsID, path: request.path, bytes: data.count,
                     elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: requestStart), source: "data")
             }
         case .remoteByteRange(let url, let fallbackURLs, let sourceRange, let contentType, let transform):
@@ -6067,47 +5066,81 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             }
         }
     }
+    nonisolated private func enqueueSendData(
+        _ data: Data, contentType: String, request: HLSProxyRequest, totalLength: Int64, servedRange: HTTPByteRange?,
+        connectionID: ObjectIdentifier, to connection: NWConnection, trailingData: Data) {
+        queue.async {
+            guard self.isConnectionActive(connectionID) else { return }
+            self.sendData(
+                data, contentType: contentType, request: request, totalLength: totalLength, servedRange: servedRange,
+                to: connection, closesConnection: request.shouldCloseConnection, trailingData: trailingData)
+        }
+    }
+    nonisolated private func continueConnectionIfKeptAlive(
+        _ keptAlive: Bool, connectionID: ObjectIdentifier, connection: NWConnection, trailingData: Data) {
+        guard keptAlive else { return }
+        queue.async { [weak self] in
+            guard let self, self.isConnectionActive(connectionID) else {
+                connection.cancel()
+                return }
+            self.continueReceiving(from: connection, bufferedData: trailingData)
+        }
+    }
+    nonisolated private func recordProxyRangeMetrics(
+        path: String, cacheSource: String, startupSource: String?, bytes: Int, elapsedMilliseconds: Double,
+        traceSource: String? = nil, traceBytes: Int? = nil, cdnHost: String? = nil, includesTraceElapsed: Bool = true
+    ) async {
+        await HLSProxyCacheMetrics.shared.record(metricsID: metricsID, path: path, source: cacheSource, bytes: bytes,
+            elapsedMilliseconds: elapsedMilliseconds)
+        if let startupSource {
+            await HLSProxyStartupMetrics.shared.record(
+                metricsID: metricsID, path: path, bytes: bytes, elapsedMilliseconds: elapsedMilliseconds,
+                source: startupSource)
+        }
+        #if DEBUG
+            if let traceSource, let media = Self.startupRangeLabel(for: path), let metricsID {
+                var fields = ["source": traceSource, "bytes": String(traceBytes ?? bytes)]
+                if let cdnHost {
+                    fields["cdn"] = RelatedPrefetchDiagnostics.cdnHostLabel(cdnHost)
+                } else { fields["ttfbMs"] = "-" }
+                if includesTraceElapsed { fields["elapsedMs"] = String(format: "%.1f", elapsedMilliseconds) }
+                PlayerMetricsLog.enqueueStartupTraceEvent(
+                    metricsID: metricsID, event: "\(media)RangeComplete", fields: fields, kind: .manifestStage)
+            }
+        #endif
+    }
     nonisolated private func serveRemoteByteRange(
         url: URL, fallbackURLs: [URL], sourceRange: HTTPByteRange, contentType: String,
         transform: HLSMediaSegmentTransform?, request: HLSProxyRequest, headers: [String: String],
-        connectionID: ObjectIdentifier, to connection: NWConnection, trailingData: Data = Data()
-    ) async {
+        connectionID: ObjectIdentifier, to connection: NWConnection, trailingData: Data = Data()) async {
         let start = CACurrentMediaTime()
         let resolvedRange = request.range?.clamped(toLength: sourceRange.length)
-        let fetchRange: HTTPByteRange
-        if transform != nil {
-            fetchRange = sourceRange
-        } else if let resolvedRange {
-            fetchRange = HTTPByteRange(
-                start: sourceRange.start + resolvedRange.start,
-                endInclusive: sourceRange.start + resolvedRange.endInclusive)
-        } else { fetchRange = sourceRange }
+        let fetchRange: HTTPByteRange = if transform != nil {
+                sourceRange
+            } else if let resolvedRange {
+                HTTPByteRange(start: sourceRange.start + resolvedRange.start,
+                    endInclusive: sourceRange.start + resolvedRange.endInclusive)
+            } else { sourceRange }
         let sourceURLs = ([url] + fallbackURLs).removingDuplicates()
         #if DEBUG
-            let recoveryTicket = recoveryScope.begin(
-                identity: RecoveryRangeScope.identity(
+            let recoveryTicket = recoveryScope.begin(identity: RecoveryRangeScope.identity(
                     url: url, track: request.path.contains("/media/audio/") ? "audio" : "video", range: fetchRange),
                 origin: "player")
             let recoveryRequestID = recoveryTicket?.requestID
             recoveryScope.associateConnection(connectionID, requestID: recoveryRequestID)
             defer { recoveryScope.event(recoveryTicket, "rangeEnded") }
+            if let media = Self.startupRangeLabel(for: request.path), let metricsID {
+                PlayerMetricsLog.enqueueStartupTraceEvent(metricsID: metricsID, event: "\(media)RangeRequested",
+                    fields: ["source": "pending", "requestedBytes": String(fetchRange.length),
+                        "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(url.host),
+                        "rangeKind": request.path.hasSuffix("/init.mp4") ? "initialization"
+                            : (request.path.contains("/segment-0.m4s") ? "firstMediaSegment" : "other"),
+                    ], kind: .manifestStage)
+            }
         #else
             let recoveryRequestID: String? = nil
         #endif
         let startupMetricsID = metricsID
-        #if DEBUG
-            if let media = Self.startupRangeLabel(for: request.path), let metricsID {
-                PlayerMetricsLog.enqueueStartupTraceEvent(
-                    metricsID: metricsID, event: "\(media)RangeRequested",
-                    fields: [
-                        "source": "pending", "requestedBytes": String(fetchRange.length),
-                        "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(url.host),
-                        "rangeKind": request.path.hasSuffix("/init.mp4")
-                            ? "initialization"
-                            : (request.path.contains("/segment-0.m4s") ? "firstMediaSegment" : "other"),
-                    ], kind: .manifestStage)
-            }
-        #endif
         if let cached = await cachedRange(fetchRange, sourceURLs: sourceURLs, transform: transform) {
             #if DEBUG
                 recoveryScope.event(recoveryTicket, "rangeFirstByte", source: "cache", bytes: cached.count)
@@ -6118,31 +5151,12 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             PlayerMetricsLog.logger.info(
                 "hlsProxyRangeCacheHit path=\(request.path, privacy: .public) bytes=\(responseData.count, privacy: .public) elapsedMs=\(elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public)"
             )
-            await HLSProxyCacheMetrics.shared.record(
-                metricsID: metricsID, path: request.path, source: "cache", bytes: responseData.count,
-                elapsedMilliseconds: elapsedMilliseconds)
-            await HLSProxyStartupMetrics.shared.record(
-                metricsID: metricsID, path: request.path, bytes: responseData.count,
-                elapsedMilliseconds: elapsedMilliseconds, source: "cache")
-            #if DEBUG
-                if let media = Self.startupRangeLabel(for: request.path), let metricsID {
-                    PlayerMetricsLog.enqueueStartupTraceEvent(
-                        metricsID: metricsID, event: "\(media)RangeComplete",
-                        fields: [
-                            "source": "mediaCache", "bytes": String(responseData.count), "ttfbMs": "-",
-                            "elapsedMs": String(format: "%.1f", elapsedMilliseconds),
-                        ], kind: .manifestStage)
-                }
-            #endif
-            queue.async {
-                guard self.isConnectionActive(connectionID) else { return }
-                self.sendData(
-                    responseData, contentType: contentType, request: request, totalLength: sourceRange.length,
-                    servedRange: resolvedRange, to: connection, closesConnection: request.shouldCloseConnection,
-                    trailingData: trailingData)
-            }
-            return
-        }
+            await recordProxyRangeMetrics(
+                path: request.path, cacheSource: "cache", startupSource: "cache", bytes: responseData.count,
+                elapsedMilliseconds: elapsedMilliseconds, traceSource: "mediaCache")
+            enqueueSendData(responseData, contentType: contentType, request: request, totalLength: sourceRange.length,
+                servedRange: resolvedRange, connectionID: connectionID, to: connection, trailingData: trailingData)
+            return }
         do {
             let fetchStart = CACurrentMediaTime()
             downloadStats.started()
@@ -6166,69 +5180,45 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 PlayerMetricsLog.logger.info(
                     "hlsProxyRangeStreamed path=\(request.path, privacy: .public) bytes=\(fetchRange.length, privacy: .public) elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: fetchStart), format: .fixed(precision: 1), privacy: .public)"
                 )
-                return
-            }
+                return }
             #if DEBUG
-                let startupRange = Self.startupRangeLabel(for: request.path)
-                var onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)?
-                var onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)?
-                if let rangeLabel = startupRange {
-                    onFirstByte = { sourceURL, byteCount, ttfbMilliseconds, timestamp in
-                        guard let startupMetricsID else { return }
+                let rangeLabel = Self.startupRangeLabel(for: request.path)
+                let onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = {
+                    [recoveryScope] sourceURL, count, ttfb, at in
+                    recoveryScope.event(
+                        recoveryTicket, "rangeFirstByte", source: "network", bytes: count, host: sourceURL.host, at: at)
+                    if let rangeLabel, let startupMetricsID {
                         PlayerMetricsLog.enqueueStartupTraceEvent(
-                            metricsID: startupMetricsID, event: "\(rangeLabel)FirstByte",
-                            fields: [
+                            metricsID: startupMetricsID, event: "\(rangeLabel)FirstByte", fields: [
                                 "source": "network", "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(sourceURL.host),
-                                "firstByteCount": String(byteCount), "ttfbMs": String(format: "%.1f", ttfbMilliseconds),
-                            ], kind: .manifestStage, at: timestamp)
+                                "firstByteCount": String(count), "ttfbMs": String(format: "%.1f", ttfb),
+                            ], kind: .manifestStage, at: at)
                     }
-                    onComplete = { source, sourceURL, byteCount, elapsedMilliseconds in
-                        guard let startupMetricsID else { return }
-                        let sourceLabel: String
-                        switch source {
-                        case .remote: sourceLabel = "network"
-                        case .cache: sourceLabel = "memoryCache"
-                        case .pending: sourceLabel = "joined"
-                        }
+                }
+                let onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)? = {
+                    [recoveryScope] source, sourceURL, count, elapsed in
+                    recoveryScope.event(recoveryTicket, "rangeComplete",
+                        source: source == .cache ? "cache" : source == .pending ? "joined" : "network", bytes: count,
+                        host: sourceURL.host)
+                    if let rangeLabel, let startupMetricsID {
+                        let sourceLabel = source == .remote ? "network" : (source == .cache ? "memoryCache" : "joined")
                         PlayerMetricsLog.enqueueStartupTraceEvent(
-                            metricsID: startupMetricsID, event: "\(rangeLabel)RangeComplete",
-                            fields: [
+                            metricsID: startupMetricsID, event: "\(rangeLabel)RangeComplete", fields: [
                                 "source": sourceLabel, "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(sourceURL.host),
-                                "bytes": String(byteCount), "elapsedMs": String(format: "%.1f", elapsedMilliseconds),
+                                "bytes": String(count), "elapsedMs": String(format: "%.1f", elapsed),
                             ], kind: .manifestStage)
                     }
                 }
-                let startupFirstByte = onFirstByte
-                let startupComplete = onComplete
-                onFirstByte = { [recoveryScope] sourceURL, count, ttfb, at in
-                    recoveryScope.event(
-                        recoveryTicket, "rangeFirstByte", source: "network", bytes: count, host: sourceURL.host, at: at)
-                    await startupFirstByte?(sourceURL, count, ttfb, at)
-                }
-                onComplete = { [recoveryScope] source, sourceURL, count, elapsed in
-                    recoveryScope.event(
-                        recoveryTicket, "rangeComplete",
-                        source: source == .cache ? "cache" : source == .pending ? "joined" : "network", bytes: count,
-                        host: sourceURL.host)
-                    await startupComplete?(source, sourceURL, count, elapsed)
-                }
-            #else
-                let onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil
-                let onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)? = nil
-            #endif
-            #if DEBUG
                 let fetchedData = try await RecoveryRangeTaskContext.$current.withValue(
-                    recoveryTicket.map { .init(ticket: $0) }
-                ) {
-                    return try await LocalHLSBridge.fetchByteRange(
-                        fetchRange, from: sourceURLs, headers: headers,
+                    recoveryTicket.map { .init(ticket: $0) }) {
+                    try await LocalHLSBridge.fetchByteRange(fetchRange, from: sourceURLs, headers: headers,
                         strategy: startupFetchStrategy(for: request.path), onFirstByte: onFirstByte,
                         onComplete: onComplete)
                 }
             #else
                 let fetchedData = try await LocalHLSBridge.fetchByteRange(
                     fetchRange, from: sourceURLs, headers: headers, strategy: startupFetchStrategy(for: request.path),
-                    onFirstByte: onFirstByte, onComplete: onComplete)
+                    onFirstByte: nil, onComplete: nil)
             #endif
             let transformedData = transform?.apply(to: fetchedData) ?? fetchedData
             let data = responseData(from: transformedData, servedRange: resolvedRange, transform: transform)
@@ -6236,19 +5226,11 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             PlayerMetricsLog.logger.info(
                 "hlsProxyRangeFetched path=\(request.path, privacy: .public) bytes=\(data.count, privacy: .public) fetchMs=\(PlayerMetricsLog.elapsedMilliseconds(since: fetchStart), format: .fixed(precision: 1), privacy: .public) elapsedMs=\(elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public)"
             )
-            await HLSProxyCacheMetrics.shared.record(
-                metricsID: metricsID, path: request.path, source: "fetch", bytes: data.count,
+            await recordProxyRangeMetrics(
+                path: request.path, cacheSource: "fetch", startupSource: "fetch", bytes: data.count,
                 elapsedMilliseconds: elapsedMilliseconds)
-            await HLSProxyStartupMetrics.shared.record(
-                metricsID: metricsID, path: request.path, bytes: data.count, elapsedMilliseconds: elapsedMilliseconds,
-                source: "fetch")
-            queue.async {
-                guard self.isConnectionActive(connectionID) else { return }
-                self.sendData(
-                    data, contentType: contentType, request: request, totalLength: sourceRange.length,
-                    servedRange: resolvedRange, to: connection, closesConnection: request.shouldCloseConnection,
-                    trailingData: trailingData)
-            }
+            enqueueSendData(data, contentType: contentType, request: request, totalLength: sourceRange.length,
+                servedRange: resolvedRange, connectionID: connectionID, to: connection, trailingData: trailingData)
         } catch {
             #if DEBUG
                 recoveryScope.event(recoveryTicket, RecoveryTraceDiagnostics.rangeFailureEvent(error))
@@ -6267,17 +5249,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         }
     }
     nonisolated private func responseData(
-        from data: Data, servedRange: HTTPByteRange?, transform: HLSMediaSegmentTransform?
-    ) -> Data {
+        from data: Data, servedRange: HTTPByteRange?, transform: HLSMediaSegmentTransform?) -> Data {
         guard transform != nil, let servedRange else { return data }
         guard let lowerBound = Int(exactly: servedRange.start),
             let upperBoundInclusive = Int(exactly: servedRange.endInclusive), lowerBound >= 0,
-            upperBoundInclusive >= lowerBound, upperBoundInclusive < data.count
-        else { return Data() }
+            upperBoundInclusive >= lowerBound, upperBoundInclusive < data.count else { return Data() }
         return data.subdata(in: lowerBound..<(upperBoundInclusive + 1))
     }
-    nonisolated private func cachedRange(
-        _ range: HTTPByteRange, sourceURLs: [URL], transform: HLSMediaSegmentTransform?
+    nonisolated private func cachedRange(_ range: HTTPByteRange, sourceURLs: [URL], transform: HLSMediaSegmentTransform?
     ) async -> Data? {
         for url in sourceURLs {
             if let cached = await VideoRangeCache.shared.data(url: url, range: range) {
@@ -6292,8 +5271,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         return .sequential
     }
     nonisolated private func shouldStreamRemoteRange(
-        request: HLSProxyRequest, range: HTTPByteRange, transform: HLSMediaSegmentTransform?
-    ) -> Bool {
+        request: HLSProxyRequest, range: HTTPByteRange, transform: HLSMediaSegmentTransform?) -> Bool {
         if PlaybackDiagnosticsExperiment.forceNonStreamingRanges { return false }
         guard case nil = request.range else { return false }
         guard request.method == "GET" else { return false }
@@ -6330,8 +5308,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             return false
         }
         if path.hasSuffix("/init.mp4") { return elapsedMilliseconds >= 850 }
-        let kilobytesPerSecond =
-            bytes > 0 && elapsedMilliseconds > 0
+        let kilobytesPerSecond = bytes > 0 && elapsedMilliseconds > 0
             ? (Double(bytes) / 1024.0) / max(elapsedMilliseconds / 1000.0, 0.001) : 0
         let threshold: Double = path.contains("/segment-0.m4s") ? 2_200 : 2_800
         return elapsedMilliseconds >= threshold && kilobytesPerSecond < 768
@@ -6348,8 +5325,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         path.contains("/segment-") && path.hasSuffix(".m4s")
     }
     nonisolated private static func shouldHedgeStartupRange(
-        path: String, sourceURLCount: Int, environment: PlaybackEnvironment, startupMediaHedgeActive: Bool
-    ) -> Bool {
+        path: String, sourceURLCount: Int, environment: PlaybackEnvironment, startupMediaHedgeActive: Bool) -> Bool {
         guard sourceURLCount > 1, !environment.shouldPreferConservativePlayback else { return false }
         // 从头播的 init/seg0/seg1 始终对冲；启动期内（首帧前）恢复位置等
         // 任意媒体段也对冲，避免慢 CDN 下带进度打开单源硬等。
@@ -6366,12 +5342,50 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         } else { bucket = "startup" }
         return "\(bucket)-slow-\(Int(elapsedMilliseconds.rounded()))ms"
     }
+    #if DEBUG
+        nonisolated private func makeStreamingFirstByteHandler(
+            traceSource: String, path: String, startupMetricsID: String?, recoveryTicket: RecoveryRangeScope.Ticket?
+        ) -> (@Sendable (URL, Int, Double, CFTimeInterval) -> Void) {
+            let scope = recoveryScope
+            return { sourceURL, firstChunkBytes, ttfbMilliseconds, firstByteAt in
+                scope.event(
+                    recoveryTicket, "rangeFirstByte", source: "network", bytes: firstChunkBytes, host: sourceURL.host,
+                    at: firstByteAt)
+                if let media = Self.startupRangeLabel(for: path), let startupMetricsID {
+                    PlayerMetricsLog.enqueueStartupTraceEvent(metricsID: startupMetricsID, event: "\(media)FirstByte",
+                        fields: ["source": traceSource, "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(sourceURL.host),
+                            "firstChunkBytes": String(firstChunkBytes),
+                            "ttfbMs": String(format: "%.1f", ttfbMilliseconds),], kind: .manifestStage, at: firstByteAt)
+                }
+            }
+        }
+    #endif
+    nonisolated private func persistUnreservedStreamCachePayload(
+        _ cacheData: VideoRangeStreamCachePayload?, url: URL, primaryURL: URL, range: HTTPByteRange, path: String,
+        isHedge: Bool) async {
+        guard let cacheData else { return }
+        do {
+            let data = try cacheData.loadData()
+            await VideoRangeCache.shared.store(data, url: url, range: range)
+            if url != primaryURL { await VideoRangeCache.shared.store(data, url: primaryURL, range: range) }
+        } catch {
+            if isHedge {
+                PlayerMetricsLog.logger.error(
+                    "hlsProxyStartupHedgeCacheWriteFailed path=\(path, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                )
+            } else {
+                PlayerMetricsLog.logger.error(
+                    "hlsProxyRangeStreamCacheWriteFailed path=\(path, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+        cacheData.cleanup()
+    }
     nonisolated private func streamHedgedStartupRange(
         _ range: HTTPByteRange, canonicalURLs: [URL], sourceURLs: [URL], environment: PlaybackEnvironment,
         primaryURL: URL, contentType: String, transform: HLSMediaSegmentTransform?, request: HLSProxyRequest,
         headers: [String: String], totalLength: Int64, servedRange: HTTPByteRange?, connectionID: ObjectIdentifier,
-        to connection: NWConnection, trailingData: Data = Data(), recoveryRequestID: String? = nil
-    ) async throws {
+        to connection: NWConnection, trailingData: Data = Data(), recoveryRequestID: String? = nil) async throws {
         #if DEBUG
             let recoveryTicket = recoveryScope.ticket(for: recoveryRequestID)
         #endif
@@ -6383,21 +5397,9 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             servedRange: servedRange, closesConnection: closesConnection)
         let startupMetricsID = metricsID
         #if DEBUG
-            let onFirstByteReceived: @Sendable (URL, Int, Double, CFTimeInterval) -> Void = {
-                [recoveryScope] sourceURL, firstChunkBytes, ttfbMilliseconds, firstByteAt in
-                recoveryScope.event(
-                    recoveryTicket, "rangeFirstByte", source: "network", bytes: firstChunkBytes, host: sourceURL.host,
-                    at: firstByteAt)
-                if let media = Self.startupRangeLabel(for: request.path), let startupMetricsID {
-                    PlayerMetricsLog.enqueueStartupTraceEvent(
-                        metricsID: startupMetricsID, event: "\(media)FirstByte",
-                        fields: [
-                            "source": "networkHedge", "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(sourceURL.host),
-                            "firstChunkBytes": String(firstChunkBytes),
-                            "ttfbMs": String(format: "%.1f", ttfbMilliseconds),
-                        ], kind: .manifestStage, at: firstByteAt)
-                }
-            }
+            let onFirstByteReceived = makeStreamingFirstByteHandler(
+                traceSource: "networkHedge", path: request.path, startupMetricsID: startupMetricsID,
+                recoveryTicket: recoveryTicket)
         #else
             let onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil
         #endif
@@ -6406,29 +5408,20 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             cacheLimit: Self.maxStreamingCacheBytes,
             startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
             closesConnection: closesConnection, hedgeDelayNanoseconds: Self.startupHedgeDelayNanoseconds,
-            onFirstByteReceived: onFirstByteReceived
-        ) { bytes in
-            await HLSProxyStartupMetrics.shared.record(
-                metricsID: startupMetricsID, path: request.path, bytes: bytes,
+            onFirstByteReceived: onFirstByteReceived) { bytes in
+            await HLSProxyStartupMetrics.shared.record(metricsID: startupMetricsID, path: request.path, bytes: bytes,
                 elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: streamStart), source: "startupHedge")
         }
-        if result.keptConnectionAlive {
-            queue.async { [weak self] in
-                guard let self, self.isConnectionActive(connectionID) else {
-                    connection.cancel()
-                    return
-                }
-                self.continueReceiving(from: connection, bufferedData: trailingData)
-            }
-        }
+        continueConnectionIfKeptAlive(
+            result.keptConnectionAlive, connectionID: connectionID, connection: connection, trailingData: trailingData)
         #if DEBUG
             recoveryScope.event(recoveryTicket, "rangeComplete", source: "network", bytes: result.bytesReceived)
+            let receivedBytesForDiagnostics: Int? = result.bytesReceived
+        #else
+            let receivedBytesForDiagnostics: Int? = nil
         #endif
         let elapsedMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: streamStart)
         let streamedBytes = result.cachePayload?.byteCount ?? Int(range.length)
-        #if DEBUG
-            let receivedBytesForDiagnostics = result.bytesReceived
-        #endif
         let selectedURL = result.sourceURL
         let shouldAvoidSlowStartupHost = Self.shouldSessionAvoidSlowStartupHost(
             path: request.path, elapsedMilliseconds: elapsedMilliseconds, bytes: streamedBytes,
@@ -6444,38 +5437,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             await HLSSourcePreferenceCache.shared.recordPreferredURL(
                 selectedURL, for: canonicalURLs, networkClass: networkClass)
         }
-        await HLSProxyCacheMetrics.shared.record(
-            metricsID: metricsID, path: request.path, source: "startupHedge", bytes: streamedBytes,
-            elapsedMilliseconds: elapsedMilliseconds)
-        await HLSProxyStartupMetrics.shared.record(
-            metricsID: metricsID, path: request.path, bytes: streamedBytes, elapsedMilliseconds: elapsedMilliseconds,
-            source: "startupHedge")
-        #if DEBUG
-            if let media = Self.startupRangeLabel(for: request.path), let startupMetricsID {
-                PlayerMetricsLog.enqueueStartupTraceEvent(
-                    metricsID: startupMetricsID, event: "\(media)RangeComplete",
-                    fields: [
-                        "source": "startupHedge", "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(selectedURL.host),
-                        "bytes": String(receivedBytesForDiagnostics),
-                        "elapsedMs": String(format: "%.1f", elapsedMilliseconds),
-                    ], kind: .manifestStage)
-            }
-        #endif
-        if let cacheData = result.cachePayload {
-            do {
-                let data = try cacheData.loadData()
-                await VideoRangeCache.shared.store(data, url: selectedURL, range: range)
-                if selectedURL != primaryURL { await VideoRangeCache.shared.store(data, url: primaryURL, range: range) }
-            } catch {
-                PlayerMetricsLog.logger.error(
-                    "hlsProxyStartupHedgeCacheWriteFailed path=\(request.path, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
-                )
-            }
-            cacheData.cleanup()
-        }
-        await PlayerMetricsLog.record(
-            .network, metricsID: metricsID ?? request.path,
-            message:
+        await recordProxyRangeMetrics(
+            path: request.path, cacheSource: "startupHedge", startupSource: "startupHedge", bytes: streamedBytes,
+            elapsedMilliseconds: elapsedMilliseconds, traceSource: "startupHedge",
+            traceBytes: receivedBytesForDiagnostics, cdnHost: selectedURL.host)
+        await persistUnreservedStreamCachePayload(
+            result.cachePayload, url: selectedURL, primaryURL: primaryURL, range: range, path: request.path,
+            isHedge: true)
+        await PlayerMetricsLog.record(.network, metricsID: metricsID ?? request.path, message:
                 "startupHedge winner=\(selectedURL.host ?? "-") index=\(result.sourceIndex) delay=\(Int(Self.startupHedgeDelayNanoseconds / 1_000_000))ms first=\(Int(result.firstChunkElapsedMilliseconds.rounded()))ms total=\(Int(elapsedMilliseconds.rounded()))ms"
         )
     }
@@ -6483,8 +5452,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         _ range: HTTPByteRange, from urls: [URL], primaryURL: URL, contentType: String,
         transform: HLSMediaSegmentTransform?, request: HLSProxyRequest, headers: [String: String], totalLength: Int64,
         servedRange: HTTPByteRange?, connectionID: ObjectIdentifier, to connection: NWConnection,
-        trailingData: Data = Data(), recoveryRequestID: String? = nil
-    ) async throws {
+        trailingData: Data = Data(), recoveryRequestID: String? = nil) async throws {
         #if DEBUG
             let recoveryTicket = recoveryScope.ticket(for: recoveryRequestID)
         #endif
@@ -6495,8 +5463,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             for: canonicalURLs, networkClass: networkClass)
         if Self.shouldHedgeStartupRange(
             path: request.path, sourceURLCount: canonicalURLs.count, environment: environment,
-            startupMediaHedgeActive: isStartupMediaHedgeActive)
-        {
+            startupMediaHedgeActive: isStartupMediaHedgeActive) {
             #if DEBUG
                 RecoveryRangeTaskContext.current?.record(
                     "rangeTaskUnreserved", fields: ["transport": "hedgedStreaming"])
@@ -6506,8 +5473,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 primaryURL: primaryURL, contentType: contentType, transform: transform, request: request,
                 headers: headers, totalLength: totalLength, servedRange: servedRange, connectionID: connectionID,
                 to: connection, trailingData: trailingData, recoveryRequestID: recoveryRequestID)
-            return
-        }
+            return }
         var lastError: Error?
         for (index, url) in sourceURLs.enumerated() {
             try Task.checkCancellation()
@@ -6521,33 +5487,17 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 #endif
                 let cachedStart = CACurrentMediaTime()
                 let responseData = transform?.apply(to: data) ?? data
-                queue.async {
-                    guard self.isConnectionActive(connectionID) else { return }
-                    self.sendData(
-                        responseData, contentType: contentType, request: request, totalLength: totalLength,
-                        servedRange: servedRange, to: connection, closesConnection: request.shouldCloseConnection,
-                        trailingData: trailingData)
-                }
+                enqueueSendData(responseData, contentType: contentType, request: request, totalLength: totalLength,
+                    servedRange: servedRange, connectionID: connectionID, to: connection, trailingData: trailingData)
                 PlayerMetricsLog.logger.info(
                     "hlsProxyRangeStreamCacheHit path=\(request.path, privacy: .public) bytes=\(responseData.count, privacy: .public)"
                 )
-                await HLSProxyCacheMetrics.shared.record(
-                    metricsID: metricsID, path: request.path, source: "streamCache", bytes: responseData.count,
-                    elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: cachedStart))
-                await HLSProxyStartupMetrics.shared.record(
-                    metricsID: metricsID, path: request.path, bytes: responseData.count,
-                    elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: cachedStart), source: "streamCache"
-                )
-                #if DEBUG
-                    if let media = Self.startupRangeLabel(for: request.path), let metricsID {
-                        PlayerMetricsLog.enqueueStartupTraceEvent(
-                            metricsID: metricsID, event: "\(media)RangeComplete",
-                            fields: ["source": "mediaCache", "bytes": String(responseData.count), "ttfbMs": "-"],
-                            kind: .manifestStage)
-                    }
-                #endif
-                return
-            case .pending(let task):
+                await recordProxyRangeMetrics(
+                    path: request.path, cacheSource: "streamCache", startupSource: "streamCache",
+                    bytes: responseData.count,
+                    elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: cachedStart),
+                    traceSource: "mediaCache", includesTraceElapsed: false)
+                return case .pending(let task):
                 do {
                     let joinedStart = CACurrentMediaTime()
                     #if DEBUG
@@ -6558,33 +5508,18 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                         recoveryScope.event(recoveryTicket, "rangeComplete", source: "joined", bytes: data.count)
                     #endif
                     let responseData = transform?.apply(to: data) ?? data
-                    queue.async {
-                        guard self.isConnectionActive(connectionID) else { return }
-                        self.sendData(
-                            responseData, contentType: contentType, request: request, totalLength: totalLength,
-                            servedRange: servedRange, to: connection, closesConnection: request.shouldCloseConnection,
+                    enqueueSendData(responseData, contentType: contentType, request: request, totalLength: totalLength,
+                        servedRange: servedRange, connectionID: connectionID, to: connection,
                             trailingData: trailingData)
-                    }
                     PlayerMetricsLog.logger.info(
                         "hlsProxyRangeStreamJoined path=\(request.path, privacy: .public) bytes=\(responseData.count, privacy: .public)"
                     )
-                    await HLSProxyCacheMetrics.shared.record(
-                        metricsID: metricsID, path: request.path, source: "streamJoin", bytes: responseData.count,
-                        elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: joinedStart))
-                    await HLSProxyStartupMetrics.shared.record(
-                        metricsID: metricsID, path: request.path, bytes: responseData.count,
+                    await recordProxyRangeMetrics(
+                        path: request.path, cacheSource: "streamJoin", startupSource: "streamJoin",
+                        bytes: responseData.count,
                         elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: joinedStart),
-                        source: "streamJoin")
-                    #if DEBUG
-                        if let media = Self.startupRangeLabel(for: request.path), let metricsID {
-                            PlayerMetricsLog.enqueueStartupTraceEvent(
-                                metricsID: metricsID, event: "\(media)RangeComplete",
-                                fields: ["source": "joined", "bytes": String(responseData.count), "ttfbMs": "-"],
-                                kind: .manifestStage)
-                        }
-                    #endif
-                    return
-                } catch {
+                        traceSource: "joined", includesTraceElapsed: false)
+                    return } catch {
                     lastError = error
                     guard index < sourceURLs.count - 1, !Task.isCancelled else { break }
                     continue
@@ -6599,21 +5534,9 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     servedRange: servedRange, closesConnection: closesConnection)
                 let startupMetricsID = metricsID
                 #if DEBUG
-                    let onFirstByteReceived: @Sendable (URL, Int, Double, CFTimeInterval) -> Void = {
-                        [recoveryScope] sourceURL, firstChunkBytes, ttfbMilliseconds, firstByteAt in
-                        recoveryScope.event(
-                            recoveryTicket, "rangeFirstByte", source: "network", bytes: firstChunkBytes,
-                            host: sourceURL.host, at: firstByteAt)
-                        if let media = Self.startupRangeLabel(for: request.path), let startupMetricsID {
-                            PlayerMetricsLog.enqueueStartupTraceEvent(
-                                metricsID: startupMetricsID, event: "\(media)FirstByte",
-                                fields: [
-                                    "source": "network", "cdn": RelatedPrefetchDiagnostics.cdnHostLabel(sourceURL.host),
-                                    "firstChunkBytes": String(firstChunkBytes),
-                                    "ttfbMs": String(format: "%.1f", ttfbMilliseconds),
-                                ], kind: .manifestStage, at: firstByteAt)
-                        }
-                    }
+                    let onFirstByteReceived = makeStreamingFirstByteHandler(
+                        traceSource: "network", path: request.path, startupMetricsID: startupMetricsID,
+                        recoveryTicket: recoveryTicket)
                 #else
                     let onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil
                 #endif
@@ -6621,28 +5544,23 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     range: range, from: url, headers: headers, responseHeader: responseHeader, connection: connection,
                     cacheLimit: Self.maxStreamingCacheBytes,
                     startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
-                    closesConnection: closesConnection, onFirstByteReceived: onFirstByteReceived
-                ) { bytes in
+                    closesConnection: closesConnection, onFirstByteReceived: onFirstByteReceived) { bytes in
                     await HLSProxyStartupMetrics.shared.record(
                         metricsID: startupMetricsID, path: request.path, bytes: bytes,
                         elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: streamStart), source: "stream")
                 }
-                if streamResult.keptConnectionAlive {
-                    queue.async { [weak self] in
-                        guard let self, self.isConnectionActive(connectionID) else {
-                            connection.cancel()
-                            return
-                        }
-                        self.continueReceiving(from: connection, bufferedData: trailingData)
-                    }
-                }
+                continueConnectionIfKeptAlive(
+                    streamResult.keptConnectionAlive, connectionID: connectionID, connection: connection,
+                    trailingData: trailingData)
                 let streamElapsed = PlayerMetricsLog.elapsedMilliseconds(since: streamStart)
                 let cacheData = streamResult.cachePayload
                 let streamedBytes = streamResult.cachePayload?.byteCount ?? Int(range.length)
                 #if DEBUG
-                    let receivedBytesForDiagnostics = streamResult.bytesReceived
+                    let receivedBytesForDiagnostics: Int? = streamResult.bytesReceived
                     recoveryScope.event(
-                        recoveryTicket, "rangeComplete", source: "network", bytes: receivedBytesForDiagnostics)
+                        recoveryTicket, "rangeComplete", source: "network", bytes: streamResult.bytesReceived)
+                #else
+                    let receivedBytesForDiagnostics: Int? = nil
                 #endif
                 let shouldAvoidSlowStartupHost = Self.shouldSessionAvoidSlowStartupHost(
                     path: request.path, elapsedMilliseconds: streamElapsed, bytes: streamedBytes,
@@ -6654,29 +5572,17 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     let reason = Self.slowStartupAvoidanceReason(path: request.path, elapsedMilliseconds: streamElapsed)
                     await HLSSourcePreferenceCache.shared.recordSessionAvoidance(
                         host: url.host, reason: reason, metricsID: metricsID, networkClass: networkClass)
-                    await PlayerMetricsLog.record(
-                        .network, metricsID: metricsID ?? request.path,
+                    await PlayerMetricsLog.record(.network, metricsID: metricsID ?? request.path,
                         message: "startupAvoid host=\(url.host ?? "-") reason=\(reason) bytes=\(streamedBytes / 1024)KB"
                     )
                 }
                 if request.path.contains("/segment-0.m4s") || request.path.contains("/init.mp4") {
-                    await PlayerMetricsLog.record(
-                        .network, metricsID: metricsID ?? request.path,
+                    await PlayerMetricsLog.record(.network, metricsID: metricsID ?? request.path,
                         message: "host=\(url.host ?? "-") \(Int(streamElapsed.rounded()))ms \(streamedBytes / 1024)KB")
                 }
-                await HLSProxyCacheMetrics.shared.record(
-                    metricsID: metricsID, path: request.path, source: "stream", bytes: streamedBytes,
-                    elapsedMilliseconds: streamElapsed)
-                #if DEBUG
-                    if let media = Self.startupRangeLabel(for: request.path), let startupMetricsID {
-                        PlayerMetricsLog.enqueueStartupTraceEvent(
-                            metricsID: startupMetricsID, event: "\(media)RangeComplete",
-                            fields: [
-                                "source": "network", "bytes": String(receivedBytesForDiagnostics),
-                                "elapsedMs": String(format: "%.1f", streamElapsed),
-                            ], kind: .manifestStage)
-                    }
-                #endif
+                await recordProxyRangeMetrics(
+                    path: request.path, cacheSource: "stream", startupSource: nil, bytes: streamedBytes,
+                    elapsedMilliseconds: streamElapsed, traceSource: "network", traceBytes: receivedBytesForDiagnostics)
                 if !shouldAvoidSlowStartupHost {
                     await HLSSourcePreferenceCache.shared.recordPreferredURL(
                         url, for: canonicalURLs, networkClass: networkClass)
@@ -6690,26 +5596,17 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     } else {
                         await VideoRangeCache.shared.failExternalFetch(token, error: HLSRangeStreamError.notCacheable)
                     }
+                    cacheData?.cleanup()
+                } else {
+                    await persistUnreservedStreamCachePayload(
+                        cacheData, url: url, primaryURL: primaryURL, range: range, path: request.path, isHedge: false)
                 }
-                if let cacheData, !reservation.isReserved {
-                    do {
-                        let data = try cacheData.loadData()
-                        await VideoRangeCache.shared.store(data, url: url, range: range)
-                        if url != primaryURL { await VideoRangeCache.shared.store(data, url: primaryURL, range: range) }
-                    } catch {
-                        PlayerMetricsLog.logger.error(
-                            "hlsProxyRangeStreamCacheWriteFailed path=\(request.path, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
-                        )
-                    }
-                }
-                cacheData?.cleanup()
                 if index > 0 {
                     PlayerMetricsLog.logger.info(
                         "hlsProxyRangeStreamFallbackSuccess fallbackIndex=\(index, privacy: .public) path=\(request.path, privacy: .public)"
                     )
                 }
-                return
-            } catch {
+                return } catch {
                 if case .reserved(let token) = reservation {
                     await VideoRangeCache.shared.failExternalFetch(token, error: error)
                 }
@@ -6728,68 +5625,40 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     }
     nonisolated private func streamingHeaderData(
         contentType: String, request: HLSProxyRequest, responseLength: Int64, totalLength: Int64,
-        servedRange: HTTPByteRange?, closesConnection: Bool = true
-    ) -> Data {
+        servedRange: HTTPByteRange?, closesConnection: Bool = true) -> Data {
         HLSProxyHTTPResponseBuilder.dataResponse(
             contentType: contentType, request: request, responseLength: responseLength, totalLength: totalLength,
-            servedRange: servedRange, closesConnection: closesConnection
-        ).headerData
+            servedRange: servedRange, closesConnection: closesConnection).headerData
     }
     nonisolated private func sendData(
         _ data: Data, contentType: String, request: HLSProxyRequest, totalLength: Int64? = nil,
         servedRange: HTTPByteRange? = nil, to connection: NWConnection, closesConnection: Bool = true,
-        trailingData: Data = Data()
-    ) {
+        trailingData: Data = Data()) {
         let body = request.method == "HEAD" ? Data() : data
         let response = HLSProxyHTTPResponseBuilder.dataResponse(
             contentType: contentType, request: request, responseLength: Int64(data.count), totalLength: totalLength,
             servedRange: servedRange, closesConnection: closesConnection)
-        sendResponse(
-            statusLine: response.statusLine, headers: response.headers, body: body, to: connection,
+        sendResponse(statusLine: response.statusLine, headers: response.headers, body: body, to: connection,
             closesConnection: closesConnection, trailingData: trailingData)
     }
     nonisolated private func sendError(_ statusCode: Int, reason: String, to connection: NWConnection) {
         let errorResponse = HLSProxyHTTPResponseBuilder.errorResponse(statusCode: statusCode, reason: reason)
-        sendResponse(
-            statusLine: errorResponse.response.statusLine, headers: errorResponse.response.headers,
+        sendResponse(statusLine: errorResponse.response.statusLine, headers: errorResponse.response.headers,
             body: errorResponse.body, to: connection)
-    }
-    nonisolated private func sendStreamingHeader(
-        contentType: String, request: HLSProxyRequest, responseLength: Int64, totalLength: Int64,
-        servedRange: HTTPByteRange?, to connection: NWConnection, closesConnection: Bool = true
-    ) async throws {
-        let response = HLSProxyHTTPResponseBuilder.dataResponse(
-            contentType: contentType, request: request, responseLength: responseLength, totalLength: totalLength,
-            servedRange: servedRange, closesConnection: closesConnection)
-        try await sendContent(response.headerData, to: connection)
     }
     nonisolated private func sendResponse(
         statusLine: String, headers: [String: String], body: Data, to connection: NWConnection,
-        closesConnection: Bool = true, trailingData: Data = Data()
-    ) {
+        closesConnection: Bool = true, trailingData: Data = Data()) {
         var response = HLSProxyHTTPResponse(statusLine: statusLine, headers: headers).headerData
         response.append(body)
-        connection.send(
-            content: response,
-            completion: .contentProcessed { [weak self] error in
+        connection.send(content: response, completion: .contentProcessed { [weak self] error in
                 guard error == nil, !closesConnection, let self else {
                     connection.cancel()
-                    return
-                }
+                    return }
                 self.continueReceiving(from: connection, bufferedData: trailingData)
             })
     }
     nonisolated private func isConnectionActive(_ identifier: ObjectIdentifier) -> Bool {
         !isClosed && activeConnections[identifier] != nil
-    }
-    nonisolated private func sendContent(_ data: Data, to connection: NWConnection) async throws {
-        guard !data.isEmpty else { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(
-                content: data,
-                completion: .contentProcessed { error in
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-                })
-        }
     }
 }

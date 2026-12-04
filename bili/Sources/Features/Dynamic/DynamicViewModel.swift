@@ -1,10 +1,514 @@
 import Combine
+import CryptoKit
 import Foundation
+
+#if DEBUG
+    import OSLog
+    private let dynamicContentFilterLogger = Logger(subsystem: "cc.bili", category: "DynamicDiagnostics")
+#endif
+
+nonisolated struct DynamicFeedQuery: Hashable {
+    let kind: DynamicFeedKind
+    let hostMID: Int?
+    init(kind: DynamicFeedKind, hostMID: Int? = nil) {
+        self.kind = kind
+        self.hostMID = kind == .up ? hostMID : nil
+    }
+}
+
+nonisolated struct DynamicFollowingPage: Decodable {
+    let list: [DynamicPortalUpItem]
+    let total: Int
+    enum CodingKeys: CodingKey { case list, total }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        list = try container.decodeIfPresent([DynamicPortalUpItem].self, forKey: .list) ?? []
+        total = container.decodeLossyIntIfPresent(forKey: .total) ?? 0
+    }
+}
+
+struct DynamicFeedContentFilter {
+    let libraryStore: LibraryStore
+    func displayable(_ items: [DynamicFeedItem]?) -> [DynamicFeedItem] {
+        (items ?? []).filter { item in
+            let isDisplayable =
+                item.displayText?.isEmpty == false || item.archive != nil || item.live != nil || item.paidContent != nil
+                || !item.imageItems.isEmpty || item.original?.hasDisplayableContent == true || item.pgc != nil
+                || item.article != nil
+            #if DEBUG
+                if !isDisplayable, item.author != nil {
+                    dynamicContentFilterLogger.debug(
+                        "Dropped empty dynamic: \(item.contentDiagnosticSummary, privacy: .public)")
+                }
+            #endif
+            return isDisplayable
+        }
+    }
+    func filtered(_ items: [DynamicFeedItem]) -> [DynamicFeedItem] {
+        var filteredItems = items
+        if libraryStore.blocksAdDynamics { filteredItems = filteredItems.filter { !$0.containsDynamicAdPromotion } }
+        if libraryStore.blocksGoodsDynamics { filteredItems = filteredItems.filter { !$0.containsGoodsPromotion } }
+        if libraryStore.blocksChargingVideos { filteredItems = filteredItems.filter { !$0.isChargingVideo } }
+        let blockedKeywords = libraryStore.blockedDynamicKeywords
+        if !blockedKeywords.isEmpty {
+            filteredItems = filteredItems.filter { !$0.matchesBlockedDynamicKeywords(blockedKeywords) }
+        }
+        return filteredItems
+    }
+    func uniqueAppendItems(_ more: [DynamicFeedItem], to items: [DynamicFeedItem]) -> [DynamicFeedItem] {
+        var existing = Set(items.map(\.id))
+        return items + more.filter { existing.insert($0.id).inserted }
+    }
+}
+
+// MARK: - Warm Cache & Disk Snapshot Store
+
+actor DynamicFeedWarmCache {
+    static let shared = DynamicFeedWarmCache()
+    private let freshnessInterval: TimeInterval = 90
+    private var cachedPage: DynamicFeedData?
+    private var cachedAt: Date?
+    private var cachedIdentityKey: String?
+    private var warmTask: Task<DynamicFeedData, Error>?
+    private var warmTaskIdentityKey: String?
+    private var warmTaskToken: UUID?
+    func page(api: BiliAPIClient, identityKey: String) async throws -> DynamicFeedData {
+        if let cachedPage = cachedPage(identityKey: identityKey) { return cachedPage }
+        if let warmTask, warmTaskIdentityKey == identityKey { return try await warmTask.value }
+        warmTask?.cancel()
+        let token = UUID()
+        let task = Task(priority: .utility) { try await api.fetchDynamicFeed() }
+        warmTask = task
+        warmTaskIdentityKey = identityKey
+        warmTaskToken = token
+        do {
+            let page = try await task.value
+            if warmTaskToken == token {
+                store(page, identityKey: identityKey)
+                clearWarmTask()
+            }
+            return page
+        } catch {
+            if warmTaskToken == token { clearWarmTask() }
+            throw error
+        }
+    }
+    func prewarm(api: BiliAPIClient, identityKey: String) async {
+        guard cachedPage(identityKey: identityKey) == nil else { return }
+        _ = try? await page(api: api, identityKey: identityKey)
+    }
+    func cachedPage(identityKey: String) -> DynamicFeedData? {
+        guard let cachedPage, let cachedAt, cachedIdentityKey == identityKey,
+            Date().timeIntervalSince(cachedAt) < freshnessInterval
+        else { return nil }
+        return cachedPage
+    }
+    func store(_ page: DynamicFeedData, identityKey: String) {
+        cachedPage = page
+        cachedAt = Date()
+        cachedIdentityKey = identityKey
+    }
+    func clear() {
+        warmTask?.cancel()
+        clearWarmTask()
+        cachedPage = nil
+        cachedAt = nil
+        cachedIdentityKey = nil
+    }
+    private func clearWarmTask() {
+        warmTask = nil
+        warmTaskIdentityKey = nil
+        warmTaskToken = nil
+    }
+}
+
+actor DynamicFeedDiskSnapshotStore {
+    static let shared = DynamicFeedDiskSnapshotStore()
+    private let directory: URL
+    private let freshnessInterval: TimeInterval
+    private let maximumSnapshotCount: Int
+    private let fileManager: FileManager
+    init(
+        directory: URL = URL.cachesDirectory.appending(path: "DynamicFeedSnapshots", directoryHint: .isDirectory),
+        freshnessInterval: TimeInterval = 180, maximumSnapshotCount: Int = 4, fileManager: FileManager = .default
+    ) {
+        self.directory = directory
+        self.freshnessInterval = max(freshnessInterval, 0)
+        self.maximumSnapshotCount = max(maximumSnapshotCount, 1)
+        self.fileManager = fileManager
+    }
+    nonisolated static func accountIdentity(for userMID: Int?) -> String? {
+        guard let userMID, userMID > 0 else { return nil }
+        return "account-\(userMID)"
+    }
+    func freshData(for identityKey: String, now: Date = Date()) -> Data? {
+        let startedAt = Date()
+        guard let fileURL = fileURL(for: identityKey),
+            let modifiedAt = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate
+        else {
+            ResourceLoadingDiagnostics.shared.record(
+                .dynamicSnapshotMiss, durationMilliseconds: elapsedMilliseconds(since: startedAt))
+            return nil
+        }
+        let age = now.timeIntervalSince(modifiedAt)
+        guard age <= freshnessInterval else {
+            try? fileManager.removeItem(at: fileURL)
+            ResourceLoadingDiagnostics.shared.record(
+                .dynamicSnapshotExpired, durationMilliseconds: Int((age * 1_000).rounded()))
+            return nil
+        }
+        guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else {
+            ResourceLoadingDiagnostics.shared.record(
+                .dynamicSnapshotMiss, durationMilliseconds: elapsedMilliseconds(since: startedAt))
+            return nil
+        }
+        ResourceLoadingDiagnostics.shared.record(
+            .dynamicSnapshotHit, durationMilliseconds: Int((age * 1_000).rounded()),
+            details: ["bytes": data.count.formatted()])
+        return data
+    }
+    func store(_ data: Data, for identityKey: String) {
+        guard !data.isEmpty, let fileURL = fileURL(for: identityKey) else { return }
+        do {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: .atomic)
+            if let files = try? fileManager.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]),
+                files.count > maximumSnapshotCount
+            {
+                let modDate: (URL) -> Date = {
+                    (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                        ?? .distantPast
+                }
+                files.sorted { modDate($0) > modDate($1) }.dropFirst(maximumSnapshotCount).forEach {
+                    try? fileManager.removeItem(at: $0)
+                }
+            }
+            ResourceLoadingDiagnostics.shared.record(
+                .dynamicSnapshotSaved, value: data.count, details: ["bytes": data.count.formatted()])
+        } catch {}
+    }
+    func removeData(for identityKey: String) {
+        if let fileURL = fileURL(for: identityKey) { try? fileManager.removeItem(at: fileURL) }
+    }
+    func clear() { try? fileManager.removeItem(at: directory) }
+    private func fileURL(for identityKey: String) -> URL? {
+        let trimmedKey = identityKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { return nil }
+        let digest = SHA256.hash(data: Data(trimmedKey.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appending(path: "\(digest).json")
+    }
+    private func elapsedMilliseconds(since startedAt: Date) -> Int {
+        max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
+    }
+}
+
+// MARK: - Lifecycle & Prefetch Coordinators
+
+@MainActor final class DynamicFeedResourcePrefetchCoordinator {
+    private let api: BiliAPIClient
+    private let libraryStore: LibraryStore
+    private var imagePrefetchTask, playbackPreloadTask: Task<Void, Never>?
+    private let resourcePrefetchDebouncer = TaskDebouncer()
+    init(api: BiliAPIClient, libraryStore: LibraryStore) {
+        self.api = api
+        self.libraryStore = libraryStore
+    }
+    deinit {
+        imagePrefetchTask?.cancel()
+        playbackPreloadTask?.cancel()
+    }
+    func scheduleResourcePrefetch(for items: [DynamicFeedItem], initialDelay: TimeInterval) {
+        if initialDelay <= 0.12 {
+            Task { await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .dynamic) }
+        }
+        let environment = PlaybackEnvironment.current
+        let snapshot = Array(items.prefix(environment.shouldPreferConservativePlayback ? 5 : 8))
+        let adaptiveDelay = initialDelay + (environment.shouldPreferConservativePlayback ? 0.45 : 0.2)
+        resourcePrefetchDebouncer.schedule(delay: .milliseconds(max(Int64((adaptiveDelay * 1000).rounded()), 120))) {
+            [weak self] in
+            guard let self else { return }
+            self.scheduleImagePrefetch(for: snapshot)
+            if !environment.shouldPreferConservativePlayback {
+                self.schedulePlaybackPreload(for: snapshot, initialDelay: 0.45)
+            }
+        }
+    }
+    private func scheduleImagePrefetch(for items: [DynamicFeedItem]) {
+        imagePrefetchTask?.cancel()
+        let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let plan = dynamicImagePrefetchPlan(for: items, conservative: conservative)
+        guard !plan.avatars.isEmpty || !plan.compact.isEmpty || !plan.expanded.isEmpty || !plan.covers.isEmpty else {
+            return
+        }
+        let compactSize = DynamicImageThumbnailSizing.targetPixelSize(
+            usesExpandedImage: false, usesCompactImages: conservative)
+        let expandedSize = DynamicImageThumbnailSizing.targetPixelSize(
+            usesExpandedImage: true, usesCompactImages: conservative)
+        let coverSize = conservative ? 360 : 480
+        let maxConcurrency = conservative ? 1 : 2
+        imagePrefetchTask = Task(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            async let compactImages: Void = RemoteImageCache.shared.prefetch(
+                plan.compact, targetPixelSize: compactSize, maximumConcurrentLoads: maxConcurrency)
+            async let covers: Void = RemoteImageCache.shared.prefetch(
+                plan.covers, targetPixelSize: coverSize, maximumConcurrentLoads: maxConcurrency)
+            _ = await (compactImages, covers)
+            guard !Task.isCancelled else { return }
+            async let expandedImages: Void = RemoteImageCache.shared.prefetch(
+                plan.expanded, targetPixelSize: expandedSize, maximumConcurrentLoads: 1)
+            async let avatars: Void = RemoteImageCache.shared.prefetch(
+                plan.avatars, targetPixelSize: 96, maximumConcurrentLoads: 1)
+            _ = await (expandedImages, avatars)
+        }
+    }
+    private func dynamicImagePrefetchPlan(for items: [DynamicFeedItem], conservative: Bool) -> (
+        avatars: [RemoteImageSource], compact: [RemoteImageSource], expanded: [RemoteImageSource],
+        covers: [RemoteImageSource]
+    ) {
+        var avatars = [RemoteImageSource]()
+        var compact = [RemoteImageSource]()
+        var expanded = [RemoteImageSource]()
+        var covers = [RemoteImageSource]()
+        var seenURLs = Set<String>()
+        let coverSize = conservative ? 360 : 480
+        let expandedSize = DynamicImageThumbnailSizing.targetPixelSize(
+            usesExpandedImage: true, usesCompactImages: conservative)
+        var scheduledImageCount = 0
+        func appendCover(_ rawSource: String?) {
+            guard let source = rawSource, seenURLs.insert(source).inserted,
+                let coverURL = URL(
+                    string: source.biliCoverThumbnailURL(width: coverSize, height: Int(Double(coverSize) * 9 / 16)))
+            else { return }
+            covers.append(RemoteImageSource(url: coverURL, fallbackURL: URL(string: source)))
+        }
+        for item in items.prefix(conservative ? 5 : 8) {
+            if let source = item.author?.face?.normalizedBiliURL(), seenURLs.insert(source).inserted,
+                let avatarURL = URL(string: source.biliAvatarThumbnailURL(size: 96))
+            {
+                avatars.append(RemoteImageSource(url: avatarURL, fallbackURL: URL(string: source)))
+            }
+            for image in item.imageItems.prefix(conservative ? 2 : 3) {
+                guard scheduledImageCount < (conservative ? 4 : 6), let sourceURL = image.normalizedURL,
+                    seenURLs.insert(sourceURL).inserted,
+                    let request = DynamicImageThumbnailSizing.prefetchRequest(
+                        for: image, imageCount: item.imageItems.count, usesCompactImages: conservative)
+                else { continue }
+                if request.targetPixelSize == expandedSize {
+                    expanded.append(request.source)
+                } else {
+                    compact.append(request.source)
+                }
+                scheduledImageCount += 1
+            }
+            appendCover(item.archive?.asVideoItem(author: item.author)?.pic?.normalizedBiliURL())
+            appendCover(item.paidContent?.normalizedCoverURL)
+        }
+        return (avatars, compact, expanded, covers)
+    }
+    private func schedulePlaybackPreload(for items: [DynamicFeedItem], initialDelay: TimeInterval) {
+        playbackPreloadTask?.cancel()
+        guard !PlaybackEnvironment.current.shouldPreferConservativePlayback else {
+            playbackPreloadTask = nil
+            return
+        }
+        let candidates = Array(
+            items.compactMap { $0.archive?.asVideoItem(author: $0.author) }.filter { !$0.bvid.isEmpty }.prefix(2))
+        guard !candidates.isEmpty else {
+            playbackPreloadTask = nil
+            return
+        }
+        let preferredQuality = libraryStore.effectivePreferredVideoQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        playbackPreloadTask = Task(priority: .background) { [api, cdnPreference] in
+            if initialDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000)) }
+            let foregroundDelay = await ResourceLoadingForegroundPriorityGate.shared.backgroundDelayNanoseconds(
+                for: .dynamic)
+            if foregroundDelay > 0 { try? await Task.sleep(nanoseconds: foregroundDelay) }
+            guard !Task.isCancelled else { return }
+            await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+            for (index, video) in candidates.enumerated() {
+                guard !Task.isCancelled else { return }
+                let isPrimary = index == 0
+                await VideoPreloadCenter.shared.preloadPlayInfo(
+                    video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    priority: .background, warmsMedia: true, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
+                    mediaWarmupDelay: isPrimary ? 0.45 : 0.65, preloadSource: "dynamic")
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 650_000_000) }
+            }
+        }
+    }
+}
+
+@MainActor final class DynamicFeedLifecycleCoordinator {
+    private let api: BiliAPIClient
+    private let sessionStore: SessionStore
+    private let libraryStore: LibraryStore
+    private let contentFilter: DynamicFeedContentFilter
+    private let resourcePrefetchCoordinator: DynamicFeedResourcePrefetchCoordinator
+    private let feedKind: DynamicFeedKind
+    private let hostMID: Int?
+    private let accountIdentity: String
+    private var requestGeneration = 0
+    private var rawItems: [DynamicFeedItem] = []
+    private var offset = ""
+    private var hasMore = true
+    private var seenCursors = Set<String>()
+    private var topUploaderStripTask: Task<Void, Never>?
+    var isLoggedIn: Bool { sessionStore.isLoggedIn }
+    var hasMoreItems: Bool { hasMore }
+    init(
+        api: BiliAPIClient, sessionStore: SessionStore, libraryStore: LibraryStore,
+        contentFilter: DynamicFeedContentFilter, resourcePrefetchCoordinator: DynamicFeedResourcePrefetchCoordinator,
+        feedKind: DynamicFeedKind = .all, hostMID: Int? = nil
+    ) {
+        self.api = api
+        self.sessionStore = sessionStore
+        self.libraryStore = libraryStore
+        self.contentFilter = contentFilter
+        self.resourcePrefetchCoordinator = resourcePrefetchCoordinator
+        self.feedKind = feedKind
+        self.hostMID = hostMID
+        accountIdentity = sessionStore.accountCacheIdentityKey(
+            for: .dynamicFeed, multiAccountEnabled: libraryStore.multiAccountEnabled)
+    }
+    deinit { topUploaderStripTask?.cancel() }
+    func prepareLoggedOutState() {
+        requestGeneration &+= 1
+        topUploaderStripTask?.cancel()
+        topUploaderStripTask = nil
+        rawItems = []
+        seenCursors = []
+        offset = ""
+        hasMore = false
+    }
+    func loadInitialPage() async throws -> [DynamicFeedItem] {
+        resetPagination()
+        let generation = requestGeneration
+        let page =
+            if feedKind == .all {
+                try await DynamicFeedWarmCache.shared.page(api: api, identityKey: cacheIdentityKey)
+            } else { try await api.fetchDynamicFeed(kind: feedKind, hostMID: hostMID) }
+        try validate(generation)
+        return try await applyBatch(first: page, appending: false, generation: generation)
+    }
+    func cachedInitialPage() async -> [DynamicFeedItem]? {
+        guard feedKind == .all else { return nil }
+        resetPagination()
+        let generation = requestGeneration
+        guard let page = await DynamicFeedWarmCache.shared.cachedPage(identityKey: cacheIdentityKey),
+            (try? validate(generation)) != nil
+        else { return nil }
+        let displayable = contentFilter.displayable(page.items)
+        rawItems = contentFilter.uniqueAppendItems(displayable, to: [])
+        let filteredItems = filteredCurrentItems()
+        if !filteredItems.isEmpty { StageOneBaselineMetricsStore.shared.markDynamicFirstData() }
+        resourcePrefetchCoordinator.scheduleResourcePrefetch(for: filteredItems, initialDelay: 0)
+        offset = page.offset ?? ""
+        hasMore = page.hasMore == true && !offset.isEmpty
+        seenCursors = offset.isEmpty ? [] : [offset]
+        return filteredItems
+    }
+    func refreshPage() async throws -> [DynamicFeedItem] {
+        requestGeneration &+= 1
+        let generation = requestGeneration
+        let identityKey = cacheIdentityKey
+        let page = try await api.fetchDynamicFeed(kind: feedKind, hostMID: hostMID, bypassCache: true)
+        try validate(generation)
+        if feedKind == .all { await DynamicFeedWarmCache.shared.store(page, identityKey: identityKey) }
+        return try await applyBatch(first: page, appending: false, generation: generation)
+    }
+    func loadMorePage() async throws -> [DynamicFeedItem] {
+        let generation = requestGeneration
+        let page = try await api.fetchDynamicFeed(offset: offset, kind: feedKind, hostMID: hostMID)
+        try validate(generation)
+        return try await applyBatch(first: page, appending: true, generation: generation)
+    }
+    func filteredCurrentItems() -> [DynamicFeedItem] {
+        contentFilter.filtered(rawItems.filter { feedKind.includes($0) })
+    }
+    func refreshTopUploaderStripItems(setItems: @escaping ([DynamicTopUploaderStripItem]) -> Void) {
+        topUploaderStripTask?.cancel()
+        topUploaderStripTask = Task { [api] in
+            let portal = try? await api.fetchDynamicPortal()
+            guard !Task.isCancelled else { return }
+            let items = Self.makeTopUploaderStripItems(portal: portal, limit: 10)
+            await MainActor.run { setItems(items) }
+        }
+    }
+    private func resetPagination() {
+        requestGeneration &+= 1
+        offset = ""
+        hasMore = true
+        seenCursors = []
+    }
+    private var cacheIdentityKey: String {
+        sessionStore.accountCacheIdentityKey(for: .dynamicFeed, multiAccountEnabled: libraryStore.multiAccountEnabled)
+    }
+    private func validate(_ generation: Int) throws {
+        try Task.checkCancellation()
+        guard generation == requestGeneration, cacheIdentityKey == accountIdentity else { throw CancellationError() }
+    }
+    private func applyBatch(first: DynamicFeedData, appending: Bool, generation: Int) async throws -> [DynamicFeedItem]
+    {
+        let base = appending ? rawItems : []
+        let baseIDs = Set(base.map(\.id))
+        var accumulated = base
+        var cursor = appending ? offset : ""
+        var visited = appending ? seenCursors : Set<String>()
+        if !cursor.isEmpty { visited.insert(cursor) }
+        var page = first
+        var more = false
+        for attempt in 0..<3 {
+            try validate(generation)
+            accumulated = contentFilter.uniqueAppendItems(contentFilter.displayable(page.items), to: accumulated)
+            let next = page.offset ?? ""
+            more = page.hasMore == true && !next.isEmpty && visited.insert(next).inserted
+            cursor = next
+            let visibleNew = contentFilter.filtered(
+                accumulated.filter { !baseIDs.contains($0.id) && feedKind.includes($0) })
+            guard visibleNew.isEmpty, more, attempt < 2 else { break }
+            page = try await api.fetchDynamicFeed(offset: cursor, kind: feedKind, hostMID: hostMID)
+        }
+        try validate(generation)
+        rawItems = accumulated
+        offset = cursor
+        hasMore = more
+        seenCursors = visited
+        let visible = filteredCurrentItems()
+        resourcePrefetchCoordinator.scheduleResourcePrefetch(
+            for: visible.filter { !baseIDs.contains($0.id) }, initialDelay: appending ? 0.15 : 0.05)
+        if !visible.isEmpty { StageOneBaselineMetricsStore.shared.markDynamicFirstData() }
+        return visible
+    }
+    private nonisolated static func makeTopUploaderStripItems(portal: DynamicPortalData?, limit: Int)
+        -> [DynamicTopUploaderStripItem]
+    {
+        var items: [DynamicTopUploaderStripItem] = []
+        var usedMIDs = Set<Int>()
+        for liveUser in portal?.liveUsers?.items ?? [] {
+            let owner = liveUser.owner
+            guard owner.mid <= 0 || usedMIDs.insert(owner.mid).inserted else { continue }
+            items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: liveUser.liveRoom))
+            if items.count >= limit { return items }
+        }
+        for upItem in portal?.upList?.items ?? [] {
+            let owner = upItem.owner
+            guard owner.mid > 0, usedMIDs.insert(owner.mid).inserted else { continue }
+            items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: nil))
+            if items.count >= limit { break }
+        }
+        return items
+    }
+}
+
+// MARK: - ViewModel & Holder
 
 @MainActor final class DynamicViewModel: ObservableObject {
     let feedKind: DynamicFeedKind
     let query: DynamicFeedQuery
-    // Geometry samples are not published; scrolling must not invalidate cards.
     var savedScrollOffset: CGFloat = 0
     @Published var items: [DynamicFeedItem] = [] {
         didSet {
@@ -33,24 +537,23 @@ import Foundation
     ) {
         self.feedKind = feedKind
         query = DynamicFeedQuery(kind: feedKind, hostMID: hostMID)
-        let contentFilter = DynamicFeedContentFilter(libraryStore: libraryStore)
-        let resourcePrefetchCoordinator = DynamicFeedResourcePrefetchCoordinator(api: api, libraryStore: libraryStore)
         lifecycleCoordinator = DynamicFeedLifecycleCoordinator(
-            api: api, sessionStore: sessionStore, libraryStore: libraryStore, contentFilter: contentFilter,
-            resourcePrefetchCoordinator: resourcePrefetchCoordinator, feedKind: feedKind, hostMID: query.hostMID)
+            api: api, sessionStore: sessionStore, libraryStore: libraryStore,
+            contentFilter: DynamicFeedContentFilter(libraryStore: libraryStore),
+            resourcePrefetchCoordinator: DynamicFeedResourcePrefetchCoordinator(api: api, libraryStore: libraryStore),
+            feedKind: feedKind, hostMID: query.hostMID)
         filterCancellable = libraryStore.$blocksAdDynamics.combineLatest(
             libraryStore.$blocksGoodsDynamics, libraryStore.$blocksChargingVideos
         ).combineLatest(libraryStore.$blockedDynamicKeywords).removeDuplicates { lhs, rhs in
             lhs.0.0 == rhs.0.0 && lhs.0.1 == rhs.0.1 && lhs.0.2 == rhs.0.2 && lhs.1 == rhs.1
-        }.dropFirst().sink { [weak self] _ in self?.applyCurrentFilter() }
+        }.dropFirst().sink { [weak self] _ in self?.items = self?.lifecycleCoordinator.filteredCurrentItems() ?? [] }
     }
     deinit {
         cachedInitialRefreshTask?.cancel()
         activeRefreshTask?.cancel()
     }
     func loadInitial() async {
-        guard items.isEmpty else { return }
-        guard !state.isLoading, state != .loaded else { return }
+        guard items.isEmpty, !state.isLoading, state != .loaded else { return }
         guard lifecycleCoordinator.isLoggedIn else {
             prepareLoggedOutState()
             return
@@ -73,12 +576,8 @@ import Foundation
             guard requestRevision == loadRequestRevision else { return }
             items = loadedItems
             state = .loaded
-        } catch is CancellationError {
-            guard requestRevision == loadRequestRevision else { return }
-            state = .idle
-        } catch {
-            guard requestRevision == loadRequestRevision else { return }
-            state = .failed(error.localizedDescription)
+        } catch is CancellationError { if requestRevision == loadRequestRevision { state = .idle } } catch {
+            if requestRevision == loadRequestRevision { state = .failed(error.localizedDescription) }
         }
     }
     func refresh() async {
@@ -97,9 +596,6 @@ import Foundation
         isRefreshing = true
         state = .loading
         refreshTopUploaderStrip()
-        // Run the actual network refresh in an unstructured MainActor task so
-        // SwiftUI's `.refreshable` gesture teardown cannot cancel an in-flight
-        // user pull-to-refresh before new items commit.
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -115,20 +611,18 @@ import Foundation
                 self.items = refreshedItems
                 self.state = .loaded
             } catch is CancellationError {
-                guard requestRevision == self.loadRequestRevision else { return }
-                self.state = self.items.isEmpty ? .idle : .loaded
+                if requestRevision == self.loadRequestRevision { self.state = self.items.isEmpty ? .idle : .loaded }
             } catch {
-                guard requestRevision == self.loadRequestRevision else { return }
-                self.state = self.items.isEmpty ? .failed(error.localizedDescription) : .loaded
+                if requestRevision == self.loadRequestRevision {
+                    self.state = self.items.isEmpty ? .failed(error.localizedDescription) : .loaded
+                }
             }
         }
         activeRefreshTask = task
         await task.value
     }
-    private static let paginationPrefetchWindow = 4
     func loadMoreIfNeeded(current item: DynamicFeedItem?) async {
-        guard let item, let index = items.lastIndex(where: { $0.id == item.id }),
-            index >= max(0, items.count - Self.paginationPrefetchWindow)
+        guard let item, let index = items.lastIndex(where: { $0.id == item.id }), index >= max(0, items.count - 4)
         else { return }
         await loadMore()
     }
@@ -145,10 +639,7 @@ import Foundation
             guard requestRevision == loadRequestRevision else { return }
             items = loadedItems
             state = .loaded
-        } catch {
-            guard requestRevision == loadRequestRevision else { return }
-            state = .failed(error.localizedDescription)
-        }
+        } catch { if requestRevision == loadRequestRevision { state = .failed(error.localizedDescription) } }
     }
     private func prepareLoggedOutState() {
         loadRequestRevision &+= 1
@@ -175,17 +666,12 @@ import Foundation
                 guard !Task.isCancelled, requestRevision == loadRequestRevision else { return }
                 items = refreshedItems
                 state = .loaded
-            } catch is CancellationError { return } catch {
-                // Keep the cached feed visible when the background refresh fails.
-            }
-            guard requestRevision == loadRequestRevision else { return }
-            cachedInitialRefreshTask = nil
+            } catch is CancellationError { return } catch {}
+            if requestRevision == loadRequestRevision { cachedInitialRefreshTask = nil }
         }
     }
-    private func applyCurrentFilter() { items = lifecycleCoordinator.filteredCurrentItems() }
     func loadTopUploaderStripIfNeeded() {
-        guard topUploaderStripItems.isEmpty, !isTopUploaderStripLoading else { return }
-        refreshTopUploaderStrip()
+        if topUploaderStripItems.isEmpty, !isTopUploaderStripLoading { refreshTopUploaderStrip() }
     }
     func refreshTopUploaderStrip() {
         guard feedKind == .all, lifecycleCoordinator.isLoggedIn else { return }
@@ -194,5 +680,97 @@ import Foundation
             self?.topUploaderStripItems = items
             self?.isTopUploaderStripLoading = false
         }
+    }
+}
+
+@MainActor final class DynamicViewModelHolder: ObservableObject {
+    @Published var viewModel: DynamicViewModel?
+    private var cancellable: AnyCancellable?
+    private var snapshotRefreshTask: Task<Void, Never>?
+    private var lastSnapshot: DynamicRenderSnapshot?
+    private var viewModels: [DynamicFeedQuery: DynamicViewModel] = [:]
+    private var recentUPQueries: [DynamicFeedQuery] = []
+    var topUploaderStripViewModel: DynamicViewModel? { viewModels[DynamicFeedQuery(kind: .all)] }
+    init(api: BiliAPIClient? = nil, libraryStore: LibraryStore? = nil, sessionStore: SessionStore? = nil) {
+        if let api, let libraryStore, let sessionStore {
+            observe(DynamicViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore))
+        }
+    }
+    func configure(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
+        if viewModel == nil {
+            observe(DynamicViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore))
+        }
+    }
+    func reconfigure(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
+        snapshotRefreshTask?.cancel()
+        snapshotRefreshTask = nil
+        cancellable = nil
+        viewModel = nil
+        lastSnapshot = nil
+        viewModels.values.forEach { $0.invalidateAccount() }
+        viewModels.removeAll()
+        recentUPQueries = []
+        observe(DynamicViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore))
+    }
+    func selectFeed(
+        _ kind: DynamicFeedKind, hostMID: Int? = nil, api: BiliAPIClient, libraryStore: LibraryStore,
+        sessionStore: SessionStore
+    ) {
+        let query = DynamicFeedQuery(kind: kind, hostMID: hostMID)
+        guard kind != .up || (hostMID ?? 0) > 0, viewModel?.query != query else { return }
+        snapshotRefreshTask?.cancel()
+        snapshotRefreshTask = nil
+        cancellable = nil
+        let model =
+            viewModels[query]
+            ?? DynamicViewModel(
+                api: api, libraryStore: libraryStore, sessionStore: sessionStore, feedKind: kind, hostMID: hostMID)
+        observe(model)
+        if kind == .up {
+            recentUPQueries.removeAll { $0 == query }
+            recentUPQueries.append(query)
+            if recentUPQueries.count > 3 {
+                viewModels.removeValue(forKey: recentUPQueries.removeFirst())?.invalidateAccount()
+            }
+        }
+    }
+    private func observe(_ viewModel: DynamicViewModel) {
+        viewModels[viewModel.query] = viewModel
+        self.viewModel = viewModel
+        lastSnapshot = DynamicRenderSnapshot(viewModel)
+        cancellable = viewModel.objectWillChange.sink { [weak self] _ in self?.scheduleSnapshotRefresh(for: viewModel) }
+    }
+    private func scheduleSnapshotRefresh(for viewModel: DynamicViewModel) {
+        guard snapshotRefreshTask == nil else { return }
+        snapshotRefreshTask = Task { @MainActor [weak self, weak viewModel] in
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            guard let self, let viewModel, !Task.isCancelled else { return }
+            self.snapshotRefreshTask = nil
+            let snapshot = DynamicRenderSnapshot(viewModel)
+            guard snapshot != self.lastSnapshot else { return }
+            self.lastSnapshot = snapshot
+            self.objectWillChange.send()
+        }
+    }
+    deinit { snapshotRefreshTask?.cancel() }
+}
+
+private struct DynamicRenderSnapshot: Equatable {
+    let state: LoadingState
+    let hasMoreItems: Bool
+    let topUploaderStripRevision: Int
+    let isTopUploaderStripLoading: Bool
+    let itemCount: Int
+    let firstItemID, lastItemID: String?
+    let itemsRevision: Int
+    init(_ viewModel: DynamicViewModel) {
+        state = viewModel.state
+        hasMoreItems = viewModel.hasMoreItems
+        topUploaderStripRevision = viewModel.topUploaderStripRevision
+        isTopUploaderStripLoading = viewModel.isTopUploaderStripLoading
+        itemCount = viewModel.items.count
+        firstItemID = viewModel.items.first?.id
+        lastItemID = viewModel.items.last?.id
+        itemsRevision = viewModel.itemsRevision
     }
 }

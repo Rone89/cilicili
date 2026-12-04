@@ -1,5 +1,158 @@
 import SwiftUI
 
+// MARK: - Display Model & Cell Store
+
+struct DynamicFeedCellModel: Identifiable {
+    var id: String { item.id }
+    let item: DynamicFeedItem
+    let display: DynamicFeedCardDisplayModel
+    init(item: DynamicFeedItem, display: DynamicFeedCardDisplayModel? = nil) {
+        self.item = item
+        self.display = display ?? DynamicFeedCardDisplayModel(item: item)
+    }
+}
+
+struct DynamicFeedCellStore {
+    private struct CacheEntry {
+        let item: DynamicFeedItem
+        let cell: DynamicFeedCellModel
+    }
+    private var cache: [String: CacheEntry] = [:]
+    private(set) var buildCount = 0
+    private(set) var reuseCount = 0
+    mutating func invalidate() { cache.removeAll(keepingCapacity: true) }
+    mutating func update(with items: [DynamicFeedItem]) -> [DynamicFeedCellModel] {
+        var nextCache = [String: CacheEntry](minimumCapacity: items.count)
+        let cells = items.map { item -> DynamicFeedCellModel in
+            if let cached = cache[item.id], cached.item == item {
+                nextCache[item.id] = cached
+                reuseCount += 1
+                return cached.cell
+            }
+            let cell = DynamicFeedCellModel(item: item)
+            nextCache[item.id] = CacheEntry(item: item, cell: cell)
+            buildCount += 1
+            return cell
+        }
+        cache = nextCache
+        return cells
+    }
+}
+
+struct DynamicFeedCardDisplayModel {
+    let dynamicID: String
+    let pgc: DynamicPGC?
+    let video: VideoItem?
+    let videoDisplay: VideoCardDisplayModel?
+    let live: DynamicLive?
+    let liveRoom: LiveRoom?
+    let paidContent: DynamicPaidContent?
+    let paidVideo: VideoItem?
+    let paidContentRendersAsTextOnly: Bool
+    let paidChargeURL: URL?
+    let authorOwner: VideoOwner?
+    let authorAvatarURLString: String?
+    let authorName: String
+    let imageItems: [DynamicImageItem]
+    let textSegments: [DynamicTextSegment]
+    let collapsedTextInput, expandedTextInput: DynamicAttributedTextInput
+    let topLevelDisplayText: String?
+    let publishTimeText: String
+    let usesHomeVideoCardStyle, usesSeparatedDynamicLayout, supportsDetailNavigation: Bool
+    let initialLikeCount: Int
+    let commentTitle, repostTitle: String
+    let shareURL: URL?
+    let shareTitle, shareMessage: String
+    init(item: DynamicFeedItem) {
+        let pgc = item.pgc
+        let video = pgc == nil ? item.archive?.asVideoItem(author: item.author) : nil
+        let live = item.live
+        let paidContent = item.paidContent
+        let imageItems = pgc?.bodyImages(from: item.imageItems) ?? item.imageItems.filter { $0.normalizedURL != nil }
+        let textSegments = pgc != nil ? (item.modules?.moduleDynamic?.desc?.segments ?? []) : item.textSegments
+        let topLevelDisplayText = DynamicTextSegment.displayText(from: textSegments)
+        let authorName = item.author?.name ?? "Unknown"
+        let isPureTextDynamic =
+            pgc == nil && video == nil && live == nil && paidContent == nil && imageItems.isEmpty
+            && item.original == nil && !item.isForward && !(topLevelDisplayText?.isEmpty ?? true)
+        self.dynamicID = item.idStr
+        self.pgc = pgc
+        self.video = video
+        self.videoDisplay = video.map(VideoCardDisplayModel.init(video:))
+        self.live = live
+        self.liveRoom = live?.asLiveRoom(author: item.author)
+        self.paidContent = paidContent
+        self.paidVideo = paidContent?.asVideoItem(author: item.author)
+        self.paidContentRendersAsTextOnly = paidContent?.isChargeArticleLike == true
+        self.paidChargeURL = paidContent?.chargePageURL(author: item.author)
+        self.authorOwner = item.author?.owner
+        self.authorAvatarURLString = item.author?.face?.normalizedBiliURL()
+        self.authorName = authorName
+        self.imageItems = imageItems
+        self.textSegments = textSegments
+        self.collapsedTextInput = .dynamicFeedBody(segments: textSegments, emoteSize: 23, maxLines: 6)
+        self.expandedTextInput = .dynamicFeedBody(segments: textSegments, emoteSize: 23, maxLines: nil)
+        self.topLevelDisplayText = topLevelDisplayText
+        self.publishTimeText =
+            if let ts = item.author?.pubTS, ts > 0 { BiliFormatters.relativeTime(ts) } else {
+                item.author?.pubTime ?? ""
+            }
+        self.usesHomeVideoCardStyle = video != nil && paidContent == nil && item.original == nil && !item.isForward
+        self.usesSeparatedDynamicLayout =
+            item.original != nil || item.isForward || (!imageItems.isEmpty && video == nil && pgc == nil)
+            || isPureTextDynamic
+        self.supportsDetailNavigation = Self.supportsDetailNavigation(
+            hasTopLevelText: !(topLevelDisplayText?.isEmpty ?? true), imageCount: imageItems.count,
+            isForward: item.isForward || item.original != nil, hasVideo: video != nil || pgc != nil,
+            hasLive: live != nil, hasPaidContent: paidContent != nil, hasArticle: item.article != nil)
+        self.initialLikeCount = item.likeCount ?? 0
+        self.commentTitle = Self.statTitle(count: item.replyCount, fallback: "评论")
+        self.repostTitle = Self.statTitle(count: item.repostCount, fallback: "转发")
+        self.shareURL = Self.shareURL(item: item, video: video, live: live, paidContent: paidContent) ?? pgc?.jumpURL
+        let titleCandidates = [topLevelDisplayText ?? pgc?.title, video?.title, live?.displayTitle, paidContent?.title]
+        self.shareTitle =
+            titleCandidates.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }.first
+            ?? "\(authorName) 的动态"
+        self.shareMessage = "\(authorName)：\(self.shareTitle)"
+    }
+    static func statTitle(count: Int?, fallback: String) -> String {
+        guard let count, count > 0 else { return fallback }
+        return BiliFormatters.compactCount(count)
+    }
+    static func supportsDetailNavigation(
+        hasTopLevelText: Bool, imageCount: Int, isForward: Bool, hasVideo: Bool, hasLive: Bool, hasPaidContent: Bool,
+        hasArticle: Bool = false
+    ) -> Bool {
+        if isForward { return true }
+        if hasArticle && !hasVideo && !hasLive && !hasPaidContent { return true }
+        return !hasVideo && !hasLive && !hasPaidContent && (hasTopLevelText || imageCount > 0)
+    }
+    static func supportsDetailNavigation(original: DynamicOriginalItem) -> Bool {
+        let major = original.modules?.moduleDynamic?.major
+        return supportsDetailNavigation(
+            hasTopLevelText: DynamicTextSegment.displayText(from: original.textSegments)?.isEmpty == false,
+            imageCount: original.imageItems.count, isForward: original.type == "DYNAMIC_TYPE_FORWARD",
+            hasVideo: original.archive != nil, hasLive: original.live != nil,
+            hasPaidContent: original.paidContent != nil, hasArticle: major?.article != nil || major?.opus != nil)
+    }
+    private static func shareURL(
+        item: DynamicFeedItem, video: VideoItem?, live: DynamicLive?, paidContent: DynamicPaidContent?
+    ) -> URL? {
+        let trimmedID = item.idStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedID.count >= 6, trimmedID.rangeOfCharacter(from: CharacterSet.decimalDigits.inverted) == nil {
+            return URL(string: "https://t.bilibili.com/\(trimmedID)")
+        }
+        if let bvid = video?.bvid.trimmingCharacters(in: .whitespacesAndNewlines), !bvid.isEmpty {
+            return URL(string: "https://www.bilibili.com/video/\(bvid)")
+        }
+        if let liveURL = live?.normalizedLinkURL { return liveURL }
+        if let roomID = live?.roomID, roomID > 0 { return URL(string: "https://live.bilibili.com/\(roomID)") }
+        return paidContent?.normalizedJumpURL
+    }
+}
+
+// MARK: - Feed Card & Detail Navigation
+
 struct DynamicFeedCard: View {
     @Environment(\.dynamicArticleFeedContext) private var articleFeedContext
     @Environment(\.dynamicDetailNavigationPath) private var detailNavigationPath
@@ -32,28 +185,28 @@ struct DynamicFeedCard: View {
             if let video = display.video, display.usesHomeVideoCardStyle {
                 DynamicHomeVideoFeedCard(
                     video: video, display: display, initialIsLiked: item.isLiked, contentWidth: contentWidth,
-                    usesExternalHorizontalInsets: usesExternalHorizontalInsets, onShowComments: showComments)
+                    usesExternalHorizontalInsets: usesExternalHorizontalInsets,
+                    onShowComments: { commentsTarget = item })
             } else if display.usesSeparatedDynamicLayout && article == nil {
                 DynamicSeparatedFeedCardContent(
                     item: item, display: display, contentWidth: contentWidth,
                     usesExternalHorizontalInsets: usesExternalHorizontalInsets,
                     allowsTextCollapsing: allowsDetailNavigation, isTextExpanded: $isTextExpanded,
-                    onShowComments: showComments, onOpenDetail: openDetailAction(for: display),
+                    onShowComments: { commentsTarget = item }, onOpenDetail: openDetailAction(for: display),
                     onOpenOriginalDetail: openOriginalDetailAction, showsActionBar: showsActionBar)
             } else {
                 DynamicStandardFeedCardContent(
                     item: item, display: display, contentWidth: contentWidth,
                     usesExternalHorizontalInsets: usesExternalHorizontalInsets,
                     allowsTextCollapsing: allowsDetailNavigation, isTextExpanded: $isTextExpanded,
-                    onShowComments: showComments, onOpenDetail: openDetailAction(for: display),
+                    onShowComments: { commentsTarget = item }, onOpenDetail: openDetailAction(for: display),
                     onOpenOriginalDetail: openOriginalDetailAction, showsActionBar: showsActionBar, article: article)
             }
-        }.sheet(item: $commentsTarget) { target in DynamicCommentsSheet(item: target, api: api) }
+        }.sheet(item: $commentsTarget) { DynamicCommentsSheet(item: $0, api: api) }
     }
-    private func showComments() { commentsTarget = item }
     private func openDetailAction(for display: DynamicFeedCardDisplayModel) -> (() -> Void)? {
         guard allowsDetailNavigation, let detailNavigationPath, display.supportsDetailNavigation else { return nil }
-        if !item.isForward, item.original == nil, let article = item.article, let route = article.route(from: item),
+        if !item.isForward, item.original == nil, let route = item.article?.route(from: item),
             route.supportsNativeReader
         {
             return { detailNavigationPath.wrappedValue.append(route) }
@@ -69,7 +222,7 @@ struct DynamicFeedCard: View {
             let major = original.modules?.moduleDynamic?.major
             let originalArticle =
                 major?.article ?? major?.opus.map { DynamicArticle(opus: $0, dynamicID: original.idStr) }
-            if let originalArticle, let route = originalArticle.route(from: nil), route.supportsNativeReader {
+            if let route = originalArticle?.route(from: nil), route.supportsNativeReader {
                 let enrichedRoute = ArticleRoute(
                     source: route.source, title: route.title, coverURL: route.coverURL,
                     authorName: original.author?.name ?? route.authorName,
@@ -82,7 +235,9 @@ struct DynamicFeedCard: View {
             }
             if let preloadedItem = preloadedOriginalDynamicDetails[original.idStr] {
                 detailNavigationPath.wrappedValue.append(DynamicDetailTarget.loaded(preloadedItem))
-            } else { detailNavigationPath.wrappedValue.append(DynamicDetailTarget.remote(id: original.idStr)) }
+            } else {
+                detailNavigationPath.wrappedValue.append(DynamicDetailTarget.remote(id: original.idStr))
+            }
         }
     }
 }
@@ -116,6 +271,19 @@ extension View {
         }.environment(\.dynamicDetailNavigationPath, path).environment(
             \.preloadedOriginalDynamicDetails, preloadedOriginalDetails)
     }
+    @ViewBuilder func dynamicDetailTapAction(
+        _ action: (() -> Void)?, identifier: String, accessibilityLabel: String = "查看动态详情"
+    ) -> some View {
+        if let action {
+            background {
+                Button(action: action) { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(
+                    accessibilityLabel
+                ).accessibilityIdentifier(identifier)
+            }.accessibilityAction(named: Text(accessibilityLabel), action)
+        } else {
+            self
+        }
+    }
 }
 
 enum DynamicDetailTarget: Identifiable, Hashable {
@@ -123,8 +291,8 @@ enum DynamicDetailTarget: Identifiable, Hashable {
     case remote(id: String)
     var id: String {
         switch self {
-        case .loaded(let item): return "loaded:\(item.idStr)"
-        case .remote(let id): return "remote:\(id)"
+        case .loaded(let item): "loaded:\(item.idStr)"
+        case .remote(let id): "remote:\(id)"
         }
     }
 }
@@ -151,7 +319,11 @@ private struct DynamicDetailDestination: View {
                 DynamicDetailView(
                     item: loadedDetailItem ?? item, api: api, navigationPath: navigationPath,
                     isNavigationTitleHidden: $isNavigationTitleHidden
-                ).task(id: item.idStr) { await refreshLoadedDetail(id: item.idStr) }
+                ).task(id: item.idStr) {
+                    if let refreshed = try? await api.fetchDynamicDetail(id: item.idStr) {
+                        loadedDetailItem = refreshed
+                    }
+                }
             case .remote(let id):
                 if let remoteItem {
                     DynamicDetailView(
@@ -175,38 +347,12 @@ private struct DynamicDetailDestination: View {
                 }
             }
         }.navigationTitle("").navigationBarTitleDisplayMode(.inline).toolbar {
-            ToolbarItem(placement: .principal) {
-                ZStack(alignment: .center) {
-                    Text("动态详情").font(.headline).opacity(isNavigationTitleHidden ? 0 : 1).accessibilityHidden(
-                        isNavigationTitleHidden)
-                    if let activeDisplay {
-                        stickyAuthorContext(for: activeDisplay).opacity(isNavigationTitleHidden ? 1 : 0)
-                            .allowsHitTesting(isNavigationTitleHidden).accessibilityHidden(!isNavigationTitleHidden)
-                    }
-                }
-            }
+            DetailStickyAuthorPrincipalToolbar(
+                title: "动态详情", isNavigationTitleHidden: isNavigationTitleHidden, owner: activeDisplay?.authorOwner,
+                avatarURLString: activeDisplay?.authorAvatarURLString,
+                avatarAccessibilityLabel: activeDisplay?.authorName ?? "")
         }.softTopScrollEdgeContainer().navigationHistoryTitle("动态详情")
     }
-    @ViewBuilder private func stickyAuthorContext(for display: DynamicFeedCardDisplayModel) -> some View {
-        let content = AvatarRemoteImage(urlString: display.authorAvatarURLString, pixelSize: 108) {
-            Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-        }.frame(width: 36, height: 36).clipShape(Circle()).overlay {
-            Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-        }.accessibilityLabel(display.authorName)
-        if let owner = display.authorOwner, owner.mid > 0 {
-            VideoOwnerRouteLink(owner: owner) { content }.buttonStyle(.plain)
-        } else { content }
-    }
-    private func refreshLoadedDetail(id: String) async {
-        do { loadedDetailItem = try await api.fetchDynamicDetail(id: id) } catch is CancellationError { return } catch {
-            // The feed item remains usable when a background state refresh fails.
-        }
-    }
-}
-
-nonisolated private struct DynamicDetailViewportGeometry: Equatable, Sendable {
-    let safeSize: CGSize
-    let trailingChromeClearance: CGFloat
 }
 
 private struct DynamicDetailView: View {
@@ -216,14 +362,13 @@ private struct DynamicDetailView: View {
     @Binding private var isNavigationTitleHidden: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.openURL) private var openURL
     @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
     @State private var replySheetPresentation: DynamicCommentRepliesSheetPresentation?
     @State private var richCommentComposerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
-    @State private var viewportGeometry: DynamicDetailViewportGeometry?
+    @State private var viewportGeometry: DetailViewportGeometry?
     @State private var currentLikeCount: Int
     private let display: DynamicFeedCardDisplayModel
     init(
@@ -247,11 +392,14 @@ private struct DynamicDetailView: View {
     }
     private var detailContentWidth: CGFloat? {
         guard let viewportGeometry else { return nil }
-        let maxWidth = min(viewportGeometry.safeSize.width, AdaptiveLayoutPolicy.readingColumnMaxWidth)
-        let resolved = floor(maxWidth - detailInset * 2)
+        let resolved = floor(
+            min(viewportGeometry.safeSize.width, AdaptiveLayoutPolicy.readingColumnMaxWidth) - detailInset * 2)
         return resolved > 1 ? resolved : nil
     }
-    private var trailingChromeClearance: CGFloat { viewportGeometry?.trailingChromeClearance ?? 0 }
+    private var referer: String { "https://t.bilibili.com/\(item.idStr)" }
+    private var composerExtras: RichCommentComposerExtras {
+        .suggestedAuthor(mid: item.author?.mid, name: item.author?.name, face: item.author?.face)
+    }
     var body: some View {
         let inset = detailInset
         ScrollView {
@@ -265,33 +413,32 @@ private struct DynamicDetailView: View {
                 detailMetaFooter.padding(.horizontal, inset).padding(.bottom, 14)
                 CommentSheetSectionBand()
                 DynamicCommentsSheetContent(
-                    viewModel: commentsViewModel, highlightedCommentID: nil, selectSort: selectCommentSort,
-                    showReplies: { comment in
+                    viewModel: commentsViewModel, highlightedCommentID: nil,
+                    selectSort: { sort in Task { await commentsViewModel.selectSort(sort) } },
+                    showReplies: {
                         replySheetPresentation = DynamicCommentRepliesSheetPresentation(
-                            rootComment: comment, initialReplyID: nil)
+                            rootComment: $0, initialReplyID: nil)
                     },
                     showReplyInThread: { root, reply in
-                        replySheetPresentation = DynamicCommentRepliesSheetPresentation(
-                            rootComment: root, initialReplyID: reply.id,
-                            initialDialogReply: VideoDetailCommentReplyDialogEligibility.initialDialogReply(
-                                for: reply, rootComment: root))
+                        replySheetPresentation = DynamicCommentRepliesSheetPresentation.thread(root: root, reply: reply)
                     }, contentHorizontalPadding: inset, showsInlineComposer: false,
-                    openCommentComposer: { richCommentComposerTarget = .dynamic }, replyToComment: replyToCommentAction
+                    openCommentComposer: { richCommentComposerTarget = .dynamic },
+                    replyToComment: { root, parent in richCommentComposerTarget = .reply(root: root, parent: parent) }
                 ).padding(.top, 10).accessibilityIdentifier("dynamic.detail.inlineComments")
-            }.adaptiveReadableWidth().padding(.trailing, trailingChromeClearance)
+            }.adaptiveReadableWidth().padding(.trailing, viewportGeometry?.trailingChromeClearance ?? 0)
         }.defersRemoteImageLoadsDuringFastScroll().accessibilityIdentifier("dynamic.detail.scroll").scrollIndicators(
             .hidden
         ).scrollEdgeEffectStyle(.soft, for: .top).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
             .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil).onGeometryChange(
-                for: DynamicDetailViewportGeometry.self
+                for: DetailViewportGeometry.self
             ) { geometry in
-                DynamicDetailViewportGeometry(
+                DetailViewportGeometry(
                     safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
                     trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
             } action: { _, nextGeometry in
                 if viewportGeometry != nextGeometry { viewportGeometry = nextGeometry }
-            }.onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 18
+            }.onScrollGeometryChange(for: Bool.self) {
+                $0.contentOffset.y + $0.contentInsets.top > 18
             } action: { _, isHidden in
                 guard isNavigationTitleHidden != isHidden else { return }
                 if reduceMotion {
@@ -299,53 +446,50 @@ private struct DynamicDetailView: View {
                 } else {
                     withAnimation(.smooth(duration: 0.18)) { isNavigationTitleHidden = isHidden }
                 }
-            }.refreshable(action: refreshDetail).background(Color(.systemBackground)).toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if let shareURL = detailShareURL {
-                            Button("复制链接", systemImage: "link") {
-                                UIPasteboard.general.string = shareURL.absoluteString
-                                commentActionCoordinator.showToast("已复制链接")
-                            }
-                            Button("在浏览器中打开", systemImage: "safari") { openURL(shareURL) }
-                        }
-                        Button("刷新", systemImage: "arrow.clockwise") { Task { await refreshDetail() } }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }.foregroundStyle(.primary).tint(.primary).accessibilityIdentifier("dynamic.detail.more")
-                        .accessibilityLabel("更多操作")
-                }
+            }.refreshable { await commentsViewModel.reload() }.background(Color(.systemBackground)).toolbar {
+                DetailMoreToolbarMenu(
+                    shareURL: display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)"),
+                    identifier: "dynamic.detail.more", onCopyToast: { commentActionCoordinator.showToast("已复制链接") },
+                    onRefresh: { await commentsViewModel.reload() })
                 if richCommentComposerTarget == nil {
-                    DynamicDetailBottomInteractionBar(
-                        display: display, initialIsLiked: item.isLiked, initialLikeCount: display.initialLikeCount,
+                    DetailBottomInteractionToolbar(
+                        idPrefix: "dynamic.detail.composer", initialIsLiked: item.isLiked,
+                        initialLikeCount: display.initialLikeCount,
                         commentCount: commentsViewModel.displayedReplyCount ?? 0,
                         canComment: commentsViewModel.canLoadComments,
                         openComment: { richCommentComposerTarget = .dynamic },
-                        onLikeStateChange: { state in currentLikeCount = state.likeCount })
+                        onLikeStateChange: { currentLikeCount = $0.likeCount },
+                        performLike: { try await api.setDynamicLike(dynamicID: display.dynamicID, liked: $0) }
+                    ) {
+                        ShareLink(item: URL(string: "https://t.bilibili.com/\(display.dynamicID)")!) {
+                            Image(systemName: "square.and.arrow.up").font(.body)
+                        }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
+                            .accessibilityLabel("分享动态").accessibilityIdentifier("dynamic.detail.composer.share")
+                            .dynamicCommentHitArea(.control)
+                    }
                 }
             }.toolbar(richCommentComposerTarget != nil ? .hidden : .automatic, for: .bottomBar).background {
                 RichCommentComposerPresenter(
-                    target: $richCommentComposerTarget, draft: richCommentDraftBinding, api: api,
+                    target: $richCommentComposerTarget, draft: { richCommentDrafts.binding(for: $0) }, api: api,
                     contentTarget: CommentLikeTarget(oid: item.commentOID, type: item.commentType, referer: ""),
                     extras: composerExtras,
-                    submit: { submissionTarget, message, pictures in
-                        try await submitComment(submissionTarget, message, pictures: pictures)
+                    submit: { target, message, pictures in
+                        try await submitDynamicComment(
+                            api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
+                            target: target, message: message, pictures: pictures)
                     },
-                    submitWithMetadata: { submissionTarget, message, pictures, metadata in
-                        try await submitComment(submissionTarget, message, pictures: pictures, metadata: metadata)
+                    submitWithMetadata: { target, message, pictures, metadata in
+                        try await submitDynamicComment(
+                            api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
+                            target: target, message: message, pictures: pictures, metadata: metadata)
                     }
                 ).allowsHitTesting(false)
-            }.environment(
-                \.dynamicCommentHitAreaVisualizationEnabled,
-                libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled
-            ).environment(\.commentContentOwnerMID, item.author?.mid).environment(
-                \.commentModerationContext,
-                commentsViewModel.makeCommentModerationContext(
-                    contentOwnerMID: item.author?.mid, referer: "https://t.bilibili.com/\(item.idStr)",
-                    onToast: { message in commentActionCoordinator.showToast(message) })
-            ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: libraryStore).commentLikeTarget(
-                oid: item.commentOID, type: item.commentType, referer: "https://t.bilibili.com/\(item.idStr)"
-            ).task {
+            }.modifier(
+                DynamicCommentEnvironmentModifier(
+                    item: item, viewModel: commentsViewModel, referer: referer,
+                    hitAreaEnabled: libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled,
+                    onToast: { commentActionCoordinator.showToast($0) })
+            ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: libraryStore).task {
                 commentsViewModel.setFilterPolicy(libraryStore.commentFilterPolicy)
                 await commentsViewModel.loadInitial()
             }.onChange(of: libraryStore.commentFilterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
@@ -353,58 +497,24 @@ private struct DynamicDetailView: View {
                 DynamicCommentRepliesSheet(
                     rootComment: presentation.rootComment, replyStore: commentsViewModel.replyStore, api: api,
                     initialReplyID: presentation.initialReplyID, initialDialogReply: presentation.initialDialogReply,
-                    composerExtras: composerExtras, submitReply: submitReplyAction,
+                    composerExtras: composerExtras,
+                    submitReply: { target, message, pictures in
+                        try await submitDynamicComment(
+                            api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
+                            target: target, message: message, pictures: pictures)
+                    },
                     submitReplyWithMetadata: { target, message, pictures, metadata in
-                        try await submitComment(target, message, pictures: pictures, metadata: metadata)
+                        try await submitDynamicComment(
+                            api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
+                            target: target, message: message, pictures: pictures, metadata: metadata)
                     }
-                ).environment(
-                    \.dynamicCommentHitAreaVisualizationEnabled,
-                    libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled
-                ).environment(\.commentContentOwnerMID, item.author?.mid).environment(
-                    \.commentModerationContext,
-                    commentsViewModel.makeCommentModerationContext(
-                        contentOwnerMID: item.author?.mid, referer: "https://t.bilibili.com/\(item.idStr)",
-                        onToast: { message in commentActionCoordinator.showToast(message) })
-                ).commentLikeTarget(
-                    oid: item.commentOID, type: item.commentType, referer: "https://t.bilibili.com/\(item.idStr)")
+                ).modifier(
+                    DynamicCommentEnvironmentModifier(
+                        item: item, viewModel: commentsViewModel, referer: referer,
+                        hitAreaEnabled: libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled,
+                        onToast: { commentActionCoordinator.showToast($0) }))
             }
     }
-    private func selectCommentSort(_ sort: CommentSort) { Task { await commentsViewModel.selectSort(sort) } }
-    private func refreshDetail() async { await commentsViewModel.reload() }
-    private var composerExtras: RichCommentComposerExtras {
-        RichCommentComposerExtras.suggestedAuthor(
-            mid: item.author?.mid, name: item.author?.name, face: item.author?.face)
-    }
-    private func submitComment(
-        _ target: DynamicCommentComposerTarget, _ message: String, pictures: [DynamicCommentImage]? = nil,
-        metadata: RichCommentSubmissionMetadata = .empty
-    ) async throws {
-        guard let oid = item.commentOID, let type = item.commentType else { throw BiliAPIError.missingPayload }
-        let inserted = try await api.addDynamicComment(
-            oid: oid, type: type, message: message, root: target.rootID, parent: target.parentID,
-            pictures: target.rootID == nil ? pictures : nil,
-            atNameToMid: metadata.atNameToMid.isEmpty ? nil : metadata.atNameToMid,
-            syncToDynamic: metadata.syncToDynamic)
-        if let inserted {
-            commentsViewModel.insertSubmittedComment(inserted, target: target)
-        } else {
-            commentsViewModel.registerSubmittedComment()
-            await commentsViewModel.reload()
-        }
-    }
-    private var replyToCommentAction: (Comment, Comment) -> Void {
-        { root, parent in
-            let target = DynamicCommentComposerTarget.reply(root: root, parent: parent)
-            richCommentComposerTarget = target
-        }
-    }
-    private var submitReplyAction: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void {
-        { target, message, pictures in try await submitComment(target, message, pictures: pictures) }
-    }
-    private func richCommentDraftBinding(for target: DynamicCommentComposerTarget) -> Binding<RichCommentDraft> {
-        richCommentDrafts.binding(for: target)
-    }
-    private var detailShareURL: URL? { display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)") }
     @ViewBuilder private var detailMetaFooter: some View {
         let repostCount = item.repostCount ?? 0
         let hasStats = repostCount > 0 || currentLikeCount > 0
@@ -419,6 +529,374 @@ private struct DynamicDetailView: View {
                     }.monospacedDigit()
                 }
             }.font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct DynamicCommentEnvironmentModifier: ViewModifier {
+    let item: DynamicFeedItem
+    let viewModel: DynamicCommentsViewModel
+    let referer: String
+    let hitAreaEnabled: Bool
+    let onToast: @MainActor (String) -> Void
+    func body(content: Content) -> some View {
+        content.environment(\.dynamicCommentHitAreaVisualizationEnabled, hitAreaEnabled).environment(
+            \.commentContentOwnerMID, item.author?.mid
+        ).environment(
+            \.commentModerationContext,
+            viewModel.makeCommentModerationContext(
+                contentOwnerMID: item.author?.mid, referer: referer, onToast: onToast)
+        ).commentLikeTarget(oid: item.commentOID, type: item.commentType, referer: referer)
+    }
+}
+
+// MARK: - Feed Card Variants & Subviews
+
+struct DynamicFeedAuthorHeader: View {
+    let authorOwner: VideoOwner?
+    let avatarURLString: String?
+    let authorName, publishTimeText: String
+    init(authorOwner: VideoOwner?, avatarURLString: String?, authorName: String, publishTimeText: String) {
+        self.authorOwner = authorOwner
+        self.avatarURLString = avatarURLString
+        self.authorName = authorName
+        self.publishTimeText = publishTimeText
+    }
+    init(display: DynamicFeedCardDisplayModel) {
+        self.init(
+            authorOwner: display.authorOwner, avatarURLString: display.authorAvatarURLString,
+            authorName: display.authorName, publishTimeText: display.publishTimeText)
+    }
+    var body: some View {
+        HStack(spacing: 9) {
+            if let authorOwner, authorOwner.mid > 0 {
+                VideoOwnerRouteLink(owner: authorOwner) { authorIdentity }
+            } else {
+                authorIdentity
+            }
+            Spacer(minLength: 10)
+            if !publishTimeText.isEmpty {
+                Text(publishTimeText).appTypography(.homeCardMeta, fallback: .caption).monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta).lineLimit(1).minimumScaleFactor(0.85)
+            }
+        }
+    }
+    private var authorIdentity: some View {
+        HStack(spacing: 9) {
+            AvatarRemoteImage(urlString: avatarURLString, pixelSize: 96) {
+                Image(systemName: "person.crop.circle.fill").foregroundStyle(.secondary)
+            }.frame(width: 36, height: 36).clipShape(Circle())
+            Text(authorName).appTypography(.author, fallback: .subheadline.weight(.semibold)).fontWeight(.semibold)
+                .foregroundStyle(CommentPalette.bodyText).lineLimit(1)
+        }.contentShape(Rectangle())
+    }
+}
+
+struct DynamicHomeVideoFeedCard: View {
+    let video: VideoItem
+    let display: DynamicFeedCardDisplayModel
+    let initialIsLiked: Bool
+    let contentWidth: CGFloat?
+    let usesExternalHorizontalInsets: Bool
+    let onShowComments: () -> Void
+    private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DynamicFeedAuthorHeader(display: display).padding(.horizontal, horizontalContentInset)
+            VideoRouteLink(video) {
+                VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        DynamicVideoTitleText(video.title, style: .feed, lineLimit: 1)
+                    }.padding(.horizontal, horizontalContentInset)
+                    if let videoDisplay = display.videoDisplay { DynamicFeedVideoCover(display: videoDisplay) }
+                }.contentShape(Rectangle())
+            }
+            DynamicFeedActionBar(
+                display: display, initialIsLiked: initialIsLiked, initialLikeCount: display.initialLikeCount,
+                onShowComments: onShowComments)
+        }.padding(.top, 5).padding(.bottom, 7).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(
+            children: .combine
+        ).accessibilityLabel("鐟欏棝顣?\(video.title)")
+    }
+}
+
+struct DynamicStandardFeedCardContent: View {
+    let item: DynamicFeedItem
+    let display: DynamicFeedCardDisplayModel
+    let contentWidth: CGFloat?
+    let usesExternalHorizontalInsets, allowsTextCollapsing: Bool
+    @Binding var isTextExpanded: Bool
+    let onShowComments: () -> Void
+    let onOpenDetail: (() -> Void)?
+    let onOpenOriginalDetail: ((DynamicOriginalItem) -> Void)?
+    let showsActionBar: Bool
+    var article: DynamicArticle?
+    private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                DynamicFeedAuthorHeader(display: display).padding(.horizontal, horizontalContentInset)
+                if article == nil
+                    || (display.topLevelDisplayText != article?.summary
+                        && display.topLevelDisplayText != article?.title),
+                    let text = display.topLevelDisplayText, !text.isEmpty
+                {
+                    DynamicFeedTextContent(
+                        collapsedInput: display.collapsedTextInput, expandedInput: display.expandedTextInput,
+                        copyText: text, preferredWidth: contentWidth, onOpenDetail: onOpenDetail,
+                        allowsCollapsing: allowsTextCollapsing, isExpanded: $isTextExpanded
+                    ).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, horizontalContentInset)
+                }
+                if let pgc = display.pgc {
+                    DynamicPGCRouteLink(pgc: pgc).padding(.horizontal, horizontalContentInset)
+                } else if let paidContent = display.paidContent, display.paidContentRendersAsTextOnly {
+                    DynamicPaidArticleTextRouteLink(content: paidContent, chargeURL: display.paidChargeURL) {
+                        DynamicPaidArticleTextPreview(content: paidContent)
+                    }.padding(.horizontal, horizontalContentInset)
+                } else if let paidContent = display.paidContent {
+                    DynamicPaidContentRouteLink(content: paidContent, video: display.paidVideo) {
+                        DynamicPaidContentPreview(content: paidContent, style: .large)
+                    }
+                } else if let article {
+                    DynamicArticlePreview(article: article, item: item).padding(.horizontal, horizontalContentInset)
+                } else if let video = display.video {
+                    VideoRouteLink(video) { DynamicArchivePreview(video: video, style: .large, showsHeader: false) }
+                }
+                if let live = display.live {
+                    DynamicLiveRouteLink(room: display.liveRoom) { DynamicLivePreview(live: live, style: .large) }
+                }
+                if article == nil && !display.imageItems.isEmpty {
+                    DynamicImageThumbnailStrip(
+                        images: display.imageItems, availableWidth: contentWidth,
+                        usesDetailSingleImageLayout: !allowsTextCollapsing)
+                }
+                if let original = item.original {
+                    DynamicOriginalPreview(
+                        item: original, parentID: item.id, contentWidth: contentWidth,
+                        maxTextLines: allowsTextCollapsing ? 5 : nil,
+                        onOpenDetail: onOpenOriginalDetail.map { action in { action(original) } }
+                    ).padding(.horizontal, horizontalContentInset)
+                } else if item.isForward {
+                    DynamicForwardUnavailableView().padding(.horizontal, horizontalContentInset)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
+                onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content")
+            if showsActionBar {
+                DynamicFeedActionBar(
+                    display: display, initialIsLiked: item.isLiked, initialLikeCount: display.initialLikeCount,
+                    onShowComments: onShowComments)
+            }
+        }.padding(.top, 5).padding(.bottom, 7).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct DynamicSeparatedFeedCardContent: View {
+    let item: DynamicFeedItem
+    let display: DynamicFeedCardDisplayModel
+    let contentWidth: CGFloat?
+    let usesExternalHorizontalInsets, allowsTextCollapsing: Bool
+    @Binding var isTextExpanded: Bool
+    let onShowComments: () -> Void
+    let onOpenDetail: (() -> Void)?
+    let onOpenOriginalDetail: ((DynamicOriginalItem) -> Void)?
+    let showsActionBar: Bool
+    private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            DynamicFeedAuthorHeader(display: display).padding(.horizontal, horizontalContentInset)
+                .dynamicDetailTapAction(
+                    onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).author")
+            VStack(alignment: .leading, spacing: 10) {
+                if let text = display.topLevelDisplayText, !text.isEmpty {
+                    DynamicFeedTextContent(
+                        collapsedInput: display.collapsedTextInput, expandedInput: display.expandedTextInput,
+                        copyText: text, preferredWidth: contentWidth, onOpenDetail: onOpenDetail,
+                        allowsCollapsing: allowsTextCollapsing, isExpanded: $isTextExpanded
+                    ).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let pgc = display.pgc {
+                    DynamicPGCRouteLink(pgc: pgc, compact: true)
+                } else if let paidContent = display.paidContent, display.paidContentRendersAsTextOnly {
+                    DynamicPaidArticleTextRouteLink(content: paidContent, chargeURL: display.paidChargeURL) {
+                        DynamicPaidArticleTextPreview(content: paidContent)
+                    }
+                } else if let paidContent = display.paidContent {
+                    DynamicPaidContentRouteLink(content: paidContent, video: display.paidVideo) {
+                        DynamicPaidContentPreview(content: paidContent, style: .compact)
+                    }
+                }
+                if !display.imageItems.isEmpty {
+                    DynamicImageThumbnailStrip(
+                        images: display.imageItems, availableWidth: contentWidth,
+                        usesDetailSingleImageLayout: !allowsTextCollapsing)
+                }
+                if let original = item.original {
+                    DynamicOriginalPreview(
+                        item: original, parentID: item.id, contentWidth: contentWidth,
+                        maxTextLines: allowsTextCollapsing ? 5 : nil,
+                        onOpenDetail: onOpenOriginalDetail.map { action in { action(original) } })
+                } else if item.isForward {
+                    DynamicForwardUnavailableView()
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
+                onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content"
+            ).padding(.horizontal, horizontalContentInset).padding(.top, 1)
+            if showsActionBar {
+                DynamicFeedActionBar(
+                    display: display, initialIsLiked: item.isLiked, initialLikeCount: display.initialLikeCount,
+                    onShowComments: onShowComments
+                ).padding(.top, 1)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Feed Action Controls
+
+nonisolated struct DynamicLikeDisplayState: Equatable, Sendable {
+    let isLiked: Bool
+    let likeCount: Int
+    func toggled() -> DynamicLikeDisplayState {
+        DynamicLikeDisplayState(isLiked: !isLiked, likeCount: max(0, likeCount + (isLiked ? -1 : 1)))
+    }
+}
+
+struct DynamicActionPillLabel: View {
+    let title, systemImage: String
+    var body: some View {
+        Label(title, systemImage: systemImage).font(.caption.weight(.semibold)).labelStyle(.titleAndIcon).lineLimit(1)
+            .minimumScaleFactor(0.78).allowsTightening(true).frame(maxWidth: .infinity, minHeight: 28).padding(
+                .horizontal, 3
+            ).dynamicActionHitTarget()
+    }
+}
+
+struct DynamicActionPill: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
+    let title, systemImage: String
+    let isSelected: Bool
+    var isDisabled = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { DynamicActionPillLabel(title: title, systemImage: systemImage) }
+            .dynamicActionButtonAppearance(usesPlainStyle: actionButtonStyle.usesPlainStyle, prominent: isSelected)
+            .tint(isSelected ? appTintColor : .secondary).disabled(isDisabled)
+    }
+}
+
+extension View {
+    @ViewBuilder func dynamicActionButtonAppearance(usesPlainStyle: Bool, prominent: Bool) -> some View {
+        if usesPlainStyle {
+            buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.regular)
+        } else {
+            biliGlassButtonStyle(prominent: prominent).controlSize(.small)
+        }
+    }
+    func dynamicActionHitTarget() -> some View {
+        padding(.vertical, 8).contentShape(Rectangle()).padding(.vertical, -8)
+    }
+}
+
+struct DynamicFeedActionBar: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
+    let display: DynamicFeedCardDisplayModel
+    let initialIsLiked: Bool
+    let initialLikeCount: Int
+    let onShowComments: () -> Void
+    @State private var likeState: DynamicLikeDisplayState
+    @State private var isMutatingLike = false
+    @State private var actionMessage: String?
+    @State private var actionMessageTask: Task<Void, Never>?
+    init(
+        display: DynamicFeedCardDisplayModel, initialIsLiked: Bool, initialLikeCount: Int,
+        onShowComments: @escaping () -> Void
+    ) {
+        self.display = display
+        self.initialIsLiked = initialIsLiked
+        self.initialLikeCount = initialLikeCount
+        self.onShowComments = onShowComments
+        _likeState = State(initialValue: DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount))
+    }
+    private var sourceLikeState: DynamicLikeDisplayState {
+        DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount)
+    }
+    var body: some View {
+        Group {
+            if actionButtonStyle.usesPlainStyle { actionRow } else { GlassEffectContainer(spacing: 8) { actionRow } }
+        }.frame(maxWidth: .infinity).padding(.top, 3).overlay(alignment: .bottomTrailing) {
+            if let actionMessage {
+                Text(actionMessage).font(.caption.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).padding(
+                    .horizontal, 12
+                ).frame(height: 32).biliGlassEffect(interactive: false, in: Capsule()).shadow(
+                    color: .black.opacity(0.10), radius: 10, y: 4
+                ).accessibilityLabel(actionMessage).padding(.trailing, 12).padding(.bottom, 10).transition(
+                    .opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing))
+                ).allowsHitTesting(false)
+            }
+        }.onDisappear {
+            actionMessageTask?.cancel()
+            actionMessageTask = nil
+        }.onChange(of: sourceLikeState) { _, state in if !isMutatingLike { likeState = state } }
+    }
+    private var actionRow: some View {
+        HStack(spacing: 8) {
+            if let url = display.shareURL {
+                ShareLink(item: url, subject: Text(display.shareTitle), message: Text(display.shareMessage)) {
+                    DynamicActionPillLabel(title: display.repostTitle, systemImage: "square.and.arrow.up")
+                }.dynamicActionButtonAppearance(usesPlainStyle: actionButtonStyle.usesPlainStyle, prominent: false)
+                    .tint(.secondary).frame(maxWidth: .infinity).simultaneousGesture(
+                        TapGesture().onEnded { Haptics.light() }
+                    ).accessibilityLabel("分享动态")
+            } else {
+                DynamicActionPill(title: display.repostTitle, systemImage: "square.and.arrow.up", isSelected: false) {
+                    showActionMessage("暂无可分享链接")
+                }.frame(maxWidth: .infinity)
+            }
+            DynamicActionPill(title: display.commentTitle, systemImage: "bubble.left", isSelected: false) {
+                Haptics.light()
+                onShowComments()
+            }.frame(maxWidth: .infinity)
+            DynamicActionPill(
+                title: DynamicFeedCardDisplayModel.statTitle(count: likeState.likeCount, fallback: "点赞"),
+                systemImage: "hand.thumbsup", isSelected: likeState.isLiked, isDisabled: isMutatingLike,
+                action: toggleLike
+            ).frame(maxWidth: .infinity)
+        }.frame(maxWidth: .infinity)
+    }
+    private func toggleLike() {
+        Haptics.light()
+        let account = dependencies.sessionStore.credentialSnapshot(
+            for: .interaction, multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled)
+        guard account.isLoggedIn else {
+            showActionMessage("请先登录账号", playsFeedback: false)
+            return
+        }
+        guard !isMutatingLike else { return }
+        let previousState = likeState
+        let targetState = previousState.toggled()
+        isMutatingLike = true
+        withAnimation(.snappy(duration: 0.2)) { likeState = targetState }
+        Task { @MainActor in
+            do {
+                try await dependencies.api.setDynamicLike(dynamicID: display.dynamicID, liked: targetState.isLiked)
+                showActionMessage(targetState.isLiked ? "已点赞" : "已取消点赞", playsFeedback: false)
+            } catch {
+                withAnimation(.snappy(duration: 0.2)) { likeState = previousState }
+                showActionMessage("操作失败：\(error.localizedDescription)", playsFeedback: false)
+            }
+            isMutatingLike = false
+        }
+    }
+    private func showActionMessage(_ message: String, playsFeedback: Bool = true) {
+        if playsFeedback { Haptics.light() }
+        actionMessageTask?.cancel()
+        withAnimation(.snappy(duration: 0.18)) { actionMessage = message }
+        actionMessageTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy(duration: 0.18)) { actionMessage = nil }
         }
     }
 }

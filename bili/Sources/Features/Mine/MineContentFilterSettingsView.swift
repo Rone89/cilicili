@@ -7,47 +7,41 @@ struct MineContentFilterSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle(
-                    isOn: Binding(get: { libraryStore.blocksAdDynamics }, set: { libraryStore.setBlocksAdDynamics($0) })
-                ) { MineSettingsLabel("屏蔽广告动态", systemImage: "megaphone.badge.minus", info: "按常见推广关键词过滤广告动态。") }
-                Toggle(
-                    isOn: Binding(
-                        get: { libraryStore.blocksGoodsDynamics }, set: { libraryStore.setBlocksGoodsDynamics($0) })
-                ) { MineSettingsLabel("屏蔽带货动态", systemImage: "bag.badge.minus", info: "按 B 站商品组件和商品元数据过滤带货动态。") }
-                Toggle(
-                    isOn: Binding(
-                        get: { libraryStore.blocksGoodsComments }, set: { libraryStore.setBlocksGoodsComments($0) })
-                ) { MineSettingsLabel("屏蔽带货评论", systemImage: "text.bubble.badge.minus") }
-                Toggle(
-                    isOn: Binding(
-                        get: { libraryStore.blocksAtOnlyComments }, set: { libraryStore.setBlocksAtOnlyComments($0) })
-                ) { MineSettingsLabel("屏蔽纯 @ 评论", systemImage: "at.badge.minus") }
-                Picker(
-                    selection: Binding(
-                        get: { libraryStore.blockedCommentAtLimit }, set: { libraryStore.setBlockedCommentAtLimit($0) })
+                MineSettingsToggle(
+                    "屏蔽广告动态", info: "按常见推广关键词过滤广告动态。", get: { libraryStore.blocksAdDynamics },
+                    set: { libraryStore.setBlocksAdDynamics($0) })
+                MineSettingsToggle(
+                    "屏蔽带货动态", info: "按 B 站商品组件和商品元数据过滤带货动态。", get: { libraryStore.blocksGoodsDynamics },
+                    set: { libraryStore.setBlocksGoodsDynamics($0) })
+                MineSettingsToggle(
+                    "屏蔽带货评论", get: { libraryStore.blocksGoodsComments },
+                    set: { libraryStore.setBlocksGoodsComments($0) })
+                MineSettingsToggle(
+                    "屏蔽纯 @ 评论", get: { libraryStore.blocksAtOnlyComments },
+                    set: { libraryStore.setBlocksAtOnlyComments($0) })
+                MineSettingsMenuPicker(
+                    "屏蔽过多 @ 评论", get: { libraryStore.blockedCommentAtLimit },
+                    set: { libraryStore.setBlockedCommentAtLimit($0) }
                 ) {
                     ForEach(LibraryStore.supportedBlockedCommentAtLimits, id: \.self) { limit in
-                        Text(commentAtLimitTitle(limit)).tag(limit)
+                        Text(limit == 0 ? "不过滤" : "≥ \(limit) 个 @").tag(limit)
                     }
-                } label: {
-                    MineSettingsLabel("屏蔽过多 @ 评论", systemImage: "person.2.slash")
-                }.pickerStyle(.menu)
+                }
                 NavigationLink {
                     CommentKeywordFilterSettingsView(libraryStore: libraryStore)
                 } label: {
                     PlainSettingsNavigationRow(
                         title: "自定义评论关键词 / 正则", subtitle: "\(libraryStore.blockedCommentKeywords.count) 条规则")
                 }
-                Toggle(
-                    isOn: Binding(
-                        get: { libraryStore.blocksChargingVideos }, set: { libraryStore.setBlocksChargingVideos($0) })
-                ) { MineSettingsLabel("屏蔽充电视频", systemImage: "bolt.slash", info: "在首页推荐、相关推荐、动态和搜索结果中隐藏充电专属视频。") }
-                .accessibilityIdentifier("mine.contentFilter.blocksChargingVideos")
+                MineSettingsToggle(
+                    "屏蔽充电视频", info: "在首页推荐、相关推荐、动态和搜索结果中隐藏充电专属视频。", get: { libraryStore.blocksChargingVideos },
+                    set: { libraryStore.setBlocksChargingVideos($0) }
+                ).accessibilityIdentifier("mine.contentFilter.blocksChargingVideos")
                 NavigationLink {
                     DynamicKeywordFilterSettingsView(libraryStore: libraryStore)
                 } label: {
                     PlainSettingsNavigationRow(
-                        title: "自定义动态关键词", subtitle: "\(libraryStore.blockedDynamicKeywords.count) 个关键词", )
+                        title: "自定义动态关键词", subtitle: "\(libraryStore.blockedDynamicKeywords.count) 个关键词")
                 }
             }
             Section {
@@ -62,84 +56,156 @@ struct MineContentFilterSettingsView: View {
                     PlainSettingsNavigationRow(
                         title: "本地已屏蔽的 UP 主", subtitle: "\(libraryStore.blockedHomeRecommendationUPMIDs.count) 位 UP 主")
                 }
-                Picker(
-                    selection: Binding(
-                        get: { libraryStore.recommendMinimumDurationSeconds },
-                        set: { libraryStore.setRecommendMinimumDurationSeconds($0) })
+                MineSettingsMenuPicker(
+                    "最短时长", get: { libraryStore.recommendMinimumDurationSeconds },
+                    set: { libraryStore.setRecommendMinimumDurationSeconds($0) }
                 ) {
                     ForEach(LibraryStore.supportedRecommendMinimumDurations, id: \.self) { seconds in
-                        Text(recommendDurationTitle(seconds)).tag(seconds)
+                        Text(seconds == 0 ? "不过滤" : "\(seconds) 秒").tag(seconds)
                     }
-                } label: {
-                    MineSettingsLabel("最短时长", systemImage: "timer")
-                }.pickerStyle(.menu)
-                Picker(
-                    selection: Binding(
-                        get: { libraryStore.recommendMinimumViewCount },
-                        set: { libraryStore.setRecommendMinimumViewCount($0) })
+                }
+                MineSettingsMenuPicker(
+                    "最低播放量", get: { libraryStore.recommendMinimumViewCount },
+                    set: { libraryStore.setRecommendMinimumViewCount($0) }
                 ) {
                     ForEach(LibraryStore.supportedRecommendMinimumViews, id: \.self) { count in
-                        Text(recommendViewTitle(count)).tag(count)
+                        Text(count == 0 ? "不过滤" : "\(count)").tag(count)
                     }
-                } label: {
-                    MineSettingsLabel("最低播放量", systemImage: "play.circle")
-                }.pickerStyle(.menu)
-                Picker(
-                    selection: Binding(
-                        get: { libraryStore.recommendMinimumLikeRatioPercent },
-                        set: { libraryStore.setRecommendMinimumLikeRatioPercent($0) })
+                }
+                MineSettingsMenuPicker(
+                    "最低点赞率", get: { libraryStore.recommendMinimumLikeRatioPercent },
+                    set: { libraryStore.setRecommendMinimumLikeRatioPercent($0) }
                 ) {
                     ForEach(LibraryStore.supportedRecommendMinimumLikeRatios, id: \.self) { percent in
-                        Text(recommendLikeRatioTitle(percent)).tag(percent)
+                        Text(percent == 0 ? "不过滤" : "\(percent)%").tag(percent)
                     }
-                } label: {
-                    MineSettingsLabel("最低点赞率", systemImage: "hand.thumbsup")
-                }.pickerStyle(.menu)
+                }
                 NavigationLink {
                     RecommendKeywordFilterSettingsView(libraryStore: libraryStore)
                 } label: {
                     PlainSettingsNavigationRow(
-                        title: "标题关键词", subtitle: "\(libraryStore.blockedRecommendKeywords.count) 个关键词", )
+                        title: "标题关键词", subtitle: "\(libraryStore.blockedRecommendKeywords.count) 个关键词")
                 }
-                Toggle(
-                    isOn: Binding(
-                        get: { libraryStore.appliesRecommendFiltersToRelatedVideos },
-                        set: { libraryStore.setAppliesRecommendFiltersToRelatedVideos($0) })
-                ) {
-                    MineSettingsLabel(
-                        "应用到相关推荐", systemImage: "rectangle.stack.badge.minus", info: "默认只过滤首页推荐；打开后也会过滤视频详情页相关推荐。")
+                MineSettingsToggle(
+                    "应用到相关推荐", info: "默认只过滤首页推荐；打开后也会过滤视频详情页相关推荐。",
+                    get: { libraryStore.appliesRecommendFiltersToRelatedVideos },
+                    set: { libraryStore.setAppliesRecommendFiltersToRelatedVideos($0) })
+            }
+        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+    }
+}
+
+struct DynamicKeywordFilterSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        KeywordFilterSettingsView(
+            tintColor: libraryStore.appTintColor, placeholder: "输入关键词",
+            footer: "命中任意关键词的动态会自动隐藏。关键词会匹配正文、标题、视频标题和转发内容。", emptyText: "还没有添加关键词",
+            keywords: libraryStore.blockedDynamicKeywords, onAdd: { libraryStore.addBlockedDynamicKeyword($0) },
+            onRemove: { libraryStore.removeBlockedDynamicKeyword($0) },
+            onClear: { libraryStore.clearBlockedDynamicKeywords() })
+    }
+}
+
+struct CommentKeywordFilterSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        KeywordFilterSettingsView(
+            tintColor: libraryStore.appTintColor, placeholder: "输入关键词或 /正则表达式/",
+            footer: "命中任意规则的评论和子回复会自动隐藏；支持普通关键词与 /正则/ 格式。", emptyText: "还没有添加评论屏蔽规则",
+            keywords: libraryStore.blockedCommentKeywords, onAdd: { libraryStore.addBlockedCommentKeyword($0) },
+            onRemove: { libraryStore.removeBlockedCommentKeyword($0) },
+            onClear: { libraryStore.clearBlockedCommentKeywords() })
+    }
+}
+
+struct RecommendKeywordFilterSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        KeywordFilterSettingsView(
+            tintColor: libraryStore.appTintColor, placeholder: "输入关键词", footer: "命中标题关键词的推荐视频会自动隐藏。",
+            emptyText: "还没有添加关键词", keywords: libraryStore.blockedRecommendKeywords,
+            onAdd: { libraryStore.addBlockedRecommendKeyword($0) },
+            onRemove: { libraryStore.removeBlockedRecommendKeyword($0) },
+            onClear: { libraryStore.clearBlockedRecommendKeywords() })
+    }
+}
+
+private struct KeywordFilterSettingsView: View {
+    let tintColor: Color
+    let placeholder, footer, emptyText: String
+    let keywords: [String]
+    let onAdd: (String) -> Void
+    let onRemove: (String) -> Void
+    let onClear: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var draftKeyword = ""
+    @FocusState private var isDraftFocused: Bool
+    var body: some View {
+        let normalized = draftKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        List {
+            Section {
+                TextField(placeholder, text: $draftKeyword).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($isDraftFocused).submitLabel(.done).onSubmit { add(normalized) }
+                Button {
+                    add(normalized)
+                } label: {
+                    MineSettingsLabel("添加关键词")
+                }.disabled(normalized.isEmpty)
+            } header: {
+                MineSettingsSectionHeader("添加关键词", info: footer)
+            }
+            Section("已屏蔽关键词") {
+                if keywords.isEmpty {
+                    Text(emptyText).foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(keywords.enumerated()), id: \.offset) { _, keyword in
+                        HStack(spacing: 10) {
+                            Text(keyword).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Button(role: .destructive) {
+                                onRemove(keyword)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }.buttonStyle(.plain).accessibilityLabel("删除 \(keyword)")
+                        }
+                    }
+                    Button(role: .destructive, action: onClear) { MineSettingsLabel("清空全部") }
                 }
             }
-        }.tint(libraryStore.appTintColor).formStyle(.grouped).standardPageHorizontalContentMargins()
-            .nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle()
+        }.tint(tintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+        }
     }
-    private func recommendDurationTitle(_ seconds: Int) -> String { seconds == 0 ? "不过滤" : "\(seconds) 秒" }
-    private func recommendViewTitle(_ count: Int) -> String { count == 0 ? "不过滤" : "\(count)" }
-    private func recommendLikeRatioTitle(_ percent: Int) -> String { percent == 0 ? "不过滤" : "\(percent)%" }
-    private func commentAtLimitTitle(_ limit: Int) -> String { limit == 0 ? "不过滤" : "≥ \(limit) 个 @" }
+    private func add(_ normalized: String) {
+        guard !normalized.isEmpty else { return }
+        onAdd(normalized)
+        draftKeyword = ""
+        isDraftFocused = true
+    }
 }
 
 private struct LocalBlockedUPSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     let api: BiliAPIClient
     var body: some View {
+        let sortedMIDs = libraryStore.blockedHomeRecommendationUPMIDs.sorted()
         List {
             Section {
-                if libraryStore.blockedHomeRecommendationUPMIDs.isEmpty {
+                if sortedMIDs.isEmpty {
                     Text("暂无本地屏蔽的 UP 主").foregroundStyle(.secondary)
                 } else {
-                    ForEach(libraryStore.blockedHomeRecommendationUPMIDs.sorted(), id: \.self) { mid in
+                    ForEach(sortedMIDs, id: \.self) { mid in
+                        let name = libraryStore.blockedHomeRecommendationUPNames[String(mid)]
                         HStack {
-                            Text(libraryStore.blockedHomeRecommendationUPNames[String(mid)] ?? "名称暂不可用")
+                            Text(name ?? "名称暂不可用")
                             Spacer(minLength: 8)
                             Button("解除屏蔽") { libraryStore.unblockHomeRecommendationUP(mid: mid) }.buttonStyle(
                                 .borderless
-                            ).accessibilityLabel(
-                                "解除屏蔽 \(libraryStore.blockedHomeRecommendationUPNames[String(mid)] ?? "该 UP 主")")
+                            ).accessibilityLabel("解除屏蔽 \(name ?? "该 UP 主")")
                         }
                     }.onDelete { offsets in
-                        let mids = libraryStore.blockedHomeRecommendationUPMIDs.sorted()
-                        for index in offsets { libraryStore.unblockHomeRecommendationUP(mid: mids[index]) }
+                        for index in offsets { libraryStore.unblockHomeRecommendationUP(mid: sortedMIDs[index]) }
                     }
                 }
             } header: {
@@ -148,11 +214,13 @@ private struct LocalBlockedUPSettingsView: View {
             }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
             .hiddenInlineNavigationTitle().task {
-                for mid in libraryStore.blockedHomeRecommendationUPMIDs.sorted() {
+                for mid in sortedMIDs {
                     guard !Task.isCancelled else { return }
                     if libraryStore.blockedHomeRecommendationUPNames[String(mid)] == nil,
                         let name = try? await api.fetchUploaderName(mid: Int(mid))
-                    { libraryStore.updateBlockedHomeRecommendationUPName(mid: mid, name: name) }
+                    {
+                        libraryStore.updateBlockedHomeRecommendationUPName(mid: mid, name: name)
+                    }
                 }
             }
     }
@@ -187,10 +255,14 @@ private struct AccountBlacklistSettingsView: View {
                     if let errorMessage {
                         Text(errorMessage).foregroundStyle(.secondary)
                         Button("重试") { Task { await load(reset: users.isEmpty) } }.disabled(loading)
-                    } else if users.isEmpty && !loading { Text("暂无已拉黑用户").foregroundStyle(.secondary) }
+                    } else if users.isEmpty && !loading {
+                        Text("暂无已拉黑用户").foregroundStyle(.secondary)
+                    }
                     if hasMore { Button("加载更多") { Task { await load(reset: false) } }.disabled(loading || removing) }
                 }
-            } header: { MineSettingsSectionHeader("账户黑名单", info: "管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。") }
+            } header: {
+                MineSettingsSectionHeader("账户黑名单", info: "管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。")
+            }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
             .hiddenInlineNavigationTitle().task(id: sessionStore.mainAccountMID) { await load(reset: true) }.refreshable
         { await load(reset: true) }.confirmationDialog(
@@ -241,13 +313,8 @@ private struct AccountBlacklistSettingsView: View {
         do {
             try await api.unblockUploader(mid: user.mid, expectedAccountMID: account)
             libraryStore.removeBlockedCommentAuthorMID(Int64(user.mid))
-            guard sessionStore.mainAccountMID == account else {
-                removing = false
-                return
-            }
-            // Reload pagination after mutation so shifted server pages cannot skip a user.
             removing = false
-            await load(reset: true)
+            if sessionStore.mainAccountMID == account { await load(reset: true) }
         } catch {
             if sessionStore.mainAccountMID == account { errorMessage = error.localizedDescription }
             removing = false

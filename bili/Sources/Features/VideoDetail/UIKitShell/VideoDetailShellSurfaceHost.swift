@@ -4,11 +4,616 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// 详情页 UIKit 外壳：播放器宿主（surface-only + 独立控件浮层）。
-///
-/// UIKit 容器只驱动 frame；视频层可绕过 surface-only SwiftUI Hosting，
-/// 控件/手势/加载态作为 overlay 叠上去，不再让完整 `BiliPlayerView` 的
-/// presentation 切换参与旋转。
+extension UIView {
+    fileprivate func pinEdges(to parent: UIView) {
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            leadingAnchor.constraint(equalTo: parent.leadingAnchor),
+            trailingAnchor.constraint(equalTo: parent.trailingAnchor), topAnchor.constraint(equalTo: parent.topAnchor),
+            bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+        ])
+    }
+    fileprivate func removeLayerAnimationsRecursively() {
+        layer.removeAllAnimations()
+        subviews.forEach { $0.removeLayerAnimationsRecursively() }
+    }
+}
+
+@MainActor final class DirectUIKitPlayerSurfaceHostView: UIView {
+    private var viewModel: PlayerStateViewModel
+    private var isPictureInPictureEnabled, allowsAutomaticPictureInPictureFromInline, prefersNativePlaybackSurface: Bool
+    private var showsNativePlaybackControls, showsNativePlaybackSpeeds, enablesNativeSurfaceGestures: Bool
+    private var nativeAllowsPictureInPicturePlayback: Bool?
+    private let surfaceView = VideoSurfaceContainerView()
+    private var isTornDown = false
+    var nativePlayerViewController: NativeFullScreenPlayerViewController { surfaceView.nativePlayerViewController }
+    init(
+        viewModel: PlayerStateViewModel, isPictureInPictureEnabled: Bool,
+        allowsAutomaticPictureInPictureFromInline: Bool = true,
+        prefersNativePlaybackSurface: Bool = NativePlaybackControlsExperiment.stored(),
+        showsNativePlaybackControls: Bool = NativePlaybackControlsExperiment.usesSystemPlaybackControlsUI(),
+        showsNativePlaybackSpeeds: Bool = NativePlaybackControlsExperiment.storedSpeedsEnabled(),
+        enablesNativeSurfaceGestures: Bool = NativePlaybackControlsExperiment.usesNativeSurfaceGestureController(),
+        nativeAllowsPictureInPicturePlayback: Bool? = nil, bindsSurfaceImmediately: Bool = true
+    ) {
+        self.viewModel = viewModel
+        self.isPictureInPictureEnabled = isPictureInPictureEnabled
+        self.allowsAutomaticPictureInPictureFromInline = allowsAutomaticPictureInPictureFromInline
+        self.prefersNativePlaybackSurface = prefersNativePlaybackSurface
+        self.showsNativePlaybackControls = showsNativePlaybackControls
+        self.showsNativePlaybackSpeeds = showsNativePlaybackSpeeds
+        self.enablesNativeSurfaceGestures = enablesNativeSurfaceGestures
+        self.nativeAllowsPictureInPicturePlayback = nativeAllowsPictureInPicturePlayback
+        super.init(frame: .zero)
+        overrideUserInterfaceStyle = .dark
+        backgroundColor = .black
+        isUserInteractionEnabled = false
+        surfaceView.overrideUserInterfaceStyle = .dark
+        surfaceView.backgroundColor = .black
+        surfaceView.disablesImplicitLayoutAnimations = true
+        surfaceView.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: true, isLayoutTransitioning: true)
+        addSubview(surfaceView)
+        surfaceView.pinEdges(to: self)
+        if bindsSurfaceImmediately { bindSurface(to: viewModel, startsPlayback: false) }
+    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func setPlayerViewModel(_ playerViewModel: PlayerStateViewModel) {
+        guard !isTornDown, viewModel !== playerViewModel else { return }
+        viewModel.detachSurface(surfaceView, preservesReadinessDuringSurfaceHandoff: viewModel.hasPresentedPlayback)
+        viewModel = playerViewModel
+        bindSurface(to: playerViewModel, startsPlayback: playerViewModel.wantsAutoplay)
+    }
+    func setPictureInPictureEnabled(_ isEnabled: Bool, allowsAutomaticInline: Bool? = nil) {
+        guard !isTornDown else { return }
+        isPictureInPictureEnabled = isEnabled
+        if let allowsAutomaticInline {
+            allowsAutomaticPictureInPictureFromInline = allowsAutomaticInline
+            surfaceView.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticInline)
+            viewModel.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticInline)
+        }
+        surfaceView.setPictureInPictureEnabled(isEnabled)
+        viewModel.setPictureInPictureEnabled(isEnabled)
+    }
+    func setNativePlaybackControlsOptions(
+        prefersNativePlaybackSurface: Bool = NativePlaybackControlsExperiment.stored(), showsPlaybackControls: Bool,
+        showsPlaybackSpeeds: Bool, enablesNativeSurfaceGestures: Bool, allowsPictureInPicturePlayback: Bool?
+    ) {
+        guard !isTornDown else { return }
+        let surfacePreferenceChanged =
+            self.prefersNativePlaybackSurface != prefersNativePlaybackSurface
+            || surfaceView.prefersNativePlaybackControls != prefersNativePlaybackSurface
+        self.prefersNativePlaybackSurface = prefersNativePlaybackSurface
+        showsNativePlaybackControls = showsPlaybackControls
+        showsNativePlaybackSpeeds = showsPlaybackSpeeds
+        self.enablesNativeSurfaceGestures = enablesNativeSurfaceGestures
+        nativeAllowsPictureInPicturePlayback = allowsPictureInPicturePlayback
+        applySurfaceControlFlags()
+        if surfacePreferenceChanged {
+            surfaceView.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackSurface)
+            viewModel.attachSurface(
+                surfaceView, prefersNativePlaybackControls: prefersNativePlaybackSurface,
+                preservesReadinessDuringSurfaceHandoff: true)
+            surfaceView.setNeedsLayout()
+            surfaceView.invalidateVideoLayout()
+        }
+        viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
+    }
+    func setVideoGravity(_ gravity: AVLayerVideoGravity) {
+        guard !isTornDown else { return }
+        viewModel.setVideoGravity(gravity)
+    }
+    func refreshLayoutImmediately() {
+        guard !isTornDown else { return }
+        UIView.performWithoutAnimation {
+            setNeedsLayout()
+            layoutIfNeeded()
+            surfaceView.configureBoundsRefresh(for: viewModel, synchronously: true)
+            surfaceView.invalidateVideoLayout()
+            viewModel.refreshSurfaceLayout()
+            #if DEBUG
+                surfaceView.reportVideoDetailGeometryIfCorrect()
+            #endif
+        }
+    }
+    func tearDown() {
+        guard !isTornDown else { return }
+        isTornDown = true
+        surfaceView.detachPlayerSurface()
+        surfaceView.removeFromSuperview()
+    }
+    private func applySurfaceControlFlags() {
+        let prefersNative = prefersNativePlaybackSurface
+        surfaceView.setNativeAllowsPictureInPicturePlayback(prefersNative ? nativeAllowsPictureInPicturePlayback : nil)
+        surfaceView.setEnablesNativeSurfaceGestures(prefersNative && enablesNativeSurfaceGestures)
+        surfaceView.setShowsSystemPlaybackControls(prefersNative && showsNativePlaybackControls)
+        surfaceView.setShowsSystemPlaybackSpeeds(
+            prefersNative && showsNativePlaybackControls && showsNativePlaybackSpeeds)
+    }
+    private func bindSurface(to playerViewModel: PlayerStateViewModel, startsPlayback: Bool) {
+        let prefersNativeControls = prefersNativePlaybackSurface
+        surfaceView.configureBoundsRefresh(for: playerViewModel, synchronously: true)
+        surfaceView.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticPictureInPictureFromInline)
+        surfaceView.setPictureInPictureEnabled(isPictureInPictureEnabled)
+        applySurfaceControlFlags()
+        surfaceView.setPlayerViewModel(playerViewModel, prefersNativePlaybackControls: prefersNativeControls)
+        playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticPictureInPictureFromInline)
+        playerViewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
+        playerViewModel.attachSurface(
+            surfaceView, prefersNativePlaybackControls: prefersNativeControls,
+            preservesReadinessDuringSurfaceHandoff: surfaceView.isLiveSurfaceHandoffActive)
+        playerViewModel.endSurfaceMigrationHold()
+        surfaceView.setNeedsLayout()
+        surfaceView.invalidateVideoLayout()
+        if startsPlayback { playerViewModel.play() }
+    }
+}
+
+@MainActor final class PlayerSurfaceController {
+    typealias HostFactory = (PlayerStateViewModel) -> (any PlayerSurfaceHosting)?
+    private weak var parentViewController: UIViewController?
+    private weak var containerView: UIView?
+    private let makeHost: HostFactory
+    private var host: (any PlayerSurfaceHosting)?
+    private var playbackSessionCancellable: AnyCancellable?
+    private var playbackSessionID, activePlayerID: ObjectIdentifier?
+    private var latestLayout, appliedLayout: PlayerSurfaceLayout?
+    private var rotationChromePrewarmCancellable: AnyCancellable?
+    private var rotationChromePrewarmedPlayerID: ObjectIdentifier?
+    private var isLockedForMiniPlayerTransfer = false
+    var onActivePlayerChange: ((PlayerStateViewModel?) -> Void)?
+    var isRotationChromePrewarmed: Bool { host?.isRotationChromePrewarmed ?? false }
+    init(
+        parentViewController: UIViewController, containerView: UIView, makeHost: @escaping HostFactory,
+        onActivePlayerChange: ((PlayerStateViewModel?) -> Void)? = nil
+    ) {
+        self.parentViewController = parentViewController
+        self.containerView = containerView
+        self.makeHost = makeHost
+        self.onActivePlayerChange = onActivePlayerChange
+    }
+    func releaseHost() -> (any PlayerSurfaceHosting)? {
+        cancelRotationChromePrewarm()
+        rotationChromePrewarmedPlayerID = nil
+        unbindPlaybackSession()
+        activePlayerID = nil
+        latestLayout = nil
+        appliedLayout = nil
+        defer { host = nil }
+        return host
+    }
+    func tearDownAndReleaseHost(lockForTransfer: Bool = false) {
+        if lockForTransfer { isLockedForMiniPlayerTransfer = true }
+        guard let releasedHost = releaseHost() else { return }
+        releasedHost.tearDown()
+        releasedHost.surfaceView.removeFromSuperview()
+    }
+    func bind(_ playerViewModel: PlayerStateViewModel, layout: PlayerSurfaceLayout) {
+        guard !isLockedForMiniPlayerTransfer else { return }
+        unbindPlaybackSession()
+        latestLayout = layout
+        bindActivePlayer(playerViewModel, layout: layout)
+    }
+    func bind(to playbackSession: PlaybackSession, layout: PlayerSurfaceLayout) {
+        guard !isLockedForMiniPlayerTransfer else { return }
+        latestLayout = layout
+        let nextSessionID = ObjectIdentifier(playbackSession)
+        guard playbackSessionID != nextSessionID else {
+            receiveActivePlayer(playbackSession.activePlayer, from: nextSessionID)
+            updateLayout(layout)
+            return
+        }
+        unbindPlaybackSession()
+        playbackSessionID = nextSessionID
+        playbackSessionCancellable = playbackSession.$activePlayer.receive(on: RunLoop.main).sink {
+            [weak self] playerViewModel in self?.receiveActivePlayer(playerViewModel, from: nextSessionID)
+        }
+        receiveActivePlayer(playbackSession.activePlayer, from: nextSessionID)
+    }
+    func unbindPlaybackSession() {
+        playbackSessionCancellable = nil
+        playbackSessionID = nil
+    }
+    func updateLayout(_ layout: PlayerSurfaceLayout) {
+        latestLayout = layout
+        guard let host else { return }
+        let previousLayout = appliedLayout
+        if previousLayout == nil || previousLayout!.frame != layout.frame { host.surfaceView.frame = layout.frame }
+        if previousLayout == nil || previousLayout!.videoAspectRatio != layout.videoAspectRatio {
+            host.setVideoAspectRatio(layout.videoAspectRatio)
+        }
+        if previousLayout == nil || previousLayout!.videoGravity != layout.videoGravity {
+            host.setVideoGravity(layout.videoGravity)
+        }
+        if !layout.isTransitioning,
+            previousLayout == nil || previousLayout!.usesLandscapeChrome != layout.usesLandscapeChrome
+                || previousLayout!.isTransitioning
+        {
+            host.setLandscape(layout.usesLandscapeChrome)
+        }
+        if !layout.isTransitioning,
+            previousLayout == nil || previousLayout!.usesPortraitFullscreen != layout.usesPortraitFullscreen
+                || previousLayout!.isTransitioning
+        {
+            host.setPortraitFullscreen(layout.usesPortraitFullscreen)
+        }
+        appliedLayout = layout
+    }
+    func setVideoAspectRatio(_ aspectRatio: CGFloat) {
+        latestLayout?.videoAspectRatio = aspectRatio
+        appliedLayout?.videoAspectRatio = aspectRatio
+        host?.setVideoAspectRatio(aspectRatio)
+    }
+    func setLandscape(_ landscape: Bool) {
+        latestLayout?.usesLandscapeChrome = landscape
+        appliedLayout?.usesLandscapeChrome = landscape
+        host?.setLandscape(landscape)
+    }
+    func setPortraitFullscreen(_ active: Bool) {
+        latestLayout?.usesPortraitFullscreen = active
+        appliedLayout?.usesPortraitFullscreen = active
+        host?.setPortraitFullscreen(active)
+    }
+    func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
+        host?.setBareSurfaceTransitionActive(active, retainsChromeTree: retainsChromeTree)
+    }
+    func cancelRotationChromePrewarm() {
+        rotationChromePrewarmCancellable = nil
+        host?.cancelRotationChromePrewarm()
+    }
+    func refreshLayoutImmediately() { host?.refreshLayoutImmediately() }
+    private func receiveActivePlayer(_ playerViewModel: PlayerStateViewModel?, from sessionID: ObjectIdentifier) {
+        guard !isLockedForMiniPlayerTransfer, playbackSessionID == sessionID else { return }
+        guard let playerViewModel else {
+            updateActivePlayer(nil)
+            return
+        }
+        guard let layout = latestLayout else { return }
+        bindActivePlayer(playerViewModel, layout: layout)
+    }
+    private func bindActivePlayer(_ playerViewModel: PlayerStateViewModel, layout: PlayerSurfaceLayout) {
+        guard !isLockedForMiniPlayerTransfer else { return }
+        let isNewPlayer = updateActivePlayer(playerViewModel)
+        if let host {
+            host.setPlayerViewModel(playerViewModel)
+            updateLayout(layout)
+            scheduleRotationChromePrewarm(for: playerViewModel)
+            return
+        }
+        guard let parentViewController, let containerView, let host = makeHost(playerViewModel) else { return }
+        host.attach(to: parentViewController)
+        host.surfaceView.frame = containerView.bounds
+        containerView.insertSubview(host.surfaceView, at: 0)
+        self.host = host
+        appliedLayout = nil
+        updateLayout(layout)
+        scheduleRotationChromePrewarm(for: playerViewModel)
+        if isNewPlayer, playerViewModel.wantsAutoplay { playerViewModel.play() }
+    }
+    @discardableResult private func updateActivePlayer(_ playerViewModel: PlayerStateViewModel?) -> Bool {
+        let nextPlayerID = playerViewModel.map(ObjectIdentifier.init)
+        guard activePlayerID != nextPlayerID else { return false }
+        activePlayerID = nextPlayerID
+        onActivePlayerChange?(playerViewModel)
+        return true
+    }
+    private func scheduleRotationChromePrewarm(for playerViewModel: PlayerStateViewModel) {
+        let playerID = ObjectIdentifier(playerViewModel)
+        guard rotationChromePrewarmedPlayerID != playerID else { return }
+        rotationChromePrewarmedPlayerID = playerID
+        rotationChromePrewarmCancellable = playerViewModel.$hasPresentedPlayback.removeDuplicates().filter { $0 }
+            .prefix(1).receive(on: RunLoop.main).sink { [weak self, weak playerViewModel] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    guard let self, let playerViewModel, self.activePlayerID == ObjectIdentifier(playerViewModel) else {
+                        return
+                    }
+                    self.host?.prewarmRotationChrome()
+                }
+            }
+    }
+}
+
+@MainActor final class VideoDetailStatusBatteryMonitor: ObservableObject {
+    @Published private(set) var batteryLevel: Double?
+    @Published private(set) var isCharging = false
+    private var observers: [NSObjectProtocol] = []
+    init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        refresh()
+        let center = NotificationCenter.default
+        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            observers.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in self?.refresh() }
+                })
+        }
+    }
+    deinit {
+        let center = NotificationCenter.default
+        observers.forEach { center.removeObserver($0) }
+    }
+    private func refresh() {
+        let level = UIDevice.current.batteryLevel
+        batteryLevel = level >= 0 ? Double(level) : nil
+        let state = UIDevice.current.batteryState
+        isCharging = state == .charging || state == .full
+    }
+}
+
+struct VideoDetailFullscreenClockStatus: View {
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let formattedTime = context.date.formatted(date: .omitted, time: .shortened)
+            Text(formattedTime).font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(.white.opacity(0.98)).shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                .accessibilityLabel("时间，\(formattedTime)").accessibilityIdentifier("video.fullscreen.status.time")
+        }
+    }
+}
+
+struct VideoDetailFullscreenBatteryStatus: View {
+    @StateObject private var battery = VideoDetailStatusBatteryMonitor()
+    private var batteryTint: Color {
+        if battery.isCharging { return Color(red: 0.20, green: 0.78, blue: 0.35) }
+        if let level = battery.batteryLevel, level <= 0.2 { return Color(red: 1.0, green: 0.23, blue: 0.19) }
+        return .white
+    }
+    private var batterySymbol: String {
+        guard let level = battery.batteryLevel else { return "battery.0percent" }
+        return switch level {
+        case ...0.125: "battery.0percent"
+        case ...0.375: "battery.25percent"
+        case ...0.625: "battery.50percent"
+        case ...0.875: "battery.75percent"
+        default: "battery.100percent"
+        }
+    }
+    private var percentageText: String { battery.batteryLevel.map { "\(Int(($0 * 100).rounded()))%" } ?? "--%" }
+    private var accessibilitySummary: String {
+        let levelText = battery.batteryLevel.map { "电量 \(Int(($0 * 100).rounded()))%" } ?? "电量未知"
+        return battery.isCharging ? "\(levelText)，正在充电" : levelText
+    }
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(percentageText).font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(batteryTint.opacity(0.98))
+            Image(systemName: batterySymbol).font(.system(size: 16, weight: .medium)).foregroundStyle(
+                batteryTint.opacity(0.98)
+            ).overlay(alignment: .bottomTrailing) {
+                if battery.isCharging {
+                    Image(systemName: "bolt.fill").font(.system(size: 7, weight: .bold)).foregroundStyle(batteryTint)
+                        .offset(x: 3, y: 3)
+                }
+            }
+        }.shadow(color: .black.opacity(0.45), radius: 2, y: 1).accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilitySummary).accessibilityIdentifier("video.fullscreen.status.battery")
+    }
+}
+
+@MainActor struct VideoDetailShellSurfaceRepresentable: UIViewRepresentable {
+    let playerViewModel: PlayerStateViewModel
+    let detailViewModel: VideoDetailViewModel
+    let dependencies: AppDependencies
+    let runtimeSettings: VideoDetailRuntimeSettingsStore
+    let rotationCoordinator: PlaybackRotationCoordinator
+    let videoAspectRatio: CGFloat
+    let danmakuCanvasSize: CGSize?
+    let isBareSurfaceTransitionActive, retainsChromeDuringBareSurfaceTransition, isCollapsedChromeActive: Bool
+    var pageColorScheme: ColorScheme = .dark
+    var sheetDriver: VideoDetailContentSheetDriver? = nil
+    let onShowMoreControls: (@escaping () -> Void) -> Void
+    let onDismissMoreControls: () -> Void
+    let onRequestFullscreen: () -> Void
+    let onExitFullscreen: () -> Void
+    let onToggleDanmaku: () -> Void
+    let onShowDanmakuSettings: () -> Void
+    var onOpenDanmakuComposer: () -> Void = {}
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> VideoDetailShellSurfaceHost {
+        let host = VideoDetailShellSurfaceHost(
+            playerViewModel: playerViewModel, detailViewModel: detailViewModel, dependencies: dependencies,
+            runtimeSettings: runtimeSettings, rotationCoordinator: rotationCoordinator,
+            onShowMoreControls: onShowMoreControls, onDismissMoreControls: onDismissMoreControls,
+            onRequestFullscreen: onRequestFullscreen, onExitFullscreen: onExitFullscreen,
+            onToggleDanmaku: onToggleDanmaku, onShowDanmakuSettings: onShowDanmakuSettings,
+            onOpenDanmakuComposer: onOpenDanmakuComposer)
+        host.setPageColorScheme(pageColorScheme)
+        guard !detailViewModel.didTransferToSystemMiniPlayer else { return host }
+        host.attachSheetDriver(sheetDriver)
+        host.setDanmakuCanvasSize(danmakuCanvasSize)
+        context.coordinator.configure(host: host, playerViewModel: playerViewModel)
+        context.coordinator.attachIfPossible(to: host)
+        return host
+    }
+    func updateUIView(_ uiView: VideoDetailShellSurfaceHost, context: Context) {
+        uiView.setPageColorScheme(pageColorScheme)
+        guard !uiView.isTornDown, !detailViewModel.didTransferToSystemMiniPlayer else {
+            uiView.attachSheetDriver(nil)
+            context.coordinator.dismantle()
+            return
+        }
+        uiView.attachSheetDriver(sheetDriver)
+        let coordinator = context.coordinator
+        coordinator.configure(host: uiView, playerViewModel: playerViewModel)
+        coordinator.scheduleConfigurationIfNeeded(
+            playerViewModel: playerViewModel, videoAspectRatio: videoAspectRatio, danmakuCanvasSize: danmakuCanvasSize,
+            isCollapsedChromeActive: isCollapsedChromeActive,
+            isBareSurfaceTransitionActive: isBareSurfaceTransitionActive,
+            retainsChromeDuringBareSurfaceTransition: retainsChromeDuringBareSurfaceTransition)
+        coordinator.attachIfPossible(to: uiView)
+    }
+    static func dismantleUIView(_ uiView: VideoDetailShellSurfaceHost, coordinator: Coordinator) {
+        uiView.attachSheetDriver(nil)
+        uiView.prepareForMiniPlayerExitIfDismantled()
+        coordinator.dismantle()
+        uiView.tearDown()
+    }
+    @MainActor final class Coordinator {
+        private weak var host: VideoDetailShellSurfaceHost?
+        private weak var observedPlayer: PlayerStateViewModel?
+        private weak var configuredPlayer: PlayerStateViewModel?
+        private var configuredAspectRatio: CGFloat?
+        private var configuredDanmakuCanvasSize: CGSize?
+        private var configuredCollapsedChrome, configuredBareSurface, configuredRetainsChrome: Bool?
+        private var playerCancellable: AnyCancellable?
+        private var attachmentRetry: Task<Void, Never>?
+        private var prewarmWorkItem: DispatchWorkItem?
+        private var prewarmGeneration = 0
+        private var isAttached = false
+        private var isPrewarmScheduled = false
+        private var isConfigurationUpdateScheduled = false
+        func configure(host: VideoDetailShellSurfaceHost, playerViewModel: PlayerStateViewModel) {
+            guard !host.isTransferredToSystemMiniPlayer else {
+                dismantle()
+                return
+            }
+            let hostChanged = self.host !== host
+            if hostChanged {
+                isAttached = false
+                cancelScheduledPrewarm()
+                isPrewarmScheduled = false
+            }
+            self.host = host
+            guard observedPlayer !== playerViewModel else {
+                if hostChanged, playerViewModel.hasPresentedPlayback { schedulePrewarm(for: playerViewModel, on: host) }
+                return
+            }
+            cancelScheduledPrewarm()
+            playerCancellable = nil
+            observedPlayer = playerViewModel
+            isPrewarmScheduled = false
+            playerCancellable = playerViewModel.$hasPresentedPlayback.removeDuplicates().filter { $0 }.prefix(1).sink {
+                [weak self] _ in
+                guard let self, let host = self.host else { return }
+                self.schedulePrewarm(for: playerViewModel, on: host)
+            }
+        }
+        func scheduleConfigurationIfNeeded(
+            playerViewModel: PlayerStateViewModel, videoAspectRatio: CGFloat, danmakuCanvasSize: CGSize?,
+            isCollapsedChromeActive: Bool, isBareSurfaceTransitionActive: Bool,
+            retainsChromeDuringBareSurfaceTransition: Bool
+        ) {
+            if let host {
+                if isBareSurfaceTransitionActive, isPrewarmScheduled, !host.isRotationChromePrewarmed {
+                    cancelScheduledPrewarm()
+                    isPrewarmScheduled = false
+                } else if !isBareSurfaceTransitionActive, !isPrewarmScheduled, !host.isRotationChromePrewarmed,
+                    playerViewModel.hasPresentedPlayback
+                {
+                    schedulePrewarm(for: playerViewModel, on: host)
+                }
+            }
+            let changed =
+                configuredPlayer !== playerViewModel || configuredAspectRatio != videoAspectRatio
+                || configuredDanmakuCanvasSize != danmakuCanvasSize
+                || configuredCollapsedChrome != isCollapsedChromeActive
+                || configuredBareSurface != isBareSurfaceTransitionActive
+                || configuredRetainsChrome != retainsChromeDuringBareSurfaceTransition
+            guard changed else { return }
+            configuredPlayer = playerViewModel
+            configuredAspectRatio = videoAspectRatio
+            configuredDanmakuCanvasSize = danmakuCanvasSize
+            configuredCollapsedChrome = isCollapsedChromeActive
+            configuredBareSurface = isBareSurfaceTransitionActive
+            configuredRetainsChrome = retainsChromeDuringBareSurfaceTransition
+            guard !isConfigurationUpdateScheduled else { return }
+            isConfigurationUpdateScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let host = self.host, let playerViewModel = self.configuredPlayer, !host.isTornDown,
+                    !host.isTransferredToSystemMiniPlayer
+                else {
+                    self?.isConfigurationUpdateScheduled = false
+                    return
+                }
+                host.setPlayerViewModel(playerViewModel)
+                host.setDanmakuCanvasSize(self.configuredDanmakuCanvasSize)
+                if let videoAspectRatio = self.configuredAspectRatio { host.setVideoAspectRatio(videoAspectRatio) }
+                if let isCollapsedChromeActive = self.configuredCollapsedChrome {
+                    host.setCollapsedChromeActive(isCollapsedChromeActive)
+                }
+                if let isBareSurfaceTransitionActive = self.configuredBareSurface {
+                    host.setBareSurfaceTransitionActive(
+                        isBareSurfaceTransitionActive, retainsChromeTree: self.configuredRetainsChrome ?? false)
+                    if isBareSurfaceTransitionActive { host.cancelRotationChromePrewarm() }
+                }
+                self.isConfigurationUpdateScheduled = false
+            }
+        }
+        func attachIfPossible(to host: VideoDetailShellSurfaceHost) {
+            guard !isAttached, !host.isTransferredToSystemMiniPlayer else { return }
+            guard let parent = nearestViewController(from: host) else {
+                scheduleAttachmentRetry(for: host)
+                return
+            }
+            cancelAttachmentRetry()
+            host.attach(to: parent)
+            isAttached = true
+        }
+        func cancelAttachmentRetry() {
+            attachmentRetry?.cancel()
+            attachmentRetry = nil
+        }
+        func dismantle() {
+            cancelAttachmentRetry()
+            cancelScheduledPrewarm()
+            playerCancellable = nil
+            observedPlayer = nil
+            configuredPlayer = nil
+            configuredAspectRatio = nil
+            configuredDanmakuCanvasSize = nil
+            configuredCollapsedChrome = nil
+            configuredBareSurface = nil
+            configuredRetainsChrome = nil
+            isConfigurationUpdateScheduled = false
+            host = nil
+            isAttached = false
+        }
+        private func schedulePrewarm(for playerViewModel: PlayerStateViewModel, on host: VideoDetailShellSurfaceHost) {
+            guard !isPrewarmScheduled else { return }
+            isPrewarmScheduled = true
+            prewarmGeneration &+= 1
+            let generation = prewarmGeneration
+            let workItem = DispatchWorkItem { [weak self, weak host, weak playerViewModel] in
+                guard let self, let host, let playerViewModel, !host.isTransferredToSystemMiniPlayer,
+                    self.prewarmGeneration == generation, self.host === host, self.observedPlayer === playerViewModel
+                else { return }
+                self.prewarmWorkItem = nil
+                host.prewarmRotationChrome()
+            }
+            prewarmWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
+        }
+        private func cancelScheduledPrewarm() {
+            prewarmGeneration &+= 1
+            prewarmWorkItem?.cancel()
+            prewarmWorkItem = nil
+        }
+        private func scheduleAttachmentRetry(for host: VideoDetailShellSurfaceHost) {
+            guard attachmentRetry == nil else { return }
+            attachmentRetry = Task { @MainActor [weak self, weak host] in
+                for _ in 0..<8 {
+                    guard !Task.isCancelled else { return }
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard let self, let host, !Task.isCancelled, !host.isTransferredToSystemMiniPlayer else { return }
+                    if self.nearestViewController(from: host) != nil {
+                        self.attachmentRetry = nil
+                        self.attachIfPossible(to: host)
+                        return
+                    }
+                }
+                self?.attachmentRetry = nil
+            }
+        }
+        private func nearestViewController(from view: UIView) -> UIViewController? {
+            var responder: UIResponder? = view
+            while let current = responder {
+                if let viewController = current as? UIViewController { return viewController }
+                responder = current.next
+            }
+            return nil
+        }
+    }
+}
+
 @MainActor final class VideoDetailShellSurfaceHost: UIView, VideoDetailPausedHeaderSyncing {
     @MainActor final class State: ObservableObject {
         @Published var isBareSurfaceTransitionActive = false
@@ -22,11 +627,9 @@ import UIKit
         init(playerViewModel: PlayerStateViewModel) { self.playerViewModel = playerViewModel }
         func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
             if active {
-                // 保留控件树时，先设标志再进入 bare state，避免 SwiftUI 删除子树。
                 retainsChromeDuringBareSurfaceTransition = retainsChromeTree
                 isBareSurfaceTransitionActive = true
             } else {
-                // 先退出 bare state，再清标志，保证控件树连续存在。
                 isBareSurfaceTransitionActive = false
                 retainsChromeDuringBareSurfaceTransition = false
             }
@@ -74,7 +677,6 @@ import UIKit
     private var playbackTransitionIsVideoFrame = true
     private var videoGravity: AVLayerVideoGravity = .resizeAspect
     private let overlayHostingController: UIHostingController<AnyView>
-    /// 全屏迁移还原用：弹幕/字幕宿主在详情页层级里的原始父控制器。
     private var overlayOriginalParent: UIViewController?
     private var didInstallNativeSystemControlsAccessories = false
     private var nativeFullScreenPresentationCancellable: AnyCancellable?
@@ -133,13 +735,14 @@ import UIKit
             prefersNativePlaybackSurface: usesNativeSurface, showsNativePlaybackControls: usesSystemControlsUI,
             showsNativePlaybackSpeeds: true, enablesNativeSurfaceGestures: usesNativeSurface && !usesCustomOverlay,
             nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: bindsPlayerSurface)
-        let overlayRoot = PlayerOverlayHostRoot(
+        let overlayRoot = SurfaceOnlyPlayerOverlayRoot(
             detailViewModel: detailViewModel, state: state, rotationCoordinator: rotationCoordinator,
             overlayState: overlayState, experimentState: experimentState, runtimeSettings: runtimeSettings,
-            usesNarrowObservation: true, dependencies: dependencies, onShowMoreControls: onShowMoreControls,
-            onDismissMoreControls: onDismissMoreControls, onRequestFullscreen: onRequestFullscreen,
-            onExitFullscreen: onExitFullscreen, onToggleDanmaku: onToggleDanmaku,
-            onShowDanmakuSettings: onShowDanmakuSettings, onOpenDanmakuComposer: onOpenDanmakuComposer)
+            dependencies: dependencies, onShowMoreControls: onShowMoreControls,
+            onDismissMoreControls: onDismissMoreControls, onToggleDanmaku: onToggleDanmaku,
+            onShowDanmakuSettings: onShowDanmakuSettings, onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onRequestFullscreen: onRequestFullscreen, onExitFullscreen: onExitFullscreen
+        ).ignoresSafeArea()
         self.overlayHostingController = UIHostingController(rootView: AnyView(overlayRoot))
         super.init(frame: .zero)
         backgroundColor = .clear
@@ -160,35 +763,18 @@ import UIKit
         overlayHostingController.view.isOpaque = false
         overlayHostingController.view.isUserInteractionEnabled = usesCustomOverlay
         if #available(iOS 16.4, *) { overlayHostingController.safeAreaRegions = [] }
-        let hostedSurfaceView = surfaceHostView
-        hostedSurfaceView.translatesAutoresizingMaskIntoConstraints = false
-        hostedSurfaceView.isUserInteractionEnabled = !usesCustomOverlay
-        playbackTransitionImageView.translatesAutoresizingMaskIntoConstraints = false
+        surfaceHostView.isUserInteractionEnabled = !usesCustomOverlay
         playbackTransitionImageView.backgroundColor = .black
         playbackTransitionImageView.clipsToBounds = true
         playbackTransitionImageView.isUserInteractionEnabled = false
         playbackTransitionImageView.accessibilityElementsHidden = true
         playbackTransitionImageView.isHidden = true
-        overlayHostingController.view.translatesAutoresizingMaskIntoConstraints = false
-        playerContentContainerView.addSubview(hostedSurfaceView)
-        // Keep the outgoing frame above the drawable, below controls and danmaku.
-        // The identity store publishes synchronously before the surface is rebound.
+        playerContentContainerView.addSubview(surfaceHostView)
         playerContentContainerView.addSubview(playbackTransitionImageView)
         playerContentContainerView.addSubview(overlayHostingController.view)
-        NSLayoutConstraint.activate([
-            hostedSurfaceView.leadingAnchor.constraint(equalTo: playerContentContainerView.leadingAnchor),
-            hostedSurfaceView.trailingAnchor.constraint(equalTo: playerContentContainerView.trailingAnchor),
-            hostedSurfaceView.topAnchor.constraint(equalTo: playerContentContainerView.topAnchor),
-            hostedSurfaceView.bottomAnchor.constraint(equalTo: playerContentContainerView.bottomAnchor),
-            playbackTransitionImageView.leadingAnchor.constraint(equalTo: playerContentContainerView.leadingAnchor),
-            playbackTransitionImageView.trailingAnchor.constraint(equalTo: playerContentContainerView.trailingAnchor),
-            playbackTransitionImageView.topAnchor.constraint(equalTo: playerContentContainerView.topAnchor),
-            playbackTransitionImageView.bottomAnchor.constraint(equalTo: playerContentContainerView.bottomAnchor),
-            overlayHostingController.view.leadingAnchor.constraint(equalTo: playerContentContainerView.leadingAnchor),
-            overlayHostingController.view.trailingAnchor.constraint(equalTo: playerContentContainerView.trailingAnchor),
-            overlayHostingController.view.topAnchor.constraint(equalTo: playerContentContainerView.topAnchor),
-            overlayHostingController.view.bottomAnchor.constraint(equalTo: playerContentContainerView.bottomAnchor),
-        ])
+        surfaceHostView.pinEdges(to: playerContentContainerView)
+        playbackTransitionImageView.pinEdges(to: playerContentContainerView)
+        overlayHostingController.view.pinEdges(to: playerContentContainerView)
         detailViewModel.playerIdentityRenderStore.snapshotPublisher.sink { [weak self] snapshot in
             self?.updatePlaybackTransition(
                 snapshot: snapshot.transitionSnapshot, opacity: snapshot.transitionPlayerOpacity)
@@ -210,7 +796,6 @@ import UIKit
             if isTransitioning {
                 Task { @MainActor [weak self] in self?.state.requestPlaybackControlsHideForRotation() }
             } else {
-                // 转场结束后强制校准布局，并在下一个主线程周期再核一次，避免延迟到来的 SwiftUI 提案覆写。
                 Task { @MainActor [weak self] in
                     guard let self, !self.isTornDown else { return }
                     self.setNeedsLayout()
@@ -261,15 +846,12 @@ import UIKit
         }
         refreshMenus()
         if let detailViewModel {
-            detailViewModel.playbackRenderStore.qualityControlStore.objectWillChange.receive(on: RunLoop.main).sink {
-                _ in refreshMenus()
-            }.store(in: &cancellables)
-            detailViewModel.subtitleRenderStore.objectWillChange.receive(on: RunLoop.main).sink { _ in refreshMenus() }
-                .store(in: &cancellables)
-            detailViewModel.danmakuRenderStore.objectWillChange.receive(on: RunLoop.main).sink { _ in refreshMenus() }
-                .store(in: &cancellables)
-            detailViewModel.playbackRenderStore.objectWillChange.receive(on: RunLoop.main).sink { _ in refreshMenus() }
-                .store(in: &cancellables)
+            for publisher in [
+                detailViewModel.playbackRenderStore.qualityControlStore.objectWillChange.eraseToAnyPublisher(),
+                detailViewModel.subtitleRenderStore.objectWillChange.eraseToAnyPublisher(),
+                detailViewModel.danmakuRenderStore.objectWillChange.eraseToAnyPublisher(),
+                detailViewModel.playbackRenderStore.objectWillChange.eraseToAnyPublisher(),
+            ] { publisher.receive(on: RunLoop.main).sink { _ in refreshMenus() }.store(in: &cancellables) }
         }
         let inlineExitButton = Self.makeNativeInlineExitFullscreenButton { [weak self] in
             self?.handleNativeInlineFullscreenButtonTap()
@@ -295,11 +877,6 @@ import UIKit
         let overlayParent: UIView =
             isFullScreen ? (playerVC.contentOverlayView ?? playerContentContainerView) : playerContentContainerView
         let isOverlayInsidePlayer = overlayParent === playerVC.contentOverlayView
-        // AVKit 系统全屏通过独立的 `AVFullScreenViewController` 接管 `contentOverlayView`
-        // （`-[AVFullScreenViewController attachContentView]`），若 `overlayView` 移入
-        // `contentOverlayView` 时 `overlayHostingController.parent` 仍指向详情页或 `playerVC`，
-        // UIKit 层级检查会直接抛出 `UIViewControllerHierarchyInconsistency` 崩溃。
-        // 因此进入 `contentOverlayView` 前先解除 parent 绑定，退回内嵌宿主后再恢复 `overlayOriginalParent`。
         if isOverlayInsidePlayer, overlayHostingController.parent != nil {
             overlayHostingController.willMove(toParent: nil)
             overlayHostingController.removeFromParent()
@@ -307,13 +884,7 @@ import UIKit
         if overlayView.superview !== overlayParent {
             overlayView.removeFromSuperview()
             overlayParent.addSubview(overlayView)
-            overlayView.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                overlayView.leadingAnchor.constraint(equalTo: overlayParent.leadingAnchor),
-                overlayView.trailingAnchor.constraint(equalTo: overlayParent.trailingAnchor),
-                overlayView.topAnchor.constraint(equalTo: overlayParent.topAnchor),
-                overlayView.bottomAnchor.constraint(equalTo: overlayParent.bottomAnchor),
-            ])
+            overlayView.pinEdges(to: overlayParent)
         }
         if !isOverlayInsidePlayer, overlayHostingController.parent !== overlayOriginalParent {
             if overlayHostingController.parent != nil {
@@ -338,7 +909,9 @@ import UIKit
             let container = group.containerView
             if container.superview !== overlayParent {
                 attachNativeControlsContainer(container, to: overlayParent)
-            } else { overlayParent.bringSubviewToFront(container) }
+            } else {
+                overlayParent.bringSubviewToFront(container)
+            }
         }
         updateNativeOptionsButtonPosition(for: playerVC)
         nativeControlsVisibilitySynchronizer?.rebind()
@@ -399,15 +972,18 @@ import UIKit
         if !button.isUserInteractionEnabled { button.isUserInteractionEnabled = true }
         suppressedNativeFullscreenButton = nil
     }
+    private func hideExitButton(_ exitButton: UIButton) {
+        if !exitButton.isHidden { exitButton.isHidden = true }
+        if exitButton.alpha != 0 { exitButton.alpha = 0 }
+        if exitButton.isUserInteractionEnabled { exitButton.isUserInteractionEnabled = false }
+    }
     private func syncNativeInlineExitFullscreenButton(controlsAlpha: CGFloat, isInteractive: Bool) {
         lastSyncedNativeControlsAlpha = controlsAlpha
         lastSyncedNativeControlsInteractive = isInteractive
         guard let exitButton = nativeInlineExitFullscreenButton else { return }
         guard shouldOverrideInlineFullscreenButton else {
             restoreSuppressedNativeFullscreenButtonIfNeeded()
-            if !exitButton.isHidden { exitButton.isHidden = true }
-            if exitButton.alpha != 0 { exitButton.alpha = 0 }
-            if exitButton.isUserInteractionEnabled { exitButton.isUserInteractionEnabled = false }
+            hideExitButton(exitButton)
             return
         }
         let playerVC = surfaceHostView.nativePlayerViewController
@@ -425,20 +1001,22 @@ import UIKit
                 && nativeFSButton.bounds.height >= 8
             if nativeFSButton.alpha != 0 { nativeFSButton.alpha = 0 }
             if nativeFSButton.isUserInteractionEnabled { nativeFSButton.isUserInteractionEnabled = false }
-        } else { nativeButtonVisibleInLayout = false }
+        } else {
+            nativeButtonVisibleInLayout = false
+        }
         let showsExitIcon = isInlineFullscreenActive
         updateNativeInlineFullscreenButtonAppearance(exitButton, showsExitIcon: showsExitIcon)
         guard nativeButtonVisibleInLayout || showsExitIcon else {
-            if !exitButton.isHidden { exitButton.isHidden = true }
-            if exitButton.alpha != 0 { exitButton.alpha = 0 }
-            if exitButton.isUserInteractionEnabled { exitButton.isUserInteractionEnabled = false }
+            hideExitButton(exitButton)
             return
         }
         let targetCenter: CGPoint
         if let nativeFSButton, nativeFSButton.window != nil, !nativeFSButton.bounds.isEmpty {
             targetCenter = nativeFSButton.convert(
                 CGPoint(x: nativeFSButton.bounds.midX, y: nativeFSButton.bounds.midY), to: playerContentContainerView)
-        } else { targetCenter = CGPoint(x: max(28, safeAreaInsets.left + 28), y: max(27.5, safeAreaInsets.top + 27.5)) }
+        } else {
+            targetCenter = CGPoint(x: max(28, safeAreaInsets.left + 28), y: max(27.5, safeAreaInsets.top + 27.5))
+        }
         if let cx = nativeInlineExitCenterXConstraint, abs(cx.constant - targetCenter.x) > 0.5 {
             cx.constant = targetCenter.x
         }
@@ -518,9 +1096,9 @@ import UIKit
         guard referenceView.bounds.height > 80, referenceView.bounds.width > 120 else { return }
         let isFullScreenGroup = nativeControlsGlassGroup?.isFullScreen ?? false
         let platterHeight: CGFloat = isFullScreenGroup ? 44 : 38
-        let progressVerticalGap: CGFloat =
-            if isFullScreenGroup { 10 } else { referenceView.bounds.height < 230 ? 6 : 8 }
-        let targetTrailing, targetBottom: CGFloat
+        let progressVerticalGap: CGFloat = isFullScreenGroup ? 10 : (referenceView.bounds.height < 230 ? 6 : 8)
+        let targetTrailing: CGFloat
+        let targetBottom: CGFloat
         if let progressFrame = Self.nativeBottomProgressBarFrame(in: playerViewController, relativeTo: referenceView) {
             let rightInset = max(
                 8, min(referenceView.bounds.width - 120, referenceView.bounds.width - progressFrame.maxX))
@@ -567,7 +1145,10 @@ import UIKit
             queue.append(contentsOf: view.subviews)
         }
         let searchRoot = transportRoot ?? rootView
-        var bottomRowFrame, timelineFrame, auxiliaryFrame, sliderFrame: CGRect?
+        var bottomRowFrame: CGRect?
+        var timelineFrame: CGRect?
+        var auxiliaryFrame: CGRect?
+        var sliderFrame: CGRect?
         var titlebarTopY: CGFloat?
         var transportQueue: [UIView] = [searchRoot]
         while !transportQueue.isEmpty {
@@ -599,7 +1180,9 @@ import UIKit
             combinedFrame = auxiliaryFrame.map { bottomRowFrame.union($0) } ?? bottomRowFrame
         } else if let timelineFrame {
             combinedFrame = auxiliaryFrame.map { timelineFrame.union($0) } ?? timelineFrame
-        } else if let sliderFrame { combinedFrame = sliderFrame.insetBy(dx: -11, dy: -15) }
+        } else if let sliderFrame {
+            combinedFrame = sliderFrame.insetBy(dx: -11, dy: -15)
+        }
         guard var result = combinedFrame else { return nil }
         if let transportFrame {
             let clampedMinX = max(result.minX, transportFrame.minX)
@@ -636,22 +1219,18 @@ import UIKit
         optionsButton.showsMenuAsPrimaryAction = true
         let optionsGlassView = wrapInNativeMediaGlass(optionsButton)
         let stackView = UIStackView(arrangedSubviews: [qualityGlassView, sendDanmakuGlassView, optionsGlassView])
-        stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .horizontal
         stackView.alignment = .center
         stackView.spacing = 8
         containerView.contentView.addSubview(stackView)
+        stackView.pinEdges(to: containerView.contentView)
         let qualityHeightConstraint = qualityGlassView.heightAnchor.constraint(equalToConstant: 38)
         let sendDanmakuWidthConstraint = sendDanmakuGlassView.widthAnchor.constraint(equalToConstant: 38)
         let sendDanmakuHeightConstraint = sendDanmakuGlassView.heightAnchor.constraint(equalToConstant: 38)
         let optionsWidthConstraint = optionsGlassView.widthAnchor.constraint(equalToConstant: 38)
         let optionsHeightConstraint = optionsGlassView.heightAnchor.constraint(equalToConstant: 38)
         NSLayoutConstraint.activate([
-            stackView.leadingAnchor.constraint(equalTo: containerView.contentView.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: containerView.contentView.trailingAnchor),
-            stackView.topAnchor.constraint(equalTo: containerView.contentView.topAnchor),
-            stackView.bottomAnchor.constraint(equalTo: containerView.contentView.bottomAnchor), qualityHeightConstraint,
-            qualityGlassView.widthAnchor.constraint(greaterThanOrEqualToConstant: 56),
+            qualityHeightConstraint, qualityGlassView.widthAnchor.constraint(greaterThanOrEqualToConstant: 56),
             qualityGlassView.widthAnchor.constraint(lessThanOrEqualToConstant: 108), sendDanmakuWidthConstraint,
             sendDanmakuHeightConstraint, optionsWidthConstraint, optionsHeightConstraint,
         ])
@@ -671,14 +1250,8 @@ import UIKit
         glassView.translatesAutoresizingMaskIntoConstraints = false
         glassView.overrideUserInterfaceStyle = .dark
         glassView.cornerConfiguration = .capsule()
-        child.translatesAutoresizingMaskIntoConstraints = false
         glassView.contentView.addSubview(child)
-        NSLayoutConstraint.activate([
-            child.leadingAnchor.constraint(equalTo: glassView.contentView.leadingAnchor),
-            child.trailingAnchor.constraint(equalTo: glassView.contentView.trailingAnchor),
-            child.topAnchor.constraint(equalTo: glassView.contentView.topAnchor),
-            child.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor),
-        ])
+        child.pinEdges(to: glassView.contentView)
         return glassView
     }
     private static func makeNativeQualityButton() -> UIButton {
@@ -740,9 +1313,9 @@ import UIKit
         let trimmedTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayTitle = trimmedTitle.isEmpty ? "清晰度" : trimmedTitle
         let foregroundColor: UIColor =
-            if !qualityStore.hasQualityMenu {
-                UIColor.white.withAlphaComponent(0.55)
-            } else if qualityStore.isSwitchingPlayQuality { UIColor.white.withAlphaComponent(0.82) } else { .white }
+            !qualityStore.hasQualityMenu
+            ? UIColor.white.withAlphaComponent(0.55)
+            : (qualityStore.isSwitchingPlayQuality ? UIColor.white.withAlphaComponent(0.82) : .white)
         button.configuration = makeNativeQualityButtonConfiguration(
             title: displayTitle, foregroundColor: foregroundColor, isFullScreen: isFullScreen)
         let actions = makeQualityMenuActions(
@@ -880,7 +1453,9 @@ import UIKit
                     foundRoot = view
                 } else if className.contains("DisplayModeControls") || className.contains("TimelineView")
                     || className.contains("AuxiliaryControls") || className.contains("PlaybackControls")
-                { foundAnimated.append(view) }
+                {
+                    foundAnimated.append(view)
+                }
                 if view.accessibilityIdentifier == "Fullscreen Button" {
                     let fsAlphaObs = view.observe(\.alpha, options: [.new]) { [weak self] _, _ in
                         Self.dispatchMainSync { self?.onLayoutSyncNeeded() }
@@ -956,7 +1531,9 @@ import UIKit
                     return CGFloat(pres.opacity)
                 }
                 liveAlpha = presentationOpacities.max() ?? container.alpha
-            } else { liveAlpha = targetVisible ? 1 : 0 }
+            } else {
+                liveAlpha = targetVisible ? 1 : 0
+            }
             let clampedAlpha = max(0, min(1, liveAlpha))
             if abs(container.alpha - clampedAlpha) > 0.001 { container.alpha = clampedAlpha }
             let interactive = targetVisible && !rootHidden
@@ -967,7 +1544,9 @@ import UIKit
             if isAnimating || abs(clampedAlpha - targetOpacity) > 0.002 || settleFramesRemaining > 0 {
                 if settleFramesRemaining > 0 { settleFramesRemaining -= 1 }
                 displayLink?.isPaused = false
-            } else { displayLink?.isPaused = true }
+            } else {
+                displayLink?.isPaused = true
+            }
         }
     }
     private static func makeQualityMenuActions(
@@ -995,34 +1574,24 @@ import UIKit
         }
         let subtitleStore = detailViewModel.subtitleRenderStore
         if !subtitleStore.tracks.isEmpty {
-            var subtitleActions: [UIAction] = subtitleStore.tracks.map { track in
-                UIAction(
-                    title: track.isAI ? "\(track.lanDoc)（AI）" : track.lanDoc,
-                    state: subtitleStore.selectedLan == track.lan ? .on : .off
-                ) { [weak detailViewModel] _ in
-                    Task { @MainActor in await detailViewModel?.selectSubtitleTrack(lan: track.lan) }
-                }
+            let subtitleActions = subtitleStore.makeSubtitleMenuActions { [weak detailViewModel] lan in
+                Task { @MainActor in await detailViewModel?.selectSubtitleTrack(lan: lan) }
             }
-            subtitleActions.append(
-                UIAction(title: "关闭字幕", state: subtitleStore.selectedLan == nil ? .on : .off) {
-                    [weak detailViewModel] _ in
-                    Task { @MainActor in await detailViewModel?.selectSubtitleTrack(lan: nil) }
-                })
             items.append(UIMenu(title: "字幕", image: UIImage(systemName: "captions.bubble"), children: subtitleActions))
         }
         let isDanmakuEnabled = detailViewModel.danmakuRenderStore.isDanmakuEnabled
-        let danmakuMenu = UIMenu(
-            title: "弹幕", image: UIImage(systemName: isDanmakuEnabled ? "captions.bubble.fill" : "captions.bubble"),
-            children: [
-                UIAction(
-                    title: isDanmakuEnabled ? "关闭弹幕" : "开启弹幕",
-                    image: UIImage(systemName: isDanmakuEnabled ? "eye.slash" : "eye")
-                ) { _ in onToggleDanmaku() },
-                UIAction(title: "弹幕设置", image: UIImage(systemName: "slider.horizontal.3")) { _ in
-                    onShowDanmakuSettings()
-                },
-            ])
-        items.append(danmakuMenu)
+        items.append(
+            UIMenu(
+                title: "弹幕", image: UIImage(systemName: isDanmakuEnabled ? "captions.bubble.fill" : "captions.bubble"),
+                children: [
+                    UIAction(
+                        title: isDanmakuEnabled ? "关闭弹幕" : "开启弹幕",
+                        image: UIImage(systemName: isDanmakuEnabled ? "eye.slash" : "eye")
+                    ) { _ in onToggleDanmaku() },
+                    UIAction(title: "弹幕设置", image: UIImage(systemName: "slider.horizontal.3")) { _ in
+                        onShowDanmakuSettings()
+                    },
+                ]))
         items.append(UIAction(title: "更多播放设置", image: UIImage(systemName: "gear")) { _ in onShowMoreControls {} })
         return UIMenu(title: "", children: items)
     }
@@ -1073,17 +1642,22 @@ import UIKit
         updatePlayerFadeCoverColor()
     }
     private func updatePlayerFadeCoverColor() {
-        let style: UIUserInterfaceStyle
-        if let pageColorScheme {
-            style = pageColorScheme == .dark ? .dark : .light
-        } else { style = traitCollection.userInterfaceStyle }
+        let style: UIUserInterfaceStyle =
+            pageColorScheme.map { $0 == .dark ? .dark : .light } ?? traitCollection.userInterfaceStyle
         playerFadeCoverView.backgroundColor = UIColor(VideoDetailTheme.background).resolvedColor(
             with: UITraitCollection(userInterfaceStyle: style))
     }
+    private func resolvedPausedMetrics(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration) -> (
+        slide: CGFloat, ratio: CGFloat
+    ) {
+        guard configuration.isCompactStacked && configuration.isPausedCoverMode else { return (0, 0) }
+        return (
+            configuration.coverOffset(forOuterOffset: outerOffset),
+            configuration.collapsedHeaderRatio(forOuterOffset: outerOffset)
+        )
+    }
     func applyPausedHeaderState(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration) {
-        let isPausedCompact = configuration.isCompactStacked && configuration.isPausedCoverMode
-        let nextSlide: CGFloat = isPausedCompact ? configuration.coverOffset(forOuterOffset: outerOffset) : 0
-        let nextRatio: CGFloat = isPausedCompact ? configuration.collapsedHeaderRatio(forOuterOffset: outerOffset) : 0
+        let (nextSlide, nextRatio) = resolvedPausedMetrics(outerOffset: outerOffset, configuration: configuration)
         let expectedHidden = nextRatio >= 0.98
         guard
             abs(pausedHeaderSlideOffset - nextSlide) > 0.01 || abs(pausedCollapsedHeaderRatio - nextRatio) > 0.002
@@ -1097,9 +1671,7 @@ import UIKit
         updatePausedHeaderClipLayout(isAnimatedStep: false)
     }
     func animatePausedHeaderStep(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration) {
-        let isPausedCompact = configuration.isCompactStacked && configuration.isPausedCoverMode
-        let nextSlide: CGFloat = isPausedCompact ? configuration.coverOffset(forOuterOffset: outerOffset) : 0
-        let nextRatio: CGFloat = isPausedCompact ? configuration.collapsedHeaderRatio(forOuterOffset: outerOffset) : 0
+        let (nextSlide, nextRatio) = resolvedPausedMetrics(outerOffset: outerOffset, configuration: configuration)
         pausedHeaderSlideOffset = nextSlide
         pausedCollapsedHeaderRatio = nextRatio
         updatePausedHeaderClipLayout(isAnimatedStep: true)
@@ -1118,24 +1690,19 @@ import UIKit
         if !isInteracting, playerClipContainerView.accessibilityElementsHidden != suppressesCollapsedAccessibility {
             playerClipContainerView.accessibilityElementsHidden = suppressesCollapsedAccessibility
         }
-        // 保持 `playerContentContainerView.alpha == 1`（彻底避免对 `AVPlayerViewController` + `UIGlassEffect`
-        // 触发 CoreAnimation `allowsGroupOpacity` 离屏渲染）；仅在最后 30% 行程（0.68 -> 0.98）用与播放器
-        // 同步平移的纯色页面底色遮罩平滑溶出剩余视频条，绝不覆盖下方简介/评论内容。
         let rawFade = min(max((effectiveHeaderRatio - 0.68) / 0.30, 0), 1)
         let fadeAlpha = rawFade * rawFade * (3 - 2 * rawFade)
         let hidesFullyObscuredPlayer = !isAnimatedStep && effectiveHeaderRatio >= 0.98
         if playerClipContainerView.isHidden != hidesFullyObscuredPlayer {
             playerClipContainerView.isHidden = hidesFullyObscuredPlayer
         }
-        // 在 `effectiveHeaderRatio >= 0.99` 隐藏整个裁剪容器时仍保持 `playerFadeCoverView` 为非隐藏且 `alpha == 1`，
-        // 确保下拉展开或动画起步首帧直接从精准页面底色无缝淡出，零闪黑/闪画面。
         let shouldShowFadeCover = fadeAlpha > 0.002 || (isInteracting && !playerFadeCoverView.isHidden)
         if playerFadeCoverView.isHidden != !shouldShowFadeCover { playerFadeCoverView.isHidden = !shouldShowFadeCover }
         if abs(playerFadeCoverView.alpha - fadeAlpha) > 0.002 || (fadeAlpha == 0 && playerFadeCoverView.alpha != 0)
             || (fadeAlpha >= 1 && playerFadeCoverView.alpha != 1)
-        { playerFadeCoverView.alpha = fadeAlpha }
-        // 保持裁剪容器与内容/遮罩容器 bounds/center 稳定，120Hz 暂停滑出全程仅改 GPU transform，
-        // 彻底避免逐帧触发布局重算 `AVPlayerViewController` 与弹幕/控件浮层树。
+        {
+            playerFadeCoverView.alpha = fadeAlpha
+        }
         if playerClipContainerView.frame != bounds { playerClipContainerView.frame = bounds }
         if playerContentContainerView.bounds != bounds { playerContentContainerView.bounds = bounds }
         if playerFadeCoverView.bounds != bounds { playerFadeCoverView.bounds = bounds }
@@ -1145,16 +1712,10 @@ import UIKit
         let targetTy: CGFloat = clampedSlide <= 0.5 ? 0 : -clampedSlide
         let targetTransform: CGAffineTransform =
             targetTy == 0 ? .identity : CGAffineTransform(translationX: 0, y: targetTy)
-        if abs(playerContentContainerView.transform.ty - targetTy) > 0.01 || playerContentContainerView.transform.a != 1
-            || playerContentContainerView.transform.d != 1
-        { playerContentContainerView.transform = targetTransform }
-        if abs(playerFadeCoverView.transform.ty - targetTy) > 0.01 || playerFadeCoverView.transform.a != 1
-            || playerFadeCoverView.transform.d != 1
-        { playerFadeCoverView.transform = targetTransform }
+        for container in [playerContentContainerView, playerFadeCoverView]
+        where abs(container.transform.ty - targetTy) > 0.01 || container.transform.a != 1 || container.transform.d != 1
+        { container.transform = targetTransform }
     }
-    /// 旋转或手动全屏结束后校准宿主边界：除窗口宽高精确互换的残留外，还覆盖横屏全屏态下的
-    /// 任意非全窗尺寸或 origin 偏移（例如手动点击全屏前状态栏/底栏隐藏触发的异步竖屏布局覆盖）。
-    /// 放在 `super.layoutSubviews()` 之前执行，避免子视图和播放层先按旧尺寸排版一次。
     @discardableResult private func reconcileFullscreenBoundsIfNeeded() -> Bool {
         guard !rotationCoordinator.isTransitioning else { return false }
         guard
@@ -1171,8 +1732,7 @@ import UIKit
         let expectsFullWindow =
             rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen
             || (rotationCoordinator.isLandscape && windowSize.width > windowSize.height)
-        guard isSwapped || expectsFullWindow else { return false }
-        guard let superview else { return false }
+        guard isSwapped || expectsFullWindow, let superview else { return false }
         let target = superview.convert(window.bounds, from: window)
         let hasFrameMismatch =
             abs(frame.minX - target.minX) > 0.5 || abs(frame.minY - target.minY) > 0.5
@@ -1189,15 +1749,13 @@ import UIKit
         return true
     }
     func attach(to parent: UIViewController) {
-        guard canMutateBoundPlayer else { return }
-        guard overlayHostingController.parent == nil else { return }
+        guard canMutateBoundPlayer, overlayHostingController.parent == nil else { return }
         overlayOriginalParent = parent
         parent.addChild(overlayHostingController)
         overlayHostingController.didMove(toParent: parent)
     }
     func prepareForMiniPlayerExitIfDismantled() {
-        guard !isTornDown, let detailViewModel else { return }
-        guard !detailViewModel.isAwaitingRelatedVideoReturnPlayback else { return }
+        guard !isTornDown, let detailViewModel, !detailViewModel.isAwaitingRelatedVideoReturnPlayback else { return }
         let isRemovedFromStack = detailViewModel.isRouteRemovedFromNavigationStack?() ?? true
         guard isRemovedFromStack else { return }
         detailViewModel.markExitingVideoDetailRoute()
@@ -1238,9 +1796,6 @@ import UIKit
     #if DEBUG
         func revealPlaybackControlsForTesting() { state.requestPlaybackControlsRevealForTesting() }
     #endif
-    func markRotationChromePrewarmed() { isRotationChromePrewarmed = true }
-    /// 系统旋转期间退化成 bare surface，但始终保留弹幕层以避免重建和闪烁。
-    /// 实验路径可保留不可见的控件树，避免旋转结束时集中重建 SwiftUI 叠层。
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool = false) {
         guard
             state.isBareSurfaceTransitionActive != active
@@ -1307,10 +1862,8 @@ import UIKit
             state.setBareSurfaceTransitionActive(false, retainsChromeTree: true)
         }
     }
-    /// 清晰度切换等场景会替换 player 实例，UIKit 直连路径会原位重绑叠层。
     func setPlayerViewModel(_ playerViewModel: PlayerStateViewModel) {
-        guard canMutateBoundPlayer else { return }
-        guard state.playerViewModel !== playerViewModel else { return }
+        guard canMutateBoundPlayer, state.playerViewModel !== playerViewModel else { return }
         state.playerViewModel = playerViewModel
         bindNativeFullScreenPresentation(for: playerViewModel)
         playerViewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
@@ -1325,12 +1878,10 @@ import UIKit
         let usesNativeSurface = libraryStore.usesNativePlaybackSurface
         let usesSystemControlsUI = libraryStore.usesSystemNativePlaybackControlsUI
         let usesCustomOverlay = libraryStore.usesCustomPlaybackControlsOverlay
-        let showsSpeeds = true
-        let allowsPiP: Bool? = nil
         surfaceHostView.setNativePlaybackControlsOptions(
             prefersNativePlaybackSurface: usesNativeSurface, showsPlaybackControls: usesSystemControlsUI,
-            showsPlaybackSpeeds: showsSpeeds, enablesNativeSurfaceGestures: usesNativeSurface && !usesCustomOverlay,
-            allowsPictureInPicturePlayback: allowsPiP)
+            showsPlaybackSpeeds: true, enablesNativeSurfaceGestures: usesNativeSurface && !usesCustomOverlay,
+            allowsPictureInPicturePlayback: nil)
         let bareTransitionActive = state.isBareSurfaceTransitionActive
         overlayHostingController.view.isUserInteractionEnabled = !bareTransitionActive && usesCustomOverlay
         surfaceHostView.isUserInteractionEnabled = !bareTransitionActive && !usesCustomOverlay
@@ -1363,8 +1914,6 @@ import UIKit
     }
     private func updatePlaybackTransition(snapshot: PlaybackTransitionSnapshot?, opacity: Double) {
         guard !isTornDown else { return }
-        // No independent timer or animation: first-frame/timeout/navigation cleanup
-        // remains owned by VideoDetailViewModel's existing transition lifecycle.
         UIView.performWithoutAnimation {
             guard let snapshot, opacity > 0 else {
                 playbackTransitionImageView.isHidden = true
@@ -1383,7 +1932,9 @@ import UIKit
             playbackTransitionImageView.contentMode = .scaleAspectFit
         } else if videoGravity == .resizeAspectFill {
             playbackTransitionImageView.contentMode = .scaleAspectFill
-        } else { playbackTransitionImageView.contentMode = .scaleToFill }
+        } else {
+            playbackTransitionImageView.contentMode = .scaleToFill
+        }
     }
     func setDanmakuCanvasSize(_ size: CGSize?) {
         guard state.danmakuCanvasSize != size else { return }
@@ -1490,90 +2041,18 @@ private struct VideoDetailShellOverlaySnapshot: Equatable {
     }
 }
 
-extension UIView {
-    fileprivate func removeLayerAnimationsRecursively() {
-        layer.removeAllAnimations()
-        subviews.forEach { $0.removeLayerAnimationsRecursively() }
-    }
-}
-
-@MainActor private final class VideoDetailPlayerOverlayLegacyObservationBridge: ObservableObject {
-    @Published private(set) var revision = 0
-    private var updateScheduled = false
-    private var cancellables = Set<AnyCancellable>()
-    init(viewModel: PlayerStateViewModel, libraryStore: LibraryStore, isEnabled: Bool) {
-        guard isEnabled else { return }
-        Publishers.Merge(viewModel.objectWillChange, libraryStore.objectWillChange).sink { [weak self] in
-            self?.scheduleUpdate()
-        }.store(in: &cancellables)
-    }
-    private func scheduleUpdate() {
-        guard !updateScheduled else { return }
-        updateScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.updateScheduled = false
-            self.revision &+= 1
-        }
-    }
-}
-
-private struct PlayerOverlayHostRoot: View {
+private struct SurfaceOnlyPlayerOverlayRoot: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let detailViewModel: VideoDetailViewModel
     @ObservedObject var state: VideoDetailShellSurfaceHost.State
     @ObservedObject var rotationCoordinator: PlaybackRotationCoordinator
     @ObservedObject var overlayState: VideoDetailShellOverlayState
     let experimentState: VideoDetailPerformanceExperimentState
-    let runtimeSettings: VideoDetailRuntimeSettingsStore
-    let usesNarrowObservation: Bool
-    let dependencies: AppDependencies
-    let onShowMoreControls: (@escaping () -> Void) -> Void
-    let onDismissMoreControls: () -> Void
-    let onRequestFullscreen: () -> Void
-    let onExitFullscreen: () -> Void
-    let onToggleDanmaku: () -> Void
-    let onShowDanmakuSettings: () -> Void
-    let onOpenDanmakuComposer: () -> Void
-    var body: some View {
-        let overlaySnapshot = overlayState.snapshot
-        let overlay = SurfaceOnlyPlayerOverlayRoot(
-            viewModel: state.playerViewModel, detailViewModel: detailViewModel,
-            rotationCoordinator: rotationCoordinator, overlaySnapshot: overlaySnapshot,
-            experimentState: experimentState, runtimeSettings: runtimeSettings,
-            usesNarrowObservation: usesNarrowObservation, dependencies: dependencies,
-            isBareSurfaceTransitionActive: state.isBareSurfaceTransitionActive,
-            retainsChromeDuringBareSurfaceTransition: state.retainsChromeDuringBareSurfaceTransition,
-            isCollapsedChromeActive: state.isCollapsedChromeActive,
-            playbackControlsHideRequestGeneration: state.playbackControlsHideRequestGeneration,
-            playbackControlsRevealRequestGeneration: state.playbackControlsRevealRequestGeneration,
-            videoAspectRatio: state.videoAspectRatio, danmakuCanvasSize: state.danmakuCanvasSize,
-            onShowMoreControls: onShowMoreControls, onDismissMoreControls: onDismissMoreControls,
-            onToggleDanmaku: onToggleDanmaku, onShowDanmakuSettings: onShowDanmakuSettings,
-            onOpenDanmakuComposer: onOpenDanmakuComposer, onRequestFullscreen: onRequestFullscreen,
-            onExitFullscreen: onExitFullscreen)
-        Group { if usesNarrowObservation { overlay } else { overlay.id(ObjectIdentifier(state.playerViewModel)) } }
-            .ignoresSafeArea()
-    }
-}
-
-private struct SurfaceOnlyPlayerOverlayRoot: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let viewModel: PlayerStateViewModel
-    let detailViewModel: VideoDetailViewModel
-    let libraryStore: LibraryStore
     @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
-    let overlaySnapshot: VideoDetailShellOverlaySnapshot
-    let experimentState: VideoDetailPerformanceExperimentState
-    let usesNarrowObservation: Bool
     let dependencies: AppDependencies
-    @ObservedObject var rotationCoordinator: PlaybackRotationCoordinator
-    let isBareSurfaceTransitionActive: Bool
-    let retainsChromeDuringBareSurfaceTransition, isCollapsedChromeActive: Bool
-    let playbackControlsHideRequestGeneration, playbackControlsRevealRequestGeneration: Int
-    let videoAspectRatio: CGFloat
-    let danmakuCanvasSize: CGSize?
+    let libraryStore: LibraryStore
     let onShowMoreControls: (@escaping () -> Void) -> Void
     let onDismissMoreControls: () -> Void
     let onToggleDanmaku: () -> Void
@@ -1591,7 +2070,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @StateObject private var playbackProgressCoordinator = PlayerPlaybackProgressCoordinator()
     private var seekPreviewModel: PlayerSeekPreviewModel { seekPreviewBox.model }
     @StateObject private var progressReporter = PlayerPlaybackProgressReporter()
-    @StateObject private var legacyObservationBridge: VideoDetailPlayerOverlayLegacyObservationBridge
     @State private var lastPreparedScrubProgress = -1.0
     @State private var isMoreControlsPresented = false
     @State private var portraitMoreControlsRequestID: UUID?
@@ -1599,37 +2077,32 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @State private var isVideoListenQueuePresented = false
     @State private var isQualitySelectionPresented = false
     @State private var hasSelectableSubtitleTracks = false
+    private var viewModel: PlayerStateViewModel { state.playerViewModel }
+    private var overlaySnapshot: VideoDetailShellOverlaySnapshot { overlayState.snapshot }
+    private var isBareSurfaceTransitionActive: Bool { state.isBareSurfaceTransitionActive }
+    private var retainsChromeDuringBareSurfaceTransition: Bool { state.retainsChromeDuringBareSurfaceTransition }
+    private var isCollapsedChromeActive: Bool { state.isCollapsedChromeActive }
+    private var videoAspectRatio: CGFloat { state.videoAspectRatio }
+    private var danmakuCanvasSize: CGSize? { state.danmakuCanvasSize }
     private var isLandscape: Bool { rotationCoordinator.chromeLandscape }
     private var isPortraitFullscreen: Bool { rotationCoordinator.isPortraitFullscreen }
     init(
-        viewModel: PlayerStateViewModel, detailViewModel: VideoDetailViewModel,
-        rotationCoordinator: PlaybackRotationCoordinator, overlaySnapshot: VideoDetailShellOverlaySnapshot,
+        detailViewModel: VideoDetailViewModel, state: VideoDetailShellSurfaceHost.State,
+        rotationCoordinator: PlaybackRotationCoordinator, overlayState: VideoDetailShellOverlayState,
         experimentState: VideoDetailPerformanceExperimentState, runtimeSettings: VideoDetailRuntimeSettingsStore,
-        usesNarrowObservation: Bool, dependencies: AppDependencies, isBareSurfaceTransitionActive: Bool,
-        retainsChromeDuringBareSurfaceTransition: Bool, isCollapsedChromeActive: Bool,
-        playbackControlsHideRequestGeneration: Int, playbackControlsRevealRequestGeneration: Int = 0,
-        videoAspectRatio: CGFloat, danmakuCanvasSize: CGSize?,
-        onShowMoreControls: @escaping (@escaping () -> Void) -> Void, onDismissMoreControls: @escaping () -> Void,
-        onToggleDanmaku: @escaping () -> Void, onShowDanmakuSettings: @escaping () -> Void,
-        onOpenDanmakuComposer: @escaping () -> Void = {}, onRequestFullscreen: @escaping () -> Void,
-        onExitFullscreen: @escaping () -> Void
+        dependencies: AppDependencies, onShowMoreControls: @escaping (@escaping () -> Void) -> Void,
+        onDismissMoreControls: @escaping () -> Void, onToggleDanmaku: @escaping () -> Void,
+        onShowDanmakuSettings: @escaping () -> Void, onOpenDanmakuComposer: @escaping () -> Void = {},
+        onRequestFullscreen: @escaping () -> Void, onExitFullscreen: @escaping () -> Void
     ) {
-        self.viewModel = viewModel
         self.detailViewModel = detailViewModel
+        self.state = state
         self.rotationCoordinator = rotationCoordinator
-        self.overlaySnapshot = overlaySnapshot
+        self.overlayState = overlayState
         self.experimentState = experimentState
         self.runtimeSettings = runtimeSettings
-        self.usesNarrowObservation = usesNarrowObservation
         self.dependencies = dependencies
         self.libraryStore = dependencies.libraryStore
-        self.isBareSurfaceTransitionActive = isBareSurfaceTransitionActive
-        self.retainsChromeDuringBareSurfaceTransition = retainsChromeDuringBareSurfaceTransition
-        self.isCollapsedChromeActive = isCollapsedChromeActive
-        self.playbackControlsHideRequestGeneration = playbackControlsHideRequestGeneration
-        self.playbackControlsRevealRequestGeneration = playbackControlsRevealRequestGeneration
-        self.videoAspectRatio = videoAspectRatio
-        self.danmakuCanvasSize = danmakuCanvasSize
         self.onShowMoreControls = onShowMoreControls
         self.onDismissMoreControls = onDismissMoreControls
         self.onToggleDanmaku = onToggleDanmaku
@@ -1637,13 +2110,9 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         self.onOpenDanmakuComposer = onOpenDanmakuComposer
         self.onRequestFullscreen = onRequestFullscreen
         self.onExitFullscreen = onExitFullscreen
-        _surfaceState = StateObject(wrappedValue: PlayerSurfaceStateModel(viewModel: viewModel))
-        _legacyObservationBridge = StateObject(
-            wrappedValue: VideoDetailPlayerOverlayLegacyObservationBridge(
-                viewModel: viewModel, libraryStore: dependencies.libraryStore, isEnabled: !usesNarrowObservation))
+        _surfaceState = StateObject(wrappedValue: PlayerSurfaceStateModel(viewModel: state.playerViewModel))
     }
     var body: some View {
-        let _ = legacyObservationBridge.revision
         let context = runtimeContext
         let renderContext = context.renderContext
         let renderState = BiliPlayerViewRenderState(
@@ -1719,7 +2188,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                                 detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
                                 qualityStore: detailViewModel.playbackRenderStore.qualityControlStore,
                                 selectPlayVariant: { detailViewModel.selectPlayVariant($0) },
-                                onToggleDanmaku: onToggleDanmaku, contentInsets: videoInsets,
+                                onToggleDanmaku: onToggleDanmaku,
                                 close: {
                                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
                                         isMoreControlsPresented = false
@@ -1738,10 +2207,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                         logicalCanvasSize: danmakuCanvasSize, videoAspectRatio: videoAspectRatio,
                         additionalTopInset: danmakuExtra.top + (isPortraitFullscreen ? 8 : 0),
                         additionalBottomInset: danmakuExtra.bottom,
-                        // The bare-surface flag also covers control-tree
-                        // prewarming. Danmaku must only see the real UIKit
-                        // rotation transition; prewarm should not pause or
-                        // rebuild its timeline.
                         isLayoutTransitioning: rotationCoordinator.isSystemRotationTransitioning,
                         onPlaybackTime: { detailViewModel.updateDanmakuPlaybackTime($0, underLoad: $1) }
                     ).allowsHitTesting(false).zIndex(2.5)
@@ -1777,12 +2242,9 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             guard isTransitioning else { return }
             setQualitySelectionPresented(false)
         }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in
-            guard usesNarrowObservation else { return }
             context.lifecycleActions.onPlayerChanged()
             experimentState.recordPlayerRebind()
         }.onChange(of: isLandscape) { _, isLandscape in
-            // 旋转控件预热会在 bare transition 中短暂翻转该值，不能把它当成
-            // 用户真实进入横屏，否则刚弹出的竖屏菜单会被预热流程立即关闭。
             guard !isBareSurfaceTransitionActive else { return }
             setQualitySelectionPresented(false)
             if isLandscape {
@@ -1790,7 +2252,9 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 onDismissMoreControls()
                 isVideoListenQueuePresented = false
                 detailViewModel.isShowingSubtitleSelection = false
-            } else { isMoreControlsPresented = false }
+            } else {
+                isMoreControlsPresented = false
+            }
         }.onChange(of: overlaySnapshot.playbackContentMode) { _, mode in
             if mode != .audioOnly { isVideoListenQueuePresented = false }
             guard mode == .audioOnly else { return }
@@ -1812,10 +2276,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             }
             onDismissMoreControls()
             playbackControlsVisibility.cancelAutoHide()
-        }.onChange(of: playbackControlsHideRequestGeneration) { _, _ in
+        }.onChange(of: state.playbackControlsHideRequestGeneration) { _, _ in
             setQualitySelectionPresented(false)
             playbackControlsVisibility.hide(animated: false)
-        }.onChange(of: playbackControlsRevealRequestGeneration) { _, _ in
+        }.onChange(of: state.playbackControlsRevealRequestGeneration) { _, _ in
             playbackControlsVisibility.markInteraction(
                 keepsVisible: true, showsPlaybackControls: keepsChromeMounted,
                 isLayoutTransitioning: isBareSurfaceTransitionActive)
@@ -1829,19 +2293,16 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             }
         }.onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
             updateSeekTransitionSnapshot(isUserSeeking: isUserSeeking)
-        }.onReceive(surfaceState.$snapshot.dropFirst()) { _ in
-            guard usesNarrowObservation else { return }
-            experimentState.recordPlayerStatePublish()
-        }.onReceive(runtimeSettings.$snapshot.dropFirst()) { _ in
-            guard usesNarrowObservation else { return }
-            experimentState.recordSettingsStatePublish()
-        }.onReceive(subtitleControlAvailabilityPublisher) { hasTracks in hasSelectableSubtitleTracks = hasTracks }
-            .sheet(isPresented: $isVideoListenQueuePresented) {
-                NavigationStack {
-                    SurfaceOnlyVideoListenQueuePage(
-                        detailViewModel: detailViewModel, closeSheet: { isVideoListenQueuePresented = false })
-                }.videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
-            }
+        }.onReceive(surfaceState.$snapshot.dropFirst()) { _ in experimentState.recordPlayerStatePublish() }.onReceive(
+            runtimeSettings.$snapshot.dropFirst()
+        ) { _ in experimentState.recordSettingsStatePublish() }.onReceive(subtitleControlAvailabilityPublisher) {
+            hasTracks in hasSelectableSubtitleTracks = hasTracks
+        }.sheet(isPresented: $isVideoListenQueuePresented) {
+            NavigationStack {
+                SurfaceOnlyVideoListenQueuePage(
+                    detailViewModel: detailViewModel, closeSheet: { isVideoListenQueuePresented = false })
+            }.videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
+        }
     }
     private var fullscreenMode: PlayerFullscreenMode? {
         guard !isAudioOnlyPlayback else { return nil }
@@ -1849,11 +2310,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         return isPortraitFullscreen ? .portrait : nil
     }
     private var danmakuUsesLandscapePlaybackChrome: Bool {
-        // Rotation chrome pre-warm temporarily flips `chromeLandscape` to
-        // materialize the controls tree. Danmaku visibility and insets must
-        // follow the stable physical orientation during that pre-warm, and
-        // otherwise match the geometric target (`layoutLandscape`) immediately
-        // so `topInset` does not jump from 0 to 8 after rotation finishes.
         if rotationCoordinator.prewarmLandscape != nil {
             return rotationCoordinator.isLandscape || isPortraitFullscreen
         }
@@ -1878,15 +2334,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     private var centerPlaybackControl: some View {
         PlayerNativeGlassIconButton(
             systemName: "play.fill", accessibilityLabel: "播放", accessibilityIdentifier: "ui.player.playback.start",
-            metrics: centerPlaybackControlMetrics
+            metrics: controlMetrics.sized(controlHeight: 56, iconSize: 24)
         ) {
             viewModel.playFromUserInteraction()
             playbackControlsVisibility.showAndSchedule(
                 showsPlaybackControls: keepsChromeMounted, isLayoutTransitioning: isBareSurfaceTransitionActive)
         }.biliLiquidGlassForeground(shadowOpacity: 0.20)
-    }
-    private var centerPlaybackControlMetrics: PlayerNativeControlMetrics {
-        controlMetrics.sized(controlHeight: 56, iconSize: 24)
     }
     private var configuration: BiliPlayerViewConfiguration {
         BiliPlayerViewOptions(
@@ -1909,11 +2362,49 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         ).configuration()
     }
     private var videoListenQuickControls: some View {
-        SurfaceOnlyVideoListenQuickControls(
-            detailViewModel: detailViewModel, libraryStore: libraryStore, metrics: controlMetrics,
-            showQueue: { isVideoListenQueuePresented = true })
+        let metrics = controlMetrics
+        return HStack(spacing: metrics.controlSpacing) {
+            PlayerNativeGlassIconButton(
+                systemName: "list.bullet", accessibilityLabel: "播放列表，\(detailViewModel.videoListenQueueAccessoryTitle)",
+                metrics: metrics
+            ) { isVideoListenQueuePresented = true }
+            Menu {
+                ForEach(VideoListenPlaybackOrder.allCases) { order in
+                    Button(
+                        order.title,
+                        systemImage: libraryStore.videoListenPlaybackOrder == order ? "checkmark" : order.systemImage
+                    ) { libraryStore.setVideoListenPlaybackOrder(order) }
+                }
+            } label: {
+                Image(systemName: libraryStore.videoListenPlaybackOrder.systemImage).font(
+                    .system(size: metrics.iconSize, weight: .semibold)
+                ).frame(width: metrics.controlHeight, height: metrics.controlHeight)
+            }.biliPlayerCompactGlassCircle(metrics: metrics).accessibilityLabel(
+                "播放顺序，\(libraryStore.videoListenPlaybackOrder.title)")
+            Menu {
+                ForEach(VideoListenSleepTimerOption.allCases) { option in
+                    Button(
+                        option.title,
+                        systemImage: detailViewModel.videoListenSleepTimerOption == option
+                            ? "checkmark" : option.systemImage
+                    ) { detailViewModel.setVideoListenSleepTimer(option) }
+                }
+            } label: {
+                if let deadline = detailViewModel.videoListenSleepTimerDeadline {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(VideoListenSleepTimerCountdownFormatter.text(deadline: deadline, now: context.date)).font(
+                            .caption2.monospacedDigit().weight(.semibold)
+                        ).lineLimit(1).frame(width: max(48, metrics.controlHeight + 20), height: metrics.controlHeight)
+                    }
+                } else {
+                    Image(systemName: detailViewModel.videoListenSleepTimerOption.systemImage).font(
+                        .system(size: metrics.iconSize, weight: .semibold)
+                    ).frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                }
+            }.biliPlayerCompactGlassCapsule(metrics: metrics).accessibilityLabel(
+                "定时关闭，\(detailViewModel.videoListenSleepTimerAccessoryTitle)")
+        }
     }
-    /// 暂停/播放按钮右侧的左侧快捷槽位：清晰度 + 字幕（同时存在时合并入共享玻璃胶囊）。
     private var leadingQualityAndSubtitleControlsAccessory: some View {
         VideoDetailLeadingMediaControlsGroup(
             qualityStore: detailViewModel.playbackRenderStore.qualityControlStore,
@@ -1943,105 +2434,46 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 detailViewModel.isShowingSubtitleSelection = true
             })
     }
-    /// 底部右侧快捷槽位：全屏下合并“发弹幕 + 更多”为共享胶囊，小窗保留独立发弹幕圆按钮。
+    private func handleMorePressBegan() {
+        isMoreControlsButtonPressed = true
+        playbackControlsVisibility.cancelAutoHide()
+    }
+    private func handleMorePressEnded() {
+        isMoreControlsButtonPressed = false
+        guard portraitMoreControlsRequestID == nil, !isMoreControlsPresented else { return }
+        playbackControlsVisibility.scheduleAutoHide(
+            showsPlaybackControls: keepsChromeMounted, isLayoutTransitioning: isBareSurfaceTransitionActive)
+    }
+    private func presentMoreControls() {
+        playbackControlsVisibility.cancelAutoHide()
+        if isLandscape {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) { isMoreControlsPresented = true }
+        } else {
+            let requestID = UUID()
+            portraitMoreControlsRequestID = requestID
+            onShowMoreControls {
+                guard portraitMoreControlsRequestID == requestID else { return }
+                portraitMoreControlsRequestID = nil
+            }
+        }
+    }
     private var trailingDanmakuAndMoreControlsAccessory: some View {
         VideoDetailTrailingDanmakuAndMoreControlsGroup(
             usesFullscreenStatusChrome: usesFullscreenStatusChrome, onOpenDanmakuComposer: onOpenDanmakuComposer,
-            onMorePressBegan: {
-                isMoreControlsButtonPressed = true
-                playbackControlsVisibility.cancelAutoHide()
-            },
-            onMorePressEnded: {
-                isMoreControlsButtonPressed = false
-                guard portraitMoreControlsRequestID == nil, !isMoreControlsPresented else { return }
-                playbackControlsVisibility.scheduleAutoHide(
-                    showsPlaybackControls: keepsChromeMounted, isLayoutTransitioning: isBareSurfaceTransitionActive)
-            },
-            onMoreAction: {
-                playbackControlsVisibility.cancelAutoHide()
-                if isLandscape {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) { isMoreControlsPresented = true }
-                } else {
-                    let requestID = UUID()
-                    portraitMoreControlsRequestID = requestID
-                    onShowMoreControls {
-                        guard portraitMoreControlsRequestID == requestID else { return }
-                        portraitMoreControlsRequestID = nil
-                    }
-                }
-            })
-    }
-    /// 纯图标发弹幕按钮：横竖屏播放器内均显示，位于清晰度与设置之间；
-    /// 触摸由 UIKit 承担（同字幕与更多设置按钮），避免内嵌浮层吞掉点击。
-    private var sendDanmakuControlButton: some View {
-        SurfaceOnlyUIKitSendDanmakuButton(metrics: controlMetrics, action: onOpenDanmakuComposer).frame(
-            width: controlMetrics.controlHeight, height: controlMetrics.controlHeight
-        ).biliPlayerClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(metrics: controlMetrics)
+            onMorePressBegan: handleMorePressBegan, onMorePressEnded: handleMorePressEnded,
+            onMoreAction: presentMoreControls)
     }
     private var subtitleControlAvailabilityPublisher: AnyPublisher<Bool, Never> {
         let store = detailViewModel.subtitleRenderStore
         return Publishers.CombineLatest(store.$selectableTracksCID, detailViewModel.$selectedCID).map { values in
-            guard let tracksCID = values.0 else { return false }
-            return tracksCID == values.1
+            values.0.map { $0 == values.1 } ?? false
         }.removeDuplicates().eraseToAnyPublisher()
-    }
-    private var qualityMenuControl: some View {
-        VideoDetailInlineQualityMenuControl(
-            store: detailViewModel.playbackRenderStore.qualityControlStore, metrics: controlMetrics,
-            isLandscape: isLandscape,
-            onPress: {
-                guard !isLandscape else { return }
-                playbackControlsVisibility.cancelAutoHide()
-                setQualitySelectionPresented(true)
-            },
-            onMenuWillOpen: {
-                guard isLandscape else { return }
-                playbackControlsVisibility.cancelAutoHide()
-            },
-            onMenuDidClose: {
-                guard isLandscape else { return }
-                playbackControlsVisibility.showAndSchedule(
-                    showsPlaybackControls: keepsChromeMounted, isLayoutTransitioning: isBareSurfaceTransitionActive)
-            }, selectPlayVariant: { detailViewModel.selectPlayVariant($0) })
     }
     private func setQualitySelectionPresented(_ isPresented: Bool) {
         if isQualitySelectionPresented != isPresented { isQualitySelectionPresented = isPresented }
         if detailViewModel.isShowingQualitySelection != isPresented {
             detailViewModel.isShowingQualitySelection = isPresented
         }
-    }
-    /// 字幕（CC）按钮：UIKit 承担触摸与选轨弹窗（系统 action sheet），
-    /// SwiftUI 只提供玻璃外观（同 moreControlsButton）。
-    /// 字幕（CC）按钮：与其他控制按钮等宽等高，触控区单独扩展，
-    /// 保证与齿轮/全屏按钮的间距一致。选轨弹窗交给外层系统 sheet 呈现。
-    private var subtitleControlButton: some View {
-        Group {
-            if isLandscape {
-                // 横屏：点按直接由按钮展开系统菜单（UIMenu），不覆盖画面。
-                VideoDetailSubtitleMenuButton(
-                    store: detailViewModel.subtitleRenderStore, metrics: controlMetrics,
-                    onMenuWillOpen: {
-                        // 菜单展开期间挂起控制条自动隐藏。
-                        playbackControlsVisibility.cancelAutoHide()
-                    },
-                    onSelect: { lan in
-                        Task { await detailViewModel.selectSubtitleTrack(lan: lan) }
-                        // 菜单关闭后恢复正常的自动隐藏节奏。
-                        playbackControlsVisibility.showAndSchedule(
-                            showsPlaybackControls: keepsChromeMounted,
-                            isLayoutTransitioning: isBareSurfaceTransitionActive)
-                    })
-            } else {
-                VideoDetailSubtitleControlButton(
-                    store: detailViewModel.subtitleRenderStore, metrics: controlMetrics,
-                    onSelect: {
-                        playbackControlsVisibility.cancelAutoHide()
-                        detailViewModel.isShowingSubtitleSelection = true
-                    })
-            }
-        }.frame(width: controlMetrics.controlHeight, height: controlMetrics.controlHeight).biliPlayerClearGlass(
-            interactive: true, in: Circle()
-        ).biliPlayerExpandedHitTarget(metrics: controlMetrics)
     }
     private var runtimeContext: BiliPlayerViewRuntimeContext {
         BiliPlayerViewRuntimeContextBuilder(
@@ -2060,36 +2492,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }
         ).context
     }
-    private var moreControlsInlineButton: some View {
-        SurfaceOnlyUIKitMoreControlsButton(
-            metrics: controlMetrics, systemImageName: "gear",
-            onPressBegan: {
-                isMoreControlsButtonPressed = true
-                playbackControlsVisibility.cancelAutoHide()
-            },
-            onPressEnded: {
-                isMoreControlsButtonPressed = false
-                guard portraitMoreControlsRequestID == nil, !isMoreControlsPresented else { return }
-                playbackControlsVisibility.scheduleAutoHide(
-                    showsPlaybackControls: keepsChromeMounted, isLayoutTransitioning: isBareSurfaceTransitionActive)
-            }
-        ) {
-            playbackControlsVisibility.cancelAutoHide()
-            if isLandscape {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) { isMoreControlsPresented = true }
-            } else {
-                let requestID = UUID()
-                portraitMoreControlsRequestID = requestID
-                onShowMoreControls {
-                    guard portraitMoreControlsRequestID == requestID else { return }
-                    portraitMoreControlsRequestID = nil
-                }
-            }
-        }.frame(width: controlMetrics.controlHeight, height: controlMetrics.controlHeight).accessibilityLabel("更多播放设置")
-    }
     private var moreControlsButton: some View {
-        moreControlsInlineButton.biliPlayerClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(
-            metrics: controlMetrics)
+        SurfaceOnlyUIKitMoreControlsButton(
+            metrics: controlMetrics, systemImageName: "gear", onPressBegan: handleMorePressBegan,
+            onPressEnded: handleMorePressEnded, action: presentMoreControls
+        ).frame(width: controlMetrics.controlHeight, height: controlMetrics.controlHeight).accessibilityLabel("更多播放设置")
+            .biliPlayerClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(metrics: controlMetrics)
     }
     private func persistentMoreControlsButton(contentInsets: EdgeInsets) -> some View {
         GeometryReader { _ in
@@ -2100,7 +2508,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 HStack {
                     Spacer()
                     moreControlsButton.padding(.top, topControlsPadding + topInset).padding(
-                        .trailing, moreControlsTrailingPadding(trailingInset: trailingInset))
+                        .trailing, horizontalControlsPadding + trailingInset)
                 }
                 Spacer()
             }
@@ -2115,8 +2523,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         let leadingInset = max(safeAreaInsets.left, contentInsets.leading)
         let trailingInset = max(safeAreaInsets.right, contentInsets.trailing)
         let bottomInset = max(safeAreaInsets.bottom, contentInsets.bottom)
-        let horizontalPadding = horizontalControlsPadding
-        let availableWidth = max(1, size.width - leadingInset - trailingInset - horizontalPadding * 2)
+        let availableWidth = max(1, size.width - leadingInset - trailingInset - horizontalControlsPadding * 2)
         let availableHeight = max(1, size.height - topInset - bottomInset - topControlsPadding - 14)
         let panelWidth = min(isLandscape ? 340 : 320, max(260, availableWidth))
         let maximumHeight = min(isLandscape ? 420 : 360, max(180, availableHeight))
@@ -2125,14 +2532,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 VideoDetailPerformanceOverlayContainer(
                     store: detailViewModel.networkDiagnosticsRenderStore, experimentState: experimentState,
                     panelWidth: panelWidth, maximumHeight: maximumHeight
-                ).padding(.top, topControlsPadding + topInset).padding(.leading, horizontalPadding + leadingInset)
+                ).padding(.top, topControlsPadding + topInset).padding(
+                    .leading, horizontalControlsPadding + leadingInset)
                 Spacer(minLength: 0)
             }
             Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-    private var fullscreenStatusControls: some View {
-        VideoDetailFullscreenStatusBarView(title: overlaySnapshot.historyVideo.title)
     }
     private func visibleVideoInsets(in size: CGSize) -> EdgeInsets {
         guard configuration.isFullscreenActive else { return EdgeInsets() }
@@ -2146,9 +2551,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             in: CGRect(origin: .zero, size: size), aspectRatio: videoAspectRatio)
         let canvasBottomInset = max(0, size.height - canvas.maxY)
         return (top: max(0, videoInsets.top - canvas.minY), bottom: max(0, videoInsets.bottom - canvasBottomInset))
-    }
-    private func moreControlsTrailingPadding(trailingInset: CGFloat) -> CGFloat {
-        horizontalControlsPadding + trailingInset
     }
     private var usesFullscreenChromeSpacing: Bool {
         configuration.presentation == .fullScreen || configuration.isFullscreenActive
@@ -2177,7 +2579,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     private func surfaceChromeState(
         context: BiliPlayerViewRenderContext, renderState: BiliPlayerViewRenderState, contentInsets: EdgeInsets
     ) -> BiliPlayerSurfaceChromeState {
-        return BiliPlayerSurfaceChromeState(
+        BiliPlayerSurfaceChromeState(
             presentation: context.configuration.presentation, surfaceOverlay: context.configuration.surfaceOverlay,
             rotationSnapshot: nil, seekSnapshot: seekTransitionSnapshotModel.snapshot,
             appBackgroundRecoverySnapshot: appBackgroundRecoverySnapshotModel.snapshot, rotationFallbackCoverURL: nil,
@@ -2194,7 +2596,9 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             playbackControlsAllowsHitTesting: playbackControlsVisibility.acceptsHitTesting,
             topLeadingControlsAccessory: context.configuration.topLeadingControlsAccessory,
             topCenterControlsAccessory: showsFullscreenStatusControls
-                ? AnyView(fullscreenStatusControls.allowsHitTesting(false)) : nil, topTrailingControlsAccessory: nil,
+                ? AnyView(
+                    VideoDetailFullscreenStatusBarView(title: overlaySnapshot.historyVideo.title).allowsHitTesting(
+                        false)) : nil, topTrailingControlsAccessory: nil,
             isFullscreenActive: context.configuration.isFullscreenActive,
             controlsBottomLift: context.configuration.controlsBottomLift,
             controlsHorizontalInset: context.configuration.controlsHorizontalInset, contentInsets: contentInsets,
@@ -2221,106 +2625,14 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             guard viewModel.shouldHoldSeekSnapshotAtInteractionStart, !viewModel.usesNativePlaybackSurfaceController
             else { return }
             holdCurrentFrameForSeek()
+        } else if viewModel.usesNativePlaybackSurfaceController {
+            seekTransitionSnapshotModel.release(immediate: true) { viewModel.finishUserSeekVisualReveal() }
         } else {
-            if viewModel.usesNativePlaybackSurfaceController {
-                seekTransitionSnapshotModel.release(immediate: true) { viewModel.finishUserSeekVisualReveal() }
-                return
-            }
             seekTransitionSnapshotModel.releaseForSeekTransition(
                 isReadyForReveal: { viewModel.isSeekRecoverySnapshotReadyForReveal() },
                 onReleased: { viewModel.finishUserSeekVisualReveal() })
         }
     }
-}
-
-struct SurfaceOnlyMoreControlsSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    @ObservedObject var viewModel: PlayerStateViewModel
-    @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
-    let selectPlayVariant: (PlayVariant) -> Void
-    let onToggleDanmaku: () -> Void
-    let closeAction: (() -> Void)?
-    init(
-        detailViewModel: VideoDetailViewModel, viewModel: PlayerStateViewModel,
-        qualityStore: VideoDetailQualityControlRenderStore, selectPlayVariant: @escaping (PlayVariant) -> Void,
-        onToggleDanmaku: @escaping () -> Void, close: (() -> Void)? = nil
-    ) {
-        self.detailViewModel = detailViewModel
-        self.viewModel = viewModel
-        self.qualityStore = qualityStore
-        self.selectPlayVariant = selectPlayVariant
-        self.onToggleDanmaku = onToggleDanmaku
-        self.closeAction = close
-    }
-    var body: some View {
-        SurfaceOnlyMoreControlsNavigationContent(
-            detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: detailViewModel.libraryStore,
-            qualityStore: qualityStore, selectPlayVariant: selectPlayVariant, onToggleDanmaku: onToggleDanmaku,
-            close: closeSheet
-        ).videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
-    }
-    private func closeSheet() { if let closeAction { closeAction() } else { dismiss() } }
-}
-
-private struct SurfaceOnlyVideoListenQuickControls: View {
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    @ObservedObject var libraryStore: LibraryStore
-    let metrics: PlayerNativeControlMetrics
-    let showQueue: () -> Void
-    var body: some View {
-        HStack(spacing: metrics.controlSpacing) {
-            PlayerNativeGlassIconButton(
-                systemName: "list.bullet", accessibilityLabel: "播放列表，\(detailViewModel.videoListenQueueAccessoryTitle)",
-                metrics: metrics, action: showQueue)
-            Menu {
-                ForEach(VideoListenPlaybackOrder.allCases) { order in
-                    Button {
-                        libraryStore.setVideoListenPlaybackOrder(order)
-                    } label: {
-                        Label(
-                            order.title,
-                            systemImage: libraryStore.videoListenPlaybackOrder == order
-                                ? "checkmark" : order.systemImage)
-                    }
-                }
-            } label: {
-                Image(systemName: libraryStore.videoListenPlaybackOrder.systemImage).font(
-                    .system(size: iconSize, weight: .semibold)
-                ).frame(width: metrics.controlHeight, height: metrics.controlHeight)
-            }.biliPlayerCompactGlassCircle(metrics: metrics).accessibilityLabel(
-                "播放顺序，\(libraryStore.videoListenPlaybackOrder.title)")
-            Menu {
-                ForEach(VideoListenSleepTimerOption.allCases) { option in
-                    Button {
-                        detailViewModel.setVideoListenSleepTimer(option)
-                    } label: {
-                        Label(
-                            option.title,
-                            systemImage: detailViewModel.videoListenSleepTimerOption == option
-                                ? "checkmark" : option.systemImage)
-                    }
-                }
-            } label: {
-                sleepTimerLabel
-            }.biliPlayerCompactGlassCapsule(metrics: metrics).accessibilityLabel(
-                "定时关闭，\(detailViewModel.videoListenSleepTimerAccessoryTitle)")
-        }
-    }
-    @ViewBuilder private var sleepTimerLabel: some View {
-        if let deadline = detailViewModel.videoListenSleepTimerDeadline {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(VideoListenSleepTimerCountdownFormatter.text(deadline: deadline, now: context.date)).font(
-                    .caption2.monospacedDigit().weight(.semibold)
-                ).lineLimit(1).frame(width: max(48, metrics.controlHeight + 20), height: metrics.controlHeight)
-            }
-        } else {
-            Image(systemName: detailViewModel.videoListenSleepTimerOption.systemImage).font(
-                .system(size: iconSize, weight: .semibold)
-            ).frame(width: metrics.controlHeight, height: metrics.controlHeight)
-        }
-    }
-    private var iconSize: CGFloat { metrics.iconSize }
 }
 
 private struct VideoListenArtworkLayer: View {
@@ -2342,20 +2654,20 @@ private struct VideoListenArtworkLayer: View {
             url: artworkURL, fallbackURL: artworkFallbackURL, targetPixelSize: 240, animatesAppearance: false
         ) { image in
             image.resizable().scaledToFill().scaleEffect(1.12).blur(radius: 24)
-        } placeholder: { Color.black }
+        } placeholder: {
+            Color.black
+        }
     }
     private func compactContent(in size: CGSize) -> some View {
         let horizontalPadding = min(20.0, max(size.width * 0.05, 12.0))
         let spacing = min(14.0, max(size.width * 0.035, 10.0))
         let availableWidth = max(size.width - horizontalPadding * 2 - spacing, 0)
-        let artworkMaximumWidth = min(148.0, availableWidth * 0.43)
-        let artworkMaximumHeight = max(size.height - 28, 0)
-        let artworkSize = fittedArtworkSize(maximumWidth: artworkMaximumWidth, maximumHeight: artworkMaximumHeight)
-        let metadataWidth = max(availableWidth - artworkSize.width, 0)
+        let artworkSize = fittedArtworkSize(
+            maximumWidth: min(148.0, availableWidth * 0.43), maximumHeight: max(size.height - 28, 0))
         return HStack(spacing: spacing) {
             foregroundArtwork.frame(width: artworkSize.width, height: artworkSize.height)
-            metadata(alignment: .leading, textAlignment: .leading, titleLines: 2).frame(
-                width: metadataWidth, alignment: .leading
+            metadata(alignment: .leading, textAlignment: .leading).frame(
+                width: max(availableWidth - artworkSize.width, 0), alignment: .leading
             ).layoutPriority(1)
         }.padding(.horizontal, horizontalPadding).frame(width: size.width, height: size.height).clipped()
     }
@@ -2364,8 +2676,7 @@ private struct VideoListenArtworkLayer: View {
             maximumWidth: min(isLandscape ? 300 : 220, size.width * 0.52), maximumHeight: max(size.height * 0.55, 0))
         return VStack(spacing: isLandscape ? 14 : 12) {
             foregroundArtwork.frame(width: artworkSize.width, height: artworkSize.height)
-            metadata(alignment: .center, textAlignment: .center, titleLines: 2).frame(
-                maxWidth: min(460, size.width * 0.70))
+            metadata(alignment: .center, textAlignment: .center).frame(maxWidth: min(460, size.width * 0.70))
         }.padding(.horizontal, 28).padding(.vertical, 22).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var foregroundArtwork: some View {
@@ -2379,11 +2690,10 @@ private struct VideoListenArtworkLayer: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.7)
         }.shadow(color: .black.opacity(0.34), radius: 12, x: 0, y: 7)
     }
-    private func metadata(alignment: HorizontalAlignment, textAlignment: TextAlignment, titleLines: Int) -> some View {
+    private func metadata(alignment: HorizontalAlignment, textAlignment: TextAlignment) -> some View {
         VStack(alignment: alignment, spacing: 6) {
             Label("听视频中", systemImage: "headphones").font(.caption.weight(.semibold)).foregroundStyle(.white)
-            Text(video.title).font(.headline).foregroundStyle(.white).multilineTextAlignment(textAlignment).lineLimit(
-                titleLines)
+            Text(video.title).font(.headline).foregroundStyle(.white).multilineTextAlignment(textAlignment).lineLimit(2)
             Text(ownerName).font(.subheadline).foregroundStyle(.white.opacity(0.76)).lineLimit(1)
         }
     }
@@ -2391,994 +2701,16 @@ private struct VideoListenArtworkLayer: View {
         let name = video.owner?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? "未知 UP 主" : name
     }
-    private var rawArtworkURL: URL? {
-        guard let picture = video.pic?.normalizedBiliURL(), !picture.isEmpty else { return nil }
-        return URL(string: picture)
-    }
+    private var rawArtworkURL: URL? { video.pic.flatMap { URL(string: $0.normalizedBiliURL()) } }
     private var artworkURL: URL? {
         guard let picture = video.pic?.normalizedBiliURL(), !picture.isEmpty else { return nil }
         return URL(string: picture.biliCoverThumbnailURL(width: 960, height: 540)) ?? URL(string: picture)
     }
-    private var artworkFallbackURL: URL? {
-        guard let rawArtworkURL, rawArtworkURL != artworkURL else { return nil }
-        return rawArtworkURL
-    }
+    private var artworkFallbackURL: URL? { rawArtworkURL != artworkURL ? rawArtworkURL : nil }
     private func fittedArtworkSize(maximumWidth: CGFloat, maximumHeight: CGFloat) -> CGSize {
         guard maximumWidth > 0, maximumHeight > 0 else { return .zero }
-        let widthFromHeight = maximumHeight * artworkAspectRatio
-        let width = min(maximumWidth, widthFromHeight)
+        let width = min(maximumWidth, maximumHeight * artworkAspectRatio)
         return CGSize(width: width, height: width / artworkAspectRatio)
-    }
-}
-
-private enum SurfaceOnlyPortraitMoreDestination: Hashable, Identifiable {
-    case quality
-    case audio
-    case queue
-    case sleepTimer
-    case danmaku
-    case diagnosticsAndInfo
-    case recoveryTest
-    var id: Self { self }
-}
-
-private struct SurfaceOnlyMoreControlsNavigationContent: View {
-    @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    @ObservedObject var viewModel: PlayerStateViewModel
-    @ObservedObject var libraryStore: LibraryStore
-    @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
-    let selectPlayVariant: (PlayVariant) -> Void
-    let onToggleDanmaku: () -> Void
-    let close: () -> Void
-    @State private var destination: SurfaceOnlyPortraitMoreDestination?
-    @State private var toastMessage: String?
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    PlaybackSettingsQuickActionsGrid(
-                        detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                        style: .sheet, danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
-                        onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { destination = .sleepTimer },
-                        onOpenQueue: { destination = .queue }, onOpenAudio: { destination = .audio },
-                        onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } }
-                    ).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowBackground(
-                        Color.clear)
-                }
-                Section {
-                    PlaybackSettingsInlineSelectorsCard(
-                        detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                        style: .sheet
-                    ).listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-                }
-                Section {
-                    if detailViewModel.isVideoListenModeEnabled {
-                        if !detailViewModel.videoListenAudioVariants.isEmpty {
-                            NavigationLink(value: SurfaceOnlyPortraitMoreDestination.audio) {
-                                HStack {
-                                    Label("音质", systemImage: "waveform")
-                                    Spacer()
-                                    Text(detailViewModel.videoListenAudioAccessoryTitle).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.queue) {
-                            HStack {
-                                Label("播放列表", systemImage: "list.bullet")
-                                Spacer()
-                                Text(detailViewModel.videoListenQueueAccessoryTitle).foregroundStyle(.secondary)
-                            }
-                        }
-                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.sleepTimer) {
-                            HStack {
-                                Label("定时关闭", systemImage: "timer")
-                                Spacer()
-                                Text(detailViewModel.videoListenSleepTimerAccessoryTitle).foregroundStyle(.secondary)
-                            }
-                        }
-                    } else {
-                        if qualityStore.hasQualityMenu {
-                            NavigationLink(value: SurfaceOnlyPortraitMoreDestination.quality) {
-                                HStack {
-                                    Label("清晰度", systemImage: qualityStore.qualityButtonSystemImage).tint(.primary)
-                                    Spacer()
-                                    Text(qualityStore.qualityAccessoryButtonTitle).foregroundStyle(.secondary)
-                                }
-                            }.accessibilityIdentifier("ui.player.quality")
-                        }
-                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.danmaku) {
-                            HStack {
-                                Label("弹幕设置", systemImage: "text.bubble").tint(.primary)
-                                Spacer()
-                                Text(danmakuSummary).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }.accessibilityLabel("弹幕设置").accessibilityValue(danmakuSummary)
-                    }
-                }
-                Section {
-                    if showsRecoveryTestEntry && !detailViewModel.isVideoListenModeEnabled {
-                        NavigationLink(value: SurfaceOnlyPortraitMoreDestination.recoveryTest) {
-                            Label("自动恢复测试", systemImage: "testtube.2")
-                        }.accessibilityIdentifier("recovery.test.open")
-                    }
-                    NavigationLink(value: SurfaceOnlyPortraitMoreDestination.diagnosticsAndInfo) {
-                        HStack {
-                            Label("解码与播放信息", systemImage: "cpu").tint(.primary)
-                            Spacer()
-                            Text(diagnosticsSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
-                }
-            }.listStyle(.insetGrouped).listSectionSpacing(12).navigationTitle("播放设置").navigationBarTitleDisplayMode(
-                .inline
-            ).toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: close) { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)) }
-                        .accessibilityLabel("关闭")
-                }
-            }.navigationDestination(for: SurfaceOnlyPortraitMoreDestination.self) { target in
-                destinationView(for: target)
-            }.navigationDestination(item: $destination) { target in destinationView(for: target) }
-        }.nativeTopNavigationChrome().overlay(alignment: .top) {
-            if let toastMessage { PlaybackSettingsToastBanner(message: toastMessage).padding(.top, 56) }
-        }.task(id: toastMessage) {
-            guard toastMessage != nil else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            withAnimation(.easeInOut(duration: 0.2)) { toastMessage = nil }
-        }
-    }
-    @ViewBuilder private func destinationView(for target: SurfaceOnlyPortraitMoreDestination) -> some View {
-        switch target {
-        case .quality:
-            SurfaceOnlyQualityChoicesPage(
-                qualityStore: qualityStore, closeSheet: close, selectPlayVariant: selectPlayVariant)
-        case .audio: SurfaceOnlyAudioChoicesPage(detailViewModel: detailViewModel, closeSheet: close)
-        case .queue: SurfaceOnlyVideoListenQueuePage(detailViewModel: detailViewModel, closeSheet: close)
-        case .sleepTimer: SurfaceOnlyVideoListenSleepTimerPage(detailViewModel: detailViewModel, closeSheet: close)
-        case .danmaku:
-            SurfaceOnlyDanmakuSettingsPage(
-                detailViewModel: detailViewModel, toggleDanmaku: onToggleDanmaku, usesLandscapePanel: false)
-        case .diagnosticsAndInfo:
-            SurfaceOnlyPlaybackDiagnosticsAndInfoPage(
-                detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                usesLandscapePanel: false)
-        case .recoveryTest: PlaybackRecoveryTestView(player: viewModel)
-        }
-    }
-    private var danmakuSummary: String {
-        PlaybackSettingsSummaryFormatter.danmakuSummary(store: detailViewModel.danmakuSettingsRenderStore)
-    }
-    private var pipSummary: String {
-        PlaybackSettingsSummaryFormatter.pipAndBackgroundSummary(libraryStore: libraryStore)
-    }
-    private var diagnosticsSummary: String {
-        PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
-            diagnostics: viewModel.engineDiagnostics, isListenMode: detailViewModel.isVideoListenModeEnabled,
-            forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled)
-    }
-}
-
-enum SurfaceOnlyPlaybackFormatText {
-    static func decodeTitle(for diagnostics: PlayerEngineDiagnostics) -> String {
-        var parts = [diagnostics.decodePath.title]
-        if diagnostics.hardwareDecodeRequested { parts.append("硬解") }
-        if let isHardwareDecodeCompatible = diagnostics.isHardwareDecodeCompatible {
-            parts.append(isHardwareDecodeCompatible ? "硬解兼容" : "硬解不兼容")
-        }
-        return parts.joined(separator: " · ")
-    }
-    static func videoFormatTitle(for diagnostics: PlayerEngineDiagnostics) -> String {
-        var parts = [String]()
-        if let codec = diagnostics.codec, !codec.isEmpty { parts.append(codecDisplayName(codec)) }
-        if let resolution = diagnostics.resolution, !resolution.isEmpty { parts.append(resolution) }
-        if let frameRate = diagnostics.frameRate, !frameRate.isEmpty { parts.append(frameRate) }
-        if let dynamicRangeTitle = dynamicRangeTitle(for: diagnostics.dynamicRange) { parts.append(dynamicRangeTitle) }
-        if !parts.isEmpty { return parts.joined(separator: " · ") }
-        let description = diagnostics.compactDescription
-        return description.isEmpty ? "未知" : description
-    }
-    static func dynamicRangeDisplayTitle(for dynamicRange: BiliVideoDynamicRange) -> String {
-        dynamicRangeTitle(for: dynamicRange) ?? "SDR"
-    }
-    private static func dynamicRangeTitle(for dynamicRange: BiliVideoDynamicRange) -> String? {
-        switch dynamicRange {
-        case .sdr: return nil
-        case .hdr10: return "HDR"
-        case .hlg: return "HLG"
-        case .dolbyVision: return "杜比视界"
-        }
-    }
-    private static func codecDisplayName(_ codec: String) -> String {
-        switch codec.uppercased() {
-        case "AVC": return "H.264 / AVC"
-        case "HEVC": return "HEVC / H.265"
-        default: return codec
-        }
-    }
-}
-
-private struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    @ObservedObject var viewModel: PlayerStateViewModel
-    @ObservedObject var libraryStore: LibraryStore
-    @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
-    let selectPlayVariant: (PlayVariant) -> Void
-    let onToggleDanmaku: () -> Void
-    let contentInsets: EdgeInsets
-    let close: () -> Void
-    @State private var page: SurfaceOnlyLandscapeMoreControlsPage = .root
-    var body: some View {
-        GeometryReader { proxy in
-            let panelWidth = min(max(proxy.size.width * 0.40, 332), 392)
-            let safeArea = Self.safeAreaInsets()
-            let topInset = max(safeArea.top, 10)
-            let bottomInset = max(safeArea.bottom, 10)
-            let trailingInset = max(safeArea.trailing, 10)
-            ZStack(alignment: .trailing) {
-                Color.black.opacity(0.28).ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: close)
-                panel(width: panelWidth).padding(.top, topInset).padding(.bottom, bottomInset).padding(
-                    .trailing, trailingInset
-                ).transition(.move(edge: .trailing))
-            }
-        }
-    }
-    private func panel(width: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        return VStack(spacing: 0) {
-            SurfaceOnlyLandscapeMoreHeader(
-                title: page.title, canGoBack: page != .root, goBack: { page = .root }, close: close)
-            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.6)
-            SurfaceOnlyLandscapeMoreContent(
-                page: $page, detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                qualityStore: qualityStore, selectPlayVariant: selectPlayVariant, onToggleDanmaku: onToggleDanmaku,
-                close: close
-            ).animation(.easeOut(duration: 0.18), value: page)
-        }.frame(width: width).frame(maxHeight: .infinity).background {
-            if reduceTransparency {
-                Color(white: 0.11)
-            } else {
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Color.black.opacity(0.56)
-                }
-            }
-        }.clipShape(shape).overlay { shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8) }.shadow(
-            color: .black.opacity(0.42), radius: 22, x: 0, y: 10
-        ).environment(\.colorScheme, .dark)
-    }
-    private static func safeAreaInsets() -> EdgeInsets {
-        guard let insets = UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets else {
-            return EdgeInsets()
-        }
-        return EdgeInsets(
-            top: max(insets.top, 0), leading: max(insets.left, 0), bottom: max(insets.bottom, 0),
-            trailing: max(insets.right, 0))
-    }
-}
-
-private enum SurfaceOnlyLandscapeMoreControlsPage {
-    case root
-    case quality
-    case audio
-    case queue
-    case sleepTimer
-    case danmaku
-    case pictureInPictureAndBackground
-    case diagnosticsAndInfo
-    var title: String {
-        switch self {
-        case .root: return "播放设置"
-        case .quality: return "清晰度"
-        case .audio: return "音质"
-        case .queue: return "播放列表"
-        case .sleepTimer: return "定时关闭"
-        case .danmaku: return "弹幕设置"
-        case .pictureInPictureAndBackground: return "画中画&后台播放"
-        case .diagnosticsAndInfo: return "解码与播放信息"
-        }
-    }
-}
-
-private struct SurfaceOnlyLandscapeMoreHeader: View {
-    let title: String
-    let canGoBack: Bool
-    let goBack: () -> Void
-    let close: () -> Void
-    var body: some View {
-        ZStack {
-            Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
-            HStack {
-                if canGoBack {
-                    Button(action: goBack) {
-                        Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold)).frame(
-                            width: 30, height: 30
-                        ).background(Color.white.opacity(0.10), in: Circle())
-                    }.buttonStyle(.plain).foregroundStyle(.primary).contentShape(Circle()).accessibilityLabel("返回")
-                }
-                Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }.buttonStyle(.plain).foregroundStyle(.secondary).contentShape(Circle()).accessibilityLabel("关闭")
-            }
-        }.frame(height: 48).padding(.horizontal, 14)
-    }
-}
-
-private struct SurfaceOnlyLandscapeMoreContent: View {
-    @Binding var page: SurfaceOnlyLandscapeMoreControlsPage
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    @ObservedObject var viewModel: PlayerStateViewModel
-    @ObservedObject var libraryStore: LibraryStore
-    @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
-    let selectPlayVariant: (PlayVariant) -> Void
-    let onToggleDanmaku: () -> Void
-    let close: () -> Void
-    @State private var toastMessage: String?
-    var body: some View {
-        Group {
-            switch page {
-            case .root: rootPage
-            case .quality: qualityPage
-            case .audio: audioPage
-            case .queue: queuePage
-            case .sleepTimer: sleepTimerPage
-            case .danmaku:
-                SurfaceOnlyDanmakuSettingsPage(
-                    detailViewModel: detailViewModel, toggleDanmaku: onToggleDanmaku, usesLandscapePanel: true
-                ).scrollContentBackground(.hidden)
-            case .pictureInPictureAndBackground: EmptyView()
-            case .diagnosticsAndInfo:
-                SurfaceOnlyPlaybackDiagnosticsAndInfoPage(
-                    detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                    usesLandscapePanel: true)
-            }
-        }.overlay(alignment: .top) {
-            if let toastMessage { PlaybackSettingsToastBanner(message: toastMessage).padding(.top, 8) }
-        }.task(id: toastMessage) {
-            guard toastMessage != nil else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            withAnimation(.easeInOut(duration: 0.2)) { toastMessage = nil }
-        }
-    }
-    private var rootPage: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                PlaybackSettingsQuickActionsGrid(
-                    detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                    style: .landscapeGlass, danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
-                    onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { page = .sleepTimer },
-                    onOpenQueue: { page = .queue }, onOpenAudio: { page = .audio },
-                    onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } })
-                PlaybackSettingsInlineSelectorsCard(
-                    detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                    style: .landscapeGlass
-                ).padding(12).surfaceOnlyLandscapeGlassGroup()
-                VStack(spacing: 0) {
-                    if detailViewModel.isVideoListenModeEnabled {
-                        if !detailViewModel.videoListenAudioVariants.isEmpty {
-                            SurfaceOnlyLandscapeMenuRow(
-                                title: "音质", systemImage: "waveform",
-                                accessory: detailViewModel.videoListenAudioAccessoryTitle, showsChevron: true
-                            ) { page = .audio }
-                            Divider().padding(.leading, 44)
-                        }
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "播放列表", systemImage: "list.bullet",
-                            accessory: detailViewModel.videoListenQueueAccessoryTitle, showsChevron: true
-                        ) { page = .queue }
-                        Divider().padding(.leading, 44)
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "定时关闭", systemImage: "timer",
-                            accessory: detailViewModel.videoListenSleepTimerAccessoryTitle, showsChevron: true
-                        ) { page = .sleepTimer }
-                    } else {
-                        if qualityStore.hasQualityMenu {
-                            SurfaceOnlyLandscapeMenuRow(
-                                title: "清晰度", systemImage: qualityStore.qualityButtonSystemImage,
-                                accessory: qualityStore.qualityAccessoryButtonTitle, showsChevron: true
-                            ) { page = .quality }
-                            Divider().padding(.leading, 44)
-                        }
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "弹幕设置", systemImage: "text.bubble",
-                            accessory: PlaybackSettingsSummaryFormatter.danmakuSummary(
-                                store: detailViewModel.danmakuSettingsRenderStore), showsChevron: true
-                        ) { page = .danmaku }
-                    }
-                }.surfaceOnlyLandscapeGlassGroup()
-                VStack(spacing: 0) {
-                    SurfaceOnlyLandscapeMenuRow(
-                        title: "解码与播放信息", systemImage: "cpu",
-                        accessory: PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
-                            diagnostics: viewModel.engineDiagnostics,
-                            isListenMode: detailViewModel.isVideoListenModeEnabled,
-                            forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled), showsChevron: true
-                    ) { page = .diagnosticsAndInfo }
-                }.surfaceOnlyLandscapeGlassGroup()
-            }.padding(12)
-        }
-    }
-    private var qualityPage: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                if qualityStore.isSwitchingPlayQuality {
-                    SurfaceOnlyQualitySwitchingIndicator().padding(.vertical, 7).frame(maxWidth: .infinity)
-                        .surfaceOnlyLandscapeGlassGroup()
-                }
-                VStack(spacing: 0) {
-                    ForEach(Array(qualityStore.qualityMenuItems.enumerated()), id: \.element.id) { index, item in
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: item.title, subtitle: item.subtitle, systemImage: item.systemImage, accessory: nil,
-                            showsChevron: false
-                        ) {
-                            selectPlayVariant(item.variant)
-                            close()
-                        }.disabled(item.isDisabled).opacity(item.isDisabled ? 0.45 : 1)
-                        if index < qualityStore.qualityMenuItems.count - 1 { Divider().padding(.leading, 44) }
-                    }
-                }.surfaceOnlyLandscapeGlassGroup()
-            }.padding(12)
-        }
-    }
-    private var audioPage: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                if detailViewModel.isSwitchingVideoListenMode {
-                    SurfaceOnlyAudioSwitchingIndicator().padding(.vertical, 7).frame(maxWidth: .infinity)
-                        .surfaceOnlyLandscapeGlassGroup()
-                }
-                VStack(spacing: 0) {
-                    SurfaceOnlyLandscapeMenuRow(
-                        title: "自动", subtitle: automaticAudioSubtitle,
-                        systemImage: detailViewModel.selectedVideoListenAudioPreferenceKey == nil
-                            ? "checkmark" : "wand.and.stars", accessory: nil, showsChevron: false
-                    ) {
-                        detailViewModel.selectVideoListenAudioVariant(nil)
-                        close()
-                    }
-                    if !detailViewModel.videoListenAudioVariants.isEmpty { Divider().padding(.leading, 44) }
-                    ForEach(Array(detailViewModel.videoListenAudioVariants.enumerated()), id: \.element.id) {
-                        index, variant in
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: variant.title, subtitle: variant.subtitle,
-                            systemImage: detailViewModel.selectedVideoListenAudioPreferenceKey == variant.preferenceKey
-                                ? "checkmark" : variant.systemImage, accessory: nil, showsChevron: false
-                        ) {
-                            detailViewModel.selectVideoListenAudioVariant(variant)
-                            close()
-                        }
-                        if index < detailViewModel.videoListenAudioVariants.count - 1 {
-                            Divider().padding(.leading, 44)
-                        }
-                    }
-                }.surfaceOnlyLandscapeGlassGroup()
-            }.padding(12)
-        }
-    }
-    private var ratePage: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Array(BiliPlaybackRate.allCases.enumerated()), id: \.element.id) { index, rate in
-                    SurfaceOnlyLandscapeMenuRow(
-                        title: rate.title, systemImage: rate == viewModel.playbackRate ? "checkmark" : "speedometer",
-                        accessory: nil, showsChevron: false
-                    ) {
-                        viewModel.setPlaybackRate(rate)
-                        close()
-                    }
-                    if index < BiliPlaybackRate.allCases.count - 1 { Divider().padding(.leading, 44) }
-                }
-            }.surfaceOnlyLandscapeGlassGroup().padding(12)
-        }
-    }
-    private var queuePage: some View {
-        ScrollView {
-            if detailViewModel.videoListenQueueEntries.isEmpty {
-                VStack(spacing: 10) {
-                    if detailViewModel.isLoadingVideoListenQueue {
-                        ProgressView().controlSize(.small)
-                        Text("正在载入播放列表").font(.subheadline).foregroundStyle(.secondary)
-                    } else {
-                        Text(detailViewModel.videoListenQueueLoadFailed ? "播放列表载入失败" : "没有可播放内容").font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if detailViewModel.videoListenQueueLoadFailed {
-                            Button("重新载入") { Task { await detailViewModel.prepareVideoListenQueue() } }.font(
-                                .subheadline.weight(.semibold))
-                        }
-                    }
-                }.frame(maxWidth: .infinity).padding(.vertical, 18).surfaceOnlyLandscapeGlassGroup().padding(12)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(detailViewModel.videoListenQueueEntries.enumerated()), id: \.element.id) {
-                        index, entry in
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: entry.title, subtitle: entry.subtitle,
-                            systemImage: entry.isCurrent ? "checkmark.circle.fill" : "play.circle",
-                            accessory: entry.isCurrent ? "正在播放" : nil, showsChevron: false
-                        ) {
-                            detailViewModel.selectVideoListenQueueEntry(entry)
-                            close()
-                        }.task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
-                        if index < detailViewModel.videoListenQueueEntries.count - 1 { Divider().padding(.leading, 44) }
-                    }
-                    if detailViewModel.isLoadingVideoListenQueue {
-                        Divider().padding(.leading, 44)
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("正在载入更多视频").font(.subheadline).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 12)
-                    } else if detailViewModel.videoListenQueueLoadFailed,
-                        detailViewModel.videoListenQueueEntries.count <= 1
-                    {
-                        Divider().padding(.leading, 44)
-                        Button("重新载入播放列表") { Task { await detailViewModel.prepareVideoListenQueue() } }.font(
-                            .subheadline.weight(.semibold)
-                        ).frame(maxWidth: .infinity).padding(.vertical, 12)
-                    } else if detailViewModel.videoListenQueueSession.isLoadingMore {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 12)
-                    }
-                }.surfaceOnlyLandscapeGlassGroup().padding(12)
-            }
-        }.task { await detailViewModel.prepareVideoListenQueue() }
-    }
-    private var playbackOrderPage: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                if detailViewModel.isVideoListenModeEnabled {
-                    ForEach(Array(VideoListenPlaybackOrder.allCases.enumerated()), id: \.element.id) { index, order in
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: order.title, subtitle: order.subtitle,
-                            systemImage: libraryStore.videoListenPlaybackOrder == order
-                                ? "checkmark.circle.fill" : order.systemImage, accessory: nil, showsChevron: false
-                        ) {
-                            libraryStore.setVideoListenPlaybackOrder(order)
-                            close()
-                        }
-                        if index < VideoListenPlaybackOrder.allCases.count - 1 { Divider().padding(.leading, 44) }
-                    }
-                } else {
-                    ForEach(Array(VideoPlaybackOrder.allCases.enumerated()), id: \.element.id) { index, order in
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: order.title, subtitle: order.subtitle,
-                            systemImage: libraryStore.videoPlaybackOrder == order
-                                ? "checkmark.circle.fill" : order.systemImage, accessory: nil, showsChevron: false
-                        ) {
-                            libraryStore.setVideoPlaybackOrder(order)
-                            close()
-                        }
-                        if index < VideoPlaybackOrder.allCases.count - 1 { Divider().padding(.leading, 44) }
-                    }
-                }
-            }.surfaceOnlyLandscapeGlassGroup().padding(12)
-        }
-    }
-    private var sleepTimerPage: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Array(VideoListenSleepTimerOption.allCases.enumerated()), id: \.element.id) { index, option in
-                    SurfaceOnlyLandscapeMenuRow(
-                        title: option.title,
-                        systemImage: detailViewModel.videoListenSleepTimerOption == option
-                            ? "checkmark.circle.fill" : option.systemImage, accessory: nil, showsChevron: false
-                    ) {
-                        detailViewModel.setVideoListenSleepTimer(option)
-                        close()
-                    }
-                    if index < VideoListenSleepTimerOption.allCases.count - 1 { Divider().padding(.leading, 44) }
-                }
-            }.surfaceOnlyLandscapeGlassGroup().padding(12)
-        }
-    }
-    private var decodeTitle: String { SurfaceOnlyPlaybackFormatText.decodeTitle(for: viewModel.engineDiagnostics) }
-    private var videoFormatTitle: String {
-        SurfaceOnlyPlaybackFormatText.videoFormatTitle(for: viewModel.engineDiagnostics)
-    }
-    private var showsVideoListenModeToggle: Bool {
-        detailViewModel.isVideoListenModeEnabled || detailViewModel.canUseVideoListenMode
-    }
-    private var videoListenModeBinding: Binding<Bool> {
-        Binding(
-            get: { detailViewModel.isVideoListenModeEnabled }, set: { detailViewModel.setVideoListenModeEnabled($0) })
-    }
-    private var automaticAudioSubtitle: String {
-        guard let variant = detailViewModel.automaticVideoListenAudioVariant else { return "优先选择兼容性较好的音轨" }
-        return ["当前 \(variant.title)", variant.subtitle].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-    private var mediaFormatLabel: String { detailViewModel.isVideoListenModeEnabled ? "音频格式" : "视频格式" }
-    private var mediaFormatSystemImage: String { detailViewModel.isVideoListenModeEnabled ? "waveform" : "film" }
-}
-
-struct SurfaceOnlyLandscapeToggleRow: View {
-    let title, systemImage: String
-    let accessory: String?
-    @Binding var isOn: Bool
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 12) {
-                Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
-                    .frame(width: 22)
-                Text(title).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-                Spacer(minLength: 8)
-                if let accessory { Text(accessory).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
-            }.frame(minHeight: 44).padding(.leading, 12)
-        }.toggleStyle(.switch).padding(.trailing, 12).contentShape(Rectangle())
-    }
-}
-
-struct SurfaceOnlyLandscapeMenuRow: View {
-    let title: String
-    let subtitle: String?
-    let systemImage: String
-    let accessory: String?
-    let showsChevron: Bool
-    let action: () -> Void
-    init(
-        title: String, subtitle: String? = nil, systemImage: String, accessory: String?, showsChevron: Bool,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.systemImage = systemImage
-        self.accessory = accessory
-        self.showsChevron = showsChevron
-        self.action = action
-    }
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let accessory { Text(accessory).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
-                if showsChevron {
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-            }.frame(minHeight: 44).padding(.horizontal, 12).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-    }
-}
-
-struct SurfaceOnlyLandscapeInfoRow: View {
-    let title, systemImage: String
-    let value: String?
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary).frame(
-                width: 22)
-            Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-            Spacer(minLength: 8)
-            if let value {
-                Text(value).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(
-                    2)
-            }
-        }.frame(minHeight: 44).padding(.horizontal, 12)
-    }
-}
-
-private struct SurfaceOnlyQualityChoicesPage: View {
-    @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
-    let closeSheet: () -> Void
-    let selectPlayVariant: (PlayVariant) -> Void
-    var body: some View {
-        List {
-            if qualityStore.isSwitchingPlayQuality {
-                SurfaceOnlyQualitySwitchingIndicator().frame(maxWidth: .infinity).padding(.vertical, 6).listRowInsets(
-                    EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
-                ).listRowBackground(Color.clear)
-            }
-            ForEach(qualityStore.qualityMenuItems) { item in
-                Button {
-                    selectPlayVariant(item.variant)
-                    closeSheet()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                            if let subtitle = item.subtitle, !subtitle.isEmpty {
-                                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: { Image(systemName: item.systemImage) }
-                }.disabled(item.isDisabled).opacity(item.isDisabled ? 0.45 : 1)
-            }
-        }.listStyle(.insetGrouped).navigationTitle("清晰度").navigationBarTitleDisplayMode(.inline)
-            .softTopScrollEdgeContainer()
-    }
-}
-
-private struct SurfaceOnlyAudioChoicesPage: View {
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    let closeSheet: () -> Void
-    var body: some View {
-        List {
-            if detailViewModel.isSwitchingVideoListenMode {
-                SurfaceOnlyAudioSwitchingIndicator().frame(maxWidth: .infinity).padding(.vertical, 6).listRowInsets(
-                    EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
-                ).listRowBackground(Color.clear)
-            }
-            Button {
-                detailViewModel.selectVideoListenAudioVariant(nil)
-                closeSheet()
-            } label: {
-                audioChoiceLabel(
-                    title: "自动", subtitle: automaticSubtitle,
-                    systemImage: detailViewModel.selectedVideoListenAudioPreferenceKey == nil
-                        ? "checkmark" : "wand.and.stars")
-            }
-            ForEach(detailViewModel.videoListenAudioVariants) { variant in
-                Button {
-                    detailViewModel.selectVideoListenAudioVariant(variant)
-                    closeSheet()
-                } label: {
-                    audioChoiceLabel(
-                        title: variant.title, subtitle: variant.subtitle,
-                        systemImage: detailViewModel.selectedVideoListenAudioPreferenceKey == variant.preferenceKey
-                            ? "checkmark" : variant.systemImage)
-                }
-            }
-        }.listStyle(.insetGrouped).navigationTitle("音质").navigationBarTitleDisplayMode(.inline)
-            .softTopScrollEdgeContainer()
-    }
-    private func audioChoiceLabel(title: String, subtitle: String, systemImage: String) -> some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
-            }
-        } icon: { Image(systemName: systemImage) }
-    }
-    private var automaticSubtitle: String {
-        guard let variant = detailViewModel.automaticVideoListenAudioVariant else { return "优先选择兼容性较好的音轨" }
-        return ["当前 \(variant.title)", variant.subtitle].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-}
-
-private struct SurfaceOnlyVideoListenQueuePage: View {
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    let closeSheet: () -> Void
-    var body: some View {
-        List {
-            if detailViewModel.videoListenQueueEntries.isEmpty {
-                VStack(spacing: 10) {
-                    if detailViewModel.isLoadingVideoListenQueue {
-                        ProgressView().controlSize(.small)
-                        Text("正在载入播放列表").foregroundStyle(.secondary)
-                    } else {
-                        Text(detailViewModel.videoListenQueueLoadFailed ? "播放列表载入失败" : "没有可播放内容").foregroundStyle(
-                            .secondary)
-                        if detailViewModel.videoListenQueueLoadFailed {
-                            Button("重新载入") { Task { await detailViewModel.prepareVideoListenQueue() } }
-                        }
-                    }
-                }.frame(maxWidth: .infinity)
-            } else {
-                ForEach(detailViewModel.videoListenQueueEntries) { entry in
-                    Button {
-                        detailViewModel.selectVideoListenQueueEntry(entry)
-                        closeSheet()
-                    } label: {
-                        Label {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.title)
-                                    if let subtitle = entry.subtitle {
-                                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                if entry.isCurrent { Text("正在播放").font(.caption).foregroundStyle(.secondary) }
-                            }
-                        } icon: { Image(systemName: entry.isCurrent ? "checkmark.circle.fill" : "play.circle") }
-                    }.task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
-                }
-                if detailViewModel.isLoadingVideoListenQueue {
-                    HStack(spacing: 8) {
-                        Spacer()
-                        ProgressView().controlSize(.small)
-                        Text("正在载入更多视频").font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                } else if detailViewModel.videoListenQueueLoadFailed, detailViewModel.videoListenQueueEntries.count <= 1
-                {
-                    Button("重新载入播放列表") { Task { await detailViewModel.prepareVideoListenQueue() } }.frame(
-                        maxWidth: .infinity)
-                } else if detailViewModel.videoListenQueueSession.isLoadingMore {
-                    HStack {
-                        Spacer()
-                        ProgressView().controlSize(.small)
-                        Spacer()
-                    }
-                }
-            }
-        }.listStyle(.insetGrouped).navigationTitle("播放列表").navigationBarTitleDisplayMode(.inline)
-            .softTopScrollEdgeContainer().task { await detailViewModel.prepareVideoListenQueue() }
-    }
-}
-
-private struct SurfaceOnlyVideoPlaybackOrderPage: View {
-    @ObservedObject var libraryStore: LibraryStore
-    let closeSheet: () -> Void
-    var body: some View {
-        List {
-            ForEach(VideoPlaybackOrder.allCases) { order in
-                Button {
-                    libraryStore.setVideoPlaybackOrder(order)
-                    closeSheet()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(order.title)
-                            Text(order.subtitle).font(.caption).foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(
-                            systemName: libraryStore.videoPlaybackOrder == order
-                                ? "checkmark.circle.fill" : order.systemImage)
-                    }
-                }
-            }
-        }.scrollContentBackground(.hidden).listRowBackground(Color.clear).listStyle(.plain).background(Color.clear)
-            .foregroundStyle(.primary).navigationTitle("播放顺序").navigationBarTitleDisplayMode(.inline)
-            .softTopScrollEdgeContainer()
-    }
-}
-
-private struct SurfaceOnlyVideoListenPlaybackOrderPage: View {
-    @ObservedObject var libraryStore: LibraryStore
-    let closeSheet: () -> Void
-    var body: some View {
-        List {
-            ForEach(VideoListenPlaybackOrder.allCases) { order in
-                Button {
-                    libraryStore.setVideoListenPlaybackOrder(order)
-                    closeSheet()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(order.title)
-                            Text(order.subtitle).font(.caption).foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(
-                            systemName: libraryStore.videoListenPlaybackOrder == order
-                                ? "checkmark.circle.fill" : order.systemImage)
-                    }
-                }
-            }
-        }.scrollContentBackground(.hidden).listRowBackground(Color.clear).listStyle(.plain).background(Color.clear)
-            .foregroundStyle(.primary).navigationTitle("播放顺序").navigationBarTitleDisplayMode(.inline)
-            .softTopScrollEdgeContainer()
-    }
-}
-
-private struct SurfaceOnlyVideoListenSleepTimerPage: View {
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    let closeSheet: () -> Void
-    var body: some View {
-        List {
-            ForEach(VideoListenSleepTimerOption.allCases) { option in
-                Button {
-                    detailViewModel.setVideoListenSleepTimer(option)
-                    closeSheet()
-                } label: {
-                    Label(
-                        option.title,
-                        systemImage: detailViewModel.videoListenSleepTimerOption == option
-                            ? "checkmark.circle.fill" : option.systemImage)
-                }
-            }
-        }.listStyle(.insetGrouped).navigationTitle("定时关闭").navigationBarTitleDisplayMode(.inline)
-            .softTopScrollEdgeContainer()
-    }
-}
-
-private struct SurfaceOnlyQualitySwitchingIndicator: View {
-    var body: some View { PlayerInlineLoadingIndicator(message: "正在切换清晰度").accessibilityLabel("正在切换清晰度") }
-}
-
-private struct SurfaceOnlyAudioSwitchingIndicator: View {
-    var body: some View { PlayerInlineLoadingIndicator(message: "正在切换音质").accessibilityLabel("正在切换音质") }
-}
-
-private struct SurfaceOnlyDanmakuSettingsPage: View {
-    @ObservedObject var detailViewModel: VideoDetailViewModel
-    let toggleDanmaku: () -> Void
-    let usesLandscapePanel: Bool
-    var body: some View {
-        Group {
-            if usesLandscapePanel {
-                DanmakuSettingsLandscapePanelContent(
-                    store: detailViewModel.danmakuSettingsRenderStore, summary: settingsSummary,
-                    hidesDanmakuInPortraitBinding: hidesDanmakuInPortraitBinding, toggleDanmaku: toggleDanmaku,
-                    updateDanmakuSettings: { detailViewModel.updateDanmakuSettings($0) })
-            } else {
-                DanmakuSettingsSheetContent(
-                    store: detailViewModel.danmakuSettingsRenderStore, summary: settingsSummary,
-                    hidesDanmakuInPortraitBinding: hidesDanmakuInPortraitBinding, toggleDanmaku: toggleDanmaku,
-                    updateDanmakuSettings: { detailViewModel.updateDanmakuSettings($0) }
-                ).navigationTitle("弹幕设置").navigationBarTitleDisplayMode(.inline)
-            }
-        }
-    }
-    private var settingsSummary: String {
-        let store = detailViewModel.danmakuSettingsRenderStore
-        if store.isDanmakuEnabled { return store.danmakuSettings.danmakuKit.summaryDescription }
-        return "弹幕已关闭，播放时不会显示滚动评论。"
-    }
-    private var hidesDanmakuInPortraitBinding: Binding<Bool> {
-        Binding(
-            get: { detailViewModel.danmakuSettingsRenderStore.danmakuSettings.hidesInPortrait },
-            set: { newValue in
-                var settings = detailViewModel.danmakuSettingsRenderStore.danmakuSettings
-                settings.hidesInPortrait = newValue
-                detailViewModel.updateDanmakuSettings(settings)
-            })
-    }
-}
-
-private struct SurfaceOnlyPictureInPictureAndBackgroundPage: View {
-    @ObservedObject var libraryStore: LibraryStore
-    @ObservedObject var viewModel: PlayerStateViewModel
-    let usesLandscapePanel: Bool
-    var body: some View {
-        if usesLandscapePanel {
-            ScrollView {
-                VStack(spacing: 10) {
-                    VStack(spacing: 0) {
-                        SurfaceOnlyLandscapeToggleRow(
-                            title: "应用外画中画播放", systemImage: "pip", accessory: nil,
-                            isOn: outsideAppPictureInPictureBinding
-                        ).accessibilityIdentifier("ui.player.pictureInPicture")
-                        Divider().padding(.leading, 44)
-                        SurfaceOnlyLandscapeToggleRow(
-                            title: "应用内画中画播放", systemImage: "pip.enter", accessory: nil,
-                            isOn: inAppPictureInPictureOnExitBinding
-                        ).accessibilityIdentifier("ui.player.autoPictureInPictureOnExit")
-                        Divider().padding(.leading, 44)
-                        SurfaceOnlyLandscapeToggleRow(
-                            title: "后台播放", systemImage: "speaker.wave.2", accessory: nil,
-                            isOn: backgroundPlaybackBinding
-                        ).accessibilityIdentifier("ui.player.backgroundPlayback")
-                    }.surfaceOnlyLandscapeGlassGroup()
-                }.padding(12)
-            }
-        } else {
-            Form {
-                Section {
-                    Toggle(isOn: outsideAppPictureInPictureBinding) { Label("应用外画中画播放", systemImage: "pip") }
-                        .accessibilityIdentifier("ui.player.pictureInPicture")
-                    Toggle(isOn: inAppPictureInPictureOnExitBinding) { Label("应用内画中画播放", systemImage: "pip.enter") }
-                        .accessibilityIdentifier("ui.player.autoPictureInPictureOnExit")
-                    Toggle(isOn: backgroundPlaybackBinding) { Label("后台播放", systemImage: "speaker.wave.2") }
-                        .accessibilityIdentifier("ui.player.backgroundPlayback")
-                } footer: { Text("应用外画中画会在切出 App 时自动开启系统小窗；应用内画中画会在播放中退出视频页时以小窗继续播放。") }
-            }.formStyle(.grouped).navigationTitle("画中画&后台播放").navigationBarTitleDisplayMode(.inline)
-        }
-    }
-    private var outsideAppPictureInPictureBinding: Binding<Bool> {
-        Binding(get: { libraryStore.pictureInPictureEnabled }, set: { libraryStore.setPictureInPictureEnabled($0) })
-    }
-    private var inAppPictureInPictureOnExitBinding: Binding<Bool> {
-        Binding(
-            get: { libraryStore.autoPictureInPictureOnExitEnabled },
-            set: { libraryStore.setAutoPictureInPictureOnExitEnabled($0) })
-    }
-    private var backgroundPlaybackBinding: Binding<Bool> {
-        Binding(
-            get: { libraryStore.backgroundPlaybackEnabled },
-            set: {
-                libraryStore.setBackgroundPlaybackEnabled($0)
-                viewModel.setBackgroundPlaybackEnabled($0)
-            })
     }
 }
 
@@ -3440,7 +2772,6 @@ private struct SurfaceOnlyUIKitMoreControlsButton: UIViewRepresentable {
         configure(button)
     }
     private var configuration: UIButton.Configuration {
-        // The owning SwiftUI view supplies the glass; UIKit only owns touch delivery.
         var configuration = UIButton.Configuration.plain()
         configuration.baseForegroundColor = .white
         configuration.contentInsets = .zero
@@ -3482,16 +2813,6 @@ private struct SurfaceOnlyUIKitMoreControlsButton: UIViewRepresentable {
         lazy var pressBeganAction = UIAction { [weak self] _ in self?.onPressBegan() }
         lazy var pressEndedAction = UIAction { [weak self] _ in self?.onPressEnded() }
         lazy var primaryAction = UIAction { [weak self] _ in self?.action() }
-    }
-}
-
-extension View {
-    /// 设置抽屉内的分组容器：面板已是深色悬浮玻璃，分组用轻微半透明卡片层次区分。
-    @ViewBuilder func surfaceOnlyLandscapeGlassGroup() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        self.background(Color.white.opacity(0.08), in: shape).overlay {
-            shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 0.5)
-        }
     }
 }
 
@@ -3598,24 +2919,5 @@ private struct VideoDetailFullscreenStatusBarView: View {
             }
         }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
             .biliLiquidGlassForeground(shadowOpacity: 0.20)
-    }
-}
-
-private struct SurfaceOnlyRateChoicesPage: View {
-    @ObservedObject var viewModel: PlayerStateViewModel
-    let closeSheet: () -> Void
-    var body: some View {
-        List {
-            ForEach(BiliPlaybackRate.allCases) { rate in
-                Button {
-                    viewModel.setPlaybackRate(rate)
-                    closeSheet()
-                } label: {
-                    Label(rate.title, systemImage: rate == viewModel.playbackRate ? "checkmark" : "speedometer")
-                }
-            }
-        }.scrollContentBackground(.hidden).listRowBackground(Color.clear).listStyle(.plain).background(Color.clear)
-            .foregroundStyle(.primary).navigationTitle("倍速").navigationBarTitleDisplayMode(.inline)
-            .softTopScrollEdgeContainer()
     }
 }

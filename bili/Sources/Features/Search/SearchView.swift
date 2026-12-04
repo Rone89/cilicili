@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 
 struct SearchView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
+    @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
     @ObservedObject var accessoryStore: SearchBottomAccessoryStore
     @ObservedObject var holder: SearchViewModelHolder
     @Binding var searchText: String
@@ -28,25 +30,38 @@ struct SearchView: View {
         self.onSubmit = onSubmit
     }
     var body: some View {
+        let base = searchContent.rootFloatingFeedTitle(
+            AppTab.search.title, state: titleState, accessibilityID: "search.feed.title", isEnabled: isRootTabContent
+        ).toolbar {
+            if isRootTabContent, let viewModel = holder.viewModel {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SearchFilterToolbarMenu(viewModel: viewModel, iconPointSize: 18)
+                }
+            }
+            if isRootTabContent, let rootHiddenPageSwitcher {
+                ToolbarItem(placement: .topBarTrailing) {
+                    RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher)
+                }
+            }
+        }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline)
         if usesTabBarSearchIntegration {
-            searchContent.rootFloatingFeedTitle(
-                AppTab.search.title, state: titleState, accessibilityID: "search.feed.title",
-                isEnabled: isRootTabContent
-            ).toolbar {
-                SearchTopBar(titleState: titleState, isRootTabContent: isRootTabContent, viewModel: holder.viewModel)
-            }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline)
+            base
         } else {
-            searchContent.rootFloatingFeedTitle(
-                AppTab.search.title, state: titleState, accessibilityID: "search.feed.title",
-                isEnabled: isRootTabContent
-            ).toolbar {
-                SearchTopBar(titleState: titleState, isRootTabContent: isRootTabContent, viewModel: holder.viewModel)
-            }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline).modifier(
-                SearchViewSearchableModifier(
-                    usesTabBarSearchIntegration: false, searchText: $searchText, isSearching: $isSearching,
-                    isSearchFocused: isSearchFocused, prompt: holder.viewModel?.searchPrompt ?? "搜索", onSubmit: onSubmit
-                )
-            ).onAppear { activateSearchIfRequested() }.onChange(of: activationRequestID) { _, _ in
+            base.searchable(
+                text: $searchText, isPresented: $isSearching, placement: .automatic,
+                prompt: holder.viewModel?.searchPrompt ?? "搜索"
+            ).searchFocused(isSearchFocused).onChange(of: searchText) { _, newValue in
+                if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isSearching {
+                    isSearching = true
+                }
+            }.onSubmit(of: .search) {
+                isSearchFocused.wrappedValue = false
+                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    isSearching = false
+                } else {
+                    onSubmit()
+                }
+            }.onAppear { activateSearchIfRequested() }.onChange(of: activationRequestID) { _, _ in
                 activateSearchIfRequested()
             }
         }
@@ -74,30 +89,219 @@ struct SearchView: View {
     }
 }
 
-private struct SearchViewSearchableModifier: ViewModifier {
-    let usesTabBarSearchIntegration: Bool
-    @Binding var searchText: String
-    @Binding var isSearching: Bool
-    var isSearchFocused: FocusState<Bool>.Binding
-    let prompt: String
-    let onSubmit: () -> Void
-    @ViewBuilder func body(content: Content) -> some View {
-        if usesTabBarSearchIntegration {
-            // Search is owned by the root `TabView` (`Tab(role: .search)` + `.searchable`) so iOS 26/27
-            // morphs the bottom TabBar into the Liquid Glass search field without duplicating a top bar.
-            content
+struct SearchContentView: View {
+    @Environment(\.isRootTabContent) private var isRootTabContent
+    @ObservedObject var viewModel: SearchViewModel
+    let showsHotSearches: Bool
+    @ObservedObject var accessoryStore: SearchBottomAccessoryStore
+    var titleState: FeedChromeTitleState? = nil
+    var onDismissKeyboard: (() -> Void)? = nil
+    var onFocusSearch: (() -> Void)? = nil
+    var body: some View {
+        SearchListView(
+            viewModel: viewModel, showsHotSearches: showsHotSearches, titleState: titleState,
+            onDismissKeyboard: onDismissKeyboard, onFocusSearch: onFocusSearch
+        ).toolbar {
+            if !isRootTabContent {
+                ToolbarItem(placement: .topBarTrailing) { SearchFilterToolbarMenu(viewModel: viewModel) }
+            }
+        }.overlay {
+            if case .failed(let message) = viewModel.state, viewModel.results.isEmpty {
+                ErrorStateView(title: "搜索失败", message: message) { Task { await viewModel.search() } }
+            }
+        }.task(id: viewModel.showsDiscovery) {
+            accessoryStore.attach(viewModel)
+            await viewModel.restoreDiscoveryState(loadHotSearches: showsHotSearches)
+        }.onDisappear { accessoryStore.isSearchFocused = false }
+    }
+}
+
+struct SearchTabBottomAccessory: View {
+    @ObservedObject var store: SearchBottomAccessoryStore
+    var providesOwnBackground = false
+    @ViewBuilder var body: some View {
+        if let viewModel = store.viewModel {
+            SearchFilterCapsule(
+                viewModel: viewModel, usesKeyboardControls: store.usesKeyboardControls,
+                providesOwnBackground: providesOwnBackground
+            ).frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, LibraryStore.standardPageHorizontalInset)
+        }
+    }
+}
+
+private struct SearchFilterCapsule: View {
+    @ObservedObject var viewModel: SearchViewModel
+    let usesKeyboardControls: Bool
+    let providesOwnBackground: Bool
+    var body: some View {
+        HStack(spacing: usesKeyboardControls ? 12 : 0) {
+            styledMenu(scopeMenu)
+            styledMenu(orderMenu)
+        }.buttonBorderShape(.capsule).font(.subheadline.weight(.medium)).lineLimit(1).frame(
+            maxWidth: .infinity, minHeight: 40
+        ).foregroundStyle(.primary).background {
+            if providesOwnBackground && !usesKeyboardControls { Capsule().fill(.clear).biliGlassEffect(in: Capsule()) }
+        }
+    }
+    @ViewBuilder private func styledMenu<M: View>(_ menu: M) -> some View {
+        if usesKeyboardControls {
+            menu.buttonStyle(.plain).frame(height: 44).biliGlassEffect(in: Capsule())
         } else {
-            content.searchable(text: $searchText, isPresented: $isSearching, placement: .automatic, prompt: prompt)
-                .searchFocused(isSearchFocused).onChange(of: searchText) { _, newValue in
-                    if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isSearching {
-                        isSearching = true
-                    }
-                }.onSubmit(of: .search) {
-                    isSearchFocused.wrappedValue = false
-                    if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        isSearching = false
-                    } else { onSubmit() }
+            menu.buttonStyle(.plain)
+        }
+    }
+    private var scopeMenu: some View {
+        Menu {
+            ForEach(SearchScope.allCases) { scope in
+                Button {
+                    Task { await viewModel.selectScope(scope, animation: .smooth(duration: 0.28)) }
+                } label: {
+                    Label(scope.title, systemImage: scope == viewModel.selectedScope ? "checkmark" : scope.systemImage)
                 }
+            }
+        } label: {
+            filterLabel(title: viewModel.selectedScope.title)
+        }.frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle()).accessibilityLabel("搜索类型")
+            .accessibilityValue(viewModel.selectedScope.title)
+    }
+    private var orderMenu: some View {
+        Menu {
+            ForEach(SearchSortOrder.allCases) { order in
+                Button {
+                    Task { await viewModel.selectOrder(order) }
+                } label: {
+                    Label(
+                        order.title, systemImage: order == viewModel.selectedOrder ? "checkmark" : "arrow.up.arrow.down"
+                    )
+                }
+            }
+        } label: {
+            filterLabel(title: viewModel.selectedOrder.title)
+        }.frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle()).disabled(
+            !viewModel.selectedScope.supportsOrder
+        ).foregroundStyle(viewModel.selectedScope.supportsOrder ? .primary : .secondary).accessibilityLabel("排序方式")
+            .accessibilityValue(viewModel.selectedOrder.title)
+    }
+    private func filterLabel(title: String) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+            Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+        }.fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity, minHeight: 40).contentShape(
+            Rectangle())
+    }
+}
+
+struct SearchFilterToolbarMenu: View {
+    @ObservedObject var viewModel: SearchViewModel
+    var iconPointSize: CGFloat = 15
+    var controlSize: CGFloat? = nil
+    var body: some View {
+        SearchFilterToolbarMenuButton(
+            selectedOrder: viewModel.selectedOrder, supportsOrder: viewModel.selectedScope.supportsOrder,
+            selectionDescription: viewModel.selectedScope.supportsOrder ? viewModel.selectedOrder.title : "当前类型不支持排序",
+            iconPointSize: iconPointSize, controlSize: controlSize,
+            onSelectOrder: { order in Task { await viewModel.selectOrder(order) } })
+    }
+}
+
+private struct SearchFilterToolbarMenuButton: UIViewRepresentable {
+    let selectedOrder: SearchSortOrder
+    let supportsOrder: Bool
+    let selectionDescription: String
+    let iconPointSize: CGFloat
+    let controlSize: CGFloat?
+    let onSelectOrder: (SearchSortOrder) -> Void
+    func makeUIView(context _: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.showsMenuAsPrimaryAction = true
+        button.accessibilityIdentifier = "search.filters.menu"
+        button.accessibilityLabel = "排序方式"
+        configure(button)
+        return button
+    }
+    func updateUIView(_ button: UIButton, context _: Context) { configure(button) }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView button: UIButton, context _: Context) -> CGSize? {
+        if let controlSize { return CGSize(width: controlSize, height: controlSize) }
+        let size = button.intrinsicContentSize
+        return CGSize(width: max(36, size.width), height: max(36, size.height))
+    }
+    private func configure(_ button: UIButton) {
+        button.tintColor = .label
+        let config = UIImage.SymbolConfiguration(pointSize: iconPointSize, weight: .semibold)
+        button.setImage(UIImage(systemName: "slider.horizontal.3", withConfiguration: config), for: .normal)
+        button.accessibilityValue = selectionDescription
+        let actions = SearchSortOrder.allCases.map { order in
+            let isSelected = order == selectedOrder
+            let action = UIAction(
+                title: order.title, image: UIImage(systemName: isSelected ? "checkmark" : "arrow.up.arrow.down"),
+                attributes: supportsOrder ? [] : [.disabled], state: isSelected ? .on : .off
+            ) { _ in onSelectOrder(order) }
+            action.accessibilityValue = isSelected ? "已选中" : ""
+            return action
+        }
+        button.menu = UIMenu(title: "", children: [UIMenu(title: "排序方式", options: .displayInline, children: actions)])
+    }
+}
+
+struct PgcSeasonPlaybackRouteView: View {
+    let route: PgcSeasonRoute
+    let onRequestClose: (() -> Void)?
+    let onPopOne: (() -> Void)?
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedVideo: VideoItem?
+    @State private var reloadRevision = 0
+    @State private var state: LoadingState = .idle
+    init(route: PgcSeasonRoute, onRequestClose: (() -> Void)? = nil, onPopOne: (() -> Void)? = nil) {
+        self.route = route
+        self.onRequestClose = onRequestClose
+        self.onPopOne = onPopOne
+    }
+    var body: some View {
+        Group {
+            if let video = route.episodeSeedVideo ?? selectedVideo {
+                VideoDetailView(seedVideo: video, onRequestClose: onRequestClose, onPopOne: onPopOne).id(video.id)
+            } else {
+                loadingBody
+            }
+        }.navigationTitle("").toolbarTitleDisplayMode(.inline).toolbar(.hidden, for: .navigationBar).task(
+            id: "\(route.id):\(reloadRevision)"
+        ) { await load() }
+    }
+    private var loadingBody: some View {
+        VStack(spacing: 12) {
+            if case .failed(let message) = state {
+                Image(systemName: "exclamationmark.triangle").font(.title2).foregroundStyle(.secondary)
+                Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("重试") { reloadRevision &+= 1 }.buttonStyle(.borderedProminent)
+                if let episodeID = route.episodeID,
+                    let url = URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)")
+                {
+                    AppLinkButton(url: url) { Text("网页查看") }
+                }
+            } else {
+                ProgressView()
+                Text(route.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if route.episodeID != nil { Button("返回") { dismiss() }.accessibilityIdentifier("pgc.route.cancel") }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).accessibilityLabel(
+            "正在打开番剧")
+    }
+    private func load() async {
+        guard route.episodeSeedVideo == nil, selectedVideo == nil else { return }
+        state = .loading
+        do {
+            var season = try await dependencies.api.fetchPgcSeasonInfo(seasonID: route.seasonID, epID: route.episodeID)
+            if let seasonID = route.seasonID { season = season.withFallbackSeasonID(seasonID) }
+            guard !Task.isCancelled else { return }
+            guard let episode = route.playbackEpisode(in: season), let video = episode.videoItem(in: season) else {
+                state = .failed(route.episodeID == nil ? "暂无可播放分集" : "该分集不可播放或已失效")
+                return
+            }
+            selectedVideo = video
+            state = .loaded
+        } catch is CancellationError { return } catch {
+            if !Task.isCancelled { state = .failed(error.localizedDescription) }
         }
     }
 }

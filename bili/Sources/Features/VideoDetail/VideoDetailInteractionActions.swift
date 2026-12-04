@@ -1,4 +1,34 @@
 import Foundation
+import SwiftUI
+
+struct VideoDetailInteractionNotice: View {
+    @ObservedObject var store: VideoDetailInteractionRenderStore
+    @State private var visibleFallbackMessage: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let message = visibleFallbackMessage, !message.isEmpty {
+                VideoDetailNoticeLabel(message: message, systemImage: "sparkles.tv").transition(.opacity)
+            }
+            if let message = store.interactionMessage, !message.isEmpty {
+                VideoDetailNoticeLabel(message: message, systemImage: "exclamationmark.circle")
+            }
+        }.onAppear { updateVisibleFallbackMessage(store.playbackFallbackMessage) }.onChange(
+            of: store.playbackFallbackMessage
+        ) { _, message in updateVisibleFallbackMessage(message) }.task(id: visibleFallbackMessage) {
+            guard let message = visibleFallbackMessage, !message.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard visibleFallbackMessage == message else { return }
+            withAnimation(.easeOut(duration: 0.18)) { visibleFallbackMessage = nil }
+        }
+    }
+    private func updateVisibleFallbackMessage(_ message: String?) {
+        guard let message, !message.isEmpty else {
+            visibleFallbackMessage = nil
+            return
+        }
+        withAnimation(.easeIn(duration: 0.18)) { visibleFallbackMessage = message }
+    }
+}
 
 extension VideoDetailViewModel {
     @discardableResult func toggleLike() async -> Bool {
@@ -15,10 +45,273 @@ extension VideoDetailViewModel {
                 interactionState.isLiked = targetState
             } catch {
                 guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
-                if recoverLikeStateMismatchIfNeeded(error, targetState: targetState) { return }
-                guard await recoverAmbiguousLikeMutationIfNeeded(error, targetState: targetState, aid: aid, bvid: bvid)
+                if let biliError = error as? BiliAPIError, case .api(let code, _) = biliError, code == 65004 {
+                    interactionState.isLiked = targetState
+                    interactionMessage = nil
+                    return
+                }
+                guard
+                    let verified = await verifiedInteractionStateAfterAmbiguousMutation(
+                        error, aid: aid, bvid: bvid, matches: { $0.isLiked == targetState })
                 else { throw error }
+                interactionState = verified
+                interactionMessage = nil
             }
         }
+    }
+    @discardableResult func addCoin(count requestedCount: Int = 1, like: Bool = true) async -> Bool {
+        guard let aid = detail.aid else {
+            interactionMessage = "没有找到视频 AV 号，无法投币"
+            return false
+        }
+        let remainingCoinCount = max(0, 2 - interactionState.coinCount)
+        guard remainingCoinCount > 0 else {
+            interactionMessage = "这个视频已经投过 2 枚币了"
+            return false
+        }
+        guard (1...remainingCoinCount).contains(requestedCount) else {
+            interactionMessage = "当前最多还能投 \(remainingCoinCount) 枚币"
+            return false
+        }
+        let bvid = detail.bvid
+        let expectedCoinCount = interactionState.coinCount + requestedCount
+        var confirmedLike = interactionState.isLiked
+        let succeeded = await performInteractionMutation(
+            .coin, isCurrent: { isCurrentVideoContext(aid: aid, bvid: bvid) }
+        ) {
+            do {
+                let likedByCoin = try await api.addVideoCoin(aid: aid, multiply: requestedCount, selectLike: like)
+                guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
+                confirmedLike = confirmedLike || likedByCoin == true
+                interactionState.coinCount = min(2, max(interactionState.coinCount, expectedCoinCount))
+                if confirmedLike { interactionState.isLiked = true }
+            } catch {
+                guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
+                guard
+                    let verified = await verifiedInteractionStateAfterAmbiguousMutation(
+                        error, aid: aid, bvid: bvid, matches: { $0.coinCount >= expectedCoinCount })
+                else { throw error }
+                interactionState = verified
+                interactionMessage = nil
+                confirmedLike = confirmedLike || interactionState.isLiked
+            }
+        }
+        if succeeded, confirmedLike, isCurrentVideoContext(aid: aid, bvid: bvid) { interactionState.isLiked = true }
+        return succeeded
+    }
+    @discardableResult func toggleFollow() async -> Bool {
+        guard let mid = detail.owner?.mid, mid > 0 else {
+            interactionMessage = "没有找到 UP 主 UID，无法关注"
+            return false
+        }
+        let bvid = detail.bvid
+        let targetState = !interactionState.isFollowing
+        return await performInteractionMutation(
+            .follow, isCurrent: { isCurrentVideoContext(bvid: bvid, ownerMID: mid) }
+        ) {
+            try await api.setUploaderFollowing(mid: mid, following: targetState)
+            guard isCurrentVideoContext(bvid: bvid, ownerMID: mid) else { throw CancellationError() }
+            interactionState.isFollowing = targetState
+        }
+    }
+    @discardableResult func performInteractionMutation(
+        _ kind: VideoDetailInteractionMutationKind, isCurrent: () -> Bool = { true }, operation: () async throws -> Void
+    ) async -> Bool {
+        guard !isPlaybackInvalidatedForNavigation, !isMutatingInteraction else { return false }
+        setInteractionMutationActive(true, for: kind)
+        interactionMutationRevision += 1
+        interactionMessage = nil
+        defer { if !isPlaybackInvalidatedForNavigation { setInteractionMutationActive(false, for: kind) } }
+        do {
+            try await operation()
+            guard !isPlaybackInvalidatedForNavigation, isCurrent() else { return false }
+            await refreshDetailMetadata(
+                preserving: VideoDetailInteractionMutationConfirmation(kind: kind, state: interactionState))
+            return true
+        } catch {
+            guard !isPlaybackInvalidatedForNavigation, isCurrent() else { return false }
+            if case BiliAPIError.missingSESSDATA = error {
+                interactionMessage = "请先登录后再进行互动操作"
+            } else {
+                interactionMessage = error.localizedDescription
+            }
+            return false
+        }
+    }
+    func refreshInteractionMutationAggregate() {
+        let nextValue = isMutatingLike || isMutatingCoin || isMutatingFavorite || isMutatingFollow
+        if isMutatingInteraction != nextValue { isMutatingInteraction = nextValue }
+    }
+    func setInteractionMutationActive(_ active: Bool, for kind: VideoDetailInteractionMutationKind) {
+        switch kind {
+        case .like: isMutatingLike = active
+        case .coin: isMutatingCoin = active
+        case .favorite: isMutatingFavorite = active
+        case .follow: isMutatingFollow = active
+        }
+    }
+    private func verifiedInteractionStateAfterAmbiguousMutation(
+        _ error: Error, aid: Int, bvid: String, matches: (VideoInteractionState) -> Bool
+    ) async -> VideoInteractionState? {
+        guard VideoDetailInteractionReliabilityPolicy.shouldVerifyAmbiguousMutationResult(after: error) else {
+            return nil
+        }
+        for delay in [250_000_000, 650_000_000] as [UInt64] {
+            do { try await Task.sleep(nanoseconds: delay) } catch { return nil }
+            guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation, isCurrentVideoContext(aid: aid, bvid: bvid)
+            else { return nil }
+            guard var state = try? await api.fetchVideoInteractionState(aid: aid, bvid: bvid) else { continue }
+            guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return nil }
+            if let isFollowing = uploaderProfile?.following { state.isFollowing = isFollowing }
+            if matches(state) { return state }
+        }
+        return nil
+    }
+    func refreshDetailMetadata(preserving confirmation: VideoDetailInteractionMutationConfirmation? = nil) async {
+        let bvid = detail.bvid
+        let aid = detail.aid
+        do {
+            let updated: VideoItem
+            if detail.bvid.hasPrefix("av"), let aid = detail.aid, aid > 0 {
+                updated = try await api.fetchVideoDetail(aid: aid)
+            } else if !detail.bvid.isEmpty {
+                updated = try await api.fetchVideoDetail(bvid: detail.bvid)
+            } else if let aid = detail.aid, aid > 0 {
+                updated = try await api.fetchVideoDetail(aid: aid)
+            } else {
+                throw BiliAPIError.missingPayload
+            }
+            guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
+            detail = updated
+            syncCommentsRenderStore()
+            if selectedCID == nil { selectedCID = updated.pages?.first?.cid ?? updated.cid }
+        } catch {}
+        guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
+        await loadUploaderProfile(bvid: bvid, aid: aid)
+        guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
+        await loadInteractionState(aid: aid, bvid: bvid, preserving: confirmation)
+    }
+    func loadInteractionState(
+        aid capturedAID: Int? = nil, bvid capturedBVID: String? = nil,
+        preserving confirmation: VideoDetailInteractionMutationConfirmation? = nil
+    ) async {
+        let bvid = capturedBVID ?? detail.bvid
+        guard let aid = capturedAID ?? detail.aid else { return }
+        let capturedRevision = interactionMutationRevision
+        do {
+            var state = try await api.fetchVideoInteractionState(aid: aid, bvid: bvid)
+            guard !Task.isCancelled, capturedRevision == interactionMutationRevision,
+                isCurrentVideoContext(aid: aid, bvid: bvid)
+            else { return }
+            if let isFollowing = uploaderProfile?.following { state.isFollowing = isFollowing }
+            if let confirmation { state = confirmation.reconciling(state) }
+            interactionState = state
+            if state.isFavorited {
+                trackBackgroundTask(
+                    Task { @MainActor [weak self, aid, bvid = detail.bvid] in
+                        guard let self, !self.isPlaybackInvalidatedForNavigation,
+                            self.isCurrentVideoContext(aid: aid, bvid: bvid)
+                        else { return }
+                        await self.loadFavoriteFoldersForCurrentVideo()
+                    })
+            }
+            interactionMessage = nil
+        } catch BiliAPIError.missingSESSDATA {
+            guard !Task.isCancelled, capturedRevision == interactionMutationRevision,
+                isCurrentVideoContext(aid: aid, bvid: bvid)
+            else { return }
+            interactionState.isFollowing = uploaderProfile?.following == true
+        } catch {
+            guard !Task.isCancelled, capturedRevision == interactionMutationRevision,
+                isCurrentVideoContext(aid: aid, bvid: bvid)
+            else { return }
+            interactionMessage = "互动状态同步失败：\(error.localizedDescription)"
+        }
+    }
+    func loadUploaderProfile(mid capturedMID: Int? = nil, bvid capturedBVID: String? = nil, aid capturedAID: Int? = nil)
+        async
+    {
+        let mid = capturedMID ?? detail.owner?.mid
+        let bvid = capturedBVID ?? detail.bvid
+        let aid = capturedAID ?? detail.aid
+        guard let mid, mid > 0 else {
+            guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
+            uploaderProfile = nil
+            interactionState.isFollowing = false
+            return
+        }
+        do {
+            let profile = try await api.fetchUploaderProfile(mid: mid)
+            guard !Task.isCancelled, isCurrentVideoContext(aid: aid, bvid: bvid, ownerMID: mid) else { return }
+            uploaderProfile = profile
+            interactionState.isFollowing = profile.following == true
+        } catch {
+            guard !Task.isCancelled, isCurrentVideoContext(aid: aid, bvid: bvid, ownerMID: mid) else { return }
+            uploaderProfile = nil
+            interactionState.isFollowing = false
+        }
+    }
+    var currentUploaderInteractionIdentity: String? {
+        let mid = detail.owner?.mid ?? 0
+        let aid = detail.aid ?? 0
+        return (mid > 0 || aid > 0) ? "\(mid)-\(aid)" : nil
+    }
+    func scheduleUploaderAndInteractionLoadIfNeeded() {
+        guard !detail.isPGCEpisode, !isPlaybackInvalidatedForNavigation, uploaderInteractionTask == nil,
+            let identity = currentUploaderInteractionIdentity, uploaderInteractionLoadIdentity != identity,
+            uploaderProfile == nil || interactionState == VideoInteractionState()
+        else { return }
+        uploaderInteractionLoadIdentity = identity
+        let (bvid, aid, ownerMID) = (detail.bvid, detail.aid, detail.owner?.mid)
+        uploaderInteractionLoadGeneration += 1
+        let generation = uploaderInteractionLoadGeneration
+        uploaderInteractionTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.uploaderInteractionLoadIdentity == identity,
+                    self.uploaderInteractionLoadGeneration == generation
+                {
+                    self.uploaderInteractionTask = nil
+                }
+            }
+            let isStillValid = {
+                !Task.isCancelled && self.isCurrentVideoContext(aid: aid, bvid: bvid, ownerMID: ownerMID)
+                    && self.currentUploaderInteractionIdentity == identity
+                    && self.uploaderInteractionLoadGeneration == generation
+            }
+            if self.libraryStore.videoDetailAutoplayEnabled {
+                guard let release = await self.waitForPlaybackStartupRelease(acceptsFailure: true), isStillValid()
+                else {
+                    if self.uploaderInteractionLoadIdentity == identity,
+                        self.uploaderInteractionLoadGeneration == generation
+                    {
+                        self.uploaderInteractionLoadIdentity = nil
+                    }
+                    return
+                }
+                if case .firstFrame = release { try? await Task.sleep(nanoseconds: 350_000_000) }
+            }
+            guard isStillValid() else {
+                if self.uploaderInteractionLoadIdentity == identity,
+                    self.uploaderInteractionLoadGeneration == generation
+                {
+                    self.uploaderInteractionLoadIdentity = nil
+                }
+                return
+            }
+            async let uploader: Void = self.loadUploaderProfile(mid: ownerMID, bvid: bvid, aid: aid)
+            async let interaction: Void = self.loadInteractionState(aid: aid, bvid: bvid)
+            _ = await (uploader, interaction)
+            if !isStillValid(), self.uploaderInteractionLoadIdentity == identity,
+                self.uploaderInteractionLoadGeneration == generation
+            {
+                self.uploaderInteractionLoadIdentity = nil
+            }
+        }
+    }
+    func cancelUploaderInteractionTask(advancesGeneration: Bool = true) {
+        uploaderInteractionTask?.cancel()
+        uploaderInteractionTask = nil
+        if advancesGeneration { uploaderInteractionLoadGeneration += 1 }
     }
 }

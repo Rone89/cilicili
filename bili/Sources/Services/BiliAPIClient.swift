@@ -1,5 +1,408 @@
+import CryptoKit
 import Foundation
 import OSLog
+import QuartzCore
+import Security
+
+nonisolated enum BiliAPIError: LocalizedError, Sendable {
+    case invalidURL, emptyData, missingPayload, missingSESSDATA, missingCSRF, emptyPlayURL
+    case api(code: Int, message: String?)
+    case unsupportedHardwarePlayback(String)
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "Invalid URL"
+        case .emptyData: return "Empty response"
+        case .api(let code, let message): return "API \(code): \(message ?? "Unknown error")"
+        case .missingPayload: return "Missing response data"
+        case .missingSESSDATA: return "Login cookie not found"
+        case .missingCSRF: return "登录 Cookie 中缺少 bili_jct，无法提交互动操作"
+        case .emptyPlayURL: return "播放接口没有返回清晰度或播放地址"
+        case .unsupportedHardwarePlayback(let detail): return detail.isEmpty ? "播放接口没有返回可硬解的 HEVC/AAC 播放地址" : detail
+        }
+    }
+}
+
+nonisolated protocol BiliCacheableAPIResponse { var shouldCacheResponseData: Bool { get } }
+
+nonisolated extension BiliResponse: BiliCacheableAPIResponse {
+    var shouldCacheResponseData: Bool { code == 0 }
+    func checkCode() throws {
+        guard code == 0 else { throw BiliAPIError.api(code: code, message: displayMessage) }
+    }
+    func unwrap() throws -> T {
+        try checkCode()
+        guard let payload else { throw BiliAPIError.missingPayload }
+        return payload
+    }
+}
+
+extension JSONDecoder {
+    nonisolated static var bili: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .useDefaultKeys
+        return decoder
+    }
+}
+
+nonisolated struct WBIKeys: Codable, Sendable {
+    let imgKey, subKey: String
+}
+
+nonisolated enum WBISigner {
+    private static let mixinKeyEncTab: [Int] = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5,
+        49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+        22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
+    private static let allowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+    static func sign(_ params: [String: String], keys: WBIKeys, timestamp: Int = Int(Date().timeIntervalSince1970))
+        -> [String: String] {
+        let raw = Array(keys.imgKey + keys.subKey)
+        let mixinKey = mixinKeyEncTab.prefix(32).compactMap { raw.indices.contains($0) ? String(raw[$0]) : nil }
+            .joined()
+        var all = params
+        all["wts"] = String(timestamp)
+        let query = all.keys.sorted().map { key in
+            let sanitized = (all[key] ?? "").replacingOccurrences(of: "[!'()*]", with: "", options: .regularExpression)
+            let encoded = sanitized.addingPercentEncoding(withAllowedCharacters: allowed) ?? sanitized
+            return "\(key)=\(encoded)"
+        }.joined(separator: "&")
+        all["w_rid"] = BiliAPIClient.md5Hex(query + mixinKey)
+        return all
+    }
+}
+
+nonisolated enum BiliAppSigner {
+    enum Profile: Sendable, Equatable {
+        case androidPhone, androidHD, androidLogin, androidTV
+        private var spec:
+            (key: String, secret: String, build: String, ver: String, mobi: String, model: String, dev: String,
+                appId: Int, name: String) {
+            switch self {
+            case .androidPhone:
+                return ("1d8b6e7d45233436", "560c52ccd288fed045859ed18bffd973", "7610300", "7.61.0", "android",
+                    "phone", "phone", 1, "android-phone")
+            case .androidHD:
+                return ("dfca71928277209b", "b5475a8825547a4fc26c7d518eaaa02e", "2001100", "2.0.1", "android_hd",
+                    "android_hd", "pad", 5, "android-hd")
+            case .androidLogin:
+                return ("783bbb7264451d82", "2653583c8873dea268ab9386918b1d65", "8430300", "8.43.0", "android",
+                    "android", "phone", 1, "android-login")
+            case .androidTV:
+                return ("4409e2ce8ffd12b8", "59b43e04ad6965f34319062b478f83dd", "144000", "1.44.0", "android_tv_yst",
+                    "android_tv_yst", "tv", 9, "android-tv")
+            }
+        }
+        var appKey: String { spec.key }
+        var appSecret: String { spec.secret }
+        var build: String { spec.build }
+        var appVersion: String { spec.ver }
+        var mobiApp: String { spec.mobi }
+        var platform: String { "android" }
+        var channel: String { "master" }
+        var statistics: String { #"{"appId":\#(spec.appId),"platform":3,"version":"\#(spec.ver)","abtest":""}"# }
+        var device: String { spec.dev }
+        var appKeyHeader: String { spec.mobi }
+        var displayName: String { spec.name }
+        var userAgent: String {
+            let s = spec
+            return
+                "Mozilla/5.0 BiliDroid/\(s.ver) (bbcallen@gmail.com) os/android model/\(s.model) mobi_app/\(s.mobi) build/\(s.build) channel/master innerVer/\(s.build) osVer/15 network/2"
+        }
+    }
+    private static let allowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+    static func sign(_ params: [String: String], profile: Profile = .androidHD,
+        timestamp: Int = Int(Date().timeIntervalSince1970)) -> [String: String] {
+        var all = params
+        all["appkey"] = profile.appKey
+        all["ts"] = String(timestamp)
+        let query = all.keys.sorted().map { key in
+            let k = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
+            let v = (all[key] ?? "").addingPercentEncoding(withAllowedCharacters: allowed) ?? (all[key] ?? "")
+            return "\(k)=\(v)"
+        }.joined(separator: "&")
+        all["sign"] = BiliAPIClient.md5Hex(query + profile.appSecret)
+        return all
+    }
+}
+
+struct CachedPlayURLFailure {
+    let error: BiliAPIError
+    let expiresAt: CFTimeInterval
+}
+
+nonisolated struct PendingPlayURLRequestKey: Hashable, Sendable {
+    let cacheKey: PlayURLCacheKey
+    let scope: PlayURLCacheLoginScope
+}
+
+nonisolated struct PendingPlayURLRequest: Sendable {
+    let id: UUID
+    let task: Task<PlayURLData, Error>
+}
+
+nonisolated struct PendingPlayURLStageRequest: Sendable {
+    let id: UUID
+    let task: Task<PlayURLData, Error>
+}
+
+nonisolated enum HomeRecommendClaimResult: Sendable {
+    case prewarmedVideos([VideoItem])
+    case inFlightTask(Task<[VideoItem], Error>)
+    case none
+}
+
+actor BiliAPIClientState {
+    private struct PersistedWBIKeys: Codable {
+        let keys: WBIKeys
+        let storedAt: Date
+    }
+    private struct PrewarmedHomeRecommendResult {
+        let key: String
+        let videos: [VideoItem]
+        let storedAt: Date
+    }
+    private static let persistedWBIKeysKey = "cc.bili.persisted-wbi-keys.v1"
+    private let playURLFailureCacheLimit = 96
+    private var cachedWBIKeys: WBIKeys?
+    private var cachedWBIKeysDate: Date?
+    private var wbiKeysTask: Task<WBIKeys, Error>?
+    private var navTask: Task<NavUserInfo, Error>?
+    private var videoListTasks: [String: Task<[VideoItem], Error>] = [:]
+    private var prewarmedHomeRecommend: PrewarmedHomeRecommendResult?
+    private var foregroundClaimedPrewarmKeys: Set<String> = []
+    private var videoDetailTasks: [String: Task<VideoItem, Error>] = [:]
+    private var uploaderProfileTasks: [Int: Task<UploaderProfile, Error>] = [:]
+    private var appRecommendFeedIndex: Int?
+    private let startupWBIHealth = StartupWBIHealthStore()
+    private let startupWBIRouteHints = StartupWBIRouteHintStore()
+    private var playURLFailureCache: [String: CachedPlayURLFailure] = [:]
+    private var playURLRequestTasks: [PendingPlayURLRequestKey: PendingPlayURLRequest] = [:]
+    private var playURLStageTasks: [String: PendingPlayURLStageRequest] = [:]
+    func freshCachedWBIKeys() -> WBIKeys? {
+        if let keys = cachedWBIKeys, let date = cachedWBIKeysDate, Date().timeIntervalSince(date) < 12 * 60 * 60 {
+            return keys
+        }
+        guard let data = UserDefaults.standard.data(forKey: Self.persistedWBIKeysKey),
+            let persisted = try? JSONDecoder().decode(PersistedWBIKeys.self, from: data),
+            Date().timeIntervalSince(persisted.storedAt) < 12 * 60 * 60
+        else { return nil }
+        cachedWBIKeys = persisted.keys
+        cachedWBIKeysDate = persisted.storedAt
+        return persisted.keys
+    }
+    func storeWBIKeys(_ keys: WBIKeys) {
+        cachedWBIKeys = keys
+        cachedWBIKeysDate = Date()
+        wbiKeysTask = nil
+        if let data = try? JSONEncoder().encode(PersistedWBIKeys(keys: keys, storedAt: Date())) {
+            UserDefaults.standard.set(data, forKey: Self.persistedWBIKeysKey)
+        }
+    }
+    func clearWBIKeys() {
+        cachedWBIKeys = nil
+        cachedWBIKeysDate = nil
+        wbiKeysTask = nil
+        UserDefaults.standard.removeObject(forKey: Self.persistedWBIKeysKey)
+    }
+    func wbiKeysFetchTask() -> Task<WBIKeys, Error>? { wbiKeysTask }
+    func setWBIKeysFetchTask(_ task: Task<WBIKeys, Error>) { wbiKeysTask = task }
+    func clearWBIKeysFetchTask() { wbiKeysTask = nil }
+    func navUserTask() -> Task<NavUserInfo, Error>? { navTask }
+    func setNavUserTask(_ task: Task<NavUserInfo, Error>) { navTask = task }
+    func clearNavUserTask() { navTask = nil }
+    func videoListTask(for key: String) -> Task<[VideoItem], Error>? { videoListTasks[key] }
+    func setVideoListTask(_ task: Task<[VideoItem], Error>, for key: String) { videoListTasks[key] = task }
+    func clearVideoListTask(for key: String) { videoListTasks[key] = nil }
+    func clearHomeRecommendState() {
+        appRecommendFeedIndex = nil
+        prewarmedHomeRecommend = nil
+        foregroundClaimedPrewarmKeys.removeAll()
+        videoListTasks = videoListTasks.filter { !$0.key.hasPrefix("recommend|") }
+    }
+    func claimPrewarmOrActiveRecommendTask(for key: String, allowPrewarmHandoff: Bool, maxAge: TimeInterval = 8)
+        -> HomeRecommendClaimResult {
+        if allowPrewarmHandoff, let entry = prewarmedHomeRecommend {
+            prewarmedHomeRecommend = nil
+            if entry.key == key, Date().timeIntervalSince(entry.storedAt) <= maxAge {
+                return .prewarmedVideos(entry.videos)
+            }
+        }
+        if let task = videoListTasks[key] {
+            foregroundClaimedPrewarmKeys.insert(key)
+            return .inFlightTask(task)
+        }
+        return .none
+    }
+    func finishPrewarmRecommendTask(for key: String, videos: [VideoItem]) {
+        videoListTasks[key] = nil
+        if foregroundClaimedPrewarmKeys.remove(key) == nil, !videos.isEmpty {
+            prewarmedHomeRecommend = PrewarmedHomeRecommendResult(key: key, videos: videos, storedAt: Date())
+        }
+    }
+    func failPrewarmRecommendTask(for key: String) {
+        videoListTasks[key] = nil
+        foregroundClaimedPrewarmKeys.remove(key)
+    }
+    func appRecommendFeedIndex(defaulting defaultIndex: Int) -> Int { appRecommendFeedIndex ?? defaultIndex }
+    func setAppRecommendFeedIndex(_ index: Int?) { appRecommendFeedIndex = (index ?? 0) > 0 ? index : nil }
+    func videoDetailTask(for bvid: String) -> Task<VideoItem, Error>? { videoDetailTasks[bvid] }
+    func setVideoDetailTask(_ task: Task<VideoItem, Error>, for bvid: String) { videoDetailTasks[bvid] = task }
+    func clearVideoDetailTask(for bvid: String) { videoDetailTasks[bvid] = nil }
+    func clearVideoDetailTasks(containing bvid: String) {
+        for key in videoDetailTasks.keys.filter({ $0.hasPrefix("bvid:\(bvid)|") }) {
+            videoDetailTasks[key]?.cancel()
+            videoDetailTasks[key] = nil
+        }
+    }
+    func uploaderProfileTask(for mid: Int) -> Task<UploaderProfile, Error>? { uploaderProfileTasks[mid] }
+    func setUploaderProfileTask(_ task: Task<UploaderProfile, Error>, for mid: Int) { uploaderProfileTasks[mid] = task }
+    func clearUploaderProfileTask(for mid: Int) { uploaderProfileTasks[mid] = nil }
+    func startupWBISuppressionStatus() async -> StartupWBISuppressionStatus? {
+        await startupWBIHealth.suppressionStatus()
+    }
+    func recordStartupWBISuccess() async -> Bool { await startupWBIHealth.recordSuccess() }
+    func recordStartupWBIFailure(reason: String) async -> StartupWBIHealthUpdate {
+        await startupWBIHealth.recordFailure(reason: reason)
+    }
+    func startupWBIRouteHint(for key: StartupWBIRouteHintKey) async -> StartupWBIRouteHint? {
+        await startupWBIRouteHints.hint(for: key)
+    }
+    func storeStartupWBIRouteHint(_ hint: StartupWBIRouteHint, for key: StartupWBIRouteHintKey) async {
+        await startupWBIRouteHints.store(hint, for: key)
+    }
+    func pendingPlayURLRequest(for key: PendingPlayURLRequestKey) -> PendingPlayURLRequest? { playURLRequestTasks[key] }
+    func insertPendingPlayURLRequestIfAbsent(_ request: PendingPlayURLRequest, for key: PendingPlayURLRequestKey)
+        -> PendingPlayURLRequest? {
+        if let existing = playURLRequestTasks[key] { return existing }
+        playURLRequestTasks[key] = request
+        return nil
+    }
+    func clearPendingPlayURLRequest(for key: PendingPlayURLRequestKey, id: UUID) {
+        if playURLRequestTasks[key]?.id == id { playURLRequestTasks[key] = nil }
+    }
+    func playURLStageTask(for key: String) -> PendingPlayURLStageRequest? { playURLStageTasks[key] }
+    func insertPlayURLStageTaskIfAbsent(_ request: PendingPlayURLStageRequest, for key: String)
+        -> PendingPlayURLStageRequest? {
+        if let existing = playURLStageTasks[key] { return existing }
+        playURLStageTasks[key] = request
+        return nil
+    }
+    func clearPlayURLStageTask(for key: String, id: UUID) {
+        if playURLStageTasks[key]?.id == id { playURLStageTasks[key] = nil }
+    }
+    func clearPlayURLFailuresAndTasks(containing bvid: String) async {
+        guard !bvid.isEmpty else { return }
+        await startupWBIRouteHints.clear(containing: bvid)
+        for key in playURLFailureCache.keys.filter({ $0.contains("|\(bvid)|") }) { playURLFailureCache[key] = nil }
+        for key in playURLStageTasks.keys.filter({ $0.contains("|\(bvid)|") }) {
+            playURLStageTasks[key]?.task.cancel()
+            playURLStageTasks[key] = nil
+        }
+        for key in playURLRequestTasks.keys.filter({ $0.cacheKey.bvid == bvid }) {
+            playURLRequestTasks[key]?.task.cancel()
+            playURLRequestTasks[key] = nil
+        }
+    }
+    func clearAllPlayURLFailuresAndTasks() async {
+        await startupWBIRouteHints.clear()
+        playURLFailureCache.removeAll()
+        playURLStageTasks.values.forEach { $0.task.cancel() }
+        playURLStageTasks.removeAll()
+        playURLRequestTasks.values.forEach { $0.task.cancel() }
+        playURLRequestTasks.removeAll()
+    }
+    func cachedPlayURLFailure(for key: String) -> BiliAPIError? {
+        let now = CACurrentMediaTime()
+        if let cached = playURLFailureCache[key] {
+            if cached.expiresAt > now { return cached.error }
+            playURLFailureCache[key] = nil
+        }
+        playURLFailureCache = playURLFailureCache.filter { $0.value.expiresAt > now }
+        return nil
+    }
+    func storePlayURLFailure(_ error: Error, for key: String) {
+        guard let cacheableError = BiliAPIClient.cacheablePlayURLFailure(error) else { return }
+        let now = CACurrentMediaTime()
+        playURLFailureCache[key] = CachedPlayURLFailure(
+            error: cacheableError, expiresAt: now + BiliAPIClient.playURLFailureTTL(for: cacheableError))
+        playURLFailureCache = playURLFailureCache.filter { $0.value.expiresAt > now }
+        guard playURLFailureCache.count > playURLFailureCacheLimit else { return }
+        let overflow = playURLFailureCache.count - playURLFailureCacheLimit
+        for key in playURLFailureCache.sorted(by: { $0.value.expiresAt < $1.value.expiresAt }).prefix(overflow).map(
+            \.key) { playURLFailureCache[key] = nil }
+    }
+}
+
+nonisolated final class PendingTaskWaiter<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Error>?
+    private var result: Result<Value, Error>?
+    func value() async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            let existing: Result<Value, Error>? = lock.withLock {
+                if let result { return result }
+                self.continuation = continuation
+                return nil
+            }
+            if let existing { continuation.resume(with: existing) }
+        }
+    }
+    func succeed(_ value: Value) { complete(.success(value)) }
+    func fail(_ error: Error) { complete(.failure(error)) }
+    private func complete(_ result: Result<Value, Error>) {
+        let continuation: CheckedContinuation<Value, Error>? = lock.withLock {
+            guard self.result == nil else { return nil }
+            self.result = result
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume(with: result)
+    }
+}
+
+nonisolated struct InteractionRequestContext: Sendable {
+    let cookieHeader: String
+    let appAccessKey: String?
+    let isLoggedIn: Bool
+    let csrfToken: String?
+    let currentUserMID: Int?
+}
+
+nonisolated struct AccountLibraryRequestContext: Sendable {
+    let cookieHeader: String
+    let isLoggedIn: Bool
+    let currentUserMID: Int?
+}
+
+nonisolated struct HomeRecommendRequestContext: Sendable {
+    let cookieHeader, anonymousCookieHeader: String
+    let appAccessKey: String?
+    let identityKey: String
+    let isLoggedIn, guestModeEnabled: Bool
+    let feedSource: HomeRecommendFeedSourcePreference
+}
+
+nonisolated struct PlaybackHistoryRequestContext: Sendable {
+    let cookieHeader: String
+    let appAccessKey: String?
+    let isLoggedIn: Bool
+    let csrfToken: String?
+    let isAccountPurposeEnabled: Bool
+}
+
+nonisolated struct VideoListenPlaylistRequestContext: Sendable {
+    let cookieHeader, anonymousCookieHeader: String
+    let appAccessKey: String?
+    let guestModeEnabled: Bool
+}
+
+nonisolated struct BiliAPITransportRequestContext: Sendable {
+    let cookieHeader, anonymousCookieHeader: String
+    let isLoggedIn: Bool
+    let csrfToken: String?
+    let guestModeEnabled: Bool
+}
 
 nonisolated final class BiliAPIClient: @unchecked Sendable {
     let baseURL = URL(string: "https://api.bilibili.com")!
@@ -34,12 +437,516 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         self.playURLCache = playURLCache
         self.webPagePlayInfoStreamFetch = webPagePlayInfoStreamFetch
     }
-}
-
-extension JSONDecoder {
-    nonisolated static var bili: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .useDefaultKeys
-        return decoder
+    struct RequestSnapshot: Sendable {
+        let cookieHeader, anonymousCookieHeader: String
+        let appAccessKey: String?
+        let homeRecommendIdentityKey: String
+        let isLoggedIn: Bool
+        let csrfToken: String?
+        let currentUserMID, preferredVideoQuality, cellularPreferredVideoQuality: Int?
+        let playbackStreamSourcePreference: PlaybackStreamSourcePreference
+        let homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference
+        let guestModeEnabled: Bool
+        let playbackCredentialVersion: Int
+        let isAccountPurposeEnabled: Bool
+        let effectivePreferredVideoQuality: Int?
+        let playbackPlayableFallbackDeadlineExperimentEnabled: Bool
+    }
+    @MainActor func requestSnapshot(purpose: BiliAccountPurpose = .main) -> RequestSnapshot {
+        let preferred = libraryStore.preferredVideoQuality
+        let cellular = libraryStore.cellularPreferredVideoQuality
+        let account = sessionStore.credentialSnapshot(
+            for: purpose, multiAccountEnabled: libraryStore.multiAccountEnabled)
+        return RequestSnapshot(
+            cookieHeader: account.cookieHeader, anonymousCookieHeader: account.anonymousCookieHeader,
+            appAccessKey: account.accessKey, homeRecommendIdentityKey: sessionStore.recommendCacheIdentityKey(
+                guestModeEnabled: libraryStore.guestModeEnabled),
+            isLoggedIn: account.isLoggedIn, csrfToken: account.csrfToken, currentUserMID: account.accountMID,
+            preferredVideoQuality: preferred, cellularPreferredVideoQuality: cellular,
+            playbackStreamSourcePreference: libraryStore.playbackStreamSourcePreference,
+            homeRecommendFeedSourcePreference: libraryStore.homeRecommendFeedSourcePreference,
+            guestModeEnabled: libraryStore.guestModeEnabled, playbackCredentialVersion: account.version,
+            isAccountPurposeEnabled: account.isPurposeEnabled,
+            effectivePreferredVideoQuality: LibraryStore.effectivePreferredVideoQuality(
+                preferred: preferred, cellular: cellular, networkClass: PlaybackEnvironment.current.networkClass),
+            playbackPlayableFallbackDeadlineExperimentEnabled: libraryStore
+                .playbackPlayableFallbackDeadlineExperimentEnabled)
     }
 }
+
+nonisolated extension BiliAPIClient {
+    struct AppRecommendHeaderContext {
+        let headers: [String: String]
+        let fingerprintSource, sessionSource, appKeyHeader: String
+    }
+    static func awaitSharedTask<Value: Sendable>(_ task: Task<Value, Error>) async throws -> Value {
+        let waiter = PendingTaskWaiter<Value>()
+        Task(priority: .utility) { do { waiter.succeed(try await task.value) } catch { waiter.fail(error) } }
+        return try await withTaskCancellationHandler {
+            try await waiter.value()
+        } onCancel: { waiter.fail(CancellationError()) }
+    }
+    static func md5Hex(_ value: String) -> String {
+        Insecure.MD5.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    static func buildMultipartBody(boundary: String, fields: [String: String], fileField: String, fileName: String,
+        mimeType: String, fileData: Data) -> Data {
+        var body = Data()
+        for (name, value) in fields.sorted(by: { $0.key < $1.key }) {
+            body.append(contentsOf: "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8)
+        }
+        body.append(
+            contentsOf:
+                "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(fileField)\"; filename=\"\(fileName)\"\r\nContent-Type: \(mimeType)\r\n\r\n"
+                .utf8)
+        body.append(fileData)
+        body.append(contentsOf: "\r\n--\(boundary)--\r\n".utf8)
+        return body
+    }
+    static func extractMarkedJSONObject(from html: String, markers: [String]) -> Data? {
+        markers.lazy.compactMap { marker in
+            html.range(of: marker).flatMap { extractBalancedJSONObject(from: html[$0.upperBound...]) }?.data(using: .utf8)
+        }.first
+    }
+    static func piliPodStyleAppRecommendHeaders(cookieHeader: String, profile: BiliAppSigner.Profile)
+        -> AppRecommendHeaderContext {
+        let buvid = cookieValue(named: "buvid3", in: cookieHeader) ?? cookieValue(named: "buvid4", in: cookieHeader)
+            ?? "11111111111111111111111111111111"
+        let cookieFingerprint =
+            cookieValue(named: "buvid_fp", in: cookieHeader) ?? cookieValue(named: "buvid_fp_plain", in: cookieHeader)
+        let fingerprint = cookieFingerprint ?? stableHexToken(seed: buvid, length: 64)
+        let cookieSession = cookieValue(named: "b_lsid", in: cookieHeader).map { stableHexToken(seed: $0, length: 8) }
+        let sessionID = cookieSession ?? stableHexToken(seed: buvid, length: 8)
+        let headers = ["buvid": buvid, "fp_local": fingerprint, "fp_remote": fingerprint, "session_id": sessionID,
+            "env": "prod", "app-key": profile.appKeyHeader, "x-bili-trace-id": piliPlusTraceID(),
+            "x-bili-aurora-eid": "", "x-bili-aurora-zone": "", "bili-http-engine": "cronet"]
+        return AppRecommendHeaderContext(
+            headers: headers, fingerprintSource: cookieFingerprint == nil ? "generated" : "cookie",
+            sessionSource: cookieSession == nil ? "generated" : "cookie", appKeyHeader: profile.appKeyHeader)
+    }
+    static func uploaderAppHeaders(cookieHeader: String, profile: BiliAppSigner.Profile) -> [String: String] {
+        piliPodStyleAppRecommendHeaders(cookieHeader: cookieHeader, profile: profile).headers
+    }
+    static func interactionAppHeaders(cookieHeader: String, profile: BiliAppSigner.Profile) -> [String: String] {
+        piliPodStyleAppRecommendHeaders(cookieHeader: cookieHeader, profile: profile).headers
+    }
+    static func piliPlusTraceID() -> String {
+        "\(stableHexToken(seed: UUID().uuidString, length: 32)):\(stableHexToken(seed: UUID().uuidString, length: 16)):0:0"
+    }
+    static func stableHexToken(seed: String, length: Int) -> String {
+        let hex = seed.unicodeScalars.map { String(format: "%02x", $0.value & 0xff) }.joined()
+        var value = hex.isEmpty ? "0123456789abcdef" : hex
+        while value.count < length { value += value }
+        return String(value.prefix(length))
+    }
+    func prewarmStartupResources() async {
+        _ = try? await fetchNavUser()
+        if await state.freshCachedWBIKeys() == nil { await prewarmPlaybackSigningKeys() }
+    }
+    func resetPlaybackAuthorizationState() async {
+        await state.clearAllPlayURLFailuresAndTasks()
+        await ResourceCacheCenter.clearAPI()
+    }
+    func activeNavUserTask() async -> Task<NavUserInfo, Error>? { await state.navUserTask() }
+    func storeNavUserTask(_ task: Task<NavUserInfo, Error>) async { await state.setNavUserTask(task) }
+    func clearStoredNavUserTask() async { await state.clearNavUserTask() }
+    func clearWBIKeysForDynamicFeed() async { await state.clearWBIKeys() }
+    func prewarmPlaybackSigningKeys(priority: Float = URLSessionTask.defaultPriority) async {
+        _ = try? await fetchWBIKeys(priority: priority)
+    }
+    func refreshPlaybackSigningKeys() async throws -> WBIKeys {
+        await state.clearWBIKeys()
+        return try await fetchWBIKeys(priority: URLSessionTask.highPriority, forcesNetworkRefresh: true)
+    }
+    func signedWBIQuery(_ query: [String: String]) async throws -> [String: String] {
+        WBISigner.sign(query, keys: try await fetchWBIKeys(priority: URLSessionTask.highPriority))
+    }
+    func storeWBIKeysIfPresent(from info: NavUserInfo) async {
+        guard let image = info.wbiImg else { return }
+        let keys = WBIKeys(imgKey: Self.fileStem(from: image.imgURL), subKey: Self.fileStem(from: image.subURL))
+        guard !keys.imgKey.isEmpty, !keys.subKey.isEmpty else { return }
+        await state.storeWBIKeys(keys)
+    }
+    func fetchWBIKeys(priority: Float = URLSessionTask.defaultPriority, forcesNetworkRefresh: Bool = false) async throws
+        -> WBIKeys {
+        if !forcesNetworkRefresh, let keys = await state.freshCachedWBIKeys() { return keys }
+        if !forcesNetworkRefresh, let task = await state.wbiKeysFetchTask() { return try await task.value }
+        if !forcesNetworkRefresh, let navTask = await activeNavUserTask() {
+            if let info = try? await navTask.value, let image = info.wbiImg {
+                let keys = WBIKeys(imgKey: Self.fileStem(from: image.imgURL), subKey: Self.fileStem(from: image.subURL))
+                if !keys.imgKey.isEmpty, !keys.subKey.isEmpty {
+                    await state.storeWBIKeys(keys)
+                    return keys
+                }
+            }
+            if let keys = await state.freshCachedWBIKeys() { return keys }
+        }
+        let task = Task<WBIKeys, Error>(priority: priority >= URLSessionTask.highPriority ? .userInitiated : .utility) {
+            [self] in
+            let response: BiliResponse<NavUserInfo> = try await get(
+                base: baseURL, path: "/x/web-interface/nav", query: [:],
+                cachePolicy: forcesNetworkRefresh ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
+                priority: priority)
+            guard let image = response.payload?.wbiImg else {
+                try response.checkCode()
+                throw BiliAPIError.missingPayload
+            }
+            return WBIKeys(imgKey: Self.fileStem(from: image.imgURL), subKey: Self.fileStem(from: image.subURL))
+        }
+        await state.setWBIKeysFetchTask(task)
+        do {
+            let keys = try await task.value
+            await state.storeWBIKeys(keys)
+            return keys
+        } catch {
+            await state.clearWBIKeysFetchTask()
+            throw error
+        }
+    }
+    private static func fileStem(from url: String) -> String {
+        URL(string: url)?.deletingPathExtension().lastPathComponent ?? ""
+    }
+    func transportRequestContext(purpose: BiliAccountPurpose = .main) async -> BiliAPITransportRequestContext {
+        let s = await requestSnapshot(purpose: purpose)
+        return BiliAPITransportRequestContext(
+            cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader, isLoggedIn: s.isLoggedIn,
+            csrfToken: s.csrfToken, guestModeEnabled: s.guestModeEnabled)
+    }
+    func playbackHistoryRequestContext() async -> PlaybackHistoryRequestContext {
+        let s = await requestSnapshot(purpose: .historyWrite)
+        return PlaybackHistoryRequestContext(cookieHeader: s.cookieHeader, appAccessKey: s.appAccessKey,
+            isLoggedIn: s.isLoggedIn, csrfToken: s.csrfToken, isAccountPurposeEnabled: s.isAccountPurposeEnabled)
+    }
+    func videoListenPlaylistRequestContext() async -> VideoListenPlaylistRequestContext {
+        let s = await requestSnapshot(purpose: .playback)
+        return VideoListenPlaylistRequestContext(
+            cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader, appAccessKey: s.appAccessKey,
+            guestModeEnabled: s.guestModeEnabled)
+    }
+    func interactionRequestContext(purpose: BiliAccountPurpose = .interaction) async -> InteractionRequestContext {
+        let s = await requestSnapshot(purpose: purpose)
+        return InteractionRequestContext(cookieHeader: s.cookieHeader, appAccessKey: s.appAccessKey,
+            isLoggedIn: s.isLoggedIn, csrfToken: s.csrfToken, currentUserMID: s.currentUserMID)
+    }
+    func requireInteractionCSRF(purpose: BiliAccountPurpose = .interaction) async throws -> (
+        csrf: String, context: InteractionRequestContext) {
+        let context = await interactionRequestContext(purpose: purpose)
+        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
+        guard let csrf = context.csrfToken, !csrf.isEmpty else { throw BiliAPIError.missingCSRF }
+        return (csrf, context)
+    }
+    func playbackAPIRequestContext() async -> PlaybackAPIRequestContext {
+        let s = await requestSnapshot(purpose: .playback)
+        return PlaybackAPIRequestContext(cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader,
+            appAccessKey: s.appAccessKey, effectivePreferredVideoQuality: s.effectivePreferredVideoQuality,
+            playbackStreamSourcePreference: s.playbackStreamSourcePreference, isLoggedIn: s.isLoggedIn,
+            currentUserMID: s.currentUserMID, guestModeEnabled: s.guestModeEnabled,
+            playbackCredentialVersion: s.playbackCredentialVersion, isAccountPurposeEnabled: s.isAccountPurposeEnabled)
+    }
+    func videoContentRequestContext() async -> VideoContentRequestContext {
+        let s = await requestSnapshot()
+        return VideoContentRequestContext(
+            cookieHeader: s.cookieHeader, guestModeCookieHeader: s.guestModeEnabled ? s.anonymousCookieHeader : nil,
+            credentialVersion: s.playbackCredentialVersion)
+    }
+    func homeRecommendRequestContext() async -> HomeRecommendRequestContext {
+        let s = await requestSnapshot()
+        return HomeRecommendRequestContext(
+            cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader, appAccessKey: s.appAccessKey,
+            identityKey: s.homeRecommendIdentityKey, isLoggedIn: s.isLoggedIn, guestModeEnabled: s.guestModeEnabled,
+            feedSource: s.homeRecommendFeedSourcePreference)
+    }
+    func accountLibraryRequestContext(purpose: BiliAccountPurpose) async -> AccountLibraryRequestContext {
+        let s = await requestSnapshot(purpose: purpose)
+        return AccountLibraryRequestContext(
+            cookieHeader: s.cookieHeader, isLoggedIn: s.isLoggedIn, currentUserMID: s.currentUserMID)
+    }
+    func liveAccountRequestIdentity() async -> (cookieHeader: String, currentUserMID: Int?) {
+        let s = await requestSnapshot()
+        return (s.cookieHeader, s.currentUserMID)
+    }
+    func dynamicFeedRequestContext() async -> (cookieHeader: String, anonymousCookieHeader: String, isLoggedIn: Bool,
+        currentUserMID: Int?) {
+        let s = await requestSnapshot(purpose: .dynamicFeed)
+        return (s.cookieHeader, s.anonymousCookieHeader, s.isLoggedIn, s.currentUserMID)
+    }
+    func anonymousCookieHeader(purpose: BiliAccountPurpose = .main) async -> String {
+        await requestSnapshot(purpose: purpose).anonymousCookieHeader
+    }
+    func uploaderProfileRequestContext() async -> (cookieHeader: String, anonymousCookieHeader: String,
+        appAccessKey: String?, isLoggedIn: Bool) {
+        let s = await requestSnapshot()
+        return (s.cookieHeader, s.anonymousCookieHeader, s.appAccessKey, s.isLoggedIn)
+    }
+    func transportSession() -> URLSession { session }
+    func getPayload<T: Decodable & Sendable>(base: URL? = nil, path: String, query: [String: String],
+        referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,
+        additionalHeaders: [String: String] = [:], cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
+        responseCachePolicy: BiliAPIResponseCachePolicy? = nil, priority: Float = URLSessionTask.defaultPriority,
+        timeoutInterval: TimeInterval? = nil, responseDataObserver: (@Sendable (Data) -> Void)? = nil
+    ) async throws -> T {
+        let response: BiliResponse<T> = try await get(base: base ?? baseURL, path: path, query: query,
+            referer: referer, userAgent: userAgent, cookieHeader: cookieHeader, additionalHeaders: additionalHeaders,
+            cachePolicy: cachePolicy, responseCachePolicy: responseCachePolicy, priority: priority,
+            timeoutInterval: timeoutInterval, responseDataObserver: responseDataObserver)
+        return try response.unwrap()
+    }
+    func postFormOK(base: URL? = nil, path: String, body: [String: String],
+        referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,
+        retryPolicy: BiliNetworkRetryPolicy = .api) async throws {
+        let response: BiliResponse<EmptyPayload> = try await postForm(
+            base: base ?? baseURL, path: path, body: body, referer: referer, userAgent: userAgent,
+            cookieHeader: cookieHeader, retryPolicy: retryPolicy)
+        try response.checkCode()
+    }
+    func get<T: Decodable & Sendable>(base: URL, path: String, query: [String: String],
+        referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,
+        additionalHeaders: [String: String] = [:], cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
+        responseCachePolicy: BiliAPIResponseCachePolicy? = nil, priority: Float = URLSessionTask.defaultPriority,
+        timeoutInterval: TimeInterval? = nil, responseDataObserver: (@Sendable (Data) -> Void)? = nil
+    ) async throws -> T {
+        var request = try await makeRequest(
+            base: base, path: path, query: query, referer: referer, userAgent: userAgent, cookieHeader: cookieHeader,
+            additionalHeaders: additionalHeaders, cachePolicy: cachePolicy)
+        request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
+        if let timeoutInterval { request.timeoutInterval = timeoutInterval }
+        let responseCacheKey = responseCachePolicy.flatMap { _ in Self.responseCacheKey(for: request) }
+        if responseCachePolicy != nil, let responseCacheKey,
+            let cachedData = await BiliAPIResponseMemoryCache.shared.freshData(for: responseCacheKey) {
+            guard !cachedData.isEmpty else { throw BiliAPIError.emptyData }
+            return try await Self.decode(cachedData, priority: priority)
+        }
+        if let responseCachePolicy, responseCachePolicy.staleTTL > responseCachePolicy.freshTTL,
+            cachePolicy != .reloadIgnoringLocalCacheData, let responseCacheKey,
+            let staleData = await BiliAPIResponseMemoryCache.shared.staleData(for: responseCacheKey),
+            let decoded: T = try? await Self.decode(staleData, priority: priority) {
+            refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
+                policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)
+            return decoded
+        }
+        do {
+            let data = try await readData(for: request, priority: priority)
+            guard !data.isEmpty else { throw BiliAPIError.emptyData }
+            let decoded: T = try await Self.decode(data, priority: priority)
+            let shouldCache = (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
+            if shouldCache, let responseCachePolicy, let responseCacheKey {
+                await BiliAPIResponseMemoryCache.shared.store(data, for: responseCacheKey, policy: responseCachePolicy)
+            }
+            responseDataObserver?(data)
+            return decoded
+        } catch {
+            if let responseCachePolicy, responseCachePolicy.staleTTL > responseCachePolicy.freshTTL,
+                let responseCacheKey,
+                let staleData = await BiliAPIResponseMemoryCache.shared.staleData(for: responseCacheKey),
+                let decoded: T = try? await Self.decode(staleData, priority: priority)
+            { return decoded }
+            throw error
+        }
+    }
+    func postForm<T: Decodable & Sendable>(base: URL, path: String, body: [String: String],
+        referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,
+        retryPolicy: BiliNetworkRetryPolicy = .api) async throws -> T {
+        var request = try await makeRequest(
+            base: base, path: path, query: [:], referer: referer, userAgent: userAgent, cookieHeader: cookieHeader)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.formBody(from: body)
+        let (data, _) = try await data(for: request, priority: URLSessionTask.highPriority, retryPolicy: retryPolicy)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+        return try await Self.decode(data, priority: URLSessionTask.highPriority)
+    }
+    func postMultipart<T: Decodable & Sendable>(base: URL, path: String, fields: [String: String], fileField: String,
+        fileName: String, mimeType: String, fileData: Data, referer: String = "https://www.bilibili.com"
+    ) async throws -> T {
+        let boundary = "CiliCiliBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let body = Self.buildMultipartBody(boundary: boundary, fields: fields, fileField: fileField,
+            fileName: fileName, mimeType: mimeType, fileData: fileData)
+        var request = try await makeRequest(base: base, path: path, query: [:], referer: referer,
+            cookieHeader: await interactionRequestContext().cookieHeader)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue(String(body.count), forHTTPHeaderField: "Content-Length")
+        request.httpBody = body
+        let (data, _) = try await data(for: request, priority: URLSessionTask.highPriority, retryPolicy: .api)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+        return try await Self.decode(data, priority: URLSessionTask.highPriority)
+    }
+    func postSignedAPIForm<T: Decodable & Sendable>(path: String, fields: [String: String],
+        profile: BiliAppSigner.Profile, cookieHeader: String, additionalHeaders: [String: String]) async throws -> T {
+        var request = try await makeRequest(base: baseURL, path: path, query: [:],
+            referer: "https://space.bilibili.com", userAgent: profile.userAgent, cookieHeader: cookieHeader,
+            additionalHeaders: additionalHeaders, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.formBody(from: BiliAppSigner.sign(fields, profile: profile))
+        let (data, _) = try await data(for: request, priority: URLSessionTask.highPriority)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+        return try await Self.decode(data, priority: URLSessionTask.highPriority)
+    }
+    func makeRequest(base: URL, path: String, query: [String: String], referer: String = "https://www.bilibili.com",
+        userAgent: String? = nil, cookieHeader: String? = nil, additionalHeaders: [String: String] = [:],
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy) async throws -> URLRequest {
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            throw BiliAPIError.invalidURL
+        }
+        components.path = path
+        if !query.isEmpty {
+            components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = components.url else { throw BiliAPIError.invalidURL }
+        var request = URLRequest(url: url, cachePolicy: cachePolicy)
+        let resolvedCookieHeader: String
+        if let cookieHeader {
+            resolvedCookieHeader = cookieHeader
+        } else { resolvedCookieHeader = await transportRequestContext().cookieHeader }
+        for header in BiliURLSessionFactory.apiHeaders(
+            referer: referer, userAgent: userAgent ?? Self.mobileUserAgent, cookieHeader: resolvedCookieHeader) {
+            request.setValue(header.value, forHTTPHeaderField: header.key)
+        }
+        for (key, value) in additionalHeaders { request.setValue(value, forHTTPHeaderField: key) }
+        if cachePolicy != .useProtocolCachePolicy {
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        }
+        return request
+    }
+    func data(for request: URLRequest, priority: Float = URLSessionTask.defaultPriority,
+        retryPolicy: BiliNetworkRetryPolicy = .api) async throws -> (Data, URLResponse) {
+        var request = request
+        request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
+        let response = try await BiliNetworkRetry.data(
+            session: transportSession(), request: request, priority: priority, policy: retryPolicy)
+        ResourceCacheAutoTrim.schedule()
+        return response
+    }
+    func requireCSRF() async throws -> String {
+        let context = await transportRequestContext(purpose: .main)
+        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
+        guard let csrf = context.csrfToken, !csrf.isEmpty else { throw BiliAPIError.missingCSRF }
+        return csrf
+    }
+    static func formBody(from fields: [String: String]) -> Data {
+        var components = URLComponents()
+        components.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
+        return Data((components.percentEncodedQuery ?? "").utf8)
+    }
+    static func randomAlphaNumeric(length: Int) -> String {
+        let characters = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        var bytes = [UInt8](repeating: 0, count: length)
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+            return String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(length))
+        }
+        return String(bytes.map { characters[Int($0) % characters.count] })
+    }
+    static func cookieValue(named name: String, in header: String) -> String? {
+        header.split(separator: ";").compactMap { item -> String? in
+            let pair = item.split(separator: "=", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return pair.count == 2 && pair[0] == name && !pair[1].isEmpty ? pair[1] : nil
+        }.first
+    }
+    static func decode<T: Decodable & Sendable>(_ type: T.Type = T.self, from data: Data, priority: Float)
+        async throws -> T {
+        let taskPriority: TaskPriority = priority >= URLSessionTask.highPriority
+            ? .userInitiated : (priority <= URLSessionTask.lowPriority ? .background : .utility)
+        return try await Task.detached(priority: taskPriority) { try JSONDecoder.bili.decode(T.self, from: data) }.value
+    }
+    static func decode<T: Decodable & Sendable>(_ data: Data, priority: Float) async throws -> T {
+        try await decode(T.self, from: data, priority: priority)
+    }
+    private func refreshResponseCacheInBackground<T: Decodable & Sendable>(
+        _ request: URLRequest, responseType _: T.Type, cacheKey: String, policy: BiliAPIResponseCachePolicy,
+        priority: Float, responseDataObserver: (@Sendable (Data) -> Void)?) {
+        Task(priority: priority >= URLSessionTask.highPriority ? .userInitiated : .utility) { [self] in
+            guard let data = try? await readData(for: request, priority: priority), !data.isEmpty,
+                let decoded: T = try? await Self.decode(data, priority: priority),
+                (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
+            else { return }
+            await BiliAPIResponseMemoryCache.shared.store(data, for: cacheKey, policy: policy)
+            responseDataObserver?(data)
+        }
+    }
+    private func readData(for request: URLRequest, priority: Float) async throws -> Data {
+        guard let key = Self.readRequestCoalescingKey(for: request) else {
+            return try await data(for: request, priority: priority).0
+        }
+        let session = transportSession()
+        return try await BiliReadRequestCoalescer.shared.data(for: key, priority: priority) { priorityHandle in
+            var req = request
+            req.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
+            let (data, _) = try await BiliNetworkRetry.data(
+                session: session, request: req, priority: priority, priorityHandle: priorityHandle, policy: .api)
+            ResourceCacheAutoTrim.schedule()
+            return data
+        }
+    }
+    static func canonicalCacheURLString(for url: URL) -> String {
+        guard let query = url.query, query.contains("wts=") || query.contains("w_rid="),
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            let items = components.queryItems
+        else { return url.absoluteString }
+        let filtered = items.filter { $0.name != "wts" && $0.name != "w_rid" }.sorted {
+            $0.name != $1.name ? $0.name < $1.name : ($0.value ?? "") < ($1.value ?? "")
+        }
+        components.queryItems = filtered.isEmpty ? nil : filtered
+        return components.url?.absoluteString ?? url.absoluteString
+    }
+    static func readRequestCoalescingKey(for request: URLRequest) -> String? {
+        guard let url = request.url, (request.httpMethod ?? "GET").uppercased() == "GET" else { return nil }
+        let headers = (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }.sorted {
+            $0.0 < $1.0
+        }.map { "\($0.0)=\($0.1)" }.joined(separator: "\n")
+        let material = [canonicalCacheURLString(for: url), "cache=\(request.cachePolicy.rawValue)", headers].joined(
+            separator: "\n")
+        return SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    static func responseCacheKey(for request: URLRequest) -> String? {
+        guard let url = request.url else { return nil }
+        let cookie = request.value(forHTTPHeaderField: "Cookie") ?? ""
+        let mid = cookieValue(named: "DedeUserID", in: cookie) ?? "0"
+        let hasSession = cookieValue(named: "SESSDATA", in: cookie) != nil
+        let buvid = cookieValue(named: "buvid3", in: cookie) ?? "-"
+        let scope = "\(hasSession ? "auth" : "anon")|mid:\(mid)|buvid:\(buvid)"
+        return [canonicalCacheURLString(for: url), "ua:\(request.value(forHTTPHeaderField: "User-Agent") ?? "")",
+            "ref:\(request.value(forHTTPHeaderField: "Referer") ?? "")", "cookie:\(scope)"].joined(separator: "\n")
+    }
+}
+
+nonisolated final class BiliNetworkMetricsRecorder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let logger = Logger(subsystem: "cc.bili", category: "NetworkMetrics")
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let tx = metrics.transactionMetrics.last, let url = tx.request.url else { return }
+        let ms = { (s: Date?, e: Date?) -> Int in
+            guard let s, let e else { return 0 }
+            return max(0, Int((e.timeIntervalSince(s) * 1000).rounded()))
+        }
+        let message =
+            "host=\(url.host ?? "-") path=\(Self.metricsPath(for: url)) proto=\(tx.networkProtocolName ?? "-") \(tx.isReusedConnection ? "reuse" : "new") total=\(Int((max(0, metrics.taskInterval.duration) * 1000).rounded()))ms dns=\(ms(tx.domainLookupStartDate, tx.domainLookupEndDate))ms conn=\(ms(tx.connectStartDate, tx.connectEndDate))ms tls=\(ms(tx.secureConnectionStartDate, tx.secureConnectionEndDate))ms ttfb=\(ms(tx.requestStartDate, tx.responseStartDate))ms"
+        logger.info("\(message, privacy: .public)")
+        guard let metricsID = Self.metricsID(for: url) else { return }
+        Task { @MainActor in
+            PlayerPerformanceStore.shared.record(.network, metricsID: metricsID, title: nil, message: message)
+        }
+    }
+    private static func metricsPath(for url: URL) -> String {
+        guard url.host?.contains("bilibili.com") == true else { return url.path.isEmpty ? "/" : url.path }
+        switch url.path {
+        case "/x/player/playurl", "/x/player/wbi/playurl": return "playurl"
+        case "/x/web-interface/view": return "detail"
+        case "/x/web-interface/archive/related": return "related"
+        case "/x/v2/reply/main": return "comments"
+        default: return url.path.contains("/video/") ? "webpage" : (url.path.isEmpty ? "/" : url.path)
+        }
+    }
+    private static func metricsID(for url: URL) -> String? {
+        if let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
+            $0.name == "bvid"
+        })?.value, !bvid.isEmpty { return bvid }
+        guard let range = url.path.range(of: #"BV[A-Za-z0-9]+"#, options: .regularExpression) else { return nil }
+        return String(url.path[range])
+    }
+}
+
+nonisolated struct EmptyPayload: Decodable, Sendable {}

@@ -1,0 +1,639 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+struct HomeVideoCellModel: Identifiable, Equatable {
+    let id: String
+    let index: Int
+    let video: VideoItem
+    let display: VideoCardDisplayModel
+    init(video: VideoItem, index: Int) {
+        self.id = video.id
+        self.index = index
+        self.video = video
+        self.display = VideoCardDisplayModel(video: video)
+    }
+}
+
+nonisolated struct HomeVideoCellSignature: Equatable {
+    let bvid, title: String
+    let pic: String?
+    let duration, pubdate, ownerID: Int?
+    let ownerName, ownerFace: String?
+    let view, width, height, rotate: Int?
+    let recommendReason: String?
+    let recommendationFeedback: HomeRecommendationFeedbackMetadata?
+    init(video: VideoItem) {
+        bvid = video.bvid
+        title = video.title
+        pic = video.pic
+        duration = video.duration
+        pubdate = video.pubdate
+        ownerID = video.owner?.mid
+        ownerName = video.owner?.name
+        ownerFace = video.owner?.face
+        view = video.stat?.view
+        width = video.dimension?.width
+        height = video.dimension?.height
+        rotate = video.dimension?.rotate
+        recommendReason = video.recommendReason
+        recommendationFeedback = video.recommendationFeedback
+    }
+}
+
+struct HomeVideoCellCacheEntry {
+    let signature: HomeVideoCellSignature
+    let cell: HomeVideoCellModel
+}
+
+struct HomeFeedCellStore {
+    private var cache: [String: HomeVideoCellCacheEntry] = [:]
+    mutating func update(with videos: [VideoItem]) -> [HomeVideoCellModel] {
+        var nextCache = [String: HomeVideoCellCacheEntry](minimumCapacity: videos.count)
+        let cells = videos.enumerated().map { index, video in
+            let signature = HomeVideoCellSignature(video: video)
+            if let cached = cache[video.id], cached.signature == signature, cached.cell.index == index {
+                nextCache[video.id] = cached
+                return cached.cell
+            }
+            let cell = HomeVideoCellModel(video: video, index: index)
+            nextCache[video.id] = HomeVideoCellCacheEntry(signature: signature, cell: cell)
+            return cell
+        }
+        cache = nextCache
+        return cells
+    }
+}
+
+struct HomeFeedContentActions {
+    let onVideoSelect: ((VideoItem) -> Void)?
+    let onVideoTap: (VideoItem) -> Void
+    let onVideoPress: (VideoItem) -> Void
+    let onCardAppear: (VideoItem, Int) -> Void
+    let onCardDisappear: (VideoItem) -> Void
+    let onLoadMore: (VideoItem) async -> Void
+    let onRefreshFromLastSeenMarker: () async -> Void
+    var recommendationFeedback: HomeRecommendationFeedbackActions? = nil
+}
+
+struct PressPreloadButtonStyle: ButtonStyle {
+    let onPress: () -> Void
+    init(onPress: @escaping () -> Void) { self.onPress = onPress }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle()).opacity(configuration.isPressed ? 0.94 : 1).scaleEffect(
+            configuration.isPressed ? 0.985 : 1
+        ).animation(.smooth(duration: 0.12), value: configuration.isPressed).onChange(of: configuration.isPressed) {
+            _, isPressed in if isPressed { onPress() }
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder func homeLoadMoreTask(if shouldAttachTask: Bool, id: String, action: @escaping () async -> Void)
+        -> some View
+    { if shouldAttachTask { task(id: id) { await action() } } else { self } }
+    fileprivate func homeFeedCardLifecycle(
+        cell: HomeVideoCellModel, loadMoreTriggerCellID: String?, actions: HomeFeedContentActions
+    ) -> some View {
+        onAppear { actions.onCardAppear(cell.video, cell.index) }.onDisappear { actions.onCardDisappear(cell.video) }
+            .homeLoadMoreTask(if: cell.id == loadMoreTriggerCellID, id: cell.id) {
+                await actions.onLoadMore(cell.video)
+            }
+    }
+}
+
+struct HomeFeedContentSection: View {
+    let metrics: HomeFeedLayoutMetrics
+    let cells: [HomeVideoCellModel]
+    let lastSeenMarkerIndex: Int?
+    let isLoadingMore: Bool
+    let actions: HomeFeedContentActions
+    var viewportHeight: CGFloat? = nil
+    private var loadMoreTriggerCellID: String? { cells.last?.id }
+    private var visibleLastSeenMarkerIndex: Int? {
+        guard let lastSeenMarkerIndex, lastSeenMarkerIndex > 0, lastSeenMarkerIndex < cells.count else { return nil }
+        return lastSeenMarkerIndex
+    }
+    var body: some View {
+        if cells.isEmpty {
+            HomeFeedSkeletonSection(metrics: metrics, viewportHeight: viewportHeight)
+        } else if metrics.mode.isDoubleColumn {
+            LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
+                ForEach(cells) { cell in
+                    if visibleLastSeenMarkerIndex == cell.index {
+                        HomeFeedLastSeenMarkerCard(metrics: metrics, action: actions.onRefreshFromLastSeenMarker)
+                    }
+                    HomeFeedDoubleColumnCard(
+                        metrics: metrics, cell: cell, loadMoreTriggerCellID: loadMoreTriggerCellID, actions: actions
+                    ).equatable()
+                }
+                if isLoadingMore {
+                    InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
+                        metrics.feedColumns.count)
+                }
+            }.adaptiveCenteredFeedContainer(
+                maxWidth: metrics.maxContentWidth, horizontalInset: metrics.feedHorizontalPadding)
+        } else {
+            singleColumnBody
+        }
+    }
+    private var singleColumnBody: some View {
+        Group {
+            if metrics.singleColumnColumns.count > 1 {
+                if let markerIndex = visibleLastSeenMarkerIndex,
+                    let splitOffset = cells.firstIndex(where: { $0.index == markerIndex })
+                {
+                    let before = Array(cells.prefix(splitOffset))
+                    let after = Array(cells.dropFirst(splitOffset))
+                    LazyVStack(spacing: metrics.singleColumnGridSpacing) {
+                        if !before.isEmpty { singleColumnGrid(cells: before, includesLoadingMore: false) }
+                        HomeFeedLastSeenMarkerCard(metrics: metrics, action: actions.onRefreshFromLastSeenMarker)
+                        if !after.isEmpty || isLoadingMore {
+                            singleColumnGrid(cells: after, includesLoadingMore: isLoadingMore)
+                        }
+                    }
+                } else {
+                    singleColumnGrid(cells: cells, includesLoadingMore: isLoadingMore)
+                }
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(cells) { cell in
+                        if visibleLastSeenMarkerIndex == cell.index {
+                            HomeFeedLastSeenMarkerCard(metrics: metrics, action: actions.onRefreshFromLastSeenMarker)
+                                .padding(.vertical, metrics.mode == .borderedSingleColumn ? 6 : 8)
+                        }
+                        HomeFeedSingleColumnCard(
+                            metrics: metrics, cell: cell, isFirstCell: cell.id == cells.first?.id,
+                            loadMoreTriggerCellID: loadMoreTriggerCellID, actions: actions
+                        ).equatable()
+                    }
+                    if isLoadingMore { InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8) }
+                }
+            }
+        }.adaptiveCenteredFeedContainer(
+            maxWidth: metrics.maxContentWidth, horizontalInset: metrics.singleColumnHorizontalPadding
+        ).padding(.top, 0).padding(.bottom, 18)
+    }
+    private func singleColumnGrid(cells gridCells: [HomeVideoCellModel], includesLoadingMore: Bool) -> some View {
+        LazyVGrid(columns: metrics.singleColumnColumns, alignment: .leading, spacing: metrics.singleColumnGridSpacing) {
+            ForEach(gridCells) { cell in
+                HomeFeedSingleColumnCard(
+                    metrics: metrics, cell: cell, isFirstCell: cell.id == cells.first?.id,
+                    loadMoreTriggerCellID: loadMoreTriggerCellID, actions: actions
+                ).equatable()
+            }
+            if includesLoadingMore {
+                InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
+                    metrics.singleColumnColumns.count)
+            }
+        }
+    }
+}
+
+private struct HomeFeedSingleColumnCard: View, Equatable {
+    let metrics: HomeFeedLayoutMetrics
+    let cell: HomeVideoCellModel
+    let isFirstCell: Bool
+    let loadMoreTriggerCellID: String?
+    let actions: HomeFeedContentActions
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.metrics == rhs.metrics && lhs.cell == rhs.cell && lhs.isFirstCell == rhs.isFirstCell
+            && (lhs.cell.id == lhs.loadMoreTriggerCellID) == (rhs.cell.id == rhs.loadMoreTriggerCellID)
+            && lhs.actions.recommendationFeedback?.isBusy == rhs.actions.recommendationFeedback?.isBusy
+    }
+    var body: some View {
+        HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions).padding(
+            .top, metrics.mode == .borderedSingleColumn ? 6 : (isFirstCell ? 0 : 9)
+        ).padding(.bottom, metrics.mode == .borderedSingleColumn ? 6 : 14).homeFeedCardLifecycle(
+            cell: cell, loadMoreTriggerCellID: loadMoreTriggerCellID, actions: actions)
+    }
+}
+
+private struct HomeFeedDoubleColumnCard: View, Equatable {
+    let metrics: HomeFeedLayoutMetrics
+    let cell: HomeVideoCellModel
+    let loadMoreTriggerCellID: String?
+    let actions: HomeFeedContentActions
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.metrics == rhs.metrics && lhs.cell == rhs.cell
+            && (lhs.cell.id == lhs.loadMoreTriggerCellID) == (rhs.cell.id == rhs.loadMoreTriggerCellID)
+            && lhs.actions.recommendationFeedback?.isBusy == rhs.actions.recommendationFeedback?.isBusy
+    }
+    var body: some View {
+        HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions)
+            .homeFeedCardLifecycle(cell: cell, loadMoreTriggerCellID: loadMoreTriggerCellID, actions: actions)
+    }
+}
+
+struct HomeFeedVideoCardButton: View, Equatable {
+    let metrics: HomeFeedLayoutMetrics
+    let video: VideoItem
+    let display: VideoCardDisplayModel
+    let actions: HomeFeedContentActions
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.metrics == rhs.metrics && lhs.video == rhs.video && lhs.display == rhs.display
+            && lhs.actions.recommendationFeedback?.canSubmit == rhs.actions.recommendationFeedback?.canSubmit
+            && lhs.actions.recommendationFeedback?.canSynchronizeBlock
+                == rhs.actions.recommendationFeedback?.canSynchronizeBlock
+            && lhs.actions.recommendationFeedback?.isBusy == rhs.actions.recommendationFeedback?.isBusy
+    }
+    var body: some View {
+        cardButton.modifier(
+            HomeRecommendationFeedbackMenu(
+                video: video, metrics: metrics, actions: actions.recommendationFeedback,
+                onTap: { (actions.onVideoSelect ?? actions.onVideoTap)(video) },
+                onPress: { actions.onVideoPress(video) }))
+    }
+    @ViewBuilder private var cardButton: some View {
+        if let onVideoSelect = actions.onVideoSelect {
+            Button {
+                onVideoSelect(video)
+            } label: {
+                HomeFeedVideoCardLabel(metrics: metrics, display: display)
+            }.buttonStyle(.plain).buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
+        } else {
+            Button {
+                actions.onVideoTap(video)
+            } label: {
+                HomeFeedVideoCardLabel(metrics: metrics, display: display)
+            }.buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
+        }
+    }
+}
+
+struct HomeFeedVideoCardLabel: View, Equatable {
+    let metrics: HomeFeedLayoutMetrics
+    let display: VideoCardDisplayModel
+    var showsAuthorIdentity = true
+    var usesGenericAuthorIcon = true
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.metrics == rhs.metrics && lhs.display == rhs.display && lhs.showsAuthorIdentity == rhs.showsAuthorIdentity
+            && lhs.usesGenericAuthorIcon == rhs.usesGenericAuthorIcon
+    }
+    var body: some View {
+        switch metrics.mode {
+        case .singleColumn:
+            YouTubeStyleVideoFeedCardView(
+                display: display, usesGenericAuthorIcon: usesGenericAuthorIcon, placesViewAndPublishTimeTrailing: true,
+                fixedCoverAspectRatio: 16 / 9, fixedCoverSize: metrics.singleColumnFixedCoverSize,
+                coverMaximumPixelLength: 720, usesHomeTypography: true, titleLineLimit: 1,
+                usesLightweightCoverDuration: true
+            ).equatable()
+        case .borderedSingleColumn:
+            VideoCardBorderedCompactBody(
+                display: display, coverSize: metrics.borderedSingleColumnCoverSize ?? CGSize(width: 140, height: 88),
+                usesGenericAuthorIcon: usesGenericAuthorIcon, showsRecommendReason: false, usesHomeTypography: true,
+                usesLightweightCoverDuration: true
+            ).equatable()
+        case .doubleColumn:
+            VideoCardView(
+                display: display, showsPublishTimeInAuthorRow: true, showsAuthorIdentity: showsAuthorIdentity,
+                usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .blended,
+                fixedCoverSize: metrics.doubleColumnFixedCoverSize, coverMaximumPixelLength: 480,
+                usesLightweightCoverDuration: true
+            ).equatable()
+        case .borderedDoubleColumn:
+            VideoCardView(
+                display: display, showsPublishTimeInAuthorRow: true, showsAuthorIdentity: showsAuthorIdentity,
+                usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .bordered, coverAspectRatio: 16 / 10,
+                fixedCoverSize: metrics.doubleColumnFixedCoverSize, coverMaximumPixelLength: 480,
+                usesLightweightCoverDuration: true
+            ).equatable()
+        }
+    }
+}
+
+struct HomeFeedSkeletonSection: View {
+    let metrics: HomeFeedLayoutMetrics
+    var viewportHeight: CGFloat? = nil
+    var body: some View {
+        let singleStyle: VideoFeedSkeletonCard.Style =
+            metrics.mode == .borderedSingleColumn
+            ? .borderedSingleColumn(coverSize: metrics.borderedSingleColumnCoverSize ?? CGSize(width: 140, height: 88))
+            : .singleColumn
+        SkeletonLoadingContainer {
+            if metrics.mode.isDoubleColumn {
+                LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
+                    ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: .grid) }
+                }.adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth, horizontalInset: metrics.feedHorizontalPadding)
+            } else {
+                Group {
+                    if metrics.singleColumnColumns.count > 1 {
+                        LazyVGrid(columns: metrics.singleColumnColumns, spacing: metrics.singleColumnGridSpacing) {
+                            ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: singleStyle) }
+                        }
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: singleStyle) }
+                        }
+                    }
+                }.adaptiveCenteredFeedContainer(
+                    maxWidth: metrics.maxContentWidth, horizontalInset: metrics.singleColumnHorizontalPadding)
+            }
+        }.allowsHitTesting(false)
+    }
+    private var itemCount: Int {
+        let columns =
+            metrics.mode.isDoubleColumn
+            ? max(metrics.doubleColumns.count, 1) : max(metrics.singleColumnColumns.count, 1)
+        guard let viewportHeight else {
+            return metrics.mode.isDoubleColumn ? max(6, columns * 3) : (metrics.mode == .borderedSingleColumn ? 5 : 3)
+        }
+        let rowHeight: CGFloat
+        let fallbackCount: Int
+        if metrics.mode.isDoubleColumn {
+            rowHeight = (metrics.doubleColumnFixedCoverSize?.width ?? 0) * 9 / 16 + 62
+            fallbackCount = columns * 6
+        } else if metrics.mode == .borderedSingleColumn {
+            rowHeight = max((metrics.borderedSingleColumnCoverSize?.height ?? 88) + 20, 108) + 12
+            fallbackCount = columns * 5
+        } else {
+            rowHeight = (metrics.singleColumnFixedCoverSize?.height ?? 0) + 65
+            fallbackCount = columns * 3
+        }
+        guard viewportHeight > 0, metrics.singleColumnFixedCoverSize != nil else { return fallbackCount }
+        let rows = Int(ceil((viewportHeight + metrics.feedSpacing) / (rowHeight + metrics.feedSpacing))) + 1
+        return rows * columns
+    }
+}
+
+struct HomeFeedLastSeenMarkerCard: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let metrics: HomeFeedLayoutMetrics
+    let action: () async -> Void
+    var body: some View {
+        Button {
+            Task { await action() }
+        } label: {
+            switch metrics.mode {
+            case .singleColumn, .borderedSingleColumn:
+                singleColumnPillLabel(usesSystemSecondaryFill: metrics.mode == .singleColumn)
+            case .doubleColumn:
+                VStack(alignment: .leading, spacing: 8) {
+                    coverArtwork(in: RoundedRectangle(cornerRadius: 15, style: .continuous), aspectRatio: 16.0 / 9.0)
+                        .videoCoverSurface(cornerRadius: 15, shadowLevel: .control)
+                    doubleColumnTextStack.padding(.horizontal, 2)
+                }.frame(maxWidth: .infinity, alignment: .topLeading).contentShape(Rectangle())
+            case .borderedDoubleColumn:
+                VStack(alignment: .leading, spacing: 8) {
+                    coverArtwork(
+                        in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous),
+                        aspectRatio: 16.0 / 10.0
+                    ).videoCardBorderedCover(cornerRadius: 16)
+                    doubleColumnTextStack.padding(.horizontal, 10).padding(.bottom, 10)
+                }.videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true).frame(
+                    maxWidth: .infinity, alignment: .topLeading
+                ).contentShape(Rectangle())
+            }
+        }.buttonStyle(.plain).accessibilityLabel("上次看到这里，点击刷新")
+    }
+    private func singleColumnPillLabel(usesSystemSecondaryFill: Bool) -> some View {
+        let fill =
+            usesSystemSecondaryFill ? Color(.secondarySystemBackground) : Color(.secondarySystemGroupedBackground)
+        return HStack(spacing: 12) {
+            VStack(spacing: 0) { Divider() }.frame(maxWidth: .infinity)
+            HStack(spacing: 6) {
+                Text("上次看到这里").foregroundStyle(CommentPalette.secondaryMeta)
+                Text("·").foregroundStyle(CommentPalette.tertiaryMeta)
+                HStack(spacing: 3) {
+                    Text("点击刷新")
+                    Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
+                }.foregroundStyle(appTintColor)
+            }.appTypography(.homeCardMeta, fallback: .caption).fontWeight(.medium).padding(.horizontal, 14).padding(
+                .vertical, 7
+            ).background(fill, in: Capsule()).overlay {
+                Capsule().strokeBorder(Color(.separator).opacity(0.22), lineWidth: 0.5)
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(spacing: 0) { Divider() }.frame(maxWidth: .infinity)
+        }.padding(.vertical, 6).frame(maxWidth: .infinity).contentShape(Rectangle())
+    }
+    private var doubleColumnTextStack: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            StableVideoTitleText("上次看到这里", style: .homeCompact).frame(
+                minHeight: StableVideoTitleText.minimumTwoLineHeight(
+                    for: .homeCompact, dynamicTypeSize: dynamicTypeSize), alignment: .topLeading
+            ).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(CommentPalette.secondaryMeta)
+                Text("点击刷新").appTypography(.homeCardAuthor, fallback: .caption.weight(.medium)).foregroundStyle(
+                    CommentPalette.authorName
+                ).lineLimit(1)
+                Spacer(minLength: 6)
+                Text("推荐").appTypography(.homeCardMeta, fallback: .caption).foregroundStyle(
+                    CommentPalette.secondaryMeta
+                ).lineLimit(1).minimumScaleFactor(0.85)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    private func coverArtwork<CoverShape: Shape>(in shape: CoverShape, aspectRatio: CGFloat) -> some View {
+        Color.clear.aspectRatio(aspectRatio, contentMode: .fit).overlay {
+            ZStack {
+                shape.fill(Color(.secondarySystemGroupedBackground))
+                shape.fill(
+                    LinearGradient(
+                        colors: [appTintColor.opacity(0.08), Color(.tertiarySystemFill).opacity(0.45)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                VStack(spacing: 8) {
+                    Circle().fill(appTintColor.opacity(0.12)).frame(width: 40, height: 40).overlay {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .semibold)).foregroundStyle(
+                            appTintColor)
+                    }
+                    Text("点击刷新").font(.footnote.weight(.semibold)).foregroundStyle(CommentPalette.authorName).lineLimit(
+                        1)
+                }
+            }
+        }.frame(maxWidth: .infinity)
+    }
+}
+
+struct HomeRecommendationFeedbackActions {
+    let canSubmit, canSynchronizeBlock, isBusy: Bool
+    let submit: (VideoItem, RecommendationFeedbackKind, RecommendationFeedbackReason) async -> Void
+    let block: (VideoOwner, Bool) async -> Void
+}
+
+struct HomeRecommendationFeedbackMenu: ViewModifier {
+    let video: VideoItem
+    let metrics: HomeFeedLayoutMetrics
+    let actions: HomeRecommendationFeedbackActions?
+    let onTap: () -> Void
+    let onPress: () -> Void
+    @State private var isMenuPresented = false
+    @State private var showsBlockConfirmation = false
+    @State private var showsFeedbackReasons = false
+    func body(content: Content) -> some View {
+        if let actions,
+            (video.owner?.mid ?? 0) > 0 || (actions.canSubmit && video.recommendationFeedback?.hasReasons == true)
+        {
+            content.scaleEffect(isMenuPresented ? 0.98 : 1.0).overlay {
+                HomeRecommendationMenuInteraction(
+                    menu: { nativeMenu(actions: actions) }, onTap: onTap, onPress: onPress,
+                    onPresentationChange: { isMenuPresented = $0 }
+                ).accessibilityHidden(true)
+            }.overlay { if isMenuPresented { selectionHighlight.allowsHitTesting(false).accessibilityHidden(true) } }
+                .animation(.smooth(duration: 0.18), value: isMenuPresented).accessibilityElement(children: .combine)
+                .accessibilityValue(isMenuPresented ? "菜单已打开" : "").accessibilityActions {
+                    if (video.owner?.mid ?? 0) > 0, !actions.isBusy {
+                        Button("屏蔽该 UP") { showsBlockConfirmation = true }
+                    }
+                    if actions.canSubmit, !actions.isBusy, video.recommendationFeedback?.hasReasons == true {
+                        Button("不感兴趣") { showsFeedbackReasons = true }
+                    }
+                }.confirmationDialog(blockTitle, isPresented: $showsBlockConfirmation, titleVisibility: .visible) {
+                    if let owner = video.owner {
+                        Button("仅在本机屏蔽", role: .destructive) { Task { await actions.block(owner, false) } }
+                        if actions.canSynchronizeBlock {
+                            Button("拉黑并同步到 Bilibili", role: .destructive) { Task { await actions.block(owner, true) } }
+                        }
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("之后首页推荐将不再显示该 UP 的内容。")
+                }.confirmationDialog("不感兴趣", isPresented: $showsFeedbackReasons, titleVisibility: .visible) {
+                    if let feedback = video.recommendationFeedback {
+                        ForEach([RecommendationFeedbackKind.dislike, .feedback], id: \.self) { kind in
+                            ForEach(feedback.reasons(for: kind)) { reason in
+                                Button(reason.name!) { Task { await actions.submit(video, kind, reason) } }
+                            }
+                        }
+                    }
+                    Button("取消", role: .cancel) {}
+                }
+        } else {
+            content
+        }
+    }
+    @ViewBuilder private var selectionHighlight: some View {
+        switch metrics.mode {
+        case .borderedSingleColumn, .borderedDoubleColumn:
+            let radius: CGFloat = metrics.mode == .borderedSingleColumn ? 20 : 16
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            shape.fill(Color.primary.opacity(0.04)).overlay {
+                shape.strokeBorder(Color(.label).opacity(0.14), lineWidth: 1)
+            }
+        case .singleColumn, .doubleColumn:
+            let radius: CGFloat = metrics.mode == .singleColumn ? 16 : 15
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            VStack(spacing: 0) {
+                shape.fill(Color.primary.opacity(0.05)).overlay {
+                    shape.strokeBorder(Color(.label).opacity(0.16), lineWidth: 1)
+                }.aspectRatio(16 / 9, contentMode: .fit)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+    private var blockTitle: String {
+        let name = video.owner?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty || name == "Unknown" ? "屏蔽该 UP？" : "屏蔽「\(name)」？"
+    }
+    private func nativeMenu(actions: HomeRecommendationFeedbackActions) -> UIMenu {
+        var items = [UIMenuElement]()
+        let attributes: UIMenuElement.Attributes = actions.isBusy ? [.disabled] : []
+        if actions.canSubmit, let feedback = video.recommendationFeedback, feedback.hasReasons {
+            let groups = [RecommendationFeedbackKind.dislike, .feedback].compactMap { kind -> UIMenu? in
+                let reasons = feedback.reasons(for: kind).map { reason in
+                    UIAction(title: reason.name!, attributes: attributes) { _ in
+                        Task { await actions.submit(video, kind, reason) }
+                    }
+                }
+                guard !reasons.isEmpty else { return nil }
+                return UIMenu(title: kind == .dislike ? "不想看" : "反馈", options: .displayInline, children: reasons)
+            }
+            items.append(UIMenu(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown"), children: groups))
+        }
+        if let owner = video.owner, owner.mid > 0 {
+            var blockActions: [UIMenuElement] = [
+                UIAction(
+                    title: "仅在本机屏蔽", image: UIImage(systemName: "iphone"), attributes: attributes.union(.destructive)
+                ) { _ in Task { await actions.block(owner, false) } }
+            ]
+            if actions.canSynchronizeBlock {
+                blockActions.append(
+                    UIAction(
+                        title: "拉黑并同步到 Bilibili", image: UIImage(systemName: "person.crop.circle.badge.xmark"),
+                        attributes: attributes.union(.destructive)
+                    ) { _ in Task { await actions.block(owner, true) } })
+            }
+            let blockSubmenu = UIMenu(
+                title: blockTitle + "\n之后首页推荐将不再显示该 UP 的内容。", options: .displayInline, children: blockActions)
+            items.append(
+                UIMenu(
+                    title: "屏蔽该 UP", image: UIImage(systemName: "person.crop.circle.badge.xmark"),
+                    children: [blockSubmenu]))
+        }
+        return UIMenu(children: items)
+    }
+}
+
+private struct HomeRecommendationMenuInteraction: UIViewRepresentable {
+    let menu: () -> UIMenu
+    let onTap: () -> Void
+    let onPress: () -> Void
+    let onPresentationChange: (Bool) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.backgroundColor = .clear
+        button.isAccessibilityElement = false
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tap), for: .touchUpInside)
+        button.addTarget(context.coordinator, action: #selector(Coordinator.press), for: .touchDown)
+        button.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        return button
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+    func updateUIView(_ button: UIButton, context: Context) { context.coordinator.parent = self }
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        var parent: HomeRecommendationMenuInteraction
+        private var isPresentingMenu = false
+        private let emptyPreview = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        init(_ parent: HomeRecommendationMenuInteraction) { self.parent = parent }
+        @objc func tap() { if !isPresentingMenu { parent.onTap() } }
+        @objc func press() { parent.onPress() }
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            isPresentingMenu = true
+            return UIContextMenuConfiguration(identifier: "homeRecommendation" as NSString, previewProvider: nil) {
+                [weak self] _ in self?.parent.menu()
+            }
+        }
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+            highlightPreviewForItemWithIdentifier identifier: NSCopying
+        ) -> UITargetedPreview? { cardPreview(interaction) }
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+            dismissalPreviewForItemWithIdentifier identifier: NSCopying
+        ) -> UITargetedPreview? { cardPreview(interaction) }
+        private func cardPreview(_ interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+            guard let source = interaction.view, let window = source.window else { return nil }
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(rect: CGRect(x: 0, y: 0, width: 1, height: 1))
+            parameters.shadowPath = UIBezierPath()
+            let center = source.convert(CGPoint(x: source.bounds.midX, y: source.bounds.midY), to: window)
+            return UITargetedPreview(
+                view: emptyPreview, parameters: parameters, target: UIPreviewTarget(container: window, center: center))
+        }
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+            animator: (any UIContextMenuInteractionAnimating)?
+        ) { parent.onPresentationChange(true) }
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+            animator: (any UIContextMenuInteractionAnimating)?
+        ) {
+            parent.onPresentationChange(false)
+            if let animator {
+                animator.addCompletion { [weak self] in self?.isPresentingMenu = false }
+            } else {
+                isPresentingMenu = false
+            }
+        }
+    }
+}

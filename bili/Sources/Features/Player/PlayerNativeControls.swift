@@ -1,14 +1,95 @@
+import Foundation
 import SwiftUI
 
+struct PlayerNativeControlMetrics: Equatable {
+    let controlHeight, progressControlHeight, sliderVisualScale, iconSize: CGFloat
+    let timeFont: Font
+    let stackSpacing, groupSpacing, controlSpacing, timeLabelWidth, qualityButtonMaxWidth: CGFloat
+    let qualityHorizontalPadding: CGFloat
+    var horizontalEdgeInset: CGFloat = 20
+    var maxChromeWidth: CGFloat? = nil
+    static let portrait = PlayerNativeControlMetrics(
+        controlHeight: 34, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
+        timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 8, timeLabelWidth: 108,
+        qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
+    static let livePortrait = PlayerNativeControlMetrics(
+        controlHeight: 36, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
+        timeFont: .caption.monospacedDigit(), stackSpacing: 7, groupSpacing: 12, controlSpacing: 8, timeLabelWidth: 104,
+        qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
+    static let landscape = PlayerNativeControlMetrics(
+        controlHeight: 40, progressControlHeight: 28, sliderVisualScale: 0.96, iconSize: 17,
+        timeFont: .caption.monospacedDigit(), stackSpacing: 8, groupSpacing: 14, controlSpacing: 10, timeLabelWidth: 96,
+        qualityButtonMaxWidth: 112, qualityHorizontalPadding: 11, horizontalEdgeInset: 28, maxChromeWidth: 960)
+    private static let mediumFullscreenFallback = PlayerNativeControlMetrics(
+        controlHeight: 38, progressControlHeight: 28, sliderVisualScale: 0.94, iconSize: 16,
+        timeFont: .caption.monospacedDigit(), stackSpacing: 8, groupSpacing: 14, controlSpacing: 8, timeLabelWidth: 112,
+        qualityButtonMaxWidth: 104, qualityHorizontalPadding: 10)
+    nonisolated static func adaptive(for containerSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass? = nil,
+        verticalSizeClass: UserInterfaceSizeClass? = nil, isFullscreen: Bool = false,
+        isLandscapeFullscreen: Bool = false, isLive: Bool = false) -> PlayerNativeControlMetrics {
+        let width = containerSize.width
+        guard width > 0 else {
+            if isLandscapeFullscreen || verticalSizeClass == .compact { return .landscape }
+            if isLive { return .livePortrait }
+            return isFullscreen ? .mediumFullscreenFallback : .portrait
+        }
+        let height = containerSize.height > 0 ? containerSize.height : 900
+        let adaptiveInset = AdaptiveLayoutPolicy.horizontalInset(
+            for: width, horizontalSizeClass: horizontalSizeClass, containerHeight: height, adaptiveEnabled: true)
+        if (width >= 1120 && (isFullscreen || isLandscapeFullscreen)) || (!isFullscreen && width >= 960) {
+            return PlayerNativeControlMetrics(
+                controlHeight: 44, progressControlHeight: 30, sliderVisualScale: 1.0, iconSize: 18,
+                timeFont: .footnote.monospacedDigit(), stackSpacing: 10, groupSpacing: 16, controlSpacing: 10,
+                timeLabelWidth: 104, qualityButtonMaxWidth: 104, qualityHorizontalPadding: 12,
+                horizontalEdgeInset: max(adaptiveInset, 32), maxChromeWidth: 960)
+        }
+        if isLandscapeFullscreen || verticalSizeClass == .compact {
+            return PlayerNativeControlMetrics(
+                controlHeight: 40, progressControlHeight: 28, sliderVisualScale: 0.96, iconSize: 17,
+                timeFont: .caption.monospacedDigit(), stackSpacing: 8, groupSpacing: 14, controlSpacing: 10,
+                timeLabelWidth: 96, qualityButtonMaxWidth: 112, qualityHorizontalPadding: 11,
+                horizontalEdgeInset: width >= 840 ? 28 : max(adaptiveInset, 20), maxChromeWidth: 960)
+        }
+        if isFullscreen || width >= 560 {
+            return PlayerNativeControlMetrics(
+                controlHeight: 38, progressControlHeight: 28, sliderVisualScale: 0.94, iconSize: 16,
+                timeFont: .caption.monospacedDigit(), stackSpacing: 8, groupSpacing: 14, controlSpacing: 8,
+                timeLabelWidth: 112, qualityButtonMaxWidth: 104, qualityHorizontalPadding: 10,
+                horizontalEdgeInset: adaptiveInset, maxChromeWidth: width >= 720 ? 880 : nil)
+        }
+        if width >= 414 {
+            return PlayerNativeControlMetrics(
+                controlHeight: isLive ? 36 : 34, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
+                timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 8,
+                timeLabelWidth: 108, qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
+        }
+        return PlayerNativeControlMetrics(
+            controlHeight: isLive ? 34 : 32, progressControlHeight: 24, sliderVisualScale: 0.86, iconSize: 14,
+            timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 6,
+            timeLabelWidth: 104, qualityButtonMaxWidth: 68, qualityHorizontalPadding: 8, horizontalEdgeInset: 16)
+    }
+    func sized(controlHeight: CGFloat, iconSize: CGFloat) -> PlayerNativeControlMetrics {
+        PlayerNativeControlMetrics(controlHeight: controlHeight, progressControlHeight: progressControlHeight,
+            sliderVisualScale: sliderVisualScale, iconSize: iconSize, timeFont: timeFont, stackSpacing: stackSpacing,
+            groupSpacing: groupSpacing, controlSpacing: controlSpacing, timeLabelWidth: timeLabelWidth,
+            qualityButtonMaxWidth: qualityButtonMaxWidth, qualityHorizontalPadding: qualityHorizontalPadding,
+            horizontalEdgeInset: horizontalEdgeInset, maxChromeWidth: maxChromeWidth)
+    }
+}
+
+private struct PlayerNativeControlMetricsKey: EnvironmentKey { static let defaultValue =
+    PlayerNativeControlMetrics.portrait }
 private struct PlayerBottomEdgeButtonRowInsetsKey: EnvironmentKey {
     static let defaultValue = EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16)
 }
-
 private struct PlayerScrubProgressOnlyActiveKey: EnvironmentKey { static let defaultValue = false }
-
 private struct PlayerShowsControlButtonRowKey: EnvironmentKey { static let defaultValue = true }
 
 extension EnvironmentValues {
+    var playerNativeControlMetrics: PlayerNativeControlMetrics {
+        get { self[PlayerNativeControlMetricsKey.self] }
+        set { self[PlayerNativeControlMetricsKey.self] = newValue }
+    }
     var playerBottomEdgeButtonRowInsets: EdgeInsets {
         get { self[PlayerBottomEdgeButtonRowInsetsKey.self] }
         set { self[PlayerBottomEdgeButtonRowInsetsKey.self] = newValue }
@@ -20,6 +101,209 @@ extension EnvironmentValues {
     var playerShowsControlButtonRow: Bool {
         get { self[PlayerShowsControlButtonRowKey.self] }
         set { self[PlayerShowsControlButtonRowKey.self] = newValue }
+    }
+}
+
+struct PlayerNativePlaybackControlsActions {
+    let onScrubStart: (Double) -> Void
+    let onScrubChanged: (Double) -> Void
+    let onScrubEnded: (Double) -> Void
+    let onScrubCancelled: () -> Void
+    let onTogglePlayback: () -> Void
+    let onToggleDanmaku: () -> Void
+    let onToggleFullscreen: () -> Void
+}
+
+struct BiliPlayerNativeControlsActionBuilder {
+    let viewModel: PlayerStateViewModel
+    let configuration: BiliPlayerViewConfiguration
+    let visibilityActions: BiliPlayerPlaybackControlsVisibilityActions
+    let seekPreviewModel: PlayerSeekPreviewModel
+    let seekPreviewAPI: BiliAPIClient?
+    let seekPreviewContext: PlayerSeekPreviewContext?
+    let holdCurrentFrameForSeek: () -> Void
+    let prepareUserSeekWarmup: (Double, Bool) -> Void
+    let resetPreparedScrubProgress: () -> Void
+    var isFullscreenActiveOverride: Bool? = nil
+    var actions: PlayerNativePlaybackControlsActions {
+        let resolvedDuration = { viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0 }
+        return PlayerNativePlaybackControlsActions(onScrubStart: { progress in
+                guard !viewModel.isTerminated else { return }
+                seekPreviewModel.beginScrub(
+                    api: seekPreviewAPI, context: seekPreviewContext, source: .nativeProgress, progress: progress,
+                    duration: resolvedDuration())
+                visibilityActions.markInteraction(keepsVisible: true)
+                prepareUserSeekWarmup(progress, true)
+                viewModel.beginUserScrubInteraction(source: .nativeProgress)
+            }, onScrubChanged: { progress in
+                guard !viewModel.isTerminated else { return }
+                seekPreviewModel.updateScrub(progress: progress, duration: resolvedDuration())
+                prepareUserSeekWarmup(progress, false)
+                viewModel.updateLiveScrubPreview(toProgress: progress)
+            }, onScrubEnded: { progress in
+                seekPreviewModel.endScrub()
+                guard !viewModel.isTerminated else {
+                    resetPreparedScrubProgress()
+                    return }
+                prepareUserSeekWarmup(progress, true)
+                holdCurrentFrameForSeek()
+                viewModel.seekAfterSliderCommit(to: progress)
+                resetPreparedScrubProgress()
+                visibilityActions.markInteraction()
+            }, onScrubCancelled: { seekPreviewModel.endScrub() }, onTogglePlayback: {
+                guard !viewModel.isTerminated else { return }
+                visibilityActions.markInteraction()
+                viewModel.togglePlayback()
+            }, onToggleDanmaku: {
+                guard !viewModel.isTerminated else { return }
+                if let onShow = configuration.onShowDanmakuSettings {
+                    visibilityActions.markInteraction(keepsVisible: true)
+                    onShow()
+                } else {
+                    visibilityActions.markInteraction()
+                    configuration.onToggleDanmaku?()
+                }
+            }, onToggleFullscreen: {
+                guard !viewModel.isTerminated else { return }
+                visibilityActions.markInteraction()
+                if isFullscreenActiveOverride ?? configuration.isFullscreenActive {
+                    configuration.onExitFullscreen?()
+                } else { configuration.onRequestFullscreen?() }
+            })
+    }
+}
+
+struct BiliPlayerNativeControlsHost: View {
+    @Environment(\.playerNativeControlMetrics) private var environmentControlMetrics
+    let context: BiliPlayerViewRenderContext
+    let renderState: BiliPlayerViewRenderState
+    var actions: PlayerNativePlaybackControlsActions?
+    var progressStyle: PlayerNativeProgressStyle = .standard
+    var isFullscreenActiveOverride: Bool? = nil
+    var usesEnvironmentControlMetrics = false
+    var body: some View {
+        let cfg = context.configuration
+        let resolvedActions = actions ?? BiliPlayerNativeControlsActionBuilder(
+                viewModel: context.viewModel, configuration: cfg, visibilityActions: renderState.visibilityActions,
+                seekPreviewModel: context.seekPreviewModel, seekPreviewAPI: context.seekPreviewAPI,
+                seekPreviewContext: context.seekPreviewContext,
+                    holdCurrentFrameForSeek: context.holdCurrentFrameForSeek,
+                prepareUserSeekWarmup: context.prepareUserSeekWarmup,
+                resetPreparedScrubProgress: context.resetPreparedScrubProgress,
+                isFullscreenActiveOverride: isFullscreenActiveOverride).actions
+        PlayerNativePlaybackControls(clock: context.viewModel.playbackClock,
+            metrics: usesEnvironmentControlMetrics ? environmentControlMetrics : renderState.controlMetrics,
+            layout: cfg.controlLayout, canSeek: context.surfaceState.canSeek, isPlaying: context.surfaceState.isPlaying,
+            isDanmakuEnabled: cfg.isDanmakuEnabled,
+            showsDanmakuButton: cfg.controlLayout.isLive && cfg.onShowDanmakuSettings != nil,
+            canToggleFullscreen: cfg.canToggleFullscreen,
+            isFullscreenActive: isFullscreenActiveOverride ?? cfg.isFullscreenActive,
+            controlsLeadingAccessory: cfg.controlsLeadingAccessory, controlsAccessory: cfg.controlsAccessory,
+            controlsCenterAccessory: cfg.controlsCenterAccessory, progressStyle: progressStyle,
+                actions: resolvedActions)
+    }
+}
+
+struct PlayerNativeGlassIconButton: View {
+    let systemName, accessibilityLabel: String
+    var accessibilityIdentifier: String? = nil
+    let metrics: PlayerNativeControlMetrics
+    let action: () -> Void
+    @ViewBuilder var body: some View {
+        let btn = Button(action: action) {
+            Image(systemName: systemName).font(.system(size: metrics.iconSize, weight: .semibold))
+                .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+        }.biliPlayerCompactGlassCircle(metrics: metrics).accessibilityLabel(accessibilityLabel)
+        if let accessibilityIdentifier { btn.accessibilityIdentifier(accessibilityIdentifier) } else { btn }
+    }
+}
+
+struct PlayerNativeTimeLabel: View {
+    @ObservedObject var clock: PlayerPlaybackClock
+    let metrics: PlayerNativeControlMetrics
+    private var currentText: String { BiliFormatters.duration(Int(clock.displayCurrentTime.rounded())) }
+    private var fullTimeText: String {
+        guard let duration = clock.duration, duration > 0 else { return "\(currentText) / --:--" }
+        return "\(currentText) / \(BiliFormatters.duration(Int(duration.rounded())))"
+    }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(fullTimeText)
+            Text(currentText)
+        }.font(metrics.timeFont).biliLiquidGlassForeground(shadowOpacity: 0.20).lineLimit(1).minimumScaleFactor(0.82)
+            .accessibilityLabel("播放时间 \(fullTimeText)")
+    }
+}
+
+struct PlayerNativeEdgeTimestampLabel: View {
+    enum Kind {
+        case current
+        case duration
+    }
+    @ObservedObject var clock: PlayerPlaybackClock
+    let metrics: PlayerNativeControlMetrics
+    let kind: Kind
+    let isEmphasized: Bool
+    private var displayText: String {
+        switch kind {
+        case .current: return BiliFormatters.duration(Int(clock.displayCurrentTime.rounded()))
+        case .duration: guard let duration = clock.duration, duration > 0 else { return "--:--" }
+            return BiliFormatters.duration(Int(duration.rounded()))
+        }
+    }
+    var body: some View {
+        Text(displayText).font(metrics.timeFont.weight(isEmphasized ? .semibold : .medium))
+            .foregroundStyle(Color.white.opacity(isEmphasized ? 1.0 : 0.88))
+            .shadow(color: .black.opacity(0.45), radius: 2, y: 1).lineLimit(1).fixedSize(horizontal: true,
+                vertical: false)
+            .allowsHitTesting(false).accessibilityLabel(kind == .current ? "当前时间 \(displayText)" : "总时长 \(displayText)")
+    }
+}
+
+struct PlayerNativeControlButtonRow: View {
+    let clock: PlayerPlaybackClock
+    let metrics: PlayerNativeControlMetrics
+    let layout: BiliPlayerControlLayout
+    let isPlaying, isDanmakuEnabled, showsDanmakuButton, canToggleFullscreen, isFullscreenActive: Bool
+    var controlsLeadingAccessory: AnyView? = nil
+    let controlsAccessory, controlsCenterAccessory: AnyView?
+    var hidesTimeLabel = false
+    let actions: PlayerNativePlaybackControlsActions
+    var body: some View {
+        ZStack {
+            HStack(spacing: metrics.controlSpacing) {
+                if layout.showsPlaybackToggle {
+                    PlayerNativeGlassIconButton(systemName: isPlaying ? "pause.fill" : "play.fill",
+                        accessibilityLabel: isPlaying ? "暂停" : "播放",
+                        accessibilityIdentifier: "ui.player.playback.toggle", metrics: metrics,
+                        action: actions.onTogglePlayback)
+                }
+                if let controlsLeadingAccessory { controlsLeadingAccessory.frame(height: metrics.controlHeight) }
+                if layout.showsTimeLabel && !hidesTimeLabel {
+                    PlayerNativeTimeLabel(clock: clock, metrics: metrics)
+                        .frame(width: metrics.timeLabelWidth, height: metrics.controlHeight)
+                        .biliPlayerClearGlass(interactive: false, in: Capsule(), isEnabled: true)
+                }
+                if layout.isLive, let controlsAccessory { controlsAccessory.frame(height: metrics.controlHeight) }
+                Spacer(minLength: 0)
+                if !layout.isLive, let controlsAccessory { controlsAccessory.frame(height: metrics.controlHeight) }
+                if showsDanmakuButton {
+                    PlayerNativeGlassIconButton(
+                        systemName: layout.isLive ? "gear" : (isDanmakuEnabled ? "text.bubble.fill" : "text.bubble"),
+                        accessibilityLabel: layout.isLive ? "直播播放设置" : "弹幕设置",
+                        accessibilityIdentifier: "ui.player.danmaku.toggle", metrics: metrics,
+                        action: actions.onToggleDanmaku)
+                }
+                if canToggleFullscreen {
+                    PlayerNativeGlassIconButton(systemName: isFullscreenActive
+                            ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                        accessibilityLabel: isFullscreenActive ? "退出全屏" : "全屏",
+                        accessibilityIdentifier: "ui.player.fullscreen.toggle", metrics: metrics,
+                        action: actions.onToggleFullscreen)
+                }
+            }
+            if let controlsCenterAccessory { controlsCenterAccessory.frame(height: metrics.controlHeight) }
+        }.frame(maxWidth: .infinity).frame(height: metrics.controlHeight)
     }
 }
 
@@ -36,7 +320,28 @@ struct PlayerNativePlaybackControls: View {
     let progressStyle: PlayerNativeProgressStyle
     let actions: PlayerNativePlaybackControlsActions
     private var showsControlButtonRow: Bool { showsControlButtonRowEnvironment && !isScrubProgressOnlyActive }
+    private var progressSection: some View {
+        let height = progressStyle.usesEdgeToEdgeBottomAlignment
+            ? PlayerNativeProgressSlider.bottomEdgeLayoutHeight : metrics.progressControlHeight
+        return PlayerNativeProgressSlider(
+            clock: clock, canSeek: canSeek, sliderVisualScale: metrics.sliderVisualScale, style: progressStyle,
+            onScrubStart: actions.onScrubStart, onScrubChanged: actions.onScrubChanged,
+            onScrubEnded: actions.onScrubEnded, onScrubCancelled: actions.onScrubCancelled
+        ).frame(maxWidth: .infinity).frame(height: height)
+            .anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
+            .accessibilityIdentifier("ui.player.progress").id(ObjectIdentifier(clock))
+    }
+    private func buttonRow(hidesTimeLabel: Bool) -> some View {
+        PlayerNativeControlButtonRow(
+            clock: clock, metrics: metrics, layout: layout, isPlaying: isPlaying, isDanmakuEnabled: isDanmakuEnabled,
+            showsDanmakuButton: showsDanmakuButton, canToggleFullscreen: canToggleFullscreen,
+            isFullscreenActive: isFullscreenActive, controlsLeadingAccessory: controlsLeadingAccessory,
+            controlsAccessory: controlsAccessory, controlsCenterAccessory: controlsCenterAccessory,
+            hidesTimeLabel: hidesTimeLabel, actions: actions)
+    }
     var body: some View {
+        let placeholderRow = Color.clear.frame(maxWidth: .infinity).frame(height: metrics.controlHeight)
+            .allowsHitTesting(false)
         Group {
             if progressStyle.usesEdgeToEdgeBottomAlignment {
                 VStack(spacing: 2) {
@@ -44,72 +349,269 @@ struct PlayerNativePlaybackControls: View {
                         HStack(spacing: 10) {
                             PlayerNativeEdgeTimestampLabel(
                                 clock: clock, metrics: metrics, kind: .current, isEmphasized: isScrubProgressOnlyActive)
-                            PlayerNativeProgressSection(
-                                metrics: metrics, clock: clock, canSeek: canSeek,
-                                sliderVisualScale: metrics.sliderVisualScale, style: progressStyle,
-                                reportsBoundsPreference: true, onScrubStart: actions.onScrubStart,
-                                onScrubChanged: actions.onScrubChanged, onScrubEnded: actions.onScrubEnded,
-                                onScrubCancelled: actions.onScrubCancelled
-                            ).id(ObjectIdentifier(clock))
+                            progressSection
                             PlayerNativeEdgeTimestampLabel(
-                                clock: clock, metrics: metrics, kind: .duration, isEmphasized: isScrubProgressOnlyActive
-                            )
+                                clock: clock, metrics: metrics, kind: .duration,
+                                    isEmphasized: isScrubProgressOnlyActive)
                         }.frame(maxWidth: .infinity)
                     }
                     if showsControlButtonRow {
-                        GlassEffectContainer(spacing: metrics.groupSpacing) {
-                            PlayerNativeControlButtonRow(
-                                clock: clock, metrics: metrics, layout: layout, isPlaying: isPlaying,
-                                isDanmakuEnabled: isDanmakuEnabled, showsDanmakuButton: showsDanmakuButton,
-                                canToggleFullscreen: canToggleFullscreen, isFullscreenActive: isFullscreenActive,
-                                controlsLeadingAccessory: controlsLeadingAccessory,
-                                controlsAccessory: controlsAccessory, controlsCenterAccessory: controlsCenterAccessory,
-                                hidesTimeLabel: layout.showsProgress, actions: actions)
-                        }.modifier(PlayerProgressBoundsFallbackModifier(isEnabled: !layout.showsProgress))
-                    } else {
-                        Color.clear.frame(maxWidth: .infinity).frame(height: metrics.controlHeight).allowsHitTesting(
-                            false)
-                    }
+                        let container = GlassEffectContainer(spacing: metrics.groupSpacing) {
+                            buttonRow(hidesTimeLabel: layout.showsProgress)
+                        }
+                        if !layout.showsProgress {
+                            container.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self,
+                                value: .bounds) { $0 }
+                        } else { container }
+                    } else { placeholderRow }
                 }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.leading, bottomEdgeButtonRowInsets.leading).padding(
-                        .trailing, bottomEdgeButtonRowInsets.trailing
-                    ).padding(.bottom, bottomEdgeButtonRowInsets.bottom).frame(maxWidth: .infinity)
+                    .padding(.leading, bottomEdgeButtonRowInsets.leading)
+                    .padding(.trailing, bottomEdgeButtonRowInsets.trailing)
+                    .padding(.bottom, bottomEdgeButtonRowInsets.bottom).frame(maxWidth: .infinity)
             } else {
                 GlassEffectContainer(spacing: metrics.groupSpacing) {
                     VStack(spacing: metrics.stackSpacing) {
-                        if layout.showsProgress {
-                            PlayerNativeProgressSection(
-                                metrics: metrics, clock: clock, canSeek: canSeek,
-                                sliderVisualScale: metrics.sliderVisualScale, style: progressStyle,
-                                onScrubStart: actions.onScrubStart, onScrubChanged: actions.onScrubChanged,
-                                onScrubEnded: actions.onScrubEnded, onScrubCancelled: actions.onScrubCancelled
-                            ).id(ObjectIdentifier(clock))
-                        }
-                        if showsControlButtonRow {
-                            PlayerNativeControlButtonRow(
-                                clock: clock, metrics: metrics, layout: layout, isPlaying: isPlaying,
-                                isDanmakuEnabled: isDanmakuEnabled, showsDanmakuButton: showsDanmakuButton,
-                                canToggleFullscreen: canToggleFullscreen, isFullscreenActive: isFullscreenActive,
-                                controlsLeadingAccessory: controlsLeadingAccessory,
-                                controlsAccessory: controlsAccessory, controlsCenterAccessory: controlsCenterAccessory,
-                                actions: actions)
-                        } else {
-                            Color.clear.frame(maxWidth: .infinity).frame(height: metrics.controlHeight)
-                                .allowsHitTesting(false)
-                        }
-                    }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(
-                        maxWidth: .infinity, alignment: .center)
+                        if layout.showsProgress { progressSection }
+                        if showsControlButtonRow { buttonRow(hidesTimeLabel: false) } else { placeholderRow }
+                    }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity,
+                        alignment: .center)
                 }
             }
         }.frame(maxWidth: .infinity).biliLiquidGlassForeground(shadowOpacity: 0.20).controlSize(.mini)
     }
 }
 
-private struct PlayerProgressBoundsFallbackModifier: ViewModifier {
+enum PlayerNativeProgressScrubCalculator {
+    static let halfSpeedLiftThreshold: CGFloat = 32
+    static let quarterSpeedLiftThreshold: CGFloat = 64
+    static func progress(locationX: CGFloat, width: CGFloat) -> Double {
+        width > 0 ? min(max(Double(locationX / width), 0), 1) : 0
+    }
+    static func fineScrubScale(verticalLift: CGFloat) -> Double {
+        if verticalLift >= quarterSpeedLiftThreshold { return 0.25 }
+        return verticalLift >= halfSpeedLiftThreshold ? 0.5 : 1.0
+    }
+    static func adjustedProgress(
+        anchorProgress: Double, anchorX: CGFloat, currentX: CGFloat, width: CGFloat, scale: Double) -> Double {
+        guard width > 0 else { return 0 }
+        return min(max(anchorProgress + Double((currentX - anchorX) / width) * scale, 0), 1)
+    }
+}
+
+private struct PlayerNativeProgressScrubbingState {
+    var editingProgress = 0.0
+    var isEditing = false
+    var hasReportedScrubStart = false
+    private var lastReportedChangeProgress: Double?
+    mutating func beginScrub(at progress: Double, canSeek: Bool, onScrubStart: (Double) -> Void) {
+        guard canSeek else { return }
+        let clamped = min(max(progress, 0), 1)
+        isEditing = true
+        editingProgress = clamped
+        guard !hasReportedScrubStart else { return }
+        hasReportedScrubStart = true
+        lastReportedChangeProgress = nil
+        onScrubStart(clamped)
+    }
+    mutating func finishScrub(at progress: Double, canSeek: Bool, onScrubEnded: (Double) -> Void) {
+        guard canSeek else { return }
+        let clamped = min(max(progress, 0), 1)
+        editingProgress = clamped
+        reset()
+        onScrubEnded(clamped)
+    }
+    mutating func shouldReportChange(at progress: Double, minimumDelta: Double) -> Bool {
+        let clamped = min(max(progress, 0), 1)
+        if let last = lastReportedChangeProgress, abs(clamped - last) < minimumDelta { return false }
+        lastReportedChangeProgress = clamped
+        return true
+    }
+    mutating func reset() {
+        hasReportedScrubStart = false
+        isEditing = false
+        lastReportedChangeProgress = nil
+    }
+}
+
+private struct PlayerNativeProgressGestureCaptureLayer: View {
+    private struct FineScrubSession {
+        var anchorProgress: Double
+        var anchorX, startY: CGFloat
+        var scale: Double
+    }
     let isEnabled: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if isEnabled {
-            content.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
-        } else { content }
+    var verticalHitPadding: CGFloat = -8
+    var usesFineScrubbing = false
+    let onScrubChanged: (Double) -> Void
+    let onScrubEnded: (Double) -> Void
+    @State private var activeFineScrubSession: FineScrubSession?
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    if isEnabled { onScrubChanged(resolvedScrubChangedProgress(for: value, width: proxy.size.width)) }
+                }.onEnded { value in
+                    if isEnabled {
+                        onScrubEnded(resolvedScrubEndedProgress(for: value, width: proxy.size.width))
+                    } else { activeFineScrubSession = nil }
+                }).allowsHitTesting(isEnabled)
+        }.padding(.vertical, verticalHitPadding)
+            .onChange(of: isEnabled) { _, enabled in if !enabled { activeFineScrubSession = nil } }
+            .onDisappear { activeFineScrubSession = nil }
+    }
+    private func resolvedScrubChangedProgress(for value: DragGesture.Value, width: CGFloat) -> Double {
+        guard usesFineScrubbing else {
+            return PlayerNativeProgressScrubCalculator.progress(locationX: value.location.x, width: width)
+        }
+        var session = activeFineScrubSession
+            ?? FineScrubSession(anchorProgress: PlayerNativeProgressScrubCalculator.progress(
+                    locationX: value.startLocation.x, width: width),
+                anchorX: value.startLocation.x, startY: value.startLocation.y, scale: 1.0)
+        let newScale = PlayerNativeProgressScrubCalculator.fineScrubScale(
+            verticalLift: max(0, session.startY - value.location.y))
+        let current = PlayerNativeProgressScrubCalculator.adjustedProgress(
+            anchorProgress: session.anchorProgress, anchorX: session.anchorX, currentX: value.location.x, width: width,
+            scale: session.scale)
+        if newScale != session.scale {
+            session.anchorProgress = current
+            session.anchorX = value.location.x
+            session.scale = newScale
+            Haptics.light()
+        }
+        activeFineScrubSession = session
+        return current
+    }
+    private func resolvedScrubEndedProgress(for value: DragGesture.Value, width: CGFloat) -> Double {
+        defer { activeFineScrubSession = nil }
+        guard usesFineScrubbing, let session = activeFineScrubSession else {
+            return PlayerNativeProgressScrubCalculator.progress(locationX: value.location.x, width: width)
+        }
+        return PlayerNativeProgressScrubCalculator.adjustedProgress(
+            anchorProgress: session.anchorProgress, anchorX: session.anchorX, currentX: value.location.x, width: width,
+            scale: session.scale)
+    }
+}
+
+enum PlayerNativeProgressStyle: Equatable {
+    case standard
+    case telegram
+    case bottomEdgeHairline
+    var usesEdgeToEdgeBottomAlignment: Bool { self == .bottomEdgeHairline }
+}
+
+struct PlayerNativeProgressSlider: View {
+    static let bottomEdgeIdleTrackHeight: CGFloat = 8.0
+    static let bottomEdgeEditingTrackHeight: CGFloat = 13.0
+    static let bottomEdgeLayoutHeight: CGFloat = 28.0
+    static let bottomEdgeHitHeight: CGFloat = 44.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.playerScrubProgressOnlyActive) private var isExternallyScrubbing
+    @ObservedObject var clock: PlayerPlaybackClock
+    let canSeek: Bool
+    let sliderVisualScale: CGFloat
+    let style: PlayerNativeProgressStyle
+    let onScrubStart: (Double) -> Void
+    let onScrubChanged: (Double) -> Void
+    let onScrubEnded: (Double) -> Void
+    let onScrubCancelled: () -> Void
+    @State private var scrubbingState = PlayerNativeProgressScrubbingState()
+    @State private var hasDeliveredScrubStart = false
+    private var isVisuallyEditing: Bool { scrubbingState.isEditing || isExternallyScrubbing }
+    private var effectiveCanSeek: Bool { canSeek && (clock.duration ?? 0) > 0 }
+    private var displayProgress: Double {
+        min(max(scrubbingState.isEditing ? scrubbingState.editingProgress : clock.displayProgress, 0), 1)
+    }
+    private var trackHeight: CGFloat {
+        Self.resolvedTrackHeight(for: style, isEditing: isVisuallyEditing, sliderVisualScale: sliderVisualScale)
+    }
+    private var thumbDiameter: CGFloat { 16 * min(max(sliderVisualScale / 0.82, 1), 1.15) }
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                progressTrack(width: proxy.size.width)
+                if style == .standard {
+                    Circle().fill(.white.opacity(0.16)).frame(width: thumbDiameter, height: thumbDiameter)
+                        .overlay { Circle().stroke(.white.opacity(0.62), lineWidth: 0.5) }
+                        .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
+                        .biliPlayerClearGlass(interactive: false, in: Circle()).offset(x: Self.thumbLeadingOffset(
+                                progress: displayProgress, width: proxy.size.width, thumbDiameter: thumbDiameter)
+                        ).opacity(scrubbingState.isEditing ? 1 : 0.001).allowsHitTesting(false)
+                }
+                PlayerNativeProgressGestureCaptureLayer(isEnabled: effectiveCanSeek,
+                    verticalHitPadding: style.usesEdgeToEdgeBottomAlignment
+                        ? -max((Self.bottomEdgeHitHeight - Self.bottomEdgeLayoutHeight) / 2, 0) : -8,
+                    usesFineScrubbing: style.usesEdgeToEdgeBottomAlignment,
+                    onScrubChanged: { updateScrub(at: $0) }, onScrubEnded: { finishScrub(at: $0) })
+            }.frame(width: proxy.size.width, height: proxy.size.height)
+        }.disabled(!effectiveCanSeek).onChange(of: effectiveCanSeek) { _, canSeek in
+                if !canSeek {
+                    hasDeliveredScrubStart = false
+                    if scrubbingState.isEditing { onScrubCancelled() }
+                    scrubbingState.reset()
+                }
+            }.onDisappear { hasDeliveredScrubStart = false }
+            .transaction { transaction in if !style.usesEdgeToEdgeBottomAlignment { transaction.animation = nil } }
+            .accessibilityLabel("播放进度").accessibilityValue("\(Int((displayProgress * 100).rounded()))%")
+    }
+    @ViewBuilder private func progressTrack(width: CGFloat) -> some View {
+        if style == .bottomEdgeHairline {
+            let isEditing = isVisuallyEditing
+            let height = trackHeight
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(isEditing ? 0.34 : 0.28))
+                Capsule().fill(Color.white.opacity(isEditing ? 1.0 : 0.96))
+                    .frame(width: max(0, width * CGFloat(displayProgress)), height: height)
+                    .animation(nil, value: displayProgress)
+            }.frame(width: width, height: height, alignment: .leading).clipShape(Capsule())
+                .biliPlayerClearGlass(interactive: isEditing, in: Capsule())
+                .overlay { Capsule().stroke(Color.white.opacity(isEditing ? 0.48 : 0.24), lineWidth: 0.5) }
+                .shadow(color: Color.black.opacity(isEditing ? 0.30 : 0.20), radius: isEditing ? 6 : 2, y: isEditing ? 2
+                    : 1)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isEditing).allowsHitTesting(false)
+        } else {
+            ZStack(alignment: .leading) {
+                Capsule().fill(style == .telegram ? Color.clear : Color.white.opacity(0.28))
+                    .frame(width: width, height: trackHeight)
+                if style == .telegram {
+                    Rectangle().fill(.white).frame(width: width * CGFloat(displayProgress), height: trackHeight)
+                } else {
+                    Capsule().fill(.white.opacity(0.96))
+                        .frame(width: width * CGFloat(displayProgress), height: trackHeight)
+                }
+            }.frame(width: width, height: trackHeight).clipShape(Capsule())
+                .biliPlayerClearGlass(interactive: isVisuallyEditing, in: Capsule(), isEnabled: style == .telegram)
+                .allowsHitTesting(false)
+        }
+    }
+    static func resolvedTrackHeight(for style: PlayerNativeProgressStyle, isEditing: Bool, sliderVisualScale: CGFloat
+    ) -> CGFloat {
+        switch style {
+        case .bottomEdgeHairline: isEditing ? bottomEdgeEditingTrackHeight : bottomEdgeIdleTrackHeight
+        case .telegram: isEditing ? 10 : 8
+        case .standard: max(2, 2.5 * sliderVisualScale)
+        }
+    }
+    static func thumbLeadingOffset(progress: Double, width: CGFloat, thumbDiameter: CGFloat) -> CGFloat {
+        guard width > 0, thumbDiameter > 0 else { return 0 }
+        let proposed = width * CGFloat(min(max(progress, 0), 1)) - thumbDiameter / 2
+        return min(max(proposed, 0), max(width - thumbDiameter, 0))
+    }
+    private func updateScrub(at progress: Double) {
+        var didBegin = false
+        scrubbingState.beginScrub(at: progress, canSeek: effectiveCanSeek, onScrubStart: { startProgress in
+                didBegin = true
+                if style.usesEdgeToEdgeBottomAlignment { Haptics.light() }
+                onScrubStart(startProgress)
+                hasDeliveredScrubStart = true
+            })
+        if !didBegin, hasDeliveredScrubStart, scrubbingState.shouldReportChange(at: progress, minimumDelta: 0.001) {
+            onScrubChanged(progress)
+        }
+    }
+    private func finishScrub(at progress: Double) {
+        let shouldHaptic = style.usesEdgeToEdgeBottomAlignment && scrubbingState.isEditing && effectiveCanSeek
+        if scrubbingState.isEditing, !hasDeliveredScrubStart { onScrubStart(scrubbingState.editingProgress) }
+        hasDeliveredScrubStart = false
+        scrubbingState.finishScrub(at: progress, canSeek: effectiveCanSeek, onScrubEnded: onScrubEnded)
+        if shouldHaptic { Haptics.light() }
     }
 }

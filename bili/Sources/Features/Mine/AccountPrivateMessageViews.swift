@@ -3,6 +3,251 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+nonisolated enum NativePrivateMessageTimeline {
+    struct Entry: Identifiable {
+        let message: AccountPrivateMessage
+        let showsTimestamp, startsSenderGroup: Bool
+        var id: Int { message.id }
+    }
+    static func entries(_ messages: [AccountPrivateMessage], calendar: Calendar = .current) -> [Entry] {
+        messages.enumerated().map { index, message in
+            let previous = index > 0 ? messages[index - 1] : nil
+            let showsTimestamp: Bool =
+                if let timestamp = message.timestamp {
+                    if let previousTimestamp = previous?.timestamp {
+                        !calendar.isDate(timestamp, inSameDayAs: previousTimestamp)
+                            || timestamp.timeIntervalSince(previousTimestamp) >= 300
+                    } else {
+                        true
+                    }
+                } else { false }
+            return Entry(
+                message: message, showsTimestamp: showsTimestamp,
+                startsSenderGroup: previous?.senderID != message.senderID || showsTimestamp)
+        }
+    }
+}
+
+struct NativePrivateMessageHeader: View {
+    let actor: AccountMessageActor
+    var body: some View {
+        HStack(spacing: 6) {
+            AvatarRemoteImage(urlString: actor.avatarURLString, pixelSize: 128) {
+                Image(systemName: "person.crop.circle.fill").resizable().scaledToFit().foregroundStyle(.secondary)
+            }.frame(width: 44, height: 44).fixedSize().clipShape(Circle()).accessibilityHidden(true)
+            Text(actor.name).font(.caption.weight(.semibold)).lineLimit(1)
+        }.frame(maxWidth: 200, minHeight: 44, maxHeight: 44).accessibilityIdentifier("privateMessage.header")
+            .accessibilityElement(children: .combine).accessibilityLabel("与\(actor.name)的私信")
+    }
+}
+
+struct NativePrivateMessageComposer: View {
+    @Binding var text: String
+    let focus: FocusState<Bool>.Binding
+    let isSending, isSendingImage, hasEmotes: Bool
+    let showPhotos: () -> Void
+    let showEmotes: () -> Void
+    let send: () -> Void
+    @Environment(\.appThemeTintColor) private var tint
+    private var isBusy: Bool { isSending || isSendingImage }
+    private var baseControlHeight: CGFloat { focus.wrappedValue ? 44 : 48 }
+    var body: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(alignment: .bottom, spacing: 10) {
+                Menu {
+                    Button("照片", systemImage: "photo", action: showPhotos)
+                    Button("B站表情", systemImage: "face.smiling", action: showEmotes).disabled(!hasEmotes)
+                } label: {
+                    Group {
+                        if isSendingImage {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "plus").font(.title3.weight(.medium))
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.buttonStyle(.plain).frame(width: baseControlHeight, height: baseControlHeight).foregroundStyle(tint)
+                    .glassEffect(.regular.interactive(), in: Circle()).disabled(isBusy).accessibilityLabel("添加附件")
+                    .accessibilityIdentifier("privateMessage.attachments")
+                HStack(alignment: .bottom, spacing: 2) {
+                    TextField("私信", text: $text, axis: .vertical).lineLimit(1...5).appTypography(
+                        .messageBody, fallback: .body
+                    ).textFieldStyle(.plain).focused(focus).submitLabel(.return).padding(.leading, 14).padding(
+                        .vertical, 11
+                    ).frame(minHeight: baseControlHeight).disabled(isBusy).accessibilityLabel("私信内容")
+                        .accessibilityIdentifier("privateMessage.composer")
+                    Button(action: send) {
+                        Group {
+                            if isSending {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+                            }
+                        }.frame(width: 44, height: baseControlHeight)
+                    }.buttonStyle(.plain).foregroundStyle(tint).disabled(
+                        isBusy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ).accessibilityLabel("发送私信").accessibilityIdentifier("privateMessage.send")
+                }.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24)).accessibilityElement(
+                    children: .contain
+                ).accessibilityIdentifier("privateMessage.inputContainer")
+            }
+        }
+    }
+}
+
+struct NativePrivateMessageComposerPresentation<Content: View>: View {
+    let onDismiss: () -> Void
+    @ViewBuilder let content: (FocusState<Bool>.Binding) -> Content
+    @FocusState private var isFocused: Bool
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onDismiss).frame(
+                maxWidth: .infinity, maxHeight: .infinity)
+            content($isFocused).padding(.horizontal, 20).padding(.vertical, 12)
+        }.task { isFocused = true }
+    }
+}
+
+@MainActor enum PrivateMessageTextLayout {
+    static func attributedText(text: String, inlineEmotes: [String: BiliInlineEmote], font: UIFont)
+        -> NSAttributedString
+    {
+        BiliEmoteRenderInput(
+            content: nil, inlineEmotes: inlineEmotes, plainText: text, baseFont: font, textColor: .label,
+            accentColor: .systemBlue, leadingName: nil, leadingNameColor: .label, leadingNameFont: nil,
+            emoteSize: 21 * font.pointSize / AppTypography.Role.messageBody.pointSize, lineLimit: nil, lineSpacing: 0
+        ).render().attributedString
+    }
+    static func width(text: String, inlineEmotes: [String: BiliInlineEmote], font: UIFont, maximumWidth: CGFloat)
+        -> CGFloat
+    {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.attributedText = attributedText(text: text, inlineEmotes: inlineEmotes, font: font)
+        let size = label.sizeThatFits(CGSize(width: maximumWidth, height: .greatestFiniteMagnitude))
+        return min(max(ceil(size.width), 12), maximumWidth)
+    }
+}
+
+struct PrivateMessageScrollGesturePriority: UIViewRepresentable {
+    #if DEBUG
+        static var refreshPresentationSuspensions = 0
+        static var refreshActionSubmissions = 0
+    #endif
+    func makeUIView(context: Context) -> ProbeView { ProbeView() }
+    func updateUIView(_ uiView: ProbeView, context: Context) { uiView.prioritizeNavigationGestures() }
+    static func dismantleUIView(_ uiView: ProbeView, coordinator: ()) { uiView.stopObservingNavigationGestures() }
+    final class RefreshPresentationLease {
+        private weak var control: UIRefreshControl?
+        private var previousAlpha: CGFloat = 1
+        func suspend(_ refreshControl: UIRefreshControl?) {
+            guard let refreshControl else { return }
+            if control !== refreshControl {
+                restore()
+                control = refreshControl
+                previousAlpha = refreshControl.alpha
+            }
+            refreshControl.alpha = 0
+        }
+        func restore() {
+            control?.alpha = previousAlpha
+            control = nil
+        }
+    }
+    final class ProbeView: UIView {
+        private weak var configuredScrollView: UIScrollView?
+        private weak var navigation: UINavigationController?
+        private var observedGestures = [UIGestureRecognizer]()
+        private let refreshPresentation = RefreshPresentationLease()
+        private var isNavigatingBack = false
+        private var awaitsTransitionCompletion = false
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { stopObservingNavigationGestures() } else { prioritizeNavigationGestures() }
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            prioritizeNavigationGestures()
+        }
+        func prioritizeNavigationGestures() {
+            var ancestor = superview
+            while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+            guard let scrollView = ancestor as? UIScrollView else { return }
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let controller = current as? UIViewController, let navigation = controller.navigationController {
+                    if configuredScrollView !== scrollView || self.navigation !== navigation {
+                        stopObservingNavigationGestures()
+                        configuredScrollView = scrollView
+                        self.navigation = navigation
+                    }
+                    for gesture in [
+                        navigation.interactivePopGestureRecognizer, navigation.interactiveContentPopGestureRecognizer,
+                    ].compactMap({ $0 }) {
+                        guard !observedGestures.contains(where: { $0 === gesture }) else { continue }
+                        scrollView.panGestureRecognizer.require(toFail: gesture)
+                        gesture.addTarget(self, action: #selector(backGestureChanged(_:)))
+                        observedGestures.append(gesture)
+                    }
+                    if isNavigatingBack { refreshPresentation.suspend(scrollView.refreshControl) }
+                    return
+                }
+                responder = current.next
+            }
+        }
+        @objc private func backGestureChanged(_ gesture: UIGestureRecognizer) {
+            switch gesture.state {
+            case .began, .changed:
+                #if DEBUG
+                    if !isNavigatingBack, configuredScrollView?.refreshControl != nil,
+                        ProcessInfo.processInfo.arguments.contains("--private-message-navigation-chain")
+                    {
+                        Self.recordRefreshSuspension()
+                    }
+                #endif
+                isNavigatingBack = true
+                refreshPresentation.suspend(configuredScrollView?.refreshControl)
+                restoreAfterTransition()
+            case .ended, .cancelled, .failed:
+                guard isNavigatingBack else { return }
+                guard !observedGestures.contains(where: { $0.state == .began || $0.state == .changed }) else { return }
+                if !restoreAfterTransition() && !awaitsTransitionCompletion { finishNavigationTransition() }
+            default: break
+            }
+        }
+        #if DEBUG
+            private static func recordRefreshSuspension() {
+                PrivateMessageScrollGesturePriority.refreshPresentationSuspensions += 1
+            }
+        #endif
+        @discardableResult private func restoreAfterTransition() -> Bool {
+            if awaitsTransitionCompletion { return true }
+            guard let transition = navigation?.transitionCoordinator else { return false }
+            awaitsTransitionCompletion = transition.animate(alongsideTransition: nil) { [weak self] _ in
+                self?.finishNavigationTransition()
+            }
+            return awaitsTransitionCompletion
+        }
+        private func finishNavigationTransition() {
+            refreshPresentation.restore()
+            isNavigatingBack = false
+            awaitsTransitionCompletion = false
+        }
+        func stopObservingNavigationGestures() {
+            for gesture in observedGestures { gesture.removeTarget(self, action: #selector(backGestureChanged(_:))) }
+            observedGestures.removeAll()
+            configuredScrollView = nil
+            navigation = nil
+            finishNavigationTransition()
+        }
+    }
+}
+
 struct AccountPrivateMessageSessionsView: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     @State private var sessions: [AccountPrivateMessageSession] = []
@@ -21,7 +266,9 @@ struct AccountPrivateMessageSessionsView: View {
                         Spacer(minLength: 8)
                         Button("重试") { Task { await load() } }.buttonStyle(.bordered).controlSize(.small)
                     }
-                } footer: { Text(message) }
+                } footer: {
+                    Text(message)
+                }
             }
             Section {
                 ForEach(filteredSessions) { session in
@@ -49,7 +296,9 @@ struct AccountPrivateMessageSessionsView: View {
                         }
                         Button(role: .destructive) {
                             pendingRemoval = session
-                        } label: { Label("删除会话", systemImage: "trash") }
+                        } label: {
+                            Label("删除会话", systemImage: "trash")
+                        }
                     }.listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 }
             }
@@ -65,7 +314,7 @@ struct AccountPrivateMessageSessionsView: View {
                                 Task { await markAllRead() }
                             } label: {
                                 Label("全部已读", systemImage: "checkmark.circle")
-                            }.disabled(!hasUnreadSessions || state.isLoading)
+                            }.disabled(!sessions.contains(where: { $0.unreadCount > 0 }) || state.isLoading)
                             Button {
                                 Task { await load() }
                             } label: {
@@ -76,10 +325,7 @@ struct AccountPrivateMessageSessionsView: View {
                         }.accessibilityLabel("私信操作")
                     }
                 }
-            }.task {
-                guard state == .idle else { return }
-                await load()
-            }.refreshable { await load() }.confirmationDialog(
+            }.task { if state == .idle { await load() } }.refreshable { await load() }.confirmationDialog(
                 "删除与该用户的会话？",
                 isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
                 titleVisibility: .visible
@@ -98,7 +344,9 @@ struct AccountPrivateMessageSessionsView: View {
                 isPresented: Binding(get: { actionErrorMessage != nil }, set: { if !$0 { actionErrorMessage = nil } })
             ) {
                 Button("好") { actionErrorMessage = nil }
-            } message: { Text(actionErrorMessage ?? "请稍后重试") }
+            } message: {
+                Text(actionErrorMessage ?? "请稍后重试")
+            }
     }
     @ViewBuilder private var sessionListOverlay: some View {
         if sessions.isEmpty {
@@ -114,7 +362,9 @@ struct AccountPrivateMessageSessionsView: View {
                 }
             case .idle, .loaded: ContentUnavailableView("暂时没有私信", systemImage: "bubble.left.and.bubble.right")
             }
-        } else if filteredSessions.isEmpty { ContentUnavailableView.search(text: searchText) }
+        } else if filteredSessions.isEmpty {
+            ContentUnavailableView.search(text: searchText)
+        }
     }
     private func load() async {
         guard !state.isLoading, !isMarkingAllRead else { return }
@@ -129,8 +379,7 @@ struct AccountPrivateMessageSessionsView: View {
         }
     }
     private func markRead(_ talkerID: Int) {
-        guard let index = sessions.firstIndex(where: { $0.talkerID == talkerID }) else { return }
-        sessions[index].unreadCount = 0
+        if let index = sessions.firstIndex(where: { $0.talkerID == talkerID }) { sessions[index].unreadCount = 0 }
     }
     private func markAllRead() async {
         guard !isMarkingAllRead else { return }
@@ -181,15 +430,19 @@ struct AccountPrivateMessageSessionsView: View {
             try await viewModel.setPrivateMessageSessionPinned(talkerID: session.talkerID, pinned: pinned)
             guard let index = sessions.firstIndex(where: { $0.talkerID == session.talkerID }) else { return }
             sessions[index].isPinned = pinned
-            sortSessions()
+            sessions.sort {
+                $0.isPinned != $1.isPinned
+                    ? $0.isPinned : ($0.timestamp ?? .distantPast) > ($1.timestamp ?? .distantPast)
+            }
         }
     }
     private func toggleMuted(_ session: AccountPrivateMessageSession) async {
         await mutate(session) {
             let muted = !session.isMuted
             try await viewModel.setPrivateMessageSessionMuted(talkerID: session.talkerID, muted: muted)
-            guard let index = sessions.firstIndex(where: { $0.talkerID == session.talkerID }) else { return }
-            sessions[index].isMuted = muted
+            if let index = sessions.firstIndex(where: { $0.talkerID == session.talkerID }) {
+                sessions[index].isMuted = muted
+            }
         }
     }
     private func remove(_ session: AccountPrivateMessageSession) async {
@@ -206,20 +459,13 @@ struct AccountPrivateMessageSessionsView: View {
             actionErrorMessage = error.localizedDescription
         }
     }
-    private func sortSessions() {
-        sessions.sort {
-            if $0.isPinned != $1.isPinned { return $0.isPinned }
-            return ($0.timestamp ?? .distantPast) > ($1.timestamp ?? .distantPast)
-        }
-    }
-    private var hasUnreadSessions: Bool { sessions.contains { $0.unreadCount > 0 } }
     private var filteredSessions: [AccountPrivateMessageSession] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).folding(
             options: [.caseInsensitive, .diacriticInsensitive], locale: .current
         ).lowercased()
         guard !query.isEmpty else { return sessions }
-        return sessions.filter { session in
-            "\(session.actor.name) \(session.preview)".folding(
+        return sessions.filter {
+            "\($0.actor.name) \($0.preview)".folding(
                 options: [.caseInsensitive, .diacriticInsensitive], locale: .current
             ).lowercased().contains(query)
         }
@@ -315,7 +561,11 @@ struct AccountPrivateMessageConversationView: View {
                                 ).foregroundStyle(.secondary).frame(maxWidth: .infinity).accessibilityIdentifier(
                                     "privateMessage.timestamp.\(entry.id)")
                             }
-                            messageBubble(entry.message)
+                            AccountPrivateMessageBubble(
+                                message: entry.message, inlineEmotes: viewModel.inlineEmotes,
+                                isMutating: mutatingMessageIDs.contains(entry.message.id),
+                                availableWidth: conversationWidth > 0 ? conversationWidth - 28 : nil
+                            ).contextMenu { messageContextMenu(for: entry.message) }
                         }.padding(.top, entry.startsSenderGroup ? 12 : 3).id(entry.id)
                     }
                 }.padding(.horizontal, 14).padding(.vertical, 12).background(PrivateMessageScrollGesturePriority())
@@ -359,7 +609,10 @@ struct AccountPrivateMessageConversationView: View {
             ).fullScreenCover(isPresented: $showsMessageComposer) {
                 NativePrivateMessageComposerPresentation(onDismiss: { showsMessageComposer = false }) { focus in
                     composer(using: proxy, focus: focus).sheet(isPresented: $showsEmotePicker) {
-                        emotePicker(focus: focus)
+                        AccountPrivateMessageEmotePicker(emotes: Array(viewModel.inlineEmotes.values)) { token in
+                            draft.append(token)
+                            focus.wrappedValue = true
+                        }.presentationDetents([.medium, .large])
                     }
                 }.presentationBackground(.clear).photosPicker(
                     isPresented: $showsPhotoPicker, selection: $selectedPhoto, matching: .images)
@@ -387,8 +640,7 @@ struct AccountPrivateMessageConversationView: View {
                         Image(systemName: "ellipsis")
                     }.accessibilityLabel("会话操作").accessibilityIdentifier("privateMessage.actions")
                 }
-            }
-            .sheet(item: $reportingMessage) { message in
+            }.sheet(item: $reportingMessage) { message in
                 AccountPrivateMessageReportSheet(message: message, viewModel: viewModel).softTopScrollEdgeContainer()
                     .presentationDetents([.medium, .large])
             }.confirmationDialog(
@@ -418,12 +670,6 @@ struct AccountPrivateMessageConversationView: View {
                 viewModel.savePrivateMessageDraft(draft, talkerID: session.talkerID)
                 onConversationChanged()
             }
-    }
-    private func messageBubble(_ message: AccountPrivateMessage) -> some View {
-        AccountPrivateMessageBubble(
-            message: message, inlineEmotes: viewModel.inlineEmotes, isMutating: mutatingMessageIDs.contains(message.id),
-            availableWidth: conversationWidth > 0 ? conversationWidth - 28 : nil
-        ).contextMenu { messageContextMenu(for: message) }
     }
     @ViewBuilder private var historyControl: some View {
         if loadMoreState.isLoading {
@@ -488,23 +734,22 @@ struct AccountPrivateMessageConversationView: View {
         } catch {
             if reset {
                 state = .failed(error.localizedDescription)
-            } else { loadMoreState = .failed(error.localizedDescription) }
+            } else {
+                loadMoreState = .failed(error.localizedDescription)
+            }
         }
     }
     private func scrollToLatest(using proxy: ScrollViewProxy) {
         guard let id = messages.last?.id else { return }
         Task { @MainActor in
             await Task.yield()
-            // With no explicit anchor SwiftUI performs the minimum scroll needed
-            // to reveal the latest message. A short conversation therefore stays
-            // top-aligned instead of being pushed to the bottom of the viewport.
             proxy.scrollTo(id)
         }
     }
     private func synchronizeLoop(using proxy: ScrollViewProxy) async {
         var consecutiveFailures = 0
+        let delays = [15, 30, 60]
         while !Task.isCancelled {
-            let delays = [15, 30, 60]
             let delay = delays[min(consecutiveFailures, delays.count - 1)]
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard scenePhase == .active else { continue }
@@ -524,8 +769,7 @@ struct AccountPrivateMessageConversationView: View {
             let page = try await viewModel.fetchPrivateMessages(talkerID: session.talkerID)
             guard !Task.isCancelled else { return false }
             let previousLatestSequence = messages.last?.sequence ?? 0
-            var merged = [Int: AccountPrivateMessage]()
-            for message in messages { merged[message.sequence] = message }
+            var merged = Dictionary(uniqueKeysWithValues: messages.map { ($0.sequence, $0) })
             for var message in page.items {
                 if merged[message.sequence]?.isWithdrawn == true { message.isWithdrawn = true }
                 merged[message.sequence] = message
@@ -533,7 +777,9 @@ struct AccountPrivateMessageConversationView: View {
             messages = merged.values.sorted { $0.sequence < $1.sequence }
             if let latestIncomingSequence = page.items.last(where: { !$0.isOutgoing })?.sequence,
                 latestIncomingSequence > previousLatestSequence
-            { await markReadIfNeeded(latestSequence: latestIncomingSequence) }
+            {
+                await markReadIfNeeded(latestSequence: latestIncomingSequence)
+            }
             return (messages.last?.sequence ?? 0) > previousLatestSequence
         } catch { return nil }
     }
@@ -547,15 +793,20 @@ struct AccountPrivateMessageConversationView: View {
         }
     }
     @ViewBuilder private func messageContextMenu(for message: AccountPrivateMessage) -> some View {
-        if let copyableText = copyableText(for: message) {
+        let trimmed = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !message.isWithdrawn, !trimmed.isEmpty, trimmed != "[图片]" {
             Button {
-                UIPasteboard.general.string = copyableText
-            } label: { Label("复制文字", systemImage: "doc.on.doc") }
+                UIPasteboard.general.string = trimmed
+            } label: {
+                Label("复制文字", systemImage: "doc.on.doc")
+            }
         }
         if let imageURLString = message.imageURLString, !message.isWithdrawn {
             Button {
                 UIPasteboard.general.string = imageURLString
-            } label: { Label("复制图片链接", systemImage: "link") }
+            } label: {
+                Label("复制图片链接", systemImage: "link")
+            }
         }
         if message.canWithdraw {
             Button(role: .destructive) {
@@ -571,12 +822,6 @@ struct AccountPrivateMessageConversationView: View {
             }.disabled(mutatingMessageIDs.contains(message.id))
         }
     }
-    private func copyableText(for message: AccountPrivateMessage) -> String? {
-        guard !message.isWithdrawn else { return nil }
-        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text != "[图片]" else { return nil }
-        return text
-    }
     private func withdraw(_ message: AccountPrivateMessage) async {
         guard let messageKey = message.messageKey, mutatingMessageIDs.insert(message.id).inserted else { return }
         defer { mutatingMessageIDs.remove(message.id) }
@@ -588,17 +833,10 @@ struct AccountPrivateMessageConversationView: View {
             onConversationChanged()
         } catch is CancellationError { return } catch { messageActionErrorMessage = error.localizedDescription }
     }
-    private func emotePicker(focus: FocusState<Bool>.Binding) -> some View {
-        AccountPrivateMessageEmotePicker(
-            emotes: Array(viewModel.inlineEmotes.values),
-            onSelect: { token in
-                draft.append(token)
-                focus.wrappedValue = true
-            }
-        ).presentationDetents([.medium, .large])
-    }
     private func composer(using proxy: ScrollViewProxy, focus: FocusState<Bool>.Binding) -> some View {
-        VStack(spacing: 8) {
+        let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasRetryPayload = lastFailureWasImage ? failedImageData != nil : !trimmedDraft.isEmpty
+        return VStack(spacing: 8) {
             if let sendErrorMessage {
                 HStack(spacing: 8) {
                     Label(sendErrorMessage, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
@@ -624,10 +862,8 @@ struct AccountPrivateMessageConversationView: View {
                 }, send: { Task { await send(using: proxy) } })
         }
     }
-    private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hasRetryPayload: Bool { lastFailureWasImage ? failedImageData != nil : !trimmedDraft.isEmpty }
     private func send(using proxy: ScrollViewProxy) async {
-        let text = trimmedDraft
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, !isSendingImage else { return }
         isSending = true
         defer { isSending = false }
@@ -646,62 +882,49 @@ struct AccountPrivateMessageConversationView: View {
         } catch is CancellationError { return } catch { sendErrorMessage = error.localizedDescription }
     }
     private func sendSelectedPhoto(_ item: PhotosPickerItem, using proxy: ScrollViewProxy) async {
-        guard !isSending, !isSendingImage else { return }
-        isSendingImage = true
-        defer {
-            isSendingImage = false
-            selectedPhoto = nil
-        }
-        sendErrorMessage = nil
-        failedImageData = nil
-        var preparedData: Data?
-        do {
+        defer { selectedPhoto = nil }
+        await performImageSend(using: proxy) {
             guard let sourceData = try await item.loadTransferable(type: Data.self) else {
                 throw AccountPrivateMessageImageError.unreadable
             }
-            let data = try await Task.detached(priority: .userInitiated) {
+            return try await Task.detached(priority: .userInitiated) {
                 try AccountPrivateMessageImagePreparation.jpegData(from: sourceData)
             }.value
-            preparedData = data
-            try await completeImageSend(data, using: proxy)
-        } catch is CancellationError { return } catch {
-            lastFailureWasImage = true
-            failedImageData = isPermanentImageSendFailure(error) ? nil : preparedData
-            sendErrorMessage = privateImageSendErrorMessage(error)
         }
     }
     private func retryFailedSend(using proxy: ScrollViewProxy) async {
         if let failedImageData {
-            guard !isSending, !isSendingImage else { return }
-            isSendingImage = true
-            defer { isSendingImage = false }
-            sendErrorMessage = nil
-            do { try await completeImageSend(failedImageData, using: proxy) } catch is CancellationError {
-                return
-            } catch {
-                lastFailureWasImage = true
-                if isPermanentImageSendFailure(error) { self.failedImageData = nil }
-                sendErrorMessage = privateImageSendErrorMessage(error)
-            }
-        } else { await send(using: proxy) }
+            await performImageSend(using: proxy) { failedImageData }
+        } else {
+            await send(using: proxy)
+        }
     }
-    private func completeImageSend(_ imageData: Data, using proxy: ScrollViewProxy) async throws {
-        try await viewModel.sendPrivateImageMessage(talkerID: session.talkerID, imageData: imageData)
-        guard !Task.isCancelled else { throw CancellationError() }
-        failedImageData = nil
-        lastFailureWasImage = false
-        showsMessageComposer = false
-        await load(reset: true)
-        scrollToLatest(using: proxy)
-        onConversationChanged()
-    }
-    private func isPermanentImageSendFailure(_ error: Error) -> Bool {
-        guard let error = error as? BiliAPIError, case .api(let code, _) = error else { return false }
-        return code == 25_006
-    }
-    private func privateImageSendErrorMessage(_ error: Error) -> String {
-        if isPermanentImageSendFailure(error) { return "当前会话暂时不能发图，请先等对方回复或关注你后再试" }
-        return error.localizedDescription
+    private func performImageSend(using proxy: ScrollViewProxy, prepare: () async throws -> Data) async {
+        guard !isSending, !isSendingImage else { return }
+        isSendingImage = true
+        defer { isSendingImage = false }
+        sendErrorMessage = nil
+        var preparedData: Data?
+        do {
+            let data = try await prepare()
+            preparedData = data
+            try await viewModel.sendPrivateImageMessage(talkerID: session.talkerID, imageData: data)
+            guard !Task.isCancelled else { return }
+            failedImageData = nil
+            lastFailureWasImage = false
+            showsMessageComposer = false
+            await load(reset: true)
+            scrollToLatest(using: proxy)
+            onConversationChanged()
+        } catch is CancellationError { return } catch {
+            let isPermanent: Bool = {
+                guard let apiError = error as? BiliAPIError, case .api(let code, _) = apiError else { return false }
+                return code == 25_006
+            }()
+            lastFailureWasImage = true
+            failedImageData = isPermanent ? nil : (preparedData ?? failedImageData)
+            sendErrorMessage = isPermanent ? "当前会话暂时不能发图，请先等对方回复或关注你后再试" : error.localizedDescription
+        }
     }
     private func markReadIfNeeded(latestSequence: Int?) async {
         guard !isMarkingRead, let latestSequence, latestSequence > (lastAcknowledgedSequence ?? 0) else { return }
@@ -716,21 +939,17 @@ struct AccountPrivateMessageConversationView: View {
                 didMarkRead = true
                 if session.unreadCount > 0 { onMarkedRead() }
             }
-        } catch {
-            // Keep the unread state so a later refresh can retry the acknowledgement.
-        }
+        } catch {}
     }
 }
 
 private nonisolated enum AccountPrivateMessageImageError: LocalizedError {
-    case unreadable
-    case encodingFailed
-    case tooLarge
+    case unreadable, encodingFailed, tooLarge
     var errorDescription: String? {
         switch self {
-        case .unreadable: return "无法读取这张图片"
-        case .encodingFailed: return "图片处理失败"
-        case .tooLarge: return "图片处理后仍超过 20 MB"
+        case .unreadable: "无法读取这张图片"
+        case .encodingFailed: "图片处理失败"
+        case .tooLarge: "图片处理后仍超过 20 MB"
         }
     }
 }
@@ -771,13 +990,13 @@ private nonisolated enum AccountPrivateMessageReportReason: Int, CaseIterable, I
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .sexualContent: return "色情低俗"
-        case .politicalContent: return "政治敏感"
-        case .illegalContent: return "违法有害"
-        case .advertising: return "广告骚扰"
-        case .personalAttack: return "人身攻击"
-        case .fraud: return "诈骗"
-        case .other: return "其他问题"
+        case .sexualContent: "色情低俗"
+        case .politicalContent: "政治敏感"
+        case .illegalContent: "违法有害"
+        case .advertising: "广告骚扰"
+        case .personalAttack: "人身攻击"
+        case .fraud: "诈骗"
+        case .other: "其他问题"
         }
     }
 }
@@ -849,15 +1068,26 @@ private struct AccountPrivateMessageEmotePicker: View {
     let onSelect: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     private let columns = Array(repeating: GridItem(.flexible(minimum: 44), spacing: 10), count: 5)
+    private static let priority: [String: Int] = Dictionary(
+        uniqueKeysWithValues: [
+            "[doge]", "[笑哭]", "[支持]", "[点赞]", "[抱拳]", "[呲牙]", "[吃瓜]", "[妙啊]", "[打call]", "[星星眼]", "[滑稽]", "[藏狐]",
+            "[辣眼睛]", "[OK]", "[捂脸]",
+        ].enumerated().map { ($1, $0) })
     var body: some View {
+        let sorted = Array(
+            emotes.sorted {
+                let left = Self.priority[$0.token] ?? Int.max
+                let right = Self.priority[$1.token] ?? Int.max
+                return left != right ? left < right : $0.token.localizedStandardCompare($1.token) == .orderedAscending
+            }.prefix(60))
         NavigationStack {
             Group {
-                if sortedEmotes.isEmpty {
+                if sorted.isEmpty {
                     ContentUnavailableView("暂无可用表情", systemImage: "face.smiling")
                 } else {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 14) {
-                            ForEach(sortedEmotes, id: \.token) { emote in
+                            ForEach(sorted, id: \.token) { emote in
                                 Button {
                                     onSelect(emote.token)
                                     dismiss()
@@ -883,20 +1113,6 @@ private struct AccountPrivateMessageEmotePicker: View {
             }
         }
     }
-    private var sortedEmotes: [BiliInlineEmote] {
-        let commonTokens = [
-            "[doge]", "[笑哭]", "[支持]", "[点赞]", "[抱拳]", "[呲牙]", "[吃瓜]", "[妙啊]", "[打call]", "[星星眼]", "[滑稽]", "[藏狐]",
-            "[辣眼睛]", "[OK]", "[捂脸]",
-        ]
-        let priority = Dictionary(uniqueKeysWithValues: commonTokens.enumerated().map { ($1, $0) })
-        return Array(
-            emotes.sorted {
-                let left = priority[$0.token] ?? Int.max
-                let right = priority[$1.token] ?? Int.max
-                if left != right { return left < right }
-                return $0.token.localizedStandardCompare($1.token) == .orderedAscending
-            }.prefix(60))
-    }
 }
 
 private struct AccountPrivateMessageBubble: View {
@@ -911,16 +1127,15 @@ private struct AccountPrivateMessageBubble: View {
         HStack {
             if message.isOutgoing { Spacer(minLength: 54) }
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
-                destination
+                if let routeURL = message.isWithdrawn ? nil : message.routeURL {
+                    AppLinkButton(url: routeURL) { bubble }
+                } else {
+                    bubble
+                }
                 if isMutating { ProgressView().controlSize(.mini) }
             }
             if !message.isOutgoing { Spacer(minLength: 54) }
         }
-    }
-    @ViewBuilder private var destination: some View {
-        if let routeURL = message.isWithdrawn ? nil : message.routeURL {
-            AppLinkButton(url: routeURL) { bubble }
-        } else { bubble }
     }
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -928,47 +1143,38 @@ private struct AccountPrivateMessageBubble: View {
                 Label(message.isOutgoing ? "你撤回了一条消息" : "对方撤回了一条消息", systemImage: "arrow.uturn.backward").font(.caption)
                     .foregroundStyle(.secondary)
             } else if let imageURLString = message.imageURLString {
+                let thumbURL = URL(string: imageURLString.biliCoverThumbnailURL(width: 480, height: 360))
+                let originalURL = URL(string: imageURLString)
                 if message.messageType == 2 || message.messageType == 6 {
-                    previewableMessageImage(imageURLString)
-                } else { cardImage(imageURLString) }
+                    ZoomyRemoteImage(
+                        url: thumbURL, fallbackURL: originalURL, viewerURL: originalURL, targetPixelSize: 480,
+                        cornerRadius: 10, contentMode: .fill,
+                        phasePlaceholder: { phase in BiliMediaPlaceholder(style: .image, phase: phase, iconSize: 18) }
+                    ).frame(width: 200, height: 140)
+                } else {
+                    CachedRemoteImage(url: thumbURL, fallbackURL: originalURL, targetPixelSize: 480) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.gray.opacity(0.14)
+                    }.frame(width: 200, height: 140).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
             }
-            if shouldShowText, !message.isWithdrawn {
+            if message.imageURLString == nil || message.text != "[图片]", !message.isWithdrawn {
                 BiliEmoteText(
                     content: nil, plainText: message.text, inlineEmotes: inlineEmotes, font: .subheadline,
-                    textColor: messageTextColor, emoteSize: 21, showsLinkButtons: false, typographyRole: .messageBody
+                    textColor: message.isOutgoing ? .white : .primary, emoteSize: 21, showsLinkButtons: false,
+                    typographyRole: .messageBody
                 ).frame(width: messageTextWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }
         }.padding(.horizontal, 12).padding(.vertical, 8).background(
-            bubbleColor,
+            message.isWithdrawn
+                ? Color(uiColor: .tertiarySystemFill)
+                : (message.isOutgoing ? appTintColor : Color(uiColor: .secondarySystemFill)),
             in: UnevenRoundedRectangle(
                 topLeadingRadius: 18, bottomLeadingRadius: message.isOutgoing ? 18 : 6,
                 bottomTrailingRadius: message.isOutgoing ? 6 : 18, topTrailingRadius: 18, style: .continuous)
         ).contentShape(Rectangle())
     }
-    private var messageTextColor: Color { message.isOutgoing && !message.isWithdrawn ? .white : .primary }
-    private var bubbleColor: Color {
-        if message.isWithdrawn { return Color(uiColor: .tertiarySystemFill) }
-        return message.isOutgoing ? appTintColor : Color(uiColor: .secondarySystemFill)
-    }
-    private func previewableMessageImage(_ imageURLString: String) -> some View {
-        let originalURL = URL(string: imageURLString)
-        return ZoomyRemoteImage(
-            url: URL(string: imageURLString.biliCoverThumbnailURL(width: 480, height: 360)), fallbackURL: originalURL,
-            viewerURL: originalURL, targetPixelSize: 480, cornerRadius: 10, contentMode: .fill,
-            phasePlaceholder: { phase in BiliMediaPlaceholder(style: .image, phase: phase, iconSize: 18) }
-        ).frame(width: 200, height: 140)
-    }
-    private func cardImage(_ imageURLString: String) -> some View {
-        CachedRemoteImage(
-            url: URL(string: imageURLString.biliCoverThumbnailURL(width: 480, height: 360)),
-            fallbackURL: URL(string: imageURLString), targetPixelSize: 480
-        ) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Color.gray.opacity(0.14)
-        }.frame(width: 200, height: 140).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-    private var shouldShowText: Bool { message.imageURLString == nil || message.text != "[图片]" }
     private var messageTextWidth: CGFloat {
         let preferredWidth: CGFloat = horizontalSizeClass == .regular ? 420 : 300
         let maximumWidth = availableWidth.map { min(preferredWidth, max(44, $0 - 54 - 24 - 8)) } ?? preferredWidth

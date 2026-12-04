@@ -1,7 +1,23 @@
 import AVFoundation
 import Combine
+import CoreGraphics
+import OSLog
 import SwiftUI
 import UIKit
+
+enum DanmakuTimelineClockMode: Equatable { case avPlayer, standalone }
+
+struct DanmakuOverlayConfiguration {
+    let items: [DanmakuItem]
+    let itemsRevision: Int
+    var currentTime: TimeInterval
+    let isPlaying: Bool
+    let playbackRate: Double
+    let isEnabled, hasPresentedPlayback, isLoadShedding: Bool
+    let settings: DanmakuSettings
+    let topInset, bottomInset: CGFloat
+    var videoAspectRatio: CGFloat? = nil
+}
 
 struct DanmakuOverlayView: UIViewRepresentable {
     fileprivate struct ConfigurationSignature: Equatable {
@@ -13,17 +29,13 @@ struct DanmakuOverlayView: UIViewRepresentable {
         let isEnabled, hasPresentedPlayback, isLoadShedding: Bool
         let settings: DanmakuSettings
         let topInsetTenths, bottomInsetTenths: Int
-        init(
-            itemsRevision: Int, clockMode: DanmakuTimelineClockMode, videoAspectRatio: CGFloat?,
+        init(itemsRevision: Int, clockMode: DanmakuTimelineClockMode, videoAspectRatio: CGFloat?,
             currentTime: TimeInterval, usesExternalClock: Bool, isPlaying: Bool, playbackRate: Double, isEnabled: Bool,
             hasPresentedPlayback: Bool, isLoadShedding: Bool, settings: DanmakuSettings, topInset: CGFloat,
-            bottomInset: CGFloat
-        ) {
+            bottomInset: CGFloat) {
             self.itemsRevision = itemsRevision
             self.clockMode = clockMode
             videoAspectRatioMilli = videoAspectRatio.flatMap { $0.isFinite ? Int(($0 * 1_000).rounded()) : nil }
-            // When a PlayerPlaybackClock is bound, UIKit receives time ticks directly.
-            // Without one, keep a coarse time bucket so live-style callers can resync.
             currentTimeBucket = usesExternalClock ? nil : Int(max(0, currentTime) * 2)
             self.isPlaying = isPlaying
             playbackRateTenths = Int((max(playbackRate, 0.1) * 10).rounded())
@@ -50,14 +62,12 @@ struct DanmakuOverlayView: UIViewRepresentable {
     let isLayoutTransitioning: Bool
     let playbackClock: PlayerPlaybackClock?
     let onPlaybackTime: ((TimeInterval, Bool) -> Void)?
-    init(
-        items: [DanmakuItem], itemsRevision: Int, currentTime: TimeInterval = 0, isPlaying: Bool, playbackRate: Double,
+    init(items: [DanmakuItem], itemsRevision: Int, currentTime: TimeInterval = 0, isPlaying: Bool, playbackRate: Double,
         isEnabled: Bool, hasPresentedPlayback: Bool, isLoadShedding: Bool = false, settings: DanmakuSettings,
         topInset: CGFloat, bottomInset: CGFloat, isLayoutTransitioning: Bool = false,
         playbackClock: PlayerPlaybackClock? = nil, onPlaybackTime: ((TimeInterval, Bool) -> Void)? = nil,
         clockMode: DanmakuTimelineClockMode = .avPlayer, syncPlayer: AVPlayer? = nil, logicalCanvasSize: CGSize? = nil,
-        videoAspectRatio: CGFloat? = nil
-    ) {
+        videoAspectRatio: CGFloat? = nil) {
         self.clockMode = clockMode
         self.syncPlayer = syncPlayer
         self.videoAspectRatio = videoAspectRatio
@@ -85,14 +95,8 @@ struct DanmakuOverlayView: UIViewRepresentable {
         view.setPlaybackPlayer(syncPlayer)
         view.setLayoutTransitioning(isLayoutTransitioning)
         let resolvedCurrentTime = playbackClock?.currentTime ?? currentTime
-        let signature = configurationSignature(resolvedCurrentTime: resolvedCurrentTime)
-        view.apply(
-            configuration: DanmakuOverlayConfiguration(
-                items: items, itemsRevision: itemsRevision, currentTime: resolvedCurrentTime, isPlaying: isPlaying,
-                playbackRate: playbackRate, isEnabled: isEnabled, hasPresentedPlayback: hasPresentedPlayback,
-                isLoadShedding: isLoadShedding, settings: settings, topInset: topInset, bottomInset: bottomInset,
-                videoAspectRatio: videoAspectRatio))
-        context.coordinator.markApplied(signature)
+        view.apply(configuration: makeConfiguration(resolvedCurrentTime: resolvedCurrentTime))
+        context.coordinator.markApplied(configurationSignature(resolvedCurrentTime: resolvedCurrentTime))
         context.coordinator.bind(
             clock: playbackClock, uiView: view, isEnabled: isEnabled, onPlaybackTime: onPlaybackTime)
         return view
@@ -105,21 +109,22 @@ struct DanmakuOverlayView: UIViewRepresentable {
         let resolvedCurrentTime = playbackClock?.currentTime ?? currentTime
         let signature = configurationSignature(resolvedCurrentTime: resolvedCurrentTime)
         if context.coordinator.shouldApply(signature) {
-            uiView.apply(
-                configuration: DanmakuOverlayConfiguration(
-                    items: items, itemsRevision: itemsRevision, currentTime: resolvedCurrentTime, isPlaying: isPlaying,
-                    playbackRate: playbackRate, isEnabled: isEnabled, hasPresentedPlayback: hasPresentedPlayback,
-                    isLoadShedding: isLoadShedding, settings: settings, topInset: topInset, bottomInset: bottomInset,
-                    videoAspectRatio: videoAspectRatio))
+            uiView.apply(configuration: makeConfiguration(resolvedCurrentTime: resolvedCurrentTime))
             context.coordinator.markApplied(signature)
         }
         if !isLayoutTransitioning { uiView.setLayoutTransitioning(false) }
         context.coordinator.bind(
             clock: playbackClock, uiView: uiView, isEnabled: isEnabled, onPlaybackTime: onPlaybackTime)
     }
+    private func makeConfiguration(resolvedCurrentTime: TimeInterval) -> DanmakuOverlayConfiguration {
+        DanmakuOverlayConfiguration(
+            items: items, itemsRevision: itemsRevision, currentTime: resolvedCurrentTime, isPlaying: isPlaying,
+            playbackRate: playbackRate, isEnabled: isEnabled, hasPresentedPlayback: hasPresentedPlayback,
+            isLoadShedding: isLoadShedding, settings: settings, topInset: topInset, bottomInset: bottomInset,
+            videoAspectRatio: videoAspectRatio)
+    }
     private func configurationSignature(resolvedCurrentTime: TimeInterval) -> ConfigurationSignature {
-        ConfigurationSignature(
-            itemsRevision: itemsRevision, clockMode: clockMode, videoAspectRatio: videoAspectRatio,
+        ConfigurationSignature(itemsRevision: itemsRevision, clockMode: clockMode, videoAspectRatio: videoAspectRatio,
             currentTime: resolvedCurrentTime, usesExternalClock: playbackClock != nil, isPlaying: isPlaying,
             playbackRate: playbackRate, isEnabled: isEnabled, hasPresentedPlayback: hasPresentedPlayback,
             isLoadShedding: isLoadShedding, settings: settings, topInset: topInset, bottomInset: bottomInset)
@@ -138,18 +143,15 @@ struct DanmakuOverlayView: UIViewRepresentable {
         private var lastAppliedSignature: ConfigurationSignature?
         fileprivate func shouldApply(_ signature: ConfigurationSignature) -> Bool { lastAppliedSignature != signature }
         fileprivate func markApplied(_ signature: ConfigurationSignature) { lastAppliedSignature = signature }
-        func bind(
-            clock: PlayerPlaybackClock?, uiView: DanmakuRendererHostView, isEnabled: Bool,
-            onPlaybackTime: ((TimeInterval, Bool) -> Void)?
-        ) {
+        func bind(clock: PlayerPlaybackClock?, uiView: DanmakuRendererHostView, isEnabled: Bool,
+            onPlaybackTime: ((TimeInterval, Bool) -> Void)?) {
             self.onPlaybackTime = onPlaybackTime
             self.isLoadShedding = uiView.isLoadSheddingValue
             guard isEnabled else {
                 clockCancellable?.cancel()
                 clockCancellable = nil
                 isClockBoundEnabled = false
-                return
-            }
+                return }
             guard boundClock !== clock || clockCancellable == nil || !isClockBoundEnabled else { return }
             clockCancellable?.cancel()
             boundClock = clock
@@ -180,5 +182,297 @@ struct DanmakuOverlayView: UIViewRepresentable {
             lastReportedPlaybackSecond = secondBucket
             onPlaybackTime(sanitizedTime, isLoadShedding)
         }
+    }
+}
+
+final class DanmakuRendererHostView: UIView {
+    private var renderer: DanmakuSynchronizedLayerView?
+    private var clockMode: DanmakuTimelineClockMode = .avPlayer
+    private var playbackPlayer: AVPlayer?
+    private var logicalCanvasSize: CGSize?
+    private var isTransitioning = false
+    private(set) var usesSynchronizedLayer = false
+    var debugActiveRenderer: UIView? { renderer }
+    var isLoadSheddingValue: Bool { renderer?.isLoadSheddingValue ?? false }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+    }
+    required init?(coder: NSCoder) { nil }
+    isolated deinit { renderer?.stop() }
+    func setClockMode(_ mode: DanmakuTimelineClockMode) {
+        let modeChanged = clockMode != mode
+        clockMode = mode
+        ensureRendererInstalled()
+        if modeChanged { renderer?.setClockMode(mode) }
+    }
+    private func ensureRendererInstalled() {
+        guard renderer == nil else { return }
+        let view = DanmakuSynchronizedLayerView(frame: bounds)
+        renderer = view
+        usesSynchronizedLayer = true
+        view.setClockMode(clockMode)
+        view.attachPlaybackPlayer(playbackPlayer)
+        addSubview(view)
+        layoutRenderer()
+        view.setLayoutTransitioning(isTransitioning)
+        PlayerMetricsLog.logger.info(
+            "danmakuSync host installed mode=\(String(describing: self.clockMode), privacy: .public) player=\(self.playbackPlayer != nil, privacy: .public)"
+        )
+    }
+    func setPlaybackPlayer(_ player: AVPlayer?) {
+        guard playbackPlayer !== player else { return }
+        playbackPlayer = player
+        renderer?.attachPlaybackPlayer(player)
+    }
+    func setLogicalCanvasSize(_ size: CGSize?) {
+        let valid = size.flatMap { size -> CGSize? in
+            size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 ? size : nil
+        }
+        guard logicalCanvasSize != valid else { return }
+        logicalCanvasSize = valid
+        setNeedsLayout()
+        layoutRenderer()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutRenderer()
+    }
+    private func layoutRenderer() {
+        guard let renderer else { return }
+        let frame = CGRect(origin: .zero, size: logicalCanvasSize ?? bounds.size)
+        guard renderer.transform != .identity || renderer.frame != frame else { return }
+        UIView.performWithoutAnimation {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            renderer.transform = .identity
+            renderer.frame = frame
+            CATransaction.commit()
+        }
+    }
+    func apply(configuration: DanmakuOverlayConfiguration) {
+        ensureRendererInstalled()
+        layoutRenderer()
+        renderer?.apply(configuration: configuration)
+    }
+    func synchronizePlaybackTime(_ time: TimeInterval, force: Bool = false) {
+        renderer?.synchronizePlaybackTime(time, force: force)
+    }
+    func setLayoutTransitioning(_ transitioning: Bool) {
+        isTransitioning = transitioning
+        renderer?.setLayoutTransitioning(transitioning)
+    }
+    func stop() {
+        renderer?.stop()
+        renderer?.removeFromSuperview()
+        renderer = nil
+        usesSynchronizedLayer = false
+    }
+}
+
+enum DanmakuRenderPolicy {
+    static func supports(_ item: DanmakuItem, settings: DanmakuSettings) -> Bool {
+        guard item.isSupported, item.text.contains(where: { !$0.isWhitespace && !$0.isNewline }) else { return false }
+        if settings.danmakuKit.blocksColorful && item.isColorful { return false }
+        if item.isScrolling { return settings.danmakuKit.enablesFloating }
+        return item.isTopAnchored ? settings.danmakuKit.enablesTop : settings.danmakuKit.enablesBottom
+    }
+    nonisolated static func duration(for item: DanmakuItem, viewportWidth: CGFloat) -> TimeInterval {
+        item.isScrolling ? (viewportWidth > 640 ? 8.4 : 7.2) : 4.2
+    }
+    nonisolated static func scrollDuration(viewportWidth: CGFloat, bitmapWidth: CGFloat) -> TimeInterval {
+        Double((max(viewportWidth, 1) + max(bitmapWidth, 1)) / 124)
+    }
+    nonisolated static func font(
+        for item: DanmakuItem, viewportWidth: CGFloat, scale: Double, weight: DanmakuFontWeightOption) -> UIFont {
+        let isWide = viewportWidth > 640
+        let compact: CGFloat = isWide ? 0.86 : 0.70
+        let maximum: CGFloat = isWide ? 24 : 18
+        let minimum: CGFloat = isWide ? 15 : 13
+        let pointSize = min(max(CGFloat(item.fontSize) * compact * CGFloat(scale), minimum * 0.9), maximum * 1.35)
+        let uiWeight: UIFont.Weight = switch weight {
+            case .light: .light
+            case .regular: .regular
+            case .medium: .medium
+            case .semibold: .semibold
+            case .bold: .bold
+            case .heavy: .heavy
+            case .black: .black
+            }
+        return UIFont.systemFont(ofSize: pointSize, weight: uiWeight)
+    }
+    static func maximumActiveCount(width: CGFloat, settings: DanmakuSettings, rate: Double, loadShedding: Bool) -> Int {
+        let kit = settings.danmakuKit
+        let isUnlimited = kit.isUnlimitedVisibleCount
+        let baseCap = Double(
+            isUnlimited ? DanmakuKitRenderSettings.unlimitedProtectionCeiling : kit.normalizedMaxVisibleCount)
+        let widthFactor = width > 640 ? 1.0 : 0.70
+        let environment = PlaybackEnvironment.current
+        let sheddingFactor = loadShedding ? 0.55 : 1.0
+        let rateFactor = isUnlimited ? 1.0 : (rate >= 1.75 ? 0.72 : (rate > 1.15 ? 0.85 : 1.0))
+        let thermalFactor: Double
+        if environment.isThermallyConstrained || environment.isLowPowerModeEnabled {
+            thermalFactor = min(settings.loadFactor, isUnlimited ? 0.70 : 0.55)
+        } else if environment.isThermallyElevated {
+            thermalFactor = min(settings.loadFactor, isUnlimited ? 0.85 : 0.72)
+        } else if environment.shouldPreferConservativePlayback {
+            thermalFactor = min(settings.loadFactor, isUnlimited ? 0.90 : 0.80)
+        } else { thermalFactor = isUnlimited ? 1.0 : settings.loadFactor }
+        return max(loadShedding ? 8 : 12,
+            Int((baseCap * widthFactor * thermalFactor * sheddingFactor * rateFactor).rounded()))
+    }
+}
+
+nonisolated struct DanmakuEmoteBitmap: Sendable {
+    let cgImage: CGImage
+    let scale: CGFloat
+    var uiImage: UIImage { UIImage(cgImage: cgImage, scale: scale, orientation: .up) }
+}
+
+nonisolated enum DanmakuEmoteAttributedTextRenderer {
+    static func render(
+        _ text: String, emotes: [String: BiliInlineEmote], font: UIFont, color: UIColor, shadow: NSShadow,
+        cachedImageForURL: (URL) -> UIImage?, placeholderImageForSize: ((CGFloat) -> UIImage)? = nil
+    ) -> (attributedText: NSAttributedString, missingImageURLs: [URL]) {
+        let baseAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .shadow: shadow]
+        guard !text.isEmpty, !emotes.isEmpty else {
+            return (NSAttributedString(string: text, attributes: baseAttributes), [])
+        }
+        let result = NSMutableAttributedString(string: "")
+        var missingImageURLs = [URL]()
+        var cursor = text.startIndex
+        let tokens = emotes.keys.filter { !$0.isEmpty }
+        let resolvePlaceholder = placeholderImageForSize ?? { Self.placeholderImage(size: $0) }
+        while cursor < text.endIndex, let match = nextEmote(in: text, from: cursor, tokens: tokens, emotes: emotes) {
+            if cursor < match.range.lowerBound {
+                result.append(NSAttributedString(
+                        string: String(text[cursor..<match.range.lowerBound]), attributes: baseAttributes))
+            }
+            result.append(attachment(
+                    for: match.emote, token: String(text[match.range]), font: font, color: color, shadow: shadow,
+                    cachedImageForURL: cachedImageForURL, placeholderImageForSize: resolvePlaceholder,
+                    missingImageURLs: &missingImageURLs))
+            cursor = match.range.upperBound
+        }
+        if cursor < text.endIndex {
+            result.append(NSAttributedString(string: String(text[cursor...]), attributes: baseAttributes))
+        }
+        if result.length == 0 { result.append(NSAttributedString(string: text, attributes: baseAttributes)) }
+        return (result, Array(Set(missingImageURLs)))
+    }
+    static func placeholderImage(size: CGFloat) -> UIImage {
+        let clampedSize = max(size, 4)
+        return UIGraphicsImageRenderer(size: CGSize(width: clampedSize, height: clampedSize)).image { _ in
+            let oval = UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: clampedSize - 2, height: clampedSize - 2))
+            UIColor.systemPink.withAlphaComponent(0.12).setFill()
+            oval.fill()
+            UIColor.systemPink.withAlphaComponent(0.35).setStroke()
+            oval.stroke()
+        }
+    }
+    private static func nextEmote(
+        in text: String, from start: String.Index, tokens: [String], emotes: [String: BiliInlineEmote]
+    ) -> (range: Range<String.Index>, emote: BiliInlineEmote)? {
+        let tokenMatch = tokens.compactMap { token -> (Range<String.Index>, BiliInlineEmote)? in
+            guard let range = text.range(of: token, options: .literal, range: start..<text.endIndex),
+                let emote = emotes[token] else { return nil }
+            return (range, emote)
+        }.min { lhs, rhs in
+            if lhs.0.lowerBound != rhs.0.lowerBound { return lhs.0.lowerBound < rhs.0.lowerBound }
+            return text.distance(from: lhs.0.lowerBound, to: lhs.0.upperBound)
+                > text.distance(from: rhs.0.lowerBound, to: rhs.0.upperBound)
+        }
+        var bracketMatch: (Range<String.Index>, BiliInlineEmote)?
+        if let open = text[start...].firstIndex(of: "["), let close = text[open...].firstIndex(of: "]") {
+            let range = open..<text.index(after: close)
+            if let emote = emotes[String(text[range])] { bracketMatch = (range, emote) }
+        }
+        switch (tokenMatch, bracketMatch) {
+        case (let token?, let bracket?): if token.0.lowerBound == bracket.0.lowerBound {
+                return text.distance(from: token.0.lowerBound, to: token.0.upperBound)
+                    >= text.distance(from: bracket.0.lowerBound, to: bracket.0.upperBound) ? token : bracket
+            }
+            return token.0.lowerBound < bracket.0.lowerBound ? token : bracket
+        case (let token?, nil): return token
+        case (nil, let bracket?): return bracket
+        case (nil, nil): return nil
+        }
+    }
+    private static func attachment(
+        for emote: BiliInlineEmote, token: String, font: UIFont, color: UIColor, shadow: NSShadow,
+        cachedImageForURL: (URL) -> UIImage?, placeholderImageForSize: (CGFloat) -> UIImage,
+        missingImageURLs: inout [URL]) -> NSAttributedString {
+        guard let urlString = emote.displayURL, let url = URL(string: urlString) else {
+            return NSAttributedString(
+                string: token, attributes: [.font: font, .foregroundColor: color, .shadow: shadow])
+        }
+        let fontEnvelopeHeight = font.ascender - font.descender
+        let emoteSize = min(font.lineHeight, fontEnvelopeHeight)
+        let verticalInset = max((fontEnvelopeHeight - emoteSize) / 2, 0)
+        let attachment = NSTextAttachment()
+        if let image = cachedImageForURL(url) {
+            attachment.image = image
+        } else {
+            attachment.image = placeholderImageForSize(emoteSize)
+            missingImageURLs.append(url)
+        }
+        let aspectRatio = CGFloat(max(emote.width ?? Double(emoteSize), 1) / max(emote.height ?? Double(emoteSize), 1))
+        let attachmentWidth = min(max(emoteSize * aspectRatio, emoteSize * 0.75), emoteSize * 4)
+        attachment.bounds = CGRect(x: 0, y: font.descender + verticalInset, width: attachmentWidth, height: emoteSize)
+        let result = NSMutableAttributedString(attachment: attachment)
+        result.addAttributes(
+            [.font: font, .foregroundColor: color, .shadow: shadow], range: NSRange(location: 0, length: result.length))
+        return result
+    }
+}
+
+enum DanmakuFrameRatePolicy {
+    static func preferredFramesPerSecond(
+        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool) -> Int {
+        guard !isLoadShedding, !isLowPowerMode, !isThermallyConstrained else { return 30 }
+        return min(max(displayMaximum > 0 ? displayMaximum : 60, 30), 120)
+    }
+}
+
+enum DanmakuVideoViewport {
+    static func scrollingCanvas(in bounds: CGRect, aspectRatio: CGFloat?) -> CGRect {
+        let picture = aspectFit(in: bounds, aspectRatio: aspectRatio)
+        return CGRect(x: bounds.minX, y: picture.minY, width: bounds.width, height: picture.height)
+    }
+    static func aspectFit(in bounds: CGRect, aspectRatio: CGFloat?) -> CGRect {
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0, let aspectRatio,
+            aspectRatio.isFinite, aspectRatio > 0.1 else { return bounds }
+        if aspectRatio > bounds.width / bounds.height {
+            let height = bounds.width / aspectRatio
+            return CGRect(x: bounds.minX, y: bounds.minY + (bounds.height - height) / 2, width: bounds.width,
+                height: height)
+        }
+        let width = bounds.height * aspectRatio
+        return CGRect(x: bounds.minX + (bounds.width - width) / 2, y: bounds.minY, width: width, height: bounds.height)
+    }
+    static func insetContentFrame(in bounds: CGRect, aspectRatio: CGFloat?, topInset: CGFloat, bottomInset: CGFloat,
+        settings: DanmakuKitRenderSettings) -> CGRect {
+        let canvas = scrollingCanvas(in: bounds, aspectRatio: aspectRatio)
+        let clampedTop = min(max(topInset + CGFloat(settings.topPadding), 0), canvas.height)
+        let clampedBottom = min(
+            max(bottomInset + CGFloat(settings.bottomPadding), 0), max(0, canvas.height - clampedTop))
+        return CGRect(x: canvas.minX, y: canvas.minY + clampedTop, width: canvas.width,
+            height: max(0, canvas.height - clampedTop - clampedBottom))
+    }
+    static func fullscreenContentInsets(in size: CGSize, videoAspectRatio: CGFloat, isPortraitFullscreen: Bool
+    ) -> (top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 1, size.height > 1, videoAspectRatio.isFinite,
+            videoAspectRatio > 0.1 else { return (0, 0, 0, 0) }
+        let fitted = aspectFit(in: CGRect(origin: .zero, size: size), aspectRatio: videoAspectRatio)
+        var verticalInset = max(0, (size.height - fitted.height) / 2)
+        let horizontalInset = max(0, (size.width - fitted.width) / 2)
+        if isPortraitFullscreen {
+            let nineSixteenHeight = min(size.height, size.width * 16.0 / 9.0)
+            verticalInset = max(verticalInset, max(0, (size.height - nineSixteenHeight) / 2))
+        }
+        return (verticalInset, horizontalInset, verticalInset, horizontalInset)
     }
 }

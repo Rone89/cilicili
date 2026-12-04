@@ -29,6 +29,8 @@ import Foundation
     private let accountLibraryPageSize = 20
     private var historyCursor: AccountHistoryCursor?
     private var favoriteFolderPages: [Int: Int] = [:]
+    private var managedLibraryIdentity: [BiliAccountPurpose: String] = [:]
+    private var managedLibraryRevision: [String: Int] = [:]
     init(api: BiliAPIClient, sessionStore: SessionStore) {
         self.libraryManagement = AccountLibraryManagementController(api: api)
         self.api = api
@@ -45,16 +47,6 @@ import Foundation
                 loginMessage = "登录已失效，请重新登录"
             }
         } catch { sessionStore.updateUser(nil) }
-    }
-    func refreshAccountLibrary() async {
-        guard sessionStore.isLoggedIn else {
-            resetAccountLibraryState()
-            return
-        }
-        async let history: Void = refreshHistory()
-        async let favorites: Void = refreshFavorites()
-        async let watchLater: Void = refreshWatchLater()
-        _ = await (history, favorites, watchLater)
     }
     func refreshHistory() async {
         guard sessionStore.isLoggedIn else { return }
@@ -89,10 +81,9 @@ import Foundation
             accountFavorites = favorites
             favoriteState = .loaded
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
-                return
+            if await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) {
+                favoriteState = .failed(error.localizedDescription)
             }
-            favoriteState = .failed(error.localizedDescription)
         }
     }
     func refreshWatchLater() async {
@@ -109,10 +100,9 @@ import Foundation
             accountWatchLater = Self.uniqued(entries)
             watchLaterState = .loaded
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .historyRead) else {
-                return
+            if await libraryReadMayApply(identity: identity, revision: revision, purpose: .historyRead) {
+                watchLaterState = .failed(error.localizedDescription)
             }
-            watchLaterState = .failed(error.localizedDescription)
         }
     }
     func refreshFavoriteFolder(_ folder: FavoriteFolder) async {
@@ -153,10 +143,9 @@ import Foundation
             favoriteFolderPages[folder.id] = finalPage
             favoriteFolderEntryStates[folder.id] = .loaded
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
-                return
+            if await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) {
+                favoriteFolderEntryStates[folder.id] = .failed(error.localizedDescription)
             }
-            favoriteFolderEntryStates[folder.id] = .failed(error.localizedDescription)
         }
     }
     func loadMoreHistoryIfNeeded(current item: AccountVideoEntry?) async {
@@ -204,10 +193,9 @@ import Foundation
                 page.hasMore && (favoriteFolderEntries[folder.id]?.count ?? 0) > previousCount
             favoriteFolderLoadMoreStates[folder.id] = .idle
         } catch {
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
-                return
+            if await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) {
+                favoriteFolderLoadMoreStates[folder.id] = .failed(error.localizedDescription)
             }
-            favoriteFolderLoadMoreStates[folder.id] = .failed(error.localizedDescription)
         }
     }
     func completeWebLogin(with cookies: [HTTPCookie]) async {
@@ -222,21 +210,7 @@ import Foundation
         cancelQRCodeLogin()
         try? sessionStore.logout()
         BiliWebCookieStore.clearLoginCookies()
-        accountHistory = []
-        accountFavorites = []
-        accountWatchLater = []
-        favoriteFolders = []
-        favoriteFolderEntries = [:]
-        favoriteFolderEntryStates = [:]
-        historyLoadMoreState = .idle
-        historyHasMore = false
-        historyCursor = nil
-        favoriteFolderLoadMoreStates = [:]
-        favoriteFolderHasMore = [:]
-        favoriteFolderPages = [:]
-        historyState = .idle
-        favoriteState = .idle
-        watchLaterState = .idle
+        resetAccountLibraryState()
         loginMessage = ""
         qrLoginState = .idle
     }
@@ -253,9 +227,9 @@ import Foundation
                 autoConfirmMessage = ""
             } catch { autoConfirmMessage = error.localizedDescription }
             guard !Task.isCancelled else { return }
-            if autoConfirmMessage.isEmpty {
-                qrLoginState = .scanned(info, "已用当前账号确认，正在获取移动端凭证")
-            } else { qrLoginState = .waiting(info, "自动确认未完成：\(autoConfirmMessage)。可用 B 站扫码或打开确认") }
+            qrLoginState =
+                autoConfirmMessage.isEmpty
+                ? .scanned(info, "已用当前账号确认，正在获取移动端凭证") : .waiting(info, "自动确认未完成：\(autoConfirmMessage)。可用 B 站扫码或打开确认")
             qrLoginTask = Task { [weak self] in await self?.pollQRCodeLogin(info) }
         } catch { qrLoginState = .failed(error.localizedDescription) }
     }
@@ -279,9 +253,7 @@ import Foundation
         guard !cookieValues.isEmpty else { throw BiliAPIError.missingPayload }
         try sessionStore.saveLoginCookies(cookieValues, credentialKind: .appSMS)
         guard sessionStore.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
-        if sessionStore.appAccessKey() == nil {
-            loginMessage = "登录成功，但没有拿到 access_key"
-        } else { loginMessage = "短信登录成功，App 端推荐会更接近官方客户端。" }
+        loginMessage = sessionStore.appAccessKey() == nil ? "登录成功，但没有拿到 access_key" : "短信登录成功，App 端推荐会更接近官方客户端。"
         await refreshUser()
     }
     private func pollQRCodeLogin(_ info: QRCodeLoginInfo) async {
@@ -321,9 +293,7 @@ import Foundation
                     }
                     await refreshUser()
                     return
-                case .unknown(let code):
-                    let message = result.message ?? "未知状态"
-                    qrLoginState = .waiting(info, "\(message) (\(code))")
+                case .unknown(let code): qrLoginState = .waiting(info, "\(result.message ?? "未知状态") (\(code))")
                 }
             } catch {
                 if !Task.isCancelled, !Self.isTransientQRCodePollingError(error) {
@@ -333,23 +303,20 @@ import Foundation
         }
     }
     private nonisolated static func normalizedPhone(_ value: String) -> String {
-        value.filter { $0.isNumber }.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.filter(\.isNumber).trimmingCharacters(in: .whitespacesAndNewlines)
     }
     private nonisolated static func normalizedCountryCode(_ value: String) -> String {
-        let digits = value.filter { $0.isNumber }
+        let digits = value.filter(\.isNumber)
         return digits.isEmpty ? "86" : digits
     }
     private nonisolated static func isTransientQRCodePollingError(_ error: Error) -> Bool {
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else { return false }
-        let code = URLError.Code(rawValue: nsError.code)
-        switch code {
+        switch URLError.Code(rawValue: nsError.code) {
         case .networkConnectionLost, .notConnectedToInternet, .timedOut, .cancelled: return true
         default: return false
         }
     }
-    private var managedLibraryIdentity: [BiliAccountPurpose: String] = [:]
-    private var managedLibraryRevision: [String: Int] = [:]
     func synchronizeManagedLibrary(kind: AccountLibraryKind, folder: FavoriteFolder? = nil) async {
         guard kind != .history else { return }
         let purpose: BiliAccountPurpose = kind == .watchLater ? .historyRead : .interaction
@@ -364,14 +331,7 @@ import Foundation
                 accountWatchLater = []
                 watchLaterState = .idle
             } else {
-                favoriteFolders = []
-                accountFavorites = []
-                favoriteFolderEntries = [:]
-                favoriteFolderEntryStates = [:]
-                favoriteFolderLoadMoreStates = [:]
-                favoriteFolderPages = [:]
-                favoriteFolderHasMore = [:]
-                favoriteState = .idle
+                resetFavoriteLibraryState()
             }
         }
         managedLibraryIdentity[purpose] = key
@@ -385,7 +345,9 @@ import Foundation
             await refreshFavoriteFolder(folder)
         } else if kind == .favorites {
             await refreshFavorites()
-        } else if kind == .watchLater { await refreshWatchLater() }
+        } else if kind == .watchLater {
+            await refreshWatchLater()
+        }
     }
     private func libraryReadMayApply(
         identity: BiliAPIClient.RequestSnapshot, revision: Int, purpose: BiliAccountPurpose
@@ -396,22 +358,25 @@ import Foundation
             && current.playbackCredentialVersion == identity.playbackCredentialVersion
             && current.cookieHeader == identity.cookieHeader
     }
-    private func resetAccountLibraryState() {
-        accountHistory = []
-        accountFavorites = []
-        accountWatchLater = []
+    private func resetFavoriteLibraryState() {
         favoriteFolders = []
+        accountFavorites = []
         favoriteFolderEntries = [:]
         favoriteFolderEntryStates = [:]
+        favoriteFolderLoadMoreStates = [:]
+        favoriteFolderPages = [:]
+        favoriteFolderHasMore = [:]
+        favoriteState = .idle
+    }
+    private func resetAccountLibraryState() {
+        accountHistory = []
+        accountWatchLater = []
         historyLoadMoreState = .idle
         historyHasMore = false
         historyCursor = nil
-        favoriteFolderLoadMoreStates = [:]
-        favoriteFolderHasMore = [:]
-        favoriteFolderPages = [:]
         historyState = .idle
-        favoriteState = .idle
         watchLaterState = .idle
+        resetFavoriteLibraryState()
     }
     private nonisolated static func uniqued(_ entries: [AccountVideoEntry]) -> [AccountVideoEntry] {
         appendingUnique(entries, to: [])

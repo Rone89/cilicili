@@ -1,6 +1,26 @@
+import Foundation
+
+struct VideoDetailRotationDiagnosticRecord: Codable, Equatable, Sendable {
+    let target: String
+    var sequence = 0
+    var durationMilliseconds, systemTransitionDurationMilliseconds, blackFrameDurationMilliseconds: Double?
+    var blackFrameMeasurementStatus: String?
+    var firstPlaybackLatencyMilliseconds, firstFrameLatencyMilliseconds: Double?
+    var firstCorrectSurfaceGeometryMilliseconds, firstOverlayGeometryMilliseconds: Double?
+    var danmakuCanvasConfiguredMilliseconds: Double?
+    var playerViewModelIdentity, avPlayerIdentity, avPlayerItemIdentity, surfaceIdentity, actualOrientation: String?
+    var playerIdentityChangeCount = 0
+    var playerItemIdentityChangeCount = 0
+    var surfaceIdentityChangeCount = 0
+    var surfaceAttachCount = 0
+    var surfaceDetachCount = 0
+    var playbackState = "unknown"
+    var isBuffering = false
+    var recoveryReason: String?
+}
+
 #if DEBUG
     import Combine
-    import Foundation
     import OSLog
     import QuartzCore
 
@@ -15,33 +35,13 @@
         case danmakuCanvasConfigured
     }
 
-    struct VideoDetailRotationDiagnosticRecord: Codable, Equatable, Sendable {
-        let target: String
-        var sequence = 0
-        var durationMilliseconds, systemTransitionDurationMilliseconds, blackFrameDurationMilliseconds: Double?
-        var blackFrameMeasurementStatus: String?
-        var firstPlaybackLatencyMilliseconds, firstFrameLatencyMilliseconds: Double?
-        var firstCorrectSurfaceGeometryMilliseconds, firstOverlayGeometryMilliseconds: Double?
-        var danmakuCanvasConfiguredMilliseconds: Double?
-        var playerViewModelIdentity, avPlayerIdentity, avPlayerItemIdentity, surfaceIdentity, actualOrientation: String?
-        var playerIdentityChangeCount = 0
-        var playerItemIdentityChangeCount = 0
-        var surfaceIdentityChangeCount = 0
-        var surfaceAttachCount = 0
-        var surfaceDetachCount = 0
-        var playbackState = "unknown"
-        var isBuffering = false
-        var recoveryReason: String?
-    }
-
     @MainActor final class VideoDetailPlaybackDiagnostics {
         private var cancellables = Set<AnyCancellable>()
         private weak var observedPlayer: PlayerStateViewModel?
         private var blackFrameProbeTask: Task<Void, Never>?
         private var blackFrameProbeStartedAt, pageStartedAt, firstPlaybackAt, firstFrameAt: CFTimeInterval?
-        private var rotationStartedAt: CFTimeInterval?
+        private var rotationStartedAt, systemTransitionEndedAt: CFTimeInterval?
         private var rotationSequence = 0
-        private var systemTransitionEndedAt: CFTimeInterval?
         private var rotationSignpostState: OSSignpostIntervalState?
         private var lastSignpostedPlaybackState: String?
         private var lastPlayerID, lastPlayerItemID, lastSurfaceID: ObjectIdentifier?
@@ -51,8 +51,7 @@
         func begin(metricsID: String, title: String?) {
             guard pageStartedAt == nil else { return }
             pageStartedAt = CACurrentMediaTime()
-            let titleSummary = title.map(PlayerMetricsLog.shortTitle) ?? "-"
-            record("videoDetail.begin metricsID=\(metricsID) title=\(titleSummary)")
+            record("videoDetail.begin metricsID=\(metricsID) title=\(title.map(PlayerMetricsLog.shortTitle) ?? "-")")
         }
         func observe(player: PlayerStateViewModel?) {
             guard observedPlayer !== player else {
@@ -68,55 +67,46 @@
                 record("videoDetail.player detached")
                 return
             }
-            player.onVideoDetailPlaybackDiagnosticSurfaceEvent = { [weak self] event in self?.receiveSurfaceEvent(event)
-            }
-            player.onVideoDetailPlaybackDiagnosticLayoutEvent = { [weak self] event in self?.recordLayoutEvent(event) }
+            player.onVideoDetailPlaybackDiagnosticSurfaceEvent = { [weak self] in self?.receiveSurfaceEvent($0) }
+            player.onVideoDetailPlaybackDiagnosticLayoutEvent = { [weak self] in self?.recordLayoutEvent($0) }
             sampleIdentities(from: player)
             record("videoDetail.playerObserved viewModel=\(identifier(ObjectIdentifier(player)))")
-            player.$isPlaying.removeDuplicates().sink { [weak self, weak player] isPlaying in
-                guard let self, let player else { return }
-                self.sampleIdentities(from: player)
-                self.updateRecordPlaybackState(for: player)
-                if isPlaying { self.markFirstPlaybackIfNeeded() }
-                self.record(
-                    "videoDetail.playbackState isPlaying=\(isPlaying) viewModel=\(self.identifier(player.debugPlayerIdentity))"
+            bind(player.$isPlaying, on: player) { diag, p, isPlaying in
+                if isPlaying { diag.markFirstPlaybackIfNeeded() }
+                diag.record(
+                    "videoDetail.playbackState isPlaying=\(isPlaying) viewModel=\(diag.identifier(p.debugPlayerIdentity))"
                 )
-            }.store(in: &cancellables)
-            player.$playbackPhase.removeDuplicates().sink { [weak self, weak player] phase in
-                guard let self, let player else { return }
-                self.sampleIdentities(from: player)
-                self.updateRecordPlaybackState(for: player)
-                self.record(
-                    "videoDetail.playbackPhase=\(String(describing: phase)) viewModel=\(self.identifier(player.debugPlayerIdentity))"
+            }
+            bind(player.$playbackPhase, on: player) { diag, p, phase in
+                diag.record(
+                    "videoDetail.playbackPhase=\(String(describing: phase)) viewModel=\(diag.identifier(p.debugPlayerIdentity))"
                 )
-            }.store(in: &cancellables)
-            player.$isBuffering.removeDuplicates().sink { [weak self, weak player] isBuffering in
-                guard let self, let player else { return }
-                self.sampleIdentities(from: player)
-                self.updateRecordPlaybackState(for: player)
-                self.record(
-                    "videoDetail.buffering=\(isBuffering) viewModel=\(self.identifier(player.debugPlayerIdentity))")
-            }.store(in: &cancellables)
-            player.$hasPresentedPlayback.removeDuplicates().sink { [weak self, weak player] hasPresentedPlayback in
-                guard let self, let player else { return }
-                self.sampleIdentities(from: player)
-                self.updateRecordPlaybackState(for: player)
-                if hasPresentedPlayback { self.markFirstFrameIfNeeded() }
-                self.record(
-                    "videoDetail.firstFramePresented=\(hasPresentedPlayback) viewModel=\(self.identifier(player.debugPlayerIdentity))"
-                )
-            }.store(in: &cancellables)
-            player.$isCurrentPlaybackSurfaceReadyForDisplay.removeDuplicates().sink {
-                [weak self, weak player] isReady in
-                guard let self, let player else { return }
-                self.sampleIdentities(from: player)
-                self.updateRecordPlaybackState(for: player)
-                self.record(
-                    "videoDetail.surfaceReady=\(isReady) viewModel=\(self.identifier(player.debugPlayerIdentity))")
-                if isReady { self.finishBlackFrameProbeIfPossible(for: player) }
-            }.store(in: &cancellables)
+            }
+            bind(player.$isBuffering, on: player) { diag, p, isBuffering in
+                diag.record("videoDetail.buffering=\(isBuffering) viewModel=\(diag.identifier(p.debugPlayerIdentity))")
+            }
+            bind(player.$hasPresentedPlayback, on: player) { diag, p, presented in
+                if presented { diag.markFirstFrameIfNeeded() }
+                diag.record(
+                    "videoDetail.firstFramePresented=\(presented) viewModel=\(diag.identifier(p.debugPlayerIdentity))")
+            }
+            bind(player.$isCurrentPlaybackSurfaceReadyForDisplay, on: player) { diag, p, isReady in
+                diag.record("videoDetail.surfaceReady=\(isReady) viewModel=\(diag.identifier(p.debugPlayerIdentity))")
+                if isReady { diag.finishBlackFrameProbeIfPossible(for: p) }
+            }
             if player.isPlaying { markFirstPlaybackIfNeeded() }
             if player.hasPresentedPlayback { markFirstFrameIfNeeded() }
+        }
+        private func bind<P: Publisher>(
+            _ publisher: P, on player: PlayerStateViewModel,
+            handler: @escaping (VideoDetailPlaybackDiagnostics, PlayerStateViewModel, P.Output) -> Void
+        ) where P.Output: Equatable, P.Failure == Never {
+            publisher.removeDuplicates().sink { [weak self, weak player] value in
+                guard let self, let player else { return }
+                self.sampleIdentities(from: player)
+                self.updateRecordPlaybackState(for: player)
+                handler(self, player, value)
+            }.store(in: &cancellables)
         }
         func markRotationStarted(toLandscape: Bool) {
             let startedAt = CACurrentMediaTime()
@@ -128,27 +118,16 @@
             rotationStartedAt = startedAt
             systemTransitionEndedAt = nil
             rotationSequence &+= 1
-            blackFrameProbeTask?.cancel()
-            blackFrameProbeTask = nil
-            blackFrameProbeStartedAt = nil
-            activeRotationRecord = VideoDetailRotationDiagnosticRecord(
-                target: toLandscape ? "landscape" : "portrait", durationMilliseconds: nil,
-                blackFrameDurationMilliseconds: nil,
-                firstPlaybackLatencyMilliseconds: elapsedMilliseconds(from: pageStartedAt, to: firstPlaybackAt),
-                firstFrameLatencyMilliseconds: elapsedMilliseconds(from: pageStartedAt, to: firstFrameAt),
-                playerViewModelIdentity: optionalIdentifier(observedPlayer.map(ObjectIdentifier.init)),
-                avPlayerIdentity: optionalIdentifier(lastPlayerID),
-                avPlayerItemIdentity: optionalIdentifier(lastPlayerItemID),
-                surfaceIdentity: optionalIdentifier(lastSurfaceID),
-                playbackState: observedPlayer.map { $0.isPlaying ? "playing" : "paused" } ?? "unknown",
-                isBuffering: observedPlayer?.isBuffering ?? false)
-            activeRotationRecord?.sequence = rotationSequence
+            cancelBlackFrameProbe()
+            let target = toLandscape ? "landscape" : "portrait"
+            var initial = makeBaseRotationRecord(target: target)
+            initial.sequence = rotationSequence
+            activeRotationRecord = initial
             rotationSignpostState = PlayerMetricsLog.beginSignpostedInterval(
-                "VideoDetailRotation", message: toLandscape ? "target=landscape" : "target=portrait")
+                "VideoDetailRotation", message: "target=\(target)")
             lastSignpostedPlaybackState = nil
-            PlayerMetricsLog.signpostEvent(
-                "VideoDetailRotationStart", message: toLandscape ? "target=landscape" : "target=portrait")
-            record("videoDetail.rotationStart target=\(toLandscape ? "landscape" : "portrait") \(identitySummary)")
+            PlayerMetricsLog.signpostEvent("VideoDetailRotationStart", message: "target=\(target)")
+            record("videoDetail.rotationStart target=\(target) \(identitySummary)")
             guard let player = observedPlayer else {
                 activeRotationRecord?.blackFrameMeasurementStatus = "unavailableNoPlayer"
                 record("videoDetail.blackFrameDuration=unavailable reason=noPlayer")
@@ -175,15 +154,13 @@
                     guard let self, let player, !Task.isCancelled else { return }
                     if player.debugHasUsableVideoFrame == true {
                         self.finishBlackFrameRecord(duration: CACurrentMediaTime() - blackFrameStartedAt)
-                        self.blackFrameProbeTask = nil
-                        self.blackFrameProbeStartedAt = nil
+                        self.cancelBlackFrameProbe()
                         return
                     }
                 }
                 guard let self, !Task.isCancelled else { return }
                 self.finishBlackFrameRecord(duration: nil)
-                self.blackFrameProbeTask = nil
-                self.blackFrameProbeStartedAt = nil
+                self.cancelBlackFrameProbe()
             }
         }
         func markSystemTransitionEnded() {
@@ -194,29 +171,26 @@
                 from: rotationStartedAt, to: endedAt)
         }
         func markRotationFinished(toLandscape: Bool, actualOrientation: String?) {
+            let target = toLandscape ? "landscape" : "portrait"
             guard let startedAt = rotationStartedAt else {
-                record(
-                    "videoDetail.rotationFinished target=\(toLandscape ? "landscape" : "portrait") duration=unavailable"
-                )
+                record("videoDetail.rotationFinished target=\(target) duration=unavailable")
                 return
             }
             activeRotationRecord?.actualOrientation = actualOrientation
             finishPendingBlackFrameProbe()
             finishRotationRecord(
-                duration: CACurrentMediaTime() - startedAt, recoveryReason: nil,
-                fallbackTarget: toLandscape ? "landscape" : "portrait")
+                duration: CACurrentMediaTime() - startedAt, recoveryReason: nil, fallbackTarget: target)
             rotationStartedAt = nil
             systemTransitionEndedAt = nil
         }
         func markRotationRecovered(reason: String) {
-            guard rotationStartedAt != nil else {
+            guard let startedAt = rotationStartedAt else {
                 record("videoDetail.rotationRecovered reason=\(reason) duration=unavailable")
                 return
             }
             finishPendingBlackFrameProbe()
             finishRotationRecord(
-                duration: CACurrentMediaTime() - (rotationStartedAt ?? CACurrentMediaTime()), recoveryReason: reason,
-                fallbackTarget: "recovered")
+                duration: CACurrentMediaTime() - startedAt, recoveryReason: reason, fallbackTarget: "recovered")
             rotationStartedAt = nil
             systemTransitionEndedAt = nil
         }
@@ -233,9 +207,7 @@
                 self.rotationStartedAt = nil
                 systemTransitionEndedAt = nil
             } else {
-                blackFrameProbeTask?.cancel()
-                blackFrameProbeTask = nil
-                blackFrameProbeStartedAt = nil
+                cancelBlackFrameProbe()
             }
             record(
                 "videoDetail.end firstPlayback=\(elapsed(from: pageStartedAt, to: firstPlaybackAt)) firstFrame=\(elapsed(from: pageStartedAt, to: firstFrameAt)) \(identitySummary)"
@@ -247,49 +219,52 @@
         }
         func recordLayoutEventForTesting(_ event: VideoDetailPlaybackDiagnosticLayoutEvent) { recordLayoutEvent(event) }
         private func recordLayoutEvent(_ event: VideoDetailPlaybackDiagnosticLayoutEvent) {
-            guard let rotationStartedAt, let activeRotationRecord else { return }
-            let elapsed = elapsedMilliseconds(from: rotationStartedAt, to: CACurrentMediaTime())
             switch event {
             case .surfaceGeometry(let surfaceID):
-                guard activeRotationRecord.firstCorrectSurfaceGeometryMilliseconds == nil else { return }
-                self.activeRotationRecord?.firstCorrectSurfaceGeometryMilliseconds = elapsed
-                updateRecordIdentities(playerID: nil, playerItemID: nil, surfaceID: surfaceID)
-                record(
-                    "videoDetail.rotationSurfaceGeometryReady latency=\(elapsed.map(millisecondsValue) ?? "unavailable") sequence=\(activeRotationRecord.sequence)"
-                )
+                recordMilestone(
+                    \.firstCorrectSurfaceGeometryMilliseconds, name: "rotationSurfaceGeometryReady",
+                    surfaceID: surfaceID)
             case .overlayGeometry:
-                guard activeRotationRecord.firstOverlayGeometryMilliseconds == nil else { return }
-                self.activeRotationRecord?.firstOverlayGeometryMilliseconds = elapsed
-                record(
-                    "videoDetail.rotationOverlayGeometryReady latency=\(elapsed.map(millisecondsValue) ?? "unavailable") sequence=\(activeRotationRecord.sequence)"
-                )
+                recordMilestone(
+                    \.firstOverlayGeometryMilliseconds, name: "rotationOverlayGeometryReady", surfaceID: nil)
             case .danmakuCanvasConfigured:
-                guard activeRotationRecord.danmakuCanvasConfiguredMilliseconds == nil else { return }
-                self.activeRotationRecord?.danmakuCanvasConfiguredMilliseconds = elapsed
-                record(
-                    "videoDetail.rotationDanmakuCanvasConfigured latency=\(elapsed.map(millisecondsValue) ?? "unavailable") sequence=\(activeRotationRecord.sequence)"
-                )
+                recordMilestone(
+                    \.danmakuCanvasConfiguredMilliseconds, name: "rotationDanmakuCanvasConfigured", surfaceID: nil)
             }
         }
+        private func recordMilestone(
+            _ keyPath: WritableKeyPath<VideoDetailRotationDiagnosticRecord, Double?>, name: String,
+            surfaceID: ObjectIdentifier?
+        ) {
+            guard let rotationStartedAt, let active = activeRotationRecord, active[keyPath: keyPath] == nil else {
+                return
+            }
+            let ms = elapsedMilliseconds(from: rotationStartedAt, to: CACurrentMediaTime())
+            activeRotationRecord?[keyPath: keyPath] = ms
+            if let surfaceID { updateRecordIdentities(playerID: nil, playerItemID: nil, surfaceID: surfaceID) }
+            let latency = ms.map { String(format: "%.1fms", max($0, 0)) } ?? "unavailable"
+            record("videoDetail.\(name) latency=\(latency) sequence=\(active.sequence)")
+        }
         private func receiveSurfaceEvent(_ event: VideoDetailPlaybackDiagnosticSurfaceEvent) {
-            switch event {
-            case .attached(let surfaceID, let playerID, let playerItemID):
-                lastSurfaceID = surfaceID
+            let (isAttach, surfaceID, playerID, playerItemID):
+                (Bool, ObjectIdentifier, ObjectIdentifier?, ObjectIdentifier?) =
+                    switch event {
+                    case .attached(let s, let p, let i): (true, s, p, i)
+                    case .detached(let s, let p, let i): (false, s, p, i)
+                    }
+            lastSurfaceID = surfaceID
+            if isAttach {
                 activeRotationRecord?.surfaceAttachCount += 1
                 PlayerMetricsLog.signpostEvent("VideoDetailSurfaceAttach")
-                updateRecordIdentities(playerID: playerID, playerItemID: playerItemID, surfaceID: surfaceID)
-                record(
-                    "videoDetail.surfaceAttach surface=\(identifier(surfaceID)) player=\(identifier(playerID)) item=\(identifier(playerItemID))"
-                )
-            case .detached(let surfaceID, let playerID, let playerItemID):
-                lastSurfaceID = surfaceID
+            } else {
                 activeRotationRecord?.surfaceDetachCount += 1
                 PlayerMetricsLog.signpostEvent("VideoDetailSurfaceDetach")
-                updateRecordIdentities(playerID: playerID, playerItemID: playerItemID, surfaceID: surfaceID)
-                record(
-                    "videoDetail.surfaceDetach surface=\(identifier(surfaceID)) player=\(identifier(playerID)) item=\(identifier(playerItemID))"
-                )
             }
+            updateRecordIdentities(playerID: playerID, playerItemID: playerItemID, surfaceID: surfaceID)
+            let tag = isAttach ? "surfaceAttach" : "surfaceDetach"
+            record(
+                "videoDetail.\(tag) surface=\(identifier(surfaceID)) player=\(identifier(playerID)) item=\(identifier(playerItemID))"
+            )
         }
         private func sampleIdentities(from player: PlayerStateViewModel?) {
             guard let player else { return }
@@ -321,29 +296,29 @@
                 from: pageStartedAt, to: firstFrameAt)
             record("videoDetail.firstFrameLatency=\(elapsed(from: pageStartedAt, to: firstFrameAt)) \(identitySummary)")
         }
+        private func cancelBlackFrameProbe() {
+            blackFrameProbeTask?.cancel()
+            blackFrameProbeTask = nil
+            blackFrameProbeStartedAt = nil
+        }
         private func finishBlackFrameProbeIfPossible(for player: PlayerStateViewModel) {
             guard player.debugHasUsableVideoFrame == true else { return }
             if let blackFrameProbeStartedAt {
                 finishBlackFrameRecord(duration: CACurrentMediaTime() - blackFrameProbeStartedAt)
-                self.blackFrameProbeStartedAt = nil
             }
-            blackFrameProbeTask?.cancel()
-            blackFrameProbeTask = nil
+            cancelBlackFrameProbe()
         }
         private func finishBlackFrameRecord(duration: CFTimeInterval?) {
             activeRotationRecord?.blackFrameDurationMilliseconds = duration.map { max($0, 0) * 1000 }
             activeRotationRecord?.blackFrameMeasurementStatus = duration == nil ? "unresolved" : "observed"
             PlayerMetricsLog.signpostEvent("VideoDetailBlackFrameEnd")
-            if let duration {
-                record("videoDetail.blackFrameDuration=\(milliseconds(duration)) \(identitySummary)")
-            } else { record("videoDetail.blackFrameDuration=unresolved \(identitySummary)") }
+            let text = duration.map { String(format: "%.1fms", max($0, 0) * 1000) } ?? "unresolved"
+            record("videoDetail.blackFrameDuration=\(text) \(identitySummary)")
         }
         private func finishPendingBlackFrameProbe() {
             guard blackFrameProbeTask != nil else { return }
             finishBlackFrameRecord(duration: nil)
-            blackFrameProbeTask?.cancel()
-            blackFrameProbeTask = nil
-            blackFrameProbeStartedAt = nil
+            cancelBlackFrameProbe()
         }
         private func updateRecordIdentities(
             playerID: ObjectIdentifier?, playerItemID: ObjectIdentifier?, surfaceID: ObjectIdentifier?
@@ -351,36 +326,31 @@
             guard activeRotationRecord != nil else { return }
             activeRotationRecord?.playerViewModelIdentity = optionalIdentifier(
                 observedPlayer.map(ObjectIdentifier.init))
-            if let playerID {
-                let identity = optionalIdentifier(playerID)
-                if let previous = activeRotationRecord?.avPlayerIdentity, previous != identity {
-                    activeRotationRecord?.playerIdentityChangeCount += 1
-                }
-                activeRotationRecord?.avPlayerIdentity = identity
-            } else if activeRotationRecord?.avPlayerIdentity == nil {
-                activeRotationRecord?.avPlayerIdentity = optionalIdentifier(lastPlayerID)
-            }
-            if let playerItemID {
-                let identity = optionalIdentifier(playerItemID)
-                if let previous = activeRotationRecord?.avPlayerItemIdentity, previous != identity {
-                    activeRotationRecord?.playerItemIdentityChangeCount += 1
-                }
-                activeRotationRecord?.avPlayerItemIdentity = identity
-            } else if activeRotationRecord?.avPlayerItemIdentity == nil {
-                activeRotationRecord?.avPlayerItemIdentity = optionalIdentifier(lastPlayerItemID)
-            }
-            if let surfaceID {
-                let identity = optionalIdentifier(surfaceID)
-                if let previous = activeRotationRecord?.surfaceIdentity, previous != identity {
-                    activeRotationRecord?.surfaceIdentityChangeCount += 1
-                }
-                activeRotationRecord?.surfaceIdentity = identity
-            } else if activeRotationRecord?.surfaceIdentity == nil {
-                activeRotationRecord?.surfaceIdentity = optionalIdentifier(lastSurfaceID)
-            }
+            applyIdentity(
+                playerID, fallback: lastPlayerID, idPath: \.avPlayerIdentity, countPath: \.playerIdentityChangeCount)
+            applyIdentity(
+                playerItemID, fallback: lastPlayerItemID, idPath: \.avPlayerItemIdentity,
+                countPath: \.playerItemIdentityChangeCount)
+            applyIdentity(
+                surfaceID, fallback: lastSurfaceID, idPath: \.surfaceIdentity, countPath: \.surfaceIdentityChangeCount)
             if let player = observedPlayer {
                 activeRotationRecord?.playbackState = player.isPlaying ? "playing" : "paused"
                 activeRotationRecord?.isBuffering = player.isBuffering
+            }
+        }
+        private func applyIdentity(
+            _ newID: ObjectIdentifier?, fallback: ObjectIdentifier?,
+            idPath: WritableKeyPath<VideoDetailRotationDiagnosticRecord, String?>,
+            countPath: WritableKeyPath<VideoDetailRotationDiagnosticRecord, Int>
+        ) {
+            if let newID {
+                let identity = optionalIdentifier(newID)
+                if let previous = activeRotationRecord?[keyPath: idPath], previous != identity {
+                    activeRotationRecord?[keyPath: countPath] += 1
+                }
+                activeRotationRecord?[keyPath: idPath] = identity
+            } else if activeRotationRecord?[keyPath: idPath] == nil {
+                activeRotationRecord?[keyPath: idPath] = optionalIdentifier(fallback)
             }
         }
         private func updateRecordPlaybackState(for player: PlayerStateViewModel) {
@@ -392,19 +362,20 @@
             lastSignpostedPlaybackState = signpostState
             PlayerMetricsLog.signpostEvent("VideoDetailPlaybackState")
         }
+        private func makeBaseRotationRecord(target: String) -> VideoDetailRotationDiagnosticRecord {
+            VideoDetailRotationDiagnosticRecord(
+                target: target, durationMilliseconds: nil, blackFrameDurationMilliseconds: nil,
+                firstPlaybackLatencyMilliseconds: elapsedMilliseconds(from: pageStartedAt, to: firstPlaybackAt),
+                firstFrameLatencyMilliseconds: elapsedMilliseconds(from: pageStartedAt, to: firstFrameAt),
+                playerViewModelIdentity: optionalIdentifier(observedPlayer.map(ObjectIdentifier.init)),
+                avPlayerIdentity: optionalIdentifier(lastPlayerID),
+                avPlayerItemIdentity: optionalIdentifier(lastPlayerItemID),
+                surfaceIdentity: optionalIdentifier(lastSurfaceID),
+                playbackState: observedPlayer.map { $0.isPlaying ? "playing" : "paused" } ?? "unknown",
+                isBuffering: observedPlayer?.isBuffering ?? false)
+        }
         private func finishRotationRecord(duration: CFTimeInterval, recoveryReason: String?, fallbackTarget: String) {
-            var record =
-                activeRotationRecord
-                ?? VideoDetailRotationDiagnosticRecord(
-                    target: fallbackTarget, durationMilliseconds: nil, blackFrameDurationMilliseconds: nil,
-                    firstPlaybackLatencyMilliseconds: elapsedMilliseconds(from: pageStartedAt, to: firstPlaybackAt),
-                    firstFrameLatencyMilliseconds: elapsedMilliseconds(from: pageStartedAt, to: firstFrameAt),
-                    playerViewModelIdentity: optionalIdentifier(observedPlayer.map(ObjectIdentifier.init)),
-                    avPlayerIdentity: optionalIdentifier(lastPlayerID),
-                    avPlayerItemIdentity: optionalIdentifier(lastPlayerItemID),
-                    surfaceIdentity: optionalIdentifier(lastSurfaceID),
-                    playbackState: observedPlayer.map { $0.isPlaying ? "playing" : "paused" } ?? "unknown",
-                    isBuffering: observedPlayer?.isBuffering ?? false)
+            var record = activeRotationRecord ?? makeBaseRotationRecord(target: fallbackTarget)
             updateRecordIdentities(playerID: lastPlayerID, playerItemID: lastPlayerItemID, surfaceID: nil)
             if let activeRotationRecord { record = activeRotationRecord }
             record.durationMilliseconds = max(duration, 0) * 1000
@@ -417,7 +388,11 @@
                 record.isBuffering = player.isBuffering
             }
             completedRotationRecords.append(record)
-            emit(record)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            if let data = try? encoder.encode(record), let payload = String(data: data, encoding: .utf8) {
+                self.record("videoDetail.rotationRecord \(payload)")
+            }
             if let rotationSignpostState {
                 PlayerMetricsLog.endSignpostedInterval(
                     "VideoDetailRotation", rotationSignpostState, message: record.recoveryReason ?? "completed")
@@ -426,31 +401,14 @@
             PlayerMetricsLog.signpostEvent("VideoDetailRotationEnd")
             activeRotationRecord = nil
         }
-        private func emit(_ record: VideoDetailRotationDiagnosticRecord) {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            guard let data = try? encoder.encode(record), let payload = String(data: data, encoding: .utf8) else {
-                return
-            }
-            self.record("videoDetail.rotationRecord \(payload)")
-        }
         private var identitySummary: String {
             "player=\(identifier(lastPlayerID)) item=\(identifier(lastPlayerItemID))"
         }
         private func record(_ message: String) { PlayerMetricsLog.diagnostic(message) }
-        private func identifier(_ identifier: ObjectIdentifier?) -> String {
-            identifier.map { String(describing: $0) } ?? "nil"
-        }
-        private func optionalIdentifier(_ identifier: ObjectIdentifier?) -> String? {
-            identifier.map { String(describing: $0) }
-        }
-        private func milliseconds(_ duration: CFTimeInterval) -> String {
-            String(format: "%.1fms", max(duration, 0) * 1000)
-        }
-        private func millisecondsValue(_ duration: Double) -> String { String(format: "%.1fms", max(duration, 0)) }
+        private func identifier(_ id: ObjectIdentifier?) -> String { id.map { String(describing: $0) } ?? "nil" }
+        private func optionalIdentifier(_ id: ObjectIdentifier?) -> String? { id.map { String(describing: $0) } }
         private func elapsed(from start: CFTimeInterval?, to end: CFTimeInterval?) -> String {
-            guard let milliseconds = elapsedMilliseconds(from: start, to: end) else { return "unavailable" }
-            return String(format: "%.1fms", milliseconds)
+            elapsedMilliseconds(from: start, to: end).map { String(format: "%.1fms", $0) } ?? "unavailable"
         }
         private func elapsedMilliseconds(from start: CFTimeInterval?, to end: CFTimeInterval?) -> Double? {
             guard let start, let end else { return nil }
@@ -458,25 +416,6 @@
         }
     }
 #else
-    struct VideoDetailRotationDiagnosticRecord: Codable, Equatable, Sendable {
-        let target: String
-        var sequence = 0
-        var durationMilliseconds, systemTransitionDurationMilliseconds, blackFrameDurationMilliseconds: Double?
-        var blackFrameMeasurementStatus: String?
-        var firstPlaybackLatencyMilliseconds, firstFrameLatencyMilliseconds: Double?
-        var firstCorrectSurfaceGeometryMilliseconds, firstOverlayGeometryMilliseconds: Double?
-        var danmakuCanvasConfiguredMilliseconds: Double?
-        var playerViewModelIdentity, avPlayerIdentity, avPlayerItemIdentity, surfaceIdentity, actualOrientation: String?
-        var playerIdentityChangeCount = 0
-        var playerItemIdentityChangeCount = 0
-        var surfaceIdentityChangeCount = 0
-        var surfaceAttachCount = 0
-        var surfaceDetachCount = 0
-        var playbackState = "unknown"
-        var isBuffering = false
-        var recoveryReason: String?
-    }
-
     @MainActor final class VideoDetailPlaybackDiagnostics {
         func begin(metricsID _: String, title _: String?) {}
         func observe(player _: PlayerStateViewModel?) {}

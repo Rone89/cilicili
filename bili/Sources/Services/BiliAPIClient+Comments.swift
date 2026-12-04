@@ -5,10 +5,7 @@ struct DynamicCommentImage: Encodable, Equatable, Sendable {
     let imageURL: String
     let width, height, size: Int
     enum CodingKeys: String, CodingKey {
-        case imageURL = "img_src"
-        case width = "img_width"
-        case height = "img_height"
-        case size = "img_size"
+        case imageURL = "img_src", width = "img_width", height = "img_height", size = "img_size"
     }
 }
 
@@ -16,17 +13,14 @@ private nonisolated struct DynamicCommentImageUploadPayload: Decodable, Sendable
     let imageURL: String?
     let width, height, size: Int?
     enum CodingKeys: String, CodingKey {
-        case imageURL = "image_url"
-        case width = "image_width"
-        case height = "image_height"
-        case size = "img_size"
+        case imageURL = "image_url", width = "image_width", height = "image_height", size = "img_size"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        imageURL = try container.decodeIfPresent(String.self, forKey: .imageURL)
-        width = container.decodeLossyIntIfPresent(forKey: .width)
-        height = container.decodeLossyIntIfPresent(forKey: .height)
-        size = container.decodeLossyDoubleIfPresent(forKey: .size).map(Int.init)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        imageURL = try c.opt(.imageURL)
+        width = c.lossyInt(.width)
+        height = c.lossyInt(.height)
+        size = c.lossyDouble(.size).map(Int.init)
     }
 }
 
@@ -45,9 +39,9 @@ private nonisolated struct CommentSubmissionPayload: Decodable, Sendable {
     let rpid: Int?
     enum CodingKeys: String, CodingKey { case reply, rpid }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        reply = try? container.decodeIfPresent(Comment.self, forKey: .reply)
-        rpid = container.decodeLossyIntIfPresent(forKey: .rpid)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reply = c.soft(.reply)
+        rpid = c.lossyInt(.rpid)
     }
 }
 
@@ -55,8 +49,8 @@ private nonisolated struct CommentEmoteMetaPayload: Decodable, Sendable {
     let size: Int?
     enum CodingKeys: String, CodingKey { case size }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        size = container.decodeLossyIntIfPresent(forKey: .size)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        size = c.lossyInt(.size)
     }
 }
 
@@ -68,18 +62,15 @@ private nonisolated struct CommentEmotePackage: Decodable, Sendable {
     let type: Int?
     let meta: CommentEmoteMetaPayload?
     let emotes: [DynamicCommentPanelEmote]?
-    enum CodingKeys: String, CodingKey {
-        case id, text, url, type, meta
-        case emotes = "emote"
-    }
+    enum CodingKeys: String, CodingKey { case id, text, url, type, meta, emotes = "emote" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id)
-        text = container.decodeLossyStringIfPresent(forKey: .text)
-        url = container.decodeLossyStringIfPresent(forKey: .url)
-        type = container.decodeLossyIntIfPresent(forKey: .type)
-        meta = try? container.decodeIfPresent(CommentEmoteMetaPayload.self, forKey: .meta)
-        emotes = try? container.decodeIfPresent([DynamicCommentPanelEmote].self, forKey: .emotes)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id)
+        text = c.lossyStr(.text)
+        url = c.lossyStr(.url)
+        type = c.lossyInt(.type)
+        meta = c.soft(.meta)
+        emotes = c.soft(.emotes)
     }
 }
 
@@ -89,40 +80,945 @@ private nonisolated struct DynamicCommentPanelEmote: Decodable, Sendable {
     let meta: CommentEmoteMetaPayload?
     enum CodingKeys: String, CodingKey { case text, url, width, height, meta }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        text = container.decodeLossyStringIfPresent(forKey: .text)
-        url = container.decodeLossyStringIfPresent(forKey: .url)
-        width = container.decodeLossyDoubleIfPresent(forKey: .width)
-        height = container.decodeLossyDoubleIfPresent(forKey: .height)
-        meta = try? container.decodeIfPresent(CommentEmoteMetaPayload.self, forKey: .meta)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = c.lossyStr(.text)
+        url = c.lossyStr(.url)
+        width = c.lossyDouble(.width)
+        height = c.lossyDouble(.height)
+        meta = c.soft(.meta)
     }
 }
 
+nonisolated enum CommentSort: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case hot, time
+    var id: Self { self }
+    var title: String { self == .hot ? "最热" : "最新" }
+    var shortSortLabel: String { self == .hot ? "热度" : "时间" }
+    var menuItemTitle: String { self == .hot ? "按热度排序" : "按时间排序" }
+    var symbolName: String { self == .hot ? "flame" : "clock" }
+    var toggled: CommentSort { self == .hot ? .time : .hot }
+}
+
+nonisolated private struct CommentPaginationRequest: Encodable { let offset: String }
+
+nonisolated struct DanmakuRequestContext: Sendable {
+    let commentURL, apiURL: URL
+    let guestModeCookieHeader: String?
+}
+
+nonisolated struct DanmakuXMLParseContext: Sendable {
+    let cid, maxItems: Int
+    init(cid: Int, maxItems: Int = 6_000) {
+        self.cid = cid
+        self.maxItems = maxItems
+    }
+}
+
+nonisolated struct DanmakuSegmentParseContext: Sendable {
+    let cid, segmentIndex, maxItems: Int
+    init(cid: Int, segmentIndex: Int, maxItems: Int = 6_000) {
+        self.cid = cid
+        self.segmentIndex = segmentIndex
+        self.maxItems = maxItems
+    }
+}
+
+nonisolated struct DanmakuSegmentFetchResult: Sendable {
+    let items: [DanmakuItem]
+    let isClosedByOwner: Bool
+}
+
+nonisolated struct DanmakuPostRequest: Equatable, Sendable {
+    let cid: Int
+    let bvid, message: String
+    let progressMilliseconds: Int
+    let mode: DanmakuSendMode
+    let fontSize: DanmakuSendFontSize
+    let colorRGB: UInt32
+    let isVIPColorful, isUploaderBadge: Bool
+    init(cid: Int, bvid: String, message: String, progressMilliseconds: Int, mode: DanmakuSendMode = .scroll,
+        fontSize: DanmakuSendFontSize = .standard, colorRGB: UInt32 = DanmakuSendStylePreference.defaultColorRGB,
+        isVIPColorful: Bool = false, isUploaderBadge: Bool = false) {
+        self.cid = cid
+        self.bvid = bvid
+        self.message = message
+        self.progressMilliseconds = max(0, progressMilliseconds)
+        self.mode = mode
+        self.fontSize = fontSize
+        self.colorRGB = colorRGB & 0xFF_FF_FF
+        self.isVIPColorful = isVIPColorful
+        self.isUploaderBadge = isUploaderBadge
+    }
+    func formFields(csrf: String, rndMicroseconds: Int64) -> [String: String] {
+        var fields: [String: String] = ["type": "1", "oid": String(cid), "msg": message, "mode": String(mode.rawValue),
+            "bvid": bvid, "progress": String(max(0, progressMilliseconds)),
+            "color": String(isVIPColorful ? DanmakuSendStylePreference.defaultColorRGB : (colorRGB & 0xFF_FF_FF)),
+            "fontsize": String(fontSize.rawValue), "pool": "0", "rnd": String(rndMicroseconds), "csrf": csrf]
+        if isVIPColorful { fields["colorful"] = String(DanmakuItem.vipGradualColorType) }
+        if isUploaderBadge { fields["checkbox_type"] = "4" }
+        return fields
+    }
+}
+
+nonisolated struct DanmakuPostResponse: Decodable, Equatable, Sendable {
+    let dmid: Int64?
+    let dmidStr: String?
+    private enum CodingKeys: String, CodingKey { case dmid, dmidStr = "dmid_str" }
+    init(dmid: Int64?, dmidStr: String? = nil) {
+        self.dmid = dmid
+        self.dmidStr = dmidStr
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dmid = c.soft(.dmid) ?? (c.soft(.dmid) as String?).flatMap(Int64.init)
+        dmidStr = c.soft(.dmidStr)
+    }
+    var resolvedIdentifier: String {
+        if let dmidStr, !dmidStr.isEmpty { return dmidStr }
+        if let dmid, dmid > 0 { return String(dmid) }
+        return UUID().uuidString
+    }
+}
+
+private nonisolated struct VideoCoinResponseData: Decodable, Sendable {
+    private struct GaiaData: Decodable, Sendable { let decisions: [String]? }
+    let requiresVerification: Bool
+    let like: Bool?
+    private enum CodingKeys: String, CodingKey { case gaData = "ga_data", like }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let gaData: GaiaData? = c.soft(.gaData)
+        requiresVerification = gaData?.decisions?.contains("verify_captcha_level2") == true
+        like = c.lossyBool(.like)
+    }
+}
+
+nonisolated struct AccountBlacklistPage: Decodable, Sendable {
+    let list: [AccountBlockedUser]?
+    let total: Int
+}
+
+nonisolated struct AccountBlockedUser: Decodable, Identifiable, Sendable {
+    let mid: Int
+    let uname: String
+    var id: Int { mid }
+}
+
+// MARK: - Reply gRPC Codecs
+
+nonisolated extension BiliProtoWriter {
+    fileprivate mutating func appendFeedPagination(field: Int, size: Int?, offset: String?) {
+        appendMessage(field: field) { pagination in
+            if let size, size > 0 { pagination.appendVarint(field: 1, value: UInt64(size)) }
+            let normalized = offset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !normalized.isEmpty { pagination.appendString(field: 2, value: normalized) }
+        }
+    }
+}
+
+nonisolated extension BiliProtoReader {
+    fileprivate mutating func readSignedInt() throws -> Int { Int(Int64(bitPattern: try readVarint())) }
+    fileprivate mutating func readPositiveInt() throws -> Int? {
+        let v = try readSignedInt()
+        return v > 0 ? v : nil
+    }
+    fileprivate mutating func readTrimmedNonEmpty() throws -> String? { try readString().trimmedNil }
+}
+
+nonisolated enum BiliReplyMainListCodec {
+    static let endpointPath = "/bilibili.main.community.reply.v1.Reply/MainList"
+    static let pageSize = 20
+    enum CodecError: LocalizedError {
+        case invalidResponse
+        var errorDescription: String? { "评论 gRPC 接口返回了无法识别的数据" }
+    }
+    static func encodeRequest(oid: Int, type: Int, sort: CommentSort, offset: String?, rpid: Int? = nil) -> Data {
+        var request = BiliProtoWriter()
+        request.appendVarint(field: 1, value: UInt64(max(oid, 0)))
+        request.appendVarint(field: 2, value: UInt64(max(type, 0)))
+        if let rpid, rpid > 0 { request.appendVarint(field: 6, value: UInt64(rpid)) }
+        request.appendVarint(field: 9, value: sort == .time ? 2 : 3)
+        request.appendFeedPagination(field: 10, size: pageSize, offset: offset)
+        return request.data
+    }
+    static func decodePage(_ data: Data) throws -> CommentPage {
+        var reader = BiliProtoReader(data: data)
+        var replies: [Comment] = []
+        var topReplies: [Comment] = []
+        var cursorNext = ""
+        var cursorIsEnd = false
+        var subjectControl: CommentSubjectControl?
+        var nextOffset = ""
+        var foldCard: CommentFoldCard?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): (cursorNext, cursorIsEnd) = try decodeCursorReply(reader.readLengthDelimited())
+            case (2, .lengthDelimited):
+                replies.append(try decodeReply(reader.readLengthDelimited(), forcedPinned: false))
+            case (3, .lengthDelimited): subjectControl = try decodeSubjectControl(reader.readLengthDelimited())
+            case (4, .lengthDelimited), (5, .lengthDelimited), (6, .lengthDelimited), (14, .lengthDelimited):
+                topReplies.append(try decodeReply(reader.readLengthDelimited(), forcedPinned: true))
+            case (20, .lengthDelimited): nextOffset = try decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+            case (27, .lengthDelimited):
+                if foldCard == nil {
+                    foldCard = try decodeFoldCardFromMixedCard(reader.readLengthDelimited())
+                } else { _ = try reader.readLengthDelimited() }
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        let cursor = CommentCursor(next: cursorNext, nextOffset: nextOffset, isEnd: cursorIsEnd)
+        let pagination = subjectControl?.count.flatMap {
+            $0 >= 0 ? CommentReplyPagination(num: nil, size: nil, count: $0) : nil
+        }
+        return CommentPage(replies: replies, topReplies: topReplies, root: nil, cursor: cursor, page: pagination,
+            subjectControl: subjectControl, foldCard: foldCard)
+    }
+    static func decodeCursorReply(_ bytes: [UInt8]) throws -> (next: String, isEnd: Bool) {
+        var cursor = BiliProtoReader(bytes: bytes)
+        var cursorNext = ""
+        var cursorIsEnd = false
+        while !cursor.isAtEnd {
+            let key = try cursor.readKey()
+            switch (key.field, key.wire) {
+            case (1, .varint): cursorNext = String(try cursor.readVarint())
+            case (1, .lengthDelimited): cursorNext = try cursor.readString()
+            case (4, .varint): cursorIsEnd = try cursor.readVarint() != 0
+            default: try cursor.skipField(wire: key.wire)
+            }
+        }
+        return (cursorNext, cursorIsEnd)
+    }
+    static func decodeFeedPaginationReplyOffset(_ bytes: [UInt8]) throws -> String {
+        var pagination = BiliProtoReader(bytes: bytes)
+        var nextOffset = ""
+        while !pagination.isAtEnd {
+            let key = try pagination.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): nextOffset = try pagination.readString()
+            default: try pagination.skipField(wire: key.wire)
+            }
+        }
+        return nextOffset
+    }
+    static func decodeFoldCardFromMixedCard(_ bytes: [UInt8]) throws -> CommentFoldCard? {
+        var card = BiliProtoReader(bytes: bytes)
+        var cardType = 0
+        var foldBytes: [UInt8]?
+        while !card.isAtEnd {
+            let key = try card.readKey()
+            switch (key.field, key.wire) {
+            case (1, .varint): cardType = try card.readSignedInt()
+            case (5, .lengthDelimited): foldBytes = try card.readLengthDelimited()
+            default: try card.skipField(wire: key.wire)
+            }
+        }
+        guard cardType == 2, let foldBytes else { return nil }
+        var fold = BiliProtoReader(bytes: foldBytes)
+        var bottomText = ""
+        var pageSize: Int?
+        var offset = ""
+        while !fold.isAtEnd {
+            let key = try fold.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): bottomText =
+                try fold.readString().trimmingCharacters(in: .whitespacesAndNewlines)
+            case (2, .lengthDelimited):
+                var pagination = BiliProtoReader(bytes: try fold.readLengthDelimited())
+                while !pagination.isAtEnd {
+                    let pk = try pagination.readKey()
+                    switch (pk.field, pk.wire) {
+                    case (1, .varint): pageSize = try pagination.readPositiveInt() ?? pageSize
+                    case (2, .lengthDelimited):
+                        offset = try pagination.readString().trimmingCharacters(in: .whitespacesAndNewlines)
+                    default: try pagination.skipField(wire: pk.wire)
+                    }
+                }
+            default: try fold.skipField(wire: key.wire)
+            }
+        }
+        guard !offset.isEmpty else { return nil }
+        return CommentFoldCard(
+            bottomText: bottomText.isEmpty ? "展开被折叠的评论" : bottomText, pageSize: pageSize, offset: offset)
+    }
+    static func decodeSubjectControl(_ bytes: [UInt8]) throws -> CommentSubjectControl {
+        var reader = BiliProtoReader(bytes: bytes)
+        var upMid, count: Int?
+        var inputDisable = false
+        var rootText, title: String?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .varint): upMid = try reader.readPositiveInt() ?? upMid
+            case (13, .varint): inputDisable = try reader.readVarint() != 0
+            case (14, .lengthDelimited): rootText = try reader.readTrimmedNonEmpty() ?? rootText
+            case (16, .varint):
+                let raw = try reader.readSignedInt()
+                if raw >= 0 { count = raw }
+            case (17, .lengthDelimited): title = try reader.readTrimmedNonEmpty() ?? title
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return CommentSubjectControl(
+            upMid: upMid, inputDisable: inputDisable, rootText: rootText, title: title, count: count)
+    }
+    static func decodeReply(_ bytes: [UInt8], forcedPinned: Bool) throws -> Comment {
+        var reader = BiliProtoReader(bytes: bytes)
+        var nested: [Comment] = []
+        var rpid = 0
+        var fallbackMID, rootID, parentID, dialogID, like, ctime, replyCount, likeState: Int?
+        var content: CommentContent?
+        var member: CommentMember?
+        var upLike = false
+        var upReply = false
+        var isUpTop = false
+        var isAdminTop = false
+        var isVoteTop = false
+        var isNote = false
+        var cardLabels: [CommentCardLabel] = []
+        var voteOption: CommentVoteOption?
+        var translationSwitch: CommentTranslationSwitch = .unspecified
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited):
+                nested.append(try decodeReply(reader.readLengthDelimited(), forcedPinned: false))
+            case (2, .varint): rpid = try reader.readSignedInt()
+            case (5, .varint): fallbackMID = try reader.readPositiveInt() ?? fallbackMID
+            case (6, .varint): rootID = try reader.readPositiveInt() ?? rootID
+            case (7, .varint): parentID = try reader.readPositiveInt() ?? parentID
+            case (8, .varint): dialogID = try reader.readPositiveInt() ?? dialogID
+            case (9, .varint): like = try reader.readSignedInt()
+            case (10, .varint): ctime = try reader.readSignedInt()
+            case (11, .varint): replyCount = try reader.readSignedInt()
+            case (12, .lengthDelimited): content = try decodeContent(reader.readLengthDelimited())
+            case (13, .lengthDelimited): member = try decodeMember(reader.readLengthDelimited())
+            case (14, .lengthDelimited):
+                var control = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                while !control.isAtEnd {
+                    let ck = try control.readKey()
+                    switch (ck.field, ck.wire) {
+                    case (1, .varint):
+                        let action = try control.readSignedInt()
+                        if action != 0 { likeState = action }
+                    case (2, .varint): upLike = try control.readVarint() != 0
+                    case (3, .varint): upReply = try control.readVarint() != 0
+                    case (12, .varint): isUpTop = try control.readVarint() != 0
+                    case (13, .varint): isAdminTop = try control.readVarint() != 0
+                    case (14, .varint): isVoteTop = try control.readVarint() != 0
+                    case (18, .varint), (27, .varint): if try control.readVarint() != 0 { isNote = true }
+                    case (19, .lengthDelimited):
+                        if let label = try decodeCardLabel(control.readLengthDelimited()) { cardLabels.append(label) }
+                    case (30, .lengthDelimited): voteOption = try decodeVoteOption(control.readLengthDelimited())
+                    case (37, .varint):
+                        translationSwitch = CommentTranslationSwitch(rawValue: try control.readSignedInt())
+                            ?? .unspecified
+                    default: try control.skipField(wire: ck.wire)
+                    }
+                }
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        if member == nil, let fallbackMID {
+            member = CommentMember(mid: String(fallbackMID), uname: nil, avatar: nil, levelInfo: nil)
+        } else if let existing = member, existing.mid == nil, let fallbackMID {
+            member = CommentMember(mid: String(fallbackMID), uname: existing.uname, avatar: existing.avatar,
+                levelInfo: existing.levelInfo, isSeniorMember: existing.isSeniorMember, vipType: existing.vipType,
+                vipStatus: existing.vipStatus, nicknameColor: existing.nicknameColor)
+        }
+        return Comment(rpid: rpid, rootID: rootID, parentID: parentID, dialogID: dialogID, member: member,
+            content: content, like: like, ctime: ctime, replies: nested, replyCount: replyCount, likeState: likeState,
+            isPinned: forcedPinned || isUpTop || isAdminTop || isVoteTop, isUpLiked: upLike, isUpReplied: upReply,
+            translationSwitch: translationSwitch, cardLabels: cardLabels, voteOption: voteOption, isNote: isNote)
+    }
+    private static func decodeMapEntry(_ bytes: [UInt8]) throws -> (key: String, valueBytes: [UInt8]?, valueInt: Int?) {
+        var entry = BiliProtoReader(bytes: bytes)
+        var key = ""
+        var valueBytes: [UInt8]?
+        var valueInt: Int?
+        while !entry.isAtEnd {
+            let ek = try entry.readKey()
+            switch (ek.field, ek.wire) {
+            case (1, .lengthDelimited): key = try entry.readString()
+            case (2, .lengthDelimited): valueBytes = try entry.readLengthDelimited()
+            case (2, .varint): valueInt = try entry.readSignedInt()
+            default: try entry.skipField(wire: ek.wire)
+            }
+        }
+        return (key, valueBytes, valueInt)
+    }
+    static func decodeContent(_ bytes: [UInt8]) throws -> CommentContent {
+        var reader = BiliProtoReader(bytes: bytes)
+        var message: String?
+        var emotes: [String: CommentEmote] = [:]
+        var pictures: [DynamicImageItem] = []
+        var mentions: [BiliMention] = []
+        var seenMentionKeys = Set<String>()
+        var urlEntries: [String: DynamicJSONValue] = [:]
+        var topics: [String: CommentTopic] = [:]
+        var vote: CommentVoteRef?
+        var richNote: CommentRichNote?
+        var hasGoodsMetadata = false
+        func appendMention(_ mention: BiliMention?) {
+            guard let mention else { return }
+            let key = "\(mention.text.lowercased())|\(mention.mid ?? 0)"
+            if seenMentionKeys.insert(key).inserted { mentions.append(mention) }
+        }
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): message = try reader.readString()
+            case (2, .lengthDelimited):
+                let (memberKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
+                let memberValue = try valBytes.map(decodeMember)
+                let name = memberValue?.uname ?? memberKey
+                if !name.isEmpty { appendMention(BiliMention(text: name, mid: memberValue?.mid.flatMap(Int.init))) }
+            case (3, .lengthDelimited):
+                let (emoteKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
+                if !emoteKey.isEmpty, let valBytes { emotes[emoteKey] = try decodeEmote(valBytes) }
+            case (4, .lengthDelimited):
+                let (topicKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
+                if !topicKey.isEmpty {
+                    topics[topicKey] =
+                        try valBytes.map { try decodeTopic(title: topicKey, bytes: $0) }
+                        ?? CommentTopic(title: topicKey, link: nil, id: nil)
+                }
+            case (5, .lengthDelimited):
+                let (urlKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
+                if !urlKey.isEmpty {
+                    let decodedURL = try valBytes.map(decodeURL)
+                    if decodedURL?.isGoods == true || BiliContentFilter.isGoodsText(urlKey)
+                        || (decodedURL?.pcURL.map(BiliContentFilter.isGoodsText) == true)
+                        || (decodedURL?.appURLSchema.map(BiliContentFilter.isGoodsText) == true)
+                    { hasGoodsMetadata = true }
+                    if let decodedURL { urlEntries[urlKey] = decodedURL.asDynamicJSONValue() }
+                }
+            case (6, .lengthDelimited): vote = try decodeVote(bytes: reader.readLengthDelimited())
+            case (7, .lengthDelimited):
+                let (atName, _, atMID) = try decodeMapEntry(reader.readLengthDelimited())
+                if !atName.isEmpty, let atMID, atMID > 0 { appendMention(BiliMention(text: atName, mid: atMID)) }
+            case (8, .lengthDelimited): richNote = try decodeRichNote(reader.readLengthDelimited())
+            case (9, .lengthDelimited):
+                if let picture = try decodePicture(reader.readLengthDelimited()) { pictures.append(picture) }
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return CommentContent(message: message, emotes: emotes, pictures: pictures,
+            jumpURLs: urlEntries.isEmpty ? nil : .object(urlEntries), mentions: mentions, topics: topics, vote: vote,
+            richNote: richNote, hasGoodsMetadata: hasGoodsMetadata)
+    }
+    private static func decodeTopic(title: String, bytes: [UInt8]) throws -> CommentTopic {
+        var reader = BiliProtoReader(bytes: bytes)
+        var link: String?
+        var id: Int?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): link = try reader.readString().emptyToNil ?? link
+            case (2, .varint): id = try reader.readPositiveInt() ?? id
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return CommentTopic(title: title, link: link, id: id)
+    }
+    private static func decodeVote(bytes: [UInt8]) throws -> CommentVoteRef? {
+        var reader = BiliProtoReader(bytes: bytes)
+        var id = 0
+        var title = ""
+        var count: Int?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .varint): id = try reader.readSignedInt()
+            case (2, .lengthDelimited): title = try reader.readString()
+            case (3, .varint): count = try reader.readSignedInt()
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return (id > 0 || !title.isEmpty) ? CommentVoteRef(id: id, title: title, count: count) : nil
+    }
+    private static func decodeRichNote(_ bytes: [UInt8]) throws -> CommentRichNote? {
+        var reader = BiliProtoReader(bytes: bytes)
+        var summary, clickURL: String?
+        var opusID: Int?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited):
+                var note = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                while !note.isAtEnd {
+                    let nk = try note.readKey()
+                    switch (nk.field, nk.wire) {
+                    case (1, .lengthDelimited): summary = try note.readString().emptyToNil ?? summary
+                    case (3, .lengthDelimited): clickURL = try note.readString().emptyToNil ?? clickURL
+                    default: try note.skipField(wire: nk.wire)
+                    }
+                }
+            case (2, .lengthDelimited):
+                var opus = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                while !opus.isAtEnd {
+                    let ok = try opus.readKey()
+                    switch (ok.field, ok.wire) {
+                    case (1, .varint): opusID = try opus.readPositiveInt() ?? opusID
+                    default: try opus.skipField(wire: ok.wire)
+                    }
+                }
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return (summary != nil || clickURL != nil || opusID != nil)
+            ? CommentRichNote(summary: summary, clickURL: clickURL, opusID: opusID) : nil
+    }
+    private static func decodeCardLabel(_ bytes: [UInt8]) throws -> CommentCardLabel? {
+        var reader = BiliProtoReader(bytes: bytes)
+        var textContent = ""
+        var jumpURL: String?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): textContent = try reader.readString()
+            case (11, .lengthDelimited): jumpURL = try reader.readString().emptyToNil ?? jumpURL
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return textContent.isEmpty ? nil : CommentCardLabel(textContent: textContent, jumpURL: jumpURL)
+    }
+    private static func decodeVoteOption(_ bytes: [UInt8]) throws -> CommentVoteOption? {
+        var reader = BiliProtoReader(bytes: bytes)
+        var labelKind: CommentVoteOption.LabelKind = .unspecified
+        var desc = ""
+        var idx, voteID: Int?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .varint): labelKind = CommentVoteOption.LabelKind(rawValue: try reader.readSignedInt())
+                ?? .unspecified
+            case (2, .lengthDelimited): desc = try reader.readString()
+            case (3, .varint): idx = try reader.readSignedInt()
+            case (4, .varint): voteID = try reader.readPositiveInt() ?? voteID
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return desc.isEmpty ? nil : CommentVoteOption(labelKind: labelKind, desc: desc, idx: idx, voteID: voteID)
+    }
+    private struct DecodedReplyURL {
+        let title, appURLSchema, pcURL: String?
+        let isGoods, isWordSearch: Bool
+        func asDynamicJSONValue() -> DynamicJSONValue {
+            var object: [String: DynamicJSONValue] = [:]
+            if let title, !title.isEmpty { object["title"] = .string(title) }
+            if let appURLSchema, !appURLSchema.isEmpty { object["app_url_schema"] = .string(appURLSchema) }
+            if let pcURL, !pcURL.isEmpty { object["pc_url"] = .string(pcURL) }
+            if isGoods { object["goods_cm_control"] = .number("1") }
+            if isWordSearch { object["is_word_search"] = .bool(true) }
+            return .object(object)
+        }
+    }
+    private static func decodeURL(_ bytes: [UInt8]) throws -> DecodedReplyURL {
+        var reader = BiliProtoReader(bytes: bytes)
+        var title, appURLSchema, pcURL: String?
+        var isGoods = false
+        var isWordSearch = false
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): title = try reader.readString()
+            case (4, .lengthDelimited): appURLSchema = try reader.readString()
+            case (10, .lengthDelimited):
+                var extra = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                while !extra.isAtEnd {
+                    let ek = try extra.readKey()
+                    switch (ek.field, ek.wire) {
+                    case (1, .varint): if try extra.readSignedInt() > 0 { isGoods = true }
+                    case (2, .lengthDelimited): if !(try extra.readString()).isEmpty { isGoods = true }
+                    case (4, .varint): isWordSearch = try extra.readVarint() != 0
+                    case (5, .varint): if try extra.readSignedInt() == 1 { isGoods = true }
+                    default: try extra.skipField(wire: ek.wire)
+                    }
+                }
+            case (13, .lengthDelimited): pcURL = try reader.readString()
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return DecodedReplyURL(
+            title: title, appURLSchema: appURLSchema, pcURL: pcURL, isGoods: isGoods, isWordSearch: isWordSearch)
+    }
+    private static func decodeEmote(_ bytes: [UInt8]) throws -> CommentEmote {
+        var reader = BiliProtoReader(bytes: bytes)
+        var size: Int?
+        var url, jumpURL, jumpTitle, gifURL, text, webpURL: String?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .varint): size = try reader.readPositiveInt() ?? size
+            case (2, .lengthDelimited): url = try reader.readString()
+            case (3, .lengthDelimited): jumpURL = try reader.readString().emptyToNil ?? jumpURL
+            case (4, .lengthDelimited): jumpTitle = try reader.readString().emptyToNil ?? jumpTitle
+            case (7, .lengthDelimited): gifURL = try reader.readString()
+            case (8, .lengthDelimited): text = try reader.readString()
+            case (9, .lengthDelimited): webpURL = try reader.readString()
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return CommentEmote(text: text, url: url ?? webpURL, gifURL: gifURL, webpURL: webpURL, size: size,
+            jumpURL: jumpURL, jumpTitle: jumpTitle)
+    }
+    private static func decodePicture(_ bytes: [UInt8]) throws -> DynamicImageItem? {
+        var reader = BiliProtoReader(bytes: bytes)
+        var src = ""
+        var width, height: Int?
+        var size: Double?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited): src = try reader.readString()
+            case (2, .fixed64):
+                let v = try reader.readDouble()
+                if v.isFinite, v > 0 { width = Int(v.rounded()) }
+            case (2, .varint): width = try reader.readPositiveInt() ?? width
+            case (3, .fixed64):
+                let v = try reader.readDouble()
+                if v.isFinite, v > 0 { height = Int(v.rounded()) }
+            case (3, .varint): height = try reader.readPositiveInt() ?? height
+            case (4, .fixed64):
+                let v = try reader.readDouble()
+                if v.isFinite, v > 0 { size = v }
+            case (4, .varint):
+                let v = Double(try reader.readVarint())
+                if v > 0 { size = v }
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return src.isEmpty ? nil : DynamicImageItem(url: src, width: width, height: height, size: size)
+    }
+    private static func decodeMember(_ bytes: [UInt8]) throws -> CommentMember {
+        var reader = BiliProtoReader(bytes: bytes)
+        var mid, uname, avatar: String?
+        var level = 0
+        var vipType = 0
+        var vipStatus = 0
+        var isSeniorMember = false
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .varint):
+                let raw = Int64(bitPattern: try reader.readVarint())
+                if raw > 0 { mid = String(raw) }
+            case (2, .lengthDelimited): uname = try reader.readString()
+            case (4, .lengthDelimited): avatar = try reader.readString()
+            case (5, .varint): level = try reader.readSignedInt()
+            case (7, .varint): vipType = try reader.readSignedInt()
+            case (8, .varint): vipStatus = try reader.readSignedInt()
+            case (32, .varint): isSeniorMember = try reader.readSignedInt() == 1
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return CommentMember(
+            mid: mid, uname: uname, avatar: avatar, levelInfo: level > 0 ? CommentLevelInfo(currentLevel: level) : nil,
+            isSeniorMember: isSeniorMember, vipType: vipType, vipStatus: vipStatus)
+    }
+}
+
+nonisolated enum BiliReplyDetailListCodec {
+    static let endpointPath = "/bilibili.main.community.reply.v1.Reply/DetailList"
+    static let pageSize = 20
+    static func encodeRequest(oid: Int, type: Int, root: Int, rpid: Int? = nil, sort: CommentSort? = nil,
+        offset: String? = nil) -> Data {
+        var request = BiliProtoWriter()
+        request.appendVarint(field: 1, value: UInt64(max(oid, 0)))
+        request.appendVarint(field: 2, value: UInt64(max(type, 0)))
+        request.appendVarint(field: 3, value: UInt64(max(root, 0)))
+        if let rpid, rpid > 0 { request.appendVarint(field: 4, value: UInt64(rpid)) }
+        request.appendVarint(field: 6, value: 0)
+        if let sort { request.appendVarint(field: 7, value: sort == .time ? 2 : 3) }
+        request.appendFeedPagination(field: 8, size: pageSize, offset: offset)
+        return request.data
+    }
+    static func decodePage(_ data: Data) throws -> CommentPage {
+        var reader = BiliProtoReader(data: data)
+        var cursorIsEnd = false
+        var subjectControl: CommentSubjectControl?
+        var root: Comment?
+        var nextOffset = ""
+        var foldCard: CommentFoldCard?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited):
+                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readLengthDelimited())
+            case (2, .lengthDelimited):
+                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readLengthDelimited())
+            case (3, .lengthDelimited):
+                root = try BiliReplyMainListCodec.decodeReply(reader.readLengthDelimited(), forcedPinned: false)
+            case (8, .lengthDelimited):
+                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+            case (11, .lengthDelimited):
+                if foldCard == nil {
+                    foldCard = try BiliReplyMainListCodec.decodeFoldCardFromMixedCard(reader.readLengthDelimited())
+                } else { _ = try reader.readLengthDelimited() }
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        let resolvedReplies = root?.replies ?? []
+        let trimmedNextOffset = nextOffset.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cursor = CommentCursor(next: nil, nextOffset: trimmedNextOffset,
+            isEnd: cursorIsEnd || trimmedNextOffset.isEmpty || resolvedReplies.isEmpty)
+        let pagination = root?.replyCount.map { CommentReplyPagination(num: nil, size: pageSize, count: $0) }
+        return CommentPage(replies: resolvedReplies, topReplies: [], root: root, cursor: cursor, page: pagination,
+            subjectControl: subjectControl, foldCard: foldCard)
+    }
+}
+
+nonisolated enum BiliReplyDialogListCodec {
+    static let endpointPath = "/bilibili.main.community.reply.v1.Reply/DialogList"
+    static let pageSize = 20
+    static func encodeRequest(oid: Int, type: Int, root: Int, dialog: Int, size: Int = pageSize, offset: String? = nil)
+        -> Data {
+        var request = BiliProtoWriter()
+        request.appendVarint(field: 1, value: UInt64(max(oid, 0)))
+        request.appendVarint(field: 2, value: UInt64(max(type, 0)))
+        request.appendVarint(field: 3, value: UInt64(max(root, 0)))
+        request.appendVarint(field: 4, value: UInt64(max(dialog, 0)))
+        request.appendFeedPagination(field: 6, size: max(size, 1), offset: offset)
+        return request.data
+    }
+    static func decodePage(_ data: Data) throws -> CommentPage {
+        var reader = BiliProtoReader(data: data)
+        var cursorIsEnd = false
+        var subjectControl: CommentSubjectControl?
+        var replies: [Comment] = []
+        var nextOffset = ""
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited):
+                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readLengthDelimited())
+            case (2, .lengthDelimited):
+                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readLengthDelimited())
+            case (3, .lengthDelimited):
+                replies.append(
+                    try BiliReplyMainListCodec.decodeReply(reader.readLengthDelimited(), forcedPinned: false))
+            case (5, .lengthDelimited):
+                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        let trimmedNextOffset = nextOffset.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cursor = CommentCursor(next: nil, nextOffset: trimmedNextOffset,
+            isEnd: cursorIsEnd || trimmedNextOffset.isEmpty || replies.isEmpty)
+        return CommentPage(
+            replies: replies, topReplies: [], root: nil, cursor: cursor, page: nil, subjectControl: subjectControl)
+    }
+}
+
+nonisolated enum BiliReplyFoldListCodec {
+    static let endpointPath = "/bilibili.main.community.reply.v1.Reply/FoldList"
+    static func encodeRequest(oid: Int, type: Int, foldCard: CommentFoldCard) -> Data {
+        var request = BiliProtoWriter()
+        request.appendVarint(field: 1, value: UInt64(max(oid, 0)))
+        request.appendVarint(field: 2, value: UInt64(max(type, 0)))
+        request.appendMessage(field: 4) { pagination in
+            if let pageSize = foldCard.pageSize, pageSize > 0 {
+                pagination.appendVarint(field: 1, value: UInt64(pageSize))
+            }
+            if !foldCard.offset.isEmpty { pagination.appendString(field: 2, value: foldCard.offset) }
+        }
+        return request.data
+    }
+    static func decodePage(_ data: Data) throws -> CommentPage {
+        var reader = BiliProtoReader(data: data)
+        var replies: [Comment] = []
+        var nextOffset = ""
+        var title: String?
+        var subjectControl: CommentSubjectControl?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited):
+                replies.append(
+                    try BiliReplyMainListCodec.decodeReply(reader.readLengthDelimited(), forcedPinned: false))
+            case (2, .lengthDelimited):
+                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+            case (3, .lengthDelimited): title = try reader.readTrimmedNonEmpty() ?? title
+            case (4, .lengthDelimited):
+                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readLengthDelimited())
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        let resolvedControl: CommentSubjectControl? = (title != nil && subjectControl?.title == nil)
+            ? CommentSubjectControl(upMid: subjectControl?.upMid, inputDisable: subjectControl?.inputDisable ?? false,
+                rootText: subjectControl?.rootText, title: title, count: subjectControl?.count) : subjectControl
+        return CommentPage(replies: replies, topReplies: [], root: nil,
+            cursor: CommentCursor(next: "", nextOffset: nextOffset, isEnd: nextOffset.isEmpty), page: nil,
+            subjectControl: resolvedControl)
+    }
+}
+
+nonisolated enum BiliReplyTranslateCodec {
+    static let endpointPath = "/bilibili.main.community.reply.v1.Reply/TranslateReply"
+    static func encodeRequest(type: Int, oid: Int, rpids: [Int]) -> Data {
+        var request = BiliProtoWriter()
+        request.appendVarint(field: 1, value: UInt64(max(type, 0)))
+        request.appendVarint(field: 2, value: UInt64(max(oid, 0)))
+        for rpid in rpids where rpid > 0 { request.appendVarint(field: 3, value: UInt64(rpid)) }
+        return request.data
+    }
+    static func decodeResponse(_ data: Data) throws -> [Int: CommentContent] {
+        var reader = BiliProtoReader(data: data)
+        var translated: [Int: CommentContent] = [:]
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (1, .lengthDelimited):
+                var entry = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var rpid = 0
+                var replyBytes: [UInt8]?
+                while !entry.isAtEnd {
+                    let ek = try entry.readKey()
+                    switch (ek.field, ek.wire) {
+                    case (1, .varint): rpid = try entry.readSignedInt()
+                    case (2, .lengthDelimited): replyBytes = try entry.readLengthDelimited()
+                    default: try entry.skipField(wire: ek.wire)
+                    }
+                }
+                if rpid > 0, let replyBytes, let content = try decodeTranslatedContent(fromReplyBytes: replyBytes) {
+                    translated[rpid] = content
+                }
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        return translated
+    }
+    private static func decodeTranslatedContent(fromReplyBytes bytes: [UInt8]) throws -> CommentContent? {
+        var reader = BiliProtoReader(bytes: bytes)
+        var translatedBytes, fallbackContentBytes: [UInt8]?
+        while !reader.isAtEnd {
+            let key = try reader.readKey()
+            switch (key.field, key.wire) {
+            case (12, .lengthDelimited): fallbackContentBytes = try reader.readLengthDelimited()
+            case (17, .lengthDelimited): translatedBytes = try reader.readLengthDelimited()
+            default: try reader.skipField(wire: key.wire)
+            }
+        }
+        guard let targetBytes = translatedBytes ?? fallbackContentBytes else { return nil }
+        return try BiliReplyMainListCodec.decodeContent(targetBytes)
+    }
+}
+
+// MARK: - BiliAPIClient Comments, Danmaku & Interactions
+
 extension BiliAPIClient {
-    @discardableResult func addDynamicComment(
-        oid: String, type: Int, message: String, root: Int? = nil, parent: Int? = nil,
-        pictures: [DynamicCommentImage]? = nil, atNameToMid: [String: Int]? = nil, syncToDynamic: Bool = false
-    ) async throws -> Comment? {
+    private static var skipsCommentsGrpcChannel: Bool {
+        #if DEBUG
+            return UITestVideoDetailNetworkFixture.isEnabled
+        #else
+            return false
+        #endif
+    }
+    func canUseCommentsGrpcChannel() async -> Bool {
+        let context = await videoListenPlaylistRequestContext()
+        let accessKey = Self.commentsGrpcAccessKey(from: context)
+        if !accessKey.isEmpty { return true }
+        return context.guestModeEnabled || !Self.hasWebSessionCookie(in: context)
+    }
+    private static func commentsGrpcAccessKey(from context: VideoListenPlaylistRequestContext) -> String {
+        context.guestModeEnabled ? "" : (context.appAccessKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+    }
+    private static func hasWebSessionCookie(in context: VideoListenPlaylistRequestContext) -> Bool {
+        !(Self.cookieValue(named: "SESSDATA", in: context.cookieHeader)?.trimmingCharacters(
+            in: .whitespacesAndNewlines) ?? "").isEmpty
+    }
+    func fetchCommentsViaGrpc(oid: Int, type: Int, cursor: String, sort: CommentSort, rpid: Int? = nil) async throws
+        -> CommentPage {
+        let payload = try await performCommentsGrpcRequest(
+            path: BiliReplyMainListCodec.endpointPath,
+            message: BiliReplyMainListCodec.encodeRequest(oid: oid, type: type, sort: sort, offset: cursor, rpid: rpid),
+            priority: URLSessionTask.highPriority)
+        return try BiliReplyMainListCodec.decodePage(payload)
+    }
+    func fetchCommentRepliesViaGrpc(oid: Int, type: Int, root: Int, rpid: Int? = nil, sort: CommentSort? = nil,
+        offset: String? = nil) async throws -> CommentPage {
+        let payload = try await performCommentsGrpcRequest(
+            path: BiliReplyDetailListCodec.endpointPath, message: BiliReplyDetailListCodec.encodeRequest(
+                oid: oid, type: type, root: root, rpid: rpid, sort: sort, offset: offset),
+            priority: URLSessionTask.defaultPriority)
+        return try BiliReplyDetailListCodec.decodePage(payload)
+    }
+    func fetchCommentDialogViaGrpc(oid: Int, type: Int, root: Int, dialog: Int,
+        size: Int = BiliReplyDialogListCodec.pageSize, offset: String? = nil) async throws -> CommentPage {
+        let payload = try await performCommentsGrpcRequest(
+            path: BiliReplyDialogListCodec.endpointPath, message: BiliReplyDialogListCodec.encodeRequest(
+                oid: oid, type: type, root: root, dialog: dialog, size: size, offset: offset),
+            priority: URLSessionTask.defaultPriority)
+        return try BiliReplyDialogListCodec.decodePage(payload)
+    }
+    func fetchFoldedCommentsViaGrpc(oid: Int, type: Int, foldCard: CommentFoldCard) async throws -> CommentPage {
+        let payload = try await performCommentsGrpcRequest(
+            path: BiliReplyFoldListCodec.endpointPath,
+            message: BiliReplyFoldListCodec.encodeRequest(oid: oid, type: type, foldCard: foldCard),
+            priority: URLSessionTask.defaultPriority)
+        return try BiliReplyFoldListCodec.decodePage(payload)
+    }
+    func translateCommentsViaGrpc(oid: Int, type: Int, rpids: [Int]) async throws -> [Int: CommentContent] {
+        let payload = try await performCommentsGrpcRequest(
+            path: BiliReplyTranslateCodec.endpointPath,
+            message: BiliReplyTranslateCodec.encodeRequest(type: type, oid: oid, rpids: rpids),
+            priority: URLSessionTask.highPriority, requiresAuthentication: true)
+        return try BiliReplyTranslateCodec.decodeResponse(payload)
+    }
+    private func performCommentsGrpcRequest(path: String, message: Data, priority: Float,
+        requiresAuthentication: Bool = false) async throws -> Data {
+        let context = await videoListenPlaylistRequestContext()
+        let effectiveAccessKey = Self.commentsGrpcAccessKey(from: context)
+        if requiresAuthentication {
+            guard !effectiveAccessKey.isEmpty else { throw BiliReplyMainListCodec.CodecError.invalidResponse }
+        } else if !context.guestModeEnabled && effectiveAccessKey.isEmpty && Self.hasWebSessionCookie(in: context) {
+            throw BiliReplyMainListCodec.CodecError.invalidResponse
+        }
+        let isAnonymous = effectiveAccessKey.isEmpty
+        let primaryCookies = isAnonymous ? context.anonymousCookieHeader : context.cookieHeader
+        let secondaryCookies = isAnonymous ? context.cookieHeader : context.anonymousCookieHeader
+        let buvid = Self.cookieValue(named: "buvid3", in: primaryCookies)
+            ?? Self.cookieValue(named: "buvid4", in: primaryCookies)
+            ?? Self.cookieValue(named: "buvid3", in: secondaryCookies)
+            ?? Self.cookieValue(named: "buvid4", in: secondaryCookies) ?? ""
+        let profile = BiliAppSigner.Profile.androidHD
+        let headers = BiliListenerPlaylistCodec.grpcHeaders(
+            accessKey: effectiveAccessKey, buvid: buvid, networkClass: PlaybackEnvironment.current.networkClass,
+            traceID: Self.piliPlusTraceID())
+        var request = try await makeRequest(
+            base: appURL, path: path, query: [:], referer: "https://www.bilibili.com", userAgent: profile.userAgent,
+            cookieHeader: primaryCookies, additionalHeaders: headers, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "POST"
+        request.httpBody = BiliListenerPlaylistCodec.frame(message)
+        let (data, response) = try await self.data(for: request, priority: priority, retryPolicy: .api)
+        guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
+            throw BiliReplyMainListCodec.CodecError.invalidResponse
+        }
+        for header in ["bili-status-code", "grpc-status"] {
+            if let status = httpResponse.value(forHTTPHeaderField: header), Int(status) ?? 1 != 0 {
+                throw BiliReplyMainListCodec.CodecError.invalidResponse
+            }
+        }
+        return try BiliListenerPlaylistCodec.unframe(data)
+    }
+    @discardableResult func addDynamicComment(oid: String, type: Int, message: String, root: Int? = nil,
+        parent: Int? = nil, pictures: [DynamicCommentImage]? = nil, atNameToMid: [String: Int]? = nil,
+        syncToDynamic: Bool = false) async throws -> Comment? {
         let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedOID.isEmpty, type > 0, !normalizedMessage.isEmpty, root.map({ $0 > 0 }) ?? true,
             parent.map({ $0 > 0 }) ?? true, (root == nil) == (parent == nil)
         else { throw BiliAPIError.missingPayload }
-        let interactionContext = await interactionRequestContext()
-        guard interactionContext.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
-        guard let csrf = interactionContext.csrfToken, !csrf.isEmpty else { throw BiliAPIError.missingCSRF }
-        var body = [
-            "oid": normalizedOID, "type": String(type), "message": normalizedMessage, "plat": "1", "csrf": csrf,
-        ]
+        let (csrf, interactionContext) = try await requireInteractionCSRF()
+        var body = ["oid": normalizedOID, "type": String(type), "message": normalizedMessage, "plat": "1",
+            "csrf": csrf]
         if let root, let parent {
             body["root"] = String(root)
             body["parent"] = String(parent)
         }
-        if let atNameToMid, !atNameToMid.isEmpty {
-            let validEntries = atNameToMid.filter { !$0.key.isEmpty && $0.value > 0 }
-            if !validEntries.isEmpty {
-                body["at_name_to_mid"] = String(decoding: try JSONEncoder().encode(validEntries), as: UTF8.self)
-            }
+        if let validEntries = atNameToMid?.filter({ !$0.key.isEmpty && $0.value > 0 }), !validEntries.isEmpty {
+            body["at_name_to_mid"] = String(decoding: try JSONEncoder().encode(validEntries), as: UTF8.self)
         }
         if let pictures, !pictures.isEmpty {
             body["pictures"] = String(decoding: try JSONEncoder().encode(pictures), as: UTF8.self)
@@ -131,7 +1027,7 @@ extension BiliAPIClient {
         let response: BiliResponse<CommentSubmissionPayload> = try await postForm(
             base: baseURL, path: "/x/v2/reply/add", body: body, referer: "https://t.bilibili.com/",
             cookieHeader: interactionContext.cookieHeader, retryPolicy: .api)
-        guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
+        try response.checkCode()
         return response.payload?.reply
     }
     func uploadDynamicCommentImage(_ imageData: Data) async throws -> DynamicCommentImage {
@@ -140,8 +1036,7 @@ extension BiliAPIClient {
             base: baseURL, path: "/x/dynamic/feed/draw/upload_bfs",
             fields: ["biz": "new_dyn", "category": "daily", "csrf": csrf], fileField: "file_up",
             fileName: "comment.jpg", mimeType: "image/jpeg", fileData: imageData, referer: "https://t.bilibili.com/")
-        guard response.code == 0, let payload = response.payload,
-            let imageURL = payload.imageURL?.trimmingCharacters(in: .whitespacesAndNewlines), !imageURL.isEmpty,
+        guard response.code == 0, let payload = response.payload, let imageURL = payload.imageURL?.trimmedNil,
             let width = payload.width, let height = payload.height
         else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
         return DynamicCommentImage(
@@ -151,16 +1046,14 @@ extension BiliAPIClient {
         let response: BiliResponse<CommentEmotePanelPayload> = try await get(
             base: baseURL, path: "/x/emote/user/panel/web", query: ["business": "reply", "web_location": "333.1245"],
             referer: "https://www.bilibili.com/", responseCachePolicy: .long)
-        guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
+        try response.checkCode()
         var seenPackageIDs = Set<Int>()
         return (response.payload?.packages ?? []).enumerated().compactMap { index, package in
             let packageType = package.type ?? 1
             let isTextPackage = packageType == 4
             var seenTokens = Set<String>()
             let emotes = (package.emotes ?? []).compactMap { emote -> BiliInlineEmote? in
-                guard let text = emote.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-                    seenTokens.insert(text).inserted
-                else { return nil }
+                guard let text = emote.text?.trimmedNil, seenTokens.insert(text).inserted else { return nil }
                 let url = emote.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 guard isTextPackage || !url.isEmpty else { return nil }
                 return BiliInlineEmote(token: text, url: url, width: emote.width, height: emote.height)
@@ -168,198 +1061,123 @@ extension BiliAPIClient {
             guard !emotes.isEmpty else { return nil }
             let rawID = package.id ?? (index + 1)
             let resolvedID = seenPackageIDs.insert(rawID).inserted ? rawID : (10_000 + index)
-            let title = package.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "表情"
-            let iconURL = package.url?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = package.text?.trimmedNil ?? "表情"
+            let iconURL = package.url?.trimmedNil?.normalizedBiliURL()
             let sizeTier = package.meta?.size ?? package.emotes?.first?.meta?.size ?? 1
-            return CommentEmotePackageModel(
-                id: resolvedID, title: title.isEmpty ? "表情" : title,
-                iconURL: iconURL?.isEmpty == false ? iconURL?.normalizedBiliURL() : nil, type: packageType,
+            return CommentEmotePackageModel(id: resolvedID, title: title, iconURL: iconURL, type: packageType,
                 emoteSizeTier: max(1, sizeTier), emotes: emotes)
         }
     }
-    func fetchCommentEmotes() async throws -> [BiliInlineEmote] {
-        try await fetchCommentEmotePackages().filter { !$0.isTextEmotePackage }.flatMap(\.emotes)
-    }
     func setCommentLike(oid: String, type: Int, rpid: Int, liked: Bool, referer: String = "https://www.bilibili.com")
-        async throws
-    {
-        let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedOID.isEmpty, type > 0, rpid > 0 else { throw BiliAPIError.missingPayload }
-        let context = await interactionRequestContext()
-        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
-        guard let csrf = context.csrfToken, !csrf.isEmpty else { throw BiliAPIError.missingCSRF }
-        let response: BiliResponse<EmptyBiliPayload> = try await postForm(
-            base: baseURL, path: "/x/v2/reply/action",
-            body: [
-                "oid": normalizedOID, "type": String(type), "rpid": String(rpid), "action": liked ? "1" : "0",
-                "csrf": csrf,
-            ], referer: referer, cookieHeader: context.cookieHeader, retryPolicy: .idempotentMutation)
-        guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
+        async throws {
+        try await postCommentMutation(path: "/x/v2/reply/action", oid: oid, type: type, rpid: rpid,
+            extraBody: ["action": liked ? "1" : "0"], referer: referer, retryPolicy: .idempotentMutation)
     }
-    func setCommentDislike(
-        oid: String, type: Int, rpid: Int, disliked: Bool, referer: String = "https://www.bilibili.com"
-    ) async throws {
-        try await postCommentMutation(
-            path: "/x/v2/reply/hate", oid: oid, type: type, rpid: rpid, extraBody: ["action": disliked ? "1" : "0"],
-            referer: referer, retryPolicy: .idempotentMutation)
+    func setCommentDislike(oid: String, type: Int, rpid: Int, disliked: Bool,
+        referer: String = "https://www.bilibili.com") async throws {
+        try await postCommentMutation(path: "/x/v2/reply/hate", oid: oid, type: type, rpid: rpid,
+            extraBody: ["action": disliked ? "1" : "0"], referer: referer, retryPolicy: .idempotentMutation)
     }
     func deleteComment(oid: String, type: Int, rpid: Int, referer: String = "https://www.bilibili.com") async throws {
-        try await postCommentMutation(
-            path: "/x/v2/reply/del", oid: oid, type: type, rpid: rpid, extraBody: [:], referer: referer,
-            retryPolicy: .api)
+        try await postCommentMutation(path: "/x/v2/reply/del", oid: oid, type: type, rpid: rpid, extraBody: [:],
+            referer: referer, retryPolicy: .api)
     }
     func setCommentPinned(oid: String, type: Int, rpid: Int, pinned: Bool, referer: String = "https://www.bilibili.com")
-        async throws
-    {
-        try await postCommentMutation(
-            path: "/x/v2/reply/top", oid: oid, type: type, rpid: rpid, extraBody: ["action": pinned ? "1" : "0"],
-            referer: referer, retryPolicy: .idempotentMutation)
+        async throws {
+        try await postCommentMutation(path: "/x/v2/reply/top", oid: oid, type: type, rpid: rpid,
+            extraBody: ["action": pinned ? "1" : "0"], referer: referer, retryPolicy: .idempotentMutation)
     }
-    func reportComment(
-        oid: String, type: Int, rpid: Int, reasonType: Int, reasonDesc: String? = nil, addToBlacklist: Bool = true,
-        referer: String = "https://www.bilibili.com"
-    ) async throws {
-        var extraBody: [String: String] = [
-            "reason": String(reasonType), "add_blacklist": addToBlacklist ? "true" : "false", "gaia_source": "main_h5",
-            "platform": "android", "scene": "main",
-        ]
-        if let reasonDesc {
-            let trimmed = reasonDesc.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { extraBody["content"] = trimmed }
-        }
-        try await postCommentMutation(
-            path: "/x/v2/reply/report", oid: oid, type: type, rpid: rpid, extraBody: extraBody, referer: referer,
-            retryPolicy: .api)
+    func reportComment(oid: String, type: Int, rpid: Int, reasonType: Int, reasonDesc: String? = nil,
+        addToBlacklist: Bool = true, referer: String = "https://www.bilibili.com") async throws {
+        var extraBody: [String: String] = ["reason": String(reasonType),
+            "add_blacklist": addToBlacklist ? "true" : "false", "gaia_source": "main_h5", "platform": "android",
+            "scene": "main"]
+        if let trimmed = reasonDesc?.trimmedNil { extraBody["content"] = trimmed }
+        try await postCommentMutation(path: "/x/v2/reply/report", oid: oid, type: type, rpid: rpid,
+            extraBody: extraBody, referer: referer, retryPolicy: .api)
     }
     func translateComment(oid: String, type: Int, rpid: Int) async throws -> CommentContent {
-        let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let numericOID = Int(normalizedOID), numericOID > 0, type > 0, rpid > 0 else {
-            throw BiliAPIError.missingPayload
-        }
-        let translated = try await translateCommentsViaGrpc(oid: numericOID, type: type, rpids: [rpid])
-        guard let content = translated[rpid] else { throw BiliAPIError.missingPayload }
+        guard let numericOID = oid.trimmedNil.flatMap(Int.init), numericOID > 0, type > 0, rpid > 0,
+            let content = try await translateCommentsViaGrpc(oid: numericOID, type: type, rpids: [rpid])[rpid]
+        else { throw BiliAPIError.missingPayload }
         return content
     }
-    private func postCommentMutation(
-        path: String, oid: String, type: Int, rpid: Int, extraBody: [String: String], referer: String,
-        retryPolicy: BiliNetworkRetryPolicy
-    ) async throws {
-        let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedOID.isEmpty, type > 0, rpid > 0 else { throw BiliAPIError.missingPayload }
-        let context = await interactionRequestContext()
-        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
-        guard let csrf = context.csrfToken, !csrf.isEmpty else { throw BiliAPIError.missingCSRF }
+    private func postCommentMutation(path: String, oid: String, type: Int, rpid: Int, extraBody: [String: String],
+        referer: String, retryPolicy: BiliNetworkRetryPolicy) async throws {
+        guard let normalizedOID = oid.trimmedNil, type > 0, rpid > 0 else { throw BiliAPIError.missingPayload }
+        let (csrf, context) = try await requireInteractionCSRF()
         var body = ["oid": normalizedOID, "type": String(type), "rpid": String(rpid), "csrf": csrf]
         for (key, value) in extraBody { body[key] = value }
-        let response: BiliResponse<EmptyBiliPayload> = try await postForm(
-            base: baseURL, path: path, body: body, referer: referer, cookieHeader: context.cookieHeader,
-            retryPolicy: retryPolicy)
-        guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
+        try await postFormOK(
+            path: path, body: body, referer: referer, cookieHeader: context.cookieHeader, retryPolicy: retryPolicy)
     }
     func fetchComments(aid: Int, cursor: String = "", sort: CommentSort = .hot, cookieHeader: String? = nil)
         async throws -> CommentPage
     { try await fetchComments(oid: String(aid), type: 1, cursor: cursor, sort: sort, cookieHeader: cookieHeader) }
-    func fetchComments(
-        oid: String, type: Int, cursor: String = "", sort: CommentSort = .hot, cookieHeader: String? = nil
-    ) async throws -> CommentPage {
-        // 优先走 PiliPlus 同款 gRPC 通道：网页 /x/v2/reply/main 对短时连续翻页
-        // 风控严格（-352 高发），App 侧 MainList 不受该限流约束。Release 同样
-        // 启用；仅 UI 测试夹具（拦网页接口）时跳过。gRPC 失败先原样重试一次，
-        // 仍失败才回退网页接口——避免一次抖动就落到受限通道上。
+    func fetchComments(oid: String, type: Int, cursor: String = "", sort: CommentSort = .hot,
+        cookieHeader: String? = nil) async throws -> CommentPage {
         let startedAt = CACurrentMediaTime()
-        #if DEBUG
-            let skipsGrpcChannel = UITestVideoDetailNetworkFixture.isEnabled
-        #else
-            let skipsGrpcChannel = false
-        #endif
         let isPagination = !cursor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if !skipsGrpcChannel, cookieHeader == nil, let oidNumber = Int(oid), oidNumber > 0,
-            await canUseCommentsGrpcChannel()
-        {
+        if !Self.skipsCommentsGrpcChannel, cookieHeader == nil, let oidNumber = Int(oid), oidNumber > 0,
+            await canUseCommentsGrpcChannel() {
             var lastGrpcError: Error?
             for attempt in 0..<2 {
                 do {
                     let page = try await fetchCommentsViaGrpc(oid: oidNumber, type: type, cursor: cursor, sort: sort)
                     Self.logCommentChannel(
                         oid: oid,
-                        message: "commentSource=grpc items=\(page.replies?.count ?? 0)"
-                            + " cursor=\(cursor.isEmpty ? "-" : "set")" + " attempt=\(attempt + 1)"
-                            + " ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
+                        message: "commentSource=grpc items=\(page.replies?.count ?? 0) cursor=\(cursor.isEmpty ? "-" : "set") attempt=\(attempt + 1) ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
                     return page
                 } catch {
                     if Task.isCancelled { throw CancellationError() }
                     lastGrpcError = error
+                    let reason = String(error.localizedDescription.replacingOccurrences(of: " ", with: "_").prefix(60))
                     Self.logCommentChannel(
                         oid: oid,
-                        message: "commentSource=grpcFailed attempt=\(attempt + 1)"
-                            + " reason=\(Self.commentChannelReason(error))" + " cursor=\(cursor.isEmpty ? "-" : "set")")
+                        message: "commentSource=grpcFailed attempt=\(attempt + 1) reason=\(reason) cursor=\(cursor.isEmpty ? "-" : "set")")
                     if attempt == 0 {
                         try? await Task.sleep(nanoseconds: 300_000_000)
                         if Task.isCancelled { throw CancellationError() }
                     }
                 }
             }
-            // 分页失败不回退网页接口：网页通道对连续翻页风控更严，回退只会
-            // 制造“连环失败”。对齐 PiliPlus/PiliPod：失败静默，等下一次触发
-            // 自然重试。首屏仍回退，保证弱网/游客场景至少能看到评论。
             if isPagination, let lastGrpcError { throw lastGrpcError }
         }
-        let mode = sort == .hot ? "3" : "2"
-        let pagination = try Self.commentPaginationString(offset: cursor)
+        let pagination = String(decoding: try JSONEncoder().encode(CommentPaginationRequest(offset: cursor)),
+            as: UTF8.self)
         let resolvedCookieHeader = await resolvedCommentCookieHeader(cookieHeader)
         let response: BiliResponse<CommentPage> = try await get(
-            base: baseURL, path: "/x/v2/reply/main",
-            query: ["oid": oid, "type": String(type), "mode": mode, "plat": "1", "pagination_str": pagination],
-            cookieHeader: resolvedCookieHeader, cachePolicy: .reloadIgnoringLocalCacheData,
+            base: baseURL, path: "/x/v2/reply/main", query: [
+                "oid": oid, "type": String(type), "mode": sort == .hot ? "3" : "2", "plat": "1",
+                "pagination_str": pagination,
+            ], cookieHeader: resolvedCookieHeader, cachePolicy: .reloadIgnoringLocalCacheData,
             priority: isPagination ? URLSessionTask.defaultPriority : URLSessionTask.highPriority)
         if response.code != 0 {
             Self.logCommentChannel(
                 oid: oid,
-                message: "commentSource=webFailed code=\(response.code)"
-                    + " ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
+                message: "commentSource=webFailed code=\(response.code) ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
             throw BiliAPIError.api(code: response.code, message: response.displayMessage)
         }
         let page = response.payload ?? CommentPage(replies: [], topReplies: [], cursor: nil)
         Self.logCommentChannel(
             oid: oid,
-            message: "commentSource=web items=\(page.replies?.count ?? 0)" + " cursor=\(cursor.isEmpty ? "-" : "set")"
-                + " ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
+            message: "commentSource=web items=\(page.replies?.count ?? 0) cursor=\(cursor.isEmpty ? "-" : "set") ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
         return page
     }
-    /// 评论通道诊断（Devicectl 可读的持久日志）：用于核对实际走的通道与失败原因。
     private static func logCommentChannel(oid: String, message: String) {
         PlayerMetricsLog.record(.manifestStage, metricsID: "comments-\(oid)", message: message)
     }
-    private static func commentChannelReason(_ error: Error) -> String {
-        let text = error.localizedDescription.replacingOccurrences(of: " ", with: "_")
-        return text.count <= 60 ? text : String(text.prefix(60))
+    func fetchCommentReplies(aid: Int, root: Int, page: Int = 1, sort: CommentSort? = nil, cookieHeader: String? = nil,
+        offset: String? = nil, rpid: Int? = nil) async throws -> CommentPage {
+        try await fetchCommentReplies(oid: String(aid), type: 1, root: root, page: page, sort: sort,
+            cookieHeader: cookieHeader, offset: offset, rpid: rpid)
     }
-    private static func commentPaginationString(offset: String) throws -> String {
-        let data = try JSONEncoder().encode(CommentPaginationRequest(offset: offset))
-        return String(decoding: data, as: UTF8.self)
-    }
-    func fetchCommentReplies(
-        aid: Int, root: Int, page: Int = 1, sort: CommentSort? = nil, cookieHeader: String? = nil,
-        offset: String? = nil, rpid: Int? = nil
-    ) async throws -> CommentPage {
-        try await fetchCommentReplies(
-            oid: String(aid), type: 1, root: root, page: page, sort: sort, cookieHeader: cookieHeader, offset: offset,
-            rpid: rpid)
-    }
-    func fetchCommentReplies(
-        oid: String, type: Int, root: Int, page: Int = 1, sort: CommentSort? = nil, cookieHeader: String? = nil,
-        offset: String? = nil, rpid: Int? = nil
-    ) async throws -> CommentPage {
-        #if DEBUG
-            let skipsGrpcChannel = UITestVideoDetailNetworkFixture.isEnabled
-        #else
-            let skipsGrpcChannel = false
-        #endif
+    func fetchCommentReplies(oid: String, type: Int, root: Int, page: Int = 1, sort: CommentSort? = nil,
+        cookieHeader: String? = nil, offset: String? = nil, rpid: Int? = nil) async throws -> CommentPage {
         let normalizedOffset = offset?.trimmingCharacters(in: .whitespacesAndNewlines)
         let usesOffsetPagination = normalizedOffset.map { !$0.isEmpty } ?? false
-        let shouldAttemptGrpc =
-            !skipsGrpcChannel && cookieHeader == nil && (usesOffsetPagination || rpid != nil || page == 1)
-        if shouldAttemptGrpc, let oidNumber = Int(oid), oidNumber > 0, await canUseCommentsGrpcChannel() {
+        if !Self.skipsCommentsGrpcChannel, cookieHeader == nil, usesOffsetPagination || rpid != nil || page == 1,
+            let oidNumber = Int(oid), oidNumber > 0, await canUseCommentsGrpcChannel() {
             do {
                 return try await fetchCommentRepliesViaGrpc(
                     oid: oidNumber, type: type, root: root, rpid: rpid, sort: sort, offset: normalizedOffset)
@@ -369,40 +1187,25 @@ extension BiliAPIClient {
             }
         }
         var query = ["oid": oid, "type": String(type), "root": String(root), "pn": String(page), "ps": "20"]
-        switch sort {
-        case .time: query["sort"] = "1"
-        case .hot: query["sort"] = "2"
-        case nil: break
-        }
-        let resolvedCookieHeader = await resolvedCommentCookieHeader(cookieHeader)
-        // Reply sheets are visible work; keep their response decoding at utility QoS.
+        if let sort { query["sort"] = sort == .time ? "1" : "2" }
         let response: BiliResponse<CommentPage> = try await get(
-            base: baseURL, path: "/x/v2/reply/reply", query: query, cookieHeader: resolvedCookieHeader,
-            cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.defaultPriority)
-        guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
+            base: baseURL, path: "/x/v2/reply/reply", query: query,
+            cookieHeader: await resolvedCommentCookieHeader(cookieHeader), cachePolicy: .reloadIgnoringLocalCacheData,
+            priority: URLSessionTask.defaultPriority)
+        try response.checkCode()
         return response.payload ?? CommentPage(replies: [], topReplies: [], cursor: nil)
     }
-    func fetchCommentDialog(
-        aid: Int, root: Int, dialog: Int, size: Int = 20, cookieHeader: String? = nil, offset: String? = nil
-    ) async throws -> CommentPage {
-        try await fetchCommentDialog(
-            oid: String(aid), type: 1, root: root, dialog: dialog, size: size, cookieHeader: cookieHeader,
-            offset: offset)
+    func fetchCommentDialog(aid: Int, root: Int, dialog: Int, size: Int = 20, cookieHeader: String? = nil,
+        offset: String? = nil) async throws -> CommentPage {
+        try await fetchCommentDialog(oid: String(aid), type: 1, root: root, dialog: dialog, size: size,
+            cookieHeader: cookieHeader, offset: offset)
     }
-    func fetchCommentDialog(
-        oid: String, type: Int, root: Int, dialog: Int, size: Int = 20, cookieHeader: String? = nil,
-        offset: String? = nil
-    ) async throws -> CommentPage {
-        #if DEBUG
-            let skipsGrpcChannel = UITestVideoDetailNetworkFixture.isEnabled
-        #else
-            let skipsGrpcChannel = false
-        #endif
+    func fetchCommentDialog(oid: String, type: Int, root: Int, dialog: Int, size: Int = 20,
+        cookieHeader: String? = nil, offset: String? = nil) async throws -> CommentPage {
         let normalizedOffset = offset?.trimmingCharacters(in: .whitespacesAndNewlines)
         let usesOffsetPagination = normalizedOffset.map { !$0.isEmpty } ?? false
-        if !skipsGrpcChannel, cookieHeader == nil, let oidNumber = Int(oid), oidNumber > 0,
-            await canUseCommentsGrpcChannel()
-        {
+        if !Self.skipsCommentsGrpcChannel, cookieHeader == nil, let oidNumber = Int(oid), oidNumber > 0,
+            await canUseCommentsGrpcChannel() {
             do {
                 return try await fetchCommentDialogViaGrpc(
                     oid: oidNumber, type: type, root: root, dialog: dialog, size: size, offset: normalizedOffset)
@@ -411,15 +1214,12 @@ extension BiliAPIClient {
                 if usesOffsetPagination { throw error }
             }
         }
-        let resolvedCookieHeader = await resolvedCommentCookieHeader(cookieHeader)
-        // Match the foreground reply list instead of scheduling background decoding.
         let response: BiliResponse<CommentPage> = try await get(
-            base: baseURL, path: "/x/v2/reply/dialog/cursor",
-            query: [
+            base: baseURL, path: "/x/v2/reply/dialog/cursor", query: [
                 "oid": oid, "type": String(type), "root": String(root), "dialog": String(dialog), "size": String(size),
-            ], cookieHeader: resolvedCookieHeader, cachePolicy: .reloadIgnoringLocalCacheData,
-            priority: URLSessionTask.defaultPriority)
-        guard response.code == 0 else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
+            ], cookieHeader: await resolvedCommentCookieHeader(cookieHeader),
+            cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.defaultPriority)
+        try response.checkCode()
         return response.payload ?? CommentPage(replies: [], topReplies: [], cursor: nil)
     }
     func fetchFoldedComments(oid: String, type: Int, foldCard: CommentFoldCard) async throws -> CommentPage {
@@ -430,42 +1230,293 @@ extension BiliAPIClient {
         if let cookieHeader { return cookieHeader }
         return await interactionRequestContext().cookieHeader
     }
+    // MARK: - Danmaku
+    nonisolated static func parseDanmakuXML(_ data: Data, context: DanmakuXMLParseContext) async throws -> [DanmakuItem]
+    {
+        try await Task.detached(priority: .userInitiated) {
+            try DanmakuXMLParser(cid: context.cid, maxItems: context.maxItems).parse(data: data)
+        }.value
+    }
+    nonisolated static func parseDanmakuSegment(_ data: Data, context: DanmakuSegmentParseContext) async throws
+        -> [DanmakuItem]
+    { try await parseDanmakuSegmentResult(data, context: context).items }
+    nonisolated static func parseDanmakuSegmentResult(_ data: Data, context: DanmakuSegmentParseContext) async throws
+        -> DanmakuSegmentParseResult {
+        try await Task.detached(priority: .userInitiated) {
+            try DanmakuSegmentProtobufParser(cid: context.cid, segmentIndex: context.segmentIndex,
+                maxItems: context.maxItems).parseResult(data: data)
+        }.value
+    }
+    private nonisolated static let danmakuErrorMessages: [Int: String] = [
+        -101: "请先登录账号后再发送弹幕", -102: "账号已被封禁，暂无法发送弹幕", -111: "登录校验已失效，请重新登录", -400: "弹幕参数无效", 36_700: "系统繁忙，请稍后再试",
+        36_701: "弹幕包含敏感词，无法发送", 36_702: "弹幕字数不能超过 100 字", 36_703: "发送弹幕过于频繁，请稍后再试", 36_704: "当前视频已禁止发送弹幕",
+        36_705: "当前账号等级不足，暂无法发送该类型弹幕", 36_706: "当前账号等级不足，无法发送顶端弹幕", 36_707: "当前账号等级不足，无法发送底端弹幕",
+        36_708: "当前账号等级不足，无法发送彩色弹幕", 36_714: "弹幕发送时间不合法", 36_715: "当前视频弹幕数量已达上限"]
+    nonisolated static func danmakuPostErrorMessage(code: Int, fallback: String) -> String {
+        danmakuErrorMessages[code] ?? (fallback.isEmpty ? "发送弹幕失败（错误码 \(code)）" : fallback)
+    }
+    func danmakuRequestContext() async -> DanmakuRequestContext {
+        let snapshot = await requestSnapshot()
+        return DanmakuRequestContext(commentURL: commentURL, apiURL: baseURL,
+            guestModeCookieHeader: snapshot.guestModeEnabled ? snapshot.anonymousCookieHeader : nil)
+    }
+    func fetchDanmakuData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await data(for: request, priority: URLSessionTask.defaultPriority)
+    }
+    func fetchDanmaku(cid: Int) async throws -> [DanmakuItem] {
+        if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: 0) { return cached }
+        return try await ResourceRequestLimiter.shared.runDanmaku { [self] in
+            if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: 0) { return cached }
+            let context = await danmakuRequestContext()
+            var request = try await makeRequest(base: context.commentURL, path: "/\(cid).xml", query: [:],
+                referer: "https://www.bilibili.com", userAgent: Self.webUserAgent,
+                cookieHeader: context.guestModeCookieHeader, cachePolicy: .returnCacheDataElseLoad)
+            request.networkServiceType = .responsiveData
+            request.timeoutInterval = 8
+            request.setValue("application/xml,text/xml,*/*", forHTTPHeaderField: "Accept")
+            let (data, response) = try await fetchDanmakuData(for: request)
+            guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode),
+                !data.isEmpty
+            else { throw BiliAPIError.emptyData }
+            let items = try await Self.parseDanmakuXML(data, context: DanmakuXMLParseContext(cid: cid))
+            await DanmakuResourceCache.shared.storeDanmaku(items, for: cid, segmentIndex: 0)
+            return items
+        }
+    }
+    func fetchDanmakuSegment(cid: Int, segmentIndex: Int) async throws -> [DanmakuItem] {
+        try await fetchDanmakuSegmentWithState(cid: cid, segmentIndex: segmentIndex).items
+    }
+    func fetchDanmakuSegmentWithState(cid: Int, segmentIndex: Int) async throws -> DanmakuSegmentFetchResult {
+        let normalizedSegmentIndex = max(1, segmentIndex)
+        if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: normalizedSegmentIndex) {
+            return DanmakuSegmentFetchResult(
+                items: cached, isClosedByOwner: await DanmakuResourceCache.shared.isDanmakuClosedByOwner(for: cid))
+        }
+        return try await ResourceRequestLimiter.shared.runDanmaku { [self] in
+            if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: normalizedSegmentIndex) {
+                return DanmakuSegmentFetchResult(
+                    items: cached, isClosedByOwner: await DanmakuResourceCache.shared.isDanmakuClosedByOwner(for: cid))
+            }
+            let context = await danmakuRequestContext()
+            var request = try await makeRequest(base: context.apiURL, path: "/x/v2/dm/web/seg.so",
+                query: ["type": "1", "oid": String(cid), "segment_index": String(normalizedSegmentIndex)],
+                referer: "https://www.bilibili.com", userAgent: Self.webUserAgent,
+                cookieHeader: context.guestModeCookieHeader, cachePolicy: .returnCacheDataElseLoad)
+            request.networkServiceType = .responsiveData
+            request.timeoutInterval = 8
+            request.setValue("application/octet-stream,*/*", forHTTPHeaderField: "Accept")
+            let (data, response) = try await fetchDanmakuData(for: request)
+            guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
+                throw BiliAPIError.emptyData
+            }
+            let parsed = try await Self.parseDanmakuSegmentResult(
+                data, context: DanmakuSegmentParseContext(cid: cid, segmentIndex: normalizedSegmentIndex))
+            await DanmakuResourceCache.shared.storeDanmaku(parsed.items, for: cid, segmentIndex: normalizedSegmentIndex)
+            if parsed.isClosedByOwner { await DanmakuResourceCache.shared.storeDanmakuClosedByOwner(true, for: cid) }
+            return DanmakuSegmentFetchResult(items: parsed.items, isClosedByOwner: parsed.isClosedByOwner)
+        }
+    }
+    func sendVideoDanmaku(_ request: DanmakuPostRequest) async throws -> DanmakuPostResponse {
+        let trimmed = request.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw BiliAPIError.api(code: -400, message: "请输入弹幕内容") }
+        guard trimmed.count <= DanmakuSendStylePreference.maxMessageLength else {
+            throw BiliAPIError.api(code: 36_702, message: Self.danmakuPostErrorMessage(code: 36_702, fallback: ""))
+        }
+        guard request.cid > 0, !request.bvid.isEmpty else { throw BiliAPIError.missingPayload }
+        let normalizedRequest = DanmakuPostRequest(cid: request.cid, bvid: request.bvid, message: trimmed,
+            progressMilliseconds: request.progressMilliseconds, mode: request.mode, fontSize: request.fontSize,
+            colorRGB: request.colorRGB, isVIPColorful: request.isVIPColorful, isUploaderBadge: request.isUploaderBadge)
+        let (csrf, context) = try await requireInteractionCSRF()
+        let body = normalizedRequest.formFields(csrf: csrf,
+            rndMicroseconds: Int64(Date().timeIntervalSince1970 * 1_000_000))
+        let response: BiliResponse<DanmakuPostResponse> = try await postForm(
+            base: baseURL, path: "/x/v2/dm/post", body: body,
+            referer: "https://www.bilibili.com/video/\(normalizedRequest.bvid)", userAgent: Self.webUserAgent,
+            cookieHeader: context.cookieHeader, retryPolicy: BiliNetworkRetryPolicy(
+                label: "danmakuPost", attempts: 1, baseDelayNanoseconds: 0, maxDelayNanoseconds: 0,
+                jitterNanoseconds: 0, retryMethods: []))
+        guard response.code == 0 else {
+            throw BiliAPIError.api(code: response.code,
+                message: Self.danmakuPostErrorMessage(code: response.code, fallback: response.displayMessage ?? ""))
+        }
+        return response.payload ?? DanmakuPostResponse(dmid: nil, dmidStr: nil)
+    }
+    // MARK: - Interactions
+    private func favoriteFolderSummaries(rid: Int? = nil, context: InteractionRequestContext) async throws
+        -> [FavoriteFolder] {
+        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
+        guard let userMID = context.currentUserMID, userMID > 0 else { throw BiliAPIError.missingPayload }
+        var query = ["up_mid": String(userMID), "type": "2"]
+        if let rid { query["rid"] = String(rid) }
+        let response: BiliResponse<FavoriteFolderListData> = try await get(
+            base: baseURL, path: "/x/v3/fav/folder/created/list-all", query: query, cookieHeader: context.cookieHeader)
+        try response.checkCode()
+        return response.payload?.list ?? []
+    }
+    func fetchVideoInteractionState(aid: Int, bvid: String?) async throws -> VideoInteractionState {
+        let context = await interactionRequestContext()
+        guard context.isLoggedIn || context.appAccessKey?.isEmpty == false else { throw BiliAPIError.missingSESSDATA }
+        do {
+            var query = ["aid": String(aid)]
+            if let bvid, !bvid.isEmpty { query["bvid"] = bvid }
+            if !context.isLoggedIn, let accessKey = context.appAccessKey, !accessKey.isEmpty {
+                query["access_key"] = accessKey
+            }
+            let relationState: VideoArchiveRelationState = try await getPayload(
+                path: "/x/web-interface/archive/relation", query: query, cookieHeader: context.cookieHeader,
+                cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.defaultPriority)
+            var state = relationState.interactionState
+            state.isFollowing = false
+            return state
+        } catch is CancellationError { throw CancellationError() } catch {}
+        guard context.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
+        async let like: BiliResponse<Int> = get(base: baseURL, path: "/x/web-interface/archive/has/like",
+            query: ["aid": String(aid)], cookieHeader: context.cookieHeader,
+            cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.defaultPriority)
+        async let coin: BiliResponse<VideoCoinState> = get(
+            base: baseURL, path: "/x/web-interface/archive/coins", query: ["aid": String(aid)],
+            cookieHeader: context.cookieHeader, cachePolicy: .reloadIgnoringLocalCacheData,
+            priority: URLSessionTask.defaultPriority)
+        async let favorite: BiliResponse<VideoFavoriteState> = get(
+            base: baseURL, path: "/x/v2/fav/video/favoured", query: ["aid": String(aid)],
+            cookieHeader: context.cookieHeader, cachePolicy: .reloadIgnoringLocalCacheData,
+            priority: URLSessionTask.defaultPriority)
+        let (likeResponse, coinResponse, favoriteResponse) = try await (like, coin, favorite)
+        try likeResponse.checkCode()
+        try coinResponse.checkCode()
+        try favoriteResponse.checkCode()
+        return VideoInteractionState(
+            isLiked: (likeResponse.payload ?? 0) == 1, coinCount: coinResponse.payload?.multiply ?? 0,
+            isFavorited: favoriteResponse.payload?.favoured ?? false, isFollowing: false)
+    }
+    func toggleVideoLike(aid: Int, liked: Bool) async throws {
+        let (csrf, context) = try await requireInteractionCSRF()
+        try await postFormOK(
+            path: "/x/web-interface/archive/like", body: [
+                "aid": String(aid), "like": liked ? "1" : "2", "csrf": csrf, "cross_domain": "true",
+                "source": "web_normal", "ga": "1",
+            ], cookieHeader: context.cookieHeader, retryPolicy: .idempotentMutation)
+    }
+    func setDynamicLike(dynamicID: String, liked: Bool) async throws {
+        guard let normalizedID = dynamicID.trimmedNil else { throw BiliAPIError.missingPayload }
+        let (csrf, context) = try await requireInteractionCSRF()
+        var request = try await makeRequest(base: baseURL, path: "/x/dynamic/feed/dyn/thumb", query: ["csrf": csrf],
+            referer: "https://t.bilibili.com/\(normalizedID)", cookieHeader: context.cookieHeader)
+        request.httpMethod = "POST"
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["dyn_id_str": normalizedID, "up": liked ? 1 : 2])
+        let (data, _) = try await data(
+            for: request, priority: URLSessionTask.highPriority, retryPolicy: .idempotentMutation)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+        let response: BiliResponse<EmptyBiliPayload> = try await Self.decode(data,
+            priority: URLSessionTask.highPriority)
+        try response.checkCode()
+    }
+    @discardableResult func addVideoCoin(aid: Int, multiply: Int = 1, selectLike: Bool = false) async throws -> Bool? {
+        guard (1...2).contains(multiply) else { throw BiliAPIError.api(code: -1, message: "投币数量无效") }
+        let (csrf, context) = try await requireInteractionCSRF()
+        let response: BiliResponse<VideoCoinResponseData>
+        if let accessKey = context.appAccessKey, !accessKey.isEmpty {
+            let body = BiliAppSigner.sign(
+                [
+                    "aid": String(aid), "multiply": String(multiply), "select_like": selectLike ? "1" : "0",
+                    "access_key": accessKey, ], profile: .androidLogin)
+            response = try await postForm(base: appURL, path: "/x/v2/view/coin/add", body: body,
+                userAgent: BiliAppSigner.Profile.androidLogin.userAgent)
+        } else {
+            response = try await postForm(
+                base: baseURL, path: "/x/web-interface/coin/add", body: [
+                    "aid": String(aid), "multiply": String(multiply), "select_like": selectLike ? "1" : "0",
+                    "csrf": csrf, "cross_domain": "true", "source": "web_normal", "ga": "1",
+                ], cookieHeader: context.cookieHeader)
+        }
+        guard response.code == 0 else {
+            if response.code == -401, response.payload?.requiresVerification == true {
+                throw BiliAPIError.api(code: response.code, message: "B站要求安全验证，请在官方页面验证并确认投币状态")
+            }
+            throw BiliAPIError.api(code: response.code, message: response.displayMessage)
+        }
+        return response.payload?.like
+    }
+    func setVideoFavorite(aid: Int, favorited: Bool) async throws {
+        let (csrf, context) = try await requireInteractionCSRF()
+        let folderIDs = try await favoriteFolderSummaries(rid: aid, context: context).filter { $0.id > 0 }.map(\.id)
+        let targetIDs: [Int]
+        if favorited {
+            guard let folderID = folderIDs.first else { throw BiliAPIError.missingPayload }
+            targetIDs = [folderID]
+        } else {
+            guard !folderIDs.isEmpty else { throw BiliAPIError.missingPayload }
+            targetIDs = folderIDs
+        }
+        let joined = targetIDs.map(String.init).joined(separator: ",")
+        try await submitFavoriteMutation(aid: aid, addMediaIDs: favorited ? joined : "",
+            delMediaIDs: favorited ? "" : joined, csrf: csrf, cookieHeader: context.cookieHeader)
+        await MainActor.run { libraryStore.recordAccountLibraryChange() }
+    }
+    func fetchFavoriteFolders(for aid: Int? = nil) async throws -> [FavoriteFolder] {
+        try await favoriteFolderSummaries(rid: aid, context: await interactionRequestContext()).filter { $0.id > 0 }
+    }
+    func setVideoFavorite(aid: Int, addFolderIDs: Set<Int>, removeFolderIDs: Set<Int>) async throws {
+        let (csrf, context) = try await requireInteractionCSRF()
+        let addIDs = addFolderIDs.filter { $0 > 0 && !removeFolderIDs.contains($0) }.sorted()
+        let removeIDs = removeFolderIDs.filter { $0 > 0 && !addFolderIDs.contains($0) }.sorted()
+        guard !addIDs.isEmpty || !removeIDs.isEmpty else { return }
+        try await submitFavoriteMutation(aid: aid, addMediaIDs: addIDs.map(String.init).joined(separator: ","),
+            delMediaIDs: removeIDs.map(String.init).joined(separator: ","), csrf: csrf,
+            cookieHeader: context.cookieHeader)
+    }
+    private func submitFavoriteMutation(aid: Int, addMediaIDs: String, delMediaIDs: String, csrf: String,
+        cookieHeader: String) async throws {
+        try await postFormOK(
+            path: "/x/v3/fav/resource/deal", body: [
+                "rid": String(aid), "type": "2", "add_media_ids": addMediaIDs, "del_media_ids": delMediaIDs,
+                "csrf": csrf, "platform": "web", "gaia_source": "web_normal", "ga": "1",
+            ], cookieHeader: cookieHeader)
+    }
+    func setUploaderFollowing(mid: Int, following: Bool, expectedAccountMID: Int? = nil) async throws {
+        try await modifyUploaderRelation(
+            mid: mid, action: following ? "1" : "2", expectedAccountMID: expectedAccountMID)
+    }
+    func blockUploader(mid: Int) async throws {
+        guard mid > 0 else { throw BiliAPIError.missingPayload }
+        try await modifyUploaderRelation(mid: mid, action: "5")
+    }
+    func unblockUploader(mid: Int, expectedAccountMID: Int) async throws {
+        guard mid > 0 else { throw BiliAPIError.missingPayload }
+        try await modifyUploaderRelation(mid: mid, action: "6", expectedAccountMID: expectedAccountMID)
+    }
+    func fetchAccountBlacklist(page: Int, expectedAccountMID: Int) async throws -> AccountBlacklistPage {
+        let context = await interactionRequestContext(purpose: .main)
+        guard context.currentUserMID == expectedAccountMID else { throw BiliAPIError.missingSESSDATA }
+        var query = ["pn": String(page), "ps": "50"]
+        if !context.isLoggedIn {
+            guard let key = context.appAccessKey, !key.isEmpty else { throw BiliAPIError.missingSESSDATA }
+            query["access_key"] = key
+        }
+        return try await getPayload(
+            path: "/x/relation/blacks", query: query, userAgent: Self.webUserAgent, cookieHeader: context.cookieHeader)
+    }
+    private func modifyUploaderRelation(mid: Int, action: String, expectedAccountMID: Int? = nil) async throws {
+        let context = await interactionRequestContext(purpose: .main)
+        if let expectedAccountMID, context.currentUserMID != expectedAccountMID { throw BiliAPIError.missingSESSDATA }
+        if let csrf = context.csrfToken, context.isLoggedIn {
+            try await postFormOK(
+                path: "/x/relation/modify", body: [
+                    "fid": String(mid), "act": action, "re_src": "11", "csrf": csrf, "gaia_source": "web_normal",
+                    "ga": "1", ], cookieHeader: context.cookieHeader)
+            return
+        }
+        if let accessKey = context.appAccessKey, !accessKey.isEmpty {
+            let profile = BiliAppSigner.Profile.androidLogin
+            let response: BiliResponse<EmptyBiliPayload> = try await postSignedAPIForm(
+                path: "/x/relation/modify", fields: [
+                    "access_key": accessKey, "fid": String(mid), "act": action, "re_src": "11",
+                    "gaia_source": "app_normal", ], profile: profile, cookieHeader: context.cookieHeader,
+                additionalHeaders: Self.interactionAppHeaders(cookieHeader: context.cookieHeader, profile: profile))
+            try response.checkCode()
+            return
+        }
+        throw BiliAPIError.missingSESSDATA
+    }
 }
-
-nonisolated enum CommentSort: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case hot
-    case time
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .hot: return "最热"
-        case .time: return "最新"
-        }
-    }
-    var shortSortLabel: String {
-        switch self {
-        case .hot: return "热度"
-        case .time: return "时间"
-        }
-    }
-    var menuItemTitle: String {
-        switch self {
-        case .hot: return "按热度排序"
-        case .time: return "按时间排序"
-        }
-    }
-    var symbolName: String {
-        switch self {
-        case .hot: return "flame"
-        case .time: return "clock"
-        }
-    }
-    var toggled: CommentSort {
-        switch self {
-        case .hot: return .time
-        case .time: return .hot
-        }
-    }
-}
-
-nonisolated private struct CommentPaginationRequest: Encodable { let offset: String }

@@ -27,9 +27,10 @@ import UIKit
         StageOneBaselineMetricsStore.shared.beginLaunch()
         let apiSession: URLSession
         #if DEBUG
-            if UITestVideoDetailNetworkFixture.isEnabled {
-                apiSession = UITestVideoDetailNetworkFixture.makeSession()
-            } else { apiSession = BiliURLSessionFactory.makeAPISession(delegate: networkMetricsRecorder) }
+            apiSession =
+                UITestVideoDetailNetworkFixture.isEnabled
+                ? UITestVideoDetailNetworkFixture.makeSession()
+                : BiliURLSessionFactory.makeAPISession(delegate: networkMetricsRecorder)
         #else
             apiSession = BiliURLSessionFactory.makeAPISession(delegate: networkMetricsRecorder)
         #endif
@@ -51,7 +52,7 @@ import UIKit
             }
         }.store(in: &sessionCancellables)
         Publishers.CombineLatest(sessionStore.$playbackAccountCredentialVersion, libraryStore.$multiAccountEnabled)
-            .removeDuplicates { lhs, rhs in lhs.0 == rhs.0 && lhs.1 == rhs.1 }.dropFirst().sink { [weak self] _ in
+            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }.dropFirst().sink { [weak self] _ in
                 Task {
                     await PlayURLCache.shared.invalidateForLoginStateChange()
                     await VideoPreloadCenter.shared.clearPlayURLCache()
@@ -65,7 +66,11 @@ import UIKit
             }
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: .biliPlaybackNetworkClassDidChange).sink { [weak self] _ in
-            Task { @MainActor [weak self] in self?.handlePlaybackNetworkClassChange() }
+            Task { @MainActor [weak self] in
+                self?.playbackNetworkRefreshCoordinator.submit { [weak self] in
+                    self?.refreshForPlaybackNetworkClassChange()
+                }
+            }
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in
             HomeFeedSnapshotStorage.shared.flushPendingSaves()
@@ -76,7 +81,13 @@ import UIKit
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleAppDidBecomeActive() }
         }.store(in: &sessionCancellables)
-        beginEarlyHomeRecommendPrefetchIfEligible()
+        if UITestFixtureScenario.current == nil,
+            Self.shouldRunEarlyHomeRecommendPrefetch(
+                feedSource: libraryStore.homeRecommendFeedSourcePreference,
+                guestModeEnabled: libraryStore.guestModeEnabled)
+        {
+            earlyHomeRecommendPrefetchTask = Task(priority: .userInitiated) { await api.prewarmInitialRecommendFeed() }
+        }
     }
     deinit {
         earlyHomeRecommendPrefetchTask?.cancel()
@@ -92,9 +103,11 @@ import UIKit
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
         if environment["XCTestConfigurationFilePath"] != nil { return false }
-        if arguments.contains("--start-detail") || arguments.contains("--start-live-room")
-            || arguments.contains("--start-uploader-mid") || arguments.contains("--ui-test-fixture")
-        { return false }
+        if ["--start-detail", "--start-live-room", "--start-uploader-mid", "--ui-test-fixture"].contains(
+            where: arguments.contains)
+        {
+            return false
+        }
         if let tabIndex = arguments.firstIndex(of: "--start-tab"),
             arguments.indices.contains(arguments.index(after: tabIndex))
         {
@@ -102,27 +115,15 @@ import UIKit
                 .lowercased()
             if !value.isEmpty && value != "home" { return false }
         }
-        if feedSource == .web && guestModeEnabled { return false }
-        return true
-    }
-    private func beginEarlyHomeRecommendPrefetchIfEligible() {
-        guard UITestFixtureScenario.current == nil,
-            Self.shouldRunEarlyHomeRecommendPrefetch(
-                feedSource: libraryStore.homeRecommendFeedSourcePreference,
-                guestModeEnabled: libraryStore.guestModeEnabled)
-        else { return }
-        let api = api
-        earlyHomeRecommendPrefetchTask = Task(priority: .userInitiated) { await api.prewarmInitialRecommendFeed() }
-    }
-    func refreshPlaybackCDNProbeIfNeeded() {
-        PlaybackCDNProbeCoordinator.shared.refreshIfNeeded(libraryStore: libraryStore)
+        return !(feedSource == .web && guestModeEnabled)
     }
     func refreshPlaybackCDNProbeOnAppActivationIfNeeded() {
         PlaybackCDNProbeCoordinator.shared.refreshOnAppActivationIfNeeded(libraryStore: libraryStore)
     }
     func scheduleStartupWorkIfNeeded() {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        guard !hasScheduledStartupWork else { return }
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, !hasScheduledStartupWork else {
+            return
+        }
         hasScheduledStartupWork = true
         StageOneBaselineMetricsStore.shared.markStartupWarmupStarted()
         let api = api
@@ -166,14 +167,11 @@ import UIKit
     }
     private func handleAppDidBecomeActive() {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        guard hasCompletedStartupMaintenance else {
+        if hasCompletedStartupMaintenance {
+            refreshPlaybackCDNProbeOnAppActivationIfNeeded()
+        } else {
             scheduleStartupWorkIfNeeded()
-            return
         }
-        refreshPlaybackCDNProbeOnAppActivationIfNeeded()
-    }
-    private func handlePlaybackNetworkClassChange() {
-        playbackNetworkRefreshCoordinator.submit { [weak self] in self?.refreshForPlaybackNetworkClassChange() }
     }
     private func refreshForPlaybackNetworkClassChange() {
         StageOneBaselineMetricsStore.shared.recordNetworkRefreshBatch()

@@ -1,4 +1,6 @@
 import AVKit
+import Combine
+import MediaPlayer
 import SwiftUI
 import UIKit
 
@@ -15,27 +17,23 @@ struct VideoSurfaceView: UIViewRepresentable {
         let view = VideoSurfaceContainerView()
         view.backgroundColor = .black
         view.disablesImplicitLayoutAnimations = disablesImplicitLayoutAnimations
-        view.configureSurfaceHandoff(
-            usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
+        view.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
             isLayoutTransitioning: isLayoutTransitioningForSurfaceHandoff ?? disablesImplicitLayoutAnimations)
         view.configureBoundsRefresh(for: viewModel)
         applyNativeControlsPreferences(to: view)
         view.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackControls)
         viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
-        viewModel.attachSurface(
-            view, prefersNativePlaybackControls: prefersNativePlaybackControls,
+        viewModel.attachSurface(view, prefersNativePlaybackControls: prefersNativePlaybackControls,
             preservesReadinessDuringSurfaceHandoff: view.isLiveSurfaceHandoffActive)
         return view
     }
     func updateUIView(_ uiView: VideoSurfaceContainerView, context _: Context) {
         uiView.disablesImplicitLayoutAnimations = disablesImplicitLayoutAnimations
-        uiView.configureSurfaceHandoff(
-            usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
+        uiView.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
             isLayoutTransitioning: isLayoutTransitioningForSurfaceHandoff ?? disablesImplicitLayoutAnimations)
         guard !viewModel.isTerminated else {
             uiView.detachPlayerSurface()
-            return
-        }
+            return }
         if uiView.isPreparingForSurfaceDetach {
             guard uiView.cancelPendingSurfaceDetachIfPossible(for: viewModel) else { return }
         }
@@ -43,8 +41,7 @@ struct VideoSurfaceView: UIViewRepresentable {
         applyNativeControlsPreferences(to: uiView)
         uiView.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackControls)
         viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
-        viewModel.attachSurface(
-            uiView, prefersNativePlaybackControls: prefersNativePlaybackControls,
+        viewModel.attachSurface(uiView, prefersNativePlaybackControls: prefersNativePlaybackControls,
             preservesReadinessDuringSurfaceHandoff: uiView.isLiveSurfaceHandoffActive)
         viewModel.endSurfaceMigrationHold()
         uiView.setNeedsLayout()
@@ -54,22 +51,16 @@ struct VideoSurfaceView: UIViewRepresentable {
         } else { uiView.cancelCoordinatedSurfaceLayoutRefresh() }
     }
     private func applyNativeControlsPreferences(to view: VideoSurfaceContainerView) {
-        let resolvedShowsControls =
-            prefersNativePlaybackControls
+        let resolvedShowsControls = prefersNativePlaybackControls
             && (showsNativePlaybackControls ?? NativePlaybackControlsExperiment.storedShowsPlaybackControls())
-        let resolvedShowsSpeeds =
-            prefersNativePlaybackControls && resolvedShowsControls
+        let resolvedShowsSpeeds = prefersNativePlaybackControls && resolvedShowsControls
             && (showsNativePlaybackSpeeds ?? NativePlaybackControlsExperiment.storedSpeedsEnabled())
-        let resolvedEnablesGestures =
-            prefersNativePlaybackControls
+        let resolvedEnablesGestures = prefersNativePlaybackControls
             && (enablesNativeSurfaceGestures ?? NativePlaybackControlsExperiment.usesNativeSurfaceGestureController())
-        let resolvedNativePiP: Bool? =
-            prefersNativePlaybackControls
-            ? (nativeAllowsPictureInPicturePlayback
-                ?? (resolvedShowsControls
+        let resolvedNativePiP: Bool? = prefersNativePlaybackControls
+            ? (nativeAllowsPictureInPicturePlayback ?? (resolvedShowsControls
                     ? NativePlaybackControlsExperiment.storedAllowsPictureInPicturePlayback(
-                        fallback: isPictureInPictureEnabled) : nil))
-            : nil
+                        fallback: isPictureInPictureEnabled) : nil)) : nil
         view.setPictureInPictureEnabled(isPictureInPictureEnabled)
         view.setNativeAllowsPictureInPicturePlayback(resolvedNativePiP)
         view.setEnablesNativeSurfaceGestures(resolvedEnablesGestures)
@@ -89,25 +80,9 @@ enum PlayerFullscreenMode: Equatable {
         if case .landscape = self { return true }
         return false
     }
-    var isPortrait: Bool {
-        if case .portrait = self { return true }
-        return false
-    }
-    var playbackDetailInterfaceOrientationMask: UIInterfaceOrientationMask {
-        switch self {
-        case .portrait: return .portrait
-        case .landscape(let orientation):
-            switch orientation {
-            case .landscapeLeft: return .landscapeRight
-            case .landscapeRight: return .landscapeLeft
-            default: return .landscapeRight
-            }
-        }
-    }
+    var isPortrait: Bool { self == .portrait }
 }
 
-/// 系统全屏由 AVKit 直接展示该控制器；子类只负责声明支持的方向，
-/// 进出全屏的转场与视图摆位全部交给 AVKit。
 final class NativeFullScreenPlayerViewController: AVPlayerViewController {
     var nativeAllowsPictureInPicturePlaybackOverride: Bool?
     var isPlaybackControlsSuppressedBySurfaceGesture = false
@@ -152,6 +127,10 @@ final class VideoSurfaceContainerView: UIView {
         private(set) var debugBoundSurfaceLayoutRefreshCount = 0
         var debugNativeSurfaceGestureController: NativePlayerSurfaceGestureController { nativeSurfaceGestureController }
     #endif
+    private static let coordinatedSurfaceLayoutRefreshDelays: [UInt64] = [
+        0, 80_000_000, 180_000_000, 320_000_000, 520_000_000, ]
+    private static let deferredSurfaceDetachDelayNanoseconds: UInt64 = 220_000_000
+    private static let liveSurfaceHandoffDetachDelayNanoseconds: UInt64 = 900_000_000
     var isLiveSurfaceHandoffActive: Bool {
         usesLiveSurfaceDuringLayoutTransition && isLayoutTransitioningForSurfaceHandoff
     }
@@ -173,9 +152,6 @@ final class VideoSurfaceContainerView: UIView {
     func configureBoundsRefresh(for viewModel: PlayerStateViewModel, synchronously: Bool = false) {
         onBoundsChange = { [weak self, weak viewModel] in
             guard let self, let viewModel, self.isBound(to: viewModel) else { return }
-            // layoutSubviews has already applied drawableView.bounds. The direct
-            // detail surface can update AVPlayerLayer in this same layout pass;
-            // every other caller retains the existing deferred refresh.
             if synchronously {
                 self.cancelDeferredBoundSurfaceLayoutRefresh()
                 #if DEBUG
@@ -230,33 +206,12 @@ final class VideoSurfaceContainerView: UIView {
         showsSystemPlaybackSpeeds = showsSpeeds
         configureNativePlayerViewController()
     }
-    func makePlaybackTransitionSnapshotView() -> UIView? {
-        drawableView.layoutIfNeeded()
-        guard drawableView.bounds.width > 1, drawableView.bounds.height > 1 else { return nil }
-        if let snapshotView = drawableView.snapshotView(afterScreenUpdates: false) {
-            snapshotView.frame = CGRect(origin: .zero, size: drawableView.bounds.size)
-            snapshotView.backgroundColor = .black
-            snapshotView.isOpaque = true
-            snapshotView.clipsToBounds = true
-            return snapshotView
-        }
-        let renderer = UIGraphicsImageRenderer(bounds: drawableView.bounds)
-        let image = renderer.image { context in drawableView.layer.render(in: context.cgContext) }
-        let imageView = UIImageView(image: image)
-        imageView.frame = CGRect(origin: .zero, size: drawableView.bounds.size)
-        imageView.backgroundColor = .black
-        imageView.contentMode = .scaleAspectFit
-        imageView.clipsToBounds = true
-        imageView.isOpaque = true
-        return imageView
-    }
     func makePlaybackTransitionSnapshotImage() -> UIImage? {
         drawableView.layoutIfNeeded()
         guard drawableView.bounds.width > 1, drawableView.bounds.height > 1 else { return nil }
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = true
-        let renderer = UIGraphicsImageRenderer(bounds: drawableView.bounds, format: format)
-        return renderer.image { context in
+        return UIGraphicsImageRenderer(bounds: drawableView.bounds, format: format).image { context in
             UIColor.black.setFill()
             context.fill(drawableView.bounds)
             if !drawableView.drawHierarchy(in: drawableView.bounds, afterScreenUpdates: false) {
@@ -283,8 +238,7 @@ final class VideoSurfaceContainerView: UIView {
         let detachGeneration = surfaceBindingGeneration
         let pendingPlayerViewModel = playerViewModel
         let shouldKeepLiveSurfaceForHandoff =
-            (isLiveSurfaceHandoffActive || pendingPlayerViewModel?.hasPresentedPlayback == true)
-            && pendingPlayerViewModel?.hasPresentedPlayback == true && pendingPlayerViewModel?.isTerminated == false
+            pendingPlayerViewModel?.hasPresentedPlayback == true && pendingPlayerViewModel?.isTerminated == false
         PlayerMetricsLog.diagnostic(
             "surface pendingDetach view=\(ObjectIdentifier(self).hashValue) liveHandoff=\(isLiveSurfaceHandoffActive) keep=\(shouldKeepLiveSurfaceForHandoff)"
         )
@@ -296,19 +250,16 @@ final class VideoSurfaceContainerView: UIView {
                 generation: detachGeneration, pendingPlayerViewModel: pendingPlayerViewModel,
                 delayNanoseconds: Self.liveSurfaceHandoffDetachDelayNanoseconds,
                 preservingReadinessDuringSurfaceHandoff: true)
-            return
-        }
+            return }
         guard let coordinator = enclosingNavigationController()?.transitionCoordinator else {
             deferPlayerSurfaceDetachAfterLayoutHandoff(
                 generation: detachGeneration, pendingPlayerViewModel: pendingPlayerViewModel,
                 delayNanoseconds: Self.deferredSurfaceDetachDelayNanoseconds,
                 preservingReadinessDuringSurfaceHandoff: false)
-            return
-        }
+            return }
         coordinator.animate(alongsideTransition: nil) { [weak self] context in
-            guard let self else { return }
-            guard self.surfaceBindingGeneration == detachGeneration, self.playerViewModel === pendingPlayerViewModel
-            else { return }
+            guard let self, self.surfaceBindingGeneration == detachGeneration,
+                self.playerViewModel === pendingPlayerViewModel else { return }
             if context.isCancelled {
                 self.isPendingSurfaceDetach = false
                 if let playerViewModel = self.playerViewModel, !playerViewModel.isTerminated {
@@ -321,14 +272,12 @@ final class VideoSurfaceContainerView: UIView {
     }
     private func deferPlayerSurfaceDetachAfterLayoutHandoff(
         generation: Int, pendingPlayerViewModel: PlayerStateViewModel?, delayNanoseconds: UInt64,
-        preservingReadinessDuringSurfaceHandoff: Bool
-    ) {
+        preservingReadinessDuringSurfaceHandoff: Bool) {
         deferredSurfaceDetachTask?.cancel()
         deferredSurfaceDetachTask = Task { @MainActor [weak pendingPlayerViewModel] in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
             guard !Task.isCancelled, self.surfaceBindingGeneration == generation,
-                self.playerViewModel === pendingPlayerViewModel
-            else { return }
+                self.playerViewModel === pendingPlayerViewModel else { return }
             self.detachPlayerSurface(preservingReadinessDuringSurfaceHandoff: preservingReadinessDuringSurfaceHandoff)
         }
     }
@@ -339,19 +288,12 @@ final class VideoSurfaceContainerView: UIView {
             for delay in Self.coordinatedSurfaceLayoutRefreshDelays {
                 if delay == 0 { await Task.yield() } else { try? await Task.sleep(nanoseconds: delay) }
                 guard let self, let viewModel, !Task.isCancelled, self.surfaceBindingGeneration == refreshGeneration,
-                    self.isBound(to: viewModel)
-                else { return }
+                    self.isBound(to: viewModel) else { return }
                 viewModel.refreshSurfaceLayout()
             }
-            guard let self, self.surfaceBindingGeneration == refreshGeneration else { return }
-            self.coordinatedSurfaceLayoutTask = nil
+            if let self, self.surfaceBindingGeneration == refreshGeneration { self.coordinatedSurfaceLayoutTask = nil }
         }
     }
-    private static let coordinatedSurfaceLayoutRefreshDelays: [UInt64] = [
-        0, 80_000_000, 180_000_000, 320_000_000, 520_000_000,
-    ]
-    private static let deferredSurfaceDetachDelayNanoseconds: UInt64 = 220_000_000
-    private static let liveSurfaceHandoffDetachDelayNanoseconds: UInt64 = 900_000_000
     private func cancelDeferredSurfaceDetach() {
         deferredSurfaceDetachTask?.cancel()
         deferredSurfaceDetachTask = nil
@@ -371,8 +313,7 @@ final class VideoSurfaceContainerView: UIView {
                 installNativePlayerViewControllerIfPossible()
                 configureNativeSurfaceGestures()
             }
-            return
-        }
+            return }
         isNativePlaybackControllerEnabled = resolvedIsEnabled
         if resolvedIsEnabled {
             configureNativePlayerViewController()
@@ -404,15 +345,8 @@ final class VideoSurfaceContainerView: UIView {
         super.layoutSubviews()
         let previousBounds = lastReportedBounds
         performLayoutUpdates { applyVideoSurfaceLayout() }
-        guard bounds.width > 1, bounds.height > 1 else { return }
-        guard previousBounds != bounds else { return }
+        guard bounds.width > 1, bounds.height > 1, previousBounds != bounds else { return }
         lastReportedBounds = bounds
-        #if DEBUG
-            let layer = drawableView.layer.sublayers?.compactMap { $0 as? AVPlayerLayer }.first
-            print(
-                "[VideoDetailGeometry] stage=surfaceLayout surfaceFrame(parent)=\(frame) surfaceBounds(local)=\(bounds) surfaceWindow=\(convert(bounds, to: window)) drawableFrame(surface)=\(drawableView.frame) drawableBounds(local)=\(drawableView.bounds) nativeFrame(drawable)=\(isNativePlaybackControllerEnabled ? String(describing: nativePlayerViewController.view.frame) : "unused") layerFrame(drawable)=\(layer?.frame as Any) videoRect(layer)=\(layer?.videoRect as Any) gravity=\(layer?.videoGravity.rawValue as Any) presentationSize=\(layer?.player?.currentItem?.presentationSize as Any)"
-            )
-        #endif
         onBoundsChange?()
         #if DEBUG
             reportVideoDetailGeometryIfCorrect()
@@ -445,12 +379,6 @@ final class VideoSurfaceContainerView: UIView {
         synchronizePlayerLayerFrames()
         drawableView.setNeedsLayout()
     }
-    /// 容器尺寸变化时当帧把 AVPlayerLayer 对齐到 drawable 的实际 bounds。
-    ///
-    /// 播放层此前只由 AVPlayerLayoutCoordinator 在特定时机设置 frame：若最后一次
-    /// 赋值发生在旧几何上（旋转／全屏换绑竞态），后续布局不会再回调协调器，播放层
-    /// 就永久停在旧尺寸上，表现为画面按竖屏比例居中、偏位。这里在每次 surface 布局
-    /// 时做一次尺寸校正，作为与调用时机无关的兜底。
     private func synchronizePlayerLayerFrames() {
         guard drawableView.bounds.width > 1, drawableView.bounds.height > 1 else { return }
         if disablesImplicitLayoutAnimations { drawableView.layer.removeAllAnimations() }
@@ -478,13 +406,11 @@ final class VideoSurfaceContainerView: UIView {
         deferredBoundSurfaceLayoutRefreshTask = Task { @MainActor [weak self, weak viewModel] in
             await Task.yield()
             guard let self, !Task.isCancelled, self.surfaceBindingGeneration == refreshGeneration else { return }
-            let resolvedViewModel = viewModel ?? self.playerViewModel
-            guard let resolvedViewModel else {
+            guard let resolvedViewModel = viewModel ?? self.playerViewModel else {
                 if self.surfaceBindingGeneration == refreshGeneration {
                     self.deferredBoundSurfaceLayoutRefreshTask = nil
                 }
-                return
-            }
+                return }
             self.refreshBoundPlayerSurfaceLayout(for: resolvedViewModel)
             #if DEBUG
                 self.reportVideoDetailGeometryIfCorrect()
@@ -502,8 +428,7 @@ final class VideoSurfaceContainerView: UIView {
     private func performLayoutUpdates(_ updates: () -> Void) {
         guard disablesImplicitLayoutAnimations else {
             updates()
-            return
-        }
+            return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         UIView.performWithoutAnimation(updates)
@@ -522,9 +447,9 @@ final class VideoSurfaceContainerView: UIView {
     private func enclosingNavigationController() -> UINavigationController? {
         var responder: UIResponder? = self
         while let current = responder {
-            if let viewController = current as? UIViewController,
-                let navigationController = viewController.navigationController
-            { return navigationController }
+            if let viewController = current as? UIViewController, let nav = viewController.navigationController {
+                return nav
+            }
             responder = current.next
         }
         return nil
@@ -540,20 +465,18 @@ final class VideoSurfaceContainerView: UIView {
         nativePlayerViewController.isPlaybackControlsSuppressedBySurfaceGesture = isSuppressed
         let updatedEffective = effectiveShowsSystemPlaybackControls
         if previousEffective != updatedEffective || nativePlayerViewController.showsPlaybackControls != updatedEffective
-        { nativePlayerViewController.showsPlaybackControls = updatedEffective }
+        {
+            nativePlayerViewController.showsPlaybackControls = updatedEffective
+        }
         if previousSuppressed != isSuppressed || previousEffective != updatedEffective {
             nativePlayerViewController.onPlaybackControlsSuppressionChanged?(isSuppressed)
         }
     }
     private func configureNativePlayerViewController() {
-        if overrideUserInterfaceStyle != .dark { overrideUserInterfaceStyle = .dark }
-        if drawableView.overrideUserInterfaceStyle != .dark { drawableView.overrideUserInterfaceStyle = .dark }
-        if nativePlayerViewController.overrideUserInterfaceStyle != .dark {
-            nativePlayerViewController.overrideUserInterfaceStyle = .dark
-        }
-        if nativePlayerViewController.view.overrideUserInterfaceStyle != .dark {
-            nativePlayerViewController.view.overrideUserInterfaceStyle = .dark
-        }
+        overrideUserInterfaceStyle = .dark
+        drawableView.overrideUserInterfaceStyle = .dark
+        nativePlayerViewController.overrideUserInterfaceStyle = .dark
+        nativePlayerViewController.view.overrideUserInterfaceStyle = .dark
         nativePlayerViewController.nativeAllowsPictureInPicturePlaybackOverride =
             nativeAllowsPictureInPicturePlaybackOverride
         let desiredShowsPlaybackControls = effectiveShowsSystemPlaybackControls
@@ -588,7 +511,6 @@ final class VideoSurfaceContainerView: UIView {
         if nativePlayerViewController.updatesNowPlayingInfoCenter {
             nativePlayerViewController.updatesNowPlayingInfoCenter = false
         }
-        // 全屏进出完全交给系统全屏按钮与 AVKit 转场，不自动进出。
         if nativePlayerViewController.entersFullScreenWhenPlaybackBegins {
             nativePlayerViewController.entersFullScreenWhenPlaybackBegins = false
         }
@@ -602,12 +524,10 @@ final class VideoSurfaceContainerView: UIView {
     }
     private func configureNativeSurfaceGestures() {
         guard isNativePlaybackControllerEnabled, enablesNativeSurfaceGestures, let playerViewModel,
-            !playerViewModel.isTerminated
-        else {
+            !playerViewModel.isTerminated else {
             setSystemPlaybackControlsSuppressedByGesture(false, hidesNativeTransportControls: false)
             nativeSurfaceGestureController.detach()
-            return
-        }
+            return }
         nativeSurfaceGestureController.onCustomGestureSuppressionChanged = {
             [weak self] isSuppressed, hidesNativeTransportControls in
             self?.setSystemPlaybackControlsSuppressedByGesture(
@@ -616,11 +536,9 @@ final class VideoSurfaceContainerView: UIView {
         nativeSurfaceGestureController.attach(to: nativePlayerViewController, viewModel: playerViewModel)
     }
     private func installNativePlayerViewControllerIfPossible() {
-        guard isNativePlaybackControllerEnabled else { return }
-        guard playerViewModel?.isNativeFullScreenPresented != true,
-            nativePlayerViewController.presentingViewController == nil
+        guard isNativePlaybackControllerEnabled, playerViewModel?.isNativeFullScreenPresented != true,
+            nativePlayerViewController.presentingViewController == nil, let parentController = nearestViewController
         else { return }
-        guard let parentController = nearestViewController else { return }
         if nativePlayerViewController.parent !== parentController {
             removeNativePlayerViewController()
             parentController.addChild(nativePlayerViewController)
@@ -635,27 +553,20 @@ final class VideoSurfaceContainerView: UIView {
     }
     private func applyNativePlayerLayout() {
         guard playerViewModel?.isNativeFullScreenPresented != true,
-            nativePlayerViewController.presentingViewController == nil
-        else { return }
+            nativePlayerViewController.presentingViewController == nil else { return }
         if NativePlaybackControlsExperiment.stored(), let window,
-            let parentController = nativePlayerViewController.parent
-        {
-            let parentTop = parentController.view.safeAreaInsets.top
-            let windowTop = window.safeAreaInsets.top
-            let residualTop = max(0, parentTop - windowTop)
-            let desiredTopInset = -residualTop
+            let parentController = nativePlayerViewController.parent {
+            let desiredTopInset = -max(0, parentController.view.safeAreaInsets.top - window.safeAreaInsets.top)
             if abs(nativePlayerViewController.additionalSafeAreaInsets.top - desiredTopInset) > 0.5 {
                 nativePlayerViewController.additionalSafeAreaInsets.top = desiredTopInset
             }
         }
-        AVPlayerLayoutCoordinator.shared.apply(
-            playerController: nativePlayerViewController, in: drawableView,
+        AVPlayerLayoutCoordinator.shared.apply(playerController: nativePlayerViewController, in: drawableView,
             gravity: nativePlayerViewController.videoGravity)
     }
     private func removeNativePlayerViewController() {
         guard nativePlayerViewController.parent != nil || nativePlayerViewController.view.superview != nil else {
-            return
-        }
+            return }
         nativePlayerViewController.willMove(toParent: nil)
         nativePlayerViewController.view.removeFromSuperview()
         nativePlayerViewController.removeFromParent()
@@ -670,5 +581,646 @@ extension UIView {
             responder = currentResponder.next
         }
         return nil
+    }
+}
+
+@MainActor final class NativeFullscreenOrientationLease {
+    static let shared = NativeFullscreenOrientationLease()
+    enum Phase: Equatable {
+        case entering(target: UIInterfaceOrientation)
+        case fullscreen
+        case restoring(target: UIInterfaceOrientation)
+    }
+    private(set) var phase: Phase?
+    private var entryOrientation: UIInterfaceOrientation = .portrait
+    private var entryTargetOrientation: UIInterfaceOrientation = .landscapeRight
+    private weak var scene: UIWindowScene?
+    private weak var orientationController: UIViewController?
+    private var geometryObservation: NSKeyValueObservation?
+    private var pendingRequestMask: UIInterfaceOrientationMask?
+    private var retryTask, timeoutTask: Task<Void, Never>?
+    var onRelease: (@MainActor () -> Void)?
+    func beginEntry(target: UIInterfaceOrientation, entry: UIInterfaceOrientation, scene: UIWindowScene?,
+        orientationController: UIViewController? = nil) {
+        cancel()
+        entryOrientation = entry
+        entryTargetOrientation = target
+        self.scene = scene
+        self.orientationController = orientationController
+        phase = .entering(target: target)
+        observeGeometry()
+        orientationController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        apply(target: target, allowsAnyLandscapeLock: true)
+        scheduleTimeout()
+    }
+    func beginFullscreenRotation() {
+        guard phase != nil else { return }
+        cancelTasks()
+        let desiredTarget = entryTargetOrientation
+        let currentOrientation = scene?.effectiveGeometry.interfaceOrientation
+        phase = .fullscreen
+        pendingRequestMask = nil
+        AppOrientationLock.update(to: .allButUpsideDown, in: scene)
+        orientationController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        if !Self.isOrientationSatisfied(currentOrientation, for: desiredTarget, allowsAnyLandscape: true),
+            let mask = Self.mask(for: desiredTarget) {
+            scene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        }
+    }
+    func beginRestore() {
+        guard phase != nil else { return }
+        let target = Self.exitOrientation(
+            entry: entryOrientation, fullscreen: scene?.effectiveGeometry.interfaceOrientation)
+        phase = .restoring(target: target)
+        apply(target: target, allowsAnyLandscapeLock: false)
+        scheduleTimeout()
+    }
+    func finishRestoreIfNeeded() {
+        guard case .restoring(let target) = phase else { return }
+        if scene?.effectiveGeometry.interfaceOrientation == target {
+            release()
+            return }
+        apply(target: target, allowsAnyLandscapeLock: false)
+        scheduleRetry()
+    }
+    func cancel() {
+        cancelTasks()
+        geometryObservation?.invalidate()
+        geometryObservation = nil
+        pendingRequestMask = nil
+        scene = nil
+        orientationController = nil
+        phase = nil
+    }
+    private func release() {
+        cancel()
+        onRelease?()
+        onRelease = nil
+    }
+    private func apply(target: UIInterfaceOrientation, allowsAnyLandscapeLock: Bool) {
+        guard let requestMask = Self.mask(for: target),
+            let lockMask = allowsAnyLandscapeLock ? Self.entryLockMask(for: target) : Self.mask(for: target),
+            pendingRequestMask != requestMask else { return }
+        pendingRequestMask = requestMask
+        AppOrientationLock.update(to: lockMask, in: scene)
+        scene?.requestGeometryUpdate(.iOS(interfaceOrientations: requestMask)) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                if let self, self.pendingRequestMask == requestMask { self.pendingRequestMask = nil }
+            }
+        }
+    }
+    private func handleGeometryChange() {
+        let current = scene?.effectiveGeometry.interfaceOrientation
+        switch phase {
+        case .entering(let target): if !Self.isOrientationSatisfied(current, for: target, allowsAnyLandscape: true) {
+                apply(target: target, allowsAnyLandscapeLock: true)
+            }
+        case .restoring(let target): if Self.isOrientationSatisfied(current, for: target, allowsAnyLandscape: false) {
+                release()
+            } else { apply(target: target, allowsAnyLandscapeLock: false) }
+        case .fullscreen, nil: break
+        }
+    }
+    private func observeGeometry() {
+        guard geometryObservation == nil, let scene else { return }
+        geometryObservation = scene.observe(\.effectiveGeometry, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.handleGeometryChange() }
+        }
+    }
+    private func scheduleRetry() {
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            if let self, !Task.isCancelled { self.finishRestoreIfNeeded() }
+        }
+    }
+    private func scheduleTimeout() {
+        timeoutTask?.cancel()
+        timeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if let self, !Task.isCancelled { self.release() }
+        }
+    }
+    private func cancelTasks() {
+        retryTask?.cancel()
+        retryTask = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
+    }
+    static func fullscreenTargetOrientation(
+        presentationSize: CGSize, currentInterfaceOrientation: UIInterfaceOrientation? = nil,
+        deviceOrientation: UIDeviceOrientation = .unknown) -> UIInterfaceOrientation {
+        let width = abs(presentationSize.width)
+        let height = abs(presentationSize.height)
+        if width > 0, height > 0, width.isFinite, height.isFinite, height >= width { return .portrait }
+        return preferredLandscapeOrientation(
+            currentInterfaceOrientation: currentInterfaceOrientation, deviceOrientation: deviceOrientation)
+    }
+    static func preferredLandscapeOrientation(
+        currentInterfaceOrientation: UIInterfaceOrientation?, deviceOrientation: UIDeviceOrientation
+    ) -> UIInterfaceOrientation {
+        if currentInterfaceOrientation == .landscapeLeft { return .landscapeLeft }
+        if currentInterfaceOrientation == .landscapeRight { return .landscapeRight }
+        return deviceOrientation == .landscapeRight ? .landscapeLeft : .landscapeRight
+    }
+    static func entryLockMask(for target: UIInterfaceOrientation) -> UIInterfaceOrientationMask? {
+        target.isLandscape ? .landscape : mask(for: target)
+    }
+    static func isOrientationSatisfied(
+        _ current: UIInterfaceOrientation?, for target: UIInterfaceOrientation, allowsAnyLandscape: Bool) -> Bool {
+        allowsAnyLandscape && target.isLandscape ? current?.isLandscape == true : current == target
+    }
+    static func mask(for orientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask? {
+        switch orientation {
+        case .portrait: .portrait
+        case .portraitUpsideDown: .portraitUpsideDown
+        case .landscapeLeft: .landscapeLeft
+        case .landscapeRight: .landscapeRight
+        case .unknown: nil
+        @unknown default: nil
+        }
+    }
+    static func exitOrientation(entry: UIInterfaceOrientation, fullscreen: UIInterfaceOrientation?
+    ) -> UIInterfaceOrientation {
+        if entry.isPortrait { return .portrait }
+        if entry.isLandscape, let fullscreen, fullscreen != .unknown, fullscreen != .portraitUpsideDown {
+            return fullscreen
+        }
+        return entry.isLandscape ? entry : .portrait
+    }
+}
+
+@MainActor final class NativePlayerSurfaceGestureController: NSObject {
+    private enum PanMode {
+        case undecided, ignored
+        case seeking(duration: TimeInterval)
+        case adjusting(target: PlayerSurfaceVerticalAdjustmentTarget, initialValue: Float)
+    }
+    var onCustomGestureSuppressionChanged: ((_ isSuppressed: Bool, _ hidesNativeTransportControls: Bool) -> Void)?
+    private weak var playerViewController: AVPlayerViewController?
+    private weak var viewModel: PlayerStateViewModel?
+    private let hudModel = NativePlayerSurfaceGestureHUDModel()
+    private let speedBoostModel = PlayerSpeedBoostModel()
+    private let systemControlsController = PlayerSystemControlsController()
+    private let volumeHostView = UIView(frame: .zero)
+    private let volumeView = MPVolumeView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame)
+    private lazy var hostingController: UIHostingController<NativePlayerSurfaceGestureHUD> = {
+        let controller = UIHostingController(rootView: NativePlayerSurfaceGestureHUD(
+                model: hudModel, speedBoostModel: speedBoostModel,
+                onUnlockSpeedBoost: { [weak self] in self?.unlockSpeedBoost() }))
+        controller.overrideUserInterfaceStyle = .dark
+        return controller
+    }()
+    private lazy var doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+    private lazy var panGesture = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+    private lazy var longPressGesture = UILongPressGestureRecognizer(
+        target: self, action: #selector(handleLongPress(_:)))
+    private var panMode = PanMode.undecided
+    private var panStartLocation: CGPoint?
+    private var lastHorizontalTranslationX: CGFloat = 0
+    private var currentSeekProgress: Double?
+    private var isSpeedBoostGestureActive = false
+    private var speedBoostStartLocation: CGPoint?
+    private var isCustomGestureSuppressingControls = false
+    private var didGestureHideVisibleNativeControls = false
+    private var directRestoredShowsPlaybackControls: Bool?
+    private var resignActiveCancellable: AnyCancellable?
+    private var isPanInteractionActive: Bool {
+        switch panMode {
+        case .seeking, .adjusting: true
+        case .undecided, .ignored: false
+        }
+    }
+    override init() {
+        super.init()
+        resignActiveCancellable = NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.cancelActiveInteraction(speedBoostReason: .background) }
+            }
+    }
+    #if DEBUG
+        var debugLongPressGesture: UILongPressGestureRecognizer { longPressGesture }
+        var debugPanGesture: UIPanGestureRecognizer { panGesture }
+        var debugSpeedBoostPhase: PlayerSpeedBoostPhase { speedBoostModel.phase }
+        var debugSpeedBoostDisplayedRate: BiliPlaybackRate { speedBoostModel.displayedRate }
+        var debugIsSpeedBoostIndicatorVisible: Bool { speedBoostModel.isIndicatorVisible }
+        var debugHostingViewController: UIViewController { hostingController }
+        func debugTriggerLongPress(
+            state: UIGestureRecognizer.State, location: CGPoint? = nil, containerWidth: CGFloat = 0) {
+            handleLongPressState(state, location: location, containerWidth: containerWidth)
+        }
+        func debugSimulatePanActive(isSeeking: Bool) {
+            if isSeeking {
+                panMode = .seeking(duration: 100)
+                currentSeekProgress = 0.2
+                beginCustomGestureControlsSuppressionIfNeeded()
+            } else {
+                panMode = .undecided
+                endCustomGestureControlsSuppressionIfNeeded()
+            }
+        }
+        func debugShouldBeginLongPress(
+            at location: CGPoint, in bounds: CGRect, safeAreaInsets: UIEdgeInsets = .zero, showsPlaybackControls: Bool
+        ) -> Bool {
+            shouldBeginLongPress(
+                at: location, in: bounds, safeAreaInsets: safeAreaInsets, showsPlaybackControls: showsPlaybackControls)
+        }
+    #endif
+    func attach(to playerViewController: AVPlayerViewController, viewModel: PlayerStateViewModel) {
+        if self.viewModel !== viewModel {
+            cancelActiveInteraction(speedBoostReason: .playerChanged)
+            self.viewModel = viewModel
+        }
+        guard let containerView = playerViewController.contentOverlayView else { return }
+        if self.playerViewController === playerViewController, hostingController.view.superview === containerView {
+            containerView.isUserInteractionEnabled = true
+            hostingController.overrideUserInterfaceStyle = .dark
+            hostingController.view.overrideUserInterfaceStyle = .dark
+            hostingController.view.isUserInteractionEnabled = true
+            refreshSystemControlsAttachment()
+            return }
+        removeHostedViews()
+        self.playerViewController = playerViewController
+        containerView.backgroundColor = .clear
+        containerView.isOpaque = false
+        containerView.isUserInteractionEnabled = true
+        configureGestureRecognizersIfNeeded()
+        let hostedView = hostingController.view!
+        hostingController.overrideUserInterfaceStyle = .dark
+        hostedView.overrideUserInterfaceStyle = .dark
+        hostedView.translatesAutoresizingMaskIntoConstraints = false
+        hostedView.backgroundColor = .clear
+        hostedView.isOpaque = false
+        hostedView.isUserInteractionEnabled = true
+        containerView.addSubview(hostedView)
+        NSLayoutConstraint.activate([hostedView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            hostedView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            hostedView.topAnchor.constraint(equalTo: containerView.topAnchor),
+            hostedView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor), ])
+        volumeHostView.translatesAutoresizingMaskIntoConstraints = false
+        volumeHostView.backgroundColor = .clear
+        volumeHostView.isUserInteractionEnabled = false
+        volumeHostView.clipsToBounds = true
+        volumeHostView.alpha = 1.0
+        PlayerSystemControlsHostView.configureHiddenVolumeView(volumeView)
+        volumeView.frame = PlayerSystemControlsHostView.hiddenVolumeViewFrame
+        volumeHostView.addSubview(volumeView)
+        containerView.addSubview(volumeHostView)
+        NSLayoutConstraint.activate([volumeHostView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            volumeHostView.topAnchor.constraint(equalTo: containerView.topAnchor),
+            volumeHostView.widthAnchor.constraint(equalToConstant: 1),
+            volumeHostView.heightAnchor.constraint(equalToConstant: 1), ])
+        refreshSystemControlsAttachment()
+    }
+    func detach() {
+        cancelActiveInteraction(speedBoostReason: .disappear)
+        endCustomGestureControlsSuppressionIfNeeded()
+        removeHostedViews()
+        playerViewController = nil
+        viewModel = nil
+    }
+    private func configureGestureRecognizersIfNeeded() {
+        let hostedView = hostingController.view!
+        if doubleTapGesture.view == nil {
+            doubleTapGesture.numberOfTapsRequired = 2
+            doubleTapGesture.cancelsTouchesInView = false
+            doubleTapGesture.delaysTouchesBegan = false
+            doubleTapGesture.delegate = self
+            hostedView.addGestureRecognizer(doubleTapGesture)
+        }
+        if panGesture.view == nil {
+            panGesture.maximumNumberOfTouches = 1
+            panGesture.cancelsTouchesInView = true
+            panGesture.delaysTouchesBegan = false
+            panGesture.delaysTouchesEnded = false
+            panGesture.delegate = self
+            hostedView.addGestureRecognizer(panGesture)
+        }
+        if longPressGesture.view == nil {
+            longPressGesture.minimumPressDuration = 0.28
+            longPressGesture.allowableMovement = 24
+            longPressGesture.cancelsTouchesInView = true
+            longPressGesture.delaysTouchesBegan = false
+            longPressGesture.delaysTouchesEnded = true
+            longPressGesture.delegate = self
+            hostedView.addGestureRecognizer(longPressGesture)
+        }
+    }
+    private func refreshSystemControlsAttachment() {
+        systemControlsController.attach(volumeView: volumeView,
+            screen: hostingController.view.window?.windowScene?.screen)
+    }
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended, let view = gesture.view, let viewModel, !viewModel.isTerminated,
+            PlayerDoubleTapGesturePolicy.shouldTogglePlayback(
+                locationX: gesture.location(in: view).x, width: view.bounds.width) else { return }
+        viewModel.togglePlayback()
+    }
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let view = gesture.view, let viewModel, !viewModel.isTerminated else {
+            cancelActiveInteraction()
+            return }
+        switch gesture.state {
+        case .began: panStartLocation = gesture.location(in: view)
+            lastHorizontalTranslationX = 0
+            currentSeekProgress = nil
+            panMode = isSpeedBoostGestureActive ? .ignored : .undecided
+        case .changed: guard !isSpeedBoostGestureActive else { return }
+            let translation = gesture.translation(in: view)
+            let velocity = gesture.velocity(in: view)
+            if case .undecided = panMode {
+                beginPanInteractionIfNeeded(
+                    translation: translation, startLocation: panStartLocation ?? gesture.location(in: view),
+                    size: view.bounds.size, viewModel: viewModel)
+            }
+            updatePanInteraction(
+                translation: translation, velocity: velocity, size: view.bounds.size, viewModel: viewModel)
+        case .ended: finishPanInteraction(commitsSeek: !isSpeedBoostGestureActive)
+        case .cancelled, .failed: finishPanInteraction(commitsSeek: false)
+        default: break
+        }
+    }
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        if let view = gesture.view {
+            handleLongPressState(gesture.state, location: gesture.location(in: view), containerWidth: view.bounds.width)
+        } else { handleLongPressState(gesture.state) }
+    }
+    private func handleLongPressState(
+        _ state: UIGestureRecognizer.State, location: CGPoint? = nil, containerWidth: CGFloat = 0) {
+        guard let viewModel, !viewModel.isTerminated else {
+            cancelActiveInteraction(speedBoostReason: .terminated)
+            return }
+        switch state {
+        case .began: guard !isSpeedBoostGestureActive, !isPanInteractionActive else { return }
+            if let location, containerWidth > 0,
+                !PlayerSpeedBoostPolicy.allowsGestureStart(at: location.x, containerWidth: containerWidth) {
+                return }
+            speedBoostStartLocation = location
+            let isSurfacePlaying = viewModel.isPlaying || (playerViewController?.player?.rate ?? 0) > 0
+            let didBegin = speedBoostModel.beginIfNeeded(playerViewModel: viewModel, isSurfacePlaying: isSurfacePlaying,
+                hidePlaybackControls: { [weak self] in self?.beginCustomGestureControlsSuppressionIfNeeded() })
+            isSpeedBoostGestureActive = didBegin
+            if didBegin {
+                beginCustomGestureControlsSuppressionIfNeeded()
+                if case .undecided = panMode { panMode = .ignored }
+            }
+        case .changed:
+            guard isSpeedBoostGestureActive, let location, let start = speedBoostStartLocation else { return }
+            speedBoostModel.updateGestureOffset(
+                horizontalOffset: location.x - start.x, verticalOffset: location.y - start.y, playerViewModel: viewModel
+            )
+        case .ended: speedBoostStartLocation = nil
+            if isSpeedBoostGestureActive || speedBoostModel.phase == .boosting {
+                endSpeedBoostIfActive(reason: .gestureEnded)
+            }
+        case .cancelled, .failed: speedBoostStartLocation = nil
+            if isSpeedBoostGestureActive || speedBoostModel.phase == .boosting {
+                endSpeedBoostIfActive(reason: .systemInterrupted)
+            }
+        default: break
+        }
+    }
+    private func unlockSpeedBoost() {
+        guard let viewModel else { return }
+        speedBoostModel.unlock(playerViewModel: viewModel) {}
+        if !isPanInteractionActive { endCustomGestureControlsSuppressionIfNeeded() }
+    }
+    private func beginPanInteractionIfNeeded(
+        translation: CGPoint, startLocation: CGPoint, size: CGSize, viewModel: PlayerStateViewModel) {
+        guard let axis = PlayerSurfaceGestureAxisPolicy.axis(
+                translation: CGSize(width: translation.x, height: translation.y), activationDistance: 8,
+                dominanceRatio: 3) else { return }
+        switch axis {
+        case .horizontal:
+            guard viewModel.canSeek, let duration = resolvedDuration(for: viewModel), duration > 0, size.width > 0
+            else {
+                panMode = .ignored
+                return }
+            let startProgress = min(max(viewModel.playbackClock.currentTime / duration, 0), 1)
+            panMode = .seeking(duration: duration)
+            lastHorizontalTranslationX = 0
+            currentSeekProgress = startProgress
+            beginCustomGestureControlsSuppressionIfNeeded()
+            viewModel.playbackClock.updateSeekPreview(progress: startProgress, force: true)
+            viewModel.beginUserScrubInteraction(source: .surfaceGesture)
+        case .vertical: guard
+                let target = PlayerSurfaceVerticalAdjustmentPolicy.target(
+                    startLocationX: startLocation.x, width: size.width) else {
+                panMode = .ignored
+                return }
+            refreshSystemControlsAttachment()
+            guard let initialValue = systemValue(for: target) else {
+                panMode = .ignored
+                return }
+            panMode = .adjusting(target: target, initialValue: initialValue)
+            beginCustomGestureControlsSuppressionIfNeeded()
+        }
+    }
+    private func updatePanInteraction(
+        translation: CGPoint, velocity: CGPoint, size: CGSize, viewModel: PlayerStateViewModel) {
+        switch panMode {
+        case .seeking(let duration): guard size.width > 0 else { return }
+            let stepDX = translation.x - lastHorizontalTranslationX
+            lastHorizontalTranslationX = translation.x
+            let baseProgress = currentSeekProgress ?? viewModel.playbackClock.progress
+            let secondsPerWidth = PlayerHorizontalSeekSensitivity.effectiveSecondsPerFullWidth(
+                duration: duration, horizontalVelocity: velocity.x)
+            let progress = min(max(baseProgress + Double(stepDX / size.width) * secondsPerWidth / duration, 0), 1)
+            currentSeekProgress = progress
+            viewModel.playbackClock.updateSeekPreview(progress: progress)
+            hudModel.presentation = .seek(progress: progress, duration: duration)
+        case .adjusting(let target, let initialValue):
+            let value = PlayerSurfaceVerticalAdjustmentPolicy.adjustedValue(
+                initialValue: initialValue, verticalTranslation: translation.y, height: size.height)
+            applySystemValue(value, for: target)
+            hudModel.presentation = .adjustment(target: target, value: value)
+        case .undecided, .ignored: break
+        }
+    }
+    private func finishPanInteraction(commitsSeek: Bool) {
+        if case .seeking = panMode {
+            if commitsSeek, let currentSeekProgress {
+                viewModel?.seekAfterSliderCommit(to: currentSeekProgress)
+            } else { viewModel?.cancelUserScrubInteraction() }
+            viewModel?.playbackClock.clearSeekPreview()
+        }
+        panMode = .undecided
+        panStartLocation = nil
+        lastHorizontalTranslationX = 0
+        currentSeekProgress = nil
+        hudModel.presentation = nil
+        if !isSpeedBoostGestureActive && speedBoostModel.phase != .boosting {
+            endCustomGestureControlsSuppressionIfNeeded()
+        }
+    }
+    private func cancelActiveInteraction(speedBoostReason: PlayerSpeedBoostEndReason = .systemInterrupted) {
+        finishPanInteraction(commitsSeek: false)
+        endSpeedBoostIfActive(reason: speedBoostReason)
+        endCustomGestureControlsSuppressionIfNeeded()
+    }
+    private func endSpeedBoostIfActive(reason: PlayerSpeedBoostEndReason) {
+        let shouldEndLocked = reason != .gestureEnded && speedBoostModel.phase == .locked
+        let wasActive = isSpeedBoostGestureActive || speedBoostModel.phase == .boosting || shouldEndLocked
+        isSpeedBoostGestureActive = false
+        if wasActive, let viewModel {
+            speedBoostModel.end(reason: reason, playerViewModel: viewModel, showPlaybackControls: {})
+        }
+        if !isPanInteractionActive { endCustomGestureControlsSuppressionIfNeeded() }
+    }
+    private func beginCustomGestureControlsSuppressionIfNeeded() {
+        guard !isCustomGestureSuppressingControls else { return }
+        if Self.areNativeControlsCurrentlyVisible(in: playerViewController) {
+            didGestureHideVisibleNativeControls = true
+        }
+        isCustomGestureSuppressingControls = true
+        if let onCustomGestureSuppressionChanged {
+            onCustomGestureSuppressionChanged(true, didGestureHideVisibleNativeControls)
+        } else if didGestureHideVisibleNativeControls, let playerViewController,
+            playerViewController.showsPlaybackControls {
+            directRestoredShowsPlaybackControls = true
+            playerViewController.showsPlaybackControls = false
+        }
+    }
+    private func endCustomGestureControlsSuppressionIfNeeded() {
+        guard isCustomGestureSuppressingControls || directRestoredShowsPlaybackControls != nil else { return }
+        isCustomGestureSuppressingControls = false
+        didGestureHideVisibleNativeControls = false
+        onCustomGestureSuppressionChanged?(false, false)
+        if let restored = directRestoredShowsPlaybackControls {
+            directRestoredShowsPlaybackControls = nil
+            playerViewController?.showsPlaybackControls = restored
+        }
+    }
+    static func areNativeControlsCurrentlyVisible(in playerViewController: AVPlayerViewController?) -> Bool {
+        guard let playerViewController, playerViewController.showsPlaybackControls,
+            let rootView = playerViewController.viewIfLoaded else { return false }
+        let overlay = playerViewController.contentOverlayView
+        var queue: [UIView] = rootView.subviews.filter { $0 !== overlay }
+        var controlsRoot: UIView?
+        var animatedViews: [UIView] = []
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            if view === overlay { continue }
+            let className = NSStringFromClass(type(of: view))
+            if controlsRoot == nil,
+                className.contains("MobileGlassControls") || className.contains("ChromelessControls") {
+                controlsRoot = view
+            } else if className.contains("DisplayModeControls") || className.contains("TimelineView")
+                || className.contains("AuxiliaryControls") || className.contains("PlaybackControls") {
+                animatedViews.append(view)
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        if let controlsRoot, controlsRoot.isHidden || controlsRoot.alpha <= 0.05 { return false }
+        if !animatedViews.isEmpty {
+            return animatedViews.contains { !$0.isHidden && $0.window != nil && $0.alpha > 0.05 }
+        }
+        return true
+    }
+    private func shouldBeginSurfaceGesture(
+        at location: CGPoint, in bounds: CGRect, safeAreaInsets: UIEdgeInsets, showsPlaybackControls: Bool) -> Bool {
+        guard location.x > max(safeAreaInsets.left, 24), location.x < bounds.width - max(safeAreaInsets.right, 24)
+        else { return false }
+        return !(showsPlaybackControls && location.y > bounds.height - safeAreaInsets.bottom - 52)
+    }
+    private func shouldBeginLongPress(
+        at location: CGPoint, in bounds: CGRect, safeAreaInsets: UIEdgeInsets, showsPlaybackControls: Bool) -> Bool {
+        shouldBeginSurfaceGesture(
+            at: location, in: bounds, safeAreaInsets: safeAreaInsets, showsPlaybackControls: showsPlaybackControls)
+            && !isPanInteractionActive
+    }
+    private func resolvedDuration(for viewModel: PlayerStateViewModel) -> TimeInterval? {
+        viewModel.playbackClock.duration ?? viewModel.displayDuration
+    }
+    private func systemValue(for target: PlayerSurfaceVerticalAdjustmentTarget) -> Float? {
+        target == .brightness ? systemControlsController.displayBrightness : systemControlsController.outputVolume
+    }
+    private func applySystemValue(_ value: Float, for target: PlayerSurfaceVerticalAdjustmentTarget) {
+        if target == .brightness {
+            systemControlsController.setDisplayBrightness(value)
+        } else { systemControlsController.setOutputVolume(value) }
+    }
+    private func removeHostedViews() {
+        volumeView.removeFromSuperview()
+        volumeHostView.removeFromSuperview()
+        guard hostingController.parent != nil || hostingController.view.superview != nil else { return }
+        if hostingController.parent != nil { hostingController.willMove(toParent: nil) }
+        hostingController.view.removeFromSuperview()
+        if hostingController.parent != nil { hostingController.removeFromParent() }
+    }
+}
+
+extension NativePlayerSurfaceGestureController: UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let view = gestureRecognizer.view else { return true }
+        let location = gestureRecognizer.location(in: view)
+        let nativeControlsVisible = Self.areNativeControlsCurrentlyVisible(in: playerViewController)
+        if gestureRecognizer === panGesture {
+            return !isSpeedBoostGestureActive && shouldBeginSurfaceGesture(
+                    at: location, in: view.bounds, safeAreaInsets: view.safeAreaInsets,
+                    showsPlaybackControls: nativeControlsVisible)
+        }
+        if gestureRecognizer === longPressGesture {
+            return shouldBeginLongPress(at: location, in: view.bounds, safeAreaInsets: view.safeAreaInsets,
+                showsPlaybackControls: nativeControlsVisible)
+        }
+        return true
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        let isOwn = gestureRecognizer === panGesture || gestureRecognizer === longPressGesture
+            || gestureRecognizer === doubleTapGesture
+        let isOtherOwn = otherGestureRecognizer === panGesture || otherGestureRecognizer === longPressGesture
+            || otherGestureRecognizer === doubleTapGesture
+        if isOwn && isOtherOwn {
+            return gestureRecognizer !== doubleTapGesture && otherGestureRecognizer !== doubleTapGesture
+        }
+        return gestureRecognizer === doubleTapGesture
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var touchedView = touch.view
+        while let currentView = touchedView, currentView !== gestureRecognizer.view {
+            if currentView is UIControl { return false }
+            touchedView = currentView.superview
+        }
+        return true
+    }
+}
+
+@MainActor private final class NativePlayerSurfaceGestureHUDModel: ObservableObject {
+    enum Presentation {
+        case seek(progress: Double, duration: TimeInterval)
+        case adjustment(target: PlayerSurfaceVerticalAdjustmentTarget, value: Float)
+    }
+    @Published var presentation: Presentation?
+}
+
+private struct NativePlayerSurfaceGestureHUD: View {
+    @ObservedObject var model: NativePlayerSurfaceGestureHUDModel
+    @ObservedObject var speedBoostModel: PlayerSpeedBoostModel
+    let onUnlockSpeedBoost: () -> Void
+    var body: some View {
+        ZStack {
+            Group {
+                switch model.presentation {
+                case .seek(let progress, let duration): PlayerSeekPreviewOverlay(
+                        presentation: PlayerSeekPreviewPresentation(
+                            progress: progress, duration: duration, image: nil, imageAspectRatio: nil, isLoading: false,
+                            isCancelPending: false))
+                case .adjustment(let target, let value):
+                    PlayerSurfaceVerticalAdjustmentIndicator(target: target, value: value)
+                case nil: EmptyView()
+                }
+            }.allowsHitTesting(false)
+            if speedBoostModel.isIndicatorVisible {
+                PlayerSpeedBoostIndicator(phase: speedBoostModel.phase, displayedRate: speedBoostModel.displayedRate,
+                    displayedRateTitle: speedBoostModel.displayedRateTitle,
+                    isLockTargetHighlighted: speedBoostModel.isLockTargetHighlighted, onUnlock: onUnlockSpeedBoost
+                ).allowsHitTesting(speedBoostModel.phase == .locked).padding(.top, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .accessibilityIdentifier("ui.player.nativeSpeedBoostIndicator")
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.colorScheme, .dark)
     }
 }

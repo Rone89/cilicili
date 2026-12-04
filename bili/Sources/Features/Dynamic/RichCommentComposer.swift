@@ -3,18 +3,182 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+// MARK: - Composer Target & Inline Emote Picker
+
+struct DynamicCommentComposerTarget: Identifiable, Equatable, Sendable {
+    let rootID, parentID: Int?
+    let authorName: String?
+    let authorMID: Int?
+    init(rootID: Int?, parentID: Int?, authorName: String?, authorMID: Int? = nil) {
+        self.rootID = rootID
+        self.parentID = parentID
+        self.authorName = authorName
+        self.authorMID = authorMID
+    }
+    static let dynamic = DynamicCommentComposerTarget(rootID: nil, parentID: nil, authorName: nil, authorMID: nil)
+    static func reply(root: Comment, parent: Comment) -> DynamicCommentComposerTarget {
+        DynamicCommentComposerTarget(
+            rootID: root.rpid, parentID: parent.rpid, authorName: parent.member?.uname,
+            authorMID: parent.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty.flatMap(Int.init))
+    }
+    var id: String {
+        guard let rootID, let parentID else { return "dynamic" }
+        return "reply:\(rootID):\(parentID)"
+    }
+    var title: String { authorName == nil ? "发表评论" : "回复评论" }
+    var prompt: String {
+        guard let authorName, !authorName.isEmpty else { return "友善发言，理性讨论" }
+        return "回复 @\(authorName)"
+    }
+}
+
+struct DynamicInlineCommentEmotePicker: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let packages: [CommentEmotePackageModel]
+    let selectedPackageID: Int?
+    let onSelectPackage: ((Int) -> Void)?
+    var bottomSafeAreaInset: CGFloat = 0
+    var deleteButtonTrailingInset: CGFloat = 34
+    let onSelectEmote: (BiliInlineEmote, Bool) -> Void
+    var onDelete: (() -> Void)?
+    @State private var localSelectedPackageID: Int?
+    init(
+        packages: [CommentEmotePackageModel], selectedPackageID: Int?, onSelectPackage: @escaping (Int) -> Void,
+        bottomSafeAreaInset: CGFloat = 0, deleteButtonTrailingInset: CGFloat = 34,
+        onSelectEmote: @escaping (BiliInlineEmote, Bool) -> Void, onDelete: (() -> Void)? = nil
+    ) {
+        self.packages = packages
+        self.selectedPackageID = selectedPackageID
+        self.onSelectPackage = onSelectPackage
+        self.bottomSafeAreaInset = bottomSafeAreaInset
+        self.deleteButtonTrailingInset = deleteButtonTrailingInset
+        self.onSelectEmote = onSelectEmote
+        self.onDelete = onDelete
+    }
+    private var activePackage: CommentEmotePackageModel? {
+        if let preferredID = selectedPackageID ?? localSelectedPackageID,
+            let matched = packages.first(where: { $0.id == preferredID })
+        {
+            return matched
+        }
+        return packages.first
+    }
+    private func columns(for package: CommentEmotePackageModel) -> [GridItem] {
+        if package.isTextEmotePackage {
+            return Array(repeating: GridItem(.flexible(minimum: 64), spacing: 6), count: 4)
+        }
+        if package.isLargeEmotePackage {
+            return Array(repeating: GridItem(.flexible(minimum: 52), spacing: 6), count: 5)
+        }
+        return Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: 7)
+    }
+    var body: some View {
+        let panelShape = UnevenRoundedRectangle(
+            topLeadingRadius: 24, bottomLeadingRadius: bottomSafeAreaInset > 0 ? 0 : 24,
+            bottomTrailingRadius: bottomSafeAreaInset > 0 ? 0 : 24, topTrailingRadius: 24, style: .continuous)
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 0) {
+                if let activePackage {
+                    ScrollView {
+                        LazyVGrid(columns: columns(for: activePackage), spacing: 6) {
+                            ForEach(activePackage.emotes, id: \.token) { emote in
+                                Button {
+                                    onSelectEmote(emote, activePackage.isTextEmotePackage)
+                                } label: {
+                                    emoteCell(emote, in: activePackage)
+                                }.buttonStyle(.plain).accessibilityLabel(emote.token)
+                            }
+                        }.padding(.horizontal, 10).padding(.top, onDelete == nil ? 8 : 56).padding(
+                            .bottom, packages.count > 1 ? 8 : (8 + bottomSafeAreaInset))
+                    }.id(activePackage.id)
+                    if packages.count > 1 {
+                        Divider().opacity(0.45)
+                        packageTabBar(activePackageID: activePackage.id)
+                    }
+                } else {
+                    ContentUnavailableView("暂无可用表情", systemImage: "face.smiling")
+                }
+            }
+            if let onDelete {
+                Button(action: onDelete) { Image(systemName: "delete.left").frame(width: 32, height: 32) }.buttonStyle(
+                    .glass
+                ).buttonBorderShape(.circle).controlSize(.small).padding(.top, 12).padding(
+                    .trailing, deleteButtonTrailingInset
+                ).accessibilityLabel("删除").accessibilityHint("删除光标前的文字或表情").accessibilityIdentifier(
+                    "dynamic.comment.emotePicker.delete")
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).clipShape(panelShape).background {
+            Color.clear.biliGlassEffect(interactive: true, in: panelShape)
+        }.accessibilityIdentifier("dynamic.comment.emotePicker")
+    }
+    @ViewBuilder private func emoteCell(_ emote: BiliInlineEmote, in package: CommentEmotePackageModel) -> some View {
+        if package.isTextEmotePackage {
+            Text(emote.token).font(.footnote).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.72).padding(
+                .horizontal, 6
+            ).frame(maxWidth: .infinity, minHeight: 40).background(
+                Color(uiColor: .secondarySystemFill).opacity(0.55),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            let iconDimension: CGFloat = package.isLargeEmotePackage ? 48 : 36
+            CachedRemoteImage(
+                url: emote.displayURL.flatMap(URL.init(string:)),
+                targetPixelSize: package.isLargeEmotePackage ? 144 : 96
+            ) {
+                $0.resizable().scaledToFit()
+            } placeholder: {
+                Image(systemName: "face.smiling").foregroundStyle(.secondary)
+            }.frame(width: iconDimension, height: iconDimension).frame(
+                maxWidth: .infinity, minHeight: package.isLargeEmotePackage ? 56 : 48)
+        }
+    }
+    private func packageTabBar(activePackageID: Int) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(packages) { package in
+                    let isSelected = package.id == activePackageID
+                    Button {
+                        localSelectedPackageID = package.id
+                        onSelectPackage?(package.id)
+                    } label: {
+                        Group {
+                            if let iconURL = package.iconURL.flatMap(URL.init(string:)) {
+                                CachedRemoteImage(url: iconURL, targetPixelSize: 72) {
+                                    $0.resizable().scaledToFit()
+                                } placeholder: {
+                                    Text(String(package.title.prefix(2))).font(.caption2.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                }.frame(width: 24, height: 24)
+                            } else {
+                                Text(String(package.title.prefix(3))).font(.caption2.weight(.medium)).lineLimit(1)
+                                    .foregroundStyle(isSelected ? appTintColor : .secondary)
+                            }
+                        }.frame(minWidth: 38, minHeight: 32).padding(.horizontal, 6).background(
+                            isSelected ? appTintColor.opacity(0.16) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        ).contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }.buttonStyle(.plain).accessibilityLabel(package.title).accessibilityAddTraits(
+                        isSelected ? .isSelected : []
+                    ).accessibilityIdentifier("dynamic.comment.emotePicker.package.\(package.id)")
+                }
+            }.padding(.horizontal, 10).padding(.top, 6).padding(.bottom, max(6, bottomSafeAreaInset))
+        }.accessibilityIdentifier("dynamic.comment.emotePicker.packages")
+    }
+}
+
+// MARK: - Rich Draft Models & Store
+
 enum RichCommentDraftElement: Equatable, Sendable {
     case text(String)
     case emote(String)
     var displayString: String {
         switch self {
-        case .text(let value): return value
-        case .emote: return "\u{FFFC}"
+        case .text(let value): value
+        case .emote: "\u{FFFC}"
         }
     }
     var serializedString: String {
         switch self {
-        case .text(let value), .emote(let value): return value
+        case .text(let value), .emote(let value): value
         }
     }
 }
@@ -100,7 +264,6 @@ struct RichCommentDraft: Equatable, Sendable {
         self.syncToDynamic = syncToDynamic
     }
     var displayText: String { elements.map(\.displayString).joined() }
-    /// Cursor movement is not a new draft, but text, attachments and reply changes are.
     @discardableResult mutating func clearIfMatchingSubmission(_ submitted: RichCommentDraft) -> Bool {
         guard elements == submitted.elements, images == submitted.images, replyTarget == submitted.replyTarget,
             unavailableImageCount == submitted.unavailableImageCount, mentionedUsers == submitted.mentionedUsers,
@@ -166,31 +329,25 @@ struct RichCommentDraft: Equatable, Sendable {
         updated.elements = Self.normalized(result)
         return updated
     }
-    func insertingText(_ text: String, at selection: RichCommentSelection?) -> RichCommentDraft {
-        let range = selection?.nsRange ?? NSRange(location: displayText.utf16.count, length: 0)
-        return replacing(range, with: text.isEmpty ? [] : [.text(text)])
-    }
     func insertingMention(name: String, mid: Int) -> RichCommentDraft {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, mid > 0 else { return self }
-        let insertion = insertingPaddedSnippet("@\(trimmed) ", leadingSpaceRequired: true)
-        var updated = insertion
+        var updated = insertingPaddedSnippet("@\(trimmed) ")
         updated.mentionedUsers[trimmed] = mid
         return updated
     }
     func insertingPlaybackTimestamp(seconds: Int) -> RichCommentDraft {
-        let label = BiliCommentTimestampExtractor.formatSeconds(max(0, seconds))
-        return insertingPaddedSnippet("\(label) ", leadingSpaceRequired: true)
+        insertingPaddedSnippet("\(BiliCommentTimestampExtractor.formatSeconds(max(0, seconds))) ")
     }
-    private func insertingPaddedSnippet(_ snippet: String, leadingSpaceRequired: Bool) -> RichCommentDraft {
+    private func insertingPaddedSnippet(_ snippet: String) -> RichCommentDraft {
         let current = displayText
         let range = selection?.nsRange ?? NSRange(location: current.utf16.count, length: 0)
         let startLocation = min(max(range.location, 0), current.utf16.count)
-        let needsLeadingSpace: Bool = {
-            guard leadingSpaceRequired, startLocation > 0 else { return false }
-            let prefix = (current as NSString).substring(with: NSRange(location: startLocation - 1, length: 1))
-            return prefix != " " && prefix != "\n" && prefix != "\t"
-        }()
+        let needsLeadingSpace: Bool =
+            if startLocation > 0 {
+                ![" ", "\n", "\t"].contains(
+                    (current as NSString).substring(with: NSRange(location: startLocation - 1, length: 1)))
+            } else { false }
         let textToInsert = needsLeadingSpace ? " \(snippet)" : snippet
         var updated = replacing(range, with: [.text(textToInsert)])
         updated.selection = RichCommentSelection(NSRange(location: startLocation + textToInsert.utf16.count, length: 0))
@@ -216,8 +373,6 @@ struct RichCommentDraft: Equatable, Sendable {
     }
 }
 
-/// Shared reference storage crosses the independent composer hosting controller.
-/// Bindings capture this object, rather than a parent view's value-state snapshot.
 @MainActor final class RichCommentDraftStore: ObservableObject {
     @Published private var drafts: [String: RichCommentDraft] = [:]
     func binding(for target: DynamicCommentComposerTarget) -> Binding<RichCommentDraft> {
@@ -226,6 +381,8 @@ struct RichCommentDraft: Equatable, Sendable {
             set: { self.drafts[target.id] = $0 })
     }
 }
+
+// MARK: - Presenter & UIKit Text Editor
 
 struct RichCommentComposerPresenter: UIViewControllerRepresentable {
     @Environment(\.colorScheme) private var inheritedColorScheme
@@ -288,8 +445,7 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
         private var pendingPresentationTask: Task<Void, Never>?
         private weak var activeSplitOverlay: VideoDetailSplitColumnOverlayController?
         func dismantle() {
-            let ownerID = ObjectIdentifier(self)
-            activeSplitOverlay?.dismissInlineComposerIfOwned(by: ownerID)
+            activeSplitOverlay?.dismissInlineComposerIfOwned(by: ObjectIdentifier(self))
             activeSplitOverlay = nil
             pendingPresentationTask?.cancel()
             pendingPresentationTask = nil
@@ -322,17 +478,19 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 return
             }
             let rootView = AnyView(
-                RichCommentComposerPresentationView(onBackgroundTap: { targetBinding.wrappedValue = nil }) {
+                VStack(spacing: 0) {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { targetBinding.wrappedValue = nil }.frame(
+                        maxWidth: .infinity, maxHeight: .infinity)
                     ScopedRichCommentComposerView(
                         sessionStore: api.sessionStore, libraryStore: api.libraryStore, localDraft: draft(target),
                         target: target, contentTarget: contentTarget, api: api,
                         horizontalPadding: horizontalPadding ?? 20, extras: extras, submit: submit,
                         submitWithMetadata: submitWithMetadata, onDismiss: { targetBinding.wrappedValue = nil })
-                }.environment(\.colorScheme, colorScheme).environment(\.appContentColorScheme, colorScheme)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(
+                    .container, edges: .bottom
+                ).environment(\.colorScheme, colorScheme).environment(\.appContentColorScheme, colorScheme)
                     .preferredColorScheme(colorScheme))
             if let splitColumnOverlay, splitColumnOverlay.isSplitColumnMode {
-                // In landscape two-column split, host the composer strictly inside
-                // the right-hand detail/comments column without covering the video.
                 if let presentedController {
                     self.presentedController = nil
                     presentedTargetID = nil
@@ -377,7 +535,8 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 guard let self else { return }
                 while !Task.isCancelled {
                     guard let presenter, self.presentedController === host else { return }
-                    let root = Self.rootViewController(for: presenter)
+                    var root = presenter
+                    while let parent = root.parent { root = parent }
                     if root.viewIfLoaded?.window != nil, root.presentedViewController == nil,
                         root.transitionCoordinator == nil, !root.isBeingPresented, !root.isBeingDismissed
                     {
@@ -393,11 +552,6 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 }
             }
         }
-        private static func rootViewController(for presenter: UIViewController) -> UIViewController {
-            var root = presenter
-            while let parent = root.parent { root = parent }
-            return root
-        }
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
             pendingPresentationTask?.cancel()
             pendingPresentationTask = nil
@@ -407,23 +561,7 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
     }
 }
 
-private struct RichCommentComposerPresentationView<Content: View>: View {
-    let onBackgroundTap: () -> Void
-    @ViewBuilder let content: () -> Content
-    var body: some View {
-        VStack(spacing: 0) {
-            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onBackgroundTap).frame(
-                maxWidth: .infinity, maxHeight: .infinity)
-            content()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(
-            .container, edges: .bottom)
-    }
-}
-
-enum RichCommentInputMode: Equatable {
-    case keyboard
-    case emotes
-}
+enum RichCommentInputMode: Equatable { case keyboard, emotes }
 
 extension NSAttributedString.Key {
     fileprivate static let richCommentEmoteToken = NSAttributedString.Key("cc.bili.richCommentEmoteToken")
@@ -489,30 +627,22 @@ struct RichCommentTextView: UIViewRepresentable {
         deinit { imageTask?.cancel() }
         func updateDraftBinding(_ binding: Binding<RichCommentDraft>) { _draft = binding }
         func applyIfNeeded(draft: RichCommentDraft, to textView: RichCommentUIKitTextView, emotes: [BiliInlineEmote]) {
-            // UIKit can commit another keystroke after SwiftUI captured this
-            // render value. Only the current binding may replace editor text.
             guard draft == self.draft, textView.markedTextRange == nil else { return }
-            // UITextView can notify a selection/layout change before didChange
-            // publishes the new characters. An unchanged model is not an external
-            // edit and must not replace that in-flight native buffer.
             if draft.elements == renderedElements, textView.text != draft.displayText { return }
             let font = textView.font ?? UIFont.preferredFont(forTextStyle: .body)
-            let effectiveDraft = draft
             let shouldReplaceText =
-                renderedElements != effectiveDraft.elements || textView.text != effectiveDraft.displayText
+                renderedElements != draft.elements || textView.text != draft.displayText
                 || renderedFontPointSize != font.pointSize
             if shouldReplaceText {
                 isApplyingDraft = true
-                textView.attributedText = Self.attributedString(
-                    for: effectiveDraft.elements, font: font, emotes: emotes)
-                let selection =
-                    effectiveDraft.selection?.nsRange ?? NSRange(location: textView.text.utf16.count, length: 0)
+                textView.attributedText = Self.attributedString(for: draft.elements, font: font, emotes: emotes)
+                let selection = draft.selection?.nsRange ?? NSRange(location: textView.text.utf16.count, length: 0)
                 textView.selectedRange = Self.clamped(selection, to: textView.text.utf16.count)
                 isApplyingDraft = false
-                renderedElements = effectiveDraft.elements
+                renderedElements = draft.elements
                 renderedFontPointSize = font.pointSize
-                loadMissingImages(in: textView, elements: effectiveDraft.elements, emotes: emotes)
-            } else if let selection = effectiveDraft.selection?.nsRange, textView.selectedRange != selection {
+                loadMissingImages(in: textView, elements: draft.elements, emotes: emotes)
+            } else if let selection = draft.selection?.nsRange, textView.selectedRange != selection {
                 isApplyingDraft = true
                 textView.selectedRange = Self.clamped(selection, to: textView.text.utf16.count)
                 isApplyingDraft = false
@@ -520,8 +650,6 @@ struct RichCommentTextView: UIViewRepresentable {
         }
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard !isApplyingDraft, let richTextView = textView as? RichCommentUIKitTextView else { return false }
-            // Let UITextView own marked text. Returning false here interrupts the
-            // IME composition buffer, so pinyin is committed as Latin characters.
             if text.isEmpty, range.length == 0, range.location > 0,
                 isEmoteAttachment(at: range.location - 1, in: richTextView)
             {
@@ -544,7 +672,7 @@ struct RichCommentTextView: UIViewRepresentable {
         }
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isApplyingDraft, textView.markedTextRange == nil,
-                textView.text == renderedElements.map({ $0.displayString }).joined()
+                textView.text == renderedElements.map(\.displayString).joined()
             else { return }
             let selection = RichCommentSelection(textView.selectedRange)
             if draft.selection != selection { draft.selection = selection }
@@ -571,10 +699,9 @@ struct RichCommentTextView: UIViewRepresentable {
         func deleteBackward(in textView: RichCommentUIKitTextView) {
             let selection = textView.selectedRange
             guard selection.length > 0 || selection.location > 0 else { return }
-            let range: NSRange
-            if selection.length > 0 {
-                range = selection
-            } else { range = (textView.text as NSString).rangeOfComposedCharacterSequence(at: selection.location - 1) }
+            let range =
+                selection.length > 0
+                ? selection : (textView.text as NSString).rangeOfComposedCharacterSequence(at: selection.location - 1)
             applyReplacement(range, with: [], selectionLocation: range.location, to: textView)
             textView.becomeFirstResponder()
         }
@@ -589,8 +716,8 @@ struct RichCommentTextView: UIViewRepresentable {
             applyIfNeeded(draft: updatedDraft, to: textView, emotes: textView.availableEmotes)
         }
         private func isEmoteAttachment(at location: Int, in textView: RichCommentUIKitTextView) -> Bool {
-            guard location >= 0, location < textView.attributedText.length else { return false }
-            guard textView.attributedText.attribute(.attachment, at: location, effectiveRange: nil) is NSTextAttachment
+            guard location >= 0, location < textView.attributedText.length,
+                textView.attributedText.attribute(.attachment, at: location, effectiveRange: nil) is NSTextAttachment
             else { return false }
             return textView.attributedText.attribute(.richCommentEmoteToken, at: location, effectiveRange: nil)
                 as? String != nil
@@ -626,20 +753,19 @@ struct RichCommentTextView: UIViewRepresentable {
                     guard !Task.isCancelled, let image = await BiliEmoteImageStore.shared.image(for: url), let self,
                         let textView
                     else { return }
-                    self.updateAttachmentImage(image, token: token, in: textView)
+                    let range = NSRange(location: 0, length: textView.attributedText.length)
+                    textView.textStorage.enumerateAttribute(.richCommentEmoteToken, in: range) {
+                        value, attributeRange, _ in
+                        guard value as? String == token,
+                            let attachment = textView.attributedText.attribute(
+                                .attachment, at: attributeRange.location, effectiveRange: nil) as? NSTextAttachment
+                        else { return }
+                        attachment.image = image
+                        textView.layoutManager.invalidateLayout(
+                            forCharacterRange: attributeRange, actualCharacterRange: nil)
+                        textView.setNeedsDisplay()
+                    }
                 }
-            }
-        }
-        private func updateAttachmentImage(_ image: UIImage, token: String, in textView: RichCommentUIKitTextView) {
-            let range = NSRange(location: 0, length: textView.attributedText.length)
-            textView.textStorage.enumerateAttribute(.richCommentEmoteToken, in: range) { value, attributeRange, _ in
-                guard value as? String == token,
-                    let attachment = textView.attributedText.attribute(
-                        .attachment, at: attributeRange.location, effectiveRange: nil) as? NSTextAttachment
-                else { return }
-                attachment.image = image
-                textView.layoutManager.invalidateLayout(forCharacterRange: attributeRange, actualCharacterRange: nil)
-                textView.setNeedsDisplay()
             }
         }
         private static func attributedString(
@@ -655,11 +781,10 @@ struct RichCommentTextView: UIViewRepresentable {
                     let size = font.lineHeight
                     let ratio = (emote?.width ?? 1) / max(emote?.height ?? 1, 1)
                     let attachment = NSTextAttachment()
-                    if let urlString = emote?.displayURL, let url = URL(string: urlString),
-                        let image = BiliEmoteImageStore.shared.cachedImage(for: url)
-                    {
-                        attachment.image = image
-                    } else { attachment.image = BiliEmoteImageStore.shared.placeholderImage(size: size) }
+                    attachment.image =
+                        emote?.displayURL.flatMap(URL.init(string:)).flatMap {
+                            BiliEmoteImageStore.shared.cachedImage(for: $0)
+                        } ?? BiliEmoteImageStore.shared.placeholderImage(size: size)
                     attachment.bounds = CGRect(
                         x: 0, y: (font.capHeight - size) / 2, width: max(size * ratio, size), height: size)
                     let attachmentLocation = result.length
@@ -675,8 +800,7 @@ struct RichCommentTextView: UIViewRepresentable {
         }
         private static func clamped(_ range: NSRange, to length: Int) -> NSRange {
             let location = min(max(range.location, 0), length)
-            let available = max(length - location, 0)
-            return NSRange(location: location, length: min(max(range.length, 0), available))
+            return NSRange(location: location, length: min(max(range.length, 0), max(length - location, 0)))
         }
     }
 }
@@ -729,8 +853,7 @@ final class RichCommentUIKitTextView: UITextView {
         guard let window, let value = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else {
             return
         }
-        let screenFrame = value.cgRectValue
-        let keyboardFrame = window.coordinateSpace.convert(screenFrame, from: window.screen.coordinateSpace)
+        let keyboardFrame = window.coordinateSpace.convert(value.cgRectValue, from: window.screen.coordinateSpace)
         let height = max(0, window.bounds.maxY - keyboardFrame.minY)
         if height > 0 { measuredKeyboardHeight = max(measuredKeyboardHeight, height) }
     }
@@ -748,7 +871,9 @@ final class RichCommentUIKitTextView: UITextView {
         guard window != nil else { return }
         if isFocused, !isFirstResponder {
             becomeFirstResponder()
-        } else if !isFocused, isFirstResponder { resignFirstResponder() }
+        } else if !isFocused, isFirstResponder {
+            resignFirstResponder()
+        }
     }
     func configureInputView(
         mode: RichCommentInputMode, height: CGFloat, emotes: [BiliInlineEmote],
@@ -763,16 +888,14 @@ final class RichCommentUIKitTextView: UITextView {
                 ?? RichCommentEmoteInputView(
                     frame: CGRect(x: 0, y: 0, width: max(bounds.width, 320), height: resolvedHeight),
                     inputViewStyle: .keyboard)
-            let resolvedPackages: [CommentEmotePackageModel]
-            if !packages.isEmpty {
-                resolvedPackages = packages
-            } else if !emotes.isEmpty {
-                resolvedPackages = [
-                    CommentEmotePackageModel(
-                        id: 0, title: "默认", iconURL: emotes.first?.displayURL, type: 1, emoteSizeTier: 1, emotes: emotes
-                    )
-                ]
-            } else { resolvedPackages = [] }
+            let resolvedPackages =
+                if !packages.isEmpty { packages } else if !emotes.isEmpty {
+                    [
+                        CommentEmotePackageModel(
+                            id: 0, title: "默认", iconURL: emotes.first?.displayURL, type: 1, emoteSizeTier: 1,
+                            emotes: emotes)
+                    ]
+                } else { [CommentEmotePackageModel]() }
             inputView.configure(
                 height: resolvedHeight, packages: resolvedPackages,
                 deleteButtonTrailingInset: deleteButtonTrailingInset,
@@ -780,7 +903,9 @@ final class RichCommentUIKitTextView: UITextView {
                     guard let self, let coordinator = self.delegate as? RichCommentTextView.Coordinator else { return }
                     if isTextOnly || emote.displayURL == nil {
                         coordinator.insertPlainText(emote.token, into: self)
-                    } else { coordinator.insertEmote(emote.token, into: self) }
+                    } else {
+                        coordinator.insertEmote(emote.token, into: self)
+                    }
                 },
                 deleteBackward: { [weak self] in
                     guard let self, let coordinator = self.delegate as? RichCommentTextView.Coordinator else { return }
@@ -790,7 +915,9 @@ final class RichCommentUIKitTextView: UITextView {
             self.inputView = inputView
             shouldReload = shouldReload || abs(lastInputViewHeight - resolvedHeight) > 0.5
             lastInputViewHeight = resolvedHeight
-        } else { inputView = nil }
+        } else {
+            inputView = nil
+        }
         inputMode = mode
         if shouldReload, isFirstResponder { reloadInputViews() }
     }
@@ -851,7 +978,9 @@ final class RichCommentEmoteInputView: UIInputView {
         currentPackages = packages
         if let selectedPackageID, !packages.contains(where: { $0.id == selectedPackageID }) {
             self.selectedPackageID = packages.first?.id
-        } else if selectedPackageID == nil { selectedPackageID = packages.first?.id }
+        } else if selectedPackageID == nil {
+            selectedPackageID = packages.first?.id
+        }
         self.deleteButtonTrailingInset = deleteButtonTrailingInset
         self.insertEmote = insertEmote
         self.deleteBackward = deleteBackward
@@ -871,40 +1000,7 @@ final class RichCommentEmoteInputView: UIInputView {
     }
 }
 
-struct RichCommentAttachmentStrip: View {
-    @Binding var images: [RichCommentImageDraft]
-    let isUploading: Bool
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(images) { image in
-                    ZStack(alignment: .topTrailing) {
-                        if let uiImage = UIImage(data: image.data) {
-                            Image(uiImage: uiImage).resizable().scaledToFill().frame(width: 68, height: 68).clipShape(
-                                .rect(cornerRadius: 12, style: .continuous))
-                        } else {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.secondary.opacity(0.12)).frame(
-                                width: 68, height: 68)
-                        }
-                        if isUploading {
-                            ProgressView().controlSize(.small).padding(4).background(.regularMaterial, in: Circle())
-                        } else {
-                            Button {
-                                images.removeAll { $0.id == image.id }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(
-                                    .white, .black.opacity(0.65)
-                                ).font(.body)
-                            }.buttonStyle(.plain).frame(width: 44, height: 44).contentShape(Rectangle())
-                                .accessibilityLabel("移除图片").accessibilityIdentifier(
-                                    "dynamic.comment.composer.removeImage")
-                        }
-                    }.accessibilityElement(children: .contain)
-                }
-            }.padding(.vertical, 2)
-        }.frame(height: 72).accessibilityIdentifier("dynamic.comment.composer.attachments")
-    }
-}
+// MARK: - Composer View & Mention Picker
 
 struct RichCommentComposerView: View {
     @Environment(\.dismiss) private var dismiss
@@ -939,8 +1035,8 @@ struct RichCommentComposerView: View {
     @State private var errorMessage: String?
     @State private var photoLoadTask: Task<Void, Never>?
     @State private var submitTask: Task<Void, Never>?
-    private enum Limits { static let maximumImageCount = 9 }
-    private enum ControlLayout { static let size: CGFloat = 32 }
+    private static let maximumImageCount = 9
+    private static let controlSize: CGFloat = 32
     init(
         draft: Binding<RichCommentDraft>, target: DynamicCommentComposerTarget, api: BiliAPIClient,
         extras: RichCommentComposerExtras? = nil,
@@ -962,7 +1058,6 @@ struct RichCommentComposerView: View {
     private var canSend: Bool {
         draft.canSubmitWithCurrentAPI && draft.unavailableImageCount == 0 && !isSubmitting && !isLoadingImages
     }
-    private let resolvedInputViewHeight: CGFloat = 216
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if draft.unavailableImageCount > 0 {
@@ -988,13 +1083,13 @@ struct RichCommentComposerView: View {
                     .secondary)
             }
             RichCommentTextView(
-                draft: $draft, isFocused: $isEditorFocused, inputMode: inputMode,
-                inputViewHeight: resolvedInputViewHeight, emotes: emotes, emotePackages: emotePackages,
-                dynamicTypeSize: dynamicTypeSize, deleteButtonTrailingInset: horizontalPadding + 14,
-                onFocusChange: { isEditorFocused = $0 }, onEditorTap: focusEditor, onHeightChange: { editorHeight = $0 }
+                draft: $draft, isFocused: $isEditorFocused, inputMode: inputMode, inputViewHeight: 216, emotes: emotes,
+                emotePackages: emotePackages, dynamicTypeSize: dynamicTypeSize,
+                deleteButtonTrailingInset: horizontalPadding + 14, onFocusChange: { isEditorFocused = $0 },
+                onEditorTap: focusEditor, onHeightChange: { editorHeight = $0 }
             ).frame(height: min(max(editorHeight, 44), 132)).accessibilityIdentifier("dynamic.comment.composer.editor")
             if !draft.images.isEmpty {
-                RichCommentAttachmentStrip(images: $draft.images, isUploading: isSubmitting)
+                attachmentStrip
             } else if isLoadingImages {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -1006,87 +1101,18 @@ struct RichCommentComposerView: View {
                 Label("将同步转发到动态", systemImage: "arrowshape.turn.up.forward.fill").font(.caption.weight(.medium))
                     .foregroundStyle(appTintColor)
             }
-            HStack(spacing: 8) {
-                Button(action: toggleEmotes) {
-                    Image(systemName: inputMode == .emotes ? "keyboard" : "face.smiling").contentTransition(
-                        .symbolEffect(.replace)
-                    ).frame(width: ControlLayout.size, height: ControlLayout.size)
-                }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).accessibilityLabel(
-                    inputMode == .emotes ? "切换至系统键盘" : "选择表情"
-                ).accessibilityIdentifier("dynamic.comment.composer.emote")
-                if target.rootID == nil {
-                    Button {
-                        showsPhotoPicker = true
-                    } label: {
-                        Image(systemName: "photo").frame(width: ControlLayout.size, height: ControlLayout.size)
-                    }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).disabled(
-                        draft.images.count >= Limits.maximumImageCount || isSubmitting
-                    ).accessibilityLabel("添加图片").accessibilityIdentifier("dynamic.comment.composer.photo")
-                }
-                Button {
-                    isEditorFocused = false
-                    showsMentionPicker = true
-                } label: {
-                    Image(systemName: "at").frame(width: ControlLayout.size, height: ControlLayout.size)
-                }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).disabled(isSubmitting)
-                    .accessibilityLabel("@用户").accessibilityIdentifier("dynamic.comment.composer.mention")
-                if let currentPlaybackSeconds = extras?.currentPlaybackSeconds {
-                    Button {
-                        let seconds = max(0, Int((currentPlaybackSeconds() ?? 0).rounded(.down)))
-                        draft = draft.insertingPlaybackTimestamp(seconds: seconds)
-                        focusEditor()
-                    } label: {
-                        Image(systemName: "clock").frame(width: ControlLayout.size, height: ControlLayout.size)
-                    }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).disabled(isSubmitting)
-                        .accessibilityLabel("插入当前播放时间").accessibilityIdentifier("dynamic.comment.composer.timestamp")
-                }
-                if target.rootID == nil, let captureFrame = extras?.captureVideoFrameJPEGData {
-                    Button {
-                        captureVideoFrame(using: captureFrame)
-                    } label: {
-                        Image(systemName: "camera.viewfinder").frame(
-                            width: ControlLayout.size, height: ControlLayout.size)
-                    }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).disabled(
-                        draft.images.count >= Limits.maximumImageCount || isSubmitting
-                    ).accessibilityLabel("截取当前视频画面").accessibilityIdentifier("dynamic.comment.composer.captureFrame")
-                }
-                Button {
-                    draft.syncToDynamic.toggle()
-                    Haptics.light()
-                } label: {
-                    Image(
-                        systemName: draft.syncToDynamic
-                            ? "arrowshape.turn.up.forward.fill" : "arrowshape.turn.up.forward"
-                    ).foregroundStyle(draft.syncToDynamic ? appTintColor : .primary).frame(
-                        width: ControlLayout.size, height: ControlLayout.size)
-                }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).disabled(isSubmitting)
-                    .accessibilityLabel("同时转发到动态").accessibilityValue(draft.syncToDynamic ? "已开启" : "已关闭")
-                    .accessibilityIdentifier("dynamic.comment.composer.syncToDynamic")
-                Spacer(minLength: 0)
-                Button(action: submitDraft) {
-                    if isSubmitting {
-                        ProgressView().controlSize(.small).frame(width: ControlLayout.size, height: ControlLayout.size)
-                    } else {
-                        Image(systemName: "paperplane.fill").frame(
-                            width: ControlLayout.size, height: ControlLayout.size)
-                    }
-                }.modifier(RichCommentSendButtonAppearance(isEnabled: canSend, tint: appTintColor)).controlSize(.small)
-                    .disabled(!canSend).accessibilityLabel(isSubmitting ? "正在发送评论" : "发送评论").accessibilityIdentifier(
-                        "dynamic.comment.composer.send")
-            }.font(.body).foregroundStyle(.primary)
-        }
-#if DEBUG
-            .background {
+            toolbarControls
+        }.background {
+            #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("commentAppearance") {
                     CommentSheetAppearanceProbe(identifier: "comment.appearance.composerStyle").frame(
                         width: 100, height: 20
                     ).allowsHitTesting(false)
                 }
-            }
             #endif
-.padding(14).frame(maxWidth: .infinity).biliGlassEffect(
-                interactive: true, in: .rect(cornerRadius: 24, style: .continuous)
-            ).padding(.horizontal, horizontalPadding).padding(.vertical, 12).presentationBackground(Color.clear)
+        }.padding(14).frame(maxWidth: .infinity).biliGlassEffect(
+            interactive: true, in: .rect(cornerRadius: 24, style: .continuous)
+        ).padding(.horizontal, horizontalPadding).padding(.vertical, 12).presentationBackground(Color.clear)
             .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).interactiveDismissDisabled(
                 isSubmitting
             ).task {
@@ -1099,12 +1125,10 @@ struct RichCommentComposerView: View {
                 guard !items.isEmpty else { return }
                 pendingSelectedPhotos = items
                 if !showsPhotoPicker { processPendingPhotos() }
-            }.onChange(of: showsPhotoPicker) { _, isPresented in
-                guard !isPresented else { return }
-                processPendingPhotos()
-            }.photosPicker(
+            }.onChange(of: showsPhotoPicker) { _, isPresented in if !isPresented { processPendingPhotos() } }
+            .photosPicker(
                 isPresented: $showsPhotoPicker, selection: $selectedPhotos,
-                maxSelectionCount: max(0, Limits.maximumImageCount - draft.images.count), matching: .images,
+                maxSelectionCount: max(0, Self.maximumImageCount - draft.images.count), matching: .images,
                 preferredItemEncoding: .current
             ).sheet(isPresented: $showsMentionPicker, onDismiss: { focusEditor() }) {
                 RichCommentMentionPickerSheet(
@@ -1121,7 +1145,121 @@ struct RichCommentComposerView: View {
                 "评论发送失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
             ) {
                 Button("好", role: .cancel) { errorMessage = nil }
-            } message: { Text(errorMessage ?? "请稍后重试") }
+            } message: {
+                Text(errorMessage ?? "请稍后重试")
+            }
+    }
+    private var attachmentStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(draft.images) { image in
+                    ZStack(alignment: .topTrailing) {
+                        if let uiImage = UIImage(data: image.data) {
+                            Image(uiImage: uiImage).resizable().scaledToFill().frame(width: 68, height: 68).clipShape(
+                                .rect(cornerRadius: 12, style: .continuous))
+                        } else {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.secondary.opacity(0.12)).frame(
+                                width: 68, height: 68)
+                        }
+                        if isUploadingAttachment {
+                            ProgressView().controlSize(.small).padding(4).background(.regularMaterial, in: Circle())
+                        } else {
+                            Button {
+                                draft.images.removeAll { $0.id == image.id }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(
+                                    .white, .black.opacity(0.65)
+                                ).font(.body)
+                            }.buttonStyle(.plain).frame(width: 44, height: 44).contentShape(Rectangle())
+                                .accessibilityLabel("移除图片").accessibilityIdentifier(
+                                    "dynamic.comment.composer.removeImage")
+                        }
+                    }.accessibilityElement(children: .contain)
+                }
+            }.padding(.vertical, 2)
+        }.frame(height: 72).accessibilityIdentifier("dynamic.comment.composer.attachments")
+    }
+    private var isUploadingAttachment: Bool { isSubmitting }
+    private func composerToolButton(
+        systemImage: String, label: String, identifier: String, disabled: Bool = false, foreground: Color? = nil,
+        value: String? = nil, transitionsSymbol: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        let base = Button(action: action) {
+            let icon = Image(systemName: systemImage)
+            if transitionsSymbol {
+                icon.contentTransition(.symbolEffect(.replace)).frame(width: Self.controlSize, height: Self.controlSize)
+            } else if let foreground {
+                icon.foregroundStyle(foreground).frame(width: Self.controlSize, height: Self.controlSize)
+            } else {
+                icon.frame(width: Self.controlSize, height: Self.controlSize)
+            }
+        }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).disabled(disabled).accessibilityLabel(
+            label
+        ).accessibilityIdentifier(identifier)
+        return Group { if let value { base.accessibilityValue(value) } else { base } }
+    }
+    private var toolbarControls: some View {
+        HStack(spacing: 8) {
+            composerToolButton(
+                systemImage: inputMode == .emotes ? "keyboard" : "face.smiling",
+                label: inputMode == .emotes ? "切换至系统键盘" : "选择表情", identifier: "dynamic.comment.composer.emote",
+                transitionsSymbol: true, action: toggleEmotes)
+            if target.rootID == nil {
+                composerToolButton(
+                    systemImage: "photo", label: "添加图片", identifier: "dynamic.comment.composer.photo",
+                    disabled: draft.images.count >= Self.maximumImageCount || isSubmitting
+                ) { showsPhotoPicker = true }
+            }
+            composerToolButton(
+                systemImage: "at", label: "@用户", identifier: "dynamic.comment.composer.mention", disabled: isSubmitting
+            ) {
+                isEditorFocused = false
+                showsMentionPicker = true
+            }
+            if let currentPlaybackSeconds = extras?.currentPlaybackSeconds {
+                composerToolButton(
+                    systemImage: "clock", label: "插入当前播放时间", identifier: "dynamic.comment.composer.timestamp",
+                    disabled: isSubmitting
+                ) {
+                    draft = draft.insertingPlaybackTimestamp(
+                        seconds: max(0, Int((currentPlaybackSeconds() ?? 0).rounded(.down))))
+                    focusEditor()
+                }
+            }
+            if target.rootID == nil, let captureFrame = extras?.captureVideoFrameJPEGData {
+                composerToolButton(
+                    systemImage: "camera.viewfinder", label: "截取当前视频画面",
+                    identifier: "dynamic.comment.composer.captureFrame",
+                    disabled: draft.images.count >= Self.maximumImageCount || isSubmitting
+                ) { captureVideoFrame(using: captureFrame) }
+            }
+            composerToolButton(
+                systemImage: draft.syncToDynamic ? "arrowshape.turn.up.forward.fill" : "arrowshape.turn.up.forward",
+                label: "同时转发到动态", identifier: "dynamic.comment.composer.syncToDynamic", disabled: isSubmitting,
+                foreground: draft.syncToDynamic ? appTintColor : .primary, value: draft.syncToDynamic ? "已开启" : "已关闭"
+            ) {
+                draft.syncToDynamic.toggle()
+                Haptics.light()
+            }
+            Spacer(minLength: 0)
+            let sendButton = Button(action: submitDraft) {
+                if isSubmitting {
+                    ProgressView().controlSize(.small).frame(width: Self.controlSize, height: Self.controlSize)
+                } else {
+                    Image(systemName: "paperplane.fill").frame(width: Self.controlSize, height: Self.controlSize)
+                }
+            }
+            if canSend {
+                sendButton.buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(appTintColor).foregroundStyle(
+                    .white
+                ).controlSize(.small).accessibilityLabel(isSubmitting ? "正在发送评论" : "发送评论").accessibilityIdentifier(
+                    "dynamic.comment.composer.send")
+            } else {
+                sendButton.buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(.primary).controlSize(.small)
+                    .disabled(true).accessibilityLabel(isSubmitting ? "正在发送评论" : "发送评论").accessibilityIdentifier(
+                        "dynamic.comment.composer.send")
+            }
+        }.font(.body).foregroundStyle(.primary)
     }
     private func focusEditor() {
         guard !isSubmitting else { return }
@@ -1137,42 +1275,40 @@ struct RichCommentComposerView: View {
             isEditorFocused = true
         }
     }
+    private func withOptionalAnimation(_ action: () -> Void) {
+        if reduceMotion { action() } else { withAnimation(.smooth, action) }
+    }
     private var resolvedSuggestedMentions: [RichCommentMentionSuggestion] {
         var result = [RichCommentMentionSuggestion]()
         var seenMIDs = Set<Int>()
         if let replyName = target.authorName?.trimmingCharacters(in: .whitespacesAndNewlines), !replyName.isEmpty,
             let replyMID = target.authorMID, replyMID > 0, seenMIDs.insert(replyMID).inserted
-        { result.append(RichCommentMentionSuggestion(mid: replyMID, name: replyName, face: nil, roleLabel: "回复对象")) }
-        for suggestion in extras?.suggestedMentions ?? [] where suggestion.mid > 0 {
-            if seenMIDs.insert(suggestion.mid).inserted { result.append(suggestion) }
+        {
+            result.append(RichCommentMentionSuggestion(mid: replyMID, name: replyName, face: nil, roleLabel: "回复对象"))
         }
+        for suggestion in extras?.suggestedMentions ?? []
+        where suggestion.mid > 0 && seenMIDs.insert(suggestion.mid).inserted { result.append(suggestion) }
         return result
     }
     private func captureVideoFrame(using captureFrame: @MainActor () -> Data?) {
-        guard draft.images.count < Limits.maximumImageCount, !isSubmitting else { return }
+        guard draft.images.count < Self.maximumImageCount, !isSubmitting else { return }
         guard let jpegData = captureFrame(), !jpegData.isEmpty else {
             errorMessage = "当前暂无可截取的视频画面"
             return
         }
-        var updatedDraft = draft
-        updatedDraft.images.append(RichCommentImageDraft(sourceIdentifier: nil, data: jpegData))
-        draft = updatedDraft
+        draft.images.append(RichCommentImageDraft(sourceIdentifier: nil, data: jpegData))
         Haptics.light()
         focusEditor()
     }
-    private func withOptionalAnimation(_ action: () -> Void) {
-        if reduceMotion { action() } else { withAnimation(.smooth, action) }
-    }
-    private func loadSelectedPhotos(_ items: [PhotosPickerItem]) {
+    private func processPendingPhotos() {
+        let items = pendingSelectedPhotos.isEmpty ? selectedPhotos : pendingSelectedPhotos
         guard !items.isEmpty else { return }
+        pendingSelectedPhotos = []
         photoLoadTask?.cancel()
         let generation = UUID()
         photoLoadGeneration = generation
         let knownIdentifiers = Set(draft.images.compactMap(\.sourceIdentifier))
-        let newItems = items.filter { item in
-            guard let identifier = item.itemIdentifier else { return true }
-            return !knownIdentifiers.contains(identifier)
-        }
+        let newItems = items.filter { $0.itemIdentifier.map { !knownIdentifiers.contains($0) } ?? true }
         guard !newItems.isEmpty else {
             isLoadingImages = false
             selectedPhotos = []
@@ -1196,40 +1332,24 @@ struct RichCommentComposerView: View {
                         errorMessage = "无法读取所选图片"
                         continue
                     }
-                    let normalized = await Self.normalizedImageData(data)
+                    let normalized = await Task.detached(priority: .userInitiated) {
+                        autoreleasepool { UIImage(data: data).map { $0.jpegData(compressionQuality: 0.88) ?? data } }
+                    }.value
                     try Task.checkCancellation()
                     guard generation == photoLoadGeneration else { return }
                     guard let normalizedData = normalized else {
                         errorMessage = "无法处理所选图片"
                         continue
                     }
-                    guard draft.images.count < Limits.maximumImageCount else { return }
-                    var updatedDraft = draft
-                    updatedDraft.images.append(
+                    guard draft.images.count < Self.maximumImageCount else { return }
+                    draft.images.append(
                         RichCommentImageDraft(sourceIdentifier: item.itemIdentifier, data: normalizedData))
-                    draft = updatedDraft
                 } catch is CancellationError { return } catch {
-                    guard generation == photoLoadGeneration else { return }
-                    errorMessage = error.localizedDescription
+                    if generation == photoLoadGeneration { errorMessage = error.localizedDescription }
                 }
             }
-            guard !Task.isCancelled, generation == photoLoadGeneration else { return }
-            focusEditor()
+            if !Task.isCancelled, generation == photoLoadGeneration { focusEditor() }
         }
-    }
-    private func processPendingPhotos() {
-        let items = pendingSelectedPhotos.isEmpty ? selectedPhotos : pendingSelectedPhotos
-        guard !items.isEmpty else { return }
-        pendingSelectedPhotos = []
-        loadSelectedPhotos(items)
-    }
-    private static func normalizedImageData(_ data: Data) async -> Data? {
-        await Task.detached(priority: .userInitiated) {
-            autoreleasepool {
-                guard let image = UIImage(data: data) else { return nil }
-                return image.jpegData(compressionQuality: 0.88) ?? data
-            }
-        }.value
     }
     private func submitDraft() {
         guard canSend else { return }
@@ -1247,13 +1367,15 @@ struct RichCommentComposerView: View {
                     try Task.checkCancellation()
                     pictures.append(try await api.uploadDynamicCommentImage(image.data))
                 }
-                try await Task.checkCancellation()
+                try Task.checkCancellation()
                 let metadata = RichCommentSubmissionMetadata(
                     atNameToMid: submittedDraft.resolvedAtNameToMid(in: message),
                     syncToDynamic: submittedDraft.syncToDynamic)
                 if let submitWithMetadata {
                     try await submitWithMetadata(submissionTarget, message, pictures.isEmpty ? nil : pictures, metadata)
-                } else { try await submit(submissionTarget, message, pictures.isEmpty ? nil : pictures) }
+                } else {
+                    try await submit(submissionTarget, message, pictures.isEmpty ? nil : pictures)
+                }
                 try Task.checkCancellation()
                 var currentDraft = draft
                 Haptics.success()
@@ -1261,10 +1383,11 @@ struct RichCommentComposerView: View {
                     draft = currentDraft
                     isEditorFocused = false
                     if let onDismiss { onDismiss() } else { dismiss() }
-                } else { keepsNewerDraftAfterSending = true }
+                } else {
+                    keepsNewerDraftAfterSending = true
+                }
             } catch is CancellationError { return } catch {
-                guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
+                if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
         }
     }
@@ -1279,6 +1402,7 @@ private struct RichCommentMentionPickerSheet: View {
     @State private var results: [SearchUserItem] = []
     @State private var isSearching = false
     @State private var errorMessage: String?
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
         NavigationStack {
             List {
@@ -1289,20 +1413,9 @@ private struct RichCommentMentionPickerSheet: View {
                                 Button {
                                     onSelect(user.name, user.mid)
                                 } label: {
-                                    HStack(spacing: 10) {
-                                        if let face = user.face, let url = URL(string: face) {
-                                            CachedRemoteImage(url: url, targetPixelSize: 64) { image in
-                                                image.resizable().scaledToFill()
-                                            } placeholder: {
-                                                Circle().fill(Color.secondary.opacity(0.2))
-                                            }.frame(width: 32, height: 32).clipShape(Circle())
-                                        }
-                                        Text(user.name).foregroundStyle(.primary)
-                                        Spacer()
-                                        if let role = user.roleLabel {
-                                            Text(role).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
+                                    userRow(
+                                        name: user.name, avatarURL: user.face.flatMap(URL.init(string:)), subtitle: nil,
+                                        trailingLabel: user.roleLabel)
                                 }
                             }
                         }
@@ -1323,22 +1436,9 @@ private struct RichCommentMentionPickerSheet: View {
                         Button {
                             onSelect(user.name, user.mid)
                         } label: {
-                            HStack(spacing: 10) {
-                                if let url = user.face.flatMap({ URL(string: $0.normalizedBiliURL()) }) {
-                                    CachedRemoteImage(url: url, targetPixelSize: 64) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: {
-                                        Circle().fill(Color.secondary.opacity(0.2))
-                                    }.frame(width: 32, height: 32).clipShape(Circle())
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(user.name).foregroundStyle(.primary)
-                                    if let fans = user.fans {
-                                        Text("粉丝 \(BiliFormatters.compactCount(fans))").font(.caption).foregroundStyle(
-                                            .secondary)
-                                    }
-                                }
-                            }
+                            userRow(
+                                name: user.name, avatarURL: user.face.flatMap { URL(string: $0.normalizedBiliURL()) },
+                                subtitle: user.fans.map { "粉丝 \(BiliFormatters.compactCount($0))" }, trailingLabel: nil)
                         }
                     }
                 }
@@ -1348,7 +1448,25 @@ private struct RichCommentMentionPickerSheet: View {
             { await performSearch() }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
     }
-    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func userRow(name: String, avatarURL: URL?, subtitle: String?, trailingLabel: String?) -> some View {
+        HStack(spacing: 10) {
+            if let avatarURL {
+                CachedRemoteImage(url: avatarURL, targetPixelSize: 64) {
+                    $0.resizable().scaledToFill()
+                } placeholder: {
+                    Circle().fill(Color.secondary.opacity(0.2))
+                }.frame(width: 32, height: 32).clipShape(Circle())
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).foregroundStyle(.primary)
+                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            }
+            if let trailingLabel {
+                Spacer()
+                Text(trailingLabel).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
     @MainActor private func performSearch() async {
         let keyword = trimmedQuery
         guard !keyword.isEmpty else {
@@ -1365,15 +1483,5 @@ private struct RichCommentMentionPickerSheet: View {
         do { results = try await api.searchUsers(keyword: keyword) } catch is CancellationError { return } catch {
             errorMessage = error.localizedDescription
         }
-    }
-}
-
-private struct RichCommentSendButtonAppearance: ViewModifier {
-    let isEnabled: Bool
-    let tint: Color
-    @ViewBuilder func body(content: Content) -> some View {
-        if isEnabled {
-            content.buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(tint).foregroundStyle(.white)
-        } else { content.buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(.primary) }
     }
 }

@@ -9,15 +9,12 @@ nonisolated struct LiveAreaGroup: Identifiable, Decodable, Hashable {
     let id: Int
     let name: String
     let children: [LiveArea]
-    enum CodingKeys: String, CodingKey {
-        case id, name
-        case children = "list"
-    }
+    enum CodingKeys: String, CodingKey { case id, name, children = "list" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id) ?? 0
-        name = try container.decodeIfPresent(String.self, forKey: .name) ?? "未知"
-        children = try container.decodeIfPresent([LiveArea].self, forKey: .children) ?? []
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id) ?? 0
+        name = try c.opt(.name) ?? "未知"
+        children = try c.opt(.children) ?? []
     }
 }
 
@@ -25,22 +22,18 @@ nonisolated struct LiveArea: Identifiable, Decodable, Hashable {
     let id, parentID: Int
     let name: String
     let parentName, pic: String?
-    enum CodingKeys: String, CodingKey {
-        case id, name, pic
-        case parentID = "parent_id"
-        case parentName = "parent_name"
-    }
+    enum CodingKeys: String, CodingKey { case id, name, pic, parentID = "parent_id", parentName = "parent_name" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id) ?? 0
-        parentID = container.decodeLossyIntIfPresent(forKey: .parentID) ?? 0
-        name = try container.decodeIfPresent(String.self, forKey: .name) ?? "未知"
-        parentName = try container.decodeIfPresent(String.self, forKey: .parentName)
-        pic = try container.decodeIfPresent(String.self, forKey: .pic)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id) ?? 0
+        parentID = c.lossyInt(.parentID) ?? 0
+        name = try c.opt(.name) ?? "未知"
+        parentName = try c.opt(.parentName)
+        pic = try c.opt(.pic)
     }
 }
 
-nonisolated struct LiveRoom: Identifiable, Decodable, Hashable {
+nonisolated struct LiveRoom: Identifiable, Hashable {
     var id: Int { roomID }
     let roomID: Int
     let title, uname: String
@@ -49,74 +42,37 @@ nonisolated struct LiveRoom: Identifiable, Decodable, Hashable {
     let online: Int?
     let areaName, parentAreaName: String?
     let liveStatus: Int?
-    init(
-        roomID: Int, title: String, uname: String, uid: Int?, face: String?, cover: String?, keyframe: String?,
-        online: Int?, areaName: String?, parentAreaName: String?, liveStatus: Int?
-    ) {
-        self.roomID = roomID
-        self.title = title
-        self.uname = uname
-        self.uid = uid
-        self.face = face
-        self.cover = cover
-        self.keyframe = keyframe
-        self.online = online
-        self.areaName = areaName
-        self.parentAreaName = parentAreaName
-        self.liveStatus = liveStatus
-    }
-    enum CodingKeys: String, CodingKey {
-        case title, uname, uid, face, cover, keyframe, online
-        case roomID = "roomid"
-        case roomIDAlt = "room_id"
-        case liveStatus = "live_status"
-        case areaName = "area_v2_name"
-        case parentAreaName = "area_v2_parent_name"
-        case areaNameAlt = "area_name"
-        case parentAreaNameAlt = "parent_area_name"
-        case parentAreaNameV2 = "parent_area_v2_name"
-        case userCover = "user_cover"
-        case roomCover = "room_cover"
-        case systemCover = "system_cover"
-    }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        roomID =
-            container.decodeLossyIntIfPresent(forKey: .roomID) ?? container.decodeLossyIntIfPresent(forKey: .roomIDAlt)
-            ?? 0
-        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
-        uname = try container.decodeIfPresent(String.self, forKey: .uname) ?? "Unknown"
-        uid = container.decodeLossyIntIfPresent(forKey: .uid)
-        face = try container.decodeIfPresent(String.self, forKey: .face)
-        cover =
-            try container.decodeIfPresent(String.self, forKey: .cover) ?? container.decodeIfPresent(
-                String.self, forKey: .userCover) ?? container.decodeIfPresent(String.self, forKey: .roomCover)
-        keyframe =
-            try container.decodeIfPresent(String.self, forKey: .keyframe)
-            ?? container.decodeIfPresent(String.self, forKey: .systemCover)
-        online = container.decodeLossyIntIfPresent(forKey: .online)
-        liveStatus = container.decodeLossyIntIfPresent(forKey: .liveStatus)
-        areaName =
-            try container.decodeIfPresent(String.self, forKey: .areaName)
-            ?? container.decodeIfPresent(String.self, forKey: .areaNameAlt)
-        parentAreaName =
-            try container.decodeIfPresent(String.self, forKey: .parentAreaName) ?? container.decodeIfPresent(
-                String.self, forKey: .parentAreaNameV2)
-            ?? container.decodeIfPresent(String.self, forKey: .parentAreaNameAlt)
-    }
     var displayCover: String? { coverCandidates.first }
     var coverCandidates: [String] {
         var seen = Set<String>()
-        var result = [String]()
-        for candidate in [keyframe, cover] {
-            let normalized = candidate?.trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL() ?? ""
-            guard !normalized.isEmpty, seen.insert(normalized).inserted else { continue }
-            result.append(normalized)
-        }
-        return result
+        return [keyframe, cover].compactMap { $0?.trimmedNil?.normalizedBiliURL() }.filter { seen.insert($0).inserted }
     }
     var isLive: Bool { liveStatus == nil || liveStatus == 1 }
     var anchorOwner: VideoOwner { VideoOwner(mid: uid ?? 0, name: uname, face: face?.normalizedBiliURL()) }
+}
+
+nonisolated extension LiveRoom: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case title, uname, uid, face, cover, keyframe, online, roomID = "roomid", roomIDAlt = "room_id"
+        case liveStatus = "live_status", areaName = "area_v2_name", parentAreaName = "area_v2_parent_name"
+        case areaNameAlt = "area_name", parentAreaNameAlt = "parent_area_name"
+        case parentAreaNameV2 = "parent_area_v2_name", userCover = "user_cover", roomCover = "room_cover"
+        case systemCover = "system_cover"
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        roomID = c.lossyInt(.roomID, .roomIDAlt) ?? 0
+        title = try c.opt(.title) ?? "Untitled"
+        uname = try c.opt(.uname) ?? "Unknown"
+        uid = c.lossyInt(.uid)
+        face = try c.opt(.face)
+        cover = try c.firstOpt(.cover, .userCover, .roomCover)
+        keyframe = try c.firstOpt(.keyframe, .systemCover)
+        online = c.lossyInt(.online)
+        liveStatus = c.lossyInt(.liveStatus)
+        areaName = try c.firstOpt(.areaName, .areaNameAlt)
+        parentAreaName = try c.firstOpt(.parentAreaName, .parentAreaNameV2, .parentAreaNameAlt)
+    }
 }
 
 nonisolated struct LiveRoomInfo: Decodable, Hashable {
@@ -127,27 +83,23 @@ nonisolated struct LiveRoomInfo: Decodable, Hashable {
     let liveStatus, online: Int?
     let areaName, parentAreaName, liveTime: String?
     enum CodingKeys: String, CodingKey {
-        case uid, title, keyframe, description, online
-        case roomID = "room_id"
-        case userCover = "user_cover"
-        case liveStatus = "live_status"
-        case areaName = "area_name"
-        case parentAreaName = "parent_area_name"
+        case uid, title, keyframe, description, online, roomID = "room_id", userCover = "user_cover"
+        case liveStatus = "live_status", areaName = "area_name", parentAreaName = "parent_area_name"
         case liveTime = "live_time"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        roomID = container.decodeLossyIntIfPresent(forKey: .roomID) ?? 0
-        uid = container.decodeLossyIntIfPresent(forKey: .uid)
-        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
-        userCover = try container.decodeIfPresent(String.self, forKey: .userCover)
-        keyframe = try container.decodeIfPresent(String.self, forKey: .keyframe)
-        description = try container.decodeIfPresent(String.self, forKey: .description)
-        liveStatus = container.decodeLossyIntIfPresent(forKey: .liveStatus)
-        online = container.decodeLossyIntIfPresent(forKey: .online)
-        areaName = try container.decodeIfPresent(String.self, forKey: .areaName)
-        parentAreaName = try container.decodeIfPresent(String.self, forKey: .parentAreaName)
-        liveTime = try container.decodeIfPresent(String.self, forKey: .liveTime)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        roomID = c.lossyInt(.roomID) ?? 0
+        uid = c.lossyInt(.uid)
+        title = try c.opt(.title) ?? "Untitled"
+        userCover = try c.opt(.userCover)
+        keyframe = try c.opt(.keyframe)
+        description = try c.opt(.description)
+        liveStatus = c.lossyInt(.liveStatus)
+        online = c.lossyInt(.online)
+        areaName = try c.opt(.areaName)
+        parentAreaName = try c.opt(.parentAreaName)
+        liveTime = try c.opt(.liveTime)
     }
     var displayCover: String? { keyframe ?? userCover }
     var isLive: Bool { liveStatus == 1 }
@@ -160,32 +112,23 @@ nonisolated struct LiveRoomSummary: Decodable, Hashable {
     let online: Int?
     let link: String?
     enum CodingKeys: String, CodingKey {
-        case title, cover, online, link
-        case roomID = "roomid"
-        case roomIDAlt = "room_id"
-        case liveStatus = "liveStatus"
+        case title, cover, online, link, roomID = "roomid", roomIDAlt = "room_id", liveStatus
         case liveStatusAlt = "live_status"
-        case roomStatus = "roomStatus"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        roomID =
-            container.decodeLossyIntIfPresent(forKey: .roomID) ?? container.decodeLossyIntIfPresent(forKey: .roomIDAlt)
-            ?? 0
-        liveStatus =
-            container.decodeLossyIntIfPresent(forKey: .liveStatus)
-            ?? container.decodeLossyIntIfPresent(forKey: .liveStatusAlt)
-        title = try container.decodeIfPresent(String.self, forKey: .title)
-        cover = try container.decodeIfPresent(String.self, forKey: .cover)
-        online = container.decodeLossyIntIfPresent(forKey: .online)
-        link = try container.decodeIfPresent(String.self, forKey: .link)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        roomID = c.lossyInt(.roomID, .roomIDAlt) ?? 0
+        liveStatus = c.lossyInt(.liveStatus, .liveStatusAlt)
+        title = try c.opt(.title)
+        cover = try c.opt(.cover)
+        online = c.lossyInt(.online)
+        link = try c.opt(.link)
     }
 }
 
 nonisolated struct LivePlayInfoData: Decodable {
     let playurlInfo: LivePlayURLInfo?
     enum CodingKeys: String, CodingKey { case playurlInfo = "playurl_info" }
-    var firstPlayableURL: URL? { playableURLCandidates.first?.url }
     var playableURLCandidates: [LiveStreamURLCandidate] {
         playurlInfo?.playurl?.stream?.playableURLCandidates(preferHLS: true) ?? []
     }
@@ -202,9 +145,8 @@ nonisolated struct LiveRoomPlayURLData: Decodable {
     var playableURLCandidates: [LiveStreamURLCandidate] {
         (durl ?? []).compactMap { item in
             URL(string: item.url.normalizedBiliURL()).map {
-                LiveStreamURLCandidate(
-                    url: $0, protocolName: "legacy", formatName: $0.liveStreamFormatHint, codecName: nil,
-                    currentQN: nil, qualityTitle: nil, source: "legacy")
+                LiveStreamURLCandidate(url: $0, protocolName: "legacy", formatName: $0.liveStreamFormatHint,
+                    codecName: nil, currentQN: nil, qualityTitle: nil, source: "legacy")
             }
         }
     }
@@ -229,50 +171,22 @@ nonisolated struct LiveStreamFetchResult: Equatable, Hashable {
     let candidates: [LiveStreamURLCandidate]
     let qualities: [LiveStreamQuality]
     var playableQualities: [LiveStreamQuality] {
-        let derived = LiveStreamQuality.merged(
-            candidates.compactMap { candidate in
-                guard let qn = candidate.currentQN, qn > 0 else { return nil }
-                return LiveStreamQuality(qn: qn, description: candidate.qualityTitle)
-            })
+        let derived = candidates.compactMap { c -> LiveStreamQuality? in
+            guard let qn = c.currentQN, qn > 0 else { return nil }
+            return LiveStreamQuality(qn: qn, description: c.qualityTitle)
+        }
         return LiveStreamQuality.merged(qualities + derived)
     }
 }
 
-nonisolated struct LiveStreamQuality: Identifiable, Decodable, Equatable, Hashable {
-    // Bilibili Live uses qn 400 for its 1080P blue-ray rendition.
+nonisolated struct LiveStreamQuality: Identifiable, Equatable, Hashable {
     static let defaultPreferredQN = 400
     let qn: Int
     let description: String?
     var id: Int { qn }
-    enum CodingKeys: String, CodingKey {
-        case qn
-        case description = "desc"
-        case descriptionAlt = "description"
-    }
-    init(qn: Int, description: String?) {
-        self.qn = qn
-        self.description = description
-    }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        qn = container.decodeLossyIntIfPresent(forKey: .qn) ?? 0
-        description =
-            container.decodeLossyStringIfPresent(forKey: .description)
-            ?? container.decodeLossyStringIfPresent(forKey: .descriptionAlt)
-    }
-    var title: String {
-        if let description, !description.isEmpty { return description }
-        return Self.defaultTitle(for: qn)
-    }
+    var title: String { description?.emptyToNil ?? Self.defaultTitle(for: qn) }
     static func defaultTitle(for qn: Int) -> String {
-        switch qn {
-        case 10000: return "原画"
-        case 400: return "蓝光"
-        case 250: return "超清"
-        case 150: return "高清"
-        case 80: return "流畅"
-        default: return "清晰度 \(qn)"
-        }
+        [10000: "原画", 400: "蓝光", 250: "超清", 150: "高清", 80: "流畅"][qn] ?? "清晰度 \(qn)"
     }
     static func merged(_ values: [LiveStreamQuality]) -> [LiveStreamQuality] {
         var seen = Set<Int>()
@@ -280,13 +194,19 @@ nonisolated struct LiveStreamQuality: Identifiable, Decodable, Equatable, Hashab
     }
 }
 
+nonisolated extension LiveStreamQuality: Decodable {
+    enum CodingKeys: String, CodingKey { case qn, description = "desc", descriptionAlt = "description" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        qn = c.lossyInt(.qn) ?? 0
+        description = c.lossyStr(.description, .descriptionAlt)
+    }
+}
+
 nonisolated struct LiveAnchorInfoData: Decodable, Hashable {
     let info: LiveAnchorProfile?
     let relationInfo: LiveAnchorRelationInfo?
-    enum CodingKeys: String, CodingKey {
-        case info
-        case relationInfo = "relation_info"
-    }
+    enum CodingKeys: String, CodingKey { case info, relationInfo = "relation_info" }
 }
 
 nonisolated struct LiveAnchorProfile: Decodable, Hashable {
@@ -294,11 +214,11 @@ nonisolated struct LiveAnchorProfile: Decodable, Hashable {
     let uname, face, gender: String?
     enum CodingKeys: String, CodingKey { case uid, uname, face, gender }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        uid = container.decodeLossyIntIfPresent(forKey: .uid)
-        uname = try container.decodeIfPresent(String.self, forKey: .uname)
-        face = try container.decodeIfPresent(String.self, forKey: .face)
-        gender = try container.decodeIfPresent(String.self, forKey: .gender)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        uid = c.lossyInt(.uid)
+        uname = try c.opt(.uname)
+        face = try c.opt(.face)
+        gender = try c.opt(.gender)
     }
 }
 
@@ -306,8 +226,8 @@ nonisolated struct LiveAnchorRelationInfo: Decodable, Hashable {
     let attention: Int?
     enum CodingKeys: String, CodingKey { case attention }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        attention = container.decodeLossyIntIfPresent(forKey: .attention)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        attention = c.lossyInt(.attention)
     }
 }
 
@@ -315,53 +235,37 @@ nonisolated struct FollowedLiveRoomsData: Decodable {
     let roomList: [LiveRoom]
     let totalPages, liveCount: Int?
     enum CodingKeys: String, CodingKey {
-        case list
-        case rooms = "room_list"
-        case totalPage
-        case totalPageAlt = "total_page"
-        case liveCount = "live_count"
+        case list, totalPage, rooms = "room_list", totalPageAlt = "total_page", liveCount = "live_count"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        roomList =
-            try container.decodeIfPresent([LiveRoom].self, forKey: .list) ?? container.decodeIfPresent(
-                [LiveRoom].self, forKey: .rooms) ?? []
-        totalPages =
-            container.decodeLossyIntIfPresent(forKey: .totalPage)
-            ?? container.decodeLossyIntIfPresent(forKey: .totalPageAlt)
-        liveCount = container.decodeLossyIntIfPresent(forKey: .liveCount)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        roomList = try c.firstOpt(.list, .rooms) ?? []
+        totalPages = c.lossyInt(.totalPage, .totalPageAlt)
+        liveCount = c.lossyInt(.liveCount)
     }
 }
 
 nonisolated struct LiveDanmakuConnectionInfoData: Decodable, Sendable {
     let token: String?
     let hostList: [LiveDanmakuHost]
-    enum CodingKeys: String, CodingKey {
-        case token
-        case hostList = "host_list"
-    }
+    enum CodingKeys: String, CodingKey { case token, hostList = "host_list" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        token = container.decodeLossyStringIfPresent(forKey: .token)
-        hostList = try container.decodeIfPresent([LiveDanmakuHost].self, forKey: .hostList) ?? []
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        token = c.lossyStr(.token)
+        hostList = try c.opt(.hostList) ?? []
     }
 }
 
 nonisolated struct LiveDanmakuHistoryData: Decodable, Sendable {
     let admin, room: [LiveDanmakuHistoryMessage]
-    enum CodingKeys: String, CodingKey {
-        case admin
-        case room
-    }
+    enum CodingKeys: String, CodingKey { case admin, room }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        admin = try container.decodeIfPresent([LiveDanmakuHistoryMessage].self, forKey: .admin) ?? []
-        room = try container.decodeIfPresent([LiveDanmakuHistoryMessage].self, forKey: .room) ?? []
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        admin = try c.opt(.admin) ?? []
+        room = try c.opt(.room) ?? []
     }
     var chronologicalMessages: [LiveDanmakuHistoryMessage] {
-        (admin + room).filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.sorted {
-            ($0.timeline ?? "") < ($1.timeline ?? "")
-        }
+        (admin + room).filter { $0.text.trimmedNil != nil }.sorted { ($0.timeline ?? "") < ($1.timeline ?? "") }
     }
 }
 
@@ -369,49 +273,31 @@ nonisolated struct LiveDanmakuHistoryMessage: Decodable, Hashable, Sendable {
     let text: String
     let nickname, timeline: String?
     enum CodingKeys: String, CodingKey {
-        case text
-        case nickname
-        case uname
-        case userName = "user_name"
-        case username
-        case name
-        case timeline
+        case text, nickname, uname, username, name, timeline, userName = "user_name"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        text = container.decodeLossyStringIfPresent(forKey: .text) ?? ""
-        nickname = [
-            container.decodeLossyStringIfPresent(forKey: .nickname),
-            container.decodeLossyStringIfPresent(forKey: .uname),
-            container.decodeLossyStringIfPresent(forKey: .userName),
-            container.decodeLossyStringIfPresent(forKey: .username),
-            container.decodeLossyStringIfPresent(forKey: .name),
-        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first(where: { !$0.isEmpty })
-        timeline = container.decodeLossyStringIfPresent(forKey: .timeline)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = c.lossyStr(.text) ?? ""
+        nickname = ([.nickname, .uname, .userName, .username, .name] as [CodingKeys])
+            .compactMap { c.lossyStr($0)?.trimmedNil }.first
+        timeline = c.lossyStr(.timeline)
     }
 }
 
 nonisolated struct LiveDanmakuHost: Decodable, Hashable, Sendable {
     let host: String
     let port, wssPort, wsPort: Int?
-    enum CodingKeys: String, CodingKey {
-        case host
-        case port
-        case wssPort = "wss_port"
-        case wsPort = "ws_port"
-    }
+    enum CodingKeys: String, CodingKey { case host, port, wssPort = "wss_port", wsPort = "ws_port" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        host = container.decodeLossyStringIfPresent(forKey: .host) ?? ""
-        port = container.decodeLossyIntIfPresent(forKey: .port)
-        wssPort = container.decodeLossyIntIfPresent(forKey: .wssPort)
-        wsPort = container.decodeLossyIntIfPresent(forKey: .wsPort)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        host = c.lossyStr(.host) ?? ""
+        port = c.lossyInt(.port)
+        wssPort = c.lossyInt(.wssPort)
+        wsPort = c.lossyInt(.wsPort)
     }
     var webSocketURL: URL? {
-        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedHost.isEmpty else { return nil }
-        let portValue = wssPort ?? port ?? wsPort ?? 443
-        return URL(string: "wss://\(trimmedHost):\(portValue)/sub")
+        guard let trimmedHost = host.trimmedNil else { return nil }
+        return URL(string: "wss://\(trimmedHost):\(wssPort ?? port ?? wsPort ?? 443)/sub")
     }
 }
 
@@ -420,57 +306,40 @@ nonisolated struct LivePlayURLInfo: Decodable { let playurl: LivePlayURL? }
 nonisolated struct LivePlayURL: Decodable {
     let stream: [LiveStream]?
     let qualityDescriptions: [LiveStreamQuality]?
-    enum CodingKeys: String, CodingKey {
-        case stream
-        case qualityDescriptions = "g_qn_desc"
-    }
+    enum CodingKeys: String, CodingKey { case stream, qualityDescriptions = "g_qn_desc" }
 }
 
 nonisolated struct LiveStream: Decodable {
     let protocolName: String?
     let format: [LiveStreamFormat]?
-    enum CodingKeys: String, CodingKey {
-        case format
-        case protocolName = "protocol_name"
-    }
+    enum CodingKeys: String, CodingKey { case format, protocolName = "protocol_name" }
 }
 
 nonisolated extension Array where Element == LiveStream {
     fileprivate var acceptedQualities: [LiveStreamQuality] {
-        let values = flatMap { stream in
-            (stream.format ?? []).flatMap { format in (format.codec ?? []).flatMap { codec in codec.acceptedQualities }
-            }
-        }
-        return LiveStreamQuality.merged(values)
-    }
-    fileprivate func firstPlayableURL(preferHLS: Bool) -> URL? {
-        playableURLCandidates(preferHLS: preferHLS).first?.url
+        LiveStreamQuality.merged(flatMap { ($0.format ?? []).flatMap { ($0.codec
+            ?? []).flatMap(\.acceptedQualities) } })
     }
     fileprivate func playableURLCandidates(preferHLS: Bool) -> [LiveStreamURLCandidate] {
-        let candidates = flatMap { stream in
+        var seen = Set<String>()
+        return flatMap { stream in
             (stream.format ?? []).flatMap { format in
-                (format.codec ?? []).flatMap { codec in
-                    codec.playableURLCandidates(
-                        protocolName: stream.protocolName, formatName: format.formatName, source: "v2")
+                (format.codec ?? []).flatMap {
+                    $0.playableURLCandidates(protocolName: stream.protocolName, formatName: format.formatName, source: "v2")
                 }
             }
-        }
-        return candidates.filter { candidate in
+        }.filter { candidate in
             guard candidate.url.scheme == "https" || candidate.url.scheme == "http" else { return false }
-            if preferHLS { return candidate.isLikelyHLS || candidate.url.isLikelyAVPlayerFile }
-            return true
-        }.sorted { lhs, rhs in lhs.livePlaybackPriorityScore < rhs.livePlaybackPriorityScore }
-            .removingDuplicateLiveURLs()
+            return !preferHLS || candidate.isLikelyHLS || candidate.url.isLikelyAVPlayerFile
+        }.sorted { $0.livePlaybackPriorityScore < $1.livePlaybackPriorityScore }
+            .filter { seen.insert($0.url.absoluteString).inserted }
     }
 }
 
 nonisolated struct LiveStreamFormat: Decodable {
     let formatName: String?
     let codec: [LiveStreamCodec]?
-    enum CodingKeys: String, CodingKey {
-        case codec
-        case formatName = "format_name"
-    }
+    enum CodingKeys: String, CodingKey { case codec, formatName = "format_name" }
 }
 
 nonisolated struct LiveStreamCodec: Decodable {
@@ -480,54 +349,41 @@ nonisolated struct LiveStreamCodec: Decodable {
     let baseURL: String
     let urlInfo: [LiveStreamURLInfo]?
     enum CodingKeys: String, CodingKey {
-        case codecName = "codec_name"
-        case currentQN = "current_qn"
-        case acceptQN = "accept_qn"
-        case baseURL = "base_url"
+        case codecName = "codec_name", currentQN = "current_qn", acceptQN = "accept_qn", baseURL = "base_url"
         case urlInfo = "url_info"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        codecName = try container.decodeIfPresent(String.self, forKey: .codecName)
-        currentQN = container.decodeLossyIntIfPresent(forKey: .currentQN)
-        acceptQN = try container.decodeIfPresent([Int].self, forKey: .acceptQN)
-        baseURL = try container.decodeIfPresent(String.self, forKey: .baseURL) ?? ""
-        urlInfo = try container.decodeIfPresent([LiveStreamURLInfo].self, forKey: .urlInfo)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        codecName = try c.opt(.codecName)
+        currentQN = c.lossyInt(.currentQN)
+        acceptQN = try c.opt(.acceptQN)
+        baseURL = try c.opt(.baseURL) ?? ""
+        urlInfo = try c.opt(.urlInfo)
     }
     var acceptedQualities: [LiveStreamQuality] {
-        LiveStreamQuality.merged(
-            (acceptQN ?? []).map { LiveStreamQuality(qn: $0, description: nil) }
-                + [currentQN].compactMap { qn in
-                    guard let qn else { return nil }
-                    return LiveStreamQuality(qn: qn, description: nil)
-                })
+        let all = (acceptQN ?? []) + [currentQN].compactMap { $0 }
+        return LiveStreamQuality.merged(all.map { LiveStreamQuality(qn: $0, description: nil) })
     }
     var playableURLs: [URL] {
         if let urlInfo, !urlInfo.isEmpty {
-            return urlInfo.compactMap { info in Self.makeURL(host: info.host, baseURL: baseURL, extra: info.extra) }
+            return urlInfo.compactMap { Self.makeURL(host: $0.host, baseURL: baseURL, extra: $0.extra) }
         }
         return Self.makeURL(host: "", baseURL: baseURL, extra: nil).map { [$0] } ?? []
     }
     func playableURLCandidates(protocolName: String?, formatName: String?, source: String) -> [LiveStreamURLCandidate] {
         playableURLs.map {
-            LiveStreamURLCandidate(
-                url: $0, protocolName: protocolName, formatName: formatName, codecName: codecName, currentQN: currentQN,
-                qualityTitle: currentQN.map(LiveStreamQuality.defaultTitle), source: source)
+            LiveStreamURLCandidate(url: $0, protocolName: protocolName, formatName: formatName, codecName: codecName,
+                currentQN: currentQN, qualityTitle: currentQN.map(LiveStreamQuality.defaultTitle), source: source)
         }
     }
     private static func makeURL(host: String, baseURL: String, extra: String?) -> URL? {
-        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedBase.isEmpty else { return nil }
-        let normalizedHost: String
-        if trimmedBase.hasPrefix("http://") || trimmedBase.hasPrefix("https://") {
-            normalizedHost = ""
-        } else if host.hasPrefix("//") {
-            normalizedHost = "https:" + host
-        } else { normalizedHost = host }
+        guard let trimmedBase = baseURL.trimmedNil else { return nil }
+        let normalizedHost = (trimmedBase.hasPrefix("http://") || trimmedBase.hasPrefix("https://")) ? ""
+            : (host.hasPrefix("//") ? "https:" + host : host)
         var urlString = normalizedHost + trimmedBase
         if let extra, !extra.isEmpty {
             if urlString.hasSuffix("?") || urlString.hasSuffix("&") {
-                urlString += extra.trimmingPrefixCharacters(["?", "&"])
+                urlString += String(extra.drop { $0 == "?" || $0 == "&" })
             } else if extra.hasPrefix("?") || extra.hasPrefix("&") {
                 urlString += extra
             } else { urlString += urlString.contains("?") ? "&\(extra)" : "?\(extra)" }
@@ -541,18 +397,9 @@ nonisolated struct LiveStreamURLInfo: Decodable {
     let extra: String?
 }
 
-nonisolated extension String {
-    fileprivate func trimmingPrefixCharacters(_ characters: Set<Character>) -> String {
-        var result = self
-        while let first = result.first, characters.contains(first) { result.removeFirst() }
-        return result
-    }
-}
-
 nonisolated extension LiveStreamURLCandidate {
     fileprivate var livePlaybackPriorityScore: Int {
-        var score = 0
-        if !isLikelyHLS { score += 10_000 }
+        var score = isLikelyHLS ? 0 : 10_000
         if formatName?.localizedCaseInsensitiveContains("fmp4") == true { score -= 600 }
         if url.isLikelyHLSManifest { score -= 500 }
         if protocolName?.localizedCaseInsensitiveContains("hls") == true { score -= 300 }
@@ -568,30 +415,11 @@ nonisolated extension LiveStreamURLCandidate {
     }
 }
 
-nonisolated extension Array where Element == LiveStreamURLCandidate {
-    fileprivate func removingDuplicateLiveURLs() -> [LiveStreamURLCandidate] {
-        var seen = Set<String>()
-        var result: [LiveStreamURLCandidate] = []
-        for candidate in self {
-            guard seen.insert(candidate.url.absoluteString).inserted else { continue }
-            result.append(candidate)
-        }
-        return result
-    }
-}
-
 nonisolated extension URL {
     fileprivate var isLikelyHLSManifest: Bool {
         pathExtension.localizedCaseInsensitiveCompare("m3u8") == .orderedSame
             || absoluteString.range(of: ".m3u8", options: .caseInsensitive) != nil
     }
-    fileprivate var isLikelyAVPlayerFile: Bool {
-        let ext = pathExtension.lowercased()
-        return ext == "mp4" || ext == "m4v" || ext == "mov"
-    }
-    fileprivate var liveStreamFormatHint: String? {
-        if isLikelyHLSManifest { return "hls" }
-        let ext = pathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ext.isEmpty ? nil : ext
-    }
+    fileprivate var isLikelyAVPlayerFile: Bool { ["mp4", "m4v", "mov"].contains(pathExtension.lowercased()) }
+    fileprivate var liveStreamFormatHint: String? { isLikelyHLSManifest ? "hls" : pathExtension.trimmedNil }
 }

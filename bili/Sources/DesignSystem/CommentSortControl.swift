@@ -1,6 +1,6 @@
 import SwiftUI
+import UIKit
 
-/// 评论区顶栏左右控件共享尺寸规范，保证任意 Dynamic Type 字号与系统版本下左右严格等高齐平。
 enum CommentHeaderMetrics {
     static let controlMinHeight: CGFloat = 40
     static let controlVerticalPadding: CGFloat = 9
@@ -9,11 +9,10 @@ enum CommentHeaderMetrics {
     static let spacing: CGFloat = 10
 }
 
-/// 评论区顶部普通样式输入触发框：显示「加入评论大军……」，点击唤起评论输入弹窗。
 struct CommentComposerTriggerButton: View {
     static let placeholder = "加入评论大军……"
     static let minHeight: CGFloat = CommentHeaderMetrics.controlMinHeight
-    var isInteractive: Bool = true
+    var isInteractive = true
     let action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -29,11 +28,10 @@ struct CommentComposerTriggerButton: View {
     }
 }
 
-/// 评论区统一顶栏：左侧普通样式评论输入框 + 右侧原生排序切换按钮。
 struct CommentHeaderBar: View {
     let selectedSort: CommentSort
-    var isInteractive: Bool = true
-    var canCompose: Bool = true
+    var isInteractive = true
+    var canCompose = true
     let onOpenCommentComposer: (() -> Void)?
     let selectSort: (CommentSort) -> Void
     var body: some View {
@@ -46,36 +44,16 @@ struct CommentHeaderBar: View {
     }
 }
 
-/// 原生 iOS 评论排序切换控件：
-/// - 轻点（`primaryAction`）：一键在「热度」与「时间」之间切换，单步直达；
-/// - 长按：弹出原生 iOS 菜单（内嵌 `Picker` 带原生勾选标记与 SF Symbol）。
-///
-/// 与左侧 `CommentComposerTriggerButton` 共用 `CommentHeaderMetrics`（最小高度 40pt、
-/// 同款垂直内边距与胶囊底色），避免不同系统字号或系统版本 `.bordered` 内边距差异造成左右不等高。
 struct CommentSortControl: View {
-    enum Style {
-        case standard
-        case compact
-    }
+    enum Style { case standard, compact }
     let selectedSort: CommentSort
-    var isInteractive: Bool = true
+    var isInteractive = true
     var style: Style = .standard
     let selectSort: (CommentSort) -> Void
     var body: some View {
         Menu {
-            Picker(
-                "评论排序",
-                selection: Binding(
-                    get: { selectedSort },
-                    set: { nextSort in
-                        guard nextSort != selectedSort else { return }
-                        selectSort(nextSort)
-                    })
-            ) {
-                ForEach(CommentSort.allCases) { sort in
-                    Label(sort.menuItemTitle, systemImage: sort.symbolName).tag(sort)
-                }
-            }
+            Picker("评论排序", selection: Binding(get: { selectedSort }, set: { if $0 != selectedSort { selectSort($0) } }))
+            { ForEach(CommentSort.allCases) { Label($0.menuItemTitle, systemImage: $0.symbolName).tag($0) } }
         } label: {
             Label {
                 Text(selectedSort.shortSortLabel).contentTransition(.numericText())
@@ -94,5 +72,153 @@ struct CommentSortControl: View {
             .selection, trigger: selectedSort
         ).accessibilityIdentifier("comments.sort").accessibilityLabel("评论排序").accessibilityValue(selectedSort.title)
             .accessibilityHint("轻点切换最热或最新评论，长按打开排序菜单")
+    }
+}
+
+private struct NavigationToolbarSearch: ViewModifier {
+    @Binding var text: String
+    @FocusState.Binding var isFocused: Bool
+    let prompt: String
+    let hasBackButton: Bool
+    let trailingButtonCount: Int
+    let onSubmit: () -> Void
+    @State private var pageWidth: CGFloat = 0
+    @State private var isEditing = false
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: { _, width in
+            pageWidth = width
+        }.toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 8) {
+                    inputField
+                    if isEditing {
+                        Button("取消") {
+                            isFocused = false
+                            UIApplication.shared.sendAction(
+                                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            text = ""
+                            isEditing = false
+                        }.buttonStyle(.plain).foregroundStyle(.primary).fixedSize().accessibilityIdentifier(
+                            "navigation.search.cancel")
+                    }
+                }.frame(idealWidth: availableWidth, maxWidth: availableWidth).background(
+                    SearchOutsideTapDismissalSource {
+                        isEditing = false
+                        isFocused = false
+                    })
+            }.sharedBackgroundVisibility(.hidden)
+        }.onDisappear {
+            isEditing = false
+            isFocused = false
+        }
+    }
+    private var availableWidth: CGFloat {
+        max(120, (pageWidth > 0 ? pageWidth : 360) - 40 - CGFloat(max(0, trailingButtonCount)) * 56)
+    }
+    private var inputField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(
+                prompt, text: $text,
+                onEditingChanged: { editing in
+                    isEditing = editing
+                    isFocused = editing
+                }
+            ).textFieldStyle(.plain).focused($isFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(.search).onSubmit(onSubmit).accessibilityIdentifier("navigation.search.field")
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).accessibilityLabel("清除搜索文字").accessibilityIdentifier("navigation.search.clear")
+            }
+        }.font(.body).padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44).biliRegularGlassEffect(
+            interactive: true, in: Capsule())
+    }
+}
+
+private struct SearchOutsideTapDismissalSource: UIViewRepresentable {
+    let onDismiss: () -> Void
+    func makeUIView(context: Context) -> SourceView {
+        let view = SourceView(frame: .zero)
+        view.onDismiss = onDismiss
+        return view
+    }
+    func updateUIView(_ view: SourceView, context: Context) { view.onDismiss = onDismiss }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: SourceView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+    static func dismantleUIView(_ view: SourceView, coordinator: ()) { view.removeRecognizer() }
+    final class SourceView: UIView, UIGestureRecognizerDelegate {
+        var onDismiss: (() -> Void)?
+        private lazy var tap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(dismissEditing))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            return tap
+        }()
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard tap.view !== window else { return }
+            removeRecognizer()
+            _ = window?.keyboardLayoutGuide
+            window?.addGestureRecognizer(tap)
+        }
+        func removeRecognizer() { tap.view?.removeGestureRecognizer(tap) }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let window, !bounds.isEmpty else { return false }
+            var ancestor: UIView? = self
+            while let view = ancestor {
+                guard !view.isHidden, view.alpha > 0 else { return false }
+                ancestor = view.superview
+            }
+            let inputFrame = convert(bounds, to: window)
+            guard let responder = firstResponder(in: window), responder is UITextField,
+                inputFrame.intersects(responder.convert(responder.bounds, to: window))
+            else { return false }
+            let point = touch.location(in: window)
+            return !inputFrame.contains(point) && !window.keyboardLayoutGuide.layoutFrame.contains(point)
+        }
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool { true }
+        @objc private func dismissEditing() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window, let responder = self.firstResponder(in: window),
+                    responder is UITextField,
+                    self.convert(self.bounds, to: window).intersects(responder.convert(responder.bounds, to: window))
+                else { return }
+                window.endEditing(true)
+                self.onDismiss?()
+            }
+        }
+        private func firstResponder(in view: UIView) -> UIView? {
+            if view.isFirstResponder { return view }
+            for child in view.subviews { if let responder = firstResponder(in: child) { return responder } }
+            return nil
+        }
+    }
+}
+
+extension View {
+    func navigationToolbarSearch(
+        text: Binding<String>, isFocused: FocusState<Bool>.Binding, prompt: String, hasBackButton: Bool = false,
+        trailingButtonCount: Int = 0, onSubmit: @escaping () -> Void = {}
+    ) -> some View {
+        modifier(
+            NavigationToolbarSearch(
+                text: text, isFocused: isFocused, prompt: prompt, hasBackButton: hasBackButton,
+                trailingButtonCount: trailingButtonCount, onSubmit: onSubmit))
     }
 }

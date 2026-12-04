@@ -3,96 +3,6 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// 直播播放器的正式视频层协调入口。
-/// SwiftUI 仍拥有直播详情内容与控件，UIKit 只托管稳定的 player surface 容器。
-struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
-    @ObservedObject var viewModel: LiveRoomViewModel
-    let playbackSession: PlaybackSession
-    let dependencies: AppDependencies
-    let usesLandscapeChrome, usesPortraitFullscreen: Bool
-    let onRequestFullscreen: (PlayerStateViewModel?) -> Void
-    let onExitFullscreen: (PlayerStateViewModel?) -> Void
-    func makeUIViewController(context _: Context) -> LiveRoomSurfaceCoordinatorViewController {
-        LiveRoomSurfaceCoordinatorViewController(
-            viewModel: viewModel, playbackSession: playbackSession, dependencies: dependencies,
-            usesLandscapeChrome: usesLandscapeChrome, usesPortraitFullscreen: usesPortraitFullscreen,
-            onRequestFullscreen: onRequestFullscreen, onExitFullscreen: onExitFullscreen)
-    }
-    func updateUIViewController(_ viewController: LiveRoomSurfaceCoordinatorViewController, context _: Context) {
-        viewController.update(
-            playbackSession: playbackSession, usesLandscapeChrome: usesLandscapeChrome,
-            usesPortraitFullscreen: usesPortraitFullscreen)
-    }
-}
-
-@MainActor final class LiveRoomSurfaceCoordinatorViewController: UIViewController {
-    private let viewModel: LiveRoomViewModel
-    private let dependencies: AppDependencies
-    private let onRequestFullscreen: (PlayerStateViewModel?) -> Void
-    private let onExitFullscreen: (PlayerStateViewModel?) -> Void
-    private let playerContainer = UIView()
-    private var playbackSession: PlaybackSession
-    private var usesLandscapeChrome, usesPortraitFullscreen: Bool
-    private lazy var surfaceController: PlayerSurfaceController = {
-        PlayerSurfaceController(
-            parentViewController: self, containerView: playerContainer,
-            makeHost: { [weak self] playerViewModel in
-                guard let self, !self.viewModel.didTransferToSystemMiniPlayer else { return nil }
-                return LiveRoomSurfaceHost(
-                    playerViewModel: playerViewModel, viewModel: self.viewModel, dependencies: self.dependencies,
-                    onRequestFullscreen: self.onRequestFullscreen, onExitFullscreen: self.onExitFullscreen)
-            })
-    }()
-    init(
-        viewModel: LiveRoomViewModel, playbackSession: PlaybackSession, dependencies: AppDependencies,
-        usesLandscapeChrome: Bool, usesPortraitFullscreen: Bool,
-        onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
-        onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void
-    ) {
-        self.viewModel = viewModel
-        self.playbackSession = playbackSession
-        self.dependencies = dependencies
-        self.usesLandscapeChrome = usesLandscapeChrome
-        self.usesPortraitFullscreen = usesPortraitFullscreen
-        self.onRequestFullscreen = onRequestFullscreen
-        self.onExitFullscreen = onExitFullscreen
-        super.init(nibName: nil, bundle: nil)
-    }
-    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .black
-        playerContainer.backgroundColor = .black
-        view.addSubview(playerContainer)
-    }
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        playerContainer.frame = view.bounds
-        bindSurface()
-    }
-    func update(playbackSession: PlaybackSession, usesLandscapeChrome: Bool, usesPortraitFullscreen: Bool) {
-        self.playbackSession = playbackSession
-        self.usesLandscapeChrome = usesLandscapeChrome
-        self.usesPortraitFullscreen = usesPortraitFullscreen
-        guard isViewLoaded else { return }
-        bindSurface()
-    }
-    private func bindSurface() {
-        viewModel.onPrepareSurfaceForMiniPlayerTransfer = { [weak self] in
-            self?.surfaceController.tearDownAndReleaseHost(lockForTransfer: true)
-        }
-        guard !viewModel.didTransferToSystemMiniPlayer else {
-            surfaceController.tearDownAndReleaseHost(lockForTransfer: true)
-            return
-        }
-        let layout = PlayerSurfaceLayout(
-            frame: playerContainer.bounds, videoAspectRatio: 16.0 / 9.0, videoGravity: .resizeAspect,
-            usesLandscapeChrome: usesLandscapeChrome, usesPortraitFullscreen: usesPortraitFullscreen,
-            isTransitioning: false)
-        surfaceController.bind(to: playbackSession, layout: layout)
-    }
-}
-
 @MainActor final class LiveRoomSurfaceHost: UIView, PlayerSurfaceHosting {
     @MainActor final class State: ObservableObject {
         @Published var playerViewModel: PlayerStateViewModel
@@ -103,13 +13,8 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
         @Published var videoAspectRatio: CGFloat = 16.0 / 9.0
         init(playerViewModel: PlayerStateViewModel) { self.playerViewModel = playerViewModel }
         func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
-            if active {
-                retainsChromeDuringBareSurfaceTransition = retainsChromeTree
-                isBareSurfaceTransitionActive = true
-            } else {
-                isBareSurfaceTransitionActive = false
-                retainsChromeDuringBareSurfaceTransition = false
-            }
+            retainsChromeDuringBareSurfaceTransition = active && retainsChromeTree
+            isBareSurfaceTransitionActive = active
         }
     }
     private let state: State
@@ -117,9 +22,6 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
     private let rotationStabilityState: LiveRotationSurfaceAlignmentState
     private let danmakuOverlayState: LiveDanmakuOverlayState
     private var videoGravity: AVLayerVideoGravity = .resizeAspect
-    // Keep the decoded video layer inside pure UIKit (`DirectUIKitPlayerSurfaceHostView`).
-    // Avoid hosting SwiftUI `VideoSurfaceView` here so PiP / PlayerStateViewModel
-    // state updates can never trigger an infinite `updateUIView -> attachSurface` loop.
     private let surfaceHostView: DirectUIKitPlayerSurfaceHostView
     private let overlayHostingController: UIHostingController<LiveRoomSurfaceRoot>
     private var cancellables = Set<AnyCancellable>()
@@ -128,8 +30,7 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
     private var rotationChromePrewarmOriginalLandscape: Bool?
     private var allowsAutomaticInlinePictureInPicture = false
     private var isTornDown = false
-    init(
-        playerViewModel: PlayerStateViewModel, viewModel: LiveRoomViewModel, dependencies: AppDependencies,
+    init(playerViewModel: PlayerStateViewModel, viewModel: LiveRoomViewModel, dependencies: AppDependencies,
         onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
         onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void, onOpenAnchorProfile: ((VideoOwner) -> Void)? = nil
     ) {
@@ -153,42 +54,34 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
             showsNativePlaybackSpeeds: false, enablesNativeSurfaceGestures: false,
             nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: !viewModel.didTransferToSystemMiniPlayer
         )
-        self.overlayHostingController = UIHostingController(
-            rootView: LiveRoomSurfaceRoot(
+        self.overlayHostingController = UIHostingController(rootView: LiveRoomSurfaceRoot(
                 state: state, danmakuOverlayState: danmakuOverlayState, viewModel: viewModel,
                 dependencies: dependencies, onRequestFullscreen: onRequestFullscreen,
                 onExitFullscreen: onExitFullscreen, onOpenAnchorProfile: onOpenAnchorProfile))
         super.init(frame: .zero)
         backgroundColor = .black
-        surfaceHostView.translatesAutoresizingMaskIntoConstraints = false
         surfaceHostView.isUserInteractionEnabled = false
         overlayHostingController.view.backgroundColor = .clear
         overlayHostingController.view.isOpaque = false
         if #available(iOS 16.4, *) { overlayHostingController.safeAreaRegions = [] }
-        overlayHostingController.view.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(surfaceHostView)
-        addSubview(overlayHostingController.view)
-        NSLayoutConstraint.activate([
-            surfaceHostView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            surfaceHostView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            surfaceHostView.topAnchor.constraint(equalTo: topAnchor),
-            surfaceHostView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            overlayHostingController.view.leadingAnchor.constraint(equalTo: leadingAnchor),
-            overlayHostingController.view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            overlayHostingController.view.topAnchor.constraint(equalTo: topAnchor),
-            overlayHostingController.view.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        Publishers.CombineLatest3(
-            dependencies.libraryStore.$pictureInPictureEnabled,
+        for subview in [surfaceHostView, overlayHostingController.view!] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(subview)
+            NSLayoutConstraint.activate([subview.leadingAnchor.constraint(equalTo: leadingAnchor),
+                subview.trailingAnchor.constraint(equalTo: trailingAnchor),
+                subview.topAnchor.constraint(equalTo: topAnchor),
+                subview.bottomAnchor.constraint(equalTo: bottomAnchor), ])
+        }
+        Publishers.CombineLatest3(dependencies.libraryStore.$pictureInPictureEnabled,
             dependencies.libraryStore.$autoPictureInPictureOnExitEnabled, viewModel.$isLiveListenModeEnabled
         ).map { ($0 || $1, $0, $2) }.removeDuplicates { $0 == $1 }.receive(on: RunLoop.main).sink {
             [weak self, weak viewModel] allowsPiPController, allowsAutomaticInline, isListenMode in
             guard let self, !self.isTornDown, viewModel?.didTransferToSystemMiniPlayer != true else { return }
             let audioOnly = isListenMode || self.state.playerViewModel.isAudioOnlyPlayback
-            let effectiveController = allowsPiPController && !audioOnly
             let effectiveInline = allowsAutomaticInline && !audioOnly
             self.allowsAutomaticInlinePictureInPicture = effectiveInline
-            self.surfaceHostView.setPictureInPictureEnabled(effectiveController, allowsAutomaticInline: effectiveInline)
+            self.surfaceHostView.setPictureInPictureEnabled(
+                allowsPiPController && !audioOnly, allowsAutomaticInline: effectiveInline)
         }.store(in: &cancellables)
         viewModel.surfaceWindowPlacementProvider = { [weak self] in
             guard let self, !self.isTornDown, let window = self.window, self.bounds.width > 16 else {
@@ -209,8 +102,8 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
         overlayHostingController.didMove(toParent: parent)
     }
     func setPlayerViewModel(_ playerViewModel: PlayerStateViewModel) {
-        guard !isTornDown, liveViewModel?.didTransferToSystemMiniPlayer != true else { return }
-        guard state.playerViewModel !== playerViewModel else { return }
+        guard !isTornDown, liveViewModel?.didTransferToSystemMiniPlayer != true,
+            state.playerViewModel !== playerViewModel else { return }
         state.playerViewModel = playerViewModel
         surfaceHostView.setPlayerViewModel(playerViewModel)
         playerViewModel.setVideoGravity(videoGravity)
@@ -218,46 +111,35 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
             allowsAutomaticInlinePictureInPicture && !playerViewModel.isAudioOnlyPlayback)
     }
     func setVideoGravity(_ gravity: AVLayerVideoGravity) {
-        guard !isTornDown, liveViewModel?.didTransferToSystemMiniPlayer != true else { return }
-        guard videoGravity != gravity else { return }
+        guard !isTornDown, liveViewModel?.didTransferToSystemMiniPlayer != true, videoGravity != gravity else { return }
         videoGravity = gravity
         surfaceHostView.setVideoGravity(gravity)
     }
     func setVideoAspectRatio(_ aspectRatio: CGFloat) {
-        guard !isTornDown else { return }
-        guard aspectRatio > 0.1, abs(state.videoAspectRatio - aspectRatio) > 0.001 else { return }
+        guard !isTornDown, aspectRatio > 0.1, abs(state.videoAspectRatio - aspectRatio) > 0.001 else { return }
         state.videoAspectRatio = aspectRatio
     }
     func setLandscape(_ landscape: Bool) {
-        guard !isTornDown else { return }
-        guard state.usesLandscapeChrome != landscape else { return }
+        guard !isTornDown, state.usesLandscapeChrome != landscape else { return }
         state.usesLandscapeChrome = landscape
     }
     func setPortraitFullscreen(_ active: Bool) {
-        guard !isTornDown else { return }
-        guard state.isPortraitFullscreen != active else { return }
+        guard !isTornDown, state.isPortraitFullscreen != active else { return }
         state.isPortraitFullscreen = active
     }
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
         guard !isTornDown else { return }
         cancelRotationChromePrewarm()
-        if active {
-            // Keeping an invisible SwiftUI tree in the compositor still costs
-            // a layout/render pass on every rotation frame. Hide it without
-            // removing it so the already-built controls remain reusable.
-            UIView.performWithoutAnimation {
-                overlayHostingController.view.isHidden = true
-                overlayHostingController.view.isUserInteractionEnabled = false
-            }
-        }
+        if active { setOverlayVisible(false) }
         state.setBareSurfaceTransitionActive(active, retainsChromeTree: retainsChromeTree)
         danmakuOverlayState.setUpdatesDeferred(active)
         rotationStabilityState.setBareSurfaceTransitionActive(active)
-        if !active {
-            UIView.performWithoutAnimation {
-                overlayHostingController.view.isHidden = false
-                overlayHostingController.view.isUserInteractionEnabled = true
-            }
+        if !active { setOverlayVisible(true) }
+    }
+    private func setOverlayVisible(_ visible: Bool) {
+        UIView.performWithoutAnimation {
+            overlayHostingController.view.isHidden = !visible
+            overlayHostingController.view.isUserInteractionEnabled = visible
         }
     }
     func tearDown() {
@@ -286,14 +168,13 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
         }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isRotationChromePrewarming, self.rotationChromePrewarmGeneration == generation else {
-                return
-            }
-            self.layoutRotationChromePrewarm()
+                return }
+            self.layoutOverlayImmediately()
             UIView.performWithoutAnimation { self.state.usesLandscapeChrome = originalLandscape }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isRotationChromePrewarming, self.rotationChromePrewarmGeneration == generation
                 else { return }
-                self.layoutRotationChromePrewarm()
+                self.layoutOverlayImmediately()
                 UIView.performWithoutAnimation {
                     self.state.setBareSurfaceTransitionActive(false, retainsChromeTree: false)
                 }
@@ -318,12 +199,10 @@ struct LiveRoomSurfaceCoordinatorView: UIViewControllerRepresentable {
             setNeedsLayout()
             layoutIfNeeded()
             surfaceHostView.refreshLayoutImmediately()
-            guard !state.isBareSurfaceTransitionActive else { return }
-            overlayHostingController.view.setNeedsLayout()
-            overlayHostingController.view.layoutIfNeeded()
+            if !state.isBareSurfaceTransitionActive { layoutOverlayImmediately() }
         }
     }
-    private func layoutRotationChromePrewarm() {
+    private func layoutOverlayImmediately() {
         overlayHostingController.view.setNeedsLayout()
         overlayHostingController.view.layoutIfNeeded()
     }
@@ -342,18 +221,15 @@ private struct LiveRoomSurfaceRoot: View {
             playerViewModel: state.playerViewModel, state: state, danmakuOverlayState: danmakuOverlayState,
             viewModel: viewModel, dependencies: dependencies, onRequestFullscreen: onRequestFullscreen,
             onExitFullscreen: onExitFullscreen, onOpenAnchorProfile: onOpenAnchorProfile
-        ).id(ObjectIdentifier(state.playerViewModel)).frame(maxWidth: .infinity, maxHeight: .infinity).background(
-            Color.clear
-        ).ignoresSafeArea().sheet(isPresented: $viewModel.isShowingLivePlaybackDiagnostics) {
-            LivePlaybackDiagnosticsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
-        }.sheet(isPresented: $viewModel.isShowingLiveDanmakuSettings) {
-            LiveDanmakuSettingsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
-        }
+        ).id(ObjectIdentifier(state.playerViewModel)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.clear).ignoresSafeArea().sheet(isPresented: $viewModel.isShowingLivePlaybackDiagnostics) {
+                LivePlaybackDiagnosticsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+            }.sheet(isPresented: $viewModel.isShowingLiveDanmakuSettings) {
+                LiveDanmakuSettingsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+            }
     }
 }
 
-/// The native video surface lives below this view. This root owns only the
-/// SwiftUI interaction, controls, loading chrome and live danmaku layers.
 private struct LiveRoomSurfaceOnlyOverlay: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -374,16 +250,13 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     @StateObject private var speedBoostModel = PlayerSpeedBoostModel()
     @StateObject private var seekPreviewBox = PlayerSeekPreviewModelBox()
     @StateObject private var playbackProgressCoordinator = PlayerPlaybackProgressCoordinator()
-    private var seekPreviewModel: PlayerSeekPreviewModel { seekPreviewBox.model }
     @StateObject private var progressReporter = PlayerPlaybackProgressReporter()
     @State private var lastPreparedScrubProgress = -1.0
     @State private var isLandscapeMoreControlsPresented = false
-    init(
-        playerViewModel: PlayerStateViewModel, state: LiveRoomSurfaceHost.State,
+    init(playerViewModel: PlayerStateViewModel, state: LiveRoomSurfaceHost.State,
         danmakuOverlayState: LiveDanmakuOverlayState, viewModel: LiveRoomViewModel, dependencies: AppDependencies,
         onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
-        onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void, onOpenAnchorProfile: ((VideoOwner) -> Void)?
-    ) {
+        onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void, onOpenAnchorProfile: ((VideoOwner) -> Void)?) {
         self.playerViewModel = playerViewModel
         self.state = state
         self.danmakuOverlayState = danmakuOverlayState
@@ -401,14 +274,12 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         let renderState = BiliPlayerViewRenderState(
             context: renderContext, verticalSizeClass: verticalSizeClass, horizontalSizeClass: horizontalSizeClass)
         let visibilityActions = renderState.visibilityActions
-        let speedActions = renderState.speedBoostActions
         let nativeActions = BiliPlayerNativeControlsActionBuilder(
             viewModel: playerViewModel, configuration: renderContext.configuration,
             visibilityActions: visibilityActions, seekPreviewModel: renderContext.seekPreviewModel,
             seekPreviewAPI: renderContext.seekPreviewAPI, seekPreviewContext: renderContext.seekPreviewContext,
             holdCurrentFrameForSeek: holdCurrentFrameForSeek, prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
-            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }
-        ).actions
+            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }).actions
         let chromeState = surfaceChromeState(context: renderContext, renderState: renderState)
         GeometryReader { proxy in
             let dynamicMetrics = PlayerNativeControlMetrics.adaptive(
@@ -423,7 +294,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                     Group {
                         BiliPlayerSurfaceGestureLayerHost(
                             content: Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity),
-                            visibilityActions: visibilityActions, speedBoostActions: speedActions,
+                            visibilityActions: visibilityActions, speedBoostActions: renderState.speedBoostActions,
                             viewModel: playerViewModel,
                             allowsDoubleTapPlaybackToggle: configuration.allowsDoubleTapPlaybackToggle,
                             seekPreviewModel: renderContext.seekPreviewModel,
@@ -431,116 +302,97 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                             seekPreviewContext: renderContext.seekPreviewContext,
                             holdCurrentFrameForSeek: holdCurrentFrameForSeek,
                             prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
-                            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }
-                        ).zIndex(1)
+                            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }).zIndex(1)
                         BiliPlayerSurfaceOverlayLayer(
                             state: chromeState, speedBoostModel: renderContext.speedBoostModel,
-                            seekPreviewModel: renderContext.seekPreviewModel
-                        ).zIndex(2)
-                        BiliPlayerControlsOverlayLayer(
-                            state: chromeState,
-                            playbackControls: AnyView(
-                                BiliPlayerNativeControlsHost(
+                            seekPreviewModel: renderContext.seekPreviewModel).zIndex(2)
+                        BiliPlayerControlsOverlayLayer(state: chromeState,
+                            playbackControls: AnyView(BiliPlayerNativeControlsHost(
                                     context: renderContext, renderState: renderState, actions: nativeActions,
                                     usesEnvironmentControlMetrics: true))
                         ).environment(\.playerNativeControlMetrics, dynamicMetrics).zIndex(3)
                         if fullscreenMode?.isLandscape == true, isLandscapeMoreControlsPresented {
                             LiveRoomLandscapeSettingsDrawerOverlay(
                                 viewModel: viewModel, drawerWidth: min(340, max(280, proxy.size.width * 0.42)),
-                                close: { isLandscapeMoreControlsPresented = false }
-                            ).zIndex(9)
+                                close: { isLandscapeMoreControlsPresented = false }).zIndex(9)
                         }
-                    }.opacity(state.isBareSurfaceTransitionActive ? 0 : 1).allowsHitTesting(
-                        !state.isBareSurfaceTransitionActive)
+                    }.opacity(state.isBareSurfaceTransitionActive ? 0 : 1)
+                        .allowsHitTesting(!state.isBareSurfaceTransitionActive)
                 }
                 if !viewModel.isLiveListenModeEnabled {
-                    LiveDanmakuOverlay(
-                        state: danmakuOverlayState, playerViewModel: playerViewModel,
+                    LiveDanmakuOverlay(state: danmakuOverlayState, playerViewModel: playerViewModel,
                         usesLandscapeChrome: state.usesLandscapeChrome,
                         isLayoutTransitioning: state.isBareSurfaceTransitionActive,
-                        videoAspectRatio: state.videoAspectRatio
-                    ).allowsHitTesting(false).zIndex(2.5)
+                        videoAspectRatio: state.videoAspectRatio).allowsHitTesting(false).zIndex(2.5)
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.clear).background {
             PlaybackDetailPlayerReadinessProbe(
                 playerViewModel: playerViewModel, context: .live(roomID: viewModel.roomID, title: viewModel.title))
-        }.environmentObject(dependencies).environmentObject(libraryStore).environment(
-            \.appThemeTintColor, libraryStore.appTintColor
-        ).environment(\.playerNativeControlMetrics, renderState.controlMetrics).biliPlayerLifecycle(
-            isFullscreenActive: configuration.isFullscreenActive, presentation: configuration.presentation,
-            isLayoutTransitioning: configuration.isLayoutTransitioning,
-            isSecondaryControlsPresented: configuration.isSecondaryControlsPresented,
-            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController
-                && !viewModel.isLiveListenModeEnabled, actions: context.lifecycleActions
-        ).onChange(of: state.isBareSurfaceTransitionActive) { _, isActive in
-            if isActive {
-                isLandscapeMoreControlsPresented = false
-                playbackControlsVisibility.cancelAutoHide()
+        }.environmentObject(dependencies).environmentObject(libraryStore)
+            .environment(\.appThemeTintColor, libraryStore.appTintColor)
+            .environment(\.playerNativeControlMetrics, renderState.controlMetrics).biliPlayerLifecycle(
+                isFullscreenActive: configuration.isFullscreenActive, presentation: configuration.presentation,
+                isLayoutTransitioning: configuration.isLayoutTransitioning,
+                isSecondaryControlsPresented: configuration.isSecondaryControlsPresented,
+                isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController
+                    && !viewModel.isLiveListenModeEnabled, actions: context.lifecycleActions)
+            .onChange(of: state.isBareSurfaceTransitionActive) { _, isActive in
+                if isActive {
+                    isLandscapeMoreControlsPresented = false
+                    playbackControlsVisibility.cancelAutoHide()
+                }
+            }.onChange(of: fullscreenMode?.isLandscape != true) { _, isExited in
+                if isExited { isLandscapeMoreControlsPresented = false }
+            }.onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
+                if isUserSeeking {
+                    holdCurrentFrameForSeek()
+                } else {
+                    seekTransitionSnapshotModel.releaseForSeekTransition(
+                        isReadyForReveal: { playerViewModel.isSeekRecoverySnapshotReadyForReveal() },
+                        onReleased: { playerViewModel.finishUserSeekVisualReveal() })
+                }
             }
-        }.onChange(of: fullscreenMode?.isLandscape != true) { _, isExited in
-            if isExited { isLandscapeMoreControlsPresented = false }
-        }.onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
-            updateSeekTransitionSnapshot(isUserSeeking: isUserSeeking)
-        }
     }
     private var fullscreenMode: PlayerFullscreenMode? {
         if state.isPortraitFullscreen { return .portrait }
-        if state.usesLandscapeChrome { return .landscape(.landscapeRight) }
-        return nil
+        return state.usesLandscapeChrome ? .landscape(.landscapeRight) : nil
     }
-    private var supportsFullscreen: Bool {
-        LiveRoomVideoDetailLayoutPolicy.supportsFullscreen(videoAspectRatio: state.videoAspectRatio)
-    }
-    private var usesPortraitRoomControls: Bool { fullscreenMode == nil && onOpenAnchorProfile != nil }
     private var keepsChromeMounted: Bool {
         !state.isBareSurfaceTransitionActive || state.retainsChromeDuringBareSurfaceTransition
     }
+    private func openPlaybackSettings() {
+        playbackControlsVisibility.cancelAutoHide()
+        if fullscreenMode?.isLandscape == true {
+            isLandscapeMoreControlsPresented = true
+        } else { viewModel.isShowingPortraitPlaybackSettings = true }
+    }
     private var configuration: BiliPlayerViewConfiguration {
-        BiliPlayerViewOptions(
+        let supportsFullscreen = LiveRoomVideoDetailLayoutPolicy.supportsFullscreen(
+            videoAspectRatio: state.videoAspectRatio)
+        let usesPortraitRoomControls = fullscreenMode == nil && onOpenAnchorProfile != nil
+        let leading: AnyView? = keepsChromeMounted
+            ? AnyView(LiveRoomLeadingMediaControlsGroup(viewModel: viewModel, isFullscreen: fullscreenMode != nil)) : nil
+        let trailing: AnyView? = keepsChromeMounted
+            ? AnyView(LiveRoomTrailingControlsGroup(
+                viewModel: viewModel, isFullscreen: fullscreenMode != nil, onOpenMoreControls: openPlaybackSettings)) : nil
+        let requestFS: (() -> Void)? = (supportsFullscreen && !viewModel.isLiveListenModeEnabled)
+            ? { onRequestFullscreen(playerViewModel) } : nil
+        let showSettings: (() -> Void)? = usesPortraitRoomControls ? nil : { openPlaybackSettings() }
+        let isSecondary = viewModel.isShowingPortraitPlaybackSettings || isLandscapeMoreControlsPresented
+        return BiliPlayerViewOptions(
             presentation: fullscreenMode == nil ? .embedded : .fullScreen, showsNavigationChrome: false,
             showsPlaybackControls: keepsChromeMounted, allowsDoubleTapPlaybackToggle: true,
             showsStartupLoadingIndicator: keepsChromeMounted, pausesOnDisappear: false,
-            controlsLeadingAccessory: keepsChromeMounted
-                ? AnyView(LiveRoomLeadingMediaControlsGroup(viewModel: viewModel, isFullscreen: fullscreenMode != nil))
-                : nil,
-            controlsAccessory: keepsChromeMounted
-                ? AnyView(
-                    LiveRoomTrailingControlsGroup(
-                        viewModel: viewModel, isFullscreen: fullscreenMode != nil,
-                        onOpenMoreControls: {
-                            playbackControlsVisibility.cancelAutoHide()
-                            if fullscreenMode?.isLandscape == true {
-                                isLandscapeMoreControlsPresented = true
-                            } else { viewModel.isShowingPortraitPlaybackSettings = true }
-                        })) : nil, controlsCenterAccessory: nil, showsMoreControls: false, controlLayout: .livePiliPod,
-            moreControlsContent: AnyView(LivePlayerMoreControlsContent(viewModel: viewModel)),
-            replacesStandardMoreControls: true, controlsBottomLift: 0, controlsHorizontalInset: 0,
-            isDanmakuEnabled: viewModel.isDanmakuEnabled,
-            onShowDanmakuSettings: usesPortraitRoomControls
-                ? nil
-                : {
-                    playbackControlsVisibility.cancelAutoHide()
-                    if fullscreenMode?.isLandscape == true {
-                        isLandscapeMoreControlsPresented = true
-                    } else { viewModel.isShowingPortraitPlaybackSettings = true }
-                },
-            isSecondaryControlsPresented: viewModel.isShowingPortraitPlaybackSettings
-                || isLandscapeMoreControlsPresented, keepsPlayerSurfaceStable: true, fullscreenMode: fullscreenMode,
+            controlsLeadingAccessory: leading, controlsAccessory: trailing,
+            showsMoreControls: false, controlLayout: .livePiliPod,
+            replacesStandardMoreControls: true, controlsBottomLift: 0,
+            controlsHorizontalInset: 0, isDanmakuEnabled: viewModel.isDanmakuEnabled,
+            onShowDanmakuSettings: showSettings,
+            isSecondaryControlsPresented: isSecondary, keepsPlayerSurfaceStable: true, fullscreenMode: fullscreenMode,
             isLayoutTransitioning: state.isBareSurfaceTransitionActive, usesLiveSurfaceDuringLayoutTransition: true,
             disablesSurfaceImplicitLayoutAnimations: true, showsRotationTransitionSnapshot: false,
-            onRequestFullscreen: (supportsFullscreen && !viewModel.isLiveListenModeEnabled)
-                ? { onRequestFullscreen(playerViewModel) } : nil,
-            onExitFullscreen: { onExitFullscreen(playerViewModel) }
-        ).configuration()
-    }
-    private var fullscreenAnchorMenu: AnyView? {
-        guard keepsChromeMounted, fullscreenMode != nil else { return nil }
-        return AnyView(LiveRoomFullscreenStatusBarView(viewModel: viewModel, onOpenAnchorProfile: onOpenAnchorProfile))
-    }
-    private var liveControlsAccessory: AnyView {
-        if usesPortraitRoomControls { return AnyView(LiveRoomPortraitPlaybackSettingsButton(viewModel: viewModel)) }
-        return AnyView(LivePlayerSimpleLiveAccessory(viewModel: viewModel))
+            onRequestFullscreen: requestFS, onExitFullscreen: { onExitFullscreen(playerViewModel) })
     }
     private var runtimeContext: BiliPlayerViewRuntimeContext {
         BiliPlayerViewRuntimeContextBuilder(
@@ -549,19 +401,19 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             rotationTransitionSnapshotModel: rotationTransitionSnapshotModel,
             seekTransitionSnapshotModel: seekTransitionSnapshotModel,
             appBackgroundRecoverySnapshotModel: appBackgroundRecoverySnapshotModel, speedBoostModel: speedBoostModel,
-            seekPreviewModel: seekPreviewModel, playbackProgressCoordinator: playbackProgressCoordinator,
+            seekPreviewModel: seekPreviewBox.model, playbackProgressCoordinator: playbackProgressCoordinator,
             progressReporter: progressReporter, historyVideo: nil, historyCID: nil, historyDuration: nil,
-            configuration: configuration,
-            isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController
+            configuration: configuration, isPictureInPictureEnabled: libraryStore.allowsPictureInPictureController
                 && !viewModel.isLiveListenModeEnabled, videoGravity: .resizeAspect,
             holdCurrentFrameForSeek: holdCurrentFrameForSeek, prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
-            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }
-        ).context
+            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }).context
     }
     private func surfaceChromeState(context: BiliPlayerViewRenderContext, renderState: BiliPlayerViewRenderState)
-        -> BiliPlayerSurfaceChromeState
-    {
-        BiliPlayerSurfaceChromeState(
+        -> BiliPlayerSurfaceChromeState {
+        let topCenter = (keepsChromeMounted && fullscreenMode != nil)
+            ? AnyView(LiveRoomFullscreenStatusBarView(viewModel: viewModel, onOpenAnchorProfile: onOpenAnchorProfile))
+            : nil
+        return BiliPlayerSurfaceChromeState(
             presentation: context.configuration.presentation, surfaceOverlay: nil, rotationSnapshot: nil,
             seekSnapshot: seekTransitionSnapshotModel.snapshot,
             appBackgroundRecoverySnapshot: appBackgroundRecoverySnapshotModel.snapshot, rotationFallbackCoverURL: nil,
@@ -577,7 +429,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             playbackControlsOpacity: playbackControlsVisibility.opacity,
             playbackControlsAllowsHitTesting: playbackControlsVisibility.acceptsHitTesting,
             topLeadingControlsAccessory: context.configuration.topLeadingControlsAccessory,
-            topCenterControlsAccessory: fullscreenAnchorMenu, topTrailingControlsAccessory: nil,
+            topCenterControlsAccessory: topCenter, topTrailingControlsAccessory: nil,
             isFullscreenActive: context.configuration.isFullscreenActive,
             controlsBottomLift: context.configuration.controlsBottomLift,
             controlsHorizontalInset: context.configuration.controlsHorizontalInset, contentInsets: EdgeInsets(),
@@ -590,19 +442,9 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         configuration.onPrepareForUserSeek?(clampedProgress)
     }
     private func holdCurrentFrameForSeek() {
-        seekTransitionSnapshotModel.hold(
-            hasPresentedPlayback: surfaceState.hasPresentedPlayback,
+        seekTransitionSnapshotModel.hold(hasPresentedPlayback: surfaceState.hasPresentedPlayback,
             surfaceLayoutGeneration: playerViewModel.surfaceLayoutGeneration
         ) { playerViewModel.makePlaybackTransitionSnapshot() }
-    }
-    private func updateSeekTransitionSnapshot(isUserSeeking: Bool) {
-        if isUserSeeking {
-            holdCurrentFrameForSeek()
-        } else {
-            seekTransitionSnapshotModel.releaseForSeekTransition(
-                isReadyForReveal: { playerViewModel.isSeekRecoverySnapshotReadyForReveal() },
-                onReleased: { playerViewModel.finishUserSeekVisualReveal() })
-        }
     }
 }
 
@@ -612,6 +454,7 @@ private struct LiveListenArtworkLayer: View {
         GeometryReader { proxy in
             let isCompactHeight = proxy.size.height < 260
             let coverSide = min(max(proxy.size.height * (isCompactHeight ? 0.56 : 0.44), 76), 148)
+            let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             ZStack {
                 LinearGradient(
                     colors: [Color(red: 0.08, green: 0.09, blue: 0.13), Color(red: 0.04, green: 0.05, blue: 0.08)],
@@ -625,28 +468,20 @@ private struct LiveListenArtworkLayer: View {
                 }
                 Color.black.opacity(0.42)
                 VStack(spacing: isCompactHeight ? 8 : 12) {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.08)).frame(
-                        width: coverSide, height: coverSide
-                    ).overlay {
-                        CachedRemoteImage(
-                            url: viewModel.displayCoverImageURL,
+                    cardShape.fill(Color.white.opacity(0.08)).frame(width: coverSide, height: coverSide).overlay {
+                        CachedRemoteImage(url: viewModel.displayCoverImageURL,
                             fallbackURL: viewModel.anchorFace.flatMap { URL(string: $0) }, targetPixelSize: 420,
-                            animatesAppearance: false
-                        ) { image in
+                            animatesAppearance: false) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
                             Image(systemName: "headphones").font(.system(size: coverSide * 0.34, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.8))
-                        }.frame(width: coverSide, height: coverSide).clipShape(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }.overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(
-                            Color.white.opacity(0.18), lineWidth: 0.75)
-                    }.shadow(color: .black.opacity(0.35), radius: 14, y: 8)
-                    Label(viewModel.isSwitchingLiveListenMode ? "切换音频流中..." : "听直播中", systemImage: "headphones").font(
-                        .caption.weight(.semibold)
-                    ).foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 4).background(
-                        Color.white.opacity(0.16), in: Capsule())
+                        }.frame(width: coverSide, height: coverSide).clipShape(cardShape)
+                    }.overlay { cardShape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75) }
+                        .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+                    Label(viewModel.isSwitchingLiveListenMode ? "切换音频流中..." : "听直播中", systemImage: "headphones")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 10)
+                        .padding(.vertical, 4).background(Color.white.opacity(0.16), in: Capsule())
                     if !isCompactHeight {
                         VStack(spacing: 3) {
                             Text(viewModel.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)

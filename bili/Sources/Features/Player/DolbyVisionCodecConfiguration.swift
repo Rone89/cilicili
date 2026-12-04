@@ -15,80 +15,58 @@ nonisolated struct VideoColorInformation: Codable, Equatable, Sendable {
     let fullRangeFlag: Bool?
     nonisolated var hlsVideoRangeAttribute: String? {
         switch transferCharacteristics {
-        case 16: return "PQ"
-        case 18: return "HLG"
-        default: return nil
+        case 16: "PQ"
+        case 18: "HLG"
+        default: nil
         }
     }
     nonisolated var diagnosticSummary: String {
-        var parts = [
-            colorType, "primaries=\(colorPrimaries)", "transfer=\(transferCharacteristics)",
-            "matrix=\(matrixCoefficients)",
-        ]
+        var parts = [colorType, "primaries=\(colorPrimaries)", "transfer=\(transferCharacteristics)",
+            "matrix=\(matrixCoefficients)", ]
         if let fullRangeFlag { parts.append(fullRangeFlag ? "full" : "limited") }
         return parts.joined(separator: " ")
     }
 }
 
-nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
+nonisolated struct DolbyVisionCodecConfiguration: Codable, Equatable, Sendable {
     let boxType: String
     let profile, level: Int
     let rpuPresent, enhancementLayerPresent, baseLayerPresent: Bool
     let baseLayerSignalCompatibilityID: Int
     nonisolated static func parse(from initializationData: Data?) -> DolbyVisionCodecConfiguration? {
-        guard let initializationData, !initializationData.isEmpty else { return nil }
+        guard let initializationData, initializationData.count >= 12 else { return nil }
         let bytes = [UInt8](initializationData)
-        guard bytes.count >= 12 else { return nil }
         for offset in 0...(bytes.count - 12) {
             guard let boxType = dolbyVisionBoxType(in: bytes, at: offset + 4),
-                let payloadRange = payloadRange(in: bytes, boxOffset: offset)
-            else { continue }
-            let payload = Array(bytes[payloadRange])
-            if let configuration = parseRecord(payload, boxType: boxType) { return configuration }
+                let payloadRange = payloadRange(in: bytes, boxOffset: offset),
+                let configuration = parseRecord(Array(bytes[payloadRange]), boxType: boxType) else { continue }
+            return configuration
         }
         return nil
     }
     nonisolated var decoderCodecString: String { "\(codecPrefix).\(Self.twoDigit(profile)).\(Self.twoDigit(level))" }
     nonisolated func hlsAdvertisedCodec(baseLayerCodec: String) -> String {
-        guard advertisesBaseLayerCodecForHLS(baseLayerCodec: baseLayerCodec) else { return decoderCodecString }
-        return Self.hlsBaseLayerCodec(baseLayerCodec)
+        advertisesBaseLayerCodecForHLS(baseLayerCodec: baseLayerCodec)
+            ? Self.hlsBaseLayerCodec(baseLayerCodec) : decoderCodecString
     }
     nonisolated func normalizedInitializationDataForHLS(_ initializationData: Data?)
-        -> DolbyVisionInitializationNormalization
-    {
-        guard let initializationData, !initializationData.isEmpty else {
-            return DolbyVisionInitializationNormalization(
-                data: initializationData, originalSampleEntryType: nil, hlsSampleEntryType: nil, hlsBaseLayerCodec: nil)
-        }
-        let hlsBaseLayerCodec = usesBaseLayerCodecForHLS ? Self.hevcCodecString(from: initializationData) : nil
-        var bytes = [UInt8](initializationData)
-        guard let sampleEntryTypeOffset = Self.sampleEntryTypeOffset(in: bytes),
-            let originalType = Self.string(in: bytes, at: sampleEntryTypeOffset),
-            let hlsType = hlsSampleEntryType(for: originalType)
-        else {
-            return DolbyVisionInitializationNormalization(
-                data: initializationData, originalSampleEntryType: Self.sampleEntryType(in: initializationData),
-                hlsSampleEntryType: nil, hlsBaseLayerCodec: hlsBaseLayerCodec)
-        }
-        if hlsType != originalType {
-            bytes.replaceSubrange(sampleEntryTypeOffset..<(sampleEntryTypeOffset + 4), with: Array(hlsType.utf8))
-        }
-        // 统一移除 Profile 8/10 兼容基层的杜比配置盒，避免 AVPlayer 因 B 站非标准元数据触发过曝。
-        if usesBaseLayerCodecForHLS { bytes = Self.removingDolbyVisionConfigurationBoxes(from: bytes) }
-        if usesHLGCompatibleBaseLayer { bytes = Self.addingHLGColorInformationIfMissing(to: bytes) }
-        return DolbyVisionInitializationNormalization(
-            data: Data(bytes), originalSampleEntryType: originalType, hlsSampleEntryType: hlsType,
-            hlsBaseLayerCodec: hlsBaseLayerCodec)
+        -> DolbyVisionInitializationNormalization {
+        Self.normalizeInitializationData(initializationData,
+            includeBaseLayerCodec: usesBaseLayerCodecForHLS, resolveHLSSampleEntryType: { hlsSampleEntryType(for: $0) },
+            mutateBytes: { bytes in
+                if usesBaseLayerCodecForHLS { bytes = Self.removingDolbyVisionConfigurationBoxes(from: bytes) }
+                if usesHLGCompatibleBaseLayer {
+                    bytes = Self.addingColorInformationIfMissing(to: bytes, transferCharacteristics: 18)
+                }
+            })
     }
     nonisolated static func sampleEntryType(in initializationData: Data?) -> String? {
         guard let initializationData, !initializationData.isEmpty else { return nil }
         let bytes = [UInt8](initializationData)
-        guard let offset = sampleEntryTypeOffset(in: bytes) else { return nil }
-        return string(in: bytes, at: offset)
+        return sampleEntryTypeOffset(in: bytes).flatMap { string(in: bytes, at: $0) }
     }
     nonisolated var supplementalCodecString: String {
-        guard let brand = hlsCompatibilityBrand else { return decoderCodecString }
-        return "\(decoderCodecString)/\(brand)"
+        hlsCompatibilityBrand.map { "\(decoderCodecString)/\($0)" } ?? decoderCodecString
     }
     nonisolated static func hlsCompatibleBaseLayerCodec(from codec: String) -> String {
         hlsCompatibleHEVCCodec(from: codec, initializationData: nil)
@@ -97,23 +75,33 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         if let codecFromInitialization = hevcCodecString(from: initializationData) { return codecFromInitialization }
         let baseLayerCodec = hlsBaseLayerCodec(codec)
         guard !baseLayerCodec.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            !isDolbyVisionCodec(baseLayerCodec)
-        else { return fallbackHLSBaseLayerCodec }
+            !isDolbyVisionCodec(baseLayerCodec) else { return fallbackHLSBaseLayerCodec }
         return baseLayerCodec
     }
     nonisolated static func normalizedHEVCInitializationDataForHLS(
         _ initializationData: Data?, dynamicRange: BiliVideoDynamicRange? = nil
     ) -> DolbyVisionInitializationNormalization {
+        normalizeInitializationData(initializationData,
+            includeBaseLayerCodec: true, resolveHLSSampleEntryType: { hlsHEVCSampleEntryType(for: $0) },
+            mutateBytes: { bytes in
+                if let transferCharacteristics = hdrColorTransferCharacteristics(for: dynamicRange) {
+                    bytes = addingColorInformationIfMissing(to: bytes, transferCharacteristics: transferCharacteristics)
+                }
+            })
+    }
+    private nonisolated static func normalizeInitializationData(
+        _ initializationData: Data?, includeBaseLayerCodec: Bool,
+        resolveHLSSampleEntryType: (String) -> String?, mutateBytes: (inout [UInt8]) -> Void
+    ) -> DolbyVisionInitializationNormalization {
         guard let initializationData, !initializationData.isEmpty else {
             return DolbyVisionInitializationNormalization(
                 data: initializationData, originalSampleEntryType: nil, hlsSampleEntryType: nil, hlsBaseLayerCodec: nil)
         }
-        let hlsBaseLayerCodec = hevcCodecString(from: initializationData)
+        let hlsBaseLayerCodec = includeBaseLayerCodec ? hevcCodecString(from: initializationData) : nil
         var bytes = [UInt8](initializationData)
         guard let sampleEntryTypeOffset = sampleEntryTypeOffset(in: bytes),
             let originalType = string(in: bytes, at: sampleEntryTypeOffset),
-            let hlsType = hlsHEVCSampleEntryType(for: originalType)
-        else {
+            let hlsType = resolveHLSSampleEntryType(originalType) else {
             return DolbyVisionInitializationNormalization(
                 data: initializationData, originalSampleEntryType: sampleEntryType(in: initializationData),
                 hlsSampleEntryType: nil, hlsBaseLayerCodec: hlsBaseLayerCodec)
@@ -121,20 +109,16 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         if hlsType != originalType {
             bytes.replaceSubrange(sampleEntryTypeOffset..<(sampleEntryTypeOffset + 4), with: Array(hlsType.utf8))
         }
-        // HDR10 / HLG 的 colr 若在源 init 段缺失，补齐 BT.2020 + PQ/HLG 颜色信息，
-        // 让 AVPlayer 在初始化时就能识别动态范围，而不是退化成 SDR 渲染。
-        if let transferCharacteristics = hdrColorTransferCharacteristics(for: dynamicRange) {
-            bytes = addingColorInformationIfMissing(to: bytes, transferCharacteristics: transferCharacteristics)
-        }
+        mutateBytes(&bytes)
         return DolbyVisionInitializationNormalization(
             data: Data(bytes), originalSampleEntryType: originalType, hlsSampleEntryType: hlsType,
             hlsBaseLayerCodec: hlsBaseLayerCodec)
     }
     nonisolated static func hdrColorTransferCharacteristics(for dynamicRange: BiliVideoDynamicRange?) -> UInt16? {
         switch dynamicRange {
-        case .hdr10: return 16
-        case .hlg: return 18
-        default: return nil
+        case .hdr10: 16
+        case .hlg: 18
+        default: nil
         }
     }
     nonisolated static func hevcCodecString(from initializationData: Data?) -> String? {
@@ -150,31 +134,21 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         let compatibilityFlags = hlsProfileCompatibilityFlags(fromHEVCRecordFlags: readUInt32(in: payload, at: 2))
         let levelIDC = Int(payload[12])
         guard profileIDC > 0, levelIDC > 0 else { return nil }
-        let profileSpacePrefix: String
-        switch profileSpace {
-        case 1: profileSpacePrefix = "A"
-        case 2: profileSpacePrefix = "B"
-        case 3: profileSpacePrefix = "C"
-        default: profileSpacePrefix = ""
-        }
+        let profileSpacePrefix = ["", "A", "B", "C"][min(max(profileSpace, 0), 3)]
         var constraintBytes = Array(payload[6..<12])
         while constraintBytes.last == 0 { constraintBytes.removeLast() }
-        var components = [
-            "hvc1", "\(profileSpacePrefix)\(profileIDC)", String(compatibilityFlags, radix: 16, uppercase: true),
-            "\(tierFlag ? "H" : "L")\(levelIDC)",
-        ]
-        components.append(contentsOf: constraintBytes.map { String(format: "%02X", $0) })
+        let components = [
+                "hvc1", "\(profileSpacePrefix)\(profileIDC)", String(compatibilityFlags, radix: 16, uppercase: true),
+                "\(tierFlag ? "H" : "L")\(levelIDC)", ] + constraintBytes.map { String(format: "%02X", $0) }
         return components.joined(separator: ".")
     }
     nonisolated static func videoColorInformation(from initializationData: Data?) -> VideoColorInformation? {
-        guard let initializationData, !initializationData.isEmpty else { return nil }
+        guard let initializationData, initializationData.count >= 18 else { return nil }
         let bytes = [UInt8](initializationData)
-        guard bytes.count >= 18 else { return nil }
         for offset in 0...(bytes.count - 12) {
             guard string(in: bytes, at: offset + 4) == "colr",
                 let payloadRange = payloadRange(in: bytes, boxOffset: offset),
-                let information = videoColorInformation(in: bytes, payloadRange: payloadRange)
-            else { continue }
+                let information = videoColorInformation(in: bytes, payloadRange: payloadRange) else { continue }
             return information
         }
         return nil
@@ -183,17 +157,12 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         profile == 8 || (profile == 10 && baseLayerSignalCompatibilityID != 0)
     }
     nonisolated func advertisesBaseLayerCodecForHLS(baseLayerCodec: String) -> Bool {
-        guard usesBaseLayerCodecForHLS else { return false }
-        return !Self.isDolbyVisionCodec(baseLayerCodec)
+        usesBaseLayerCodecForHLS && !Self.isDolbyVisionCodec(baseLayerCodec)
     }
-    nonisolated var hlsVideoRangeAttribute: String {
-        switch baseLayerSignalCompatibilityID {
-        case 4: return "HLG"
-        default: return "PQ"
-        }
-    }
+    nonisolated var hlsVideoRangeAttribute: String { baseLayerSignalCompatibilityID == 4 ? "HLG" : "PQ" }
     nonisolated private var codecPrefix: String { boxType == "dvwC" ? "dav1" : "dvh1" }
     nonisolated private static let fallbackHLSBaseLayerCodec = "hvc1.1.6.L120.B0"
+    nonisolated private var usesHLGCompatibleBaseLayer: Bool { profile == 8 && baseLayerSignalCompatibilityID == 4 }
     nonisolated private static func hlsBaseLayerCodec(_ codec: String) -> String {
         let trimmed = codec.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return codec }
@@ -207,24 +176,20 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
             || lowercased.hasPrefix("dvhe.")
     }
     nonisolated private func hlsSampleEntryType(for originalType: String) -> String? {
-        switch originalType {
-        case "hev1", "hvc1", "dvhe", "dvh1": return usesBaseLayerCodecForHLS ? "hvc1" : "dvh1"
-        default: return nil
-        }
+        Self.hlsHEVCSampleEntryType(for: originalType) == nil ? nil : (usesBaseLayerCodecForHLS ? "hvc1" : "dvh1")
     }
-    nonisolated private var usesHLGCompatibleBaseLayer: Bool { profile == 8 && baseLayerSignalCompatibilityID == 4 }
     nonisolated private static func hlsHEVCSampleEntryType(for originalType: String) -> String? {
         switch originalType {
-        case "hev1", "hvc1", "dvhe", "dvh1": return "hvc1"
-        default: return nil
+        case "hev1", "hvc1", "dvhe", "dvh1": "hvc1"
+        default: nil
         }
     }
     nonisolated private var hlsCompatibilityBrand: String? {
         switch baseLayerSignalCompatibilityID {
-        case 1: return "db1p"
-        case 2: return "db2g"
-        case 4: return "db4h"
-        default: return nil
+        case 1: "db1p"
+        case 2: "db2g"
+        case 4: "db4h"
+        default: nil
         }
     }
     nonisolated private static func parseRecord(_ payload: [UInt8], boxType: String) -> DolbyVisionCodecConfiguration? {
@@ -238,234 +203,136 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
             baseLayerSignalCompatibilityID: payload.count >= 5 ? Int(payload[4] >> 4) : 0)
     }
     nonisolated private static func dolbyVisionBoxType(in bytes: [UInt8], at offset: Int) -> String? {
-        guard offset >= 0, offset + 4 <= bytes.count else { return nil }
-        let type = String(bytes: bytes[offset..<(offset + 4)], encoding: .ascii)
+        guard let type = string(in: bytes, at: offset) else { return nil }
         return type == "dvcC" || type == "dvvC" || type == "dvwC" ? type : nil
     }
     nonisolated private static func removingDolbyVisionConfigurationBoxes(from bytes: [UInt8]) -> [UInt8] {
-        guard let result = rebuiltBoxesRemovingDolbyVisionConfiguration(in: bytes, range: 0..<bytes.count),
-            result.removed
-        else { return bytes }
+        guard let result = rewriteBoxes(in: bytes, range: 0..<bytes.count, stopsAfterFirstSampleEntryChange: false,
+                shouldRemoveBox: { dolbyVisionBoxType(in: bytes, at: $0 + 4) != nil },
+                rewriteVisualSampleEntryChildren: { childRange in
+                    rewriteBoxes(in: bytes, range: childRange, stopsAfterFirstSampleEntryChange: false,
+                        shouldRemoveBox: { dolbyVisionBoxType(in: bytes, at: $0 + 4) != nil },
+                        rewriteVisualSampleEntryChildren: nil)
+                }), result.changed else { return bytes }
         return result.bytes
     }
-    nonisolated private static func addingHLGColorInformationIfMissing(to bytes: [UInt8]) -> [UInt8] {
-        addingColorInformationIfMissing(to: bytes, transferCharacteristics: 18)
-    }
-    nonisolated private static func addingColorInformationIfMissing(to bytes: [UInt8], transferCharacteristics: UInt16)
-        -> [UInt8]
-    {
-        guard videoColorInformation(from: Data(bytes)) == nil,
-            let result = rebuiltBoxesAddingColorInformation(
-                in: bytes, range: 0..<bytes.count, transferCharacteristics: transferCharacteristics), result.added
-        else { return bytes }
+    nonisolated private static func addingColorInformationIfMissing(to bytes: [UInt8], transferCharacteristics: UInt16
+    ) -> [UInt8] {
+        guard videoColorInformation(from: Data(bytes)) == nil, let result = rewriteBoxes(
+                in: bytes, range: 0..<bytes.count, stopsAfterFirstSampleEntryChange: true,
+                shouldRemoveBox: { _ in false }, rewriteVisualSampleEntryChildren: { childRange in
+                    guard !containsBox("colr", in: bytes, range: childRange) else { return nil }
+                    return (Array(bytes[childRange])
+                        + colorInformationBox(transferCharacteristics: transferCharacteristics), true)
+                }), result.changed else { return bytes }
         return result.bytes
     }
-    nonisolated private static func rebuiltBoxesRemovingDolbyVisionConfiguration(in bytes: [UInt8], range: Range<Int>)
-        -> (bytes: [UInt8], removed: Bool)?
-    {
+    nonisolated private static func rewriteBoxes(
+        in bytes: [UInt8], range: Range<Int>, stopsAfterFirstSampleEntryChange: Bool, shouldRemoveBox: (Int) -> Bool,
+        rewriteVisualSampleEntryChildren: ((Range<Int>) -> (bytes: [UInt8], changed: Bool)?)?
+    ) -> (bytes: [UInt8], changed: Bool)? {
         var output = [UInt8]()
-        var removed = false
+        var changed = false
         var offset = range.lowerBound
         while offset < range.upperBound {
             guard let box = boxInfo(in: bytes, at: offset, upperBound: range.upperBound) else { return nil }
-            if dolbyVisionBoxType(in: bytes, at: offset + 4) != nil {
-                removed = true
+            if shouldRemoveBox(offset) {
+                changed = true
                 offset = box.boxRange.upperBound
                 continue
             }
-            let rebuiltBox: [UInt8]
-            let didRemoveInBox: Bool
-            if box.type == "stsd" {
-                guard
-                    let rebuilt = rebuiltSTSDRemovingDolbyVisionConfiguration(in: bytes, payloadRange: box.payloadRange)
-                else { return nil }
-                rebuiltBox = makeBox(box.type, payload: rebuilt.bytes)
-                didRemoveInBox = rebuilt.removed
+            if box.type == "stsd", let rewriteVisualSampleEntryChildren {
+                guard let rebuilt = rewriteSTSD(in: bytes, payloadRange: box.payloadRange,
+                        stopsAfterFirstChange: stopsAfterFirstSampleEntryChange,
+                        rewriteVisualSampleEntryChildren: rewriteVisualSampleEntryChildren) else { return nil }
+                output += makeBox(box.type, payload: rebuilt.bytes)
+                changed = changed || rebuilt.changed
             } else if isContainerBox(box.type) {
-                guard let rebuilt = rebuiltBoxesRemovingDolbyVisionConfiguration(in: bytes, range: box.payloadRange)
-                else { return nil }
-                rebuiltBox = makeBox(box.type, payload: rebuilt.bytes)
-                didRemoveInBox = rebuilt.removed
-            } else {
-                rebuiltBox = Array(bytes[box.boxRange])
-                didRemoveInBox = false
-            }
-            output += rebuiltBox
-            removed = removed || didRemoveInBox
+                guard let rebuilt = rewriteBoxes(in: bytes, range: box.payloadRange,
+                        stopsAfterFirstSampleEntryChange: stopsAfterFirstSampleEntryChange,
+                        shouldRemoveBox: shouldRemoveBox,
+                        rewriteVisualSampleEntryChildren: rewriteVisualSampleEntryChildren) else { return nil }
+                output += makeBox(box.type, payload: rebuilt.bytes)
+                changed = changed || rebuilt.changed
+            } else { output += Array(bytes[box.boxRange]) }
             offset = box.boxRange.upperBound
         }
-        return (output, removed)
+        return (output, changed)
     }
-    nonisolated private static func rebuiltSTSDRemovingDolbyVisionConfiguration(
-        in bytes: [UInt8], payloadRange: Range<Int>
-    ) -> (bytes: [UInt8], removed: Bool)? {
+    nonisolated private static func rewriteSTSD(
+        in bytes: [UInt8], payloadRange: Range<Int>, stopsAfterFirstChange: Bool,
+        rewriteVisualSampleEntryChildren: (Range<Int>) -> (bytes: [UInt8], changed: Bool)?
+    ) -> (bytes: [UInt8], changed: Bool)? {
         guard payloadRange.lowerBound + 8 <= payloadRange.upperBound else { return nil }
         var output = Array(bytes[payloadRange.lowerBound..<(payloadRange.lowerBound + 8)])
         let entryCount = readUInt32(in: bytes, at: payloadRange.lowerBound + 4)
-        var removed = false
+        var changed = false
         var entryOffset = payloadRange.lowerBound + 8
         for _ in 0..<entryCount {
             guard let entry = boxInfo(in: bytes, at: entryOffset, upperBound: payloadRange.upperBound) else {
                 return nil
             }
-            if let rebuilt = rebuiltSampleEntryRemovingDolbyVisionConfiguration(
-                in: bytes, entryType: entry.type, payloadRange: entry.payloadRange)
-            {
-                output += makeBox(entry.type, payload: rebuilt.bytes)
-                removed = removed || rebuilt.removed
+            let fixedHeaderEnd = entry.payloadRange.lowerBound + 78
+            if !(stopsAfterFirstChange && changed), isVisualSampleEntry(entry.type),
+                fixedHeaderEnd <= entry.payloadRange.upperBound,
+                let rebuilt = rewriteVisualSampleEntryChildren(fixedHeaderEnd..<entry.payloadRange.upperBound) {
+                let payload = Array(bytes[entry.payloadRange.lowerBound..<fixedHeaderEnd]) + rebuilt.bytes
+                output += makeBox(entry.type, payload: payload)
+                changed = changed || rebuilt.changed
             } else { output += Array(bytes[entry.boxRange]) }
             entryOffset = entry.boxRange.upperBound
         }
-        guard entryOffset == payloadRange.upperBound else { return nil }
-        return (output, removed)
-    }
-    nonisolated private static func rebuiltSampleEntryRemovingDolbyVisionConfiguration(
-        in bytes: [UInt8], entryType: String, payloadRange: Range<Int>
-    ) -> (bytes: [UInt8], removed: Bool)? {
-        guard isVisualSampleEntry(entryType), payloadRange.lowerBound + 78 <= payloadRange.upperBound else {
-            return nil
-        }
-        let fixedHeaderEnd = payloadRange.lowerBound + 78
-        guard
-            let rebuiltChildren = rebuiltBoxesRemovingDolbyVisionConfiguration(
-                in: bytes, range: fixedHeaderEnd..<payloadRange.upperBound)
-        else { return nil }
-        return (Array(bytes[payloadRange.lowerBound..<fixedHeaderEnd]) + rebuiltChildren.bytes, rebuiltChildren.removed)
-    }
-    nonisolated private static func rebuiltBoxesAddingColorInformation(
-        in bytes: [UInt8], range: Range<Int>, transferCharacteristics: UInt16
-    ) -> (bytes: [UInt8], added: Bool)? {
-        var output = [UInt8]()
-        var added = false
-        var offset = range.lowerBound
-        while offset < range.upperBound {
-            guard let box = boxInfo(in: bytes, at: offset, upperBound: range.upperBound) else { return nil }
-            let rebuiltBox: [UInt8]
-            let didAddInBox: Bool
-            if box.type == "stsd" {
-                guard
-                    let rebuilt = rebuiltSTSDAddingColorInformation(
-                        in: bytes, payloadRange: box.payloadRange, transferCharacteristics: transferCharacteristics)
-                else { return nil }
-                rebuiltBox = makeBox(box.type, payload: rebuilt.bytes)
-                didAddInBox = rebuilt.added
-            } else if isContainerBox(box.type) {
-                guard
-                    let rebuilt = rebuiltBoxesAddingColorInformation(
-                        in: bytes, range: box.payloadRange, transferCharacteristics: transferCharacteristics)
-                else { return nil }
-                rebuiltBox = makeBox(box.type, payload: rebuilt.bytes)
-                didAddInBox = rebuilt.added
-            } else {
-                rebuiltBox = Array(bytes[box.boxRange])
-                didAddInBox = false
-            }
-            output += rebuiltBox
-            added = added || didAddInBox
-            offset = box.boxRange.upperBound
-        }
-        return (output, added)
-    }
-    nonisolated private static func rebuiltSTSDAddingColorInformation(
-        in bytes: [UInt8], payloadRange: Range<Int>, transferCharacteristics: UInt16
-    ) -> (bytes: [UInt8], added: Bool)? {
-        guard payloadRange.lowerBound + 8 <= payloadRange.upperBound else { return nil }
-        var output = Array(bytes[payloadRange.lowerBound..<(payloadRange.lowerBound + 8)])
-        let entryCount = readUInt32(in: bytes, at: payloadRange.lowerBound + 4)
-        var added = false
-        var entryOffset = payloadRange.lowerBound + 8
-        for _ in 0..<entryCount {
-            guard let entry = boxInfo(in: bytes, at: entryOffset, upperBound: payloadRange.upperBound) else {
-                return nil
-            }
-            if !added,
-                let rebuilt = rebuiltSampleEntryAddingColorInformation(
-                    in: bytes, entryType: entry.type, payloadRange: entry.payloadRange,
-                    transferCharacteristics: transferCharacteristics)
-            {
-                output += makeBox(entry.type, payload: rebuilt.bytes)
-                added = rebuilt.added
-            } else { output += Array(bytes[entry.boxRange]) }
-            entryOffset = entry.boxRange.upperBound
-        }
-        guard entryOffset == payloadRange.upperBound else { return nil }
-        return (output, added)
-    }
-    nonisolated private static func rebuiltSampleEntryAddingColorInformation(
-        in bytes: [UInt8], entryType: String, payloadRange: Range<Int>, transferCharacteristics: UInt16
-    ) -> (bytes: [UInt8], added: Bool)? {
-        guard isVisualSampleEntry(entryType), payloadRange.lowerBound + 78 <= payloadRange.upperBound else {
-            return nil
-        }
-        let fixedHeaderEnd = payloadRange.lowerBound + 78
-        let childRange = fixedHeaderEnd..<payloadRange.upperBound
-        guard !containsBox("colr", in: bytes, range: childRange) else { return nil }
-        return (
-            Array(bytes[payloadRange.lowerBound..<payloadRange.upperBound])
-                + colorInformationBox(transferCharacteristics: transferCharacteristics), true
-        )
+        return entryOffset == payloadRange.upperBound ? (output, changed) : nil
     }
     nonisolated private static func hevcConfigurationPayload(in bytes: [UInt8]) -> [UInt8]? {
         guard bytes.count >= 12 else { return nil }
         for offset in 0...(bytes.count - 12) {
-            guard string(in: bytes, at: offset + 4) == "hvcC",
-                let payloadRange = payloadRange(in: bytes, boxOffset: offset)
-            else { continue }
-            return Array(bytes[payloadRange])
+            if string(in: bytes, at: offset + 4) == "hvcC", let range = payloadRange(in: bytes, boxOffset: offset) {
+                return Array(bytes[range])
+            }
         }
         return nil
     }
-    nonisolated private static func videoColorInformation(in bytes: [UInt8], payloadRange: Range<Int>)
-        -> VideoColorInformation?
-    {
+    nonisolated private static func videoColorInformation(in bytes: [UInt8], payloadRange: Range<Int>
+    ) -> VideoColorInformation? {
         guard payloadRange.lowerBound + 10 <= payloadRange.upperBound,
             let colorType = string(in: bytes, at: payloadRange.lowerBound), colorType == "nclx" || colorType == "nclc"
         else { return nil }
         let valuesOffset = payloadRange.lowerBound + 4
-        let colorPrimaries = Int(readUInt16(in: bytes, at: valuesOffset))
-        let transferCharacteristics = Int(readUInt16(in: bytes, at: valuesOffset + 2))
-        let matrixCoefficients = Int(readUInt16(in: bytes, at: valuesOffset + 4))
         let fullRangeFlag: Bool?
         if colorType == "nclx" {
             guard valuesOffset + 7 <= payloadRange.upperBound else { return nil }
             fullRangeFlag = (bytes[valuesOffset + 6] & 0x80) != 0
         } else { fullRangeFlag = nil }
-        return VideoColorInformation(
-            colorType: colorType, colorPrimaries: colorPrimaries, transferCharacteristics: transferCharacteristics,
-            matrixCoefficients: matrixCoefficients, fullRangeFlag: fullRangeFlag)
+        return VideoColorInformation(colorType: colorType, colorPrimaries: Int(readUInt16(in: bytes, at: valuesOffset)),
+            transferCharacteristics: Int(readUInt16(in: bytes, at: valuesOffset + 2)),
+            matrixCoefficients: Int(readUInt16(in: bytes, at: valuesOffset + 4)), fullRangeFlag: fullRangeFlag)
     }
-    nonisolated private static func sampleEntryTypeOffset(in bytes: [UInt8]) -> Int? {
-        sampleEntryTypeOffset(in: bytes, range: 0..<bytes.count)
-    }
-    nonisolated private static func sampleEntryTypeOffset(in bytes: [UInt8], range: Range<Int>) -> Int? {
-        var offset = range.lowerBound
-        while offset + 8 <= range.upperBound {
-            guard let box = boxInfo(in: bytes, at: offset, upperBound: range.upperBound) else { return nil }
-            if box.type == "stsd" { return sampleEntryTypeOffsetInSTSD(in: bytes, payloadRange: box.payloadRange) }
-            if isContainerBox(box.type), let nestedOffset = sampleEntryTypeOffset(in: bytes, range: box.payloadRange) {
-                return nestedOffset
+    nonisolated private static func sampleEntryTypeOffset(in bytes: [UInt8], range: Range<Int>? = nil) -> Int? {
+        let resolvedRange = range ?? (0..<bytes.count)
+        var offset = resolvedRange.lowerBound
+        while offset + 8 <= resolvedRange.upperBound {
+            guard let box = boxInfo(in: bytes, at: offset, upperBound: resolvedRange.upperBound) else { return nil }
+            if box.type == "stsd" {
+                guard box.payloadRange.lowerBound + 16 <= box.payloadRange.upperBound,
+                    readUInt32(in: bytes, at: box.payloadRange.lowerBound + 4) > 0 else { return nil }
+                let entryOffset = box.payloadRange.lowerBound + 8
+                let entrySize = Int(readUInt32(in: bytes, at: entryOffset))
+                return entrySize >= 8 && entryOffset + entrySize <= box.payloadRange.upperBound ? entryOffset + 4 : nil
+            }
+            if isContainerBox(box.type), let nested = sampleEntryTypeOffset(in: bytes, range: box.payloadRange) {
+                return nested
             }
             offset = box.boxRange.upperBound
         }
         return nil
     }
-    nonisolated private static func sampleEntryTypeOffsetInSTSD(in bytes: [UInt8], payloadRange: Range<Int>) -> Int? {
-        guard payloadRange.lowerBound + 16 <= payloadRange.upperBound else { return nil }
-        let entryCount = readUInt32(in: bytes, at: payloadRange.lowerBound + 4)
-        guard entryCount > 0 else { return nil }
-        let entryOffset = payloadRange.lowerBound + 8
-        let entrySize = Int(readUInt32(in: bytes, at: entryOffset))
-        guard entrySize >= 8, entryOffset + entrySize <= payloadRange.upperBound else { return nil }
-        return entryOffset + 4
-    }
     nonisolated private static func payloadRange(in bytes: [UInt8], boxOffset: Int) -> Range<Int>? {
         boxInfo(in: bytes, at: boxOffset, upperBound: bytes.count)?.payloadRange
     }
     nonisolated private static func boxInfo(in bytes: [UInt8], at boxOffset: Int, upperBound: Int) -> (
-        type: String, payloadRange: Range<Int>, boxRange: Range<Int>
-    )? {
-        guard boxOffset >= 0, boxOffset + 8 <= bytes.count else { return nil }
-        guard upperBound <= bytes.count, boxOffset + 8 <= upperBound else { return nil }
+        type: String, payloadRange: Range<Int>, boxRange: Range<Int>)? {
+        guard boxOffset >= 0, upperBound <= bytes.count, boxOffset + 8 <= upperBound else { return nil }
         let size32 = readUInt32(in: bytes, at: boxOffset)
         let headerSize, boxSize: Int
         if size32 == 1 {
@@ -486,14 +353,14 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
     }
     nonisolated private static func isContainerBox(_ type: String) -> Bool {
         switch type {
-        case "moov", "trak", "mdia", "minf", "stbl": return true
-        default: return false
+        case "moov", "trak", "mdia", "minf", "stbl": true
+        default: false
         }
     }
     nonisolated private static func isVisualSampleEntry(_ type: String) -> Bool {
         switch type {
-        case "avc1", "avc3", "hvc1", "hev1", "dvh1", "dvhe": return true
-        default: return false
+        case "avc1", "avc3", "hvc1", "hev1", "dvh1", "dvhe": true
+        default: false
         }
     }
     nonisolated private static func containsBox(_ type: String, in bytes: [UInt8], range: Range<Int>) -> Bool {
@@ -506,8 +373,7 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         return false
     }
     nonisolated private static func colorInformationBox(transferCharacteristics: UInt16) -> [UInt8] {
-        makeBox(
-            "colr",
+        makeBox("colr",
             payload: Array("nclx".utf8) + uint16Bytes(9) + uint16Bytes(transferCharacteristics) + uint16Bytes(9) + [0])
     }
     nonisolated private static func makeBox(_ type: String, payload: [UInt8]) -> [UInt8] {
@@ -519,8 +385,7 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         [UInt8((value >> 8) & 0xff), UInt8(value & 0xff)]
     }
     nonisolated private static func string(in bytes: [UInt8], at offset: Int) -> String? {
-        guard offset >= 0, offset + 4 <= bytes.count else { return nil }
-        return String(bytes: bytes[offset..<(offset + 4)], encoding: .ascii)
+        offset >= 0 && offset + 4 <= bytes.count ? String(bytes: bytes[offset..<(offset + 4)], encoding: .ascii) : nil
     }
     nonisolated private static func readUInt32(in bytes: [UInt8], at offset: Int) -> UInt32 {
         UInt32(bytes[offset]) << 24 | UInt32(bytes[offset + 1]) << 16 | UInt32(bytes[offset + 2]) << 8
@@ -530,7 +395,7 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         (UInt16(bytes[offset]) << 8) | UInt16(bytes[offset + 1])
     }
     nonisolated private static func readUInt64(in bytes: [UInt8], at offset: Int) -> UInt64 {
-        bytes[offset..<(offset + 8)].reduce(UInt64(0)) { result, byte in (result << 8) | UInt64(byte) }
+        bytes[offset..<(offset + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
     }
     nonisolated private static func hlsProfileCompatibilityFlags(fromHEVCRecordFlags flags: UInt32) -> UInt32 {
         var source = flags
@@ -542,4 +407,120 @@ nonisolated struct DolbyVisionCodecConfiguration: Equatable, Sendable {
         return result
     }
     nonisolated private static func twoDigit(_ value: Int) -> String { String(format: "%02d", value) }
+}
+
+struct HLSMediaSegmentTransform: Sendable {
+    let baseMediaDecodeTimeOffset: UInt64
+    nonisolated func apply(to data: Data) -> Data { applyResult(to: data).data }
+    nonisolated func applyResult(to data: Data) -> FMP4TimelineNormalizer.NormalizationResult {
+        guard baseMediaDecodeTimeOffset > 0 else {
+            return FMP4TimelineNormalizer.NormalizationResult(data: data, didNormalizeTiming: true)
+        }
+        return FMP4TimelineNormalizer.normalizedResult(data, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset)
+    }
+}
+
+enum FMP4TimelineNormalizer {
+    struct NormalizationResult: Sendable {
+        let data: Data
+        let didNormalizeTiming: Bool
+    }
+    nonisolated static func normalized(_ data: Data, subtractingBaseMediaDecodeTime baseMediaDecodeTimeOffset: UInt64
+    ) -> Data {
+        normalizedResult(data, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset).data
+    }
+    nonisolated static func normalizedResult(
+        _ data: Data, subtractingBaseMediaDecodeTime baseMediaDecodeTimeOffset: UInt64) -> NormalizationResult {
+        guard baseMediaDecodeTimeOffset > 0, data.count >= 16 else {
+            return NormalizationResult(data: data, didNormalizeTiming: baseMediaDecodeTimeOffset == 0)
+        }
+        var bytes = [UInt8](data)
+        let didNormalizeTiming = normalizeBoxes(
+            in: &bytes, range: 0..<bytes.count, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset)
+        return NormalizationResult(data: Data(bytes), didNormalizeTiming: didNormalizeTiming)
+    }
+    private nonisolated static func normalizeBoxes(
+        in bytes: inout [UInt8], range: Range<Int>, subtractingBaseMediaDecodeTime baseMediaDecodeTimeOffset: UInt64
+    ) -> Bool {
+        var didNormalizeTiming = false
+        var cursor = range.lowerBound
+        while cursor + 8 <= range.upperBound {
+            let boxStart = cursor
+            let declaredSize = Int64(readUInt32(bytes, offset: cursor))
+            let type = String(bytes: bytes[(cursor + 4)..<(cursor + 8)], encoding: .ascii)
+            cursor += 8
+            let boxEnd: Int
+            if declaredSize == 1 {
+                guard cursor + 8 <= range.upperBound else { return didNormalizeTiming }
+                let largeSize = readUInt64(bytes, offset: cursor)
+                cursor += 8
+                guard largeSize >= 16 else { return didNormalizeTiming }
+                boxEnd = boxStart + Int(min(UInt64(Int.max), largeSize))
+            } else if declaredSize == 0 {
+                boxEnd = range.upperBound
+            } else {
+                guard declaredSize >= 8 else { return didNormalizeTiming }
+                boxEnd = boxStart + Int(declaredSize)
+            }
+            guard boxEnd <= range.upperBound, boxEnd > cursor else { return didNormalizeTiming }
+            if type == "tfdt" {
+                didNormalizeTiming = normalizeTFDT(in: &bytes, payloadStart: cursor, boxEnd: boxEnd,
+                        subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset) || didNormalizeTiming
+            } else if isContainerBox(type) {
+                didNormalizeTiming = normalizeBoxes(
+                        in: &bytes, range: cursor..<boxEnd, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset)
+                    || didNormalizeTiming
+            }
+            cursor = boxEnd
+        }
+        return didNormalizeTiming
+    }
+    private nonisolated static func normalizeTFDT(
+        in bytes: inout [UInt8], payloadStart: Int, boxEnd: Int, subtractingBaseMediaDecodeTime offset: UInt64
+    ) -> Bool {
+        guard offset > 0 else { return true }
+        guard payloadStart + 8 <= boxEnd else { return false }
+        let version = bytes[payloadStart]
+        let timeOffset = payloadStart + 4
+        if version == 1 {
+            guard timeOffset + 8 <= boxEnd else { return false }
+            let original = readUInt64(bytes, offset: timeOffset)
+            writeUInt64(original > offset ? original - offset : 0, to: &bytes, offset: timeOffset)
+        } else {
+            guard timeOffset + 4 <= boxEnd else { return false }
+            let original = UInt64(readUInt32(bytes, offset: timeOffset))
+            let normalized = original > offset ? original - offset : 0
+            writeUInt32(UInt32(min(normalized, UInt64(UInt32.max))), to: &bytes, offset: timeOffset)
+        }
+        return true
+    }
+    private nonisolated static func isContainerBox(_ type: String?) -> Bool {
+        switch type {
+        case "moof", "traf", "moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex": true
+        default: false
+        }
+    }
+    private nonisolated static func readUInt32(_ bytes: [UInt8], offset: Int) -> UInt32 {
+        (UInt32(bytes[offset]) << 24) | (UInt32(bytes[offset + 1]) << 16) | (UInt32(bytes[offset + 2]) << 8)
+            | UInt32(bytes[offset + 3])
+    }
+    private nonisolated static func readUInt64(_ bytes: [UInt8], offset: Int) -> UInt64 {
+        (UInt64(readUInt32(bytes, offset: offset)) << 32) | UInt64(readUInt32(bytes, offset: offset + 4))
+    }
+    private nonisolated static func writeUInt32(_ value: UInt32, to bytes: inout [UInt8], offset: Int) {
+        bytes[offset] = UInt8((value >> 24) & 0xff)
+        bytes[offset + 1] = UInt8((value >> 16) & 0xff)
+        bytes[offset + 2] = UInt8((value >> 8) & 0xff)
+        bytes[offset + 3] = UInt8(value & 0xff)
+    }
+    private nonisolated static func writeUInt64(_ value: UInt64, to bytes: inout [UInt8], offset: Int) {
+        writeUInt32(UInt32((value >> 32) & 0xffff_ffff), to: &bytes, offset: offset)
+        writeUInt32(UInt32(value & 0xffff_ffff), to: &bytes, offset: offset + 4)
+    }
+}
+
+enum HLSProxyRoute: Sendable {
+    case data(Data, contentType: String)
+    case remoteByteRange(
+        url: URL, fallbackURLs: [URL], range: HTTPByteRange, contentType: String, transform: HLSMediaSegmentTransform?)
 }

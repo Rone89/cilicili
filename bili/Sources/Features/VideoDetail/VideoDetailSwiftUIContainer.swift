@@ -1,7 +1,393 @@
+import AVKit
 import Combine
 import CoreGraphics
 import SwiftUI
 import UIKit
+
+nonisolated enum VideoDetailSurfaceChromePolicy {
+    static func showsFullscreenStatusControls(usesFullscreenChrome: Bool, isPortraitFullscreen: Bool) -> Bool {
+        usesFullscreenChrome && !isPortraitFullscreen
+    }
+}
+
+nonisolated struct VideoDetailRotationRequestCoalescer {
+    private(set) var isTransitioning = false
+    private(set) var pendingTarget: UIInterfaceOrientationMask?
+    mutating func beginTransition() { isTransitioning = true }
+    mutating func submit(_ target: UIInterfaceOrientationMask) -> UIInterfaceOrientationMask? {
+        guard isTransitioning else { return target }
+        pendingTarget = target
+        return nil
+    }
+    mutating func completeTransition(currentOrientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask? {
+        isTransitioning = false
+        defer { pendingTarget = nil }
+        guard let pendingTarget, !pendingTarget.contains(Self.mask(for: currentOrientation)) else { return nil }
+        return pendingTarget
+    }
+    mutating func reset() {
+        isTransitioning = false
+        pendingTarget = nil
+    }
+    private static func mask(for orientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
+        switch orientation {
+        case .portrait: .portrait
+        case .portraitUpsideDown: .portraitUpsideDown
+        case .landscapeLeft: .landscapeLeft
+        case .landscapeRight: .landscapeRight
+        default: []
+        }
+    }
+}
+
+nonisolated struct VideoDetailRotationPolicy: Equatable {
+    func hidesContentHost(duringTransitionToLandscape _: Bool) -> Bool { false }
+    var publishesContentLayoutDuringSystemTransition: Bool { false }
+    var hidesPlaybackControlsDuringSystemTransition: Bool { true }
+    func usesPrewarmedFastRecovery(hasPrewarmedRotationChrome: Bool) -> Bool { hasPrewarmedRotationChrome }
+    func restoresPortraitAfterResolvingPortraitVideo(isCurrentlyLandscape: Bool) -> Bool { isCurrentlyLandscape }
+    func preferredLandscapeInterfaceOrientation(
+        currentInterfaceOrientation: UIInterfaceOrientation?, deviceOrientation: UIDeviceOrientation
+    ) -> UIInterfaceOrientationMask {
+        if currentInterfaceOrientation == .landscapeLeft { return .landscapeLeft }
+        if currentInterfaceOrientation == .landscapeRight { return .landscapeRight }
+        return deviceOrientation == .landscapeRight ? .landscapeLeft : .landscapeRight
+    }
+}
+
+nonisolated struct VideoDetailRotationRecoveryPolicy: Equatable {
+    func watchdogDelay(coordinatorDuration: TimeInterval) -> TimeInterval { max(1.25, coordinatorDuration + 0.75) }
+    func resolvesLandscape(interfaceOrientation: UIInterfaceOrientation?, fallbackBounds: CGSize) -> Bool {
+        switch interfaceOrientation {
+        case .landscapeLeft, .landscapeRight: true
+        case .portrait, .portraitUpsideDown: false
+        default: fallbackBounds.width > fallbackBounds.height
+        }
+    }
+}
+
+@MainActor enum PlaybackRotationPhase: Equatable {
+    case embedded, preparingLandscape, landscape, preparingPortrait, portraitFullscreen, recovering
+}
+
+@MainActor final class PlaybackRotationCoordinator: ObservableObject {
+    @Published private(set) var phase: PlaybackRotationPhase = .embedded
+    @Published private(set) var isSystemRotationTransitioning = false
+    @Published private(set) var isLandscape = false
+    @Published private(set) var isPortraitFullscreen = false
+    @Published private(set) var isInPlaceFullscreen = false
+    @Published private(set) var prewarmLandscape: Bool?
+    private var requestCoalescer = VideoDetailRotationRequestCoalescer()
+    private(set) var isViewActive = false
+    var isAnyFullscreen: Bool { isLandscape || isPortraitFullscreen || isInPlaceFullscreen }
+    var isTransitioning: Bool { isSystemRotationTransitioning || requestCoalescer.isTransitioning }
+    var chromeLandscape: Bool {
+        if let prewarmLandscape { return prewarmLandscape }
+        if isInPlaceFullscreen { return true }
+        switch phase {
+        case .preparingLandscape, .landscape: return true
+        case .preparingPortrait, .embedded, .portraitFullscreen, .recovering: return isLandscape
+        }
+    }
+    var layoutLandscape: Bool {
+        if isInPlaceFullscreen { return true }
+        switch phase {
+        case .preparingLandscape: return true
+        case .preparingPortrait: return false
+        case .embedded, .landscape, .portraitFullscreen, .recovering: return isLandscape
+        }
+    }
+    var pendingTarget: UIInterfaceOrientationMask? { requestCoalescer.pendingTarget }
+    func activate(isLandscape: Bool, isPortraitFullscreen: Bool = false) {
+        isViewActive = true
+        self.isLandscape = isLandscape
+        self.isPortraitFullscreen = isPortraitFullscreen
+        prewarmLandscape = nil
+        isSystemRotationTransitioning = false
+        requestCoalescer.reset()
+        setStablePhase(isLandscape: isLandscape, isPortraitFullscreen: isPortraitFullscreen)
+    }
+    func beginSystemTransition(toLandscape: Bool) {
+        requestCoalescer.beginTransition()
+        isSystemRotationTransitioning = true
+        phase = toLandscape ? .preparingLandscape : .preparingPortrait
+    }
+    @discardableResult func finishSystemTransition(toLandscape: Bool, currentOrientation: UIInterfaceOrientation)
+        -> UIInterfaceOrientationMask?
+    {
+        isSystemRotationTransitioning = false
+        isLandscape = toLandscape
+        prewarmLandscape = nil
+        setStablePhase(isLandscape: toLandscape, isPortraitFullscreen: isPortraitFullscreen)
+        return requestCoalescer.completeTransition(currentOrientation: currentOrientation)
+    }
+    func recover(isLandscape: Bool, isPortraitFullscreen: Bool = false) {
+        phase = .recovering
+        isSystemRotationTransitioning = false
+        self.isLandscape = isLandscape
+        self.isPortraitFullscreen = isPortraitFullscreen
+        prewarmLandscape = nil
+        requestCoalescer.reset()
+        setStablePhase(isLandscape: isLandscape, isPortraitFullscreen: isPortraitFullscreen)
+    }
+    func reconcileStableState(isLandscape: Bool, isPortraitFullscreen: Bool = false) {
+        isSystemRotationTransitioning = false
+        self.isLandscape = isLandscape
+        self.isPortraitFullscreen = isPortraitFullscreen
+        prewarmLandscape = nil
+        setStablePhase(isLandscape: isLandscape, isPortraitFullscreen: isPortraitFullscreen)
+    }
+    func setPortraitFullscreen(_ active: Bool) {
+        guard isPortraitFullscreen != active else { return }
+        isLandscape = false
+        isInPlaceFullscreen = false
+        isPortraitFullscreen = active
+        setStablePhase(isLandscape: false, isPortraitFullscreen: active)
+    }
+    func setInPlaceFullscreen(_ active: Bool) {
+        guard isInPlaceFullscreen != active else { return }
+        isPortraitFullscreen = false
+        isInPlaceFullscreen = active
+        if !active { isLandscape = false }
+        setStablePhase(isLandscape: isLandscape, isPortraitFullscreen: false)
+    }
+    func beginChromePrewarm(for landscape: Bool) { prewarmLandscape = landscape }
+    func endChromePrewarm() { prewarmLandscape = nil }
+    @discardableResult func requestGeometryUpdate(
+        to target: UIInterfaceOrientationMask, in scene: UIWindowScene?, onError: (@MainActor (Error) -> Void)? = nil
+    ) -> Bool {
+        guard let target = requestCoalescer.submit(target) else { return false }
+        AppOrientationLock.requestGeometryUpdate(to: target, in: scene, onError: onError)
+        return true
+    }
+    func updateOrientationLock(isPortraitVideo: Bool, isCurrentlyLandscape: Bool, in scene: UIWindowScene?) {
+        if isPortraitVideo {
+            AppOrientationLock.update(to: .portrait, in: scene)
+            if isCurrentlyLandscape { requestGeometryUpdate(to: .portrait, in: scene) }
+        } else {
+            AppOrientationLock.update(to: .allButUpsideDown, in: scene)
+        }
+    }
+    func allowLandscape(in scene: UIWindowScene?) { AppOrientationLock.update(to: .allButUpsideDown, in: scene) }
+    func restorePortrait(in scene: UIWindowScene?) {
+        isViewActive = false
+        requestCoalescer.reset()
+        isSystemRotationTransitioning = false
+        isLandscape = false
+        isPortraitFullscreen = false
+        isInPlaceFullscreen = false
+        prewarmLandscape = nil
+        AppOrientationLock.restorePortrait(in: scene)
+    }
+    func deactivate(in scene: UIWindowScene?) {
+        phase = .recovering
+        restorePortrait(in: scene)
+        phase = .embedded
+    }
+    private func setStablePhase(isLandscape: Bool, isPortraitFullscreen: Bool) {
+        if isPortraitFullscreen {
+            phase = .portraitFullscreen
+        } else if isLandscape {
+            phase = .landscape
+        } else {
+            phase = .embedded
+        }
+    }
+}
+
+@MainActor enum VideoDetailRotationWindowMask {
+    private static weak var overlayView: UIView?
+    private static weak var imageView: UIImageView?
+    private static var removalTask: Task<Void, Never>?
+    private static var generation = 0
+    @discardableResult static func hold(snapshot: PlaybackTransitionSnapshot?, frame: CGRect? = nil) -> Bool {
+        removalTask?.cancel()
+        generation &+= 1
+        guard
+            let window = UIApplication.shared.videoDetailKeyWindow
+                ?? UIApplication.shared.playbackDetailForegroundKeyWindow
+        else { return false }
+        let overlay = overlayView ?? makeOverlayView()
+        let image = imageView ?? makeImageView()
+        if overlay.superview !== window {
+            overlay.removeFromSuperview()
+            overlay.frame = window.bounds
+            overlay.autoresizingMask = []
+            window.addSubview(overlay)
+        }
+        if image.superview == nil { overlay.addSubview(image) }
+        overlay.frame = window.bounds
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.backgroundColor = .black
+        overlay.isOpaque = true
+        image.layer.removeAllAnimations()
+        if let frame, frame.isUsable {
+            image.frame = frame
+            image.autoresizingMask = []
+        } else {
+            image.frame = overlay.bounds
+            image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+        image.image = snapshot?.image
+        image.alpha = 1
+        image.contentMode = .scaleAspectFit
+        overlay.alpha = 1
+        overlay.isHidden = false
+        overlayView = overlay
+        imageView = image
+        PlayerMetricsLog.diagnostic(
+            "rotationWindowMask hold hasImage=\(snapshot?.image != nil) snapshotVideo=\(snapshot?.isVideoFrame == true) frame=\(image.frame) window=\(window.bounds)"
+        )
+        return snapshot?.image != nil
+    }
+    static func release(after delay: UInt64, fadeDuration: UInt64) {
+        guard overlayView != nil else { return }
+        PlayerMetricsLog.diagnostic(
+            "rotationWindowMask release delayMs=\(delay / 1_000_000) fadeMs=\(fadeDuration / 1_000_000)")
+        removalTask?.cancel()
+        generation &+= 1
+        let releaseGeneration = generation
+        removalTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled, releaseGeneration == generation else { return }
+            UIView.animate(
+                withDuration: TimeInterval(fadeDuration) / 1_000_000_000, delay: 0,
+                options: [.beginFromCurrentState, .curveLinear, .allowUserInteraction]
+            ) {
+                overlayView?.alpha = 0
+            } completion: { _ in
+                Task { @MainActor in
+                    guard releaseGeneration == generation else { return }
+                    remove()
+                }
+            }
+        }
+    }
+    static func remove() {
+        PlayerMetricsLog.diagnostic("rotationWindowMask remove hadOverlay=\(overlayView != nil)")
+        removalTask?.cancel()
+        removalTask = nil
+        generation &+= 1
+        overlayView?.removeFromSuperview()
+        overlayView = nil
+        imageView = nil
+    }
+    private static func makeOverlayView() -> UIView {
+        let overlay = UIView()
+        overlay.backgroundColor = .black
+        overlay.isOpaque = true
+        overlay.isUserInteractionEnabled = false
+        overlay.clipsToBounds = true
+        overlay.layer.zPosition = CGFloat.greatestFiniteMagnitude
+        return overlay
+    }
+    private static func makeImageView() -> UIImageView {
+        let imageView = UIImageView()
+        imageView.backgroundColor = .black
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.isOpaque = true
+        imageView.autoresizingMask = []
+        imageView.layer.magnificationFilter = .linear
+        imageView.layer.minificationFilter = .trilinear
+        imageView.layer.allowsEdgeAntialiasing = true
+        return imageView
+    }
+}
+
+extension CGRect { fileprivate var isUsable: Bool { width > 1 && height > 1 && !isNull && !isInfinite } }
+
+extension GeometryProxy {
+    var fullscreenContainerGeometry: PlaybackDetailFullscreenGeometry {
+        playbackDetailFullscreenGeometry(window: UIApplication.shared.playbackDetailForegroundKeyWindow) {
+            window, rootView in
+            Self.resolvedFullscreenSize(
+                windowSize: window.bounds.size, rootSize: rootView.bounds.size,
+                orientation: window.windowScene?.effectiveGeometry.interfaceOrientation)
+        }
+    }
+    private static func resolvedFullscreenSize(
+        windowSize: CGSize, rootSize: CGSize, orientation: UIInterfaceOrientation?
+    ) -> CGSize {
+        let candidates = [rootSize, windowSize].filter { $0.width > 1 && $0.height > 1 }
+        guard let orientation else { return candidates.first ?? windowSize }
+        if orientation.isLandscape {
+            if let landscapeSize = candidates.first(where: { $0.width >= $0.height }) { return landscapeSize }
+            let fallback = candidates.first ?? windowSize
+            return CGSize(width: max(fallback.width, fallback.height), height: min(fallback.width, fallback.height))
+        }
+        if orientation.isPortrait {
+            if let portraitSize = candidates.first(where: { $0.height >= $0.width }) { return portraitSize }
+            let fallback = candidates.first ?? windowSize
+            return CGSize(width: min(fallback.width, fallback.height), height: max(fallback.width, fallback.height))
+        }
+        return candidates.first ?? windowSize
+    }
+}
+
+struct VideoRotationFrameReportFloatingWindow: View {
+    @ObservedObject private var store = VideoRotationFrameReportStore.shared
+    let metricsID: String
+    let contentInsets: EdgeInsets
+    @State private var dismissedReportID: UUID?
+    @State private var didCopy = false
+    var body: some View {
+        if let report = store.latestReport, report.metricsID == metricsID, dismissedReportID != report.id {
+            VStack {
+                HStack {
+                    Spacer(minLength: 16)
+                    panel(for: report).padding(.top, max(contentInsets.top + 12, 18)).padding(
+                        .trailing, max(contentInsets.trailing + 12, 14))
+                }
+                Spacer()
+            }.transition(.opacity.combined(with: .scale(scale: 0.98))).animation(
+                .easeInOut(duration: 0.18), value: report.id)
+        }
+    }
+    private func panel(for report: VideoRotationFrameReport) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("旋转报告", systemImage: "rotate.right").font(.caption.weight(.semibold))
+                Spacer(minLength: 8)
+                Button {
+                    UIPasteboard.general.string = report.copyText
+                    didCopy = true
+                } label: {
+                    Image(systemName: didCopy ? "checkmark" : "doc.on.doc").font(.caption.weight(.semibold)).frame(
+                        width: 28, height: 24)
+                }.buttonStyle(.plain).accessibilityLabel(didCopy ? "已复制旋转报告" : "复制旋转报告")
+                Button {
+                    dismissedReportID = report.id
+                } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 24, height: 24)
+                }.buttonStyle(.plain).accessibilityLabel("关闭旋转报告")
+            }
+            HStack(spacing: 10) {
+                metric("P95", value("p95", in: report.message))
+                metric("MAX", value("max", in: report.message))
+                metric("Hitch", value("hitch", in: report.message))
+                metric("Drop", value("drop", in: report.message))
+            }.font(.caption2.monospacedDigit())
+            Text(didCopy ? "已复制完整日志" : "点复制可发送完整日志").font(.caption2).foregroundStyle(.secondary)
+        }.foregroundStyle(.primary).padding(.horizontal, 12).padding(.vertical, 10).frame(
+            width: 260, alignment: .leading
+        ).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 0.5)
+        ).shadow(color: .black.opacity(0.18), radius: 12, x: 0, y: 4).onChange(of: report.id) { _, _ in didCopy = false
+        }
+    }
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.72)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func value(_ key: String, in message: String) -> String {
+        message.split(separator: " ").first(where: { $0.hasPrefix("\(key)=") }).map {
+            String($0.dropFirst(key.count + 1))
+        } ?? "-"
+    }
+}
 
 @MainActor final class VideoDetailSwiftUIContainerModel: ObservableObject {
     let viewModel: VideoDetailViewModel
@@ -62,11 +448,7 @@ import UIKit
     private var isBackgroundRenderFreezeActive = false
     private var layoutSynchronizationScheduled = false
     private var pendingLayout: VideoDetailShellLayout?
-    /// 上一次嵌入（非全屏）布局的内容区尺寸。进入全屏布局时内容区沿用该尺寸，
-    /// 其中的 UIKit 评论表在旋转前后宽度不变，行高缓存与滚动几何完整存活。
     private var lastEmbeddedContentSize: CGSize?
-    /// 上一次竖屏堆叠态的整屏舞台尺寸（含顶部安全区高度），与 `VideoDetailShellLayout.resolve`
-    /// 计算竖屏/非 16:9 播放器展开高度所用的 `stageBoundsSize` 严格同源，消除安全区高度差导致的遮挡。
     private var lastCompactStageBoundsSize: CGSize?
     init(
         viewModel: VideoDetailViewModel, initialVideo: VideoItem, runtimeSettings: VideoDetailRuntimeSettingsStore,
@@ -151,43 +533,34 @@ import UIKit
         isBackgroundRenderFreezeActive = active
         setContentUpdatesDeferred(false)
     }
-    func beginSystemRotation(toLandscape: Bool) {
-        isBareSurfaceTransitionActive = true
-        retainsChromeDuringBareSurfaceTransition = true
-        contentState.suppressesInteractiveContentActions = true
-        resetPausedContentCover(updatesLayout: false)
-        if !toLandscape {
-            currentPlayerHeight = nil
-            pausedPlayerHeight = nil
-            interactiveScrollOffset = 0
-            if let lastEmbeddedSafeAreaInsets { applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets) }
-        }
-    }
-    func finishSystemRotation() {
-        isBareSurfaceTransitionActive = false
-        retainsChromeDuringBareSurfaceTransition = false
-        contentState.suppressesInteractiveContentActions = false
-    }
-    func recoverStableLayout() {
-        isBareSurfaceTransitionActive = false
-        retainsChromeDuringBareSurfaceTransition = false
-        contentState.suppressesInteractiveContentActions = false
-    }
-    func prepareForInPlaceFullscreenPortraitExit() {
+    private func resetPortraitEmbeddedGeometry() {
         resetPausedContentCover(updatesLayout: false)
         currentPlayerHeight = nil
         pausedPlayerHeight = nil
         interactiveScrollOffset = 0
         if let lastEmbeddedSafeAreaInsets { applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets) }
     }
-    /// 全屏/横屏布局不消费顶部安全区，也不展示竖屏底部内容区。仅在非全屏竖屏态
-    /// 采集并保留嵌入安全区，确保横屏退回竖屏首帧即有正确顶栏安全区而不偏上。
+    func beginSystemRotation(toLandscape: Bool) {
+        isBareSurfaceTransitionActive = true
+        retainsChromeDuringBareSurfaceTransition = true
+        contentState.suppressesInteractiveContentActions = true
+        if toLandscape { resetPausedContentCover(updatesLayout: false) } else { resetPortraitEmbeddedGeometry() }
+    }
+    func finishSystemRotation() { recoverStableLayout() }
+    func recoverStableLayout() {
+        isBareSurfaceTransitionActive = false
+        retainsChromeDuringBareSurfaceTransition = false
+        contentState.suppressesInteractiveContentActions = false
+    }
+    func prepareForInPlaceFullscreenPortraitExit() { resetPortraitEmbeddedGeometry() }
     func canApplySafeAreaInsets(_ insets: UIEdgeInsets, isPortraitContainer: Bool) -> Bool {
         guard !rotationCoordinator.layoutLandscape, !rotationCoordinator.isPortraitFullscreen, isPortraitContainer
         else { return false }
         if rotationCoordinator.isTransitioning, insets.top <= 0,
             rootSafeAreaInsets.top > 0 || (lastEmbeddedSafeAreaInsets?.top ?? 0) > 0
-        { return false }
+        {
+            return false
+        }
         return true
     }
     func applySafeAreaInsetsIfAppropriate(_ insets: UIEdgeInsets, isPortraitContainer: Bool) {
@@ -239,7 +612,9 @@ import UIKit
                 effectivePlayerHeight =
                     pausedPlayerHeight ?? currentPlayerHeight ?? expandedPlayerHeight(bounds: effectiveCompactBounds)
             }
-        } else { effectivePlayerHeight = currentPlayerHeight }
+        } else {
+            effectivePlayerHeight = currentPlayerHeight
+        }
         let layout = VideoDetailShellLayout.resolve(
             bounds: CGRect(origin: .zero, size: size), safeAreaTop: safeAreaTop, safeAreaBottom: safeAreaBottom,
             safeAreaLeading: safeAreaLeading, safeAreaTrailing: safeAreaTrailing, videoAspectRatio: videoAspectRatio,
@@ -254,8 +629,6 @@ import UIKit
         return layout
     }
     func storedInteractiveScrollOffset(for tab: VideoDetailContentTab) -> CGFloat { interactiveScrollOffsets[tab] ?? 0 }
-    func shouldShowCollapsedChrome(for _: VideoDetailShellLayout, bounds _: CGSize) -> Bool { false }
-    func collapsedChromeOpacity(for _: VideoDetailShellLayout, bounds _: CGSize) -> Double { 0 }
     func synchronize(layout: VideoDetailShellLayout) {
         #if DEBUG
             if playerFrame != layout.playerFrame {
@@ -302,10 +675,6 @@ import UIKit
         } else if layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout,
             lastHorizontalSizeClass == .regular || layout.usesDuoFoldedHorizontalBounds
         {
-            // Regular-width portrait (unfolded iPhone Duo / iPad portrait) or folded iPhone Duo
-            // cover display: system `.sheet` spans full width (covering Duo's right chrome rail)
-            // or floats centered over the video. Anchor inline sheets strictly inside
-            // `layout.contentFrame` below `playerFrame.maxY` using the native `UIGlassEffect` host.
             let belowY = layout.playerFrame.maxY
             let belowHeight = max(layout.contentFrame.maxY - belowY, 0)
             nextInlineFrame = CGRect(
@@ -346,9 +715,6 @@ import UIKit
         updateBottomToolbarVisibility()
     }
     private func updateBottomToolbarVisibility() {
-        // In unfolded Duo / iPad portrait (`compactStacked` without right chrome rail),
-        // the navigation `.bottomBar` floats above child VC subviews; hide it while an
-        // inline Liquid Glass sheet is presented so the sheet stays unobstructed.
         let hidesForInlineOverlay =
             lastAdaptiveMode == .compactStacked && !lastUsesDuoFoldedHorizontalBounds && hasActiveInlineOverlay
         let shouldHide = lastUsesFullscreenLayout || hidesForInlineOverlay
@@ -379,8 +745,6 @@ import UIKit
         else { return }
         if isInteractiveScrollCollapseActive {
             if contentState.sheetDriver.configuration.isCompactStacked {
-                // 嵌套面板模式下双侧外层 `outerOffset` 已由 `sheetDriver` 实时同步，
-                // 内层列表自身 `topInset = 0`，切页时保留各自独立阅读位置，绝不能叠加折叠行程。
                 pendingInteractiveTab = nil
                 pendingInteractiveTabOffset = 0
                 visitedContentTabs.insert(tab)
@@ -391,7 +755,9 @@ import UIKit
             let targetOffset: CGFloat
             if pendingInteractiveTab == tab {
                 targetOffset = pendingInteractiveTabOffset
-            } else { targetOffset = prepareInteractiveTabChange(to: tab, bounds: bounds) }
+            } else {
+                targetOffset = prepareInteractiveTabChange(to: tab, bounds: bounds)
+            }
             contentState.requestScrollAdjustment(tab: tab, offset: targetOffset)
             return
         }
@@ -407,7 +773,9 @@ import UIKit
                 lastScrollOffset = preservedOffset
                 if preservedOffset <= 0.5 {
                     currentPlayerHeight = nil
-                } else { applyPlayerHeight(forOffset: preservedOffset, bounds: bounds) }
+                } else {
+                    applyPlayerHeight(forOffset: preservedOffset, bounds: bounds)
+                }
                 contentState.requestScrollAdjustment(tab: tab, offset: preservedOffset)
                 updateCollapsedChrome(bounds: bounds)
             }
@@ -423,29 +791,23 @@ import UIKit
             self.contentState.requestScrollAdjustment(tab: tab, offset: targetOffset)
         }
     }
-    /// Pure read-only scroll-offset lookup for aligning the incoming tab before an
-    /// interactive horizontal drag starts. Never mutates `@Published` state or triggers
-    /// `objectWillChange`, guaranteeing zero SwiftUI redraws on drag frame 0.
     func prepareInteractiveSwipeTargetOffset(to tab: VideoDetailContentTab) -> CGFloat? {
         contentState.sheetDriver.flushPendingInactiveChromes()
         let bounds = compactStageBoundsSize
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         if !isPlaybackActiveSnapshot || contentState.sheetDriver.configuration.isCompactStacked {
-            // 独立面板内两个 tab 顶边天然同步、内部 topInset = 0，直接保留各自滚动位置即可。
             return max(scrollOffsets[tab] ?? 0, 0)
         }
-        if isInteractiveScrollCollapseActive {
-            let expanded = expandedPlayerHeight(bounds: bounds)
-            let minimum = minimumPlayerHeight(forWidth: bounds.width)
-            let currentMetrics = VideoDetailShellLayout.interactiveScrollMetrics(
-                scrollOffset: interactiveScrollOffset, expandedPlayerHeight: expanded, minimumPlayerHeight: minimum)
-            let storedOffset = storedInteractiveScrollOffset(for: tab)
-            return storedOffset > currentMetrics.collapseDistance + 0.5 ? storedOffset : currentMetrics.collapseOffset
-        }
+        if isInteractiveScrollCollapseActive { return interactiveCollapseTargetOffset(to: tab, bounds: bounds) }
         if visitedContentTabs.contains(tab), let preservedOffset = scrollOffsets[tab] { return preservedOffset }
-        let expanded = expandedPlayerHeight(bounds: bounds)
-        let current = resolvedPlayerHeight(bounds: bounds)
-        return max(0, expanded - current)
+        return max(0, expandedPlayerHeight(bounds: bounds) - resolvedPlayerHeight(bounds: bounds))
+    }
+    private func interactiveCollapseTargetOffset(to tab: VideoDetailContentTab, bounds: CGSize) -> CGFloat {
+        let currentMetrics = VideoDetailShellLayout.interactiveScrollMetrics(
+            scrollOffset: interactiveScrollOffset, expandedPlayerHeight: expandedPlayerHeight(bounds: bounds),
+            minimumPlayerHeight: minimumPlayerHeight(forWidth: bounds.width))
+        let storedOffset = storedInteractiveScrollOffset(for: tab)
+        return storedOffset > currentMetrics.collapseDistance + 0.5 ? storedOffset : currentMetrics.collapseOffset
     }
     @discardableResult func prepareInteractiveTabChange(to tab: VideoDetailContentTab, bounds: CGSize) -> CGFloat {
         if !isPlaybackActiveSnapshot {
@@ -453,15 +815,7 @@ import UIKit
             return max(scrollOffsets[tab] ?? 0, 0)
         }
         guard isInteractiveScrollCollapseActive else { return 0 }
-        let expanded = expandedPlayerHeight(bounds: bounds)
-        let minimum = minimumPlayerHeight(forWidth: bounds.width)
-        let currentMetrics = VideoDetailShellLayout.interactiveScrollMetrics(
-            scrollOffset: interactiveScrollOffset, expandedPlayerHeight: expanded, minimumPlayerHeight: minimum)
-        let storedOffset = storedInteractiveScrollOffset(for: tab)
-        let targetOffset: CGFloat
-        if storedOffset > currentMetrics.collapseDistance + 0.5 {
-            targetOffset = storedOffset
-        } else { targetOffset = currentMetrics.collapseOffset }
+        let targetOffset = interactiveCollapseTargetOffset(to: tab, bounds: bounds)
         guard pendingInteractiveTab != tab || abs(pendingInteractiveTabOffset - targetOffset) > 0.5 else {
             return targetOffset
         }
@@ -470,22 +824,6 @@ import UIKit
         setInteractiveScrollOffset(targetOffset, for: tab)
         updateCollapsedChrome(bounds: bounds)
         return targetOffset
-    }
-    func handleScrollOffset(
-        tab: VideoDetailContentTab, offset: CGFloat, selectedTab: VideoDetailContentTab, bounds: CGSize,
-        rotationCoordinator: PlaybackRotationCoordinator
-    ) {
-        scrollOffsets[tab] = offset
-        guard tab == selectedTab, !rotationCoordinator.isTransitioning, !rotationCoordinator.layoutLandscape,
-            !rotationCoordinator.isPortraitFullscreen
-        else { return }
-        let previousOffset = lastScrollOffset
-        lastScrollOffset = offset
-        if offset <= 0.5 {
-            lastScrollOffset = 0
-            if previousOffset > 0.5 { currentPlayerHeight = nil }
-        } else { applyPlayerHeight(forOffset: offset, bounds: bounds) }
-        updateCollapsedChrome(bounds: bounds)
     }
     func recordContentScrollOffset(
         tab: VideoDetailContentTab, offset: CGFloat, selectedTab: VideoDetailContentTab, bounds: CGSize
@@ -498,7 +836,6 @@ import UIKit
             !rotationCoordinator.isPortraitFullscreen
         else { return }
         if !isPlaybackActiveSnapshot {
-            // 暂停覆盖完全由独立外层面板驱动，内部列表滚动仅记录各自阅读位置，绝不自动改覆盖量。
             lastScrollOffset = normalizedOffset
             return
         }
@@ -509,7 +846,9 @@ import UIKit
             applyInteractiveScrollOffset(
                 tab: tab, offset: effectiveOffset, selectedTab: selectedTab,
                 bounds: resolvedStageBounds(fallback: bounds))
-        } else { lastScrollOffset = normalizedOffset }
+        } else {
+            lastScrollOffset = normalizedOffset
+        }
     }
     func recordInteractiveScrollOffset(
         tab: VideoDetailContentTab, offset: CGFloat, selectedTab: VideoDetailContentTab, bounds: CGSize
@@ -551,11 +890,6 @@ import UIKit
     private func bind() {
         viewModel.$detail.dropFirst().receive(on: RunLoop.main).sink { [weak self] detail in
             guard let self else { return }
-            // The content tree only needs rebuilding when the detail's
-            // structure changes. Interaction, comments, playback and
-            // recommendations update through their narrow render stores.
-            // Rebuilding for every view-model publication makes the
-            // intrinsic-sized hosting view repeatedly relayout on entry.
             self.contentUpdateGate.receiveUpdate()
             let ratio =
                 VideoDetailInitialVideoGeometry.metadataAspectRatio(for: detail)
@@ -623,7 +957,9 @@ import UIKit
     private func resolvedStageBounds(fallback bounds: CGSize) -> CGSize {
         if let lastCompactStageBoundsSize, lastCompactStageBoundsSize.width > 0, lastCompactStageBoundsSize.height > 0,
             abs(lastCompactStageBoundsSize.width - bounds.width) <= 1
-        { return lastCompactStageBoundsSize }
+        {
+            return lastCompactStageBoundsSize
+        }
         return bounds
     }
     private func expandedPlayerHeight(bounds: CGSize) -> CGFloat {
@@ -638,16 +974,7 @@ import UIKit
             bounds: bounds, videoAspectRatio: videoAspectRatio, currentPlayerHeight: currentPlayerHeight,
             isPlaybackActive: isPlaybackActiveForLayout)
     }
-    func interactiveScrollContentMinimumPlayerHeight(forWidth _: CGFloat) -> CGFloat {
-        // Reserve full player height of scroll extent across play/pause changes
-        // so paused manual cover can always reach the status bar even on short lists.
-        0
-    }
-    private func activePausedMaxCoverDistance(bounds: CGSize) -> CGFloat {
-        if let pausedPlayerHeight, pausedPlayerHeight > 0 { return pausedPlayerHeight }
-        if playerFrame.height > 0 { return playerFrame.height }
-        return expandedPlayerHeight(bounds: bounds)
-    }
+    func interactiveScrollContentMinimumPlayerHeight(forWidth _: CGFloat) -> CGFloat { 0 }
     private func bindSheetDriver() {
         contentState.sheetDriver.onOuterOffsetChange = { [weak self] outerOffset, config in
             self?.handleSheetOuterOffsetChange(outerOffset, configuration: config)
@@ -712,29 +1039,30 @@ import UIKit
         updateStatusBarCoveredBySheet(nextCollapsed)
         updatePausedCollapsedToolbarVisible(nextCollapsed)
     }
+    private func makeCompactSheetConfig(
+        resting: CGFloat, minimum: CGFloat, width: CGFloat, isPausedCoverMode: Bool, isCompact: Bool = true
+    ) -> VideoDetailContentSheetConfiguration {
+        guard isCompact else { return VideoDetailContentSheetConfiguration() }
+        let standardHeight = width > 0 ? VideoDetailShellLayout.standardPlayerHeight(forWidth: width) : resting
+        return VideoDetailContentSheetConfiguration(
+            restingTopY: resting, minimumTopY: minimum, standardPlayerHeight: standardHeight,
+            topSafeArea: max(rootSafeAreaInsets.top, 0), isPausedCoverMode: isPausedCoverMode, isCompactStacked: true)
+    }
     private func sheetConfiguration(for layout: VideoDetailShellLayout) -> VideoDetailContentSheetConfiguration {
         guard layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout else {
-            return VideoDetailContentSheetConfiguration(
-                restingTopY: 0, minimumTopY: 0, standardPlayerHeight: 0, topSafeArea: 0, isPausedCoverMode: false,
-                isCompactStacked: false)
+            return VideoDetailContentSheetConfiguration()
         }
-        let standardHeight = VideoDetailShellLayout.standardPlayerHeight(forWidth: layout.contentFrame.width)
-        let topSafeArea = max(rootSafeAreaInsets.top, 0)
         if !isPlaybackActiveSnapshot {
             let resting = pausedPlayerHeight ?? layout.playerFrame.height
-            return VideoDetailContentSheetConfiguration(
-                restingTopY: resting, minimumTopY: min(resting, collapsedNavigationBarHeight),
-                standardPlayerHeight: standardHeight, topSafeArea: topSafeArea, isPausedCoverMode: true,
-                isCompactStacked: true)
+            return makeCompactSheetConfig(
+                resting: resting, minimum: min(resting, collapsedNavigationBarHeight), width: layout.contentFrame.width,
+                isPausedCoverMode: true)
         }
-        // 与 `VideoDetailShellLayout.resolve` 严格共用同一份展开高度（`layout.contentTopInset`），
-        // 避免使用减去安全区的 `contentFrame.size` 造成竖屏视频未上滑时遮挡标题/评论顶栏。
         let expanded = layout.contentTopInset ?? expandedPlayerHeight(bounds: compactStageBoundsSize)
         let minimum =
             isInteractiveScrollCollapseActive ? minimumPlayerHeight(forWidth: layout.contentFrame.width) : expanded
-        return VideoDetailContentSheetConfiguration(
-            restingTopY: expanded, minimumTopY: minimum, standardPlayerHeight: standardHeight, topSafeArea: topSafeArea,
-            isPausedCoverMode: false, isCompactStacked: true)
+        return makeCompactSheetConfig(
+            resting: expanded, minimum: minimum, width: layout.contentFrame.width, isPausedCoverMode: false)
     }
     private func resetPausedContentCover(updatesLayout _: Bool) {
         contentState.sheetDriver.cancelActiveAnimation()
@@ -743,20 +1071,14 @@ import UIKit
         updatePausedCollapsedToolbarVisible(false)
         let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout
         let isPausedCompact = !isPlaybackActiveSnapshot && isCompact
-        let standardHeight =
-            contentFrame.width > 0
-            ? VideoDetailShellLayout.standardPlayerHeight(forWidth: contentFrame.width) : playerFrame.height
-        let topSafeArea = isCompact ? max(rootSafeAreaInsets.top, 0) : 0
-        let config = VideoDetailContentSheetConfiguration(
-            restingTopY: isCompact ? playerFrame.height : 0,
-            minimumTopY: isPausedCompact
-                ? min(playerFrame.height, collapsedNavigationBarHeight) : (isCompact ? playerFrame.height : 0),
-            standardPlayerHeight: isCompact ? standardHeight : 0, topSafeArea: topSafeArea,
-            isPausedCoverMode: isPausedCompact, isCompactStacked: isCompact)
+        let config = makeCompactSheetConfig(
+            resting: playerFrame.height,
+            minimum: isPausedCompact ? min(playerFrame.height, collapsedNavigationBarHeight) : playerFrame.height,
+            width: contentFrame.width, isPausedCoverMode: isPausedCompact, isCompact: isCompact)
         contentState.sheetDriver.updateConfiguration(config, targetOuterOffset: 0)
-        let diagnosticVisibleTopY = isCompact ? playerFrame.height : 0
         #if DEBUG
-            publishContentCoverUpdate(contentFrame: contentFrame, coverOffset: 0, visibleTopY: diagnosticVisibleTopY)
+            publishContentCoverUpdate(
+                contentFrame: contentFrame, coverOffset: 0, visibleTopY: isCompact ? playerFrame.height : 0)
         #endif
     }
     #if DEBUG
@@ -806,19 +1128,15 @@ import UIKit
             updatePausedCollapsedToolbarVisible(false)
             if playerFrame.height > 0 {
                 pausedPlayerHeight = playerFrame.height
-            } else if let currentPlayerHeight { pausedPlayerHeight = currentPlayerHeight }
+            } else if let currentPlayerHeight {
+                pausedPlayerHeight = currentPlayerHeight
+            }
             pausedContentCoverState.handlePlaybackPaused()
             isPlaybackActiveSnapshot = false
             let pausedHeight = pausedPlayerHeight ?? playerFrame.height
-            let standardHeight =
-                contentFrame.width > 0
-                ? VideoDetailShellLayout.standardPlayerHeight(forWidth: contentFrame.width) : pausedHeight
-            let topSafeArea = isCompact ? max(rootSafeAreaInsets.top, 0) : 0
-            let pausedConfig = VideoDetailContentSheetConfiguration(
-                restingTopY: isCompact ? pausedHeight : 0,
-                minimumTopY: isCompact ? min(pausedHeight, collapsedNavigationBarHeight) : 0,
-                standardPlayerHeight: isCompact ? standardHeight : 0, topSafeArea: topSafeArea,
-                isPausedCoverMode: isCompact, isCompactStacked: isCompact)
+            let pausedConfig = makeCompactSheetConfig(
+                resting: pausedHeight, minimum: min(pausedHeight, collapsedNavigationBarHeight),
+                width: contentFrame.width, isPausedCoverMode: true, isCompact: isCompact)
             contentState.sheetDriver.updateConfiguration(pausedConfig, targetOuterOffset: 0)
             #if DEBUG
                 publishContentCoverUpdate(
@@ -836,13 +1154,8 @@ import UIKit
         let minimum =
             isInteractiveScrollCollapseActive && bounds.width > 0
             ? minimumPlayerHeight(forWidth: bounds.width) : expanded
-        let standardHeight =
-            bounds.width > 0 ? VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width) : expanded
-        let topSafeArea = isCompact ? max(rootSafeAreaInsets.top, 0) : 0
-        let playingConfig = VideoDetailContentSheetConfiguration(
-            restingTopY: isCompact ? expanded : 0, minimumTopY: isCompact ? minimum : 0,
-            standardPlayerHeight: isCompact ? standardHeight : 0, topSafeArea: topSafeArea, isPausedCoverMode: false,
-            isCompactStacked: isCompact)
+        let playingConfig = makeCompactSheetConfig(
+            resting: expanded, minimum: minimum, width: bounds.width, isPausedCoverMode: false, isCompact: isCompact)
         let targetPlayingOuterOffset: CGFloat =
             if isCompact, isInteractiveScrollCollapseActive { activeOffset > 0.5 ? playingConfig.maxTravel : 0 } else {
                 0
@@ -851,7 +1164,6 @@ import UIKit
             contentState.sheetDriver.enqueuePostAnimationConfiguration(
                 playingConfig, targetOuterOffset: targetPlayingOuterOffset)
         {
-            // 正在执行用户点击「继续播放」触发的平滑展开动画，结束后直接切入 playingConfig。
         } else {
             contentState.sheetDriver.cancelActiveAnimation()
             if previousCoverOffset > 0.5, isCompact {
@@ -867,7 +1179,9 @@ import UIKit
         #endif
         if isInteractiveScrollCollapseActive {
             setInteractiveScrollOffset(targetPlayingOuterOffset, for: activeContentTab, updatesLayout: true)
-        } else { lastScrollOffset = activeOffset }
+        } else {
+            lastScrollOffset = activeOffset
+        }
     }
 }
 
@@ -880,7 +1194,6 @@ import UIKit
     let viewModel: VideoDetailViewModel
     let size: CGSize
     let safeAreaTop, safeAreaBottom, safeAreaLeading, safeAreaTrailing: CGFloat
-    let selectedContentTab: VideoDetailContentTab
     let dependencies: AppDependencies
     let runtimeSettings: VideoDetailRuntimeSettingsStore
     let onShowMoreControls: (@escaping () -> Void) -> Void
@@ -890,7 +1203,6 @@ import UIKit
     let onToggleDanmaku: () -> Void
     let onShowDanmakuSettings: () -> Void
     var onOpenDanmakuComposer: () -> Void = {}
-    let onNavigateBack: () -> Void
     var body: some View {
         let layout = model.layout(
             in: size, safeAreaTop: safeAreaTop, safeAreaBottom: safeAreaBottom, safeAreaLeading: safeAreaLeading,
@@ -902,10 +1214,6 @@ import UIKit
             layout.adaptiveMode == .compactStacked && !layout.usesFullscreenLayout
             && model.surfacePlayerViewModel != nil && !isMiniPlayerTransferred
         ZStack(alignment: .topLeading) {
-            // Keep the player stage opaque while the stable player/surface is
-            // still being created, in fullscreen, or while centered in two-column split mode.
-            // In compact stacked inline mode, `VideoDetailShellSurfaceHost`'s own clipped
-            // container draws the black backing so upward slide-out never leaves a black box over content.
             if !isCompactInlineSurface {
                 Color.black.frame(width: layout.playerStageFrame.width, height: layout.playerStageFrame.height)
                     .position(x: layout.playerStageFrame.midX, y: layout.playerStageFrame.midY).allowsHitTesting(false)
@@ -932,10 +1240,14 @@ import UIKit
                     suppressesRotationAnimation
                 ).zIndex(2)
             } else if isMiniPlayerTransferred {
-                VideoDetailMiniPlayerTransitionSurfaceFallback(snapshot: viewModel.playbackTransitionSnapshot).frame(
-                    width: layout.playerFrame.width, height: layout.playerFrame.height
-                ).position(x: layout.playerFrame.midX, y: layout.playerFrame.midY).allowsHitTesting(false)
-                    .disablingRotationTransaction(suppressesRotationAnimation).zIndex(2)
+                ZStack {
+                    Color.black
+                    if let snapshot = viewModel.playbackTransitionSnapshot {
+                        Image(uiImage: snapshot.image).resizable().aspectRatio(contentMode: .fit)
+                    }
+                }.clipped().frame(width: layout.playerFrame.width, height: layout.playerFrame.height).position(
+                    x: layout.playerFrame.midX, y: layout.playerFrame.midY
+                ).allowsHitTesting(false).disablingRotationTransaction(suppressesRotationAnimation).zIndex(2)
             } else {
                 Group {
                     if let episodeID = viewModel.detail.pgcEpisodeID {
@@ -959,16 +1271,6 @@ import UIKit
             else { return }
             model.scheduleLayoutSynchronization(newLayout)
         }
-    }
-}
-
-@MainActor private struct VideoDetailMiniPlayerTransitionSurfaceFallback: View {
-    let snapshot: PlaybackTransitionSnapshot?
-    var body: some View {
-        ZStack {
-            Color.black
-            if let snapshot { Image(uiImage: snapshot.image).resizable().aspectRatio(contentMode: .fit) }
-        }.clipped()
     }
 }
 
@@ -1021,7 +1323,6 @@ import UIKit
                     viewModel: viewModel, updateGate: model.contentUpdateGate, runtimeSettings: runtimeSettings,
                     state: model.contentState, layoutWidth: layout.contentFrame.width,
                     placesTopInsetInScrollContent: true, standardHorizontalInset: contentHorizontalInset,
-                    // Reserve full player height of scroll extent across play/pause changes.
                     interactiveMinimumPlayerHeight: layout.adaptiveMode == .twoColumnSplit
                         ? 0 : model.interactiveScrollContentMinimumPlayerHeight(forWidth: layout.contentFrame.width),
                     selectedContentTab: $selectedContentTab, onShowNetworkDiagnostics: onShowNetworkDiagnostics,
@@ -1031,7 +1332,9 @@ import UIKit
                     onSelectedTabChange: { tab in
                         if layout.adaptiveMode == .compactStacked,
                             !model.contentState.sheetDriver.configuration.isCompactStacked
-                        { model.prepareInteractiveTabChange(to: tab, bounds: stageBounds) }
+                        {
+                            model.prepareInteractiveTabChange(to: tab, bounds: stageBounds)
+                        }
                         DispatchQueue.main.async {
                             model.handleSelectedTabChange(
                                 tab, bounds: stageBounds, rotationCoordinator: rotationCoordinator)
@@ -1062,12 +1365,11 @@ import UIKit
                     model: model, rotationCoordinator: rotationCoordinator, viewModel: viewModel, size: proxy.size,
                     safeAreaTop: model.rootSafeAreaInsets.top, safeAreaBottom: model.rootSafeAreaInsets.bottom,
                     safeAreaLeading: model.rootSafeAreaInsets.left, safeAreaTrailing: model.rootSafeAreaInsets.right,
-                    selectedContentTab: selectedContentTab, dependencies: dependencies,
-                    runtimeSettings: runtimeSettings, onShowMoreControls: onShowMoreControls,
-                    onDismissMoreControls: onDismissMoreControls, onRequestFullscreen: onRequestFullscreen,
-                    onExitFullscreen: onExitFullscreen, onToggleDanmaku: onToggleDanmaku,
-                    onShowDanmakuSettings: onShowDanmakuSettings, onOpenDanmakuComposer: onOpenDanmakuComposer,
-                    onNavigateBack: onNavigateBack
+                    dependencies: dependencies, runtimeSettings: runtimeSettings,
+                    onShowMoreControls: onShowMoreControls, onDismissMoreControls: onDismissMoreControls,
+                    onRequestFullscreen: onRequestFullscreen, onExitFullscreen: onExitFullscreen,
+                    onToggleDanmaku: onToggleDanmaku, onShowDanmakuSettings: onShowDanmakuSettings,
+                    onOpenDanmakuComposer: onOpenDanmakuComposer
                 ).zIndex(2)
                 if isCompactStacked {
                     let topSafeArea = max(model.rootSafeAreaInsets.top, 0)
@@ -1115,10 +1417,6 @@ import UIKit
     func navigateBackFromVideoDetail()
 }
 
-/// SwiftUI 内容树的 UIKit 宿主。
-///
-/// 该控制器只负责承载 SwiftUI 和转发内容层回调；方向请求仍由外层
-/// `VideoDetailRotationBridgeViewController` 统一处理。
 @MainActor final class VideoDetailSwiftUIContainerViewController: UIViewController {
     let viewModel: VideoDetailViewModel
     let contentModel: VideoDetailSwiftUIContainerModel
@@ -1272,26 +1570,28 @@ import UIKit
             self?.horizontalTabSwipeController.cancelActiveTransition()
         }.store(in: &cancellables)
         #if DEBUG
-            rotationDiagnosticsAccessibilityView.isAccessibilityElement = true
-            rotationDiagnosticsAccessibilityView.accessibilityIdentifier = "ui.videoDetail.rotationDiagnostics"
-            rotationDiagnosticsAccessibilityView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-            rotationDiagnosticsAccessibilityView.alpha = 0.01
-            view.addSubview(rotationDiagnosticsAccessibilityView)
-            playerFrameDiagnosticsAccessibilityView.isAccessibilityElement = true
-            playerFrameDiagnosticsAccessibilityView.accessibilityIdentifier = "ui.videoDetail.playerFrame"
-            playerFrameDiagnosticsAccessibilityView.isUserInteractionEnabled = false
-            playerFrameDiagnosticsAccessibilityView.alpha = 0.01
-            view.insertSubview(playerFrameDiagnosticsAccessibilityView, at: 0)
+            func installDiagView(_ target: UIView, id: String, atBack: Bool) {
+                target.isAccessibilityElement = true
+                target.accessibilityIdentifier = id
+                target.alpha = 0.01
+                if atBack {
+                    target.isUserInteractionEnabled = false
+                    view.insertSubview(target, at: 0)
+                } else {
+                    target.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+                    view.addSubview(target)
+                }
+            }
+            installDiagView(
+                rotationDiagnosticsAccessibilityView, id: "ui.videoDetail.rotationDiagnostics", atBack: false)
+            installDiagView(playerFrameDiagnosticsAccessibilityView, id: "ui.videoDetail.playerFrame", atBack: true)
+            installDiagView(
+                contentCoverDiagnosticsAccessibilityView, id: "ui.videoDetail.contentCoverFrame", atBack: true)
             contentModel.playerFrameUpdates.receive(on: RunLoop.main).sink { [weak self] frame in
                 guard let self else { return }
                 self.playerFrameDiagnosticsAccessibilityView.frame = frame
                 self.playerFrameDiagnosticsAccessibilityView.accessibilityValue = "height=\(frame.height)"
             }.store(in: &cancellables)
-            contentCoverDiagnosticsAccessibilityView.isAccessibilityElement = true
-            contentCoverDiagnosticsAccessibilityView.accessibilityIdentifier = "ui.videoDetail.contentCoverFrame"
-            contentCoverDiagnosticsAccessibilityView.isUserInteractionEnabled = false
-            contentCoverDiagnosticsAccessibilityView.alpha = 0.01
-            view.insertSubview(contentCoverDiagnosticsAccessibilityView, at: 0)
             contentModel.contentCoverUpdates.receive(on: RunLoop.main).sink { [weak self] update in
                 guard let self else { return }
                 self.contentCoverDiagnosticsAccessibilityView.frame = update.frame
@@ -1356,9 +1656,6 @@ import UIKit
         contentModel.contentState.tabSwipeDriver.finalizeActiveAnimatorImmediatelyIfNeeded()
     }
     var isSwipeTabSwitchEnabled: Bool { runtimeSettings.swipeTabSwitchEnabled }
-    var horizontalTabSwipeGestureRecognizer: UIPanGestureRecognizer {
-        horizontalTabSwipeController.panGestureRecognizer
-    }
     var isPortraitVideo: Bool { contentModel.videoAspectRatio < 0.9 }
     func setSecondaryContentMounted(_ mounted: Bool) { contentModel.setSecondaryContentMounted(mounted) }
     func setBackgroundRenderFreezeActive(_ active: Bool) { contentModel.setBackgroundRenderFreezeActive(active) }
@@ -1432,9 +1729,6 @@ import UIKit
             horizontalTabSwipeController.cancelActiveTransition()
         }
         contentModel.contentState.tabSwipeDriver.syncSteadyStateVisibility(selectedTab: selection)
-        // The outer toolbar belongs to a different SwiftUI root. Refresh the
-        // retained host with its current binding when that toolbar changes tabs.
-        // This preserves the hosting controller, model and player identities.
         hostingController.rootView = makeRootView()
     }
     func updateSheetRoute(_ binding: Binding<VideoDetailSheetRoute?>) {
@@ -1447,7 +1741,9 @@ import UIKit
     private func syncSplitSheetCommentThread() {
         if case .commentThread(let presentation) = sheetRoute.wrappedValue {
             splitSheetContainer.updateCommentThreadPresentation(presentation)
-        } else { splitSheetContainer.updateCommentThreadPresentation(nil) }
+        } else {
+            splitSheetContainer.updateCommentThreadPresentation(nil)
+        }
     }
     private func makeRootView() -> VideoDetailSwiftUIContainer {
         VideoDetailSwiftUIContainer(
@@ -1473,5 +1769,884 @@ import UIKit
             else { return }
             rotationDiagnosticsAccessibilityView.accessibilityValue = value
         #endif
+    }
+}
+
+@MainActor final class VideoDetailCollapsedHeaderBridge {
+    var onResumePlayback: (() -> Void)?
+    var onExpandPausedPlayer: (() -> Void)?
+}
+
+@MainActor private final class VideoDetailCollapsedBarDragController: NSObject, UIGestureRecognizerDelegate {
+    private weak var navigationBar: UINavigationBar?
+    private weak var driver: VideoDetailContentSheetDriver?
+    private var panGesture: UIPanGestureRecognizer?
+    func attach(to navigationBar: UINavigationBar?, driver: VideoDetailContentSheetDriver) {
+        self.driver = driver
+        guard let navigationBar else {
+            detach()
+            return
+        }
+        if self.navigationBar === navigationBar, panGesture != nil {
+            panGesture?.isEnabled = true
+            return
+        }
+        detach()
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        navigationBar.addGestureRecognizer(pan)
+        self.navigationBar = navigationBar
+        self.panGesture = pan
+    }
+    func detach() {
+        if let panGesture { panGesture.view?.removeGestureRecognizer(panGesture) }
+        panGesture = nil
+        navigationBar = nil
+    }
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === panGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer,
+            let bar = navigationBar
+        else { return false }
+        let velocity = pan.velocity(in: bar)
+        return velocity.y > 0 && abs(velocity.y) > abs(velocity.x)
+    }
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let bar = navigationBar, let driver else { return }
+        let translationY = gesture.translation(in: bar).y
+        switch gesture.state {
+        case .began:
+            driver.beginHeaderDrag()
+            driver.updateHeaderDrag(translationY: translationY)
+        case .changed: driver.updateHeaderDrag(translationY: translationY)
+        case .ended, .cancelled, .failed:
+            let velocityY = gesture.velocity(in: bar).y
+            driver.endHeaderDrag(translationY: translationY, velocityY: velocityY)
+        default: break
+        }
+    }
+}
+
+@MainActor final class VideoDetailRotationBridgeViewController: UIViewController {
+    private let rotationPolicy = VideoDetailRotationPolicy()
+    private let rotationCoordinator: PlaybackRotationCoordinator
+    private let contentController: VideoDetailSwiftUIContainerViewController
+    private let systemBackGestureDelegateLease = SystemBackGestureDelegateLease()
+    private var observedSystemBackGestures: [UIGestureRecognizer] = []
+    private var awaitsSystemBackTransitionCompletion = false
+    private let onSystemChromeVisibilityChange: (Bool) -> Void
+    private let onStatusBarCoveredBySheetChange: (Bool) -> Void
+    private let onPausedCollapsedToolbarVisibilityChange: (Bool) -> Void
+    private weak var collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge?
+    private var cancellables = Set<AnyCancellable>()
+    private var isViewActive = false
+    private var rotationCompletionTask, rotationWatchdogTask: Task<Void, Never>?
+    private var rotationGeneration = 0
+    private var didPrepareForDismantle = false
+    private var didRegisterNavigationStopCompletion = false
+    private var isImmersivePlayback = false
+    private var isStatusBarCoveredBySheet = false
+    private var isPausedCollapsedToolbarVisible = false
+    private var didAdjustNavigationHostTopSafeArea = false
+    private let usesTransparentNavigationBar: Bool
+    private let navigationBarTouchPassthrough = PlaybackNavigationBarTouchPassthrough()
+    private let collapsedBarDragController = VideoDetailCollapsedBarDragController()
+    init(
+        initialVideo: VideoItem, viewModel: VideoDetailViewModel, runtimeSettings: VideoDetailRuntimeSettingsStore,
+        dependencies: AppDependencies, openVideoOwnerRoute: ((VideoOwner) -> Void)?,
+        selectedContentTab: Binding<VideoDetailContentTab>,
+        sheetRoute: Binding<VideoDetailSheetRoute?> = .constant(nil),
+        splitColumnOverlay: VideoDetailSplitColumnOverlayController = VideoDetailSplitColumnOverlayController(),
+        submitReply: @escaping (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void = {
+            _, _, _ in
+        }, onShowNetworkDiagnostics: @escaping () -> Void, onShowFavoriteFolders: @escaping () -> Void,
+        onShowCoinPicker: @escaping () -> Void, onOpenCommentComposer: @escaping (Comment?) -> Void,
+        onOpenDanmakuComposer: @escaping () -> Void = {}, onShowDanmakuSettings: @escaping () -> Void,
+        onPresentPlayerMoreControls: @escaping (PlayerStateViewModel, @escaping () -> Void) -> Void,
+        onDismissPlayerMoreControls: @escaping () -> Void, onReply: @escaping (Comment) -> Void,
+        onReplyInThread: ((Comment, Comment) -> Void)? = nil, onSystemChromeVisibilityChange: @escaping (Bool) -> Void,
+        onInlineOverlayBottomToolbarHiddenChange: @escaping (Bool) -> Void = { _ in },
+        onStatusBarCoveredBySheetChange: @escaping (Bool) -> Void = { _ in },
+        onPausedCollapsedToolbarVisibilityChange: @escaping (Bool) -> Void = { _ in },
+        collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge? = nil, usesTransparentNavigationBar: Bool = false,
+        onNavigateBack: @escaping () -> Void
+    ) {
+        let rotationCoordinator = PlaybackRotationCoordinator()
+        self.rotationCoordinator = rotationCoordinator
+        self.onSystemChromeVisibilityChange = onSystemChromeVisibilityChange
+        self.onStatusBarCoveredBySheetChange = onStatusBarCoveredBySheetChange
+        self.onPausedCollapsedToolbarVisibilityChange = onPausedCollapsedToolbarVisibilityChange
+        self.collapsedHeaderBridge = collapsedHeaderBridge
+        self.usesTransparentNavigationBar = usesTransparentNavigationBar
+        contentController = VideoDetailSwiftUIContainerViewController(
+            initialVideo: initialVideo, viewModel: viewModel, runtimeSettings: runtimeSettings,
+            dependencies: dependencies, rotationCoordinator: rotationCoordinator,
+            openVideoOwnerRoute: openVideoOwnerRoute, selectedContentTab: selectedContentTab, sheetRoute: sheetRoute,
+            splitColumnOverlay: splitColumnOverlay, submitReply: submitReply,
+            onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
+            onShowCoinPicker: onShowCoinPicker, onOpenCommentComposer: onOpenCommentComposer,
+            onOpenDanmakuComposer: onOpenDanmakuComposer, onShowDanmakuSettings: onShowDanmakuSettings,
+            onPresentPlayerMoreControls: onPresentPlayerMoreControls,
+            onDismissPlayerMoreControls: onDismissPlayerMoreControls, onReply: onReply,
+            onReplyInThread: onReplyInThread, onToggleDanmaku: viewModel.toggleDanmaku,
+            onInlineOverlayBottomToolbarHiddenChange: onInlineOverlayBottomToolbarHiddenChange,
+            usesTransparentNavigationBar: usesTransparentNavigationBar, onNavigateBack: onNavigateBack)
+        super.init(nibName: nil, bundle: nil)
+        contentController.rotationDelegate = self
+        contentController.contentModel.onStatusBarCoveredBySheetChange = { [weak self] isCovered in
+            self?.updateStatusBarCoveredBySheet(isCovered)
+        }
+        contentController.contentModel.onPausedCollapsedToolbarVisibilityChange = { [weak self] isVisible in
+            self?.updatePausedCollapsedToolbarVisible(isVisible)
+        }
+        collapsedHeaderBridge?.onResumePlayback = { [weak self] in
+            self?.contentController.contentModel.resumePlaybackFromCollapsedHeader()
+        }
+        collapsedHeaderBridge?.onExpandPausedPlayer = { [weak self] in
+            self?.contentController.contentModel.expandPausedPlayerFromCollapsedHeader()
+        }
+        bindApplicationLifecycleForRotationRecovery()
+    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func updateSelectedContentTab(_ binding: Binding<VideoDetailContentTab>) {
+        contentController.updateSelectedContentTab(binding)
+    }
+    func updateSheetRoute(_ binding: Binding<VideoDetailSheetRoute?>) { contentController.updateSheetRoute(binding) }
+    func updateNavigateBackAction(_ action: @escaping () -> Void) { contentController.updateNavigateBackAction(action) }
+    func updateNavigationHistory(_ history: NavigationHistoryContext?) {
+        contentController.contentModel.updateNavigationHistory(history)
+    }
+    func scheduleNavigationHistoryUpdate(_ history: NavigationHistoryContext?) {
+        guard contentController.contentModel.navigationHistory?.controller !== history?.controller else { return }
+        DispatchQueue.main.async { [weak self] in self?.updateNavigationHistory(history) }
+    }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { AppOrientationLock.supportedOrientations }
+    override var prefersStatusBarHidden: Bool { isImmersivePlayback }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        isStatusBarCoveredBySheet && !isImmersivePlayback ? .default : .lightContent
+    }
+    private func updateStatusBarCoveredBySheet(_ isCovered: Bool) {
+        guard isStatusBarCoveredBySheet != isCovered else { return }
+        isStatusBarCoveredBySheet = isCovered
+        UIView.animate(withDuration: 0.20) { self.setNeedsStatusBarAppearanceUpdate() }
+        onStatusBarCoveredBySheetChange(isCovered)
+        if usesTransparentNavigationBar, !isPausedCollapsedToolbarVisible {
+            navigationBarTouchPassthrough.reapplyIfNeeded()
+        }
+    }
+    private func updatePausedCollapsedToolbarVisible(_ isVisible: Bool) {
+        guard isPausedCollapsedToolbarVisible != isVisible else { return }
+        isPausedCollapsedToolbarVisible = isVisible
+        view.backgroundColor = isVisible ? UIColor(VideoDetailTheme.background) : .black
+        navigationController?.navigationBar.alpha = 1
+        let sheetDriver = contentController.contentModel.contentState.sheetDriver
+        if isVisible {
+            navigationBarTouchPassthrough.end()
+            if isViewActive {
+                collapsedBarDragController.attach(to: navigationController?.navigationBar, driver: sheetDriver)
+            }
+        } else {
+            collapsedBarDragController.detach()
+            if usesTransparentNavigationBar, isViewActive {
+                navigationBarTouchPassthrough.begin(in: navigationController)
+            }
+        }
+        onPausedCollapsedToolbarVisibilityChange(isVisible)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.reconcileTransparentNavigationBarSafeAreaIfNeeded()
+            self.syncCollapsedNavigationBarMetricsIfNeeded()
+            if self.isPausedCollapsedToolbarVisible, self.isViewActive {
+                self.navigationBarTouchPassthrough.end()
+                self.collapsedBarDragController.attach(
+                    to: self.navigationController?.navigationBar,
+                    driver: self.contentController.contentModel.contentState.sheetDriver)
+            }
+            self.contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
+        }
+    }
+    private func syncCollapsedNavigationBarMetricsIfNeeded() {
+        guard let bar = navigationController?.navigationBar, !bar.isHidden, bar.bounds.height >= 40,
+            bar.bounds.height <= 64
+        else { return }
+        let effectiveHeight = max(bar.bounds.height, VideoDetailShellLayout.pausedCollapsedBarHeight)
+        contentController.contentModel.updateCollapsedNavigationBarHeight(effectiveHeight)
+    }
+    override var prefersHomeIndicatorAutoHidden: Bool { isImmersivePlayback }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { isImmersivePlayback ? .all : [] }
+    @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
+        if isImmersivePlayback
+            || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+        {
+            return .disabled
+        }
+        return .automatic
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        addChild(contentController)
+        contentController.view.backgroundColor = .clear
+        contentController.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(contentController.view)
+        NSLayoutConstraint.activate([
+            contentController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            contentController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentController.view.topAnchor.constraint(equalTo: view.topAnchor),
+            contentController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        contentController.didMove(toParent: self)
+        contentController.viewModel.isRouteRemovedFromNavigationStack = { [weak self] in
+            guard let self else { return true }
+            return self.isRemovedOrLeavingNavigationHierarchy
+        }
+        contentController.viewModel.playerWindowFrameProvider = { [weak self] in
+            guard let self else { return (nil, nil) }
+            let window = self.view.window
+            return (self.convertedPlayerFrame(in: window), window)
+        }
+    }
+    private func convertedPlayerFrame(in window: UIWindow?) -> CGRect? {
+        contentController.playerFrame.width > 16
+            ? contentController.view.convert(contentController.playerFrame, to: window) : nil
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        isViewActive = true
+        updateOrientationLock()
+        reconcileTransparentNavigationBarSafeAreaIfNeeded()
+        if shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery) {
+            setImmersivePlayback(true)
+        }
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        reconcileTransparentNavigationBarSafeAreaIfNeeded()
+        syncCollapsedNavigationBarMetricsIfNeeded()
+        if isViewActive {
+            if isPausedCollapsedToolbarVisible {
+                navigationBarTouchPassthrough.end()
+                collapsedBarDragController.attach(
+                    to: navigationController?.navigationBar,
+                    driver: contentController.contentModel.contentState.sheetDriver)
+                contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: false)
+            } else if usesTransparentNavigationBar {
+                navigationBarTouchPassthrough.reapplyIfNeeded()
+            }
+            contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: false)
+        }
+        if isViewActive, !rotationCoordinator.isTransitioning {
+            setImmersivePlayback(
+                shouldUseImmersiveChrome(
+                    for: view.bounds.size, isLandscapeFullscreen: rotationCoordinator.layoutLandscape))
+        }
+        #if DEBUG
+            print(
+                "[VideoDetailGeometry] stage=rotationBridgeLayout window=\(view.window?.bounds as Any) root=\(view.bounds) safeArea=\(view.safeAreaInsets) playerFrame=\(contentController.playerFrame)"
+            )
+        #endif
+    }
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        reconcileTransparentNavigationBarSafeAreaIfNeeded()
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        isViewActive = true
+        didRegisterNavigationStopCompletion = false
+        contentController.viewModel.clearExitingVideoDetailRoute()
+        rotationCoordinator.activate(
+            isLandscape: resolvedLandscapeForRecovery, isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen)
+        setImmersivePlayback(
+            shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
+        contentController.setSecondaryContentMounted(true)
+        if rotationCoordinator.isTransitioning {
+            recoverInterruptedRotationIfNeeded(reason: "viewDidAppear")
+        } else {
+            contentController.recoverStableLayout()
+        }
+        updateOrientationLock()
+        reconcileTransparentNavigationBarSafeAreaIfNeeded()
+        awaitsSystemBackTransitionCompletion = false
+        contentController.setSystemBackGestureActive(false)
+        restoreSystemBackGestures()
+        if isPausedCollapsedToolbarVisible {
+            navigationBarTouchPassthrough.end()
+            collapsedBarDragController.attach(
+                to: navigationController?.navigationBar, driver: contentController.contentModel.contentState.sheetDriver
+            )
+            contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
+        } else if usesTransparentNavigationBar {
+            navigationBarTouchPassthrough.begin(in: navigationController)
+        }
+        contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: true)
+        contentController.setBackgroundRenderFreezeActive(false)
+    }
+    private func reconcileTransparentNavigationBarSafeAreaIfNeeded() {
+        guard !isCoveredByNativePlayerFullscreenPresentation, let navHost = parent,
+            let navController = navHost.parent as? UINavigationController,
+            navController.viewControllers.first !== navHost, let window = view.window
+        else { return }
+        if usesTransparentNavigationBar || isPausedCollapsedToolbarVisible {
+            let baseTopInset = navHost.view.safeAreaInsets.top - navHost.additionalSafeAreaInsets.top
+            let windowTopInset = window.safeAreaInsets.top
+            let desiredAdditionalTop = -max(0, baseTopInset - windowTopInset)
+            if abs(navHost.additionalSafeAreaInsets.top - desiredAdditionalTop) > 0.5 {
+                navHost.additionalSafeAreaInsets.top = desiredAdditionalTop
+                didAdjustNavigationHostTopSafeArea = abs(desiredAdditionalTop) > 0.5
+            }
+        } else if didAdjustNavigationHostTopSafeArea {
+            didAdjustNavigationHostTopSafeArea = false
+            if abs(navHost.additionalSafeAreaInsets.top) > 0.5 { navHost.additionalSafeAreaInsets.top = 0 }
+        }
+    }
+    private var isCoveredByNativePlayerFullscreenPresentation: Bool {
+        if contentController.viewModel.stablePlayerViewModel?.isNativeFullScreenPresented == true { return true }
+        var cursor: UIViewController? = self
+        while let controller = cursor {
+            if let presented = controller.presentedViewController {
+                if presented is AVPlayerViewController { return true }
+                if NSStringFromClass(type(of: presented)).contains("FullScreen") { return true }
+            }
+            cursor = controller.parent
+        }
+        return false
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        collapsedBarDragController.detach()
+        navigationBarTouchPassthrough.end()
+        isViewActive = false
+        let isLeavingHierarchy = isRemovedOrLeavingNavigationHierarchy
+        if NativePlaybackControlsExperiment.stored(), !isLeavingHierarchy, isCoveredByNativePlayerFullscreenPresentation
+        {
+            return
+        }
+        if isLeavingHierarchy {
+            NativeFullscreenOrientationLease.shared.cancel()
+            contentController.viewModel.markExitingVideoDetailRoute()
+        } else if NativePlaybackControlsExperiment.stored() {
+            NativeFullscreenOrientationLease.shared.cancel()
+            AppOrientationLock.update(to: .portrait, in: view.window?.windowScene)
+        }
+        let preferredWindow = view.window
+        let playerFrameInWindow = convertedPlayerFrame(in: preferredWindow)
+        finishPlaybackStopAfterNavigationTransition(
+            isLeavingHierarchy: isLeavingHierarchy, preferredFrameInWindow: playerFrameInWindow,
+            preferredWindow: preferredWindow)
+        contentController.dismissPlayerMoreControls()
+        recoverInterruptedRotationIfNeeded(reason: "viewWillDisappear")
+        cancelRotationTasks()
+        rotationCoordinator.deactivate(in: view.window?.windowScene)
+        contentController.setBackgroundRenderFreezeActive(!isLeavingHierarchy)
+        releaseSystemBackGestureOwnership(
+            preserveSuppressionDuringInteractiveTransition: transitionCoordinator?.isInteractive == true)
+    }
+    private func resolveDestinationHostingController(in navigationController: UINavigationController)
+        -> UIViewController?
+    {
+        var cursor: UIViewController? = self
+        while let controller = cursor {
+            if controller.parent === navigationController { return controller }
+            if controller.parent is UINavigationController || controller.parent is UITabBarController { break }
+            cursor = controller.parent
+        }
+        return nil
+    }
+    private var isRemovedOrLeavingNavigationHierarchy: Bool {
+        if navigationController?.isBeingDismissed == true { return true }
+        var cursor: UIViewController? = self
+        while let controller = cursor {
+            if controller.isMovingFromParent || controller.isBeingDismissed { return true }
+            if controller.parent is UINavigationController || controller.parent is UITabBarController { break }
+            cursor = controller.parent
+        }
+        guard let navigationController else { return true }
+        if let destinationVC = resolveDestinationHostingController(in: navigationController) {
+            return !navigationController.viewControllers.contains(where: { $0 === destinationVC })
+        }
+        return false
+    }
+    private func finishPlaybackStopAfterNavigationTransition(
+        isLeavingHierarchy: Bool, preferredFrameInWindow: CGRect?, preferredWindow: UIWindow?
+    ) {
+        guard !didRegisterNavigationStopCompletion else { return }
+        didRegisterNavigationStopCompletion = true
+        let attemptHandoff: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            let viewModel = self.contentController.viewModel
+            guard isLeavingHierarchy || self.isRemovedOrLeavingNavigationHierarchy else { return false }
+            viewModel.markExitingVideoDetailRoute()
+            let currentWindow = self.view.window ?? preferredWindow
+            let liveFrameInWindow = self.convertedPlayerFrame(in: currentWindow) ?? preferredFrameInWindow
+            return viewModel.handoffToSystemMiniPlayerIfEligible(
+                preferredFrameInWindow: liveFrameInWindow, preferredWindow: currentWindow)
+        }
+        let finish = { [weak self] in
+            guard let self else { return }
+            if attemptHandoff() { return }
+            let viewModel = self.contentController.viewModel
+            _ = Task { @MainActor in
+                await Task.yield()
+                viewModel.finishPlaybackStopAfterNavigationTransition()
+            }
+        }
+        guard let transitionCoordinator else {
+            finish()
+            return
+        }
+        if transitionCoordinator.isInteractive {
+            transitionCoordinator.notifyWhenInteractionChanges { [weak self] context in
+                guard !context.isCancelled else {
+                    self?.contentController.viewModel.clearExitingVideoDetailRoute()
+                    return
+                }
+                _ = attemptHandoff()
+            }
+        } else {
+            _ = attemptHandoff()
+        }
+        transitionCoordinator.animate(alongsideTransition: nil) { [weak self] context in
+            guard !context.isCancelled else {
+                self?.contentController.viewModel.clearExitingVideoDetailRoute()
+                return
+            }
+            finish()
+        }
+    }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        let isLeavingHierarchy = isRemovedOrLeavingNavigationHierarchy
+        if NativePlaybackControlsExperiment.stored(), !isLeavingHierarchy, isCoveredByNativePlayerFullscreenPresentation
+        {
+            isViewActive = false
+            releaseSystemBackGestureOwnership()
+            return
+        }
+        contentController.markPageDisappeared()
+        isViewActive = false
+        setImmersivePlayback(false)
+        cancelRotationTasks()
+        NativeFullscreenOrientationLease.shared.cancel()
+        rotationCoordinator.deactivate(in: view.window?.windowScene)
+        rotationCoordinator.restorePortrait(in: view.window?.windowScene)
+        releaseSystemBackGestureOwnership()
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            contentController.setBackgroundRenderFreezeActive(false)
+        } else {
+            contentController.setBackgroundRenderFreezeActive(true)
+        }
+    }
+    func prepareForDismantle() {
+        guard !didPrepareForDismantle else { return }
+        didPrepareForDismantle = true
+        NativeFullscreenOrientationLease.shared.cancel()
+        let viewModel = contentController.viewModel
+        viewModel.isRouteRemovedFromNavigationStack = nil
+        viewModel.playerWindowFrameProvider = nil
+        if !viewModel.isAwaitingRelatedVideoReturnPlayback {
+            viewModel.markExitingVideoDetailRoute()
+            let preferredWindow = view.window
+            let handedOff = viewModel.handoffToSystemMiniPlayerIfEligible(
+                preferredFrameInWindow: convertedPlayerFrame(in: preferredWindow), preferredWindow: preferredWindow)
+            if !handedOff { viewModel.stopPlaybackForDeallocation() }
+        }
+        collapsedBarDragController.detach()
+        collapsedHeaderBridge?.onResumePlayback = nil
+        collapsedHeaderBridge?.onExpandPausedPlayer = nil
+        navigationBarTouchPassthrough.end()
+        setImmersivePlayback(false)
+        recoverInterruptedRotationIfNeeded(reason: "dismantle")
+        cancelRotationTasks()
+        rotationCoordinator.deactivate(in: view.window?.windowScene)
+        contentController.prepareForDismantle()
+        releaseSystemBackGestureOwnership()
+    }
+    override func viewWillTransition(to size: CGSize, with transitionCoordinator: UIViewControllerTransitionCoordinator)
+    {
+        super.viewWillTransition(to: size, with: transitionCoordinator)
+        let targetTreatsLandscapeAsSplitDetail = AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
+            containerSize: size, traitCollection: traitCollection, adaptiveEnabled: true)
+        let toLandscape: Bool
+        if targetTreatsLandscapeAsSplitDetail {
+            toLandscape = rotationCoordinator.isLandscape
+        } else {
+            toLandscape = size.width > size.height
+        }
+        let splitRotationAction = AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+            from: view.bounds.size, to: size, isCurrentlyInPlaceFullscreen: rotationCoordinator.isInPlaceFullscreen,
+            isCurrentlyPortraitFullscreen: rotationCoordinator.isPortraitFullscreen,
+            targetTreatsLandscapeAsSplitDetail: targetTreatsLandscapeAsSplitDetail,
+            autoFullscreenEnabled: contentController.viewModel.libraryStore
+                .videoDetailLandscapeRotationAutoFullscreenEnabled)
+        switch splitRotationAction {
+        case .enterInPlaceFullscreen: rotationCoordinator.setInPlaceFullscreen(true)
+        case .exitInPlaceFullscreen:
+            rotationCoordinator.setInPlaceFullscreen(false)
+            contentController.prepareForInPlaceFullscreenPortraitExit()
+        case .keepCurrent: break
+        }
+        rotationGeneration += 1
+        let generation = rotationGeneration
+        cancelRotationTasks()
+        if toLandscape != rotationCoordinator.isLandscape {
+            rotationCoordinator.beginSystemTransition(toLandscape: toLandscape)
+        }
+        setImmersivePlayback(shouldUseImmersiveChrome(for: size, isLandscapeFullscreen: toLandscape))
+        if toLandscape != rotationCoordinator.isLandscape || rotationCoordinator.isTransitioning {
+            contentController.beginSystemRotation(toLandscape: toLandscape)
+            contentController.markRotationStarted(toLandscape: toLandscape)
+            scheduleRotationWatchdog(
+                generation: generation, coordinatorDuration: transitionCoordinator.transitionDuration)
+        }
+        if toLandscape || rotationCoordinator.isInPlaceFullscreen { contentController.dismissPlayerMoreControls() }
+        transitionCoordinator.animate(
+            alongsideTransition: { [weak self] _ in
+                self?.setNeedsStatusBarAppearanceUpdate()
+                self?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                self?.contentController.view.layoutIfNeeded()
+            },
+            completion: { [weak self] _ in
+                guard let self, self.rotationGeneration == generation else { return }
+                if self.rotationCoordinator.isTransitioning {
+                    self.contentController.markSystemTransitionEnded()
+                    self.scheduleRotationCompletion(
+                        generation: generation, toLandscape: toLandscape,
+                        settleDelay: PlaybackDetailRotationTiming.recoverySettleDelay)
+                } else {
+                    self.contentController.recoverStableLayout()
+                    self.setImmersivePlayback(
+                        self.shouldUseImmersiveChrome(
+                            for: self.view.bounds.size, isLandscapeFullscreen: self.rotationCoordinator.layoutLandscape)
+                    )
+                    self.setNeedsStatusBarAppearanceUpdate()
+                    self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                    self.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                }
+            })
+    }
+    private func requestFullscreen() {
+        if contentController.isPortraitVideo {
+            setImmersivePlayback(true)
+            rotationCoordinator.setPortraitFullscreen(true)
+            updateOrientationLock()
+            setNeedsStatusBarAppearanceUpdate()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+            return
+        }
+        if AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
+            containerSize: view.bounds.size, traitCollection: traitCollection, adaptiveEnabled: true)
+        {
+            setImmersivePlayback(true)
+            rotationCoordinator.setInPlaceFullscreen(true)
+            contentController.recoverStableLayout()
+            setNeedsStatusBarAppearanceUpdate()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+            return
+        }
+        let scene = view.window?.windowScene
+        if scene?.effectiveGeometry.interfaceOrientation.isLandscape == true {
+            setImmersivePlayback(true)
+            rotationCoordinator.reconcileStableState(isLandscape: true, isPortraitFullscreen: false)
+            contentController.recoverStableLayout()
+            return
+        }
+        rotationCoordinator.allowLandscape(in: scene)
+        let target = rotationPolicy.preferredLandscapeInterfaceOrientation(
+            currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
+            deviceOrientation: UIDevice.current.orientation)
+        rotationCoordinator.requestGeometryUpdate(to: target, in: scene) { [weak self] _ in
+            self?.reconcileOrientationStateAfterRejectedRequest()
+        }
+    }
+    private func requestExitFullscreen() {
+        if rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen {
+            if rotationCoordinator.isPortraitFullscreen {
+                rotationCoordinator.setPortraitFullscreen(false)
+            } else {
+                rotationCoordinator.setInPlaceFullscreen(false)
+            }
+            setImmersivePlayback(shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: false))
+            contentController.recoverStableLayout()
+            updateOrientationLock()
+            setNeedsStatusBarAppearanceUpdate()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+            return
+        }
+        let scene = view.window?.windowScene
+        if scene?.effectiveGeometry.interfaceOrientation.isPortrait == true {
+            setImmersivePlayback(shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: false))
+            rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
+            contentController.recoverStableLayout()
+            return
+        }
+        rotationCoordinator.allowLandscape(in: scene)
+        rotationCoordinator.requestGeometryUpdate(to: .portrait, in: scene) { [weak self] _ in
+            self?.reconcileOrientationStateAfterRejectedRequest()
+        }
+    }
+    private func reconcileOrientationStateAfterRejectedRequest() {
+        guard isViewActive, !didPrepareForDismantle else { return }
+        guard !rotationCoordinator.isSystemRotationTransitioning else { return }
+        let landscape = resolvedLandscapeForRecovery
+        rotationCoordinator.reconcileStableState(
+            isLandscape: landscape, isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen)
+        setImmersivePlayback(shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: landscape))
+        contentController.recoverStableLayout()
+    }
+    private func handleBackButton() {
+        if rotationCoordinator.isAnyFullscreen {
+            requestExitFullscreen()
+        } else {
+            contentController.recoverStableLayout()
+            contentController.navigateBack()
+        }
+    }
+    private func updateOrientationLock() {
+        guard isViewActive else { return }
+        if AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: view.window) {
+            let mask: UIInterfaceOrientationMask =
+                view.window?.traitCollection.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+            AppOrientationLock.update(to: mask, in: view.window?.windowScene)
+            return
+        }
+        if contentController.viewModel.libraryStore.usesSystemNativePlaybackControlsUI {
+            guard NativeFullscreenOrientationLease.shared.phase == nil else { return }
+            AppOrientationLock.update(to: .allButUpsideDown, in: view.window?.windowScene)
+            return
+        }
+        rotationCoordinator.updateOrientationLock(
+            isPortraitVideo: contentController.isPortraitVideo, isCurrentlyLandscape: rotationCoordinator.isLandscape,
+            in: view.window?.windowScene)
+    }
+    private func shouldUseImmersiveChrome(for containerSize: CGSize, isLandscapeFullscreen: Bool) -> Bool {
+        if isLandscapeFullscreen || rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen
+        {
+            return true
+        }
+        let resolvedHorizontalSizeClass: UserInterfaceSizeClass? =
+            traitCollection.horizontalSizeClass == .compact ? .compact : .regular
+        return AdaptiveLayoutPolicy.videoDetailMode(
+            containerSize: containerSize, horizontalSizeClass: resolvedHorizontalSizeClass, isFullscreenActive: false,
+            adaptiveEnabled: true) == .twoColumnSplit
+    }
+    private func setImmersivePlayback(_ active: Bool) {
+        guard isImmersivePlayback != active else { return }
+        isImmersivePlayback = active
+        onSystemChromeVisibilityChange(active)
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+    }
+    private func bindApplicationLifecycleForRotationRecovery() {
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification).sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isViewActive else { return }
+                self.recoverInterruptedRotationIfNeeded(reason: "applicationWillResignActive")
+            }
+        }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isViewActive else { return }
+                if !self.recoverInterruptedRotationIfNeeded(reason: "applicationDidBecomeActive") {
+                    self.contentController.recoverStableLayout()
+                    self.setImmersivePlayback(
+                        self.shouldUseImmersiveChrome(
+                            for: self.view.bounds.size, isLandscapeFullscreen: self.resolvedLandscapeForRecovery))
+                }
+                self.updateOrientationLock()
+            }
+        }.store(in: &cancellables)
+    }
+    private func scheduleRotationWatchdog(generation: Int, coordinatorDuration: TimeInterval) {
+        rotationWatchdogTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(
+                for: .seconds(
+                    VideoDetailRotationRecoveryPolicy().watchdogDelay(coordinatorDuration: coordinatorDuration)))
+            guard let self, !Task.isCancelled, self.rotationGeneration == generation,
+                self.rotationCoordinator.isTransitioning
+            else { return }
+            self.recoverInterruptedRotationIfNeeded(reason: "watchdogTimeout")
+        }
+    }
+    private func scheduleRotationCompletion(generation: Int, toLandscape: Bool, settleDelay: TimeInterval) {
+        rotationCompletionTask = Task { @MainActor [weak self] in
+            if settleDelay > 0 { try? await Task.sleep(for: .seconds(settleDelay)) }
+            try? await Task.sleep(for: .milliseconds(34))
+            guard let self, !Task.isCancelled, self.rotationGeneration == generation else { return }
+            let currentOrientation =
+                self.view.window?.windowScene?.effectiveGeometry.interfaceOrientation
+                ?? (toLandscape ? .landscapeRight : .portrait)
+            if let pending = self.rotationCoordinator.finishSystemTransition(
+                toLandscape: toLandscape, currentOrientation: currentOrientation)
+            {
+                self.rotationCoordinator.requestGeometryUpdate(to: pending, in: self.view.window?.windowScene)
+            }
+            self.contentController.finishSystemRotation()
+            self.setImmersivePlayback(
+                self.shouldUseImmersiveChrome(
+                    for: self.view.bounds.size, isLandscapeFullscreen: self.rotationCoordinator.layoutLandscape))
+            let actualOrientation: String?
+            switch currentOrientation {
+            case .portrait: actualOrientation = "portrait"
+            case .landscapeLeft: actualOrientation = "landscapeLeft"
+            case .landscapeRight: actualOrientation = "landscapeRight"
+            default: actualOrientation = nil
+            }
+            self.contentController.markRotationFinished(toLandscape: toLandscape, actualOrientation: actualOrientation)
+            self.rotationWatchdogTask?.cancel()
+            self.rotationWatchdogTask = nil
+            self.setNeedsStatusBarAppearanceUpdate()
+            self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+        }
+    }
+    @discardableResult private func recoverInterruptedRotationIfNeeded(reason: String) -> Bool {
+        guard rotationCoordinator.isTransitioning else { return false }
+        rotationGeneration += 1
+        cancelRotationTasks()
+        let landscape = VideoDetailRotationRecoveryPolicy().resolvesLandscape(
+            interfaceOrientation: view.window?.windowScene?.effectiveGeometry.interfaceOrientation,
+            fallbackBounds: view.bounds.size)
+        rotationCoordinator.recover(
+            isLandscape: landscape, isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen)
+        if isViewActive, !didPrepareForDismantle {
+            setImmersivePlayback(shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: landscape))
+        }
+        contentController.recoverStableLayout()
+        contentController.markRotationRecovered(reason: reason)
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        return true
+    }
+    private var resolvedLandscapeForRecovery: Bool {
+        if AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
+            containerSize: view.bounds.size, traitCollection: traitCollection, adaptiveEnabled: true)
+        {
+            return rotationCoordinator.isLandscape
+        }
+        return VideoDetailRotationRecoveryPolicy().resolvesLandscape(
+            interfaceOrientation: view.window?.windowScene?.effectiveGeometry.interfaceOrientation,
+            fallbackBounds: view.bounds.size)
+    }
+    private func cancelRotationTasks() {
+        rotationCompletionTask?.cancel()
+        rotationCompletionTask = nil
+        rotationWatchdogTask?.cancel()
+        rotationWatchdogTask = nil
+    }
+    private func restoreSystemBackGestures() {
+        guard let navigationController else { return }
+        systemBackGestureDelegateLease.acquire(in: navigationController, owner: self)
+        let gestures = [
+            navigationController.interactivePopGestureRecognizer,
+            navigationController.interactiveContentPopGestureRecognizer,
+        ].compactMap { $0 }
+        for gesture in gestures where !observedSystemBackGestures.contains(where: { $0 === gesture }) {
+            gesture.addTarget(self, action: #selector(handleSystemBackGestureStateChanged(_:)))
+            observedSystemBackGestures.append(gesture)
+        }
+    }
+    private func releaseSystemBackGestureOwnership(preserveSuppressionDuringInteractiveTransition: Bool = false) {
+        systemBackGestureDelegateLease.release()
+        guard !preserveSuppressionDuringInteractiveTransition else { return }
+        for gesture in observedSystemBackGestures {
+            gesture.removeTarget(self, action: #selector(handleSystemBackGestureStateChanged(_:)))
+        }
+        observedSystemBackGestures.removeAll()
+        awaitsSystemBackTransitionCompletion = false
+        contentController.resetSystemBackGestureSuppression()
+    }
+    @objc private func handleSystemBackGestureStateChanged(_ gesture: UIGestureRecognizer) {
+        switch gesture.state {
+        case .began, .changed: contentController.setSystemBackGestureActive(true)
+        case .ended, .cancelled, .failed:
+            let hasOtherActiveBackGesture = observedSystemBackGestures.contains {
+                $0 !== gesture && ($0.state == .began || $0.state == .changed)
+            }
+            guard !hasOtherActiveBackGesture else { return }
+            if let coordinator = navigationController?.transitionCoordinator, !awaitsSystemBackTransitionCompletion {
+                awaitsSystemBackTransitionCompletion = true
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self else { return }
+                    self.awaitsSystemBackTransitionCompletion = false
+                    self.contentController.setSystemBackGestureActive(false)
+                }
+            } else if !awaitsSystemBackTransitionCompletion {
+                contentController.setSystemBackGestureActive(false)
+            }
+        default: break
+        }
+    }
+    private func isSystemBackGesture(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let navigationController else { return false }
+        return gestureRecognizer === navigationController.interactivePopGestureRecognizer
+            || gestureRecognizer === navigationController.interactiveContentPopGestureRecognizer
+    }
+}
+
+extension VideoDetailRotationBridgeViewController: VideoDetailRotationBridgeDelegate {
+    func requestVideoDetailFullscreen() { requestFullscreen() }
+    func requestVideoDetailExitFullscreen() { requestExitFullscreen() }
+    func navigateBackFromVideoDetail() { handleBackButton() }
+}
+
+extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard isSystemBackGesture(gestureRecognizer) else { return true }
+        guard !rotationCoordinator.isAnyFullscreen else { return false }
+        guard !contentController.hasActiveSplitColumnOverlay else { return false }
+        guard let navigationController, navigationController.viewControllers.count > 1,
+            navigationController.transitionCoordinator == nil
+        else { return false }
+        let pan = gestureRecognizer as? UIPanGestureRecognizer
+        let velocity = pan?.velocity(in: navigationController.view)
+        let translation = pan?.translation(in: navigationController.view)
+        let isEdgeBackGesture = gestureRecognizer === navigationController.interactivePopGestureRecognizer
+        guard
+            VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
+                swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+                selectedTab: contentController.currentSelectedContentTab, velocity: velocity, translation: translation,
+                isEdgeBackGesture: isEdgeBackGesture)
+        else { return false }
+        contentController.finalizeActiveTabSwipeIfNeeded()
+        contentController.markSystemBackGestureShouldBegin()
+        return true
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard isSystemBackGesture(gestureRecognizer) else { return true }
+        guard !rotationCoordinator.isAnyFullscreen else { return false }
+        guard !contentController.hasActiveSplitColumnOverlay else { return false }
+        guard
+            VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
+                swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+                selectedTab: contentController.currentSelectedContentTab)
+        else { return false }
+        return !contentController.playerFrame.contains(touch.location(in: view))
+    }
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard let navigationController, gestureRecognizer === navigationController.interactivePopGestureRecognizer,
+            !rotationCoordinator.isAnyFullscreen, !contentController.hasActiveSplitColumnOverlay,
+            VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
+                swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+                selectedTab: contentController.currentSelectedContentTab),
+            let scrollView = otherGestureRecognizer.view as? UIScrollView,
+            otherGestureRecognizer === scrollView.panGestureRecognizer, scrollView.isDescendant(of: view),
+            !VideoDetailHorizontalTabSwipeController.isHorizontallyScrollable(scrollView)
+        else { return false }
+        return true
+    }
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        if isSystemBackGesture(gestureRecognizer) || isSystemBackGesture(otherGestureRecognizer) {
+            return isSystemBackGesture(gestureRecognizer) && isSystemBackGesture(otherGestureRecognizer)
+        }
+        return false
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct AccountMessageCenterView: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
@@ -27,7 +28,8 @@ struct AccountMessageCenterView: View {
                             AccountMessageFeedView(category: category, viewModel: viewModel)
                         } label: {
                             AccountMessageCategoryRow(
-                                category: category, unreadText: viewModel.unreadBadgeText(for: category))
+                                title: category.title, systemImage: category.systemImage,
+                                unreadText: viewModel.unreadBadgeText(for: category))
                         }
                     }
                     NavigationLink {
@@ -47,7 +49,9 @@ struct AccountMessageCenterView: View {
                     } label: {
                         if viewModel.isMarkingAllRead {
                             ProgressView().controlSize(.small)
-                        } else { Image(systemName: "checkmark.circle") }
+                        } else {
+                            Image(systemName: "checkmark.circle")
+                        }
                     }.disabled(
                         !sessionStore.isLoggedIn || viewModel.unreadSummary.total == 0 || viewModel.isMarkingAllRead
                     ).accessibilityLabel("通知全部已读")
@@ -63,17 +67,47 @@ struct AccountMessageCenterView: View {
                     }.accessibilityLabel("账号消息诊断")
                 }
             }.task(id: sessionStore.playbackCredentialVersion) {
-                guard sessionStore.isLoggedIn else { return }
-                await viewModel.refreshUnread()
+                if sessionStore.isLoggedIn { await viewModel.refreshUnread() }
             }.refreshable { await viewModel.refreshUnread(force: true) }.sheet(isPresented: $showsDiagnostics) {
                 AccountMessageDiagnosticsView(store: viewModel.diagnosticsStore).softTopScrollEdgeContainer()
-            }.alert(
-                "操作失败",
-                isPresented: Binding(
-                    get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
-            ) {
-                Button("好") { viewModel.clearActionError() }
-            } message: { Text(viewModel.actionErrorMessage ?? "请稍后重试") }
+            }.accountMessageActionAlert(viewModel: viewModel)
+    }
+}
+
+extension View {
+    fileprivate func accountMessageReadableListChrome() -> some View {
+        hiddenInlineNavigationTitle().standardPageHorizontalContentMargins(
+            maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
+        ).nativeTopScrollEdgeEffect()
+    }
+    fileprivate func accountMessageActionAlert(viewModel: AccountMessageCenterViewModel) -> some View {
+        alert(
+            "操作失败",
+            isPresented: Binding(
+                get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
+        ) {
+            Button("好") { viewModel.clearActionError() }
+        } message: {
+            Text(viewModel.actionErrorMessage ?? "请稍后重试")
+        }
+    }
+    fileprivate func accountMessageDeleteDialog(
+        pendingDeletion: Binding<AccountMessageItem?>, viewModel: AccountMessageCenterViewModel
+    ) -> some View {
+        confirmationDialog(
+            "删除这条通知？",
+            isPresented: Binding(
+                get: { pendingDeletion.wrappedValue != nil }, set: { if !$0 { pendingDeletion.wrappedValue = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let target = pendingDeletion.wrappedValue {
+                Button("删除", role: .destructive) {
+                    pendingDeletion.wrappedValue = nil
+                    Task { await viewModel.delete(target) }
+                }
+            }
+            Button("取消", role: .cancel) { pendingDeletion.wrappedValue = nil }
+        }
     }
 }
 
@@ -84,9 +118,49 @@ private struct AccountMessageInboxView: View {
     @State private var searchText = ""
     @State private var pendingDeletion: AccountMessageItem?
     var body: some View {
-        List { content }.hiddenInlineNavigationTitle().standardPageHorizontalContentMargins(
-            maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
-        ).nativeTopScrollEdgeEffect().searchable(text: $searchText, prompt: "搜索已加载消息").toolbar {
+        List {
+            if !sessionStore.isLoggedIn {
+                Section { LibraryEmptyRow(title: "登录后可查看账号消息", systemImage: "person.crop.circle") }
+            } else {
+                let items = viewModel.filteredItems(filter: filter, searchText: searchText)
+                ForEach(viewModel.loadedFeedErrorMessages, id: \.self) { message in
+                    Section {
+                        LibraryErrorRow(title: "部分消息加载失败", message: message) { Task { await viewModel.refreshAll() } }
+                    }
+                }
+                if items.isEmpty {
+                    Section {
+                        if viewModel.isLoadingAllFeeds {
+                            LibraryLoadingRow(title: "正在加载通知")
+                        } else {
+                            LibraryEmptyRow(
+                                title: searchText.isEmpty ? "没有符合筛选的通知" : "没有找到相关通知",
+                                systemImage: searchText.isEmpty ? filter.systemImage : "magnifyingglass")
+                        }
+                    }
+                } else {
+                    AccountMessageGroupedSections(
+                        items: items, viewModel: viewModel, showsEarlierHeaderWhenNoNew: true,
+                        pendingDeletion: $pendingDeletion)
+                }
+                ForEach(viewModel.loadMoreErrorsForInbox(filter: filter), id: \.self) { message in
+                    Section {
+                        LibraryErrorRow(title: "加载更多失败", message: message) {
+                            Task { await viewModel.loadMoreForInbox(filter: filter) }
+                        }
+                    }
+                }
+                if viewModel.isLoadingMoreForInbox(filter: filter) {
+                    Section { LibraryLoadingRow(title: "正在加载更多通知") }
+                } else if viewModel.hasMoreForInbox(filter: filter) {
+                    Section {
+                        LibraryLoadMoreTriggerRow(title: "加载更多") {
+                            Task { await viewModel.loadMoreForInbox(filter: filter) }
+                        }
+                    }
+                }
+            }
+        }.accountMessageReadableListChrome().searchable(text: $searchText, prompt: "搜索已加载消息").toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker("筛选", selection: $filter) {
@@ -98,89 +172,10 @@ private struct AccountMessageInboxView: View {
                     Image(systemName: filter == .all ? "line.3.horizontal.decrease.circle" : filter.systemImage)
                 }.accessibilityLabel("筛选：\(filter.title)")
             }
-        }.task { await viewModel.loadAllIfNeeded() }.refreshable { await viewModel.refreshAll() }.confirmationDialog(
-            "删除这条通知？", isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let pendingDeletion {
-                Button("删除", role: .destructive) {
-                    self.pendingDeletion = nil
-                    Task { await viewModel.delete(pendingDeletion) }
-                }
-            }
-            Button("取消", role: .cancel) { pendingDeletion = nil }
-        }.alert(
-            "操作失败",
-            isPresented: Binding(
-                get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
-        ) {
-            Button("好") { viewModel.clearActionError() }
-        } message: { Text(viewModel.actionErrorMessage ?? "请稍后重试") }
+        }.task { await viewModel.loadAllIfNeeded() }.refreshable { await viewModel.refreshAll() }
+            .accountMessageDeleteDialog(pendingDeletion: $pendingDeletion, viewModel: viewModel)
+            .accountMessageActionAlert(viewModel: viewModel)
     }
-    @ViewBuilder private var content: some View {
-        if !sessionStore.isLoggedIn {
-            Section { LibraryEmptyRow(title: "登录后可查看账号消息", systemImage: "person.crop.circle") }
-        } else {
-            ForEach(viewModel.loadedFeedErrorMessages, id: \.self) { message in
-                Section {
-                    LibraryErrorRow(title: "部分消息加载失败", message: message) { Task { await viewModel.refreshAll() } }
-                }
-            }
-            if filteredItems.isEmpty {
-                Section {
-                    if viewModel.isLoadingAllFeeds {
-                        LibraryLoadingRow(title: "正在加载通知")
-                    } else {
-                        LibraryEmptyRow(
-                            title: searchText.isEmpty ? "没有符合筛选的通知" : "没有找到相关通知",
-                            systemImage: searchText.isEmpty ? filter.systemImage : "magnifyingglass")
-                    }
-                }
-            } else {
-                let newItems = filteredItems.filter(viewModel.isNew)
-                let earlierItems = filteredItems.filter { !viewModel.isNew($0) }
-                if !newItems.isEmpty { Section("新消息") { messageRows(newItems) } }
-                if !earlierItems.isEmpty { Section(newItems.isEmpty ? "消息" : "更早") { messageRows(earlierItems) } }
-            }
-            ForEach(viewModel.loadMoreErrorsForInbox(filter: filter), id: \.self) { message in
-                Section {
-                    LibraryErrorRow(title: "加载更多失败", message: message) {
-                        Task { await viewModel.loadMoreForInbox(filter: filter) }
-                    }
-                }
-            }
-            if viewModel.isLoadingMoreForInbox(filter: filter) {
-                Section { LibraryLoadingRow(title: "正在加载更多通知") }
-            } else if viewModel.hasMoreForInbox(filter: filter) {
-                Section {
-                    LibraryLoadMoreTriggerRow(title: "加载更多") {
-                        Task { await viewModel.loadMoreForInbox(filter: filter) }
-                    }
-                }
-            }
-        }
-    }
-    @ViewBuilder private func messageRows(_ items: [AccountMessageItem]) -> some View {
-        ForEach(items) { item in
-            AccountMessageFeedRow(item: item, viewModel: viewModel).contextMenu {
-                if item.category == .like, item.serverID != nil {
-                    Button {
-                        Task { await viewModel.toggleLikeNotification(item) }
-                    } label: {
-                        Label(
-                            item.isLikeNotificationMuted ? "接收点赞提醒" : "停止点赞提醒",
-                            systemImage: item.isLikeNotificationMuted ? "bell" : "bell.slash")
-                    }
-                }
-                if item.canDelete {
-                    Button(role: .destructive) {
-                        pendingDeletion = item
-                    } label: { Label("删除通知", systemImage: "trash") }
-                }
-            }
-        }
-    }
-    private var filteredItems: [AccountMessageItem] { viewModel.filteredItems(filter: filter, searchText: searchText) }
 }
 
 struct AccountMessageFeedView: View {
@@ -189,9 +184,45 @@ struct AccountMessageFeedView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @State private var pendingDeletion: AccountMessageItem?
     var body: some View {
-        List { content }.hiddenInlineNavigationTitle().standardPageHorizontalContentMargins(
-            maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
-        ).nativeTopScrollEdgeEffect().toolbar {
+        let feed = viewModel.feedState(for: category)
+        List {
+            if !sessionStore.isLoggedIn {
+                Section { LibraryEmptyRow(title: "登录后可查看账号消息", systemImage: "person.crop.circle") }
+            } else if feed.items.isEmpty {
+                switch feed.state {
+                case .loading: Section { LibraryLoadingRow(title: "正在加载\(category.title)") }
+                case .failed(let message):
+                    Section {
+                        LibraryErrorRow(title: "加载\(category.title)失败", message: message) {
+                            Task { await viewModel.refresh(category) }
+                        }
+                    }
+                case .idle, .loaded:
+                    Section { LibraryEmptyRow(title: category.emptyTitle, systemImage: category.systemImage) }
+                }
+            } else {
+                if case .failed(let message) = feed.state {
+                    Section {
+                        LibraryErrorRow(title: "刷新失败", message: message) { Task { await viewModel.refresh(category) } }
+                    }
+                }
+                AccountMessageGroupedSections(
+                    items: feed.items, viewModel: viewModel, showsEarlierHeaderWhenNoNew: false,
+                    pendingDeletion: $pendingDeletion,
+                    onItemAppear: { item in await viewModel.loadMoreIfNeeded(category, current: item) })
+                if feed.loadMoreState.isLoading {
+                    Section { LibraryLoadingRow(title: "正在加载更多") }
+                } else if case .failed(let message) = feed.loadMoreState {
+                    Section {
+                        LibraryErrorRow(title: "加载更多失败", message: message) {
+                            Task { await viewModel.loadMore(category) }
+                        }
+                    }
+                } else if feed.hasMore {
+                    Section { LibraryLoadMoreTriggerRow(title: "加载更多") { Task { await viewModel.loadMore(category) } } }
+                }
+            }
+        }.accountMessageReadableListChrome().toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await viewModel.refresh(category) }
@@ -200,76 +231,33 @@ struct AccountMessageFeedView: View {
                 }.disabled(!sessionStore.isLoggedIn || feed.state.isLoading).accessibilityLabel("刷新\(category.title)")
             }
         }.task { await viewModel.loadIfNeeded(category) }.refreshable { await viewModel.refresh(category) }
-            .confirmationDialog(
-                "删除这条通知？",
-                isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let pendingDeletion {
-                    Button("删除", role: .destructive) {
-                        self.pendingDeletion = nil
-                        Task { await viewModel.delete(pendingDeletion) }
-                    }
-                }
-                Button("取消", role: .cancel) { pendingDeletion = nil }
-            }.alert(
-                "操作失败",
-                isPresented: Binding(
-                    get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
-            ) {
-                Button("好") { viewModel.clearActionError() }
-            } message: { Text(viewModel.actionErrorMessage ?? "请稍后重试") }
+            .accountMessageDeleteDialog(pendingDeletion: $pendingDeletion, viewModel: viewModel)
+            .accountMessageActionAlert(viewModel: viewModel)
     }
-    @ViewBuilder private var content: some View {
-        if !sessionStore.isLoggedIn {
-            Section { LibraryEmptyRow(title: "登录后可查看账号消息", systemImage: "person.crop.circle") }
-        } else if feed.items.isEmpty {
-            switch feed.state {
-            case .loading: Section { LibraryLoadingRow(title: "正在加载\(category.title)") }
-            case .failed(let message):
-                Section {
-                    LibraryErrorRow(title: "加载\(category.title)失败", message: message) {
-                        Task { await viewModel.refresh(category) }
-                    }
-                }
-            case .idle, .loaded:
-                Section { LibraryEmptyRow(title: category.emptyTitle, systemImage: category.systemImage) }
-            }
-        } else {
-            if case .failed(let message) = feed.state {
-                Section {
-                    LibraryErrorRow(title: "刷新失败", message: message) { Task { await viewModel.refresh(category) } }
-                }
-            }
-            standardContent
-            feedFooter
-        }
-    }
-    @ViewBuilder private var standardContent: some View {
-        let newItems = feed.items.filter(viewModel.isNew)
-        let earlierItems = feed.items.filter { !viewModel.isNew($0) }
-        if !newItems.isEmpty { Section("新消息") { messageRows(newItems) } }
+}
+
+private struct AccountMessageGroupedSections: View {
+    let items: [AccountMessageItem]
+    @ObservedObject var viewModel: AccountMessageCenterViewModel
+    let showsEarlierHeaderWhenNoNew: Bool
+    @Binding var pendingDeletion: AccountMessageItem?
+    var onItemAppear: ((AccountMessageItem) async -> Void)? = nil
+    var body: some View {
+        let newItems = items.filter(viewModel.isNew)
+        let earlierItems = items.filter { !viewModel.isNew($0) }
+        if !newItems.isEmpty { Section("新消息") { rows(newItems) } }
         if !earlierItems.isEmpty {
-            if newItems.isEmpty {
-                Section { messageRows(earlierItems) }
+            if !newItems.isEmpty {
+                Section("更早") { rows(earlierItems) }
+            } else if showsEarlierHeaderWhenNoNew {
+                Section("消息") { rows(earlierItems) }
             } else {
-                Section("更早") { messageRows(earlierItems) }
+                Section { rows(earlierItems) }
             }
         }
     }
-    @ViewBuilder private var feedFooter: some View {
-        if feed.loadMoreState.isLoading {
-            Section { LibraryLoadingRow(title: "正在加载更多") }
-        } else if case .failed(let message) = feed.loadMoreState {
-            Section {
-                LibraryErrorRow(title: "加载更多失败", message: message) { Task { await viewModel.loadMore(category) } }
-            }
-        } else if feed.hasMore {
-            Section { LibraryLoadMoreTriggerRow(title: "加载更多") { Task { await viewModel.loadMore(category) } } }
-        }
-    }
-    @ViewBuilder private func messageRows(_ items: [AccountMessageItem]) -> some View {
-        ForEach(items) { item in
+    private func rows(_ subset: [AccountMessageItem]) -> some View {
+        ForEach(subset) { item in
             AccountMessageFeedRow(item: item, viewModel: viewModel).contextMenu {
                 if item.category == .like, item.serverID != nil {
                     Button {
@@ -283,29 +271,19 @@ struct AccountMessageFeedView: View {
                 if item.canDelete {
                     Button(role: .destructive) {
                         pendingDeletion = item
-                    } label: { Label("删除通知", systemImage: "trash") }
+                    } label: {
+                        Label("删除通知", systemImage: "trash")
+                    }
                 }
-            }.task { await viewModel.loadMoreIfNeeded(category, current: item) }
+            }.task { await onItemAppear?(item) }
         }
     }
-    private var feed: AccountMessageFeedState { viewModel.feedState(for: category) }
 }
 
 private struct AccountMessageCategoryRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
-    let title: String
-    let systemImage: String
+    let title, systemImage: String
     let unreadText: String?
-    init(category: AccountMessageCategory, unreadText: String?) {
-        self.title = category.title
-        self.systemImage = category.systemImage
-        self.unreadText = unreadText
-    }
-    init(title: String, systemImage: String, unreadText: String?) {
-        self.title = title
-        self.systemImage = systemImage
-        self.unreadText = unreadText
-    }
     var body: some View {
         HStack(spacing: 13) {
             Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).foregroundStyle(appTintColor).frame(
@@ -329,19 +307,18 @@ private struct AccountMessageFeedRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             AccountMessageAvatar(item: item)
-            destination
-        }.padding(.vertical, 5)
-    }
-    @ViewBuilder private var destination: some View {
-        if item.canShowLikeDetail {
-            NavigationLink {
-                AccountMessageLikeDetailView(item: item, viewModel: viewModel)
-            } label: {
+            if item.canShowLikeDetail {
+                NavigationLink {
+                    AccountMessageLikeDetailView(item: item, viewModel: viewModel)
+                } label: {
+                    messageContent
+                }.buttonStyle(.plain)
+            } else if item.routeURL != nil || item.commentTarget != nil {
+                AccountMessageRouteButton(item: item, viewModel: viewModel) { messageContent }
+            } else {
                 messageContent
-            }.buttonStyle(.plain)
-        } else if item.routeURL != nil || item.commentTarget != nil {
-            AccountMessageRouteButton(item: item, viewModel: viewModel) { messageContent }
-        } else { messageContent }
+            }
+        }.padding(.vertical, 5)
     }
     private var messageContent: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -349,7 +326,10 @@ private struct AccountMessageFeedRow: View {
                 Text(item.title).appTypography(.messageName, fallback: .subheadline.weight(.semibold)).foregroundStyle(
                     .primary
                 ).lineLimit(2)
-                messageBody
+                BiliEmoteText(
+                    content: nil, plainText: item.body, inlineEmotes: viewModel.inlineEmotes, font: .subheadline,
+                    textColor: .primary, emoteSize: 21, showsLinkButtons: false, typographyRole: .messagePreview
+                ).lineLimit(5)
                 ForEach(Array(item.contextLines.enumerated()), id: \.offset) { _, context in
                     BiliEmoteText(
                         content: nil, plainText: "| \(context)", inlineEmotes: viewModel.inlineEmotes, font: .caption,
@@ -359,7 +339,9 @@ private struct AccountMessageFeedRow: View {
                 if let displayTime = item.displayTime {
                     Text(displayTime).appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
                 }
-                if hasInlineBodyLinks, item.routeURL != nil {
+                if item.category == .system, AccountMessageRichTextParser.containsLink(in: item.body),
+                    item.routeURL != nil
+                {
                     Label("查看详情", systemImage: "arrow.up.right.square").appTypography(
                         .action, fallback: .caption.weight(.medium)
                     ).foregroundStyle(appTintColor)
@@ -367,22 +349,20 @@ private struct AccountMessageFeedRow: View {
             }
             Spacer(minLength: 2)
             if let coverURLString = item.coverURLString {
-                AccountMessageCover(urlString: coverURLString)
+                CachedRemoteImage(
+                    url: URL(string: coverURLString.biliCoverThumbnailURL(width: 192, height: 120)),
+                    fallbackURL: URL(string: coverURLString), targetPixelSize: 192
+                ) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.gray.opacity(0.14)
+                }.frame(width: 64, height: 42).videoCoverSurface(cornerRadius: 6, shadowLevel: .subtle)
             } else if viewModel.isMutating(item) {
                 ProgressView().controlSize(.small)
             } else if item.isLikeNotificationMuted {
                 Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.secondary)
             }
         }.contentShape(Rectangle())
-    }
-    private var messageBody: some View {
-        BiliEmoteText(
-            content: nil, plainText: item.body, inlineEmotes: viewModel.inlineEmotes, font: .subheadline,
-            textColor: .primary, emoteSize: 21, showsLinkButtons: false, typographyRole: .messagePreview
-        ).lineLimit(5)
-    }
-    private var hasInlineBodyLinks: Bool {
-        item.category == .system && AccountMessageRichTextParser.containsLink(in: item.body)
     }
 }
 
@@ -391,8 +371,8 @@ private enum AccountMessageRoutePresentation: Identifiable {
     case unavailable(AccountMessageUnavailableTarget)
     var id: String {
         switch self {
-        case .comment(let target): return "comment-\(target.id)"
-        case .unavailable(let target): return "unavailable-\(target.id)"
+        case .comment(let target): "comment-\(target.id)"
+        case .unavailable(let target): "unavailable-\(target.id)"
         }
     }
 }
@@ -407,7 +387,18 @@ private struct AccountMessageRouteButton<Label: View>: View {
     @State private var presentation: AccountMessageRoutePresentation?
     var body: some View {
         Button {
-            resolve()
+            guard !isResolving else { return }
+            isResolving = true
+            Task {
+                let resolution = await viewModel.resolveRoute(for: item)
+                guard !Task.isCancelled else { return }
+                isResolving = false
+                switch resolution {
+                case .open(let url): if let openAppURL { openAppURL(url) } else { openURL(url) }
+                case .comment(let target): presentation = .comment(target)
+                case .unavailable(let target): presentation = .unavailable(target)
+                }
+            }
         } label: {
             label().overlay(alignment: .topTrailing) {
                 if isResolving { ProgressView().controlSize(.small).padding(4) }
@@ -417,20 +408,6 @@ private struct AccountMessageRouteButton<Label: View>: View {
             case .comment(let target):
                 AccountMessageCommentThreadSheet(target: target, viewModel: viewModel).softTopScrollEdgeContainer()
             case .unavailable(let target): AccountMessageUnavailableView(target: target).softTopScrollEdgeContainer()
-            }
-        }
-    }
-    private func resolve() {
-        guard !isResolving else { return }
-        isResolving = true
-        Task {
-            let resolution = await viewModel.resolveRoute(for: item)
-            guard !Task.isCancelled else { return }
-            isResolving = false
-            switch resolution {
-            case .open(let url): if let openAppURL { openAppURL(url) } else { openURL(url) }
-            case .comment(let target): presentation = .comment(target)
-            case .unavailable(let target): presentation = .unavailable(target)
             }
         }
     }
@@ -459,7 +436,28 @@ private struct AccountMessageCommentThreadSheet: View {
     }
     @ViewBuilder private var content: some View {
         if let thread {
-            loadedContent(thread)
+            let replyItems = VideoDetailCommentReplyDisplayItems.make(replies: thread.replies, rootComment: thread.root)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if thread.requestedReplyWasUnavailable {
+                            Label("目标回复不可见，已显示所在评论串", systemImage: "exclamationmark.bubble").font(.caption)
+                                .foregroundStyle(.secondary).padding(.horizontal, 16)
+                        }
+                        CommentReplyRootView(comment: thread.root).padding(.horizontal, 16).id(thread.root.id)
+                        Divider().padding(.horizontal, 16)
+                        ForEach(replyItems) { item in
+                            CommentReplyDetailRow(item: item, showDialog: nil).id(item.id).padding(.horizontal, 24)
+                                .frame(maxWidth: .infinity, alignment: .leading).background(
+                                    item.id == thread.focusedReplyID ? Color.accentColor.opacity(0.10) : Color.clear)
+                        }
+                    }.padding(.vertical, 16)
+                }.task(id: thread.focusedReplyID) {
+                    guard let focusedReplyID = thread.focusedReplyID else { return }
+                    await Task.yield()
+                    proxy.scrollTo(focusedReplyID, anchor: .center)
+                }
+            }
         } else {
             switch state {
             case .loading: ProgressView("正在定位评论").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -475,31 +473,6 @@ private struct AccountMessageCommentThreadSheet: View {
                     }
                 }
             case .idle, .loaded: ContentUnavailableView("没有找到评论", systemImage: "text.bubble")
-            }
-        }
-    }
-    private func loadedContent(_ thread: AccountMessageCommentThread) -> some View {
-        let replyItems = VideoDetailCommentReplyDisplayItems.make(replies: thread.replies, rootComment: thread.root)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if thread.requestedReplyWasUnavailable {
-                        Label("目标回复不可见，已显示所在评论串", systemImage: "exclamationmark.bubble").font(.caption).foregroundStyle(
-                            .secondary
-                        ).padding(.horizontal, 16)
-                    }
-                    CommentReplyRootView(comment: thread.root).padding(.horizontal, 16).id(thread.root.id)
-                    Divider().padding(.horizontal, 16)
-                    ForEach(replyItems) { item in
-                        CommentReplyDetailRow(item: item, showDialog: nil).id(item.id).padding(.horizontal, 24).frame(
-                            maxWidth: .infinity, alignment: .leading
-                        ).background(item.id == thread.focusedReplyID ? Color.accentColor.opacity(0.10) : Color.clear)
-                    }
-                }.padding(.vertical, 16)
-            }.task(id: thread.focusedReplyID) {
-                guard let focusedReplyID = thread.focusedReplyID else { return }
-                await Task.yield()
-                proxy.scrollTo(focusedReplyID, anchor: .center)
             }
         }
     }
@@ -550,7 +523,9 @@ private struct AccountMessageAvatar: View {
             } else {
                 NavigationLink(value: owner) { avatar }.buttonStyle(.plain).accessibilityLabel("打开\(owner.name)的主页")
             }
-        } else { avatar }
+        } else {
+            avatar
+        }
     }
     private var avatar: some View {
         AvatarRemoteImage(urlString: item.avatarURLString, pixelSize: 112) {
@@ -559,6 +534,39 @@ private struct AccountMessageAvatar: View {
             ).frame(maxWidth: .infinity, maxHeight: .infinity).background(
                 Color(uiColor: .secondarySystemGroupedBackground))
         }.frame(width: 40, height: 40).clipShape(Circle())
+    }
+}
+
+private struct AccountMessageActorListRow: View {
+    let actor: AccountMessageActor
+    let avatarSize: CGFloat
+    var sign: String? = nil
+    var inlineEmotes: [String: BiliInlineEmote] = [:]
+    let displayTime: String?
+    var timeRole: AppTypography.Role = .metadata
+    var timeFallback: Font = .caption
+    var timeStyle: HierarchicalShapeStyle = .secondary
+    var body: some View {
+        if let owner = actor.owner { VideoOwnerRouteLink(owner: owner) { content } } else { content }
+    }
+    private var content: some View {
+        HStack(spacing: 12) {
+            AvatarRemoteImage(urlString: actor.avatarURLString, pixelSize: 112) {
+                Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+            }.frame(width: avatarSize, height: avatarSize).clipShape(Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(actor.name).appTypography(.author, fallback: .subheadline.weight(.medium))
+                if let sign {
+                    BiliEmoteText(
+                        content: nil, plainText: sign, inlineEmotes: inlineEmotes, font: .caption,
+                        textColor: .secondary, emoteSize: 17, showsLinkButtons: false, typographyRole: .metadata
+                    ).lineLimit(1)
+                }
+                if let displayTime {
+                    Text(displayTime).appTypography(timeRole, fallback: timeFallback).foregroundStyle(timeStyle)
+                }
+            }
+        }.padding(.vertical, 2)
     }
 }
 
@@ -583,46 +591,37 @@ private struct AccountMessageLikeDetailView: View {
                 }
             }
             if entries.isEmpty {
-                emptyContent
+                switch state {
+                case .loading: Section { LibraryLoadingRow(title: "正在加载点赞详情") }
+                case .failed(let message):
+                    Section {
+                        LibraryErrorRow(title: "加载点赞详情失败", message: message) { Task { await load(reset: true) } }
+                    }
+                case .idle, .loaded: Section { LibraryEmptyRow(title: "暂无点赞用户", systemImage: "heart") }
+                }
             } else {
                 if case .failed(let message) = state {
                     Section { LibraryErrorRow(title: "刷新失败", message: message) { Task { await load(reset: true) } } }
                 }
                 Section("点赞用户") {
                     ForEach(entries) { entry in
-                        AccountMessageLikeDetailActorRow(entry: entry).task {
-                            guard entry.id == entries.last?.id else { return }
-                            await loadMore()
+                        AccountMessageActorListRow(actor: entry.actor, avatarSize: 42, displayTime: entry.displayTime)
+                            .task { if entry.id == entries.last?.id && hasMore { await load(reset: false) } }
+                    }
+                }
+                if loadMoreState.isLoading {
+                    Section { LibraryLoadingRow(title: "正在加载更多") }
+                } else if case .failed(let message) = loadMoreState {
+                    Section {
+                        LibraryErrorRow(title: "加载更多失败", message: message) {
+                            if hasMore { Task { await load(reset: false) } }
                         }
                     }
                 }
-                detailFooter
             }
-        }.hiddenInlineNavigationTitle().standardPageHorizontalContentMargins(
-            maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
-        ).nativeTopScrollEdgeEffect().task {
-            guard state == .idle else { return }
+        }.accountMessageReadableListChrome().task { if state == .idle { await load(reset: true) } }.refreshable {
             await load(reset: true)
-        }.refreshable { await load(reset: true) }
-    }
-    @ViewBuilder private var emptyContent: some View {
-        switch state {
-        case .loading: Section { LibraryLoadingRow(title: "正在加载点赞详情") }
-        case .failed(let message):
-            Section { LibraryErrorRow(title: "加载点赞详情失败", message: message) { Task { await load(reset: true) } } }
-        case .idle, .loaded: Section { LibraryEmptyRow(title: "暂无点赞用户", systemImage: "heart") }
         }
-    }
-    @ViewBuilder private var detailFooter: some View {
-        if loadMoreState.isLoading {
-            Section { LibraryLoadingRow(title: "正在加载更多") }
-        } else if case .failed(let message) = loadMoreState {
-            Section { LibraryErrorRow(title: "加载更多失败", message: message) { Task { await loadMore() } } }
-        }
-    }
-    private func loadMore() async {
-        guard hasMore else { return }
-        await load(reset: false)
     }
     private func load(reset: Bool) async {
         guard !state.isLoading, !loadMoreState.isLoading else { return }
@@ -649,28 +648,10 @@ private struct AccountMessageLikeDetailView: View {
         } catch is CancellationError { return } catch {
             if reset {
                 state = .failed(error.localizedDescription)
-            } else { loadMoreState = .failed(error.localizedDescription) }
-        }
-    }
-}
-
-private struct AccountMessageLikeDetailActorRow: View {
-    let entry: AccountMessageLikeDetailItem
-    var body: some View {
-        if let owner = entry.actor.owner { VideoOwnerRouteLink(owner: owner) { content } } else { content }
-    }
-    private var content: some View {
-        HStack(spacing: 12) {
-            AvatarRemoteImage(urlString: entry.actor.avatarURLString, pixelSize: 112) {
-                Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
-            }.frame(width: 42, height: 42).clipShape(Circle())
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.actor.name).appTypography(.author, fallback: .subheadline.weight(.medium))
-                if let displayTime = entry.displayTime {
-                    Text(displayTime).appTypography(.metadata, fallback: .caption).foregroundStyle(.secondary)
-                }
+            } else {
+                loadMoreState = .failed(error.localizedDescription)
             }
-        }.padding(.vertical, 2)
+        }
     }
 }
 
@@ -685,17 +666,25 @@ private struct AccountMessageFollowersView: View {
     var body: some View {
         List {
             if followers.isEmpty {
-                emptyContent
+                switch state {
+                case .loading: Section { LibraryLoadingRow(title: "正在加载新增粉丝") }
+                case .failed(let message):
+                    Section {
+                        LibraryErrorRow(title: "加载新增粉丝失败", message: message) { Task { await load(reset: true) } }
+                    }
+                case .idle, .loaded: Section { LibraryEmptyRow(title: "暂时没有粉丝", systemImage: "person.2") }
+                }
             } else {
                 if case .failed(let message) = state {
                     Section { LibraryErrorRow(title: "刷新失败", message: message) { Task { await load(reset: true) } } }
                 }
                 Section {
                     ForEach(followers) { follower in
-                        AccountMessageFollowerRow(follower: follower, inlineEmotes: viewModel.inlineEmotes).task {
-                            guard follower.id == followers.last?.id else { return }
-                            await loadMore()
-                        }
+                        AccountMessageActorListRow(
+                            actor: follower.actor, avatarSize: 44, sign: follower.sign,
+                            inlineEmotes: viewModel.inlineEmotes, displayTime: follower.displayTime,
+                            timeRole: .tertiaryMetadata, timeFallback: .caption2, timeStyle: .tertiary
+                        ).task { if follower.id == followers.last?.id && hasMore { await load(reset: false) } }
                     }
                 } header: {
                     if let total { Text("共 \(total) 人") }
@@ -703,27 +692,16 @@ private struct AccountMessageFollowersView: View {
                 if loadMoreState.isLoading {
                     Section { LibraryLoadingRow(title: "正在加载更多粉丝") }
                 } else if case .failed(let message) = loadMoreState {
-                    Section { LibraryErrorRow(title: "加载更多失败", message: message) { Task { await loadMore() } } }
+                    Section {
+                        LibraryErrorRow(title: "加载更多失败", message: message) {
+                            if hasMore { Task { await load(reset: false) } }
+                        }
+                    }
                 }
             }
-        }.hiddenInlineNavigationTitle().standardPageHorizontalContentMargins(
-            maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
-        ).nativeTopScrollEdgeEffect().task {
-            guard state == .idle else { return }
+        }.accountMessageReadableListChrome().task { if state == .idle { await load(reset: true) } }.refreshable {
             await load(reset: true)
-        }.refreshable { await load(reset: true) }
-    }
-    @ViewBuilder private var emptyContent: some View {
-        switch state {
-        case .loading: Section { LibraryLoadingRow(title: "正在加载新增粉丝") }
-        case .failed(let message):
-            Section { LibraryErrorRow(title: "加载新增粉丝失败", message: message) { Task { await load(reset: true) } } }
-        case .idle, .loaded: Section { LibraryEmptyRow(title: "暂时没有粉丝", systemImage: "person.2") }
         }
-    }
-    private func loadMore() async {
-        guard hasMore else { return }
-        await load(reset: false)
     }
     private func load(reset: Bool) async {
         guard !state.isLoading, !loadMoreState.isLoading else { return }
@@ -746,48 +724,38 @@ private struct AccountMessageFollowersView: View {
         } catch is CancellationError { return } catch {
             if reset {
                 state = .failed(error.localizedDescription)
-            } else { loadMoreState = .failed(error.localizedDescription) }
+            } else {
+                loadMoreState = .failed(error.localizedDescription)
+            }
         }
     }
 }
 
-private struct AccountMessageFollowerRow: View {
-    let follower: AccountMessageFollower
-    let inlineEmotes: [String: BiliInlineEmote]
+struct AccountMessageDiagnosticsView: View {
+    @ObservedObject var store: AccountMessageDiagnosticsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var didCopy = false
     var body: some View {
-        if let owner = follower.actor.owner { VideoOwnerRouteLink(owner: owner) { content } } else { content }
-    }
-    private var content: some View {
-        HStack(spacing: 12) {
-            AvatarRemoteImage(urlString: follower.actor.avatarURLString, pixelSize: 112) {
-                Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
-            }.frame(width: 44, height: 44).clipShape(Circle())
-            VStack(alignment: .leading, spacing: 3) {
-                Text(follower.actor.name).appTypography(.author, fallback: .subheadline.weight(.medium))
-                if let sign = follower.sign {
-                    BiliEmoteText(
-                        content: nil, plainText: sign, inlineEmotes: inlineEmotes, font: .caption,
-                        textColor: .secondary, emoteSize: 17, showsLinkButtons: false, typographyRole: .metadata
-                    ).lineLimit(1)
-                }
-                if let displayTime = follower.displayTime {
-                    Text(displayTime).appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.tertiary)
+        NavigationStack {
+            ScrollView {
+                Text(store.report).appTypography(.diagnostic, fallback: .system(.caption, design: .monospaced))
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            }.hiddenInlineNavigationTitle().toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("关闭") { dismiss() } }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        store.reset()
+                    } label: {
+                        Image(systemName: "trash")
+                    }.disabled(store.events.isEmpty).accessibilityLabel("清空诊断")
+                    Button {
+                        UIPasteboard.general.string = store.report
+                        didCopy = true
+                    } label: {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                    }.accessibilityLabel("复制诊断")
                 }
             }
-        }.padding(.vertical, 2)
-    }
-}
-
-private struct AccountMessageCover: View {
-    let urlString: String
-    var body: some View {
-        CachedRemoteImage(
-            url: URL(string: urlString.biliCoverThumbnailURL(width: 192, height: 120)),
-            fallbackURL: URL(string: urlString), targetPixelSize: 192
-        ) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Color.gray.opacity(0.14)
-        }.frame(width: 64, height: 42).videoCoverSurface(cornerRadius: 6, shadowLevel: .subtle)
+        }
     }
 }

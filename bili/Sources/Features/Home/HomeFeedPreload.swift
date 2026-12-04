@@ -1,0 +1,330 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+struct HomeFeedPreloadContext {
+    let api: BiliAPIClient
+    let preferredQuality: Int?
+    let cdnPreference: PlaybackCDNPreference
+}
+
+nonisolated enum HomeFeedImagePrefetchPolicy {
+    static func initialPrefetchLimit(layout: HomeFeedLayout, isConservative: Bool) -> Int {
+        isConservative ? 3 : (usesDoubleColumn(layout) ? 6 : 5)
+    }
+    static func maximumConcurrentLoads(isConservative: Bool) -> Int { isConservative ? 1 : 2 }
+    static func lookaheadStartIndex(visibleIndex: Int, layout: HomeFeedLayout) -> Int {
+        max(0, visibleIndex + (usesDoubleColumn(layout) ? 4 : 3))
+    }
+    static func lookaheadLimit(layout: HomeFeedLayout, isConservative: Bool) -> Int {
+        isConservative ? 3 : (usesDoubleColumn(layout) ? 6 : 5)
+    }
+    static func lookaheadDebounceNanoseconds() -> UInt64 { 100_000_000 }
+    private static func usesDoubleColumn(_ layout: HomeFeedLayout) -> Bool {
+        switch layout {
+        case .doubleColumn, .borderedDoubleColumn: true
+        case .singleColumn, .borderedSingleColumn: false
+        }
+    }
+}
+
+nonisolated struct HomeFeedCoverPrefetchProfile: Equatable {
+    private enum Style: String { case maxSide, exactCrop }
+    private let style: Style
+    private let size: CGSize
+    private let displayScale: CGFloat
+    private let maximumPixelLength: Int
+    var targetPixelSize: Int {
+        String.biliThumbnailMaxPixelSide(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength)
+    }
+    var cacheIdentity: String {
+        "\(style.rawValue)|\(Int(size.width.rounded()))x\(Int(size.height.rounded()))|\(displayScale)|\(maximumPixelLength)"
+    }
+    static func make(layout: HomeFeedLayout, metrics: HomeFeedLayoutMetrics, displayScale: CGFloat)
+        -> HomeFeedCoverPrefetchProfile
+    {
+        let maxLen: Int
+        let style: Style
+        let size: CGSize?
+        switch layout {
+        case .singleColumn:
+            maxLen = 720
+            style = .maxSide
+            size = metrics.singleColumnFixedCoverSize
+        case .borderedSingleColumn:
+            maxLen = 480
+            style = .exactCrop
+            size = metrics.borderedSingleColumnCoverSize
+        case .doubleColumn, .borderedDoubleColumn:
+            maxLen = 480
+            style = .exactCrop
+            size = metrics.doubleColumnFixedCoverSize
+        }
+        guard let size, size.width > 0, size.height > 0 else { return fallback(for: layout) }
+        return HomeFeedCoverPrefetchProfile(
+            style: style, size: size, displayScale: max(displayScale, 1), maximumPixelLength: maxLen)
+    }
+    static func fallback(for layout: HomeFeedLayout) -> HomeFeedCoverPrefetchProfile {
+        switch layout {
+        case .singleColumn:
+            HomeFeedCoverPrefetchProfile(
+                style: .maxSide, size: CGSize(width: 240, height: 135), displayScale: 3, maximumPixelLength: 720)
+        case .borderedSingleColumn:
+            HomeFeedCoverPrefetchProfile(
+                style: .exactCrop, size: CGSize(width: 140, height: 88), displayScale: 3, maximumPixelLength: 480)
+        case .doubleColumn:
+            HomeFeedCoverPrefetchProfile(
+                style: .exactCrop, size: CGSize(width: 160, height: 90), displayScale: 3, maximumPixelLength: 480)
+        case .borderedDoubleColumn:
+            HomeFeedCoverPrefetchProfile(
+                style: .exactCrop, size: CGSize(width: 160, height: 100), displayScale: 3, maximumPixelLength: 480)
+        }
+    }
+    func source(for originalSource: String) -> RemoteImageSource? {
+        let source = originalSource.normalizedBiliURL()
+        let urlString =
+            style == .maxSide
+            ? source.biliImageThumbnailURL(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength)
+            : source.biliCoverThumbnailURL(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength)
+        guard let url = URL(string: urlString) else { return nil }
+        return RemoteImageSource(url: url, fallbackURL: URL(string: source))
+    }
+}
+
+private nonisolated struct HomeFeedImagePrefetchPlan {
+    let coverSources: [RemoteImageSource]
+    let coverTargetPixelSize: Int
+    static func make(for videos: [VideoItem], profile: HomeFeedCoverPrefetchProfile, startIndex: Int = 0, limit: Int)
+        -> HomeFeedImagePrefetchPlan
+    {
+        var seenCovers = Set<String>()
+        var coverSources = [RemoteImageSource]()
+        let safeStart = min(max(startIndex, 0), videos.count)
+        for video in videos.dropFirst(safeStart).prefix(limit) {
+            if let src = video.pic?.normalizedBiliURL(), let cover = profile.source(for: src),
+                seenCovers.insert(src).inserted
+            {
+                coverSources.append(cover)
+            }
+        }
+        return HomeFeedImagePrefetchPlan(coverSources: coverSources, coverTargetPixelSize: profile.targetPixelSize)
+    }
+}
+
+struct HomeFeedImageLookaheadRequest: Equatable {
+    let feedRootBVID: String
+    let startIndex: Int
+    let profile: HomeFeedCoverPrefetchProfile
+}
+
+@MainActor final class HomeFeedMediaPreloadCoordinator {
+    let api: BiliAPIClient
+    let libraryStore: LibraryStore
+    var imagePrefetchTask, imageLookaheadTask, playbackPreloadTask: Task<Void, Never>?
+    var imagePrefetchProfile: HomeFeedCoverPrefetchProfile?
+    var imageLookaheadRequest: HomeFeedImageLookaheadRequest?
+    var imageLookaheadFeedRootBVID = ""
+    init(api: BiliAPIClient, libraryStore: LibraryStore) {
+        self.api = api
+        self.libraryStore = libraryStore
+    }
+    deinit {
+        imagePrefetchTask?.cancel()
+        imageLookaheadTask?.cancel()
+        playbackPreloadTask?.cancel()
+    }
+    private var effectiveHomeFeedLayout: HomeFeedLayout {
+        let restricts = AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
+            for: UIApplication.shared.playbackDetailForegroundKeyWindow)
+        return AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            libraryStore.homeFeedLayout, restrictsToAdaptiveGrid: restricts)
+    }
+    func updateImagePrefetchProfile(_ profile: HomeFeedCoverPrefetchProfile) {
+        guard imagePrefetchProfile != profile else { return }
+        imagePrefetchProfile = profile
+        imageLookaheadTask?.cancel()
+        imageLookaheadTask = nil
+        imageLookaheadRequest = nil
+    }
+    func scheduleImagePrefetch(for videos: [VideoItem]) {
+        imagePrefetchTask?.cancel()
+        resetImageLookaheadIfNeeded(for: videos)
+        let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let layout = effectiveHomeFeedLayout
+        let plan = HomeFeedImagePrefetchPlan.make(
+            for: videos, profile: imagePrefetchProfile ?? .fallback(for: layout),
+            limit: HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: layout, isConservative: isConservative))
+        guard !plan.coverSources.isEmpty else { return }
+        let sources = plan.coverSources
+        let targetSize = plan.coverTargetPixelSize
+        imagePrefetchTask = Task(priority: .utility) {
+            await RemoteImageCache.shared.prefetch(
+                sources, targetPixelSize: targetSize,
+                maximumConcurrentLoads: HomeFeedImagePrefetchPolicy.maximumConcurrentLoads(
+                    isConservative: isConservative))
+        }
+    }
+    func scheduleImageLookahead(for videos: [VideoItem], visibleIndex: Int) {
+        guard videos.indices.contains(visibleIndex) else { return }
+        resetImageLookaheadIfNeeded(for: videos)
+        let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let layout = effectiveHomeFeedLayout
+        let startIndex = HomeFeedImagePrefetchPolicy.lookaheadStartIndex(visibleIndex: visibleIndex, layout: layout)
+        guard startIndex < videos.count else { return }
+        let profile = imagePrefetchProfile ?? .fallback(for: layout)
+        let request = HomeFeedImageLookaheadRequest(
+            feedRootBVID: imageLookaheadFeedRootBVID, startIndex: startIndex, profile: profile)
+        guard request != imageLookaheadRequest else { return }
+        let plan = HomeFeedImagePrefetchPlan.make(
+            for: videos, profile: profile, startIndex: startIndex,
+            limit: HomeFeedImagePrefetchPolicy.lookaheadLimit(layout: layout, isConservative: isConservative))
+        guard !plan.coverSources.isEmpty else { return }
+        imageLookaheadTask?.cancel()
+        imageLookaheadRequest = request
+        let sources = plan.coverSources
+        let targetSize = plan.coverTargetPixelSize
+        let concurrency = HomeFeedImagePrefetchPolicy.maximumConcurrentLoads(isConservative: isConservative)
+        imageLookaheadTask = Task(priority: .utility) { [weak self] in
+            do { try await Task.sleep(nanoseconds: HomeFeedImagePrefetchPolicy.lookaheadDebounceNanoseconds()) } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await RemoteImageCache.shared.prefetch(
+                sources, targetPixelSize: targetSize, maximumConcurrentLoads: concurrency)
+            guard !Task.isCancelled, let self, self.imageLookaheadRequest == request else { return }
+            self.imageLookaheadTask = nil
+        }
+    }
+    func schedulePlaybackPreload(for videos: [VideoItem], initialDelay: TimeInterval) {
+        playbackPreloadTask?.cancel()
+        let limit = PlaybackEnvironment.current.shouldPreferConservativePlayback ? 1 : 2
+        let candidates = Array(
+            videos.filter { $0.cid != nil && !$0.bvid.isEmpty && !$0.bvid.hasPrefix("av") }.prefix(limit))
+        guard !candidates.isEmpty else {
+            playbackPreloadTask = nil
+            return
+        }
+        let preferredQuality = libraryStore.effectivePreferredVideoQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        playbackPreloadTask = Task(priority: .utility) { [api, cdnPreference] in
+            let startupDelay = max(0.05, min(initialDelay, 0.24))
+            try? await Task.sleep(nanoseconds: UInt64(startupDelay * 1_000_000_000))
+            let fgDelay = await ResourceLoadingForegroundPriorityGate.shared.backgroundDelayNanoseconds(for: .home)
+            if fgDelay > 0 { try? await Task.sleep(nanoseconds: fgDelay) }
+            guard !Task.isCancelled else { return }
+            for (index, video) in candidates.enumerated() {
+                guard !Task.isCancelled else { return }
+                let isPrimary = index == 0
+                await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                    preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+                await VideoPreloadCenter.shared.preloadPlayInfo(
+                    video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    priority: .utility, warmsMedia: true, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
+                    mediaWarmupDelay: isPrimary ? 0 : 0.14, preloadSource: "startup")
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 650_000_000) }
+            }
+        }
+    }
+    private func resetImageLookaheadIfNeeded(for videos: [VideoItem]) {
+        let rootBVID = videos.first?.bvid ?? ""
+        guard rootBVID != imageLookaheadFeedRootBVID else { return }
+        imageLookaheadTask?.cancel()
+        imageLookaheadTask = nil
+        imageLookaheadRequest = nil
+        imageLookaheadFeedRootBVID = rootBVID
+    }
+}
+
+@MainActor final class HomeFeedPreloadActions {
+    private struct StableCandidate {
+        let video: VideoItem
+        let index: Int
+    }
+    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 650_000_000
+    private static let stableVisiblePreloadLimit = 3
+    private static let initialFullPreloadCardCount = 2
+    private var pressedPreloadVideos = Set<String>()
+    private var stableVisibleCandidates = [String: StableCandidate]()
+    private var stableVisiblePreloadedVideos = Set<String>()
+    private var stableVisiblePreloadTask: Task<Void, Never>?
+    private var activeStableVisibleCandidateID: String?
+    private var stableVisibleFeedRootBVID = ""
+    private var latestContext: HomeFeedPreloadContext?
+    deinit { stableVisiblePreloadTask?.cancel() }
+    func beginPressedPreloadIfNeeded(for video: VideoItem, context: HomeFeedPreloadContext) {
+        let bvid = video.bvid
+        guard !bvid.isEmpty, !bvid.hasPrefix("av"), pressedPreloadVideos.insert(bvid).inserted else { return }
+        Task {
+            await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
+            await VideoPreloadCenter.shared.preloadPlayInfo(
+                video, api: context.api, preferredQuality: context.preferredQuality,
+                cdnPreference: context.cdnPreference, priority: .userInitiated, warmsMedia: true, mediaWarmupDelay: 0,
+                preloadSource: "manual")
+            await VideoPreloadCenter.shared.prioritizePlayback(for: video)
+        }
+    }
+    func recordVisibleCard(_ video: VideoItem, index: Int, context: HomeFeedPreloadContext) {
+        let bvid = video.bvid
+        guard !bvid.isEmpty else { return }
+        if index == 0, stableVisibleFeedRootBVID != bvid {
+            cancelStableVisiblePreload()
+            stableVisibleCandidates.removeAll()
+            stableVisiblePreloadedVideos.removeAll()
+            stableVisibleFeedRootBVID = bvid
+            latestContext = nil
+        }
+        guard index >= Self.initialFullPreloadCardCount, video.cid != nil, !bvid.hasPrefix("av"), !video.isPGCEpisode
+        else { return }
+        stableVisibleCandidates[bvid] = StableCandidate(video: video, index: index)
+        latestContext = context
+        scheduleStableVisiblePreload(context: context)
+    }
+    func recordCardDisappearance(_ video: VideoItem) {
+        guard !video.bvid.isEmpty else { return }
+        stableVisibleCandidates.removeValue(forKey: video.bvid)
+        if let context = latestContext {
+            scheduleStableVisiblePreload(context: context)
+        } else {
+            cancelStableVisiblePreload()
+        }
+    }
+    private func scheduleStableVisiblePreload(context: HomeFeedPreloadContext) {
+        let nextCandidate = stableVisibleCandidates.values.filter {
+            !stableVisiblePreloadedVideos.contains($0.video.bvid)
+        }.min { $0.index < $1.index }
+        guard !PlaybackEnvironment.current.shouldPreferConservativePlayback,
+            stableVisiblePreloadedVideos.count < Self.stableVisiblePreloadLimit, let candidate = nextCandidate
+        else {
+            cancelStableVisiblePreload()
+            return
+        }
+        guard activeStableVisibleCandidateID != candidate.video.bvid else { return }
+        cancelStableVisiblePreload()
+        let candidateBVID = candidate.video.bvid
+        let feedRootBVID = stableVisibleFeedRootBVID
+        activeStableVisibleCandidateID = candidateBVID
+        stableVisiblePreloadTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.stableVisiblePreloadDelayNanoseconds)
+            guard !Task.isCancelled, let self, self.activeStableVisibleCandidateID == candidateBVID,
+                self.stableVisibleFeedRootBVID == feedRootBVID, self.stableVisibleCandidates[candidateBVID] != nil,
+                !PlaybackEnvironment.current.shouldPreferConservativePlayback
+            else { return }
+            self.stableVisiblePreloadedVideos.insert(candidateBVID)
+            await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
+            await VideoPreloadCenter.shared.preloadPlayInfo(
+                candidate.video, api: context.api, preferredQuality: context.preferredQuality,
+                cdnPreference: context.cdnPreference, priority: .utility, warmsMedia: false, preloadSource: "home")
+            if self.activeStableVisibleCandidateID == candidateBVID {
+                self.stableVisiblePreloadTask = nil
+                self.activeStableVisibleCandidateID = nil
+            }
+        }
+    }
+    private func cancelStableVisiblePreload() {
+        stableVisiblePreloadTask?.cancel()
+        stableVisiblePreloadTask = nil
+        activeStableVisibleCandidateID = nil
+    }
+}

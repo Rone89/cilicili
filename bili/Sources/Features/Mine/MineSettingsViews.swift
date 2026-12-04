@@ -1,0 +1,711 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct SettingsNavigationRow: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let title: String
+    let subtitle, systemImage: String
+    var iconBackgroundColor: Color? = nil
+    var body: some View {
+        HStack(spacing: 13) {
+            if let iconBackgroundColor {
+                Image(systemName: systemImage).font(.system(size: 14, weight: .semibold)).foregroundStyle(
+                    iconBackgroundColor
+                ).frame(width: 28, height: 28).background(
+                    iconBackgroundColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            } else {
+                Image(systemName: systemImage).font(.system(size: 19, weight: .regular)).symbolRenderingMode(
+                    .monochrome
+                ).foregroundStyle(appTintColor).frame(width: 30, height: 30)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).appTypography(.settingsRow, fallback: .subheadline.weight(.semibold)).foregroundStyle(
+                    .primary)
+                if !subtitle.isEmpty {
+                    Text(subtitle).appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
+struct MineSettingsInfoTip: View {
+    let text: String
+    var subject: String? = nil
+    @State private var isPresented = false
+    static func accessibilityLabel(subject: String?, text: String) -> String {
+        let trimmedSubject = subject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (trimmedSubject.isEmpty ? "说明：" : "\(trimmedSubject)的说明：") + text
+    }
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            Image(systemName: "questionmark.circle").font(.system(size: 15, weight: .regular)).foregroundStyle(
+                .secondary
+            ).frame(width: 28, height: 28).contentShape(Rectangle())
+        }.buttonStyle(.borderless).accessibilityLabel(Self.accessibilityLabel(subject: subject, text: text))
+            .accessibilityIdentifier("mine.settings.infoTip").popover(isPresented: $isPresented) {
+                MineSettingsInfoBubble(text: text).presentationCompactAdaptation(.popover)
+            }
+    }
+}
+
+struct MineSettingsInfoBubble: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let text: String
+    static let baseFontSize: CGFloat = 14
+    static let maxTextWidth: CGFloat = 280
+    static let horizontalPadding: CGFloat = 14
+    static let verticalPadding: CGFloat = 12
+    static func resolvedFont(for contentSizeCategory: UIContentSizeCategory = .large) -> UIFont {
+        let base = UIFont.systemFont(ofSize: baseFontSize)
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        return UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: base, compatibleWith: traits)
+    }
+    static func textWidth(
+        for text: String, contentSizeCategory: UIContentSizeCategory = .large, maxWidth: CGFloat = maxTextWidth
+    ) -> CGFloat {
+        let font = resolvedFont(for: contentSizeCategory)
+        let measured = (text as NSString).boundingRect(
+            with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil
+        ).width
+        return min(maxWidth, max(1, ceil(measured) + 1))
+    }
+    var body: some View {
+        let category = dynamicTypeSize.uiContentSizeCategory
+        Text(text).font(Font(Self.resolvedFont(for: category))).foregroundStyle(.primary).multilineTextAlignment(
+            .leading
+        ).fixedSize(horizontal: false, vertical: true).frame(
+            width: Self.textWidth(for: text, contentSizeCategory: category), alignment: .leading
+        ).padding(.horizontal, Self.horizontalPadding).padding(.vertical, Self.verticalPadding)
+    }
+}
+
+struct MineSettingsLabel: View {
+    let title: String
+    let info: String?
+    init(_ title: String, systemImage _: String = "", info: String? = nil) {
+        self.title = title
+        self.info = info
+    }
+    var body: some View {
+        if let info, !info.isEmpty {
+            HStack(spacing: 0) {
+                Text(title)
+                MineSettingsInfoTip(text: info, subject: title)
+            }
+        } else {
+            Text(title)
+        }
+    }
+}
+
+struct MineSettingsSectionHeader: View {
+    let title: String
+    let info: String?
+    init(_ title: String, info: String? = nil) {
+        self.title = title
+        self.info = info
+    }
+    var body: some View {
+        if let info, !info.isEmpty {
+            HStack(spacing: 0) {
+                Text(title)
+                MineSettingsInfoTip(text: info, subject: title).textCase(nil)
+            }
+        } else {
+            Text(title)
+        }
+    }
+}
+
+struct MineSettingsToggle: View {
+    let title: String
+    let info: String?
+    @Binding var isOn: Bool
+    init(_ title: String, info: String? = nil, isOn: Binding<Bool>) {
+        self.title = title
+        self.info = info
+        self._isOn = isOn
+    }
+    init(_ title: String, info: String? = nil, get: @escaping () -> Bool, set: @escaping (Bool) -> Void) {
+        self.init(title, info: info, isOn: Binding(get: get, set: set))
+    }
+    var body: some View { Toggle(isOn: $isOn) { MineSettingsLabel(title, info: info) } }
+}
+
+struct MineSettingsMenuPicker<SelectionValue: Hashable, Content: View>: View {
+    let title: String
+    let info: String?
+    @Binding var selection: SelectionValue
+    @ViewBuilder let content: () -> Content
+    init(
+        _ title: String, info: String? = nil, get: @escaping () -> SelectionValue,
+        set: @escaping (SelectionValue) -> Void, @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.info = info
+        self._selection = Binding(get: get, set: set)
+        self.content = content
+    }
+    var body: some View {
+        Picker(selection: $selection, content: content) { MineSettingsLabel(title, info: info) }.pickerStyle(.menu)
+    }
+}
+
+extension View {
+    func mineSettingsFormChrome(tint: Color) -> some View {
+        self.tint(tint).formStyle(.grouped).standardPageHorizontalContentMargins().nativeTopScrollEdgeEffect()
+            .hiddenInlineNavigationTitle()
+    }
+}
+
+struct PlainSettingsNavigationRow: View {
+    let title, subtitle: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).appTypography(.settingsRow, fallback: .subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text(subtitle).appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
+struct MinePlaybackPreferenceChip: View {
+    let title: String
+    init(title: String, systemImage _: String = "") { self.title = title }
+    var body: some View {
+        Text(title).appTypography(.badge, fallback: .caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.78)
+            .foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 5).background(
+                Color(uiColor: .secondarySystemGroupedBackground), in: Capsule()
+            ).overlay { Capsule().stroke(Color(uiColor: .separator).opacity(0.10), lineWidth: 0.5) }
+    }
+}
+
+struct MineInterfaceSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        Form { MineDisplaySettingsSection(libraryStore: libraryStore) }.mineSettingsFormChrome(
+            tint: libraryStore.appTintColor)
+    }
+}
+
+struct MineHomeAndSearchSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        Form {
+            MineHomeSettingsSection(libraryStore: libraryStore)
+            Section("搜索") {
+                MineSettingsToggle(
+                    "显示热门搜索", get: { libraryStore.showsHotSearches }, set: { libraryStore.setShowsHotSearches($0) })
+            }
+        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+    }
+}
+
+struct MineDetailAndCommentSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        Form { MineDetailAndCommentSettingsSection(libraryStore: libraryStore) }.mineSettingsFormChrome(
+            tint: libraryStore.appTintColor)
+    }
+}
+
+struct MineDisplaySettingsSection: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        Section("外观与主题") {
+            MineSettingsMenuPicker(
+                "外观", get: { libraryStore.appearanceMode }, set: { libraryStore.setAppearanceMode($0) }
+            ) { ForEach(AppAppearanceMode.allCases) { mode in Text(mode.title).tag(mode) } }.tint(
+                libraryStore.appTintColor)
+            MineSettingsMenuPicker(
+                "应用图标", get: { libraryStore.appIconPreference }, set: { libraryStore.setAppIconPreference($0) }
+            ) { ForEach(AppIconPreference.allCases) { preference in Text(preference.title).tag(preference) } }
+            MineThemeColorControl(libraryStore: libraryStore)
+        }
+        Section("文字与画质") {
+            MineSettingsToggle(
+                "使用系统字号", info: "关闭后可固定整个 App 的字号，不再随系统文字大小变化。", get: { libraryStore.followsSystemFontSize },
+                set: { libraryStore.setFollowsSystemFontSize($0) })
+            if !libraryStore.followsSystemFontSize {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        MineSettingsLabel("固定 App 字号")
+                        Spacer(minLength: 8)
+                        Text(libraryStore.manualFontSize.title).font(.caption.monospacedDigit()).foregroundStyle(
+                            .secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(libraryStore.manualFontSize.rawValue) },
+                            set: { value in
+                                if let size = AppManualFontSize(rawValue: Int(value.rounded())) {
+                                    libraryStore.setManualFontSize(size)
+                                }
+                            }), in: 0...Double(AppManualFontSize.allCases.count - 1), step: 1
+                    ) {
+                        Text("固定 App 字号")
+                    } minimumValueLabel: {
+                        Text("A").font(.caption2)
+                    } maximumValueLabel: {
+                        Text("A").font(.title3)
+                    }.tint(libraryStore.appTintColor).accessibilityValue(libraryStore.manualFontSize.title)
+                }
+            }
+            MineSettingsMenuPicker(
+                "图片清晰度", info: libraryStore.remoteImageClarityPreset.detail,
+                get: { libraryStore.remoteImageClarityPreset }, set: { libraryStore.setRemoteImageClarityPreset($0) }
+            ) { ForEach(RemoteImageClarityPreset.allCases) { preset in Text(preset.title).tag(preset) } }
+        }
+        Section("导航与刷新") {
+            MineSettingsToggle(
+                "滚动时最小化 TabBar", info: "关闭后底部 TabBar 会始终保持完整高度。", get: { libraryStore.minimizesTabBarOnScroll },
+                set: { libraryStore.setMinimizesTabBarOnScroll($0) })
+            DisclosureGroup {
+                ForEach(AppTab.defaultVisibleTabs) { tab in
+                    Toggle(
+                        tab.title,
+                        isOn: Binding(
+                            get: { libraryStore.visibleRootTabs.contains(tab) },
+                            set: { libraryStore.setRootTab(tab, isVisible: $0) })
+                    ).disabled(!tab.canHideFromRootTabBar).accessibilityIdentifier("settings.rootTabs.\(tab.rawValue)")
+                }
+                Button("恢复全部显示") { libraryStore.resetVisibleRootTabs() }
+            } label: {
+                MineSettingsLabel("底部 Tab 显示", info: "首页始终显示。用右上角的切换菜单可以打开隐藏页面，也可以切回首页。")
+            }
+            MineSettingsToggle(
+                "强制 120Hz 滚动", info: "在支持高刷新率的 iPhone 上锁定 120Hz 滚动，可能增加耗电。",
+                get: { libraryStore.force120HzScrollingEnabled },
+                set: { libraryStore.setForce120HzScrollingEnabled($0) })
+        }
+    }
+}
+
+struct MineDetailAndCommentSettingsSection: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @AppStorage(CommentInteractionSettings.longPressActionsEnabledKey) private var commentLongPressActionsEnabled =
+        false
+    @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey) private var limitsCommentSheetMaxHeight =
+        CommentInteractionSettings.defaultLimitsSheetMaxHeight
+    var body: some View {
+        Section("视频详情页") {
+            MineSettingsMenuPicker(
+                "操作按钮样式", info: "影响详情页与动态中的操作按钮，可选择普通或液态玻璃。", get: { libraryStore.videoDetailActionButtonStyle },
+                set: { libraryStore.setVideoDetailActionButtonStyle($0) }
+            ) { ForEach(VideoDetailActionButtonStyle.allCases) { style in Text(style.title).tag(style) } }
+            MineSettingsToggle(
+                "默认展开视频页简介", info: "开启后，视频详情页始终展示完整标题与简介，不提供折叠功能。",
+                get: { libraryStore.videoDetailDefaultExpandDescriptionEnabled },
+                set: { libraryStore.setVideoDetailDefaultExpandDescriptionEnabled($0) }
+            ).accessibilityIdentifier("settings.display.videoDetailDefaultExpandDescription")
+            MineSettingsToggle(
+                "左右滑切换简介和评论", info: "开启后，在视频详情页内容区可左右滑动切换简介与评论，且仅简介页支持全局右滑返回。",
+                get: { libraryStore.videoDetailSwipeTabSwitchEnabled },
+                set: { libraryStore.setVideoDetailSwipeTabSwitchEnabled($0) }
+            ).accessibilityIdentifier("settings.display.videoDetailSwipeTabSwitch")
+            MineSettingsMenuPicker(
+                "进入视频页默认打开", info: "选择进入视频播放页时默认展示简介页还是评论页，默认打开简介页。",
+                get: { libraryStore.videoDetailDefaultContentTab },
+                set: { libraryStore.setVideoDetailDefaultContentTab($0) }
+            ) { ForEach(VideoDetailContentTab.allCases) { tab in Text(tab.pickerTitle).tag(tab) } }
+            .accessibilityIdentifier("settings.display.videoDetailDefaultContentTab")
+        }
+        Section("评论区") {
+            MineSettingsToggle(
+                "长按评论显示操作", info: "开启后，轻点评论不会打开输入框；长按可选择复制、回复、举报等操作。", isOn: $commentLongPressActionsEnabled)
+            MineSettingsMenuPicker(
+                "评论默认排序", get: { libraryStore.defaultCommentSort }, set: { libraryStore.setDefaultCommentSort($0) }
+            ) { ForEach(CommentSort.allCases) { sort in Text(sort.title).tag(sort) } }
+            MineSettingsMenuPicker(
+                "楼中楼默认排序", get: { libraryStore.defaultCommentReplySort },
+                set: { libraryStore.setDefaultCommentReplySort($0) }
+            ) { ForEach(CommentSort.allCases) { sort in Text(sort.title).tag(sort) } }
+            MineSettingsMenuPicker(
+                "评论正文折叠行数", get: { libraryStore.commentBodyCollapseLineLimit },
+                set: { libraryStore.setCommentBodyCollapseLineLimit($0) }
+            ) {
+                ForEach(LibraryStore.supportedCommentCollapseLineLimits, id: \.self) { limit in
+                    Text(limit == 0 ? "不折叠" : "\(limit) 行").tag(limit)
+                }
+            }
+            MineSettingsMenuPicker(
+                "评论默认展示回复数", info: "控制主评论下方默认直接展示的前几条回复（1～3 条）；当回复全部展示时自动隐藏「共 xx 条回复」。",
+                get: { libraryStore.commentInlineReplyExpandThreshold },
+                set: { libraryStore.setCommentInlineReplyExpandThreshold($0) }
+            ) {
+                ForEach(LibraryStore.supportedCommentInlineReplyExpandThresholds, id: \.self) { threshold in
+                    Text("前 \(threshold) 条").tag(threshold)
+                }
+            }.accessibilityIdentifier("settings.display.commentInlineReplyExpandThreshold")
+            MineSettingsMenuPicker(
+                "评论弹窗默认查看方式", info: "选择打开楼中楼评论弹窗时默认使用树状对话视图还是线性平铺视图。",
+                get: { libraryStore.defaultCommentReplySheetViewMode },
+                set: { libraryStore.setDefaultCommentReplySheetViewMode($0) }
+            ) { ForEach(CommentReplySheetViewMode.allCases) { mode in Text(mode.title).tag(mode) } }
+            .accessibilityIdentifier("settings.display.commentReplySheetDefaultViewMode")
+            MineSettingsToggle(
+                "评论弹窗不展开到最大高度", info: "开启后，视频页弹窗高度自动限制在视频区域下方不遮挡画面，动态页评论弹窗固定在 70% 高度并直接滚动内容。",
+                isOn: $limitsCommentSheetMaxHeight
+            ).accessibilityIdentifier("mine.display.commentSheetLimitsMaxHeight")
+        }
+    }
+}
+
+private struct MineThemeColorControl: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @State private var selectionMode: ThemeColorSelectionMode = .tone
+    @State private var tintHexDraft = ""
+    private let swatchHexes = AppThemeTintColor.toneHexes
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MineSettingsLabel("主色调", info: "影响 App 选中状态、系统控件高亮和首页点击刷新颜色。")
+            Picker("选择方式", selection: $selectionMode) {
+                ForEach(ThemeColorSelectionMode.allCases) { mode in Text(mode.title).tag(mode) }
+            }.pickerStyle(.segmented)
+            switch selectionMode {
+            case .tone:
+                HStack(spacing: 0) {
+                    ForEach(Array(swatchHexes.enumerated()), id: \.element) { index, hex in
+                        if index > 0 { Spacer(minLength: 6) }
+                        Button {
+                            libraryStore.setAppTintColorHex(hex)
+                            tintHexDraft = libraryStore.appTintColorHex
+                        } label: {
+                            colorSwatch(hex).padding(.vertical, 4).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("选择颜色 \(hex)")
+                    }
+                }.frame(maxWidth: .infinity)
+            case .palette:
+                VStack(alignment: .leading, spacing: 10) {
+                    ColorPicker(
+                        selection: Binding(
+                            get: { libraryStore.appTintColor },
+                            set: { color in
+                                libraryStore.setAppTintColor(color)
+                                tintHexDraft = libraryStore.appTintColorHex
+                            }), supportsOpacity: false
+                    ) { MineSettingsLabel("直接从色板选") }
+                    HStack(spacing: 10) {
+                        TextField(AppThemeTintColor.defaultHex, text: $tintHexDraft).font(.body.monospaced())
+                            .textInputAutocapitalization(.characters).autocorrectionDisabled().keyboardType(
+                                .asciiCapable
+                            ).submitLabel(.done).onSubmit(commitDraftHex)
+                        Button(action: commitDraftHex) { MineSettingsLabel("应用") }.disabled(
+                            AppThemeTintColor.normalizedHex(tintHexDraft) == nil
+                        ).buttonStyle(.borderless)
+                    }
+                }
+            }
+            HStack(spacing: 10) {
+                Circle().fill(libraryStore.appTintColor).frame(width: 18, height: 18).overlay {
+                    Circle().stroke(Color(.separator).opacity(0.30), lineWidth: 0.8)
+                }
+                Text(libraryStore.appTintColorHex).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("恢复默认") {
+                    libraryStore.resetAppTintColor()
+                    tintHexDraft = libraryStore.appTintColorHex
+                    selectionMode = .tone
+                }.buttonStyle(.borderless)
+            }
+        }.onAppear {
+            tintHexDraft = libraryStore.appTintColorHex
+            selectionMode = swatchHexes.contains(libraryStore.appTintColorHex) ? .tone : .palette
+        }.onChange(of: libraryStore.appTintColorHex) { _, hex in tintHexDraft = hex }.tint(libraryStore.appTintColor)
+    }
+    private func commitDraftHex() {
+        guard let normalized = AppThemeTintColor.normalizedHex(tintHexDraft) else { return }
+        libraryStore.setAppTintColorHex(normalized)
+        tintHexDraft = libraryStore.appTintColorHex
+    }
+    private func colorSwatch(_ hex: String) -> some View {
+        Circle().fill(AppThemeTintColor.color(for: hex)).frame(width: 26, height: 26).overlay {
+            if libraryStore.appTintColorHex == hex {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+            }
+        }.overlay { Circle().stroke(Color(.separator).opacity(0.30), lineWidth: 0.8) }
+    }
+}
+
+private enum ThemeColorSelectionMode: String, CaseIterable, Identifiable {
+    case tone, palette
+    var id: Self { self }
+    var title: String { self == .tone ? "色调" : "色板" }
+}
+
+struct MineHomeSettingsSection: View {
+    @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
+    @EnvironmentObject private var homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore
+    @EnvironmentObject private var sessionStore: SessionStore
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        let availableLayouts = AdaptiveLayoutPolicy.availableHomeFeedLayouts(
+            restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
+        let displayedLayout = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            libraryStore.homeFeedLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
+        Section("首页") {
+            MineSettingsMenuPicker("首页布局", get: { displayedLayout }, set: { libraryStore.setHomeFeedLayout($0) }) {
+                ForEach(availableLayouts) { layout in Text(layout.title).tag(layout) }
+            }
+            MineSettingsMenuPicker(
+                "首页推荐内容来源", info: recommendSourceHint, get: { libraryStore.homeRecommendFeedSourcePreference },
+                set: { libraryStore.setHomeRecommendFeedSourcePreference($0) }
+            ) { ForEach(HomeRecommendFeedSourcePreference.allCases) { source in Text(source.title).tag(source) } }
+            MineSettingsToggle(
+                "显示视频封面时长", get: { libraryStore.showsVideoCoverDurationBadges },
+                set: { libraryStore.setShowsVideoCoverDurationBadges($0) })
+            MineSettingsToggle(
+                "封面显示播放量", get: { libraryStore.showsVideoCoverStats }, set: { libraryStore.setShowsVideoCoverStats($0) }
+            ).accessibilityIdentifier("settings.display.videoCoverStats")
+        }
+        Section("动态") {
+            DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) {
+                MineSettingsLabel("动态页默认样式", info: "每次打开或切回动态页时默认使用的布局（经典列表、瀑布流、等高网格）；页内右上角仍可临时切换。")
+            }.accessibilityIdentifier("settings.display.dynamicDefaultLayoutMode")
+            NavigationLink {
+                DynamicFeedTabSettingsView(libraryStore: libraryStore)
+            } label: {
+                let kinds = libraryStore.visibleDynamicFeedKinds
+                let summary = kinds.count == 1 ? "仅显示\(kinds[0].title)" : kinds.map(\.title).joined(separator: "、")
+                PlainSettingsNavigationRow(title: "动态页顶部选项", subtitle: summary)
+            }.accessibilityIdentifier("settings.dynamicFeedTabs.entry")
+        }
+    }
+    private var recommendSourceHint: String {
+        switch libraryStore.homeRecommendFeedSourcePreference {
+        case .web:
+            return switch sessionStore.loginCredentialKind {
+            case .appQRCodeTV: "当前是扫码登录：按实测，网页端推荐会比 App 端更接近官方。"
+            case .appSMS: "当前是短信登录：如果想更像官方 App，可尝试切到 App 端推荐。"
+            case .web: "当前是网页登录：网页端推荐更稳定，App 端个性化会较弱。"
+            case .unknown: "网页端更稳定；如果 App 端推荐不准，优先保留网页端。"
+            }
+        case .app:
+            if libraryStore.guestModeEnabled {
+                return "当前是 App 端游客推荐：隐私里的游客推荐模式已开启，不会使用你的账号画像。"
+            }
+            if sessionStore.appAccessKey() != nil {
+                return switch sessionStore.loginCredentialKind {
+                case .appSMS: "当前是 App 端账号推荐 + 短信登录：已带移动端凭证，这是目前最接近官方 App 推荐的组合。"
+                case .appQRCodeTV: "当前是 App 端账号推荐 + 扫码登录：已带移动端凭证；如推荐不准，可改用短信登录或切网页端。"
+                case .web, .unknown: "当前是 App 端账号推荐：已带移动端凭证，更接近官方客户端推荐。"
+                }
+            }
+            let snapshot = homeRecommendDiagnosticsStore.snapshot
+            if snapshot.source == .app, snapshot.status != .idle, snapshot.isLoggedIn, !snapshot.hasAccessKey {
+                return "当前是 App 端账号推荐，但缺少移动端 access_key；请在“我的”里用 App 短信验证码登录。"
+            }
+            return switch sessionStore.loginCredentialKind {
+            case .appSMS: "当前是 App 端账号推荐 + 短信登录：这是目前最接近官方 App 推荐的组合。"
+            case .appQRCodeTV: "当前是 App 端账号推荐 + 扫码登录：扫码凭证偏 TV 端，如推荐不准请改用短信登录或切网页端。"
+            case .web: "当前是 App 端账号推荐，但你是网页登录；如推荐偏泛，请改用短信验证码登录。"
+            case .unknown: "当前是 App 端账号推荐；如推荐不像官方，建议用 App 短信验证码重新登录。"
+            }
+        }
+    }
+}
+
+struct DynamicFeedTabSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @Environment(\.editMode) private var editMode
+    private var visibleKinds: [DynamicFeedKind] { libraryStore.visibleDynamicFeedKinds }
+    private var hiddenKinds: [DynamicFeedKind] { DynamicFeedKind.defaultOrder.filter { !visibleKinds.contains($0) } }
+    var body: some View {
+        Form {
+            Section {
+                DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) { Text("动态页默认样式") }.accessibilityIdentifier(
+                    "settings.dynamicFeedTabs.layoutMode")
+            } header: {
+                MineSettingsSectionHeader(
+                    "打开时默认样式",
+                    info:
+                        "每次打开或切回动态页时默认使用此样式，页内右上角仍可临时切换。瀑布流与等高网格模式在 iPhone、iPhone Duo 与 iPad 上均可开启，会根据屏幕宽度自动调整为 2 至 5 列；等高网格统一按 16:9 视频卡片尺寸排布，超出比例的预览图居中裁切。"
+                )
+            }
+            Section {
+                ForEach(visibleKinds, id: \.self) { kind in
+                    if editMode?.wrappedValue.isEditing == true {
+                        Text(kind.title).accessibilityIdentifier("settings.dynamicFeedTabs.row.\(kind.rawValue)")
+                    } else {
+                        Toggle(kind.title, isOn: visibilityBinding(kind)).disabled(visibleKinds.count <= 1)
+                            .accessibilityIdentifier("settings.dynamicFeedTabs.toggle.\(kind.rawValue)")
+                    }
+                }.onMove(perform: libraryStore.moveDynamicFeedKinds)
+            } header: {
+                MineSettingsSectionHeader(
+                    "显示的选项", info: "顶部分段按此顺序显示，至少保留一个选项。点右上角“编辑”后拖动可调整顺序；只保留一个选项时，动态页顶部改为显示「动态」大标题。")
+            }
+            if !hiddenKinds.isEmpty {
+                Section {
+                    ForEach(hiddenKinds, id: \.self) { kind in
+                        Toggle(kind.title, isOn: visibilityBinding(kind)).accessibilityIdentifier(
+                            "settings.dynamicFeedTabs.toggle.\(kind.rawValue)")
+                    }
+                } header: {
+                    MineSettingsSectionHeader("已隐藏", info: "重新开启后，该选项会按默认顺序回到顶部段中。")
+                }
+            }
+            Section {
+                Button("恢复默认") { libraryStore.resetDynamicFeedTabs() }.accessibilityIdentifier(
+                    "settings.dynamicFeedTabs.reset")
+            }
+        }.mineSettingsFormChrome(tint: libraryStore.appTintColor).toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                EditButton().accessibilityIdentifier("settings.dynamicFeedTabs.edit")
+            }
+        }
+    }
+    private func visibilityBinding(_ kind: DynamicFeedKind) -> Binding<Bool> {
+        Binding(get: { visibleKinds.contains(kind) }, set: { libraryStore.setDynamicFeedTab(kind, isVisible: $0) })
+    }
+}
+
+struct DynamicFeedDefaultLayoutPicker<Label: View>: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @ViewBuilder let label: () -> Label
+    var body: some View {
+        Picker(
+            selection: Binding(
+                get: { libraryStore.dynamicFeedDefaultLayoutMode },
+                set: { libraryStore.setDynamicFeedDefaultLayoutMode($0) })
+        ) {
+            ForEach(DynamicFeedLayoutMode.allCases) { mode in
+                SwiftUI.Label(mode.title, systemImage: mode.systemImage).tag(mode)
+            }
+        } label: {
+            label()
+        }.pickerStyle(.menu)
+    }
+}
+
+struct MinePrivacySettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    var body: some View {
+        Form {
+            Section {
+                MineSettingsToggle(
+                    "无痕模式", info: "开启后，播放取流仍使用账号信息，但不会上报观看进度到云端历史。", get: { libraryStore.incognitoModeEnabled },
+                    set: { libraryStore.setIncognitoModeEnabled($0) })
+                MineSettingsToggle(
+                    "游客推荐模式",
+                    info: "只影响首页推荐：开启后按未登录状态请求，不使用账号画像；关闭后 App 端推荐会带登录状态请求。点赞、投币、收藏、关注等账号操作不受影响。多账号用途可在“账号管理”中调整。",
+                    get: { libraryStore.guestModeEnabled }, set: { libraryStore.setGuestModeEnabled($0) })
+            }
+        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+    }
+}
+
+struct MineSettingsBackupView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @State private var exportableEntryCount = SettingsBackupService.exportableEntryCount()
+    @State private var exportDocument: SettingsBackupDocument?
+    @State private var isExporting = false
+    @State private var isImporting = false
+    @State private var pendingImportArchive: SettingsBackupArchive?
+    @State private var isConfirmingImport = false
+    @State private var statusMessage: String?
+    @State private var statusIsError = false
+    var body: some View {
+        Form {
+            Section("备份范围") {
+                LabeledContent("可导出设置项") {
+                    Text("\(exportableEntryCount) 项").foregroundStyle(.secondary).monospacedDigit()
+                }
+                Text("仅备份外观、播放偏好、弹幕、内容过滤、评论与隐私开关等本地设置；不包含登录 Cookie、账号凭证、私信草稿、缓存与播放进度，适合自签或换证重装后快速恢复。").font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section("备份与恢复") {
+                Button(action: prepareExport) { MineSettingsLabel("导出设置备份 (JSON)") }.accessibilityIdentifier(
+                    "mine.settings.backup.export")
+                Button {
+                    isImporting = true
+                } label: {
+                    MineSettingsLabel("从备份文件恢复")
+                }.accessibilityIdentifier("mine.settings.backup.import")
+            }
+            if let statusMessage {
+                Section("状态") { Text(statusMessage).font(.footnote).foregroundStyle(statusIsError ? .red : .secondary) }
+            }
+        }.mineSettingsFormChrome(tint: libraryStore.appTintColor).onAppear {
+            exportableEntryCount = SettingsBackupService.exportableEntryCount()
+        }.fileExporter(
+            isPresented: $isExporting, document: exportDocument, contentType: .json,
+            defaultFilename: SettingsBackupService.defaultExportFilename()
+        ) { result in
+            exportDocument = nil
+            switch result {
+            case .success:
+                statusIsError = false
+                statusMessage = "已导出 \(exportableEntryCount) 项设置备份。"
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError {
+                    statusIsError = true
+                    statusMessage = "导出失败：\(error.localizedDescription)"
+                }
+            }
+        }.fileImporter(isPresented: $isImporting, allowedContentTypes: [.json], allowsMultipleSelection: false) {
+            handleImportSelection($0)
+        }.alert("确认恢复设置备份", isPresented: $isConfirmingImport, presenting: pendingImportArchive) { archive in
+            Button("取消", role: .cancel) { pendingImportArchive = nil }
+            Button("覆盖并恢复", role: .destructive) { applyImport(archive) }
+        } message: { archive in
+            let exportedTime = archive.exportedAt.formatted(date: .abbreviated, time: .shortened)
+            let eligibleCount = archive.entries.keys.filter(SettingsBackupKeyFilter.isEligibleKey).count
+            Text(
+                "备份时间：\(exportedTime)\n来源版本：v\(archive.appVersion) (\(archive.buildNumber))\n将覆盖当前 \(eligibleCount) 项本地设置（不会影响登录状态）。"
+            )
+        }
+    }
+    private func prepareExport() {
+        do {
+            let archive = SettingsBackupService.exportArchive()
+            let data = try SettingsBackupService.encodeJSON(archive)
+            exportableEntryCount = archive.entries.count
+            exportDocument = SettingsBackupDocument(data: data)
+            isExporting = true
+            statusMessage = nil
+        } catch {
+            statusIsError = true
+            statusMessage = "生成备份失败：\(error.localizedDescription)"
+        }
+    }
+    private func handleImportSelection(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            if (error as NSError).code != NSUserCancelledError {
+                statusIsError = true
+                statusMessage = "选择文件失败：\(error.localizedDescription)"
+            }
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+            do {
+                pendingImportArchive = try SettingsBackupService.decodeJSON(try Data(contentsOf: url))
+                isConfirmingImport = true
+                statusMessage = nil
+            } catch {
+                statusIsError = true
+                statusMessage = error.localizedDescription
+            }
+        }
+    }
+    private func applyImport(_ archive: SettingsBackupArchive) {
+        pendingImportArchive = nil
+        do {
+            let appliedCount = try SettingsBackupService.importArchive(archive)
+            libraryStore.reloadPreferencesFromUserDefaults()
+            exportableEntryCount = SettingsBackupService.exportableEntryCount()
+            statusIsError = false
+            statusMessage = "已恢复 \(appliedCount) 项设置并立即生效。"
+        } catch {
+            statusIsError = true
+            statusMessage = "恢复失败：\(error.localizedDescription)"
+        }
+    }
+}

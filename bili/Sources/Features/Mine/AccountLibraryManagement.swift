@@ -1,0 +1,1186 @@
+import Combine
+import Foundation
+import SwiftUI
+
+enum AccountLibraryKind: Hashable, Identifiable {
+    case history, favorites, watchLater
+    var id: Self { self }
+    private var meta:
+        (title: String, icon: String, timestamp: String, empty: String, loggedOut: String, moreName: String)
+    {
+        switch self {
+        case .history: ("观看记录", "clock.arrow.circlepath", "最近观看", "账号里还没有观看记录", "登录后同步账号观看记录", "观看记录")
+        case .favorites: ("账号收藏", "star", "收藏时间", "账号收藏夹还没有内容", "登录后同步账号收藏", "收藏")
+        case .watchLater: ("稍后再看", "clock.badge.checkmark", "添加时间", "稍后再看里还没有视频", "登录后同步稍后再看", "稍后再看")
+        }
+    }
+    var title: String { meta.title }
+    var systemImage: String { meta.icon }
+    var timestampTitle: String { meta.timestamp }
+    var emptyTitle: String { meta.empty }
+    var loggedOutTitle: String { meta.loggedOut }
+    var loadingTitle: String { "正在同步\(meta.title)" }
+    var errorTitle: String { "\(meta.title)同步失败" }
+    var loadMoreTitle: String { "正在加载更多\(meta.moreName)" }
+    var loadMoreErrorTitle: String { "更多\(meta.moreName)加载失败" }
+}
+
+struct AccountLibraryButtonRow: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let title: String
+    let systemImage: String
+    let badgeText: String?
+    var iconBackgroundColor: Color? = nil
+    init(title: String, systemImage: String, badgeText: String? = nil, iconBackgroundColor: Color? = nil) {
+        self.title = title
+        self.systemImage = systemImage
+        self.badgeText = badgeText
+        self.iconBackgroundColor = iconBackgroundColor
+    }
+    var body: some View {
+        HStack(spacing: 12) {
+            if let iconBackgroundColor {
+                Image(systemName: systemImage).font(.system(size: 14, weight: .semibold)).foregroundStyle(
+                    iconBackgroundColor
+                ).frame(width: 28, height: 28).background(
+                    iconBackgroundColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            } else {
+                Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(appTintColor)
+                    .frame(width: 28, height: 28)
+            }
+            Text(title).appTypography(.settingsRow, fallback: .subheadline).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            if let badgeText {
+                Text(badgeText).appTypography(.badge, fallback: .caption2.weight(.bold)).foregroundStyle(.white)
+                    .monospacedDigit().padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20).background(
+                        .red, in: Capsule()
+                    ).accessibilityLabel("\(badgeText) 条未读")
+            }
+        }
+    }
+}
+
+struct LibraryEmptyRow: View {
+    let title, systemImage: String
+    var body: some View {
+        Label(title, systemImage: systemImage).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
+    }
+}
+
+struct LibraryLoadingRow: View {
+    let title: String
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+        }.padding(.vertical, 6)
+    }
+}
+
+struct LibraryLoadMoreTriggerRow: View {
+    let title: String
+    let loadMore: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle")
+            Text(title)
+        }.font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 8).onAppear(
+            perform: loadMore)
+    }
+}
+
+struct LibraryErrorRow: View {
+    let title, message: String
+    let retry: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold)).foregroundStyle(
+                .orange)
+            Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Button(action: retry) { Label("重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)) }
+                .buttonStyle(.bordered)
+        }.padding(.vertical, 6)
+    }
+}
+
+nonisolated enum WatchLaterViewingFilter: String, CaseIterable, Identifiable {
+    case all, resumable, completed
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: "全部"
+        case .resumable: "可继续观看"
+        case .completed: "已看完"
+        }
+    }
+    var emptyTitle: String {
+        switch self {
+        case .all: "已加载的稍后再看中没有匹配结果"
+        case .resumable: "已加载的内容中没有可继续观看的视频"
+        case .completed: "已加载的内容中没有已看完的视频"
+        }
+    }
+    func includes(_ entry: AccountVideoEntry) -> Bool {
+        switch self {
+        case .all: true
+        case .resumable: entry.resumeTime != nil
+        case .completed: entry.playbackProgress.map { $0 >= 1 } ?? false
+        }
+    }
+}
+
+nonisolated enum LibraryVideoOrder: String, CaseIterable, Identifiable {
+    case original, titleAscending, shortestFirst, longestFirst
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .original: "默认顺序"
+        case .titleAscending: "按标题排序"
+        case .shortestFirst: "时长从短到长"
+        case .longestFirst: "时长从长到短"
+        }
+    }
+    func arrange(_ entries: [AccountVideoEntry], query: String = "") -> [AccountVideoEntry] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = entries.enumerated().filter { _, item in
+            query.isEmpty || item.title.localizedStandardContains(query)
+                || (item.owner?.name.localizedStandardContains(query) ?? false)
+                || item.bvid.localizedStandardContains(query)
+        }
+        guard self != .original else { return matches.map(\.element) }
+        return matches.sorted { lhs, rhs in
+            switch self {
+            case .original: return lhs.offset < rhs.offset
+            case .titleAscending:
+                let comparison = lhs.element.title.localizedStandardCompare(rhs.element.title)
+                return comparison == .orderedSame ? lhs.offset < rhs.offset : comparison == .orderedAscending
+            case .shortestFirst, .longestFirst:
+                let left = lhs.element.duration.flatMap { $0 > 0 ? $0 : nil }
+                let right = rhs.element.duration.flatMap { $0 > 0 ? $0 : nil }
+                switch (left, right) {
+                case (.some(let left), .some(let right)):
+                    return left == right
+                        ? lhs.offset < rhs.offset : (self == .shortestFirst ? left < right : left > right)
+                case (.some, .none): return true
+                case (.none, .some): return false
+                case (.none, .none): return lhs.offset < rhs.offset
+                }
+            }
+        }.map(\.element)
+    }
+}
+
+struct LibraryVideoSortMenu: View {
+    @Binding var order: LibraryVideoOrder
+    let identifier: String
+    var body: some View {
+        Menu {
+            Picker("排序", selection: $order) {
+                ForEach(LibraryVideoOrder.allCases) { option in Text(option.title).tag(option) }
+            }
+        } label: {
+            Label("排序", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+        }.buttonStyle(.borderless).accessibilityIdentifier(identifier).accessibilityValue(order.title)
+    }
+}
+
+struct LibrarySearchField: View {
+    @Binding var text: String
+    let prompt: String
+    let identifier: String
+    @FocusState private var isFocused: Bool
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(prompt, text: $text).focused($isFocused).submitLabel(.search).onSubmit { isFocused = false }
+                .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier(identifier)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).accessibilityLabel("清除搜索")
+            }
+        }
+    }
+}
+
+struct LibraryVideoRow: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let item: AccountVideoEntry
+    let timestampTitle: String
+    var body: some View {
+        let urlString = item.pic?.normalizedBiliURL()
+        HStack(spacing: 10) {
+            CachedRemoteImage(
+                url: urlString.flatMap { URL(string: $0.biliCoverThumbnailURL(width: 288, height: 180)) },
+                fallbackURL: urlString.flatMap(URL.init(string:)), targetPixelSize: 288
+            ) { image in
+                image.resizable().scaledToFill().frame(width: 92, height: 58).clipped().overlay {
+                    VideoCoverMetaOverlay(
+                        viewText: BiliFormatters.compactCount(item.stat?.view), horizontalPadding: 5, bottomPadding: 4)
+                }
+            } placeholder: {
+                Color.gray.opacity(0.14)
+            }.frame(width: 92, height: 58).videoCoverSurface(cornerRadius: 8, shadowLevel: .subtle)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                if let ownerName = item.owner?.name, !ownerName.isEmpty {
+                    Text(ownerName).font(.caption).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 8) {
+                    Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
+                    Text("\(timestampTitle) \(item.savedAt.formatted(date: .numeric, time: .shortened))")
+                }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if let resumeTime = item.resumeTime {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("看到 \(BiliFormatters.duration(Int(resumeTime)))").font(.caption2.weight(.semibold))
+                            .foregroundStyle(appTintColor)
+                        if let progress = item.playbackProgress { ProgressView(value: progress).tint(appTintColor) }
+                    }
+                }
+            }
+        }.padding(.vertical, 3)
+    }
+}
+
+struct FavoriteFolderRow: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let folder: FavoriteFolder
+    var showsStatus = false
+    var showsDisclosureIndicator = true
+    var body: some View {
+        HStack(spacing: 10) {
+            folderCover
+            VStack(alignment: .leading, spacing: 4) {
+                Text(folder.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                if showsStatus {
+                    HStack(spacing: 6) {
+                        if folder.isDefaultFolder { Text("默认") }
+                        Text(folder.attr == nil ? "状态未知" : (folder.isPrivateFolder ? "私密" : "公开"))
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 8) {
+                    Label("\(folder.mediaCount ?? 0) 个内容", systemImage: "play.rectangle.stack")
+                    if folder.isFavorited { Label("已收藏当前视频", systemImage: "star").foregroundStyle(appTintColor) }
+                }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let intro = folder.intro?.trimmingCharacters(in: .whitespacesAndNewlines), !intro.isEmpty {
+                    Text(intro).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if showsDisclosureIndicator {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }.padding(.vertical, 3)
+    }
+    @ViewBuilder private var folderCover: some View {
+        if let cover = folder.cover?.normalizedBiliURL(),
+            let url = URL(string: cover.biliCoverThumbnailURL(width: 240, height: 240))
+        {
+            CachedRemoteImage(url: url, fallbackURL: URL(string: cover), targetPixelSize: 240) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                folderPlaceholder
+            }.frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .mediaShadow(.subtle)
+        } else {
+            folderPlaceholder
+        }
+    }
+    private var folderPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appTintColor.opacity(0.12)).frame(
+            width: 54, height: 54
+        ).overlay { Image(systemName: "folder.fill").font(.title3.weight(.semibold)).foregroundStyle(appTintColor) }
+    }
+}
+
+nonisolated enum LibraryVideoManagementAction: Equatable {
+    case remove
+    case copy(Int)
+    case move(Int)
+}
+
+nonisolated struct LibraryBatchResult: Equatable {
+    var completed = 0
+    var copiedButNotRemoved = 0
+    var failure: String?
+    var message: String {
+        var lines = ["已完成 \(completed) 项"]
+        if copiedButNotRemoved > 0 { lines.append("\(copiedButNotRemoved) 项已加入目标收藏夹，但未能从来源移除") }
+        if let failure { lines.append("其余操作未完成：\(failure)") }
+        return lines.joined(separator: "\n")
+    }
+}
+
+nonisolated struct LibraryBatchProgress {
+    let completed, total: Int
+    let stage: String
+}
+
+@MainActor final class AccountLibraryManagementController: ObservableObject {
+    @Published private(set) var isBusy = false
+    @Published private(set) var batchProgress: LibraryBatchProgress?
+    @Published var message: String?
+    @Published private var pendingRetry: PendingRetry?
+    private(set) var displayedContexts: [BiliAccountPurpose: LibraryManagementContext] = [:]
+    let api: BiliAPIClient
+    private struct Step {
+        let aids: [Int]
+        var action: LibraryVideoManagementAction
+        var copiedToTarget = false
+    }
+    private struct PendingRetry {
+        let source: FavoriteFolder?
+        let context: LibraryManagementContext
+        let steps: [Step]
+    }
+    init(api: BiliAPIClient) { self.api = api }
+    func setDisplayedContext(_ snapshot: BiliAPIClient.RequestSnapshot, purpose: BiliAccountPurpose) {
+        if let retry = pendingRetry, retry.context.purpose == purpose,
+            retry.context.snapshot.currentUserMID != snapshot.currentUserMID
+                || retry.context.snapshot.cookieHeader != snapshot.cookieHeader
+                || retry.context.snapshot.playbackCredentialVersion != snapshot.playbackCredentialVersion
+        {
+            pendingRetry = nil
+        }
+        displayedContexts[purpose] = LibraryManagementContext(purpose: purpose, snapshot: snapshot)
+    }
+    func clearDisplayedContext(purpose: BiliAccountPurpose) {
+        displayedContexts[purpose] = nil
+        if pendingRetry?.context.purpose == purpose { pendingRetry = nil }
+    }
+    func retryItemCount(source: FavoriteFolder?) -> Int {
+        guard let retry = pendingRetry, retry.source?.id == source?.id else { return 0 }
+        return retry.steps.reduce(0) { $0 + $1.aids.count }
+    }
+    func retryUnfinished(source: FavoriteFolder?) async {
+        guard !isBusy, let retry = pendingRetry, retry.source?.id == source?.id else { return }
+        pendingRetry = nil
+        await execute(steps: retry.steps, source: retry.source, context: retry.context)
+    }
+    func perform(entries: [AccountVideoEntry], source: FavoriteFolder?, action: LibraryVideoManagementAction) async {
+        guard !isBusy, !entries.isEmpty else { return }
+        pendingRetry = nil
+        guard let context = displayedContexts[source == nil ? .historyRead : .interaction] else {
+            message = "操作已停止或账号已切换，请检查列表状态"
+            return
+        }
+        let aids = Array(Set(entries.compactMap(\.aid).filter { $0 > 0 })).sorted()
+        guard aids.count == entries.count else {
+            message = "选择包含无法管理的视频，请重新选择"
+            return
+        }
+        let steps = stride(from: 0, to: aids.count, by: 20).map { start in
+            Step(aids: Array(aids[start..<min(start + 20, aids.count)]), action: action)
+        }
+        await execute(steps: steps, source: source, context: context)
+    }
+    private func execute(steps: [Step], source: FavoriteFolder?, context: LibraryManagementContext) async {
+        isBusy = true
+        message = nil
+        defer {
+            isBusy = false
+            batchProgress = nil
+        }
+        var remaining = steps
+        let total = steps.reduce(0) { $0 + $1.aids.count }
+        var result = LibraryBatchResult()
+        do {
+            guard await api.isCurrentLibraryContext(context) else { throw CancellationError() }
+            if let source, !source.canManage(accountMID: context.snapshot.currentUserMID) {
+                throw BiliAPIError.api(code: -400, message: "没有管理该收藏夹的权限")
+            }
+            while let step = remaining.first {
+                try Task.checkCancellation()
+                let stage: String =
+                    switch step.action {
+                    case .remove: step.copiedToTarget ? "正在从来源收藏夹移除" : "正在移除"
+                    case .copy: "正在复制到目标收藏夹"
+                    case .move: "正在加入目标收藏夹"
+                    }
+                batchProgress = LibraryBatchProgress(completed: result.completed, total: total, stage: stage)
+                switch step.action {
+                case .remove:
+                    if let source {
+                        try await api.changeFavoriteResources(
+                            aids: step.aids, removeFolderID: source.id, context: context)
+                    } else {
+                        try await api.removeWatchLater(aids: step.aids, context: context)
+                    }
+                case .copy(let target), .move(let target):
+                    guard let source, target != source.id else { throw BiliAPIError.missingPayload }
+                    try await api.changeFavoriteResources(aids: step.aids, addFolderID: target, context: context)
+                    if case .move = step.action {
+                        remaining[0].action = .remove
+                        remaining[0].copiedToTarget = true
+                        try Task.checkCancellation()
+                        batchProgress = LibraryBatchProgress(
+                            completed: result.completed, total: total, stage: "正在从来源收藏夹移除")
+                        try await api.changeFavoriteResources(
+                            aids: step.aids, removeFolderID: source.id, context: context)
+                    }
+                }
+                result.completed += step.aids.count
+                remaining.removeFirst()
+                batchProgress = LibraryBatchProgress(completed: result.completed, total: total, stage: stage)
+            }
+        } catch {
+            result.copiedButNotRemoved = remaining.filter(\.copiedToTarget).reduce(0) { $0 + $1.aids.count }
+            let contextIsCurrent = await api.isCurrentLibraryContext(context)
+            let stopped = error is CancellationError || Task.isCancelled || !contextIsCurrent
+            result.failure = stopped ? "操作已停止或账号已切换，请检查列表状态" : error.localizedDescription
+            if !stopped, !remaining.isEmpty {
+                pendingRetry = PendingRetry(source: source, context: context, steps: remaining)
+            }
+        }
+        message = result.message
+    }
+    func mutate(purpose: BiliAccountPurpose, operation: (LibraryManagementContext) async throws -> Void) async -> Bool {
+        guard !isBusy else { return false }
+        pendingRetry = nil
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let context = try await api.libraryManagementContext(purpose: purpose)
+            try await operation(context)
+            message = "操作完成"
+            return true
+        } catch {
+            message = error is CancellationError ? "账号已切换，已停止操作" : error.localizedDescription
+            return false
+        }
+    }
+}
+
+struct AccountLibraryManagedVideoRow: View {
+    let item: AccountVideoEntry
+    let timestampTitle: String
+    let isEditing, canManage: Bool
+    let remove: () -> Void
+    var body: some View {
+        Group {
+            if isEditing {
+                LibraryVideoRow(item: item, timestampTitle: timestampTitle)
+            } else {
+                VideoRouteLink(item.videoItem) { LibraryVideoRow(item: item, timestampTitle: timestampTitle) }
+            }
+        }.tag(item.id).accessibilityIdentifier("library.video.\(item.id)").swipeActions(
+            edge: .trailing, allowsFullSwipe: true
+        ) {
+            if canManage {
+                Button("移除", action: remove).tint(.red).accessibilityIdentifier("library.video.swipeRemove.\(item.id)")
+            }
+        }.contextMenu { if canManage { Button("移除", systemImage: "trash", role: .destructive, action: remove) } }
+    }
+}
+
+struct AccountLibraryVideoManagementModifier: ViewModifier {
+    @ObservedObject var controller: AccountLibraryManagementController
+    let enabled: Bool
+    let entries: [AccountVideoEntry]
+    let source: FavoriteFolder?
+    let folders: [FavoriteFolder]
+    @Binding var selection: Set<String>
+    @Binding var editMode: EditMode
+    let reload: () async -> Void
+    @State private var confirmsRemoval = false
+    @State private var transferAction: LibraryVideoManagementAction?
+    func body(content: Content) -> some View {
+        let candidateFolders = folders.filter { $0.id != source?.id }
+        content.environment(\.editMode, $editMode).nativeBottomScrollEdgeBlur().nativeBottomScrollEdgeBlurVisibility(
+            isHidden: !enabled || !editMode.isEditing
+        ).toolbar {
+            if enabled {
+                ToolbarItem(placement: .topBarTrailing) {
+                    if controller.isBusy {
+                        ProgressView()
+                    } else {
+                        Button(editMode.isEditing ? "完成" : "选择") { editMode = editMode.isEditing ? .inactive : .active }
+                            .disabled(entries.isEmpty).accessibilityIdentifier("library.manage.select")
+                    }
+                }
+                if editMode.isEditing {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button(selection.count == selectableIDs.count ? "取消全选" : "全选") {
+                            selection = selection.count == selectableIDs.count ? [] : selectableIDs
+                        }.accessibilityIdentifier("library.manage.selectAll")
+                        Spacer()
+                        if source != nil {
+                            Button("复制", systemImage: "doc.on.doc") { transferAction = .copy(0) }.disabled(
+                                selection.isEmpty
+                            ).accessibilityIdentifier("library.manage.copy")
+                            Button("移动", systemImage: "folder") { transferAction = .move(0) }.disabled(
+                                selection.isEmpty
+                            ).accessibilityIdentifier("library.manage.move")
+                        }
+                        Button("移除", systemImage: "trash", role: .destructive) { confirmsRemoval = true }.disabled(
+                            selection.isEmpty
+                        ).accessibilityIdentifier("library.manage.remove")
+                    }
+                }
+            }
+        }.disabled(controller.isBusy).overlay {
+            if enabled, let progress = controller.batchProgress {
+                VStack(spacing: 12) {
+                    Text(progress.stage).font(.headline).accessibilityIdentifier("library.manage.progress.stage")
+                    ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                    Text("已完成 \(progress.completed) / \(progress.total) 项").font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary).accessibilityIdentifier("library.manage.progress.count")
+                }.padding(20).frame(maxWidth: 280).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                    .allowsHitTesting(false)
+            }
+        }.confirmationDialog("移除所选的 \(selection.count) 项？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button("移除", role: .destructive) { run(.remove) }.accessibilityIdentifier("library.manage.confirmRemove")
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(source == nil ? "仅从稍后再看中移除。" : "仅取消当前收藏夹内的收藏，不影响其他收藏夹。")
+        }.sheet(isPresented: Binding(get: { transferAction != nil }, set: { if !$0 { transferAction = nil } })) {
+            NavigationStack {
+                List {
+                    ForEach(candidateFolders) { folder in
+                        Button {
+                            guard let action = transferAction else { return }
+                            transferAction = nil
+                            if case .move = action { run(.move(folder.id)) } else { run(.copy(folder.id)) }
+                        } label: {
+                            FavoriteFolderRow(folder: folder)
+                        }
+                    }
+                    if candidateFolders.isEmpty { Text("没有其他收藏夹，请先创建一个收藏夹").foregroundStyle(.secondary) }
+                }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).navigationTitle("选择目标收藏夹").toolbar {
+                    Button("取消") { transferAction = nil }
+                }
+            }.softTopScrollEdgeContainer()
+        }.alert(
+            "管理结果",
+            isPresented: Binding(
+                get: { enabled && controller.message != nil },
+                set: { if !$0 { Task { @MainActor in controller.message = nil } } })
+        ) {
+            let retryCount = controller.retryItemCount(source: source)
+            if retryCount > 0 {
+                Button("重试未完成的 \(retryCount) 项") {
+                    controller.message = nil
+                    Task {
+                        await controller.retryUnfinished(source: source)
+                        await reload()
+                    }
+                }.accessibilityIdentifier("library.manage.retry")
+            }
+            Button("好") { controller.message = nil }
+        } message: {
+            Text(controller.message ?? "")
+        }.onChange(of: entries.map(\.id)) { _, _ in selection.formIntersection(selectableIDs) }.onChange(of: editMode) {
+            _, mode in if !mode.isEditing { clearSelectionState() }
+        }.onChange(of: enabled) { _, value in
+            if !value {
+                editMode = .inactive
+                clearSelectionState()
+            }
+        }.onDisappear {
+            editMode = .inactive
+            selection = []
+        }
+    }
+    private var selectableIDs: Set<String> { Set(entries.filter { ($0.aid ?? 0) > 0 }.map(\.id)) }
+    private func clearSelectionState() {
+        selection = []
+        transferAction = nil
+        confirmsRemoval = false
+    }
+    private func run(_ action: LibraryVideoManagementAction) {
+        let selected = entries.filter { selection.contains($0.id) }
+        Task {
+            await controller.perform(entries: selected, source: source, action: action)
+            selection = []
+            await reload()
+        }
+    }
+}
+
+struct AccountLibraryListPage: View {
+    let kind: AccountLibraryKind
+    @ObservedObject var viewModel: MineViewModel
+    @EnvironmentObject private var sessionStore: SessionStore
+    @EnvironmentObject private var libraryStore: LibraryStore
+    @State private var selectedIDs = Set<String>()
+    @State private var editMode: EditMode = .inactive
+    @State private var confirmsClear = false
+    @State private var searchText = ""
+    @State private var sortOrder: LibraryVideoOrder = .original
+    @State private var viewingFilter: WatchLaterViewingFilter = .all
+    @FocusState private var isHistorySearchFocused: Bool
+    var body: some View {
+        List(selection: managementEnabled ? $selectedIDs : nil) {
+            if kind == .history && sessionStore.isLoggedIn {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").font(.body.weight(.medium)).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        TextField("搜索观看记录", text: $searchText).focused($isHistorySearchFocused)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).onSubmit
+                        { isHistorySearchFocused = false }.accessibilityIdentifier("library.history.search.field")
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }.buttonStyle(.plain).accessibilityLabel("清除搜索").accessibilityIdentifier(
+                                "library.history.search.clear")
+                        }
+                        if isHistorySearchFocused || !searchText.isEmpty {
+                            Button("取消") {
+                                searchText = ""
+                                isHistorySearchFocused = false
+                            }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(.plain)
+                                .accessibilityIdentifier("library.history.search.cancel")
+                        }
+                    }.listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)).listRowBackground(
+                        Color(.tertiarySystemFill)
+                    ).listRowSeparator(.hidden)
+                }
+            }
+            Section {
+                if kind == .watchLater && sessionStore.isLoggedIn {
+                    HStack {
+                        LibrarySearchField(
+                            text: $searchText, prompt: "搜索已加载的稍后再看", identifier: "library.watchLater.search.field")
+                        LibraryVideoSortMenu(order: $sortOrder, identifier: "library.watchLater.sort")
+                    }
+                }
+                content
+            } header: {
+                if isSearching {
+                    Text("仅搜索已加载的 \(items.count) 个内容").accessibilityIdentifier(
+                        kind == .history ? "library.history.search.scope" : "library.watchLater.search.scope")
+                }
+                if kind == .watchLater, viewingFilter != .all {
+                    Text("\(viewingFilter.title) · 已加载 \(items.count) 项，显示 \(visibleItems.count) 项")
+                        .accessibilityIdentifier("library.watchLater.filter.scope")
+                } else if kind == .watchLater, !isSearching, sortOrder != .original {
+                    Text("仅排序已加载的 \(items.count) 个内容").accessibilityIdentifier("library.watchLater.sort.scope")
+                }
+            }
+        }.modifier(
+            AccountLibraryVideoManagementModifier(
+                controller: viewModel.libraryManagement, enabled: managementEnabled, entries: visibleItems, source: nil,
+                folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode, reload: reload)
+        ).modifier(
+            FavoriteFolderManagementModifier(
+                viewModel: viewModel, controller: viewModel.libraryManagement,
+                enabled: kind == .favorites && sessionStore.isLoggedIn)
+        ).onChange(of: searchText) { _, _ in selectedIDs = [] }.onChange(of: sortOrder) { _, _ in selectedIDs = [] }
+            .onChange(of: viewingFilter) { _, _ in selectedIDs = [] }.nativeTopScrollEdgeEffect()
+            .scrollDismissesKeyboard(.interactively).standardPageHorizontalContentMargins()
+            .hiddenInlineNavigationTitle().confirmationDialog(
+                "清空稍后再看？", isPresented: $confirmsClear, titleVisibility: .visible
+            ) {
+                Button("清空全部", role: .destructive) {
+                    Task {
+                        _ = await viewModel.libraryManagement.mutate(purpose: .historyRead) { _ in
+                            guard let displayed = viewModel.libraryManagement.displayedContexts[.historyRead] else {
+                                throw CancellationError()
+                            }
+                            try await viewModel.libraryManagement.api.clearWatchLater(context: displayed)
+                        }
+                        selectedIDs = []
+                        await reload()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将移除该账号稍后再看中的全部视频，此操作不能撤销。")
+            }.toolbar {
+                if managementEnabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Picker("观看状态", selection: $viewingFilter) {
+                                ForEach(WatchLaterViewingFilter.allCases) { option in Text(option.title).tag(option) }
+                            }.pickerStyle(.inline)
+                            if let resume = visibleItems.first(where: { $0.resumeTime != nil }) ?? visibleItems.first {
+                                VideoRouteLink(resume.videoItem) { Label("继续播放", systemImage: "play.fill") }
+                            }
+                            Button("清空稍后再看", systemImage: "trash", role: .destructive) { confirmsClear = true }
+                                .disabled(items.isEmpty)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }.accessibilityIdentifier("library.watchLater.actions").accessibilityValue(viewingFilter.title)
+                            .disabled(viewModel.libraryManagement.isBusy)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }.disabled(!sessionStore.isLoggedIn || state.isLoading)
+                }
+            }.task(id: managedTaskID) {
+                selectedIDs = []
+                editMode = .inactive
+                searchText = ""
+                sortOrder = .original
+                viewingFilter = .all
+                guard !viewModel.libraryManagement.isBusy else { return }
+                await viewModel.synchronizeManagedLibrary(kind: kind)
+                if kind == .history || state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading {
+                    await reload()
+                }
+            }.refreshable { await reload() }
+    }
+    @ViewBuilder private var content: some View {
+        if !sessionStore.isLoggedIn {
+            LibraryEmptyRow(title: kind.loggedOutTitle, systemImage: kind.systemImage)
+        } else if items.isEmpty && state.isLoading {
+            LibraryLoadingRow(title: kind.loadingTitle)
+        } else if items.isEmpty, case .failed(let message) = state {
+            LibraryErrorRow(title: kind.errorTitle, message: message) { Task { await reload() } }
+        } else if kind == .favorites {
+            FavoriteFolderManagementContent(viewModel: viewModel, controller: viewModel.libraryManagement)
+        } else if items.isEmpty {
+            LibraryEmptyRow(title: kind.emptyTitle, systemImage: kind.systemImage)
+        } else {
+            if kind == .watchLater, visibleItems.isEmpty {
+                LibraryEmptyRow(
+                    title: isSearching ? "已加载的稍后再看中没有匹配结果" : viewingFilter.emptyTitle, systemImage: "magnifyingglass")
+            }
+            ForEach(visibleItems) { item in
+                AccountLibraryManagedVideoRow(
+                    item: item, timestampTitle: kind.timestampTitle, isEditing: managementEnabled && editMode.isEditing,
+                    canManage: managementEnabled && (item.aid ?? 0) > 0
+                ) {
+                    Task {
+                        await viewModel.libraryManagement.perform(entries: [item], source: nil, action: .remove)
+                        await reload()
+                    }
+                }.task { if kind == .history { await viewModel.loadMoreHistoryIfNeeded(current: item) } }
+            }
+            if state.isLoading {
+                LibraryLoadingRow(title: kind.loadingTitle)
+            } else if loadMoreState.isLoading {
+                LibraryLoadingRow(title: kind.loadMoreTitle)
+            } else if case .failed(let message) = state {
+                LibraryErrorRow(title: kind.errorTitle, message: message) { Task { await reload() } }
+            } else if case .failed(let message) = loadMoreState {
+                LibraryErrorRow(title: kind.loadMoreErrorTitle, message: message) {
+                    Task { if kind == .history { await viewModel.loadMoreHistory() } }
+                }
+            } else if kind == .history && viewModel.historyHasMore {
+                LibraryLoadMoreTriggerRow(title: kind.loadMoreTitle) { Task { await viewModel.loadMoreHistory() } }
+            }
+        }
+    }
+    private var managementEnabled: Bool { sessionStore.isLoggedIn && kind == .watchLater }
+    private var managedTaskID: String {
+        "\(sessionStore.accountConfigurationVersion)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)-\(libraryStore.accountLibraryRevision(for: kind == .watchLater ? .historyRead : .interaction))"
+    }
+    private var items: [AccountVideoEntry] {
+        switch kind {
+        case .history: viewModel.accountHistory
+        case .favorites: viewModel.accountFavorites
+        case .watchLater: viewModel.accountWatchLater
+        }
+    }
+    private var normalizedSearch: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isSearching: Bool { (kind == .watchLater || kind == .history) && !normalizedSearch.isEmpty }
+    private var visibleItems: [AccountVideoEntry] {
+        switch kind {
+        case .watchLater: sortOrder.arrange(items.filter { viewingFilter.includes($0) }, query: normalizedSearch)
+        case .history:
+            normalizedSearch.isEmpty ? items : LibraryVideoOrder.original.arrange(items, query: normalizedSearch)
+        case .favorites: items
+        }
+    }
+    private var state: LoadingState {
+        switch kind {
+        case .history: viewModel.historyState
+        case .favorites: viewModel.favoriteState
+        case .watchLater: viewModel.watchLaterState
+        }
+    }
+    private var loadMoreState: LoadingState { kind == .history ? viewModel.historyLoadMoreState : .idle }
+    private func reload() async {
+        guard !viewModel.libraryManagement.isBusy else { return }
+        switch kind {
+        case .history: await viewModel.refreshHistory()
+        case .favorites: await viewModel.refreshFavorites()
+        case .watchLater: await viewModel.refreshWatchLater()
+        }
+    }
+}
+
+struct FavoriteFolderContentPage: View {
+    let folder: FavoriteFolder
+    @ObservedObject var viewModel: MineViewModel
+    @EnvironmentObject private var sessionStore: SessionStore
+    @EnvironmentObject private var libraryStore: LibraryStore
+    @State private var selectedIDs = Set<String>()
+    @State private var editMode: EditMode = .inactive
+    @State private var searchText = ""
+    @State private var sortOrder: LibraryVideoOrder = .original
+    var body: some View {
+        List(selection: managementEnabled ? $selectedIDs : nil) {
+            Section {
+                if sessionStore.isLoggedIn {
+                    HStack {
+                        LibrarySearchField(
+                            text: $searchText, prompt: "搜索已加载的收藏", identifier: "library.favorite.search.field")
+                        LibraryVideoSortMenu(order: $sortOrder, identifier: "library.favorite.sort")
+                    }
+                }
+                content
+            } header: {
+                if isSearching {
+                    Text("仅搜索已加载的 \(items.count) 个内容").accessibilityIdentifier("library.favorite.search.scope")
+                } else if sortOrder != .original {
+                    Text("仅排序已加载的 \(items.count) 个内容").accessibilityIdentifier("library.favorite.sort.scope")
+                } else if let count = viewModel.favoriteFolders.first(where: { $0.id == folder.id })?.mediaCount
+                    ?? folder.mediaCount
+                {
+                    Text("\(count) 个内容")
+                }
+            }
+        }.modifier(
+            AccountLibraryVideoManagementModifier(
+                controller: viewModel.libraryManagement, enabled: managementEnabled, entries: visibleItems,
+                source: folder, folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode,
+                reload: reload)
+        ).onChange(of: searchText) { _, _ in selectedIDs = [] }.onChange(of: sortOrder) { _, _ in selectedIDs = [] }
+            .nativeTopScrollEdgeEffect().standardPageHorizontalContentMargins().hiddenInlineNavigationTitle().toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }.disabled(!sessionStore.isLoggedIn || state.isLoading)
+                }
+            }.task(id: managedTaskID) {
+                selectedIDs = []
+                editMode = .inactive
+                searchText = ""
+                sortOrder = .original
+                guard !viewModel.libraryManagement.isBusy else { return }
+                await viewModel.synchronizeManagedLibrary(kind: .favorites, folder: folder)
+                if state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading { await reload() }
+            }.refreshable { await reload() }
+    }
+    @ViewBuilder private var content: some View {
+        if !sessionStore.isLoggedIn {
+            LibraryEmptyRow(title: "登录后同步账号收藏", systemImage: "star")
+        } else if items.isEmpty && state.isLoading {
+            LibraryLoadingRow(title: "正在同步收藏夹")
+        } else if items.isEmpty, case .failed(let message) = state {
+            LibraryErrorRow(title: "收藏夹同步失败", message: message) { Task { await reload() } }
+        } else if items.isEmpty {
+            LibraryEmptyRow(title: "这个收藏夹还没有视频", systemImage: "folder")
+        } else {
+            if isSearching && visibleItems.isEmpty {
+                LibraryEmptyRow(title: "已加载的收藏中没有匹配结果", systemImage: "magnifyingglass")
+            }
+            ForEach(visibleItems) { item in
+                AccountLibraryManagedVideoRow(
+                    item: item, timestampTitle: "收藏时间", isEditing: managementEnabled && editMode.isEditing,
+                    canManage: managementEnabled && (item.aid ?? 0) > 0
+                ) {
+                    Task {
+                        await viewModel.libraryManagement.perform(entries: [item], source: folder, action: .remove)
+                        await reload()
+                    }
+                }.task {
+                    if !usesLocalArrangement { await viewModel.loadMoreFavoriteFolderIfNeeded(folder, current: item) }
+                }
+            }
+            let loadMoreState = viewModel.favoriteFolderLoadMoreStates[folder.id] ?? .idle
+            if state.isLoading {
+                LibraryLoadingRow(title: "正在同步收藏夹")
+            } else if loadMoreState.isLoading {
+                LibraryLoadingRow(title: "正在加载更多收藏")
+            } else if case .failed(let message) = state {
+                LibraryErrorRow(title: "收藏夹同步失败", message: message) { Task { await reload() } }
+            } else if case .failed(let message) = loadMoreState {
+                LibraryErrorRow(title: "更多收藏加载失败", message: message) {
+                    Task { await viewModel.loadMoreFavoriteFolder(folder) }
+                }
+            } else if viewModel.favoriteFolderHasMore[folder.id] == true {
+                if usesLocalArrangement {
+                    Button(isSearching ? "加载更多收藏后继续搜索" : "加载更多收藏后继续排序") {
+                        Task { await viewModel.loadMoreFavoriteFolder(folder) }
+                    }.accessibilityIdentifier(
+                        isSearching ? "library.favorite.search.loadMore" : "library.favorite.sort.loadMore")
+                } else {
+                    LibraryLoadMoreTriggerRow(title: "正在加载更多收藏") {
+                        Task { await viewModel.loadMoreFavoriteFolder(folder) }
+                    }
+                }
+            }
+        }
+    }
+    private var managementEnabled: Bool {
+        sessionStore.isLoggedIn
+            && folder.canManage(
+                accountMID: viewModel.libraryManagement.api.requestSnapshot(purpose: .interaction).currentUserMID)
+    }
+    private var managedTaskID: String {
+        "\(sessionStore.accountConfigurationVersion)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)-\(libraryStore.accountFavoriteChangeRevision)"
+    }
+    private var items: [AccountVideoEntry] { viewModel.favoriteFolderEntries[folder.id] ?? [] }
+    private var normalizedSearch: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isSearching: Bool { !normalizedSearch.isEmpty }
+    private var usesLocalArrangement: Bool { isSearching || sortOrder != .original }
+    private var visibleItems: [AccountVideoEntry] { sortOrder.arrange(items, query: normalizedSearch) }
+    private var state: LoadingState { viewModel.favoriteFolderEntryStates[folder.id] ?? .idle }
+    private func reload() async {
+        guard !viewModel.libraryManagement.isBusy else { return }
+        await viewModel.refreshFavoriteFolder(folder)
+    }
+}
+
+struct FavoriteFolderManagementContent: View {
+    @ObservedObject var viewModel: MineViewModel
+    @ObservedObject var controller: AccountLibraryManagementController
+    @Environment(\.favoriteFolderManagementActions) private var actions
+    private var accountMID: Int? { controller.api.requestSnapshot(purpose: .interaction).currentUserMID }
+    var body: some View {
+        Group {
+            if viewModel.favoriteFolders.isEmpty { LibraryEmptyRow(title: "还没有收藏夹", systemImage: "folder") }
+            ForEach(viewModel.favoriteFolders) { folder in
+                let editable = folder.canManage(accountMID: accountMID) && !folder.isDefaultFolder
+                NavigationLink {
+                    FavoriteFolderContentPage(folder: folder, viewModel: viewModel)
+                } label: {
+                    FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
+                }.contextMenu {
+                    if editable {
+                        Button("编辑收藏夹", systemImage: "pencil") { actions?.edit(folder) }
+                        Button("删除收藏夹", systemImage: "trash", role: .destructive) { actions?.delete(folder) }
+                    }
+                }.swipeActions {
+                    if editable {
+                        Button("删除", role: .destructive) { actions?.delete(folder) }
+                        Button("编辑") { actions?.edit(folder) }
+                    }
+                }
+            }
+        }.disabled(controller.isBusy)
+    }
+}
+
+private struct FavoriteFolderManagementActions {
+    let edit: (FavoriteFolder?) -> Void
+    let delete: (FavoriteFolder) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var favoriteFolderManagementActions: FavoriteFolderManagementActions? = nil
+}
+
+struct FavoriteFolderManagementModifier: ViewModifier {
+    @ObservedObject var viewModel: MineViewModel
+    @ObservedObject var controller: AccountLibraryManagementController
+    @EnvironmentObject private var sessionStore: SessionStore
+    let enabled: Bool
+    @State private var editorFolder: FavoriteFolder?
+    @State private var showsEditor = false
+    @State private var showsSort = false
+    @State private var pendingDeletion: FavoriteFolder?
+    private var accountMID: Int? { controller.api.requestSnapshot(purpose: .interaction).currentUserMID }
+    func body(content: Content) -> some View {
+        content.environment(
+            \.favoriteFolderManagementActions,
+            enabled
+                ? FavoriteFolderManagementActions(
+                    edit: {
+                        editorFolder = $0
+                        showsEditor = true
+                    }, delete: { pendingDeletion = $0 }) : nil
+        ).toolbar {
+            if enabled {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("创建收藏夹", systemImage: "folder.badge.plus") {
+                            editorFolder = nil
+                            showsEditor = true
+                        }
+                        Button("收藏夹排序", systemImage: "arrow.up.arrow.down") { showsSort = true }.disabled(
+                            viewModel.favoriteFolders.count < 2
+                                || !viewModel.favoriteFolders.allSatisfy { $0.canManage(accountMID: accountMID) })
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }.accessibilityLabel("收藏夹管理").accessibilityIdentifier("library.favorites.actions").disabled(
+                        controller.isBusy)
+                }
+            }
+        }.sheet(isPresented: $showsEditor) {
+            FavoriteFolderEditor(folder: editorFolder, controller: controller) { await viewModel.refreshFavorites() }
+                .softTopScrollEdgeContainer()
+        }.sheet(isPresented: $showsSort) {
+            FavoriteFolderSortSheet(folders: viewModel.favoriteFolders, controller: controller) {
+                await viewModel.refreshFavorites()
+            }.softTopScrollEdgeContainer()
+        }.confirmationDialog(
+            "删除「\(pendingDeletion?.displayTitle ?? "")」？",
+            isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("删除收藏夹", role: .destructive) {
+                guard let folder = pendingDeletion else { return }
+                pendingDeletion = nil
+                Task {
+                    _ = await controller.mutate(purpose: .interaction) { context in
+                        try await controller.api.deleteFavoriteFolder(folder, context: context)
+                    }
+                    await viewModel.refreshFavorites()
+                    viewModel.favoriteFolderEntries[folder.id] = nil
+                    viewModel.favoriteFolderEntryStates[folder.id] = nil
+                }
+            }
+            Button("取消", role: .cancel) { pendingDeletion = nil }
+        } message: {
+            Text("该收藏夹中的收藏关系将被移除，此操作不能撤销。其他收藏夹不受影响。")
+        }.alert(
+            "管理结果",
+            isPresented: Binding(
+                get: { enabled && controller.message != nil },
+                set: { if !$0 { Task { @MainActor in controller.message = nil } } })
+        ) {
+            Button("好") { controller.message = nil }
+        } message: {
+            Text(controller.message ?? "")
+        }.onChange(of: enabled) { _, value in if !value { resetPresentation() } }.onChange(
+            of: sessionStore.interactionAccountCredentialVersion
+        ) { _, _ in resetPresentation() }
+    }
+    private func resetPresentation() {
+        showsEditor = false
+        showsSort = false
+        editorFolder = nil
+        pendingDeletion = nil
+    }
+}
+
+private struct FavoriteFolderEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var sessionStore: SessionStore
+    let folder: FavoriteFolder?
+    @ObservedObject var controller: AccountLibraryManagementController
+    let reload: () async -> Void
+    @State private var title = ""
+    @State private var intro = ""
+    @State private var isPrivate = false
+    @State private var loadedFolder: FavoriteFolder?
+    @State private var loading = true
+    @State private var error: String?
+    @State private var accountContext: LibraryManagementContext?
+    var body: some View {
+        NavigationStack {
+            Form {
+                if loading { ProgressView("正在读取收藏夹") }
+                if let error { Text(error).foregroundStyle(.red) }
+                TextField("名称", text: $title)
+                TextField("简介", text: $intro, axis: .vertical).lineLimit(3...6)
+                Toggle("私密收藏夹", isOn: $isPrivate)
+            }.navigationTitle(folder == nil ? "创建收藏夹" : "编辑收藏夹").toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(controller.isBusy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        Task {
+                            guard let accountContext else { return }
+                            let ok = await controller.mutate(purpose: .interaction) { _ in
+                                try await controller.api.saveFavoriteFolder(
+                                    folder: loadedFolder, title: title, intro: intro, isPrivate: isPrivate,
+                                    context: accountContext)
+                            }
+                            if ok {
+                                await reload()
+                                dismiss()
+                            } else {
+                                error = controller.message
+                                controller.message = nil
+                            }
+                        }
+                    }.disabled(
+                        loading || controller.isBusy || accountContext == nil
+                            || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }.task {
+                do {
+                    let context = try await controller.api.libraryManagementContext(purpose: .interaction)
+                    accountContext = context
+                    if let folder {
+                        loadedFolder = try await controller.api.fetchManagedFavoriteFolder(
+                            id: folder.id, context: context)
+                        guard let loadedFolder, loadedFolder.canManage(accountMID: context.snapshot.currentUserMID),
+                            !loadedFolder.isDefaultFolder
+                        else { throw BiliAPIError.api(code: -400, message: "该收藏夹不支持编辑") }
+                        title = loadedFolder.displayTitle
+                        intro = loadedFolder.intro ?? ""
+                        isPrivate = loadedFolder.isPrivateFolder
+                    }
+                } catch {
+                    self.error = error.localizedDescription
+                    accountContext = nil
+                }
+                loading = false
+            }
+        }.interactiveDismissDisabled(controller.isBusy).onChange(of: sessionStore.interactionAccountCredentialVersion) {
+            _, _ in dismiss()
+        }
+    }
+}
+
+private struct FavoriteFolderSortSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var sessionStore: SessionStore
+    let folders: [FavoriteFolder]
+    @ObservedObject var controller: AccountLibraryManagementController
+    let reload: () async -> Void
+    @State private var ordered: [FavoriteFolder] = []
+    @State private var context: LibraryManagementContext?
+    @State private var error: String?
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error { Text(error).foregroundStyle(.red) }
+                ForEach(ordered) { folder in
+                    FavoriteFolderRow(folder: folder, showsStatus: true).moveDisabled(folder.isDefaultFolder)
+                }.onMove { indices, destination in
+                    var next = ordered
+                    next.move(fromOffsets: indices, toOffset: destination)
+                    guard
+                        ordered.enumerated().filter({ $0.element.isDefaultFolder }).allSatisfy({
+                            next[$0.offset].id == $0.element.id
+                        })
+                    else { return }
+                    ordered = next
+                }
+            }.environment(\.editMode, .constant(.active)).disabled(controller.isBusy).navigationTitle("收藏夹排序").toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(controller.isBusy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        Task {
+                            guard let context else { return }
+                            let ok = await controller.mutate(purpose: .interaction) { _ in
+                                try await controller.api.sortFavoriteFolders(ids: ordered.map(\.id), context: context)
+                            }
+                            if ok {
+                                await reload()
+                                dismiss()
+                            } else {
+                                error = controller.message
+                                controller.message = nil
+                            }
+                        }
+                    }.disabled(context == nil || controller.isBusy)
+                }
+            }.task {
+                ordered = folders
+                do { context = try await controller.api.libraryManagementContext(purpose: .interaction) } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+        }.interactiveDismissDisabled(controller.isBusy).onChange(of: sessionStore.interactionAccountCredentialVersion) {
+            _, _ in dismiss()
+        }
+    }
+}

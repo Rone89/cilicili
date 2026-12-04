@@ -1,4 +1,6 @@
+import Combine
 import SwiftUI
+import UIKit
 
 struct DynamicView: View {
     @EnvironmentObject private var dependencies: AppDependencies
@@ -11,7 +13,6 @@ struct DynamicView: View {
 struct DynamicContentRoot: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isRootTabContent) private var isRootTabContent
-    @Environment(\.showsHiddenRootPageSwitcher) private var showsHiddenRootPageSwitcher
     let api: BiliAPIClient
     let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
@@ -90,80 +91,51 @@ struct DynamicContentRoot: View {
         ).toolbar {
             if usesRootNavigationToolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker(
-                            "信息流布局",
-                            selection: Binding(
-                                get: { runtimeSettings.dynamicFeedLayoutMode },
-                                set: { libraryStore.setDynamicFeedLayoutMode($0) })
-                        ) {
-                            ForEach(DynamicFeedLayoutMode.allCases) { mode in
-                                Label(mode.title, systemImage: mode.systemImage).tag(mode)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: runtimeSettings.dynamicFeedLayoutMode.systemImage)
-                    }.tint(.primary).accessibilityLabel("切换信息流布局").accessibilityValue(
-                        runtimeSettings.dynamicFeedLayoutMode.title
-                    ).accessibilityIdentifier("dynamic.layoutMode.toggle")
+                    DynamicLayoutModeMenu(
+                        layoutMode: runtimeSettings.dynamicFeedLayoutMode, usesGlassCircle: false,
+                        onSelect: { libraryStore.setDynamicFeedLayoutMode($0) })
                 }
             }
             if usesRootNavigationToolbar && visibleFeedKinds.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("切换动态选项", selection: $selectedFeed) {
-                            ForEach(visibleFeedKinds, id: \.self) { kind in
-                                Label(kind.title, systemImage: kind.systemImage).tag(kind)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: selectedFeed.systemImage)
-                    }.tint(.primary).accessibilityLabel("切换动态选项").accessibilityValue(selectedFeed.title)
-                        .accessibilityIdentifier("dynamic.feedPicker")
+                    DynamicFeedKindMenu(
+                        kinds: visibleFeedKinds, current: selectedFeed, usesGlassCircle: false,
+                        onSelect: { selectedFeed = $0 })
                 }
             }
         }.onChange(of: selectedFeed) { _, kind in
             titleState.reset()
-            if kind == .up, selectedUP == nil { if sessionStore.isLoggedIn { showsUPSelector = true } }
+            if kind == .up, selectedUP == nil, sessionStore.isLoggedIn { showsUPSelector = true }
         }.onChange(of: runtimeSettings.visibleDynamicFeedKinds) { _, kinds in
             guard !kinds.contains(selectedFeed) else { return }
             showsUPSelector = false
             selectedUP = nil
             selectedFeed = kinds.first ?? .all
         }.onAppear {
-            // With a single configured kind there is no segment tap to enter the
-            // UP selection, so offer the sheet once when the page appears.
-            guard visibleFeedKinds.count <= 1, selectedFeed == .up, selectedUP == nil, sessionStore.isLoggedIn else {
-                return
+            if visibleFeedKinds.count <= 1, selectedFeed == .up, selectedUP == nil, sessionStore.isLoggedIn {
+                showsUPSelector = true
             }
-            showsUPSelector = true
         }.task(id: DynamicFeedQuery(kind: selectedFeed, hostMID: selectedUP?.mid)) {
-            // Commit the control's selection before updating the feed subtree.
-            // A newer selection cancels this activation without a fixed delay.
             await Task.yield()
             guard !Task.isCancelled, selectedFeed != .up || selectedUP != nil else { return }
-            selectFeed(selectedFeed)
+            holder.selectFeed(
+                selectedFeed, hostMID: selectedFeed == .up ? selectedUP?.mid : nil, api: api,
+                libraryStore: libraryStore, sessionStore: sessionStore)
         }.onChange(
             of: DynamicFeedAccountContext(
                 mainCredentialVersion: sessionStore.playbackCredentialVersion,
                 dynamicFeedCredentialVersion: sessionStore.dynamicFeedAccountCredentialVersion,
                 multiAccountEnabled: libraryStore.multiAccountEnabled)
-        ) { _, _ in resetFeeds() }.sheet(isPresented: $showsUPSelector) {
+        ) { _, _ in
+            showsUPSelector = false
+            selectedUP = nil
+            selectedFeed = visibleFeedKinds.first ?? .all
+            holder.reconfigure(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
+        }.sheet(isPresented: $showsUPSelector) {
             DynamicUPSelector(
                 api: api, recentOwners: holder.topUploaderStripViewModel?.topUploaderStripItems.map(\.owner) ?? []
-            ) { owner in selectedUP = owner }.softTopScrollEdgeContainer()
+            ) { selectedUP = $0 }.softTopScrollEdgeContainer()
         }
-    }
-    private func selectFeed(_ kind: DynamicFeedKind) {
-        holder.selectFeed(
-            kind, hostMID: kind == .up ? selectedUP?.mid : nil, api: api, libraryStore: libraryStore,
-            sessionStore: sessionStore)
-    }
-    private func resetFeeds() {
-        showsUPSelector = false
-        selectedUP = nil
-        selectedFeed = visibleFeedKinds.first ?? .all
-        holder.reconfigure(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
     }
 }
 
@@ -176,4 +148,333 @@ extension View {
     @ViewBuilder func dynamicLoadMoreTask<ID: Equatable>(if condition: Bool, id: ID, action: @escaping () async -> Void)
         -> some View
     { if condition { task(id: id) { await action() } } else { self } }
+}
+
+// MARK: - Top Bar & Menus
+
+struct DynamicTopBar: View {
+    private static let controlHeight: CGFloat = 44
+    @ObservedObject var titleState: FeedChromeTitleState
+    let kinds: [DynamicFeedKind]
+    let currentKind: DynamicFeedKind
+    var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
+    let onSelect: (DynamicFeedKind) -> Void
+    var onSelectLayoutMode: ((DynamicFeedLayoutMode) -> Void)?
+    var body: some View {
+        HStack(spacing: 10) {
+            if titleState.progress <= 0.9 {
+                let progress = titleState.progress
+                Text(currentKind.pageTitle).appTypography(.pageTitle, fallback: .largeTitle.bold()).foregroundStyle(
+                    .primary
+                ).lineLimit(1).minimumScaleFactor(0.75).fixedSize(horizontal: true, vertical: false).offset(
+                    y: -progress * FeedChromeTitleState.slideDistance
+                ).opacity(1 - progress).accessibilityIdentifier("dynamic.feed.title").accessibilityAddTraits(.isHeader)
+                    .allowsHitTesting(false)
+            }
+            Spacer(minLength: 8)
+            if let onSelectLayoutMode {
+                DynamicLayoutModeMenu(layoutMode: layoutMode, usesGlassCircle: true, onSelect: onSelectLayoutMode)
+            }
+            if kinds.count > 1 {
+                DynamicFeedKindMenu(kinds: kinds, current: currentKind, usesGlassCircle: true, onSelect: onSelect)
+            }
+        }.padding(.horizontal, 16).frame(height: Self.controlHeight).frame(maxWidth: .infinity)
+    }
+}
+
+private struct DynamicLayoutModeMenu: View {
+    let layoutMode: DynamicFeedLayoutMode
+    let usesGlassCircle: Bool
+    let onSelect: (DynamicFeedLayoutMode) -> Void
+    @ViewBuilder var body: some View {
+        let menu = Menu {
+            Picker("信息流布局", selection: Binding(get: { layoutMode }, set: onSelect)) {
+                ForEach(DynamicFeedLayoutMode.allCases) { mode in
+                    Label(mode.title, systemImage: mode.systemImage).tag(mode)
+                }
+            }
+        } label: {
+            if usesGlassCircle {
+                Image(systemName: layoutMode.systemImage).frame(width: 44, height: 44)
+            } else {
+                Image(systemName: layoutMode.systemImage)
+            }
+        }.tint(.primary).accessibilityLabel("切换信息流布局").accessibilityValue(layoutMode.title).accessibilityIdentifier(
+            "dynamic.layoutMode.toggle")
+        if usesGlassCircle { menu.glassEffect(.regular.interactive(), in: Circle()) } else { menu }
+    }
+}
+
+private struct DynamicFeedKindMenu: View {
+    let kinds: [DynamicFeedKind]
+    let current: DynamicFeedKind
+    let usesGlassCircle: Bool
+    let onSelect: (DynamicFeedKind) -> Void
+    @ViewBuilder var body: some View {
+        let menu = Menu {
+            Picker("切换动态选项", selection: Binding(get: { current }, set: { if $0 != current { onSelect($0) } })) {
+                ForEach(kinds, id: \.self) { kind in Label(kind.title, systemImage: kind.systemImage).tag(kind) }
+            }
+        } label: {
+            if usesGlassCircle {
+                Image(systemName: current.systemImage).frame(width: 44, height: 44)
+            } else {
+                Image(systemName: current.systemImage)
+            }
+        }.tint(.primary).accessibilityLabel("切换动态选项").accessibilityValue(current.title).accessibilityIdentifier(
+            "dynamic.feedPicker")
+        if usesGlassCircle { menu.glassEffect(.regular.interactive(), in: Circle()) } else { menu }
+    }
+}
+
+// MARK: - Followed Live Strip
+
+struct DynamicTopUploaderStripItem: Identifiable, Hashable {
+    let owner: VideoOwner
+    let liveRoom: LiveRoom?
+    var id: String {
+        if owner.mid > 0 { return "up-\(owner.mid)" }
+        if let liveRoom { return "live-\(liveRoom.roomID)" }
+        return "up-\(owner.name)"
+    }
+    var isLive: Bool { liveRoom != nil }
+}
+
+struct FollowedLiveStrip: View {
+    let items: [DynamicTopUploaderStripItem]
+    let isLoading: Bool
+    var title = "最常访问"
+    var isLoadingMore = false
+    var onLoadMore: (() -> Void)?
+    @Environment(\.openLiveRoomAction) private var openLiveRoom
+    var body: some View {
+        if !items.isEmpty || isLoading {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).appTypography(.homeCardAuthor, fallback: .footnote.weight(.semibold)).foregroundStyle(
+                    CommentPalette.authorName
+                ).accessibilityAddTraits(.isHeader).padding(.horizontal, 2)
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 10) {
+                        if items.isEmpty {
+                            ForEach(0..<10, id: \.self) { _ in
+                                VStack(spacing: 5) {
+                                    SkeletonBlock(width: 48, height: 48, shape: .circle)
+                                    SkeletonBlock(width: 42, height: 10, shape: .capsule)
+                                }.frame(width: 60).accessibilityHidden(true)
+                            }
+                        } else {
+                            ForEach(items) { item in stripItemLink(item) }
+                            if let onLoadMore {
+                                Button(action: onLoadMore) {
+                                    if isLoadingMore { ProgressView() } else { Text("更多").font(.footnote) }
+                                }.frame(minWidth: 44, minHeight: 44).disabled(isLoadingMore).accessibilityLabel(
+                                    "加载更多关注直播")
+                            }
+                        }
+                    }.padding(.horizontal, 2)
+                }.scrollIndicators(.hidden).scrollClipDisabled()
+            }.padding(.bottom, 10).transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+    @ViewBuilder private func stripItemLink(_ item: DynamicTopUploaderStripItem) -> some View {
+        let avatar = FollowedLiveAvatar(item: item)
+        if let liveRoom = item.liveRoom {
+            if let openLiveRoom {
+                Button {
+                    openLiveRoom(liveRoom)
+                } label: {
+                    avatar
+                }.buttonStyle(.plain)
+            } else {
+                NavigationLink(value: liveRoom) { avatar }.buttonStyle(.plain)
+            }
+        } else if item.owner.mid > 0 {
+            VideoOwnerRouteLink(owner: item.owner) { avatar }
+        } else {
+            avatar
+        }
+    }
+}
+
+private struct FollowedLiveAvatar: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let item: DynamicTopUploaderStripItem
+    private var anchorName: String {
+        let trimmed = item.owner.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "UP 主" : trimmed
+    }
+    var body: some View {
+        VStack(spacing: 5) {
+            ZStack(alignment: .bottom) {
+                AvatarRemoteImage(urlString: item.owner.face, pixelSize: 96) {
+                    Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.tertiary)
+                }.frame(width: 48, height: 48).clipShape(Circle()).overlay {
+                    Circle().stroke(appTintColor.opacity(0.72), lineWidth: 1.5)
+                }.mediaShadow(.regular)
+                if item.isLive {
+                    Text("直播中").font(.system(size: 8, weight: .bold)).foregroundStyle(.primary).padding(.horizontal, 5)
+                        .padding(.vertical, 2.5).videoCoverBadgeBackground(style: .regular, in: Capsule()).offset(y: 4)
+                }
+            }
+            Text(anchorName).appTypography(.compactAuthor, fallback: .caption2.weight(.semibold)).foregroundStyle(
+                .primary
+            ).lineLimit(1).frame(width: 58)
+        }.frame(width: 60).accessibilityElement(children: .combine).accessibilityLabel(
+            item.isLive ? "\(anchorName) 正在直播" : anchorName)
+    }
+}
+
+// MARK: - UP Selector
+
+struct DynamicUPSelector: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model: DynamicUPSelectionModel
+    @State private var searchText = ""
+    let select: (VideoOwner) -> Void
+    init(api: BiliAPIClient, recentOwners: [VideoOwner], select: @escaping (VideoOwner) -> Void) {
+        _model = StateObject(wrappedValue: DynamicUPSelectionModel(api: api, recentOwners: recentOwners))
+        self.select = select
+    }
+    var body: some View {
+        let searching = !model.searchQuery.isEmpty
+        let loading = searching ? model.isSearching : model.isLoading
+        let error = searching ? model.searchErrorMessage : model.errorMessage
+        let hasMore = searching ? model.searchHasMore : model.hasMore
+        NavigationStack {
+            List {
+                ForEach(searching ? model.searchOwners : model.owners, id: \.mid) { owner in
+                    Button {
+                        select(owner)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            AvatarRemoteImage(urlString: owner.face, pixelSize: 96) {
+                                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
+                            }.frame(width: 40, height: 40).clipShape(Circle())
+                            Text(owner.name).foregroundStyle(.primary)
+                        }
+                    }.accessibilityIdentifier("dynamic.up.select.\(owner.mid)")
+                }
+                if loading {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else {
+                    if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
+                    if hasMore || error != nil {
+                        Button(error != nil ? "重试" : (searching ? "加载更多搜索结果" : "加载更多关注的 UP")) {
+                            Task { if searching { await model.loadSearch() } else { await model.loadMore() } }
+                        }
+                    } else if searching, model.searchOwners.isEmpty {
+                        Text("未找到匹配的已关注 UP 主").foregroundStyle(.secondary)
+                    } else if !searching, model.owners.isEmpty {
+                        Text("暂无关注的 UP 主").foregroundStyle(.secondary)
+                    }
+                }
+            }.searchable(
+                text: Binding(
+                    get: { searchText },
+                    set: {
+                        searchText = $0
+                        model.updateSearchQuery($0)
+                    }), prompt: "搜索全部已关注 UP 主"
+            ).navigationTitle("选择 UP 主").navigationBarTitleDisplayMode(.inline).toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            }.task { await model.loadInitial() }.task(id: model.searchQuery) {
+                guard !model.searchQuery.isEmpty else { return }
+                guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+                await model.loadSearch()
+            }
+        }.presentationDetents([.large])
+    }
+}
+
+@MainActor final class DynamicUPSelectionModel: ObservableObject {
+    @Published private(set) var owners: [VideoOwner]
+    @Published private(set) var isLoading = false
+    @Published private(set) var hasMore = true
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var searchQuery = ""
+    @Published private(set) var searchOwners: [VideoOwner] = []
+    @Published private(set) var isSearching = false
+    @Published private(set) var searchHasMore = true
+    @Published private(set) var searchErrorMessage: String?
+    private let api: BiliAPIClient
+    private var identity: String?
+    private var nextPage = 1
+    private var nextSearchPage = 1
+    private var searchRequestID: UUID?
+    init(api: BiliAPIClient, recentOwners: [VideoOwner]) {
+        self.api = api
+        var seen = Set<Int>()
+        owners = recentOwners.filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+    }
+    func loadInitial() async {
+        guard identity == nil else { return }
+        let context = await api.dynamicFeedRequestContext()
+        guard !Task.isCancelled else { return }
+        identity = context.cookieHeader
+        if let mid = context.currentUserMID, context.isLoggedIn { append([VideoOwner(mid: mid, name: "我", face: nil)]) }
+        await loadMore()
+    }
+    func loadMore() async {
+        guard !isLoading, hasMore else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let page = try await api.fetchDynamicFollowings(page: nextPage)
+            try Task.checkCancellation()
+            let context = await api.dynamicFeedRequestContext()
+            guard context.cookieHeader == identity else { throw CancellationError() }
+            append(page.list.map(\.owner))
+            hasMore = !page.list.isEmpty && (page.total > 0 ? nextPage * 50 < page.total : page.list.count == 50)
+            nextPage += 1
+        } catch is CancellationError { return } catch { errorMessage = error.localizedDescription }
+    }
+    func updateSearchQuery(_ text: String) {
+        let keyword = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard keyword != searchQuery else { return }
+        searchRequestID = nil
+        searchQuery = keyword
+        searchOwners = []
+        nextSearchPage = 1
+        searchHasMore = true
+        searchErrorMessage = nil
+        isSearching = !keyword.isEmpty
+    }
+    func loadSearch() async {
+        guard !searchQuery.isEmpty, searchHasMore, searchRequestID == nil, !Task.isCancelled else { return }
+        let keyword = searchQuery
+        let requestID = UUID()
+        searchRequestID = requestID
+        isSearching = true
+        searchErrorMessage = nil
+        defer {
+            if searchRequestID == requestID {
+                searchRequestID = nil
+                isSearching = false
+            }
+        }
+        do {
+            let context = await api.dynamicFeedRequestContext()
+            guard identity == nil || context.cookieHeader == identity else { throw CancellationError() }
+            guard searchRequestID == requestID, !Task.isCancelled else { return }
+            let page = try await api.fetchDynamicFollowings(page: nextSearchPage, name: keyword)
+            try Task.checkCancellation()
+            let currentContext = await api.dynamicFeedRequestContext()
+            guard currentContext.cookieHeader == context.cookieHeader, searchRequestID == requestID,
+                searchQuery == keyword
+            else { return }
+            var seen = Set(searchOwners.map(\.mid))
+            searchOwners += page.list.map(\.owner).filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+            searchHasMore =
+                !page.list.isEmpty && (page.total > 0 ? nextSearchPage * 50 < page.total : page.list.count == 50)
+            nextSearchPage += 1
+        } catch is CancellationError { return } catch {
+            if searchRequestID == requestID { searchErrorMessage = error.localizedDescription }
+        }
+    }
+    private func append(_ incoming: [VideoOwner]) {
+        var seen = Set(owners.map(\.mid))
+        owners += incoming.filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+    }
 }

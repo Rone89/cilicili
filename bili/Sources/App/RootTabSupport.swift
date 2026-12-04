@@ -1,5 +1,196 @@
 import Combine
+import Foundation
 import SwiftUI
+import UIKit
+
+enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
+    case home, dynamic, live, mine, search
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .home: "首页"
+        case .dynamic: "动态"
+        case .live: "直播"
+        case .mine: "我的"
+        case .search: "搜索"
+        }
+    }
+    var systemImage: String {
+        switch self {
+        case .home: "house"
+        case .dynamic: "sparkles"
+        case .live: "play.tv"
+        case .mine: "person.crop.circle"
+        case .search: "magnifyingglass"
+        }
+    }
+    var canHideFromRootTabBar: Bool { self != .home && participatesInRootTabVisibilitySettings }
+    var participatesInRootTabVisibilitySettings: Bool { self != .live }
+    static let defaultVisibleTabs: [AppTab] = [.home, .dynamic, .mine, .search]
+    static func normalizedVisibleTabs(_ tabs: [AppTab]) -> [AppTab] {
+        let visible = Set(tabs)
+        return tabs.isEmpty ? defaultVisibleTabs : defaultVisibleTabs.filter { $0 == .home || visible.contains($0) }
+    }
+}
+
+struct RootTabScrollRequest: Equatable { private let id = UUID() }
+
+extension EnvironmentValues {
+    @Entry var rootTabScrollRequest: RootTabScrollRequest? = nil
+    @Entry var showsHiddenRootPageSwitcher = false
+    @Entry var rootHiddenPageSwitcher: RootHiddenPageSwitcher? = nil
+}
+
+extension View {
+    func formScrollsToTopOnRootTabReselection() -> some View {
+        background(RootFormScrollToTopSource().frame(width: 0, height: 0))
+    }
+    func scrollsToTopOnRootTabReselection() -> some View { modifier(RootTabScrollToTopModifier()) }
+}
+
+private struct RootTabScrollToTopModifier: ViewModifier {
+    @Environment(\.rootTabScrollRequest) private var request
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var position = ScrollPosition()
+    @State private var offset = Offset()
+    private final class Offset { var current: CGFloat = 0 }
+    func body(content: Content) -> some View {
+        content.scrollPosition($position).onScrollGeometryChange(for: CGFloat.self) {
+            $0.contentOffset.y + $0.contentInsets.top
+        } action: { _, value in
+            offset.current = value
+        }.onChange(of: request) { _, request in
+            guard request != nil, offset.current > 0.5 else { return }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) { position.scrollTo(edge: .top) }
+        }
+    }
+}
+
+private struct RootFormScrollToTopSource: UIViewRepresentable {
+    @Environment(\.rootTabScrollRequest) private var request
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeUIView(context: Context) -> SourceView { SourceView(initialRequest: request) }
+    func updateUIView(_ view: SourceView, context: Context) { view.scrollToTop(for: request, animated: !reduceMotion) }
+    final class SourceView: UIView {
+        private var lastRequest: RootTabScrollRequest?
+        init(initialRequest: RootTabScrollRequest?) {
+            lastRequest = initialRequest
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+        func scrollToTop(for request: RootTabScrollRequest?, animated: Bool) {
+            guard lastRequest != request else { return }
+            lastRequest = request
+            guard request != nil, window != nil, let scrollView = enclosingFormScrollView(),
+                scrollView.contentOffset.y + scrollView.adjustedContentInset.top > 0.5
+            else { return }
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top), animated: animated)
+        }
+        private func enclosingFormScrollView() -> UIScrollView? {
+            var ancestor = superview
+            while let view = ancestor {
+                if let scrollView = formScrollView(in: view) { return scrollView }
+                ancestor = view.superview
+            }
+            return nil
+        }
+        private func formScrollView(in view: UIView) -> UIScrollView? {
+            guard !view.isHidden else { return nil }
+            if let collectionView = view as? UICollectionView { return collectionView }
+            for child in view.subviews { if let scrollView = formScrollView(in: child) { return scrollView } }
+            return nil
+        }
+    }
+}
+
+struct RootHiddenPageSwitcher {
+    let currentPage: AppTab
+    let pages: [AppTab]
+    let onSelect: (AppTab) -> Void
+}
+
+struct RootHiddenPageSwitcherButton: UIViewRepresentable {
+    let switcher: RootHiddenPageSwitcher
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.showsMenuAsPrimaryAction = true
+        button.tintColor = .label
+        button.setImage(
+            UIImage(
+                systemName: "line.3.horizontal.decrease",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)), for: .normal)
+        button.accessibilityIdentifier = "root.hiddenPageSwitcher"
+        button.accessibilityLabel = "切换页面"
+        button.menu = makeMenu()
+        return button
+    }
+    func updateUIView(_ button: UIButton, context: Context) { button.menu = makeMenu() }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
+        let size = uiView.intrinsicContentSize
+        return CGSize(width: max(36, size.width), height: max(36, size.height))
+    }
+    private func makeMenu() -> UIMenu {
+        UIMenu(
+            title: "", options: .singleSelection,
+            children: switcher.pages.map { page in
+                UIAction(
+                    title: page.title, image: UIImage(systemName: page.systemImage),
+                    state: page == switcher.currentPage ? .on : .off
+                ) { _ in switcher.onSelect(page) }
+            })
+    }
+}
+
+struct RootMineNavigationDestination: View {
+    let route: MineOverlayRoute
+    @ObservedObject var holder: MineViewModelHolder
+    @ObservedObject var libraryStore: LibraryStore
+    @ObservedObject var sessionStore: SessionStore
+    let api: BiliAPIClient
+    var body: some View {
+        Group { if route.isSettingsRoute { destinationContent.labelStyle(.titleOnly) } else { destinationContent } }
+            .toolbarVisibility(.visible, for: .navigationBar).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .nativeBottomScrollEdgeBlurVisibility(isHidden: true).background(
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+            ).background(
+                VideoDetailSystemBackGestureBridge(onNavigationGestureBegan: {}, allowsSingleControllerNavigation: true)
+            )
+    }
+    @ViewBuilder private var destinationContent: some View {
+        switch route {
+        case .accountMessages:
+            if let viewModel = holder.accountMessageViewModel {
+                AccountMessageCenterView(viewModel: viewModel)
+            } else {
+                ProgressView()
+            }
+        case .accountManagement:
+            MineAccountManagementView(sessionStore: sessionStore, libraryStore: libraryStore, api: api)
+        case .history: accountLibraryPage(kind: .history)
+        case .favorites: accountLibraryPage(kind: .favorites)
+        case .watchLater: accountLibraryPage(kind: .watchLater)
+        case .interfaceSettings: MineInterfaceSettingsView(libraryStore: libraryStore)
+        case .homeAndSearchSettings: MineHomeAndSearchSettingsView(libraryStore: libraryStore)
+        case .detailAndCommentSettings: MineDetailAndCommentSettingsView(libraryStore: libraryStore)
+        case .playbackSettings: MinePlaybackSettingsView(libraryStore: libraryStore, api: api)
+        case .cacheSettings: ResourceCacheManagementView(mode: .user)
+        case .settingsBackup: MineSettingsBackupView(libraryStore: libraryStore)
+        case .developerDiagnostics: MineDeveloperDiagnosticsView(libraryStore: libraryStore, api: api)
+        case .contentFilterSettings:
+            MineContentFilterSettingsView(libraryStore: libraryStore, sessionStore: sessionStore, api: api)
+        case .privacySettings: MinePrivacySettingsView(libraryStore: libraryStore)
+        }
+    }
+    @ViewBuilder private func accountLibraryPage(kind: AccountLibraryKind) -> some View {
+        if let viewModel = holder.viewModel {
+            AccountLibraryListPage(kind: kind, viewModel: viewModel)
+        } else {
+            ProgressView()
+        }
+    }
+}
 
 @MainActor final class RootHomeViewModelHolder: ObservableObject {
     @Published var viewModel: HomeViewModel?
@@ -7,9 +198,8 @@ import SwiftUI
         api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore, initialMode: HomeFeedMode
     ) {
         if viewModel == nil {
-            let viewModel = HomeViewModel(
+            viewModel = HomeViewModel(
                 api: api, libraryStore: libraryStore, sessionStore: sessionStore, initialMode: initialMode)
-            self.viewModel = viewModel
         }
     }
 }
@@ -53,24 +243,98 @@ private struct DuoInnerFullscreenDestinationWrapper<Content: View>: View {
 }
 
 enum RootTab: String, Hashable {
-    case home
-    case search
-    case dynamic
-    case live
-    case mine
+    case home, search, dynamic, live, mine
     init?(argumentValue: String) {
         guard let tab = RootTab(rawValue: argumentValue.lowercased()) else { return nil }
         self = tab
     }
     var appTab: AppTab {
         switch self {
-        case .home: return .home
-        case .search: return .search
-        case .dynamic: return .dynamic
-        case .live: return .live
-        case .mine: return .mine
+        case .home: .home
+        case .search: .search
+        case .dynamic: .dynamic
+        case .live: .live
+        case .mine: .mine
         }
     }
     var title: String { appTab.title }
     var systemImage: String { appTab.systemImage }
+}
+
+extension RootTabView {
+    static var initialTab: RootTab {
+        if argumentValue(after: "--start-live-room") != nil { return .live }
+        if let value = argumentValue(after: "--start-tab"), let tab = RootTab(argumentValue: value) { return tab }
+        return .home
+    }
+    nonisolated static func argumentValue(after flag: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: flag) else { return nil }
+        let valueIndex = arguments.index(after: index)
+        guard arguments.indices.contains(valueIndex) else { return nil }
+        let value = arguments[valueIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+    nonisolated static func argumentInt(after flag: String) -> Int? { argumentValue(after: flag).flatMap(Int.init) }
+    nonisolated static func seedVideo(bvid: String) -> VideoItem {
+        VideoItem(
+            bvid: bvid, aid: nil, title: "正在加载", pic: nil, desc: nil, duration: nil, pubdate: nil, owner: nil,
+            stat: nil, cid: nil, pages: nil, dimension: nil,
+            pgcEpisodeID: bvid.hasPrefix("ep") ? Int(bvid.dropFirst(2)) : nil)
+    }
+    nonisolated static func seedLiveRoom(roomID: Int) -> LiveRoom {
+        LiveRoom(
+            roomID: roomID, title: "正在进入直播间", uname: "直播间", uid: nil, face: nil, cover: nil, keyframe: nil, online: nil,
+            areaName: nil, parentAreaName: nil, liveStatus: 1)
+    }
+    nonisolated static func seedUploader(mid: Int) -> VideoOwner { VideoOwner(mid: mid, name: "用户主页", face: nil) }
+    var tabSelection: Binding<AppTab> {
+        Binding(
+            get: { isShowingHiddenRootPage ? .home : selectedTab },
+            set: { tab in
+                guard tab != selectedTab else {
+                    guard activeRootNavigationPathIsEmpty else { return }
+                    rootTabScrollRequests[tab] = RootTabScrollRequest()
+                    if tab == .search { rootSearchActivationRequestID &+= 1 }
+                    return
+                }
+                selectAvailableRootTab(tab)
+            })
+    }
+    func selectAvailableRootTab(_ tab: AppTab) {
+        openedHiddenRootPage = false
+        selectedTab = isAvailableRootTab(tab) ? tab : fallbackRootTab(for: tab)
+    }
+    func selectRootPageFromMenu(_ tab: AppTab) {
+        guard tab == .home || tab.canHideFromRootTabBar else { return }
+        openedHiddenRootPage = !visibleRootTabs.contains(tab)
+        selectedTab = tab
+    }
+    var isShowingHiddenRootPage: Bool { openedHiddenRootPage && !displayedRootTabs.contains(selectedTab) }
+    var hiddenRootPages: [AppTab] {
+        AppTab.defaultVisibleTabs.filter { $0.canHideFromRootTabBar && !visibleRootTabs.contains($0) }
+    }
+    var visibleRootTabs: [AppTab] { runtimeSettings.visibleRootTabs }
+    var displayedRootTabs: [AppTab] {
+        if let hostedRootTabs { return hostedRootTabs }
+        guard !openedHiddenRootPage, !visibleRootTabs.contains(selectedTab), !activeRootNavigationPathIsEmpty else {
+            return visibleRootTabs
+        }
+        return AppTab.normalizedVisibleTabs(visibleRootTabs + [selectedTab])
+    }
+    func repairSelectedTabIfNeeded(visibleTabs: [AppTab]) {
+        if visibleTabs.contains(selectedTab) {
+            openedHiddenRootPage = false
+            return
+        }
+        guard !openedHiddenRootPage, activeRootNavigationPathIsEmpty else { return }
+        selectedTab = fallbackRootTab(for: selectedTab, visibleTabs: visibleTabs)
+    }
+    func isAvailableRootTab(_ tab: AppTab) -> Bool { visibleRootTabs.contains(tab) }
+    func fallbackRootTab(for _: AppTab, visibleTabs: [AppTab]? = nil) -> AppTab {
+        let tabs = visibleTabs ?? visibleRootTabs
+        if tabs.contains(.home) { return .home }
+        if tabs.contains(.mine) { return .mine }
+        return tabs.first ?? .home
+    }
 }

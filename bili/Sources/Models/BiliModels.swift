@@ -3,60 +3,28 @@ import Foundation
 
 enum BiliVideoQuality {
     nonisolated static let supportedQualities = [129, 127, 126, 125, 120, 116, 112, 80, 74, 64, 32, 16, 6]
+    nonisolated private static let labels: [Int: (full: String, compact: String)] = [
+        129: ("HDR Vivid", "HDR Vivid"), 127: ("8K", "8K"), 126: ("杜比视界", "杜比视界"), 125: ("真彩 HDR", "HDR"),
+        120: ("4K", "4K"), 116: ("1080P 高帧率", "1080P60"), 112: ("1080P 高码率", "1080P+"), 80: ("1080P", "1080P"),
+        74: ("720P 高帧率", "720P60"), 64: ("720P", "720P"), 32: ("480P", "480P"), 16: ("360P", "360P"),
+        6: ("240P", "240P")]
     nonisolated static func title(for quality: Int?) -> String {
         guard let quality else { return "自动（快速开播）" }
-        switch quality {
-        case 129: return "HDR Vivid"
-        case 127: return "8K"
-        case 126: return "杜比视界"
-        case 125: return "真彩 HDR"
-        case 120: return "4K"
-        case 116: return "1080P 高帧率"
-        case 112: return "1080P 高码率"
-        case 80: return "1080P"
-        case 74: return "720P 高帧率"
-        case 64: return "720P"
-        case 32: return "480P"
-        case 16: return "360P"
-        case 6: return "240P"
-        default: return "清晰度 \(quality)"
-        }
+        return labels[quality]?.full ?? "清晰度 \(quality)"
     }
     nonisolated static func compactTitle(for quality: Int, fallback: String) -> String {
-        switch quality {
-        case 129: return "HDR Vivid"
-        case 127: return "8K"
-        case 126: return "杜比视界"
-        case 125: return "HDR"
-        case 120: return "4K"
-        case 116: return "1080P60"
-        case 112: return "1080P+"
-        case 80: return "1080P"
-        case 74: return "720P60"
-        case 64: return "720P"
-        case 32: return "480P"
-        case 16: return "360P"
-        case 6: return "240P"
-        default: return fallback.isEmpty ? "清晰度 \(quality)" : fallback
-        }
+        labels[quality]?.compact ?? (fallback.isEmpty ? "清晰度 \(quality)" : fallback)
     }
 }
 
 enum BiliVideoDynamicRange: String, Hashable, Sendable {
-    case sdr
-    case hdr10
-    case hlg
-    case dolbyVision
+    case sdr, hdr10, hlg, dolbyVision
     nonisolated var isHDR: Bool { self != .sdr }
     nonisolated var hlsVideoRangeAttribute: String? {
         switch self {
-        case .sdr: return nil
-        case .dolbyVision: return "PQ"
-        case .hdr10:
-            // HDR10 不按标题/动态范围猜测：B 站 HDR 真彩（125）由播放层按画质码兜底，
-            // 其余仅信任 init 段 colr 信息。详见 HLSRendition.hlsVideoRangeValue。
-            return nil
-        case .hlg: return "HLG"
+        case .sdr, .hdr10: nil
+        case .dolbyVision: "PQ"
+        case .hlg: "HLG"
         }
     }
 }
@@ -76,6 +44,52 @@ nonisolated struct BiliPage<T: Decodable>: Decodable {
 }
 
 extension BiliPage: Sendable where T: Sendable {}
+
+nonisolated enum RecommendationFeedbackKind: String, Codable, Sendable {
+    case dislike, feedback
+    var requestKey: String { self == .dislike ? "reason_id" : "feedback_id" }
+}
+
+nonisolated struct RecommendationFeedbackReason: Codable, Hashable, Sendable, Identifiable {
+    let id: Int?
+    let name, toast: String?
+    var isValid: Bool { id != nil && name?.trimmedNil != nil }
+    enum CodingKeys: String, CodingKey { case id, name, toast }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id)
+        name = try c.opt(.name)
+        toast = try c.opt(.toast)
+    }
+}
+
+nonisolated struct RecommendationThreePoint: Codable, Hashable, Sendable {
+    let type: String?
+    let reasons: [RecommendationFeedbackReason]?
+}
+
+nonisolated struct HomeRecommendationFeedbackMetadata: Codable, Hashable, Sendable {
+    let goto: String
+    let targetID: Int
+    let threePointV2: [RecommendationThreePoint]
+    func reasons(for kind: RecommendationFeedbackKind) -> [RecommendationFeedbackReason] {
+        var seen = Set<Int>()
+        return threePointV2.filter { $0.type == kind.rawValue }.flatMap { $0.reasons ?? [] }
+            .filter { $0.isValid && seen.insert($0.id!).inserted }
+    }
+    var hasReasons: Bool { !reasons(for: .dislike).isEmpty || !reasons(for: .feedback).isEmpty }
+}
+
+nonisolated enum HomeRecommendationFeedbackPolicy {
+    static func isAvailable(mode: HomeFeedMode) -> Bool { mode == .recommend }
+    static func filtered(_ videos: [VideoItem], blockedMIDs: Set<Int64>) -> [VideoItem] {
+        guard !blockedMIDs.isEmpty else { return videos }
+        return videos.filter { video in
+            guard let mid = video.owner?.mid else { return true }
+            return !blockedMIDs.contains(Int64(mid))
+        }
+    }
+}
 
 nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     nonisolated var id: String { bvid }
@@ -97,58 +111,42 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     let ugcSeason: UgcSeason?
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
-        case bvid, aid, title, pic, desc, duration, pubdate, owner, stat, cid, pages, dimension
-        case historyResumeTime, historyCID, recommendReason, recommendationFeedback, pgcSeasonID, pgcEpisodeID
-        case ugcSeason = "ugc_season"
-        case isChargingExclusive
-        case isUpowerExclusive = "is_upower_exclusive"
-        case isUpowerPlay = "is_upower_play"
-        case isUpowerPreview = "is_upower_preview"
-        case isChargeVideo = "is_charge_video"
-        case isChargingArc = "is_charging_arc"
-        case chargingPay = "charging_pay"
-        case elecArcType = "elec_arc_type"
+        case bvid, aid, title, pic, desc, duration, pubdate, owner, stat, cid, pages, dimension, historyResumeTime
+        case historyCID, recommendReason, recommendationFeedback, pgcSeasonID, pgcEpisodeID, ugcSeason = "ugc_season"
+        case isChargingExclusive, isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
+        case isUpowerPreview = "is_upower_preview", isChargeVideo = "is_charge_video"
+        case isChargingArc = "is_charging_arc", chargingPay = "charging_pay", elecArcType = "elec_arc_type"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        bvid = try container.decode(String.self, forKey: .bvid)
-        aid = try container.decodeIfPresent(Int.self, forKey: .aid)
-        title = try container.decode(String.self, forKey: .title)
-        pic = try container.decodeIfPresent(String.self, forKey: .pic)
-        desc = try container.decodeIfPresent(String.self, forKey: .desc)
-        duration = try container.decodeIfPresent(Int.self, forKey: .duration)
-        pubdate = try container.decodeIfPresent(Int.self, forKey: .pubdate)
-        owner = try container.decodeIfPresent(VideoOwner.self, forKey: .owner)
-        stat = try container.decodeIfPresent(VideoStat.self, forKey: .stat)
-        cid = try container.decodeIfPresent(Int.self, forKey: .cid)
-        pages = try container.decodeIfPresent([VideoPage].self, forKey: .pages)
-        dimension = try container.decodeIfPresent(VideoDimension.self, forKey: .dimension)
-        historyResumeTime = try container.decodeIfPresent(TimeInterval.self, forKey: .historyResumeTime)
-        historyCID = try container.decodeIfPresent(Int.self, forKey: .historyCID)
-        recommendReason = try container.decodeIfPresent(String.self, forKey: .recommendReason)
-        recommendationFeedback = try container.decodeIfPresent(
-            HomeRecommendationFeedbackMetadata.self, forKey: .recommendationFeedback)
-        pgcSeasonID = try container.decodeIfPresent(Int.self, forKey: .pgcSeasonID)
-        pgcEpisodeID = try container.decodeIfPresent(Int.self, forKey: .pgcEpisodeID)
-        ugcSeason = try container.decodeIfPresent(UgcSeason.self, forKey: .ugcSeason)
-        isChargingExclusive =
-            Self.decodeTruthyFlag(from: container, forKey: .isChargingExclusive)
-            || Self.decodeTruthyFlag(from: container, forKey: .isUpowerExclusive)
-            || Self.decodeTruthyFlag(from: container, forKey: .isUpowerPlay)
-            || Self.decodeTruthyFlag(from: container, forKey: .isUpowerPreview)
-            || Self.decodeTruthyFlag(from: container, forKey: .isChargeVideo)
-            || Self.decodeTruthyFlag(from: container, forKey: .isChargingArc)
-            || Self.decodeTruthyFlag(from: container, forKey: .chargingPay)
-            || (container.decodeLossyIntIfPresent(forKey: .elecArcType) ?? 0) > 0
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bvid = try c.req(.bvid)
+        aid = try c.opt(.aid)
+        title = try c.req(.title)
+        pic = try c.opt(.pic)
+        desc = try c.opt(.desc)
+        duration = try c.opt(.duration)
+        pubdate = try c.opt(.pubdate)
+        owner = try c.opt(.owner)
+        stat = try c.opt(.stat)
+        cid = try c.opt(.cid)
+        pages = try c.opt(.pages)
+        dimension = try c.opt(.dimension)
+        historyResumeTime = try c.opt(.historyResumeTime)
+        historyCID = try c.opt(.historyCID)
+        recommendReason = try c.opt(.recommendReason)
+        recommendationFeedback = try c.opt(.recommendationFeedback)
+        pgcSeasonID = try c.opt(.pgcSeasonID)
+        pgcEpisodeID = try c.opt(.pgcEpisodeID)
+        ugcSeason = try c.opt(.ugcSeason)
+        isChargingExclusive = c.anyTruthy(.isChargingExclusive, .isUpowerExclusive, .isUpowerPlay, .isUpowerPreview,
+            .isChargeVideo, .isChargingArc, .chargingPay) || (c.lossyInt(.elecArcType) ?? 0) > 0
             || Self.isChargingBadgeText(recommendReason)
     }
-    init(
-        bvid: String, aid: Int?, title: String, pic: String?, desc: String?, duration: Int?, pubdate: Int?,
+    init(bvid: String, aid: Int?, title: String, pic: String?, desc: String?, duration: Int?, pubdate: Int?,
         owner: VideoOwner?, stat: VideoStat?, cid: Int?, pages: [VideoPage]?, dimension: VideoDimension?,
         historyResumeTime: TimeInterval? = nil, historyCID: Int? = nil, recommendReason: String? = nil,
         recommendationFeedback: HomeRecommendationFeedbackMetadata? = nil, pgcSeasonID: Int? = nil,
-        pgcEpisodeID: Int? = nil, ugcSeason: UgcSeason? = nil, isChargingExclusive: Bool = false
-    ) {
+        pgcEpisodeID: Int? = nil, ugcSeason: UgcSeason? = nil, isChargingExclusive: Bool = false) {
         self.bvid = bvid
         self.aid = aid
         self.title = title
@@ -170,38 +168,15 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         self.ugcSeason = ugcSeason
         self.isChargingExclusive = isChargingExclusive
     }
-    nonisolated static func decodeTruthyFlag<Key: CodingKey>(
-        from container: KeyedDecodingContainer<Key>, forKey key: Key
-    ) -> Bool {
-        if let flag = try? container.decodeIfPresent(Bool.self, forKey: key), flag { return true }
-        if let intValue = container.decodeLossyIntIfPresent(forKey: key), intValue > 0 { return true }
-        if let stringValue = try? container.decodeIfPresent(String.self, forKey: key) {
-            let normalized = stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return normalized == "true" || normalized == "1" || normalized == "yes"
-        }
-        return false
-    }
     nonisolated static func isChargingBadgeText(_ value: String?) -> Bool {
-        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
-        let lower = raw.lowercased()
-        // Only invoked on structural API badge / tag / pub_action fields (never user titles).
+        guard let lower = value?.trimmedNil?.lowercased() else { return false }
         return lower.contains("充电") || lower.contains("upower") || lower.contains("onlyfans") || lower.contains("动态专属")
     }
     nonisolated func mergingFilledValues(from fullDetail: VideoItem) -> VideoItem {
-        let mergedOwner: VideoOwner? = {
-            guard let detailOwner = fullDetail.owner else { return owner }
-            guard let owner else { return detailOwner }
-            return owner.mergingFilledValues(from: detailOwner)
-        }()
-        let mergedDescription: String? = {
-            let detailDescription = fullDetail.desc?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let detailDescription, !detailDescription.isEmpty { return fullDetail.desc }
-            let currentDescription = desc?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let currentDescription, !currentDescription.isEmpty { return desc }
-            return fullDetail.desc ?? desc
-        }()
-        return VideoItem(
-            bvid: fullDetail.bvid.isEmpty ? bvid : fullDetail.bvid, aid: fullDetail.aid ?? aid,
+        let mergedOwner = fullDetail.owner.map { owner?.mergingFilledValues(from: $0) ?? $0 } ?? owner
+        let mergedDescription = fullDetail.desc?.trimmedNil != nil ? fullDetail.desc
+            : (desc?.trimmedNil != nil ? desc : (fullDetail.desc ?? desc))
+        return VideoItem(bvid: fullDetail.bvid.isEmpty ? bvid : fullDetail.bvid, aid: fullDetail.aid ?? aid,
             title: fullDetail.title.isEmpty ? title : fullDetail.title, pic: fullDetail.pic ?? pic,
             desc: mergedDescription, duration: fullDetail.duration ?? duration, pubdate: fullDetail.pubdate ?? pubdate,
             owner: mergedOwner, stat: fullDetail.stat ?? stat, cid: cid ?? fullDetail.cid,
@@ -216,46 +191,29 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     }
     nonisolated var isPGCEpisode: Bool {
         if (pgcEpisodeID ?? 0) > 0 || (pgcSeasonID ?? 0) > 0 { return true }
-        guard bvid.hasPrefix("ep") else { return false }
-        return Int(bvid.dropFirst(2)) != nil
+        return bvid.hasPrefix("ep") && Int(bvid.dropFirst(2)) != nil
     }
 }
 
-nonisolated struct VideoOwner: Decodable, Hashable, Sendable {
+nonisolated struct VideoOwner: Hashable, Sendable {
     let mid: Int
     let name: String
     let face: String?
-    enum CodingKeys: String, CodingKey {
-        case mid, name, face, avatar
-        case faceURL = "face_url"
-    }
-    init(mid: Int, name: String, face: String?) {
-        self.mid = mid
-        self.name = name
-        self.face = face
-    }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid) ?? 0
-        name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Unknown"
-        face =
-            try container.decodeIfPresent(String.self, forKey: .face) ?? container.decodeIfPresent(
-                String.self, forKey: .avatar) ?? container.decodeIfPresent(String.self, forKey: .faceURL)
-    }
     nonisolated func mergingFilledValues(from richerOwner: VideoOwner) -> VideoOwner {
-        let currentName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let richerName = richerOwner.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mergedName: String
-        if !richerName.isEmpty, richerName != "Unknown" {
-            mergedName = richerName
-        } else if !currentName.isEmpty {
-            mergedName = currentName
-        } else { mergedName = "Unknown" }
-        let richerFace = richerOwner.face?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let currentFace = face?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VideoOwner(
-            mid: richerOwner.mid > 0 ? richerOwner.mid : mid, name: mergedName,
-            face: richerFace?.isEmpty == false ? richerFace : (currentFace?.isEmpty == false ? currentFace : nil))
+        let richerName = richerOwner.name.trimmedNil
+        let mergedName = (richerName != nil && richerName != "Unknown") ? richerName! : (name.trimmedNil ?? "Unknown")
+        return VideoOwner(mid: richerOwner.mid > 0 ? richerOwner.mid : mid, name: mergedName,
+            face: richerOwner.face?.trimmedNil ?? face?.trimmedNil)
+    }
+}
+
+nonisolated extension VideoOwner: Decodable {
+    enum CodingKeys: String, CodingKey { case mid, name, face, avatar, faceURL = "face_url" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyInt(.mid) ?? 0
+        name = try c.opt(.name) ?? "Unknown"
+        face = try c.firstOpt(.face, .avatar, .faceURL)
     }
 }
 
@@ -271,24 +229,22 @@ nonisolated struct VideoStat: Decodable, Hashable, Sendable {
     }
     private enum CodingKeys: String, CodingKey { case view, danmaku, reply, like, coin, favorite }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        view = try container.decodeIfPresent(Int.self, forKey: .view)
-        danmaku = Self.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .danmaku))
-        reply = try container.decodeIfPresent(Int.self, forKey: .reply)
-        like = try container.decodeIfPresent(Int.self, forKey: .like)
-        coin = try container.decodeIfPresent(Int.self, forKey: .coin)
-        favorite = try container.decodeIfPresent(Int.self, forKey: .favorite)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        view = try c.opt(.view)
+        danmaku = Self.parseCoverCount(c.lossyStr(.danmaku))
+        reply = try c.opt(.reply)
+        like = try c.opt(.like)
+        coin = try c.opt(.coin)
+        favorite = try c.opt(.favorite)
     }
     static func parseCoverCount(_ text: String?) -> Int? {
         guard let text else { return nil }
-        let count = text.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "播放", with: "")
-            .replacingOccurrences(of: "弹幕", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if count.hasSuffix("万"), let value = Double(count.dropLast()) {
-            return Int(exactly: (value * 10_000).rounded())
-        }
-        if count.hasSuffix("亿"), let value = Double(count.dropLast()) {
-            return Int(exactly: (value * 100_000_000).rounded())
-        }
+        let count = text.replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "播放", with: "")
+            .replacingOccurrences(of: "弹幕", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if count.hasSuffix("万"), let value = Double(count.dropLast()) { return Int(exactly: (value * 10_000).rounded()) }
+        if count.hasSuffix("亿"), let value = Double(count.dropLast()) { return Int(exactly: (value * 100_000_000).rounded()) }
         return Int(count)
     }
 }
@@ -311,32 +267,24 @@ nonisolated struct VideoDimension: Decodable, Hashable {
     }
 }
 
-/// 详情接口 `/x/web-interface/view` 自带的 UGC 合集（ugc_season）。
-/// 多个 section（如"正片/花絮"）按序展平；条目是独立视频（各自 bvid/cid）。
-nonisolated struct UgcSeason: Decodable, Hashable, Sendable {
+nonisolated struct UgcSeason: Hashable, Sendable {
     let id: Int?
     let title, cover: String?
     let sections: [UgcSeasonSection]?
-    enum CodingKeys: String, CodingKey { case id, title, cover, sections }
-    init(id: Int?, title: String?, cover: String?, sections: [UgcSeasonSection]?) {
-        self.id = id
-        self.title = title
-        self.cover = cover
-        self.sections = sections
-    }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id)
-        title = container.decodeLossyStringIfPresent(forKey: .title)
-        cover = container.decodeLossyStringIfPresent(forKey: .cover)
-        sections = try? container.decodeIfPresent([UgcSeasonSection].self, forKey: .sections)
-    }
-    var displayTitle: String? { title?.removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines).emptyToNil }
-    var normalizedCover: String? {
-        let trimmed = cover?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed?.isEmpty ?? true) ? nil : trimmed?.normalizedBiliURL()
-    }
+    var displayTitle: String? { title?.removingHTMLTags().trimmedNil }
+    var normalizedCover: String? { cover?.trimmedNil?.normalizedBiliURL() }
     var episodes: [UgcSeasonEpisode] { (sections ?? []).flatMap { $0.episodes ?? [] } }
+}
+
+nonisolated extension UgcSeason: Decodable {
+    enum CodingKeys: String, CodingKey { case id, title, cover, sections }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id)
+        title = c.lossyStr(.title)
+        cover = c.lossyStr(.cover)
+        sections = c.soft(.sections)
+    }
 }
 
 nonisolated struct UgcSeasonSection: Decodable, Hashable, Sendable {
@@ -345,14 +293,13 @@ nonisolated struct UgcSeasonSection: Decodable, Hashable, Sendable {
     let episodes: [UgcSeasonEpisode]?
     enum CodingKeys: String, CodingKey { case id, title, episodes }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id)
-        title = container.decodeLossyStringIfPresent(forKey: .title)
-        episodes = try? container.decodeIfPresent([UgcSeasonEpisode].self, forKey: .episodes)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id)
+        title = c.lossyStr(.title)
+        episodes = c.soft(.episodes)
     }
 }
 
-/// 合集中的单个视频条目；顶层字段缺失时回落到 `arc` 档案对象。
 nonisolated struct UgcSeasonEpisode: Decodable, Hashable, Sendable {
     let id, aid: Int?
     let bvid: String?
@@ -363,17 +310,17 @@ nonisolated struct UgcSeasonEpisode: Decodable, Hashable, Sendable {
     let arc: Arc?
     enum CodingKeys: String, CodingKey { case id, aid, bvid, cid, title, cover, duration, pubdate, dimension, arc }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id)
-        aid = container.decodeLossyIntIfPresent(forKey: .aid)
-        bvid = container.decodeLossyStringIfPresent(forKey: .bvid)?.emptyToNil
-        cid = container.decodeLossyIntIfPresent(forKey: .cid)
-        title = container.decodeLossyStringIfPresent(forKey: .title)
-        cover = container.decodeLossyStringIfPresent(forKey: .cover)
-        duration = container.decodeLossyIntIfPresent(forKey: .duration)
-        pubdate = container.decodeLossyIntIfPresent(forKey: .pubdate)
-        dimension = try? container.decodeIfPresent(VideoDimension.self, forKey: .dimension)
-        arc = try? container.decodeIfPresent(Arc.self, forKey: .arc)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id)
+        aid = c.lossyInt(.aid)
+        bvid = c.lossyStr(.bvid)?.emptyToNil
+        cid = c.lossyInt(.cid)
+        title = c.lossyStr(.title)
+        cover = c.lossyStr(.cover)
+        duration = c.lossyInt(.duration)
+        pubdate = c.lossyInt(.pubdate)
+        dimension = c.soft(.dimension)
+        arc = c.soft(.arc)
     }
     nonisolated struct Arc: Decodable, Hashable, Sendable {
         let aid: Int?
@@ -383,45 +330,31 @@ nonisolated struct UgcSeasonEpisode: Decodable, Hashable, Sendable {
         let duration, pubdate: Int?
         enum CodingKeys: String, CodingKey { case aid, bvid, cid, title, pic, duration, pubdate }
         init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            aid = container.decodeLossyIntIfPresent(forKey: .aid)
-            bvid = container.decodeLossyStringIfPresent(forKey: .bvid)?.emptyToNil
-            cid = container.decodeLossyIntIfPresent(forKey: .cid)
-            title = container.decodeLossyStringIfPresent(forKey: .title)
-            pic = container.decodeLossyStringIfPresent(forKey: .pic)
-            duration = container.decodeLossyIntIfPresent(forKey: .duration)
-            pubdate = container.decodeLossyIntIfPresent(forKey: .pubdate)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            aid = c.lossyInt(.aid)
+            bvid = c.lossyStr(.bvid)?.emptyToNil
+            cid = c.lossyInt(.cid)
+            title = c.lossyStr(.title)
+            pic = c.lossyStr(.pic)
+            duration = c.lossyInt(.duration)
+            pubdate = c.lossyInt(.pubdate)
         }
     }
     var displayTitle: String {
-        let topTitle = title?.removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines)
-        let arcTitle = arc?.title?.removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines)
-        return (topTitle?.isEmpty == false ? topTitle : arcTitle) ?? ""
+        title?.removingHTMLTags().trimmedNil ?? arc?.title?.removingHTMLTags().trimmedNil ?? ""
     }
     var durationSeconds: Int? {
-        let seconds = duration ?? arc?.duration
-        guard let seconds, seconds > 0 else { return nil }
+        guard let seconds = duration ?? arc?.duration, seconds > 0 else { return nil }
         return seconds > 10_000 ? seconds / 1000 : seconds
     }
-    var resolvedCover: String? {
-        let topCover = cover?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let arcPic = arc?.pic?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chosen = (topCover?.isEmpty == false ? topCover : arcPic)
-        return (chosen?.isEmpty ?? true) ? nil : chosen?.normalizedBiliURL()
-    }
-    private var resolvedBVID: String? {
-        let trimmed = bvid?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed?.isEmpty ?? true) ? arc?.bvid : trimmed
-    }
+    var resolvedCover: String? { (cover?.trimmedNil ?? arc?.pic?.trimmedNil)?.normalizedBiliURL() }
+    private var resolvedBVID: String? { bvid?.trimmedNil ?? arc?.bvid }
     private var resolvedCID: Int? {
         if let cid, cid > 0 { return cid }
         if let arcCid = arc?.cid, arcCid > 0 { return arcCid }
         return nil
     }
-    var isPlayable: Bool {
-        guard let resolvedBVID, !resolvedBVID.isEmpty, let resolvedCID, resolvedCID > 0 else { return false }
-        return true
-    }
+    var isPlayable: Bool { resolvedBVID?.isEmpty == false && (resolvedCID ?? 0) > 0 }
     func videoItem(in season: UgcSeason) -> VideoItem? {
         guard isPlayable, let bvid = resolvedBVID, let cid = resolvedCID else { return nil }
         return VideoItem(
@@ -432,55 +365,11 @@ nonisolated struct UgcSeasonEpisode: Decodable, Hashable, Sendable {
     }
 }
 
-nonisolated extension String { var emptyToNil: String? { isEmpty ? nil : self } }
-
-nonisolated struct UploaderProfile: Decodable, Hashable {
+nonisolated struct UploaderProfile: Hashable {
     let card: UploaderCard?
     let follower: Int?
     let following: Bool?
     let likeNum, archiveCount: Int?
-    enum CodingKeys: String, CodingKey {
-        case card, follower, following
-        case fans, relation, likes, archive
-        case isFollowed = "is_followed"
-        case likeNum = "like_num"
-        case archiveCount = "archive_count"
-    }
-    init(card: UploaderCard?, follower: Int?, following: Bool?, likeNum: Int?, archiveCount: Int?) {
-        self.card = card
-        self.follower = follower
-        self.following = following
-        self.likeNum = likeNum
-        self.archiveCount = archiveCount
-    }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        card = try container.decodeIfPresent(UploaderCard.self, forKey: .card) ?? UploaderCard(from: decoder)
-        follower =
-            container.decodeLossyIntIfPresent(forKey: .follower) ?? container.decodeLossyIntIfPresent(forKey: .fans)
-            ?? card?.fans
-        if let cardFollowing = card?.relation?.isFollowing {
-            following = cardFollowing
-        } else if let relation = try? container.decodeIfPresent(UploaderRelationState.self, forKey: .relation),
-            let relationFollowing = relation.isFollowing
-        {
-            following = relationFollowing
-        } else if let isFollowed = container.decodeLossyBoolIfPresent(forKey: .isFollowed) {
-            following = isFollowed
-        } else { following = container.decodeLossyBoolIfPresent(forKey: .following) }
-        let likes = try container.decodeIfPresent(UploaderLikes.self, forKey: .likes)
-        likeNum = container.decodeLossyIntIfPresent(forKey: .likeNum) ?? likes?.likeNum ?? card?.likes?.likeNum
-        if let archive = try container.decodeIfPresent(UploaderArchiveStats.self, forKey: .archive) {
-            archiveCount = container.decodeLossyIntIfPresent(forKey: .archiveCount) ?? archive.count
-        } else { archiveCount = container.decodeLossyIntIfPresent(forKey: .archiveCount) }
-    }
-    init(from card: UploaderCard, archiveCount: Int? = nil) {
-        self.card = card
-        follower = card.fans
-        following = card.relation?.isFollowing
-        likeNum = card.likes?.likeNum
-        self.archiveCount = archiveCount
-    }
     nonisolated var visibleFollowerCount: Int? { follower ?? card?.fans }
     nonisolated var visibleFollowingCount: Int? { card?.attention }
     nonisolated var visibleLikeCount: Int? { likeNum ?? card?.likes?.likeNum }
@@ -492,10 +381,31 @@ nonisolated struct UploaderProfile: Decodable, Hashable {
     nonisolated var hasProfileContent: Bool { hasVisibleStats || card?.hasProfileContent == true || following != nil }
     func merged(with other: UploaderProfile?) -> UploaderProfile {
         guard let other else { return self }
-        return UploaderProfile(
-            card: card?.merged(with: other.card) ?? other.card, follower: other.follower ?? follower,
-            following: other.following ?? following, likeNum: other.likeNum ?? likeNum,
-            archiveCount: other.archiveCount ?? archiveCount)
+        return UploaderProfile(card: card?.merged(with: other.card) ?? other.card,
+            follower: other.follower ?? follower, following: other.following ?? following,
+            likeNum: other.likeNum ?? likeNum, archiveCount: other.archiveCount ?? archiveCount)
+    }
+}
+
+nonisolated extension UploaderProfile: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case card, follower, following, fans, relation, likes, archive, isFollowed = "is_followed"
+        case likeNum = "like_num", archiveCount = "archive_count"
+    }
+    init(from card: UploaderCard, archiveCount: Int? = nil) {
+        self.init(card: card, follower: card.fans, following: card.relation?.isFollowing, likeNum: card.likes?.likeNum,
+            archiveCount: archiveCount)
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        card = try c.opt(.card) ?? UploaderCard(from: decoder)
+        follower = c.lossyInt(.follower, .fans) ?? card?.fans
+        following = card?.relation?.isFollowing ?? (c.soft(.relation) as UploaderRelationState?)?.isFollowing
+            ?? c.lossyBool(.isFollowed, .following)
+        let likes: UploaderLikes? = try c.opt(.likes)
+        likeNum = c.lossyInt(.likeNum) ?? likes?.likeNum ?? card?.likes?.likeNum
+        let archive: UploaderArchiveStats? = try c.opt(.archive)
+        archiveCount = c.lossyInt(.archiveCount) ?? archive?.count
     }
 }
 
@@ -503,18 +413,13 @@ nonisolated struct UploaderViewerRelation: Decodable, Hashable {
     let following: Bool?
     enum CodingKeys: String, CodingKey { case attribute, special }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let attribute = container.decodeLossyIntIfPresent(forKey: .attribute)
-        let special = container.decodeLossyIntIfPresent(forKey: .special)
-        if let attribute {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let attribute = c.lossyInt(.attribute) {
             following = attribute > 0 && attribute != 128
-        } else if let special {
+        } else if let special = c.lossyInt(.special) {
             following = special > 0
         } else { following = nil }
     }
-}
-
-extension UploaderViewerRelation {
     nonisolated var profilePatch: UploaderProfile {
         UploaderProfile(card: nil, follower: nil, following: following, likeNum: nil, archiveCount: nil)
     }
@@ -527,10 +432,8 @@ nonisolated struct UploaderCard: Decodable, Hashable {
     let relation: UploaderRelationState?
     let likes: UploaderLikes?
     enum CodingKeys: String, CodingKey { case mid, name, face, sign, fans, attention, friend, relation, likes }
-    init(
-        mid: Int?, name: String?, face: String?, sign: String?, fans: Int?, attention: Int?,
-        relation: UploaderRelationState? = nil, likes: UploaderLikes? = nil
-    ) {
+    init(mid: Int?, name: String?, face: String?, sign: String?, fans: Int?, attention: Int?,
+        relation: UploaderRelationState? = nil, likes: UploaderLikes? = nil) {
         self.mid = mid
         self.name = name
         self.face = face
@@ -541,23 +444,21 @@ nonisolated struct UploaderCard: Decodable, Hashable {
         self.likes = likes
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid)
-        name = try container.decodeIfPresent(String.self, forKey: .name)
-        face = try container.decodeIfPresent(String.self, forKey: .face)
-        sign = try container.decodeIfPresent(String.self, forKey: .sign)
-        fans = container.decodeLossyIntIfPresent(forKey: .fans)
-        attention =
-            container.decodeLossyIntIfPresent(forKey: .attention) ?? container.decodeLossyIntIfPresent(forKey: .friend)
-        relation = try container.decodeIfPresent(UploaderRelationState.self, forKey: .relation)
-        likes = try container.decodeIfPresent(UploaderLikes.self, forKey: .likes)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyInt(.mid)
+        name = try c.opt(.name)
+        face = try c.opt(.face)
+        sign = try c.opt(.sign)
+        fans = c.lossyInt(.fans)
+        attention = c.lossyInt(.attention, .friend)
+        relation = try c.opt(.relation)
+        likes = try c.opt(.likes)
     }
     func merged(with other: UploaderCard?) -> UploaderCard {
         guard let other else { return self }
-        return UploaderCard(
-            mid: mid ?? other.mid, name: name ?? other.name, face: face ?? other.face, sign: sign ?? other.sign,
-            fans: other.fans ?? fans, attention: other.attention ?? attention, relation: other.relation ?? relation,
-            likes: other.likes ?? likes)
+        return UploaderCard(mid: mid ?? other.mid, name: name ?? other.name, face: face ?? other.face,
+            sign: sign ?? other.sign, fans: other.fans ?? fans, attention: other.attention ?? attention,
+            relation: other.relation ?? relation, likes: other.likes ?? likes)
     }
     nonisolated var hasProfileContent: Bool {
         mid != nil || name?.isEmpty == false || face?.isEmpty == false || sign?.isEmpty == false || fans != nil
@@ -568,17 +469,7 @@ nonisolated struct UploaderCard: Decodable, Hashable {
 nonisolated struct UploaderRelationState: Decodable, Hashable {
     let isFollowing, isFollowedByUploader: Bool?
     let status, attribute: Int?
-    enum CodingKeys: String, CodingKey {
-        case isFollow = "is_follow"
-        case isFollowed = "is_followed"
-        case status, attribute
-    }
-    init(isFollowing: Bool?) {
-        self.isFollowing = isFollowing
-        isFollowedByUploader = nil
-        status = nil
-        attribute = nil
-    }
+    enum CodingKeys: String, CodingKey { case isFollow = "is_follow", isFollowed = "is_followed", status, attribute }
     init(from decoder: Decoder) throws {
         if let single = try? decoder.singleValueContainer() {
             if let value = try? single.decode(Int.self) {
@@ -596,76 +487,56 @@ nonisolated struct UploaderRelationState: Decodable, Hashable {
                 return
             }
         }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decodedStatus = container.decodeLossyIntIfPresent(forKey: .status)
-        let decodedAttribute = container.decodeLossyIntIfPresent(forKey: .attribute)
-        let decodedIsFollowed = container.decodeLossyBoolIfPresent(forKey: .isFollowed)
-        status = decodedStatus
-        attribute = decodedAttribute
-        isFollowedByUploader = decodedIsFollowed
-        if let isFollow = container.decodeLossyBoolIfPresent(forKey: .isFollow) {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = c.lossyInt(.status)
+        attribute = c.lossyInt(.attribute)
+        isFollowedByUploader = c.lossyBool(.isFollowed)
+        if let isFollow = c.lossyBool(.isFollow) {
             isFollowing = isFollow
-        } else if let decodedStatus {
-            isFollowing = decodedStatus > 0 && decodedStatus != 128
-        } else if let decodedAttribute {
-            isFollowing = decodedAttribute > 0 && decodedAttribute != 128
-        } else { isFollowing = decodedIsFollowed }
+        } else if let v = status ?? attribute {
+            isFollowing = v > 0 && v != 128
+        } else { isFollowing = isFollowedByUploader }
     }
 }
 
-nonisolated struct UploaderLikes: Decodable, Hashable {
+nonisolated struct UploaderLikes: Hashable {
     let likeNum: Int?
-    enum CodingKeys: String, CodingKey {
-        case likeNum = "like_num"
-        case count, likes
-    }
-    init(likeNum: Int?) { self.likeNum = likeNum }
+}
+
+nonisolated extension UploaderLikes: Decodable {
+    enum CodingKeys: String, CodingKey { case likeNum = "like_num", count, likes }
     init(from decoder: Decoder) throws {
-        if let single = try? decoder.singleValueContainer(), let value = try? single.decode(Int.self) {
+        if let value = try? decoder.singleValueContainer().decode(Int.self) {
             likeNum = value
             return
         }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        likeNum =
-            container.decodeLossyIntIfPresent(forKey: .likeNum) ?? container.decodeLossyIntIfPresent(forKey: .count)
-            ?? container.decodeLossyIntIfPresent(forKey: .likes)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        likeNum = c.lossyInt(.likeNum, .count, .likes)
     }
 }
 
 nonisolated struct UploaderArchiveStats: Decodable, Hashable {
     let count: Int?
-    enum CodingKeys: String, CodingKey {
-        case count
-        case archiveCount = "archive_count"
-        case item, items
-    }
+    enum CodingKeys: String, CodingKey { case count, item, items, archiveCount = "archive_count" }
     init(from decoder: Decoder) throws {
-        if let single = try? decoder.singleValueContainer(), let value = try? single.decode(Int.self) {
+        if let value = try? decoder.singleValueContainer().decode(Int.self) {
             count = value
             return
         }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        count =
-            container.decodeLossyIntIfPresent(forKey: .count) ?? container.decodeLossyIntIfPresent(
-                forKey: .archiveCount) ?? (try? container.decodeIfPresent([DynamicJSONValue].self, forKey: .item))?
-            .count ?? (try? container.decodeIfPresent([DynamicJSONValue].self, forKey: .items))?.count
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let list: [DynamicJSONValue]? = c.soft(.item, .items)
+        count = c.lossyInt(.count, .archiveCount) ?? list?.count
     }
 }
 
 nonisolated struct UploaderRelationStat: Decodable, Hashable {
     let following, follower: Int?
-    enum CodingKeys: String, CodingKey {
-        case following
-        case follower
-    }
+    enum CodingKeys: String, CodingKey { case following, follower }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        following = container.decodeLossyIntIfPresent(forKey: .following)
-        follower = container.decodeLossyIntIfPresent(forKey: .follower)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        following = c.lossyInt(.following)
+        follower = c.lossyInt(.follower)
     }
-}
-
-extension UploaderRelationStat {
     nonisolated var profilePatch: UploaderProfile {
         UploaderProfile(
             card: UploaderCard(mid: nil, name: nil, face: nil, sign: nil, fans: follower, attention: following),
@@ -676,29 +547,15 @@ extension UploaderRelationStat {
 nonisolated struct UploaderUpStat: Decodable, Hashable {
     let likes, archiveCount: Int?
     enum CodingKeys: String, CodingKey {
-        case likes
-        case like
-        case likeNum = "like_num"
-        case archive
-        case archiveCount = "archive_count"
+        case likes, like, archive, likeNum = "like_num", archiveCount = "archive_count"
     }
     enum ArchiveCodingKeys: String, CodingKey { case count }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        likes =
-            container.decodeLossyIntIfPresent(forKey: .likes) ?? container.decodeLossyIntIfPresent(forKey: .like)
-            ?? container.decodeLossyIntIfPresent(forKey: .likeNum)
-        if let archiveCount = container.decodeLossyIntIfPresent(forKey: .archiveCount) {
-            self.archiveCount = archiveCount
-        } else if let archive = try? container.nestedContainer(keyedBy: ArchiveCodingKeys.self, forKey: .archive) {
-            archiveCount = archive.decodeLossyIntIfPresent(forKey: .count)
-        } else if let archive = try? container.decodeIfPresent(Int.self, forKey: .archive) {
-            archiveCount = archive
-        } else { archiveCount = nil }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        likes = c.lossyInt(.likes, .like, .likeNum)
+        let nested = try? c.nestedContainer(keyedBy: ArchiveCodingKeys.self, forKey: .archive)
+        archiveCount = c.lossyInt(.archiveCount) ?? nested?.lossyInt(.count) ?? c.soft(.archive)
     }
-}
-
-extension UploaderUpStat {
     nonisolated var profilePatch: UploaderProfile {
         UploaderProfile(card: nil, follower: nil, following: nil, likeNum: likes, archiveCount: archiveCount)
     }
@@ -714,10 +571,7 @@ nonisolated struct UploaderVideoList: Decodable { let vlist: [UploaderVideoItem]
 nonisolated struct UploaderVideoPageInfo: Decodable, Hashable {
     let count: Int?
     enum CodingKeys: String, CodingKey { case count }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        count = container.decodeLossyIntIfPresent(forKey: .count)
-    }
+    init(from decoder: Decoder) throws { count = try decoder.container(keyedBy: CodingKeys.self).lossyInt(.count) }
 }
 
 nonisolated struct UploaderVideoPageResult: Hashable, Sendable {
@@ -738,24 +592,26 @@ nonisolated struct UploaderAppArchiveData: Decodable {
     let item: [UploaderAppArchiveItem]?
     let hasNext: Bool?
     let next: Int?
-    enum CodingKeys: String, CodingKey {
-        case count, item, next
-        case hasNext = "has_next"
-    }
+    enum CodingKeys: String, CodingKey { case count, item, next, hasNext = "has_next" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        count = container.decodeLossyIntIfPresent(forKey: .count)
-        item = try container.decodeIfPresent([UploaderAppArchiveItem].self, forKey: .item)
-        hasNext = container.decodeLossyBoolIfPresent(forKey: .hasNext)
-        next = container.decodeLossyIntIfPresent(forKey: .next)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        count = c.lossyInt(.count)
+        item = try c.opt(.item)
+        hasNext = c.lossyBool(.hasNext)
+        next = c.lossyInt(.next)
     }
-}
-
-extension UploaderAppArchiveData {
     nonisolated func pageCursor() -> UploaderVideoPageCursor? {
         let cursor = UploaderVideoPageCursor(aid: item?.last?.param, next: next)
         return cursor.isEmpty ? nil : cursor
     }
+}
+
+nonisolated private func parseColonDurationSeconds(_ value: String?) -> Int? {
+    guard let value, !value.isEmpty else { return nil }
+    let parts = value.split(separator: ":").compactMap { Int($0) }
+    if parts.count == 2 { return parts[0] * 60 + parts[1] }
+    if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+    return nil
 }
 
 nonisolated struct UploaderAppArchiveItem: Decodable, Hashable {
@@ -767,65 +623,37 @@ nonisolated struct UploaderAppArchiveItem: Decodable, Hashable {
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
         case title, cover, param, uri, bvid, duration, length, author, play, danmaku, ctime, pubdate, badge
-        case cid = "first_cid"
-        case publishTime = "publish_time"
-        case isUpowerExclusive = "is_upower_exclusive"
-        case isUpowerPlay = "is_upower_play"
-        case isChargeVideo = "is_charge_video"
-        case isChargingArc = "is_charging_arc"
-        case chargingPay = "charging_pay"
-        case elecArcType = "elec_arc_type"
+        case cid = "first_cid", publishTime = "publish_time", isUpowerExclusive = "is_upower_exclusive"
+        case isUpowerPlay = "is_upower_play", isChargeVideo = "is_charge_video", isChargingArc = "is_charging_arc"
+        case chargingPay = "charging_pay", elecArcType = "elec_arc_type"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        title = container.decodeLossyStringIfPresent(forKey: .title) ?? "Untitled"
-        cover = container.decodeLossyStringIfPresent(forKey: .cover)
-        param = container.decodeLossyStringIfPresent(forKey: .param)
-        uri = container.decodeLossyStringIfPresent(forKey: .uri)
-        bvid = container.decodeLossyStringIfPresent(forKey: .bvid)
-        cid = container.decodeLossyIntIfPresent(forKey: .cid)
-        duration =
-            container.decodeLossyIntIfPresent(forKey: .duration)
-            ?? Self.durationSeconds(container.decodeLossyStringIfPresent(forKey: .length))
-        length = container.decodeLossyStringIfPresent(forKey: .length)
-        author = container.decodeLossyStringIfPresent(forKey: .author)
-        play = container.decodeLossyIntIfPresent(forKey: .play)
-        danmaku = container.decodeLossyIntIfPresent(forKey: .danmaku)
-        pubdate =
-            container.decodeLossyIntIfPresent(forKey: .pubdate) ?? container.decodeLossyIntIfPresent(
-                forKey: .publishTime) ?? container.decodeLossyIntIfPresent(forKey: .ctime)
-        let badgeText = container.decodeLossyStringIfPresent(forKey: .badge)
-        isChargingExclusive =
-            VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerExclusive)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerPlay)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isChargeVideo)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isChargingArc)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .chargingPay)
-            || (container.decodeLossyIntIfPresent(forKey: .elecArcType) ?? 0) > 0
-            || VideoItem.isChargingBadgeText(badgeText)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = c.lossyStr(.title) ?? "Untitled"
+        cover = c.lossyStr(.cover)
+        param = c.lossyStr(.param)
+        uri = c.lossyStr(.uri)
+        bvid = c.lossyStr(.bvid)
+        cid = c.lossyInt(.cid)
+        length = c.lossyStr(.length)
+        duration = c.lossyInt(.duration) ?? parseColonDurationSeconds(length)
+        author = c.lossyStr(.author)
+        play = c.lossyInt(.play)
+        danmaku = c.lossyInt(.danmaku)
+        pubdate = c.lossyInt(.pubdate, .publishTime, .ctime)
+        isChargingExclusive = c.anyTruthy(
+            .isUpowerExclusive, .isUpowerPlay, .isChargeVideo, .isChargingArc, .chargingPay)
+            || (c.lossyInt(.elecArcType) ?? 0) > 0 || VideoItem.isChargingBadgeText(c.lossyStr(.badge))
     }
     func asVideoItem(defaultMID: Int) -> VideoItem? {
         let aid = param.flatMap(Int.init)
-        let resolvedBVID = resolvedVideoID(aid: aid)
+        let resolvedBVID = (bvid?.emptyToNil).map(BiliVideoID.canonicalPlayableID)
+            ?? BiliVideoID.extractBVID(from: uri) ?? ((aid ?? 0) > 0 ? (BiliVideoID.avToBV(aid!) ?? "av\(aid!)") : "")
         guard !resolvedBVID.isEmpty else { return nil }
-        return VideoItem(
-            bvid: resolvedBVID, aid: aid, title: title, pic: cover?.normalizedBiliURL(), desc: nil, duration: duration,
-            pubdate: pubdate, owner: VideoOwner(mid: defaultMID, name: author ?? "", face: nil),
+        return VideoItem(bvid: resolvedBVID, aid: aid, title: title, pic: cover?.normalizedBiliURL(), desc: nil,
+            duration: duration, pubdate: pubdate, owner: VideoOwner(mid: defaultMID, name: author ?? "", face: nil),
             stat: VideoStat(view: play, danmaku: danmaku, reply: nil, like: nil, coin: nil, favorite: nil), cid: cid,
             pages: nil, dimension: nil, isChargingExclusive: isChargingExclusive)
-    }
-    private func resolvedVideoID(aid: Int?) -> String {
-        if let bvid, !bvid.isEmpty { return BiliVideoID.canonicalPlayableID(bvid) }
-        if let extracted = BiliVideoID.extractBVID(from: uri) { return extracted }
-        guard let aid, aid > 0 else { return "" }
-        return BiliVideoID.avToBV(aid) ?? "av\(aid)"
-    }
-    private static func durationSeconds(_ value: String?) -> Int? {
-        guard let value, !value.isEmpty else { return nil }
-        let parts = value.split(separator: ":").compactMap { Int($0) }
-        if parts.count == 2 { return parts[0] * 60 + parts[1] }
-        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
-        return nil
     }
 }
 
@@ -840,51 +668,34 @@ nonisolated struct UploaderVideoItem: Decodable, Hashable {
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
         case bvid, aid, author, mid, title, pic, description, length, pubdate, created, ctime, play, comment, badge
-        case videoReview = "video_review"
-        case isChargingArc = "is_charging_arc"
-        case isUpowerExclusive = "is_upower_exclusive"
-        case isChargeVideo = "is_charge_video"
-        case chargingPay = "charging_pay"
-        case elecArcType = "elec_arc_type"
+        case videoReview = "video_review", isChargingArc = "is_charging_arc"
+        case isUpowerExclusive = "is_upower_exclusive", isChargeVideo = "is_charge_video"
+        case chargingPay = "charging_pay", elecArcType = "elec_arc_type"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        bvid = try container.decodeIfPresent(String.self, forKey: .bvid) ?? ""
-        aid = container.decodeLossyIntIfPresent(forKey: .aid)
-        author = try container.decodeIfPresent(String.self, forKey: .author)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid)
-        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
-        pic = try container.decodeIfPresent(String.self, forKey: .pic)
-        description = try container.decodeIfPresent(String.self, forKey: .description)
-        length = try container.decodeIfPresent(String.self, forKey: .length)
-        pubdate =
-            container.decodeLossyIntIfPresent(forKey: .pubdate) ?? container.decodeLossyIntIfPresent(forKey: .created)
-            ?? container.decodeLossyIntIfPresent(forKey: .ctime)
-        play = container.decodeLossyIntIfPresent(forKey: .play)
-        comment = container.decodeLossyIntIfPresent(forKey: .comment)
-        danmaku = container.decodeLossyIntIfPresent(forKey: .videoReview)
-        let badgeText = container.decodeLossyStringIfPresent(forKey: .badge)
-        isChargingExclusive =
-            VideoItem.decodeTruthyFlag(from: container, forKey: .isChargingArc)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerExclusive)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isChargeVideo)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .chargingPay)
-            || (container.decodeLossyIntIfPresent(forKey: .elecArcType) ?? 0) > 0
-            || VideoItem.isChargingBadgeText(badgeText)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bvid = try c.opt(.bvid) ?? ""
+        aid = c.lossyInt(.aid)
+        author = try c.opt(.author)
+        mid = c.lossyInt(.mid)
+        title = try c.opt(.title) ?? "Untitled"
+        pic = try c.opt(.pic)
+        description = try c.opt(.description)
+        length = try c.opt(.length)
+        pubdate = c.lossyInt(.pubdate, .created, .ctime)
+        play = c.lossyInt(.play)
+        comment = c.lossyInt(.comment)
+        danmaku = c.lossyInt(.videoReview)
+        isChargingExclusive = c.anyTruthy(.isChargingArc, .isUpowerExclusive, .isChargeVideo, .chargingPay)
+            || (c.lossyInt(.elecArcType) ?? 0) > 0 || VideoItem.isChargingBadgeText(c.lossyStr(.badge))
     }
     func asVideoItem(defaultMID: Int) -> VideoItem {
         VideoItem(
             bvid: bvid, aid: aid, title: title, pic: pic?.normalizedBiliURL(), desc: description,
-            duration: length.flatMap(Self.durationSeconds), pubdate: pubdate,
+            duration: length.map { parseColonDurationSeconds($0) ?? 0 }, pubdate: pubdate,
             owner: VideoOwner(mid: mid ?? defaultMID, name: author ?? "", face: nil),
             stat: VideoStat(view: play, danmaku: danmaku, reply: comment, like: nil, coin: nil, favorite: nil),
             cid: nil, pages: nil, dimension: nil, isChargingExclusive: isChargingExclusive)
-    }
-    nonisolated private static func durationSeconds(_ value: String) -> Int {
-        let parts = value.split(separator: ":").compactMap { Int($0) }
-        if parts.count == 2 { return parts[0] * 60 + parts[1] }
-        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
-        return 0
     }
 }
 
@@ -897,11 +708,9 @@ nonisolated struct RecommendFeedData: Decodable, Sendable {
     let item, items: [RecommendFeedItem]?
     let config: RecommendFeedConfig?
     nonisolated var feedItems: [RecommendFeedItem] { item ?? items ?? [] }
-    nonisolated func appNextIndex(after requestedIndex: Int) -> Int? { appNextIndexResult(after: requestedIndex).value }
     nonisolated func appNextIndexResult(after requestedIndex: Int) -> AppRecommendNextIndexResult {
         if let configIndex = config?.preferredNextIndex { return configIndex }
-        let positiveIndexes = feedItems.compactMap(\.idx).filter { $0 > 0 }
-        if let lastIndex = positiveIndexes.last {
+        if let lastIndex = feedItems.compactMap(\.idx).filter({ $0 > 0 }).last {
             return AppRecommendNextIndexResult(value: lastIndex, source: "item.idx")
         }
         guard !feedItems.isEmpty else { return AppRecommendNextIndexResult(value: nil, source: nil) }
@@ -915,33 +724,22 @@ nonisolated struct RecommendFeedConfig: Decodable, Hashable, Sendable {
         [
             (idx, "config.idx"), (nextIdx, "config.next_idx"), (nextIndex, "config.next_index"),
             (freshIdx, "config.fresh_idx"), (feedIdx, "config.feed_idx"), (offset, "config.offset"),
-        ].compactMap { candidate -> AppRecommendNextIndexResult? in
-            let (value, source) = candidate
-            guard let value, value > 0 else { return nil }
-            return AppRecommendNextIndexResult(value: value, source: source)
+        ].compactMap { value, source in
+            (value ?? 0) > 0 ? AppRecommendNextIndexResult(value: value, source: source) : nil
         }.first
     }
     enum CodingKeys: String, CodingKey {
-        case idx
-        case nextIdx = "next_idx"
-        case nextIndex = "next_index"
-        case freshIdx = "fresh_idx"
-        case freshIndex = "fresh_index"
-        case feedIdx = "feed_idx"
-        case feedIndex = "feed_index"
-        case offset
+        case idx, offset, nextIdx = "next_idx", nextIndex = "next_index", freshIdx = "fresh_idx"
+        case freshIndex = "fresh_index", feedIdx = "feed_idx", feedIndex = "feed_index"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        idx = container.decodeLossyIntIfPresent(forKey: .idx)
-        nextIdx = container.decodeLossyIntIfPresent(forKey: .nextIdx)
-        nextIndex = container.decodeLossyIntIfPresent(forKey: .nextIndex)
-        freshIdx =
-            container.decodeLossyIntIfPresent(forKey: .freshIdx)
-            ?? container.decodeLossyIntIfPresent(forKey: .freshIndex)
-        feedIdx =
-            container.decodeLossyIntIfPresent(forKey: .feedIdx) ?? container.decodeLossyIntIfPresent(forKey: .feedIndex)
-        offset = container.decodeLossyIntIfPresent(forKey: .offset)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        idx = c.lossyInt(.idx)
+        nextIdx = c.lossyInt(.nextIdx)
+        nextIndex = c.lossyInt(.nextIndex)
+        freshIdx = c.lossyInt(.freshIdx, .freshIndex)
+        feedIdx = c.lossyInt(.feedIdx, .feedIndex)
+        offset = c.lossyInt(.offset)
     }
 }
 
@@ -953,10 +751,7 @@ nonisolated struct RecommendFeedReason: Decodable, Hashable, Sendable {
             content = value
             return
         }
-        let container = try? decoder.container(keyedBy: CodingKeys.self)
-        content =
-            container?.decodeLossyStringIfPresent(forKey: .content) ?? container?.decodeLossyStringIfPresent(
-                forKey: .text) ?? container?.decodeLossyStringIfPresent(forKey: .reason)
+        content = (try? decoder.container(keyedBy: CodingKeys.self))?.lossyStr(.content, .text, .reason)
     }
 }
 
@@ -983,175 +778,96 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
         return target == nil || target == "av" || target == "video"
     }
     enum CodingKeys: String, CodingKey {
-        case aid, bvid, cid, title, pic, cover, uri, param, goto, idx, duration, pubdate, ctime, owner, args, desc,
-            stat, dimension, badge
-        case threePointV2 = "three_point_v2"
-        case idValue = "id"
-        case cardGoto = "card_goto"
-        case ownerInfo = "owner_info"
-        case descButton = "desc_button"
-        case recommendReason = "rcmd_reason"
-        case bottomRecommendReason = "bottom_rcmd_reason"
-        case topRecommendReason = "top_rcmd_reason"
-        case recommendReasonStyle = "rcmd_reason_style"
-        case bottomRecommendReasonStyle = "bottom_rcmd_reason_style"
-        case topRecommendReasonStyle = "top_rcmd_reason_style"
-        case badgeStyle = "badge_style"
-        case coverBadge = "cover_badge"
-        case coverLeftBadge = "cover_left_badge"
-        case coverRightBadge = "cover_right_badge"
-        case isUpowerExclusive = "is_upower_exclusive"
-        case isUpowerPlay = "is_upower_play"
-        case isUpowerPreview = "is_upower_preview"
-        case isChargeVideo = "is_charge_video"
-        case isChargingArc = "is_charging_arc"
-        case chargingPay = "charging_pay"
-        case elecArcType = "elec_arc_type"
-        case pubDate = "pub_date"
-        case publishTime = "publish_time"
-        case coverLeftText1 = "cover_left_text_1"
-        case coverLeftText2 = "cover_left_text_2"
-        case coverRightText = "cover_right_text"
-        case playerArgs = "player_args"
+        case aid, bvid, cid, title, pic, cover, uri, param, goto, idx, duration, pubdate, ctime, owner, args, desc
+        case stat, dimension, badge, threePointV2 = "three_point_v2", idValue = "id", cardGoto = "card_goto"
+        case ownerInfo = "owner_info", descButton = "desc_button", recommendReason = "rcmd_reason"
+        case bottomRecommendReason = "bottom_rcmd_reason", topRecommendReason = "top_rcmd_reason"
+        case recommendReasonStyle = "rcmd_reason_style", bottomRecommendReasonStyle = "bottom_rcmd_reason_style"
+        case topRecommendReasonStyle = "top_rcmd_reason_style", badgeStyle = "badge_style", coverBadge = "cover_badge"
+        case coverLeftBadge = "cover_left_badge", coverRightBadge = "cover_right_badge"
+        case isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
+        case isUpowerPreview = "is_upower_preview", isChargeVideo = "is_charge_video"
+        case isChargingArc = "is_charging_arc", chargingPay = "charging_pay", elecArcType = "elec_arc_type"
+        case pubDate = "pub_date", publishTime = "publish_time", coverLeftText1 = "cover_left_text_1"
+        case coverLeftText2 = "cover_left_text_2", coverRightText = "cover_right_text", playerArgs = "player_args"
     }
     enum PlayerArgsCodingKeys: String, CodingKey {
-        case aid
-        case cid
-        case duration
-        case isUpowerExclusive = "is_upower_exclusive"
+        case aid, cid, duration, isUpowerExclusive = "is_upower_exclusive"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let playerArgs = try? container.nestedContainer(keyedBy: PlayerArgsCodingKeys.self, forKey: .playerArgs)
-        idValue = container.decodeLossyIntIfPresent(forKey: .idValue)
-        aid =
-            container.decodeLossyIntIfPresent(forKey: .aid) ?? playerArgs?.decodeLossyIntIfPresent(forKey: .aid)
-            ?? container.decodeLossyIntIfPresent(forKey: .param)
-        bvid = container.decodeLossyStringIfPresent(forKey: .bvid)
-        cid = container.decodeLossyIntIfPresent(forKey: .cid) ?? playerArgs?.decodeLossyIntIfPresent(forKey: .cid)
-        title = container.decodeLossyStringIfPresent(forKey: .title)
-        pic = container.decodeLossyStringIfPresent(forKey: .pic)
-        cover = container.decodeLossyStringIfPresent(forKey: .cover)
-        uri = container.decodeLossyStringIfPresent(forKey: .uri)
-        param = container.decodeLossyStringIfPresent(forKey: .param)
-        goto = container.decodeLossyStringIfPresent(forKey: .goto)
-        cardGoto = container.decodeLossyStringIfPresent(forKey: .cardGoto)
-        idx = container.decodeLossyIntIfPresent(forKey: .idx)
-        duration =
-            container.decodeLossyIntIfPresent(forKey: .duration) ?? playerArgs?.decodeLossyIntIfPresent(
-                forKey: .duration)
-            ?? Self.durationSeconds(from: container.decodeLossyStringIfPresent(forKey: .coverRightText))
-        pubdate =
-            container.decodeLossyIntIfPresent(forKey: .pubdate) ?? container.decodeLossyIntIfPresent(forKey: .pubDate)
-            ?? container.decodeLossyIntIfPresent(forKey: .publishTime)
-            ?? container.decodeLossyIntIfPresent(forKey: .ctime)
-        owner = try container.decodeIfPresent(VideoOwner.self, forKey: .owner)
-        ownerInfo = try container.decodeIfPresent(VideoOwner.self, forKey: .ownerInfo)
-        args = try container.decodeIfPresent(RecommendFeedItemArgs.self, forKey: .args)
-        descButton = try container.decodeIfPresent(RecommendFeedDescButton.self, forKey: .descButton)
-        desc = container.decodeLossyStringIfPresent(forKey: .desc)
-        recommendReason = try container.decodeIfPresent(RecommendFeedReason.self, forKey: .recommendReason)
-        bottomRecommendReason = try container.decodeIfPresent(RecommendFeedReason.self, forKey: .bottomRecommendReason)
-        topRecommendReason = try container.decodeIfPresent(RecommendFeedReason.self, forKey: .topRecommendReason)
-        recommendReasonStyle = try container.decodeIfPresent(RecommendFeedReason.self, forKey: .recommendReasonStyle)
-        bottomRecommendReasonStyle = try container.decodeIfPresent(
-            RecommendFeedReason.self, forKey: .bottomRecommendReasonStyle)
-        topRecommendReasonStyle = try container.decodeIfPresent(
-            RecommendFeedReason.self, forKey: .topRecommendReasonStyle)
-        stat = try Self.decodeStat(from: container)
-        dimension = try container.decodeIfPresent(VideoDimension.self, forKey: .dimension)
-        threePointV2 = try container.decodeIfPresent([RecommendationThreePoint].self, forKey: .threePointV2)
-        let badgeStyle = try? container.decodeIfPresent(RecommendFeedReason.self, forKey: .badgeStyle)
-        let badgeTexts: [String?] = [
-            container.decodeLossyStringIfPresent(forKey: .badge), badgeStyle?.content,
-            container.decodeLossyStringIfPresent(forKey: .coverBadge),
-            container.decodeLossyStringIfPresent(forKey: .coverLeftBadge),
-            container.decodeLossyStringIfPresent(forKey: .coverRightBadge), recommendReason?.content,
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let pa = try? c.nestedContainer(keyedBy: PlayerArgsCodingKeys.self, forKey: .playerArgs)
+        idValue = c.lossyInt(.idValue)
+        aid = c.lossyInt(.aid) ?? pa?.lossyInt(.aid) ?? c.lossyInt(.param)
+        bvid = c.lossyStr(.bvid)
+        cid = c.lossyInt(.cid) ?? pa?.lossyInt(.cid)
+        title = c.lossyStr(.title)
+        pic = c.lossyStr(.pic)
+        cover = c.lossyStr(.cover)
+        uri = c.lossyStr(.uri)
+        param = c.lossyStr(.param)
+        goto = c.lossyStr(.goto)
+        cardGoto = c.lossyStr(.cardGoto)
+        idx = c.lossyInt(.idx)
+        duration = c.lossyInt(.duration) ?? pa?.lossyInt(.duration)
+            ?? parseColonDurationSeconds(c.lossyStr(.coverRightText))
+        pubdate = c.lossyInt(.pubdate, .pubDate, .publishTime, .ctime)
+        owner = try c.opt(.owner)
+        ownerInfo = try c.opt(.ownerInfo)
+        args = try c.opt(.args)
+        descButton = try c.opt(.descButton)
+        desc = c.lossyStr(.desc)
+        recommendReason = try c.opt(.recommendReason)
+        bottomRecommendReason = try c.opt(.bottomRecommendReason)
+        topRecommendReason = try c.opt(.topRecommendReason)
+        recommendReasonStyle = try c.opt(.recommendReasonStyle)
+        bottomRecommendReasonStyle = try c.opt(.bottomRecommendReasonStyle)
+        topRecommendReasonStyle = try c.opt(.topRecommendReasonStyle)
+        let stats: VideoStat? = try c.opt(.stat)
+        let view = stats?.view ?? VideoStat.parseCoverCount(c.lossyStr(.coverLeftText1))
+        let danmaku = stats?.danmaku ?? VideoStat.parseCoverCount(c.lossyStr(.coverLeftText2))
+        stat = (stats != nil || view != nil || danmaku != nil)
+            ? VideoStat(view: view, danmaku: danmaku, reply: stats?.reply, like: stats?.like, coin: stats?.coin,
+                favorite: stats?.favorite) : nil
+        dimension = try c.opt(.dimension)
+        threePointV2 = try c.opt(.threePointV2)
+        let badgeStyle: RecommendFeedReason? = c.soft(.badgeStyle)
+        let badgeTexts: [String?] = [c.lossyStr(.badge), badgeStyle?.content, c.lossyStr(.coverBadge),
+            c.lossyStr(.coverLeftBadge), c.lossyStr(.coverRightBadge), recommendReason?.content,
             bottomRecommendReason?.content, topRecommendReason?.content, recommendReasonStyle?.content,
-            bottomRecommendReasonStyle?.content, topRecommendReasonStyle?.content,
-        ]
-        isChargingExclusive =
-            VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerExclusive)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerPlay)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerPreview)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isChargeVideo)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isChargingArc)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .chargingPay)
-            || (container.decodeLossyIntIfPresent(forKey: .elecArcType) ?? 0) > 0
-            || (playerArgs.map { VideoItem.decodeTruthyFlag(from: $0, forKey: .isUpowerExclusive) } ?? false)
-            || badgeTexts.contains(where: { VideoItem.isChargingBadgeText($0) })
+            bottomRecommendReasonStyle?.content, topRecommendReasonStyle?.content]
+        isChargingExclusive = c.anyTruthy(
+            .isUpowerExclusive, .isUpowerPlay, .isUpowerPreview, .isChargeVideo, .isChargingArc, .chargingPay)
+            || (c.lossyInt(.elecArcType) ?? 0) > 0 || (pa?.anyTruthy(.isUpowerExclusive) ?? false)
+            || badgeTexts.contains(where: VideoItem.isChargingBadgeText)
     }
     nonisolated func asVideoItem() -> VideoItem? {
-        guard isVideoCard else { return nil }
-        guard let title, let identity = Self.videoIdentity(bvid: bvid, uri: uri, aid: idValue ?? aid) else {
-            return nil
-        }
-        return VideoItem(
-            bvid: identity.bvid, aid: idValue ?? aid, title: title, pic: (pic ?? cover)?.normalizedBiliURL(),
-            desc: desc, duration: duration, pubdate: pubdate,
-            owner: Self.mergedOwner([owner, ownerInfo, args?.owner, descButton?.owner]), stat: stat, cid: cid,
-            pages: nil, dimension: dimension, recommendReason: sanitizedRecommendReason,
-            recommendationFeedback: feedbackMetadata, isChargingExclusive: isChargingExclusive)
-    }
-    private nonisolated var feedbackMetadata: HomeRecommendationFeedbackMetadata? {
-        guard let points = threePointV2, !points.isEmpty, let target = cardGoto ?? goto,
-            let id = param.flatMap(Int.init) ?? idValue ?? aid, id > 0
-        else { return nil }
-        return HomeRecommendationFeedbackMetadata(goto: target, targetID: id, threePointV2: points)
-    }
-    private nonisolated var sanitizedRecommendReason: String? {
-        let value = [
+        guard isVideoCard, let title else { return nil }
+        let resolvedBVID: String? =
+            if let bvid, !bvid.isEmpty { BiliVideoID.canonicalPlayableID(bvid) }
+            else if let extracted = BiliVideoID.extractBVID(from: uri) { extracted }
+            else if let aid = idValue ?? aid, aid > 0 { BiliVideoID.avToBV(aid) ?? "av\(aid)" }
+            else { nil }
+        guard let resolvedBVID else { return nil }
+        let owners = [owner, ownerInfo, args?.owner, descButton?.owner].compactMap { $0 }
+        let mergedOwner = owners.isEmpty ? nil : VideoOwner(
+            mid: owners.first { $0.mid > 0 }?.mid ?? 0,
+            name: owners.compactMap { $0.name.trimmedNil }.first { $0 != "Unknown" } ?? "Unknown",
+            face: owners.compactMap { $0.face?.trimmedNil }.first)
+        let feedback: HomeRecommendationFeedbackMetadata? = {
+            guard let points = threePointV2, !points.isEmpty, let target = cardGoto ?? goto,
+                let id = param.flatMap(Int.init) ?? idValue ?? aid, id > 0
+            else { return nil }
+            return HomeRecommendationFeedbackMetadata(goto: target, targetID: id, threePointV2: points)
+        }()
+        let reason = [
             recommendReason?.content, bottomRecommendReason?.content, topRecommendReason?.content,
             recommendReasonStyle?.content, bottomRecommendReasonStyle?.content, topRecommendReasonStyle?.content,
-        ].compactMap { raw -> String? in
-            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
-                !Self.hiddenRecommendReasons.contains(trimmed)
-            else { return nil }
-            return trimmed
-        }.first
-        return value
-    }
-    private nonisolated static let hiddenRecommendReasons: Set<String> = ["已关注", "新关注"]
-    private nonisolated static func mergedOwner(_ candidates: [VideoOwner?]) -> VideoOwner? {
-        let owners = candidates.compactMap { $0 }
-        guard !owners.isEmpty else { return nil }
-        let mid = owners.first(where: { $0.mid > 0 })?.mid ?? 0
-        let name =
-            owners.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }.first {
-                !$0.isEmpty && $0 != "Unknown"
-            } ?? "Unknown"
-        let face = owners.compactMap { $0.face?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
-        return VideoOwner(mid: mid, name: name, face: face)
-    }
-    private nonisolated static func videoIdentity(bvid: String?, uri: String?, aid: Int?) -> (
-        bvid: String, isSynthetic: Bool
-    )? {
-        if let bvid, !bvid.isEmpty { return (BiliVideoID.canonicalPlayableID(bvid), false) }
-        if let bvid = Self.bvid(from: uri) { return (bvid, false) }
-        guard let aid, aid > 0 else { return nil }
-        if let converted = BiliVideoID.avToBV(aid) { return (converted, false) }
-        return ("av\(aid)", true)
-    }
-    private nonisolated static func bvid(from uri: String?) -> String? { BiliVideoID.extractBVID(from: uri) }
-    private static func decodeStat(from container: KeyedDecodingContainer<CodingKeys>) throws -> VideoStat? {
-        let stats = try container.decodeIfPresent(VideoStat.self, forKey: .stat)
-        let view =
-            stats?.view ?? VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .coverLeftText1))
-        let danmaku =
-            stats?.danmaku ?? VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .coverLeftText2))
-        guard stats != nil || view != nil || danmaku != nil else { return nil }
-        return VideoStat(
-            view: view, danmaku: danmaku, reply: stats?.reply, like: stats?.like, coin: stats?.coin,
-            favorite: stats?.favorite)
-    }
-    private nonisolated static func durationSeconds(from text: String?) -> Int? {
-        guard let text else { return nil }
-        let parts = text.split(separator: ":").compactMap { Int($0) }
-        switch parts.count {
-        case 2: return parts[0] * 60 + parts[1]
-        case 3: return parts[0] * 3600 + parts[1] * 60 + parts[2]
-        default: return nil
-        }
+        ].compactMap { $0?.trimmedNil }.first { $0 != "已关注" && $0 != "新关注" }
+        return VideoItem(bvid: resolvedBVID, aid: idValue ?? aid, title: title,
+            pic: (pic ?? cover)?.normalizedBiliURL(), desc: desc, duration: duration, pubdate: pubdate,
+            owner: mergedOwner, stat: stat, cid: cid, pages: nil, dimension: dimension, recommendReason: reason,
+            recommendationFeedback: feedback, isChargingExclusive: isChargingExclusive)
     }
 }
 
@@ -1159,37 +875,18 @@ nonisolated struct RecommendFeedItemArgs: Decodable, Hashable, Sendable {
     let upID: Int?
     let upName, upFace: String?
     enum CodingKeys: String, CodingKey {
-        case upID = "up_id"
-        case upMID = "up_mid"
-        case mid
-        case uid
-        case upName = "up_name"
-        case uname
-        case name
-        case author
+        case mid, uid, uname, name, author, face, avatar, upID = "up_id", upMID = "up_mid", upName = "up_name"
         case upFace = "up_face"
-        case face
-        case avatar
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        upID =
-            container.decodeLossyIntIfPresent(forKey: .upID) ?? container.decodeLossyIntIfPresent(forKey: .upMID)
-            ?? container.decodeLossyIntIfPresent(forKey: .mid) ?? container.decodeLossyIntIfPresent(forKey: .uid)
-        upName =
-            container.decodeLossyStringIfPresent(forKey: .upName) ?? container.decodeLossyStringIfPresent(
-                forKey: .uname) ?? container.decodeLossyStringIfPresent(forKey: .name)
-            ?? container.decodeLossyStringIfPresent(forKey: .author)
-        upFace =
-            container.decodeLossyStringIfPresent(forKey: .upFace) ?? container.decodeLossyStringIfPresent(forKey: .face)
-            ?? container.decodeLossyStringIfPresent(forKey: .avatar)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        upID = c.lossyInt(.upID, .upMID, .mid, .uid)
+        upName = c.lossyStr(.upName, .uname, .name, .author)
+        upFace = c.lossyStr(.upFace, .face, .avatar)
     }
     nonisolated var owner: VideoOwner? {
         guard upID != nil || upName != nil || upFace != nil else { return nil }
-        let trimmedName = upName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VideoOwner(
-            mid: upID ?? 0, name: trimmedName?.isEmpty == false ? trimmedName! : "Unknown",
-            face: upFace?.normalizedBiliURL())
+        return VideoOwner(mid: upID ?? 0, name: upName?.trimmedNil ?? "Unknown", face: upFace?.normalizedBiliURL())
     }
 }
 
@@ -1197,20 +894,17 @@ nonisolated struct RecommendFeedDescButton: Decodable, Hashable, Sendable {
     let text, uri: String?
     enum CodingKeys: String, CodingKey { case text, uri }
     nonisolated var owner: VideoOwner? {
-        let trimmedName = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = text?.trimmedNil
         let mid = Self.mid(from: uri)
-        guard mid != nil || trimmedName?.isEmpty == false else { return nil }
-        return VideoOwner(mid: mid ?? 0, name: trimmedName?.isEmpty == false ? trimmedName! : "Unknown", face: nil)
+        guard mid != nil || trimmedName != nil else { return nil }
+        return VideoOwner(mid: mid ?? 0, name: trimmedName ?? "Unknown", face: nil)
     }
     private nonisolated static func mid(from uri: String?) -> Int? {
         guard let uri, !uri.isEmpty else { return nil }
-        if let range = uri.range(of: #"space/(\d+)"#, options: .regularExpression) {
-            let value = uri[range].dropFirst("space/".count)
-            return Int(value)
-        }
-        if let range = uri.range(of: #"vmid=(\d+)"#, options: .regularExpression) {
-            let value = uri[range].dropFirst("vmid=".count)
-            return Int(value)
+        for (pattern, prefix) in [(#"space/(\d+)"#, "space/"), (#"vmid=(\d+)"#, "vmid=")] {
+            if let range = uri.range(of: pattern, options: .regularExpression) {
+                return Int(uri[range].dropFirst(prefix.count))
+            }
         }
         return nil
     }
@@ -1228,25 +922,12 @@ nonisolated struct PlayURLData: Decodable, Sendable {
     let lastPlayTime: TimeInterval?
     let lastPlayCID: Int?
     enum CodingKeys: String, CodingKey {
-        case code, message, durl, dash, quality
-        case acceptQuality = "accept_quality"
-        case acceptDescription = "accept_description"
-        case supportFormats = "support_formats"
-        case lastPlayTime = "last_play_time"
-        case lastPlayCID = "last_play_cid"
-    }
-    nonisolated func mergingDisplayFormats(from metadata: PlayURLData) -> PlayURLData {
-        PlayURLData(
-            code: code, message: message, durl: durl, dash: dash, quality: quality,
-            acceptQuality: mergedQualities(primary: acceptQuality, secondary: metadata.acceptQuality),
-            acceptDescription: mergedDescriptions(metadata: metadata),
-            supportFormats: mergedSupportFormats(primary: supportFormats, secondary: metadata.supportFormats),
-            lastPlayTime: lastPlayTime ?? metadata.lastPlayTime, lastPlayCID: lastPlayCID ?? metadata.lastPlayCID)
+        case code, message, durl, dash, quality, acceptQuality = "accept_quality"
+        case acceptDescription = "accept_description", supportFormats = "support_formats"
+        case lastPlayTime = "last_play_time", lastPlayCID = "last_play_cid"
     }
     nonisolated func mergingPlayableStreams(from other: PlayURLData) -> PlayURLData {
-        let mergedDURL = durl ?? other.durl
-        return PlayURLData(
-            code: code ?? other.code, message: message ?? other.message, durl: mergedDURL,
+        PlayURLData(code: code ?? other.code, message: message ?? other.message, durl: durl ?? other.durl,
             dash: dash?.mergingStreams(from: other.dash) ?? other.dash,
             quality: durl == nil && other.durl != nil ? (other.quality ?? quality) : (quality ?? other.quality),
             acceptQuality: mergedQualities(primary: acceptQuality, secondary: other.acceptQuality),
@@ -1259,289 +940,210 @@ nonisolated struct PlayURLData: Decodable, Sendable {
             code: code, message: message, durl: durl, dash: dash, quality: quality, acceptQuality: acceptQuality,
             acceptDescription: acceptDescription, supportFormats: supportFormats, lastPlayTime: nil, lastPlayCID: nil)
     }
-    nonisolated func resumeTime(
-        duration: TimeInterval?,
+    nonisolated func resumeTime(duration: TimeInterval?,
         minimumProgress: TimeInterval = TimeInterval(LibraryStore.defaultPlaybackHistorySyncThresholdSeconds)
     ) -> TimeInterval? {
         guard let lastPlayTime, lastPlayTime > 0 else { return nil }
-        let seconds: TimeInterval
-        if let duration, lastPlayTime <= duration + 1 { seconds = lastPlayTime } else { seconds = lastPlayTime / 1000 }
+        let seconds = (duration.map { lastPlayTime <= $0 + 1 } == true) ? lastPlayTime : lastPlayTime / 1000
         guard seconds >= minimumProgress else { return nil }
-        if let duration, duration > 0 {
-            let remaining = duration - seconds
-            guard remaining > 15, seconds / duration < 0.96 else { return nil }
-        }
+        if let duration, duration > 0, duration - seconds <= 15 || seconds / duration >= 0.96 { return nil }
         return seconds
     }
     nonisolated var hasPlayableStreamPayload: Bool { playVariants.contains(where: \.isPlayable) }
     nonisolated var hasAnyPlayURLPayload: Bool {
-        durl?.contains(where: { $0.playURL != nil }) == true
-            || dash?.video?.contains(where: { $0.playURL != nil }) == true
-            || dash?.audio?.contains(where: { $0.playURL != nil }) == true
+        durl?.contains { $0.playURL != nil } == true
+            || dash?.video?.contains { $0.playURL != nil } == true
+            || dash?.audio?.contains { $0.playURL != nil } == true
     }
     nonisolated var rawPlayURLSummary: String {
-        let videoStreams = dash?.video ?? []
-        let audioStreams = dash?.audio ?? []
-        let dolbyCount = videoStreams.filter(\.isDolbyVisionVideoCodec).count
-        let hevcCount = videoStreams.filter(\.isHEVCVideoCodec).count
-        let av1Count = videoStreams.filter(\.isAV1VideoCodec).count
-        let avcCount = videoStreams.filter(\.isAVCVideoCodec).count
-        let aacCount = audioStreams.filter(\.isAACAudioCodec).count
-        let dolbyAudioCount = audioStreams.filter(\.isDolbyCompatibleAudioCodec).count
-        return
-            "dashVideo=\(videoStreams.count) dolby=\(dolbyCount) hevc=\(hevcCount) av1=\(av1Count) avc=\(avcCount) dashAudio=\(audioStreams.count) aac=\(aacCount) dolbyAudio=\(dolbyAudioCount) durl=\(durl?.count ?? 0)"
+        let v = dash?.video ?? []
+        let a = dash?.audio ?? []
+        return "dashVideo=\(v.count) dolby=\(v.filter(\.isDolbyVisionVideoCodec).count)"
+            + " hevc=\(v.filter(\.isHEVCVideoCodec).count) av1=\(v.filter(\.isAV1VideoCodec).count)"
+            + " avc=\(v.filter(\.isAVCVideoCodec).count) dashAudio=\(a.count)"
+            + " aac=\(a.filter(\.isAACAudioCodec).count)"
+            + " dolbyAudio=\(a.filter(\.isDolbyCompatibleAudioCodec).count) durl=\(durl?.count ?? 0)"
     }
     nonisolated var highestPlayableQuality: Int { playVariants.filter(\.isPlayable).map(\.quality).max() ?? 0 }
     nonisolated func hasPlayableQuality(_ quality: Int) -> Bool {
         playVariants.contains { $0.satisfiesPreferredQuality(quality) }
     }
     nonisolated func hasMediaPayloadQuality(_ quality: Int) -> Bool {
-        playVariants.contains { variant in
-            guard variant.quality == quality, variant.videoURL != nil else { return false }
-            return variant.audioURL != nil || variant.videoStream == nil
-        }
+        playVariants.contains { $0.quality == quality && $0.videoURL != nil && ($0.audioURL != nil
+            || $0.videoStream == nil) }
     }
     nonisolated func hasPlayableMediaQuality(_ quality: Int) -> Bool {
         hasPlayableQuality(quality) && hasMediaPayloadQuality(quality)
     }
     nonisolated var advertisedQualities: Set<Int> {
-        let explicitQualities = explicitlyAdvertisedQualities
-        if !explicitQualities.isEmpty { return explicitQualities }
-        return Set((dash?.video ?? []).compactMap(\.id) + [quality].compactMap { $0 })
+        let explicit = explicitlyAdvertisedQualities
+        return explicit.isEmpty ? Set((dash?.video ?? []).compactMap(\.id) + [quality].compactMap { $0 }) : explicit
     }
     nonisolated func hasExplicitlyUnavailableQuality(_ quality: Int) -> Bool {
-        let explicitQualities = explicitlyAdvertisedQualities
-        guard !explicitQualities.isEmpty else { return false }
-        return !explicitQualities.contains(quality)
+        let explicit = explicitlyAdvertisedQualities
+        return !explicit.isEmpty && !explicit.contains(quality)
     }
     nonisolated private var explicitlyAdvertisedQualities: Set<Int> {
         Set((acceptQuality ?? []) + (supportFormats ?? []).compactMap(\.quality))
     }
     nonisolated func targetQualityAvailabilitySummary(
-        _ requestedQuality: Int, cdnPreference: PlaybackCDNPreference = .automatic
-    ) -> String {
+        _ requestedQuality: Int, cdnPreference: PlaybackCDNPreference = .automatic) -> String {
         func qualityList(_ values: [Int]) -> String {
             var seen = Set<Int>()
             let unique = values.filter { seen.insert($0).inserted }
             return unique.isEmpty ? "-" : unique.map(String.init).joined(separator: ",")
         }
-        func streamSummary(_ stream: DASHStream) -> String {
-            let codec = stream.codecs?.replacingOccurrences(of: " ", with: "") ?? "-"
-            let frameRate = stream.displayFrameRate ?? "?"
-            let resolution = stream.resolutionLabel ?? "?"
-            let payload = stream.playURL(cdnPreference: cdnPreference) == nil ? "noURL" : "url"
-            let hardware = stream.isHardwareDecodingCompatibleVideo ? "hw" : "noHW"
-            return "q\(stream.id.map(String.init) ?? "-"):\(codec)@\(frameRate)/\(resolution)/\(payload)/\(hardware)"
-        }
-        let accept = qualityList(acceptQuality ?? [])
-        let support = qualityList((supportFormats ?? []).compactMap(\.quality))
         let allVideoStreams = (dash?.video ?? []).filter { $0.id != nil }
-        let visibleVideoStreams = allVideoStreams.prefix(8).map(streamSummary)
-        let omittedStreamCount = max(allVideoStreams.count - visibleVideoStreams.count, 0)
-        let dashSummary =
-            visibleVideoStreams.isEmpty
-            ? "-"
-            : visibleVideoStreams.joined(separator: ",") + (omittedStreamCount > 0 ? ",+\(omittedStreamCount)" : "")
+        let visible = allVideoStreams.prefix(8).map { s in
+            let codec = s.codecs?.replacingOccurrences(of: " ", with: "") ?? "-"
+            let payload = s.playURL(cdnPreference: cdnPreference) == nil ? "noURL" : "url"
+            let hw = s.isHardwareDecodingCompatibleVideo ? "hw" : "noHW"
+            return "q\(s.id.map(String.init) ?? "-"):\(codec)@\(s.displayFrameRate ?? "?")/\(s.resolutionLabel ?? "?")/\(payload)/\(hw)"
+        }
+        let omitted = max(allVideoStreams.count - visible.count, 0)
+        let dashSummary = visible.isEmpty ? "-" : visible.joined(separator: ",") + (omitted > 0 ? ",+\(omitted)" : "")
         let targetStreams = allVideoStreams.filter { $0.id == requestedQuality }
         let targetRates = targetStreams.compactMap { DASHStream.numericFrameRate(from: $0.frameRate) }
-        let hasTargetPayload = targetStreams.contains { $0.playURL(cdnPreference: cdnPreference) != nil }
         let isPlayable = hasPlayableMediaQuality(requestedQuality)
-        let reason: String
-        if isPlayable {
-            reason = "playable"
-        } else if hasExplicitlyUnavailableQuality(requestedQuality) {
-            reason = "notAdvertised"
-        } else if targetStreams.isEmpty {
-            reason = "noVideoStream"
-        } else if !hasTargetPayload {
-            reason = "videoURLMissing"
-        } else if targetStreams.allSatisfy({ !$0.isHardwareDecodingCompatibleVideo }) {
-            reason = "hardwareFiltered"
-        } else if !targetRates.isEmpty && targetRates.allSatisfy({ $0 < 50 }) {
-            reason = "notHighFrameRate"
-        } else if targetRates.isEmpty {
-            reason = "frameRateUnknown"
-        } else if dash?.bestAudioStream?.playURL(cdnPreference: cdnPreference) == nil {
-            reason = "audioMissing"
-        } else { reason = "codecOrPairingFiltered" }
-        let playableTitle = isPlayable ? "yes" : "no"
-        return
-            "targetAvailability target=\(requestedQuality) accept=\(accept) support=\(support) dash=\(dashSummary) playable=\(playableTitle) reason=\(reason)"
-    }
-    nonisolated private var mediaStreamQualities: Set<Int> {
-        var streamedQualities = Set((dash?.video ?? []).compactMap(\.id))
-        if durl?.contains(where: { $0.playURL != nil }) == true, let quality { streamedQualities.insert(quality) }
-        return streamedQualities
+        let reason =
+            if isPlayable { "playable" }
+            else if hasExplicitlyUnavailableQuality(requestedQuality) { "notAdvertised" }
+            else if targetStreams.isEmpty { "noVideoStream" }
+            else if !targetStreams.contains(where: { $0.playURL(cdnPreference: cdnPreference) != nil }) { "videoURLMissing" }
+            else if targetStreams.allSatisfy({ !$0.isHardwareDecodingCompatibleVideo }) { "hardwareFiltered" }
+            else if !targetRates.isEmpty && targetRates.allSatisfy({ $0 < 50 }) { "notHighFrameRate" }
+            else if targetRates.isEmpty { "frameRateUnknown" }
+            else if dash?.bestAudioStream?.playURL(cdnPreference: cdnPreference) == nil { "audioMissing" }
+            else { "codecOrPairingFiltered" }
+        let accept = qualityList(acceptQuality ?? [])
+        let support = qualityList((supportFormats ?? []).compactMap(\.quality))
+        return "targetAvailability target=\(requestedQuality) accept=\(accept) support=\(support) dash=\(dashSummary) playable=\(isPlayable ? "yes" : "no") reason=\(reason)"
     }
     nonisolated func shouldRefetchForPreferredQuality(_ quality: Int) -> Bool {
-        let playableVariants = playVariants.filter(\.isPlayable)
-        guard !playableVariants.isEmpty else { return false }
-        guard !hasPlayableMediaQuality(quality) else { return false }
+        guard playVariants.contains(where: \.isPlayable), !hasPlayableMediaQuality(quality) else { return false }
         return advertisedQualities.isEmpty || advertisedQualities.contains(quality)
     }
     nonisolated var playVariants: [PlayVariant] { playVariants(cdnPreference: .automatic) }
     nonisolated func playVariants(cdnPreference: PlaybackCDNPreference) -> [PlayVariant] {
-        playVariants(
-            cdnPreference: cdnPreference, codecPreference: VideoCodecPreference.stored(),
+        playVariants(cdnPreference: cdnPreference, codecPreference: VideoCodecPreference.stored(),
             requiresHardwareDecode: PlaybackHardwareDecodePolicy.stored(),
             prefersBackupAudioURL: PlaybackAudioURLPolicy.stored())
     }
-    nonisolated func playVariants(
-        cdnPreference: PlaybackCDNPreference, codecPreference: VideoCodecPreference,
+    nonisolated func playVariants(cdnPreference: PlaybackCDNPreference, codecPreference: VideoCodecPreference,
         requiresHardwareDecode: Bool = PlaybackHardwareDecodePolicy.defaultValue,
-        prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()
-    ) -> [PlayVariant] {
+        prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()) -> [PlayVariant] {
         let bestAudio = dash?.bestAudioStream
         let videosByQuality = Dictionary(grouping: dash?.video ?? [], by: { $0.id ?? 0 })
         let descriptions = Dictionary(uniqueKeysWithValues: zip(acceptQuality ?? [], acceptDescription ?? []))
         let supportByQuality = (supportFormats ?? []).reduce(into: [Int: PlaySupportFormat]()) { result, format in
-            guard let quality = format.quality, result[quality] == nil else { return }
-            result[quality] = format
+            if let q = format.quality, result[q] == nil { result[q] = format }
         }
         var orderedQualities = [Int]()
-        var variants: [PlayVariant] = []
-        func appendQuality(_ quality: Int?) {
-            guard let quality, !orderedQualities.contains(quality) else { return }
-            orderedQualities.append(quality)
-        }
-        func audioPlayURL(for stream: DASHStream) -> URL? {
-            stream.playURL(cdnPreference: cdnPreference, prefersBackup: prefersBackupAudioURL)
-        }
+        func appendQuality(_ q: Int?) { if let q, !orderedQualities.contains(q) { orderedQualities.append(q) } }
         supportFormats?.forEach { appendQuality($0.quality) }
-        acceptQuality?.forEach { appendQuality($0) }
+        acceptQuality?.forEach(appendQuality)
         dash?.video?.forEach { appendQuality($0.id) }
         if orderedQualities.isEmpty { appendQuality(quality) }
-        for quality in orderedQualities {
-            let support = supportByQuality[quality]
-            let videoStreams = videosByQuality[quality] ?? []
-            let streamCandidates = videoStreams.filter { stream in stream.isHardwareDecodingCompatibleVideo }
-            let stream = DashStreamDispatcher.selectBestStream(from: streamCandidates, preference: codecPreference)
-            guard let stream, let streamURL = stream.playURL(cdnPreference: cdnPreference), let bestAudio,
-                let audioURL = audioPlayURL(for: bestAudio)
+        var variants = [PlayVariant]()
+        for q in orderedQualities {
+            let support = supportByQuality[q]
+            let candidates = (videosByQuality[q] ?? []).filter(\.isHardwareDecodingCompatibleVideo)
+            guard let stream = DashStreamDispatcher.selectBestStream(from: candidates, preference: codecPreference),
+                let streamURL = stream.playURL(cdnPreference: cdnPreference), let bestAudio,
+                let audioURL = bestAudio.playURL(cdnPreference: cdnPreference, prefersBackup: prefersBackupAudioURL)
             else { continue }
+            let rawTitle = support?.title ?? descriptions[q]
             variants.append(
                 PlayVariant(
-                    quality: quality, title: support?.title ?? descriptions[quality] ?? Self.qualityTitle(quality),
-                    videoURL: streamURL, audioURL: audioURL, videoStream: stream, audioStream: bestAudio,
-                    codec: stream.codecLabel ?? support?.codecLabel, resolution: stream.resolutionLabel,
-                    frameRate: stream.frameRate, bandwidth: stream.bandwidth,
-                    isHDR: Self.isHDR(quality: quality, title: support?.title ?? descriptions[quality]),
-                    badge: support?.badge))
+                    quality: q, title: rawTitle ?? BiliVideoQuality.title(for: q), videoURL: streamURL,
+                        audioURL: audioURL,
+                    videoStream: stream, audioStream: bestAudio, codec: stream.codecLabel ?? support?.codecLabel,
+                    resolution: stream.resolutionLabel, frameRate: stream.frameRate, bandwidth: stream.bandwidth,
+                    isHDR: Self.isHDR(quality: q, title: rawTitle), badge: support?.badge))
         }
-        let shouldUseProgressiveFallback = !requiresHardwareDecode || !variants.contains(where: \.isPlayable)
-        if shouldUseProgressiveFallback, let durl, !durl.isEmpty {
-            let progressiveQuality = quality ?? orderedQualities.first ?? 0
-            let support = supportByQuality[progressiveQuality]
-            let title = support?.title ?? descriptions[progressiveQuality] ?? Self.qualityTitle(progressiveQuality)
+        if (!requiresHardwareDecode || !variants.contains(where: \.isPlayable)), let durl, !durl.isEmpty {
+            let q = quality ?? orderedQualities.first ?? 0
+            let support = supportByQuality[q]
+            let rawTitle = support?.title ?? descriptions[q]
+            let title = rawTitle ?? BiliVideoQuality.title(for: q)
             for item in durl {
                 guard let streamURL = item.playURL(cdnPreference: cdnPreference),
                     !variants.contains(where: { $0.videoURL == streamURL })
                 else { continue }
                 variants.append(
                     PlayVariant(
-                        quality: progressiveQuality, title: title, videoURL: streamURL, audioURL: nil, videoStream: nil,
-                        audioStream: nil, codec: support?.codecLabel, resolution: nil, frameRate: nil, bandwidth: nil,
-                        isHDR: Self.isHDR(
-                            quality: progressiveQuality, title: support?.title ?? descriptions[progressiveQuality]),
-                        badge: support?.badge))
+                        quality: q, title: title, videoURL: streamURL, audioURL: nil, videoStream: nil,
+                            audioStream: nil,
+                        codec: support?.codecLabel, resolution: nil, frameRate: nil, bandwidth: nil,
+                        isHDR: Self.isHDR(quality: q, title: rawTitle), badge: support?.badge))
             }
         }
-        appendAdvertisedLockedVariants(
-            orderedQualities: orderedQualities, supportByQuality: supportByQuality, descriptions: descriptions,
-            videosByQuality: videosByQuality, codecPreference: codecPreference,
-            requiresHardwareDecode: requiresHardwareDecode, into: &variants)
-        return variants
-    }
-    nonisolated func videoListenAudioVariants(
-        cdnPreference: PlaybackCDNPreference, prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()
-    ) -> [VideoListenAudioVariant] {
-        var seen = Set<String>()
-        return (dash?.audio ?? []).filter(\.isHardwareDecodingCompatibleAudio).compactMap {
-            stream -> VideoListenAudioVariant? in
-            let preference: PlaybackCDNPreference = prefersBackupAudioURL ? .backupURL : cdnPreference
-            guard let url = stream.playURL(cdnPreference: preference) else { return nil }
-            let variant = VideoListenAudioVariant(stream: stream, url: url)
-            guard seen.insert(variant.id).inserted else { return nil }
-            return variant
-        }.sorted { lhs, rhs in
-            if lhs.kind.sortRank != rhs.kind.sortRank { return lhs.kind.sortRank < rhs.kind.sortRank }
-            return (lhs.stream.bandwidth ?? 0) > (rhs.stream.bandwidth ?? 0)
-        }
-    }
-    nonisolated private func appendAdvertisedLockedVariants(
-        orderedQualities: [Int], supportByQuality: [Int: PlaySupportFormat], descriptions: [Int: String],
-        videosByQuality: [Int: [DASHStream]], codecPreference: VideoCodecPreference, requiresHardwareDecode: Bool,
-        into variants: inout [PlayVariant]
-    ) {
-        for quality in orderedQualities {
-            guard quality > 0, !variants.contains(where: { $0.quality == quality }) else { continue }
-            let support = supportByQuality[quality]
-            let advertisedStreams = videosByQuality[quality] ?? []
-            let representativeCandidates = advertisedStreams.filter { stream in
-                !requiresHardwareDecode || stream.isHardwareDecodingCompatibleVideo
-            }
-            let representativeStream = DashStreamDispatcher.selectBestStream(
-                from: representativeCandidates, preference: codecPreference)
+        for q in orderedQualities where q > 0 && !variants.contains(where: { $0.quality == q }) {
+            let support = supportByQuality[q]
+            let advertised = videosByQuality[q] ?? []
+            let rep = DashStreamDispatcher.selectBestStream(
+                from: advertised.filter { !requiresHardwareDecode || $0.isHardwareDecodingCompatibleVideo },
+                preference: codecPreference)
+            let rawTitle = support?.title ?? descriptions[q]
             variants.append(
                 PlayVariant(
-                    quality: quality, title: support?.title ?? descriptions[quality] ?? Self.qualityTitle(quality),
-                    videoURL: nil, audioURL: nil, videoStream: representativeStream, audioStream: nil,
-                    codec: representativeStream?.codecLabel ?? support?.codecLabel,
-                    resolution: representativeStream?.resolutionLabel, frameRate: representativeStream?.frameRate,
-                    bandwidth: representativeStream?.bandwidth,
-                    isHDR: Self.isHDR(quality: quality, title: support?.title ?? descriptions[quality]),
-                    badge: support?.badge, isAvailabilityPending: advertisedStreams.isEmpty))
+                    quality: q, title: rawTitle ?? BiliVideoQuality.title(for: q), videoURL: nil, audioURL: nil,
+                    videoStream: rep, audioStream: nil, codec: rep?.codecLabel ?? support?.codecLabel,
+                    resolution: rep?.resolutionLabel, frameRate: rep?.frameRate, bandwidth: rep?.bandwidth,
+                    isHDR: Self.isHDR(quality: q, title: rawTitle), badge: support?.badge,
+                    isAvailabilityPending: advertised.isEmpty))
+        }
+        return variants
+    }
+    nonisolated func videoListenAudioVariants(cdnPreference: PlaybackCDNPreference,
+        prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()) -> [VideoListenAudioVariant] {
+        var seen = Set<String>()
+        let preference: PlaybackCDNPreference = prefersBackupAudioURL ? .backupURL : cdnPreference
+        return (dash?.audio ?? []).filter(\.isHardwareDecodingCompatibleAudio).compactMap { stream in
+            guard let url = stream.playURL(cdnPreference: preference) else { return nil }
+            let variant = VideoListenAudioVariant(stream: stream, url: url)
+            return seen.insert(variant.id).inserted ? variant : nil
+        }.sorted {
+            $0.kind.sortRank != $1.kind.sortRank
+                ? $0.kind.sortRank < $1.kind.sortRank : ($0.stream.bandwidth ?? 0) > ($1.stream.bandwidth ?? 0)
         }
     }
-    nonisolated private static func qualityTitle(_ quality: Int) -> String { BiliVideoQuality.title(for: quality) }
     nonisolated private static func isHDR(quality: Int, title: String?) -> Bool {
         quality == 129 || quality == 125 || quality == 126 || title?.localizedCaseInsensitiveContains("HDR") == true
             || title?.localizedCaseInsensitiveContains("Vivid") == true || title?.contains("杜比视界") == true
     }
     nonisolated private func mergedQualities(primary: [Int]?, secondary: [Int]?) -> [Int]? {
         var result = [Int]()
-        func append(_ quality: Int) {
-            guard !result.contains(quality) else { return }
-            result.append(quality)
-        }
-        secondary?.forEach(append)
-        primary?.forEach(append)
+        for q in (secondary ?? []) + (primary ?? []) where !result.contains(q) { result.append(q) }
         return result.isEmpty ? nil : result
     }
     nonisolated private func mergedDescriptions(metadata: PlayURLData) -> [String]? {
         let primary = Dictionary(uniqueKeysWithValues: zip(acceptQuality ?? [], acceptDescription ?? []))
-        let secondary = Dictionary(
-            uniqueKeysWithValues: zip(metadata.acceptQuality ?? [], metadata.acceptDescription ?? []))
+        let secondary = Dictionary(uniqueKeysWithValues: zip(metadata.acceptQuality ?? [],
+            metadata.acceptDescription ?? []))
         guard let qualities = mergedQualities(primary: acceptQuality, secondary: metadata.acceptQuality) else {
             return acceptDescription ?? metadata.acceptDescription
         }
-        return qualities.map { primary[$0] ?? secondary[$0] ?? Self.qualityTitle($0) }
+        return qualities.map { primary[$0] ?? secondary[$0] ?? BiliVideoQuality.title(for: $0) }
     }
     nonisolated private func mergedSupportFormats(primary: [PlaySupportFormat]?, secondary: [PlaySupportFormat]?)
-        -> [PlaySupportFormat]?
-    {
+        -> [PlaySupportFormat]? {
         var result = [PlaySupportFormat]()
-        func append(_ format: PlaySupportFormat) {
-            guard let quality = format.quality, !result.contains(where: { $0.quality == quality }) else { return }
-            result.append(format)
+        for f in (secondary ?? []) + (primary ?? []) {
+            if let q = f.quality, !result.contains(where: { $0.quality == q }) { result.append(f) }
         }
-        secondary?.forEach(append)
-        primary?.forEach(append)
         return result.isEmpty ? nil : result
     }
 }
 
 nonisolated enum VideoListenAudioKind: String, Hashable, Sendable {
-    case lossless
-    case dolby
-    case aac
-    case other
+    case lossless, dolby, aac, other
     var sortRank: Int {
         switch self {
-        case .lossless: return 0
-        case .dolby: return 1
-        case .aac: return 2
-        case .other: return 3
+        case .lossless: 0
+        case .dolby: 1
+        case .aac: 2
+        case .other: 3
         }
     }
 }
@@ -1552,47 +1154,37 @@ nonisolated struct VideoListenAudioVariant: Identifiable, Hashable, Sendable {
     var kind: VideoListenAudioKind {
         if stream.isLosslessAudioCodec { return .lossless }
         if stream.isDolbyCompatibleAudioCodec { return .dolby }
-        if stream.isAACAudioCodec { return .aac }
-        return .other
+        return stream.isAACAudioCodec ? .aac : .other
     }
     var preferenceKey: String {
         let codec = stream.codecs?.lowercased() ?? "unknown"
-        if let streamID = stream.id, streamID > 0 { return "stream-\(streamID)-\(codec)" }
-        return "codec-\(codec)"
+        return (stream.id ?? 0) > 0 ? "stream-\(stream.id!)-\(codec)" : "codec-\(codec)"
     }
     var id: String { preferenceKey }
     var title: String {
         switch kind {
-        case .lossless: return stream.codecLabel ?? "无损音频"
-        case .dolby: return "杜比音频"
-        case .aac: return "AAC"
-        case .other: return stream.codecLabel ?? "音频"
+        case .lossless: stream.codecLabel ?? "无损音频"
+        case .dolby: "杜比音频"
+        case .aac: "AAC"
+        case .other: stream.codecLabel ?? "音频"
         }
     }
-    var subtitle: String {
-        [bitrateTitle, stream.codecs].compactMap { value in
-            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? nil : trimmed
-        }.joined(separator: " · ")
-    }
+    var subtitle: String { [bitrateTitle, stream.codecs].compactMap { $0?.trimmedNil }.joined(separator: " · ") }
     var systemImage: String {
         switch kind {
-        case .lossless: return "waveform.circle"
-        case .dolby: return "dot.radiowaves.left.and.right"
-        case .aac: return "waveform"
-        case .other: return "speaker.wave.2"
+        case .lossless: "waveform.circle"
+        case .dolby: "dot.radiowaves.left.and.right"
+        case .aac: "waveform"
+        case .other: "speaker.wave.2"
         }
     }
     var diagnosticSummary: String {
-        [title, bitrateTitle, stream.codecs].compactMap { value in
-            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? nil : trimmed
-        }.joined(separator: " · ")
+        [title, bitrateTitle, stream.codecs].compactMap { $0?.trimmedNil }.joined(separator: " · ")
     }
     private var bitrateTitle: String? {
-        guard let bandwidth = stream.bandwidth, bandwidth > 0 else { return nil }
-        if bandwidth >= 1_000_000 { return String(format: "%.2f Mbps", Double(bandwidth) / 1_000_000) }
-        return "\(Int((Double(bandwidth) / 1_000).rounded())) kbps"
+        guard let bw = stream.bandwidth, bw > 0 else { return nil }
+        return bw >= 1_000_000
+            ? String(format: "%.2f Mbps", Double(bw) / 1_000_000) : "\(Int((Double(bw) / 1_000).rounded())) kbps"
     }
 }
 
@@ -1608,11 +1200,10 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
     let badge: String?
     let dynamicRangeOverride: BiliVideoDynamicRange?
     let isAvailabilityPending: Bool
-    init(
-        quality: Int, title: String, videoURL: URL?, audioURL: URL?, videoStream: DASHStream?, audioStream: DASHStream?,
-        codec: String?, resolution: String?, frameRate: String?, bandwidth: Int?, isHDR: Bool, badge: String?,
-        dynamicRangeOverride: BiliVideoDynamicRange? = nil, isAvailabilityPending: Bool = false
-    ) {
+    init(quality: Int, title: String, videoURL: URL?, audioURL: URL?, videoStream: DASHStream?,
+        audioStream: DASHStream?, codec: String?, resolution: String?, frameRate: String?, bandwidth: Int?,
+        isHDR: Bool, badge: String?, dynamicRangeOverride: BiliVideoDynamicRange? = nil,
+        isAvailabilityPending: Bool = false) {
         self.quality = quality
         self.title = title
         self.videoURL = videoURL
@@ -1639,11 +1230,10 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
     nonisolated var isPlayable: Bool { videoURL != nil && isDynamicRangePlaybackCompatible }
     nonisolated var isSelectableFromQualityMenu: Bool { isPlayable || isAvailabilityPending }
     nonisolated var isHardwareDecodingCompatible: Bool {
-        guard isDynamicRangePlaybackCompatible else { return false }
-        if let videoStream {
-            guard videoStream.isHardwareDecodingCompatibleVideo else { return false }
-        } else { return false }
-        if let audioStream { guard audioStream.isHardwareDecodingCompatibleAudio else { return false } }
+        guard isDynamicRangePlaybackCompatible, let videoStream, videoStream.isHardwareDecodingCompatibleVideo else {
+            return false
+        }
+        if let audioStream, !audioStream.isHardwareDecodingCompatibleAudio { return false }
         return videoURL != nil
     }
     nonisolated private var isDynamicRangePlaybackCompatible: Bool {
@@ -1654,89 +1244,52 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
         guard isPlayable, quality == preferredQuality else { return false }
         guard [116, 74].contains(preferredQuality) else { return true }
         if let frameRate = DASHStream.numericFrameRate(from: frameRate) { return frameRate >= 50 }
-        return title.contains("高帧") || title.contains("60") || badge?.contains("高帧") == true
-            || badge?.contains("60") == true
-    }
-    nonisolated func replacingPlaybackURLs(videoURL: URL?, audioURL: URL?) -> PlayVariant {
-        PlayVariant(
-            quality: quality, title: title, videoURL: videoURL, audioURL: audioURL, videoStream: videoStream,
-            audioStream: audioStream, codec: codec, resolution: resolution, frameRate: frameRate, bandwidth: bandwidth,
-            isHDR: isHDR, badge: badge, dynamicRangeOverride: dynamicRangeOverride,
-            isAvailabilityPending: isAvailabilityPending)
+        return title.contains("高帧") || title.contains("60") || badge?.contains("高帧") == true || badge?.contains("60") == true
     }
     nonisolated var videoAspectRatio: Double? {
-        if let videoStream, let width = videoStream.width, let height = videoStream.height, width > 0, height > 0 {
-            return Double(width) / Double(height)
-        }
-        guard let resolution else { return nil }
-        let parts = resolution.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "x")
-        guard parts.count == 2, let width = Double(parts[0]), let height = Double(parts[1]), width > 0, height > 0
+        if let s = videoStream, let w = s.width, let h = s.height, w > 0, h > 0 { return Double(w) / Double(h) }
+        guard let parts = resolution?.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "x"),
+            parts.count == 2, let w = Double(parts[0]), let h = Double(parts[1]), w > 0, h > 0
         else { return nil }
-        return width / height
+        return w / h
     }
-    nonisolated var isPortraitVideo: Bool {
-        guard let videoAspectRatio else { return false }
-        return videoAspectRatio < 0.9
-    }
+    nonisolated var isPortraitVideo: Bool { (videoAspectRatio ?? 1) < 0.9 }
     nonisolated var qualityBadge: String? {
         if quality == 129 || title.localizedCaseInsensitiveContains("Vivid") { return "HDR Vivid" }
         if quality == 126 { return "杜比" }
-        if isHDR { return "HDR" }
-        if let badge, !badge.isEmpty { return badge }
-        return nil
+        return isHDR ? "HDR" : badge?.emptyToNil
     }
     nonisolated var subtitle: String {
-        var parts = [String]()
-        if let resolution { parts.append(resolution) }
-        if let frameRateLabel { parts.append(frameRateLabel) }
-        if let bitrateLabel { parts.append(bitrateLabel) }
-        if let codec { parts.append(codec) }
-        if isHDR { parts.append("HDR") }
+        var parts = [resolution, frameRateLabel, bitrateLabel, codec, isHDR ? "HDR" : nil].compactMap { $0 }
         if let badge, !badge.isEmpty, !parts.contains(badge) { parts.append(badge) }
         if !isPlayable, !isAvailabilityPending { parts.append(unavailableReason) }
         return parts.joined(separator: " · ")
     }
     nonisolated var qualityMenuTitle: String {
-        let title = BiliVideoQuality.title(for: quality)
-        guard !isPlayable, !isAvailabilityPending else { return title }
-        return "\(title)（\(unavailableReason)）"
+        let base = BiliVideoQuality.title(for: quality)
+        return (!isPlayable && !isAvailabilityPending) ? "\(base)（\(unavailableReason)）" : base
     }
     nonisolated var compactAccessoryTitle: String {
-        let normalizedTitle = title.replacingOccurrences(of: " ", with: "")
-        return BiliVideoQuality.compactTitle(for: quality, fallback: normalizedTitle)
+        BiliVideoQuality.compactTitle(for: quality, fallback: title.replacingOccurrences(of: " ", with: ""))
     }
     nonisolated private var unavailableReason: String {
-        if videoURL != nil,
-            let dynamicRangeReason = PlaybackCodecPolicy.unsupportedDynamicRangeReason(for: dynamicRange)
-        { return dynamicRangeReason }
+        if videoURL != nil, let reason = PlaybackCodecPolicy.unsupportedDynamicRangeReason(for: dynamicRange) {
+            return reason
+        }
         if let videoStream, !videoStream.isHardwareDecodingCompatibleVideo { return "当前设备暂不可播" }
         return "需要登录或权限"
     }
-    nonisolated private var playbackExperienceLabel: String? {
-        switch quality {
-        case 116, 74: return "流畅优先"
-        case 112: return "细节优先"
-        default: break
-        }
-        if let frameRate = DASHStream.numericFrameRate(from: frameRate), frameRate >= 50 { return "流畅优先" }
-        return nil
-    }
-    nonisolated private var dynamicRangeMenuLabel: String? {
-        guard let qualityBadge, !title.localizedCaseInsensitiveContains(qualityBadge) else { return nil }
-        return qualityBadge
-    }
     nonisolated private var frameRateLabel: String? {
-        if let displayFrameRate = DASHStream.displayFrameRate(from: frameRate) { return "\(displayFrameRate)fps" }
-        if [116, 74].contains(quality) { return "60fps" }
-        if title.contains("高帧") || title.contains("60") || badge?.contains("高帧") == true
-            || badge?.contains("60") == true
+        if let display = DASHStream.displayFrameRate(from: frameRate) { return "\(display)fps" }
+        if [116, 74].contains(quality) || title.contains("高帧") || title.contains("60")
+            || badge?.contains("高帧") == true || badge?.contains("60") == true
         { return "60fps" }
         return nil
     }
     nonisolated private var bitrateLabel: String? {
-        guard let bandwidth, bandwidth > 0 else { return nil }
-        if bandwidth >= 1_000_000 { return String(format: "%.1f Mbps", Double(bandwidth) / 1_000_000) }
-        return "\(Int((Double(bandwidth) / 1_000).rounded())) kbps"
+        guard let bw = bandwidth, bw > 0 else { return nil }
+        return bw >= 1_000_000
+            ? String(format: "%.1f Mbps", Double(bw) / 1_000_000) : "\(Int((Double(bw) / 1_000).rounded())) kbps"
     }
 }
 
@@ -1745,27 +1298,17 @@ nonisolated struct PlaySupportFormat: Decodable, Sendable {
     let format, newDescription, displayDescription, legacyDescription, superscript: String?
     let codecs: [String]?
     enum CodingKeys: String, CodingKey {
-        case quality, format, superscript, codecs
-        case newDescription = "new_description"
-        case displayDescription = "display_desc"
-        case legacyDescription = "description"
+        case quality, format, superscript, codecs, newDescription = "new_description"
+        case displayDescription = "display_desc", legacyDescription = "description"
     }
-    nonisolated var title: String? {
-        for value in [newDescription, legacyDescription, displayDescription] {
-            if let value, !value.isEmpty { return value }
-        }
-        return nil
-    }
-    nonisolated var badge: String? {
-        guard let superscript, !superscript.isEmpty else { return nil }
-        return superscript
-    }
+    nonisolated var title: String? { [newDescription, legacyDescription,
+        displayDescription].compactMap { $0?.emptyToNil }.first }
+    nonisolated var badge: String? { superscript?.emptyToNil }
     nonisolated var codecLabel: String? {
         guard let codecs, !codecs.isEmpty else { return nil }
         var labels = [String]()
         for codec in codecs {
-            guard let label = DASHStream.codecLabel(for: codec), !labels.contains(label) else { continue }
-            labels.append(label)
+            if let label = DASHStream.codecLabel(for: codec), !labels.contains(label) { labels.append(label) }
         }
         return labels.isEmpty ? nil : labels.joined(separator: "/")
     }
@@ -1774,46 +1317,21 @@ nonisolated struct PlaySupportFormat: Decodable, Sendable {
 nonisolated struct PlayDURL: Decodable, Sendable {
     let url: String
     let backupURL: [String]?
-    enum CodingKeys: String, CodingKey {
-        case url
-        case backupURL = "backup_url"
-    }
+    enum CodingKeys: String, CodingKey { case url, backupURL = "backup_url" }
     nonisolated var playURL: URL? { playURL(cdnPreference: .automatic) }
     nonisolated func playURL(cdnPreference: PlaybackCDNPreference) -> URL? {
-        let primary = URL(string: url)
-        let backups = backupURL?.compactMap(URL.init(string:)) ?? []
-        return cdnPreference.preferredURLs(primary: primary, backups: backups).primary
+        cdnPreference.preferredURLs(primary: URL(string: url),
+            backups: backupURL?.compactMap(URL.init(string:)) ?? []).primary
     }
 }
 
-nonisolated struct DASHInfo: Decodable, Sendable {
+nonisolated struct DASHInfo: Sendable {
     let duration: Int?
     let video, audio: [DASHStream]?
-    enum CodingKeys: String, CodingKey { case duration, video, audio, dolby, flac }
-    enum NestedMediaCodingKeys: String, CodingKey { case audio, video }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        duration = container.decodeLossyIntIfPresent(forKey: .duration)
-        let dolbyContainer = try? container.nestedContainer(keyedBy: NestedMediaCodingKeys.self, forKey: .dolby)
-        video = Self.mergedStreams(
-            primary: try container.decodeIfPresent([DASHStream].self, forKey: .video),
-            secondary: try dolbyContainer?.decodeIfPresent([DASHStream].self, forKey: .video))
-        let flacAudio = try (try? container.nestedContainer(keyedBy: NestedMediaCodingKeys.self, forKey: .flac))?
-            .decodeIfPresent(DASHStream.self, forKey: .audio)
-        let dolbyAudio = try dolbyContainer?.decodeIfPresent([DASHStream].self, forKey: .audio)
-        audio = Self.mergedStreams(
-            primary: (flacAudio.map { [$0] } ?? []) + (dolbyAudio ?? []),
-            secondary: try container.decodeIfPresent([DASHStream].self, forKey: .audio))
-    }
-    init(duration: Int?, video: [DASHStream]?, audio: [DASHStream]?) {
-        self.duration = duration
-        self.video = video
-        self.audio = audio
-    }
     nonisolated var bestAudioStream: DASHStream? {
-        audio?.filter(\.isHardwareDecodingCompatibleAudio).sorted { lhs, rhs in
-            if lhs.audioPlaybackRank != rhs.audioPlaybackRank { return lhs.audioPlaybackRank < rhs.audioPlaybackRank }
-            return (lhs.bandwidth ?? 0) > (rhs.bandwidth ?? 0)
+        audio?.filter(\.isHardwareDecodingCompatibleAudio).sorted {
+            $0.audioPlaybackRank != $1.audioPlaybackRank
+                ? $0.audioPlaybackRank < $1.audioPlaybackRank : ($0.bandwidth ?? 0) > ($1.bandwidth ?? 0)
         }.first
     }
     nonisolated func mergingStreams(from other: DASHInfo?) -> DASHInfo {
@@ -1821,19 +1339,31 @@ nonisolated struct DASHInfo: Decodable, Sendable {
             duration: duration ?? other?.duration, video: Self.mergedStreams(primary: video, secondary: other?.video),
             audio: Self.mergedStreams(primary: audio, secondary: other?.audio))
     }
-    nonisolated private static func mergedStreams(primary: [DASHStream]?, secondary: [DASHStream]?) -> [DASHStream]? {
+    nonisolated fileprivate static func mergedStreams(primary: [DASHStream]?,
+        secondary: [DASHStream]?) -> [DASHStream]? {
         var result = primary ?? []
-        let existingKeys = Set(result.map(Self.streamKey))
-        var seenKeys = existingKeys
-        for stream in secondary ?? [] {
-            let key = Self.streamKey(stream)
-            guard seenKeys.insert(key).inserted else { continue }
-            result.append(stream)
-        }
+        var seen = Set(result.map(streamKey))
+        for stream in secondary ?? [] where seen.insert(streamKey(stream)).inserted { result.append(stream) }
         return result.isEmpty ? nil : result
     }
-    nonisolated private static func streamKey(_ stream: DASHStream) -> String {
-        [String(stream.id ?? 0), stream.codecs ?? "", stream.mimeType ?? "", stream.baseURL].joined(separator: "|")
+    nonisolated private static func streamKey(_ s: DASHStream) -> String {
+        "\(s.id ?? 0)|\(s.codecs ?? "")|\(s.mimeType ?? "")|\(s.baseURL)"
+    }
+}
+
+nonisolated extension DASHInfo: Decodable {
+    enum CodingKeys: String, CodingKey { case duration, video, audio, dolby, flac }
+    enum NestedMediaCodingKeys: String, CodingKey { case audio, video }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        duration = c.lossyInt(.duration)
+        let dolby = try? c.nestedContainer(keyedBy: NestedMediaCodingKeys.self, forKey: .dolby)
+        video = Self.mergedStreams(primary: try c.opt(.video), secondary: try dolby?.opt(.video))
+        let flacAudio: DASHStream? = try (try? c.nestedContainer(keyedBy: NestedMediaCodingKeys.self,
+            forKey: .flac))?.opt(.audio)
+        let dolbyAudio: [DASHStream]? = try dolby?.opt(.audio)
+        audio = Self.mergedStreams(primary: (flacAudio.map { [$0] } ?? []) + (dolbyAudio ?? []),
+            secondary: try c.opt(.audio))
     }
 }
 
@@ -1847,147 +1377,92 @@ nonisolated struct DASHStream: Decodable, Hashable, Sendable {
     let frameRate, mimeType: String?
     let segmentBase: DASHSegmentBase?
     enum CodingKeys: String, CodingKey {
-        case id, bandwidth, codecs, codecid, width, height
-        case mimeType = "mimeType"
-        case mimeTypeAlt = "mime_type"
-        case baseURL = "baseUrl"
-        case baseURLAlt = "base_url"
-        case backupURL = "backupUrl"
-        case backupURLAlt = "backup_url"
-        case frameRate
-        case frameRateAlt = "frame_rate"
-        case segmentBase = "SegmentBase"
-        case segmentBaseAlt = "segment_base"
+        case id, bandwidth, codecs, codecid, width, height, mimeType, frameRate, mimeTypeAlt = "mime_type"
+        case baseURL = "baseUrl", baseURLAlt = "base_url", backupURL = "backupUrl", backupURLAlt = "backup_url"
+        case frameRateAlt = "frame_rate", segmentBase = "SegmentBase", segmentBaseAlt = "segment_base"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id)
-        baseURL =
-            try container.decodeIfPresent(String.self, forKey: .baseURL) ?? container.decodeIfPresent(
-                String.self, forKey: .baseURLAlt) ?? ""
-        backupURL =
-            try container.decodeIfPresent([String].self, forKey: .backupURL)
-            ?? container.decodeIfPresent([String].self, forKey: .backupURLAlt)
-        bandwidth = container.decodeLossyIntIfPresent(forKey: .bandwidth)
-        codecs = try container.decodeIfPresent(String.self, forKey: .codecs)
-        codecid = container.decodeLossyIntIfPresent(forKey: .codecid)
-        width = container.decodeLossyIntIfPresent(forKey: .width)
-        height = container.decodeLossyIntIfPresent(forKey: .height)
-        frameRate =
-            container.decodeLossyStringIfPresent(forKey: .frameRate)
-            ?? container.decodeLossyStringIfPresent(forKey: .frameRateAlt)
-        mimeType =
-            container.decodeLossyStringIfPresent(forKey: .mimeType)
-            ?? container.decodeLossyStringIfPresent(forKey: .mimeTypeAlt)
-        segmentBase =
-            try container.decodeIfPresent(DASHSegmentBase.self, forKey: .segmentBase)
-            ?? container.decodeIfPresent(DASHSegmentBase.self, forKey: .segmentBaseAlt)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id)
+        baseURL = try c.firstOpt(.baseURL, .baseURLAlt) ?? ""
+        backupURL = try c.firstOpt(.backupURL, .backupURLAlt)
+        bandwidth = c.lossyInt(.bandwidth)
+        codecs = try c.opt(.codecs)
+        codecid = c.lossyInt(.codecid)
+        width = c.lossyInt(.width)
+        height = c.lossyInt(.height)
+        frameRate = c.lossyStr(.frameRate, .frameRateAlt)
+        mimeType = c.lossyStr(.mimeType, .mimeTypeAlt)
+        segmentBase = try c.firstOpt(.segmentBase, .segmentBaseAlt)
     }
     nonisolated var playURL: URL? { playURL(cdnPreference: .automatic) }
     nonisolated func playURL(cdnPreference: PlaybackCDNPreference) -> URL? {
-        let primary = URL(string: baseURL)
-        return cdnPreference.preferredURLs(primary: primary, backups: backupPlayURLs).primary
+        cdnPreference.preferredURLs(primary: URL(string: baseURL), backups: backupPlayURLs).primary
     }
     nonisolated func playURL(cdnPreference: PlaybackCDNPreference, prefersBackup: Bool) -> URL? {
-        let preference: PlaybackCDNPreference = prefersBackup ? .backupURL : cdnPreference
-        return playURL(cdnPreference: preference)
+        playURL(cdnPreference: prefersBackup ? .backupURL : cdnPreference)
     }
     nonisolated var backupPlayURLs: [URL] { backupURL?.compactMap(URL.init(string:)) ?? [] }
     nonisolated func backupPlayURLs(cdnPreference: PlaybackCDNPreference) -> [URL] {
-        let primary = URL(string: baseURL)
-        return cdnPreference.preferredURLs(primary: primary, backups: backupPlayURLs).backups
+        cdnPreference.preferredURLs(primary: URL(string: baseURL), backups: backupPlayURLs).backups
     }
     nonisolated func backupPlayURLs(cdnPreference: PlaybackCDNPreference, prefersBackup: Bool) -> [URL] {
-        let preference: PlaybackCDNPreference = prefersBackup ? .backupURL : cdnPreference
-        return backupPlayURLs(cdnPreference: preference)
+        backupPlayURLs(cdnPreference: prefersBackup ? .backupURL : cdnPreference)
     }
     nonisolated func playbackURLCandidates(cdnPreference: PlaybackCDNPreference) -> [URL] {
         let primary = URL(string: baseURL)
         let preferred = cdnPreference.preferredURLs(primary: primary, backups: backupPlayURLs)
-        return Self.removingDuplicateURLs(
-            [preferred.primary].compactMap { $0 } + preferred.backups + [primary].compactMap { $0 } + backupPlayURLs)
+        return (
+            [preferred.primary].compactMap { $0 } + preferred.backups + [primary].compactMap { $0 } + backupPlayURLs
+        )
+            .removingDuplicates()
     }
     nonisolated func fallbackPlayURLs(cdnPreference: PlaybackCDNPreference, selectedURL: URL?) -> [URL] {
         playbackURLCandidates(cdnPreference: cdnPreference).filter { $0 != selectedURL }
     }
-    nonisolated private static func removingDuplicateURLs(_ urls: [URL]) -> [URL] {
-        var seen = Set<String>()
-        return urls.filter { seen.insert($0.absoluteString).inserted }
-    }
     nonisolated var codecLabel: String? { Self.codecLabel(for: codecs, codecid: codecid) }
     nonisolated var isHEVCVideoCodec: Bool {
-        if let codecs, !codecs.isEmpty {
-            let lowered = codecs.lowercased()
-            return lowered.contains("hvc1") || lowered.contains("hev1") || lowered.contains("dvh1")
-                || lowered.contains("dvhe")
-        }
-        return codecid == 12
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return codecid == 12 }
+        return lowered.contains("hvc1") || lowered.contains("hev1") || lowered.contains("dvh1") || lowered.contains("dvhe")
     }
     nonisolated var isDolbyVisionVideoCodec: Bool {
-        guard let codecs, !codecs.isEmpty else { return false }
-        let lowered = codecs.lowercased()
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return false }
         return lowered.contains("dvh1") || lowered.contains("dvhe")
     }
     nonisolated var isAVCVideoCodec: Bool {
-        if let codecs, !codecs.isEmpty {
-            let lowered = codecs.lowercased()
-            return lowered.contains("avc1") || lowered.contains("avc3")
-        }
-        return codecid == 7
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return codecid == 7 }
+        return lowered.contains("avc1") || lowered.contains("avc3")
     }
     nonisolated var isAV1VideoCodec: Bool {
-        if let codecs, !codecs.isEmpty { return codecs.lowercased().contains("av01") }
-        return codecid == 13
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return codecid == 13 }
+        return lowered.contains("av01")
     }
-    nonisolated var isAACAudioCodec: Bool {
-        guard let codecs, !codecs.isEmpty else {
-            // Bilibili occasionally omits audio codec metadata on DASH audio
-            // tracks that are still mp4a in practice; keep those eligible so
-            // the HLS bridge can advertise the conservative AAC default.
-            return true
-        }
-        return codecs.lowercased().contains("mp4a")
-    }
+    nonisolated var isAACAudioCodec: Bool { codecs?.emptyToNil?.lowercased().contains("mp4a") ?? true }
     nonisolated var isDolbyCompatibleAudioCodec: Bool {
-        guard let codecs, !codecs.isEmpty else { return false }
-        let lowered = codecs.lowercased()
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return false }
         return lowered.contains("ec-3") || lowered.contains("ac-3")
     }
     nonisolated var isLosslessAudioCodec: Bool {
-        guard let codecs, !codecs.isEmpty else { return false }
-        let lowered = codecs.lowercased()
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return false }
         return lowered.contains("flac") || lowered.contains("alac")
     }
     nonisolated var audioPlaybackRank: Int {
         if isAACAudioCodec { return 0 }
         if isDolbyCompatibleAudioCodec { return 1 }
-        if isLosslessAudioCodec { return 2 }
-        return 3
+        return isLosslessAudioCodec ? 2 : 3
     }
     nonisolated static func codecLabel(for codecs: String?, codecid: Int? = nil) -> String? {
         if let codecs, !codecs.isEmpty {
-            if codecs.localizedCaseInsensitiveContains("dvh1") || codecs.localizedCaseInsensitiveContains("dvhe") {
-                return "Dolby Vision"
+            let mappings: [([String], String)] = [(["dvh1", "dvhe"], "Dolby Vision"), (["hev", "hvc"], "HEVC"),
+                (["av01"], "AV1"), (["avc"], "AVC"), (["mp4a"], "AAC"), (["ec-3", "ac-3"], "Dolby Audio"),
+                (["flac"], "FLAC"), (["alac"], "ALAC")]
+            for (tokens, label) in mappings where tokens.contains(where: { codecs.localizedCaseInsensitiveContains(
+                $0) }) {
+                return label
             }
-            if codecs.localizedCaseInsensitiveContains("hev") || codecs.localizedCaseInsensitiveContains("hvc") {
-                return "HEVC"
-            }
-            if codecs.localizedCaseInsensitiveContains("av01") { return "AV1" }
-            if codecs.localizedCaseInsensitiveContains("avc") { return "AVC" }
-            if codecs.localizedCaseInsensitiveContains("mp4a") { return "AAC" }
-            if codecs.localizedCaseInsensitiveContains("ec-3") || codecs.localizedCaseInsensitiveContains("ac-3") {
-                return "Dolby Audio"
-            }
-            if codecs.localizedCaseInsensitiveContains("flac") { return "FLAC" }
-            if codecs.localizedCaseInsensitiveContains("alac") { return "ALAC" }
             return codecs
         }
-        switch codecid {
-        case 7: return "AVC"
-        case 12: return "HEVC"
-        case 13: return "AV1"
-        default: return nil
-        }
+        return [7: "AVC", 12: "HEVC", 13: "AV1"][codecid ?? 0]
     }
     nonisolated var resolutionLabel: String? {
         guard let width, let height, width > 0, height > 0 else { return nil }
@@ -2002,91 +1477,39 @@ nonisolated struct DASHStream: Decodable, Hashable, Sendable {
         if isAV1VideoCodec { return PlaybackCodecPolicy.canDecodeAV1 }
         if isHEVCVideoCodec { return PlaybackCodecPolicy.canDecodeHEVC }
         if PlaybackCodecPolicy.requiresHEVCPlayback, !PlaybackCodecPolicy.allowsNonHEVCHardwareFallback { return false }
-        if let codecs, !codecs.isEmpty {
-            let lowered = codecs.lowercased()
-            return lowered.contains("avc1") || lowered.contains("avc3") || lowered.contains("dvh1")
-                || lowered.contains("dvhe")
-        }
-        switch codecid {
-        case 7: return true
-        default: return false
-        }
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return codecid == 7 }
+        return lowered.contains("avc1") || lowered.contains("avc3") || lowered.contains("dvh1") || lowered.contains("dvhe")
     }
     nonisolated var isHardwareDecodingCompatibleAudio: Bool {
         if PlaybackCodecPolicy.requiresAACAudioPlayback {
             return isAACAudioCodec || isDolbyCompatibleAudioCodec || isLosslessAudioCodec
         }
-        if let codecs, !codecs.isEmpty {
-            let lowered = codecs.lowercased()
-            return lowered.contains("mp4a") || lowered.contains("alac") || lowered.contains("ac-3")
-                || lowered.contains("ec-3") || lowered.contains("opus")
-        }
-        return true
+        guard let lowered = codecs?.emptyToNil?.lowercased() else { return true }
+        return ["mp4a", "alac", "ac-3", "ec-3", "opus"].contains { lowered.contains($0) }
     }
     nonisolated static func displayFrameRate(from rawValue: String?) -> String? {
-        guard let value = numericFrameRate(from: rawValue) else {
-            guard let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-                return nil
-            }
-            return trimmed
-        }
-        return formatFrameRate(value)
+        guard let value = numericFrameRate(from: rawValue) else { return rawValue?.trimmedNil }
+        let rounded = value.rounded()
+        return abs(rounded - value) < 0.05 ? String(Int(rounded)) : String(format: "%.1f", value)
     }
     nonisolated static func numericFrameRate(from rawValue: String?) -> Double? {
-        guard let rawValue else { return nil }
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard let trimmed = rawValue?.trimmedNil else { return nil }
         if let value = Double(trimmed) { return value }
         let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
-        if parts.count == 2, let numerator = Double(parts[0]), let denominator = Double(parts[1]), denominator != 0 {
-            return numerator / denominator
-        }
-        return nil
-    }
-    nonisolated static func preferPlayable(_ lhs: DASHStream, _ rhs: DASHStream) -> Bool {
-        if lhs.isHardwareDecodingCompatibleVideo != rhs.isHardwareDecodingCompatibleVideo {
-            return lhs.isHardwareDecodingCompatibleVideo && !rhs.isHardwareDecodingCompatibleVideo
-        }
-        return codecRank(lhs) != codecRank(rhs)
-            ? codecRank(lhs) > codecRank(rhs) : (lhs.bandwidth ?? 0) > (rhs.bandwidth ?? 0)
-    }
-    nonisolated private static func codecRank(_ stream: DASHStream) -> Int {
-        if let codecs = stream.codecs?.lowercased() {
-            if codecs.contains("av01") { return 1 }
-            if codecs.contains("dvh1") || codecs.contains("dvhe") { return 5 }
-            if codecs.contains("hvc1") || codecs.contains("hev1") { return 4 }
-            if codecs.contains("avc1") || codecs.contains("avc3") { return 3 }
-        }
-        switch stream.codecid {
-        case 13: return 1
-        case 12: return 4
-        case 7: return 3
-        default: return 0
-        }
-    }
-    nonisolated private static func formatFrameRate(_ value: Double) -> String {
-        let roundedValue = value.rounded()
-        if abs(roundedValue - value) < 0.05 { return String(Int(roundedValue)) }
-        return String(format: "%.1f", value)
+        guard parts.count == 2, let num = Double(parts[0]), let den = Double(parts[1]), den != 0 else { return nil }
+        return num / den
     }
 }
 
 nonisolated struct DASHSegmentBase: Decodable, Hashable, Sendable {
     let initialization, indexRange: String?
     enum CodingKeys: String, CodingKey {
-        case initialization
-        case initializationAlt = "Initialization"
-        case indexRange = "indexRange"
-        case indexRangeAlt = "index_range"
+        case initialization, indexRange, initializationAlt = "Initialization", indexRangeAlt = "index_range"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        initialization =
-            container.decodeLossyStringIfPresent(forKey: .initialization)
-            ?? container.decodeLossyStringIfPresent(forKey: .initializationAlt)
-        indexRange =
-            container.decodeLossyStringIfPresent(forKey: .indexRange)
-            ?? container.decodeLossyStringIfPresent(forKey: .indexRangeAlt)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        initialization = c.lossyStr(.initialization, .initializationAlt)
+        indexRange = c.lossyStr(.indexRange, .indexRangeAlt)
     }
     nonisolated var initializationByteRange: HTTPByteRange? { HTTPByteRange(rawValue: initialization) }
     nonisolated var indexByteRange: HTTPByteRange? { HTTPByteRange(rawValue: indexRange) }
@@ -2100,38 +1523,31 @@ nonisolated struct HTTPByteRange: Hashable, Sendable {
         self.endInclusive = endInclusive
     }
     nonisolated init?(httpHeaderValue: String?) {
-        guard let httpHeaderValue else { return nil }
-        let normalizedValue = httpHeaderValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalizedValue.hasPrefix("bytes=") else { return nil }
-        let payload = String(normalizedValue.dropFirst("bytes=".count))
+        guard let normalized = httpHeaderValue?.trimmedNil?.lowercased(), normalized.hasPrefix("bytes=") else {
+            return nil
+        }
+        let payload = String(normalized.dropFirst("bytes=".count))
         if let range = HTTPByteRange(rawValue: payload) {
             self = range
             return
         }
-        let parts = payload.trimmingCharacters(in: .whitespacesAndNewlines).split(
-            separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let parts = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2 else { return nil }
         if parts[0].isEmpty, let suffixLength = Int64(parts[1]), suffixLength > 0 {
-            start = -suffixLength
-            endInclusive = -1
-            return
-        }
-        if parts[1].isEmpty, let start = Int64(parts[0]), start >= 0 {
-            self.start = start
-            endInclusive = Int64.max
-            return
-        }
-        return nil
+            self.init(start: -suffixLength, endInclusive: -1)
+        } else if parts[1].isEmpty, let start = Int64(parts[0]), start >= 0 {
+            self.init(start: start, endInclusive: .max)
+        } else { return nil }
     }
     nonisolated init?(rawValue: String?) {
         guard let rawValue else { return nil }
-        let parts = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).split(
-            separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let parts = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2, let start = Int64(parts[0]), let end = Int64(parts[1]), start >= 0, end >= start else {
             return nil
         }
-        self.start = start
-        self.endInclusive = end
+        self.init(start: start, endInclusive: end)
     }
     nonisolated func clamped(toLength length: Int64) -> HTTPByteRange? {
         guard length > 0 else { return nil }
@@ -2139,9 +1555,8 @@ nonisolated struct HTTPByteRange: Hashable, Sendable {
             let suffixLength = min(-start, length)
             return HTTPByteRange(start: length - suffixLength, endInclusive: length - 1)
         }
-        let lowerBound = min(max(start, 0), length - 1)
-        let upperBound = min(max(endInclusive, lowerBound), length - 1)
-        return HTTPByteRange(start: lowerBound, endInclusive: upperBound)
+        let lower = min(max(start, 0), length - 1)
+        return HTTPByteRange(start: lower, endInclusive: min(max(endInclusive, lower), length - 1))
     }
 }
 
@@ -2150,9 +1565,8 @@ nonisolated struct CommentSubjectControl: Equatable, Hashable, Sendable {
     let inputDisable: Bool
     let rootText, title: String?
     let count: Int?
-    init(
-        upMid: Int? = nil, inputDisable: Bool = false, rootText: String? = nil, title: String? = nil, count: Int? = nil
-    ) {
+    init(upMid: Int? = nil, inputDisable: Bool = false, rootText: String? = nil, title: String? = nil,
+        count: Int? = nil) {
         self.upMid = upMid
         self.inputDisable = inputDisable
         self.rootText = rootText
@@ -2164,24 +1578,18 @@ nonisolated struct CommentSubjectControl: Equatable, Hashable, Sendable {
 private nonisolated struct CommentWebControlPayload: Decodable, Sendable {
     let inputDisable: Bool?
     let rootInputText: String?
-    enum CodingKeys: String, CodingKey {
-        case inputDisable = "input_disable"
-        case rootInputText = "root_input_text"
-    }
+    enum CodingKeys: String, CodingKey { case inputDisable = "input_disable", rootInputText = "root_input_text" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        inputDisable = container.decodeLossyBoolIfPresent(forKey: .inputDisable)
-        rootInputText = container.decodeLossyStringIfPresent(forKey: .rootInputText)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        inputDisable = c.lossyBool(.inputDisable)
+        rootInputText = c.lossyStr(.rootInputText)
     }
 }
 
 private nonisolated struct CommentWebUpperPayload: Decodable, Sendable {
     let mid: Int?
     enum CodingKeys: String, CodingKey { case mid }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid)
-    }
+    init(from decoder: Decoder) throws { mid = try decoder.container(keyedBy: CodingKeys.self).lossyInt(.mid) }
 }
 
 nonisolated struct CommentFoldCard: Equatable, Hashable, Sendable {
@@ -2198,14 +1606,11 @@ nonisolated struct CommentPage: Decodable, Sendable {
     let subjectControl: CommentSubjectControl?
     let foldCard: CommentFoldCard?
     enum CodingKeys: String, CodingKey {
-        case replies, root, cursor, page, control, upper
-        case topReplies = "top_replies"
+        case replies, root, cursor, page, control, upper, topReplies = "top_replies"
     }
-    init(
-        replies: [Comment]?, topReplies: [Comment]?, root: Comment? = nil, cursor: CommentCursor?,
+    init(replies: [Comment]?, topReplies: [Comment]?, root: Comment? = nil, cursor: CommentCursor?,
         page: CommentReplyPagination? = nil, subjectControl: CommentSubjectControl? = nil,
-        foldCard: CommentFoldCard? = nil
-    ) {
+        foldCard: CommentFoldCard? = nil) {
         self.replies = replies
         self.topReplies = topReplies
         self.root = root
@@ -2215,114 +1620,82 @@ nonisolated struct CommentPage: Decodable, Sendable {
         self.foldCard = foldCard
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        replies = try container.decodeIfPresent([Comment].self, forKey: .replies)
-        topReplies = try container.decodeIfPresent([Comment].self, forKey: .topReplies)?.map { $0.markingPinned() }
-        root = try container.decodeIfPresent(Comment.self, forKey: .root)
-        cursor = try container.decodeIfPresent(CommentCursor.self, forKey: .cursor)
-        page = try container.decodeIfPresent(CommentReplyPagination.self, forKey: .page)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        replies = try c.opt(.replies)
+        topReplies = (try c.opt(.topReplies) as [Comment]?)?.map { $0.markingPinned() }
+        root = try c.opt(.root)
+        cursor = try c.opt(.cursor)
+        page = try c.opt(.page)
         foldCard = nil
-        let webControl = try? container.decodeIfPresent(CommentWebControlPayload.self, forKey: .control)
-        let webUpper = try? container.decodeIfPresent(CommentWebUpperPayload.self, forKey: .upper)
-        if webControl != nil || webUpper != nil {
-            let trimmedRootText = webControl?.rootInputText?.trimmingCharacters(in: .whitespacesAndNewlines)
-            subjectControl = CommentSubjectControl(
-                upMid: webUpper?.mid, inputDisable: webControl?.inputDisable ?? false,
-                rootText: trimmedRootText?.isEmpty == false ? trimmedRootText : nil, title: nil, count: page?.count)
-        } else { subjectControl = nil }
+        let webControl: CommentWebControlPayload? = c.soft(.control)
+        let webUpper: CommentWebUpperPayload? = c.soft(.upper)
+        subjectControl = (webControl != nil || webUpper != nil)
+            ? CommentSubjectControl(upMid: webUpper?.mid, inputDisable: webControl?.inputDisable ?? false,
+                rootText: webControl?.rootInputText?.trimmedNil, title: nil, count: page?.count) : nil
     }
-}
-
-// Reply pagination describes server-visible replies, independently of local filtering
-// and the parent comment's potentially stale reply count.
-nonisolated struct CommentReplyPagination: Decodable, Sendable {
-    let num, size, count: Int?
-}
-
-extension CommentPage {
     nonisolated func hasMoreReplyPages(requestedPage: Int) -> Bool {
         let receivedCount = replies?.count ?? 0
         guard receivedCount > 0 else { return false }
-        if let page, let size = page.size, let num = page.num, let count = page.count, size > 0, num > 0, count >= 0 {
-            let pageCount = count / size + (count % size == 0 ? 0 : 1)
-            return max(requestedPage, num) < pageCount
+        if let p = page, let size = p.size, let num = p.num, let count = p.count, size > 0, num > 0, count >= 0 {
+            return max(requestedPage, num) < (count + size - 1) / size
         }
-        // The reply endpoint requests 20 replies. Without page metadata, a short
-        // page is terminal; don't infer remaining pages from the parent count.
         return receivedCount >= 20
     }
 }
 
+nonisolated struct CommentReplyPagination: Decodable, Sendable {
+    let num, size, count: Int?
+}
+
 nonisolated enum CommentThreadPaginationPolicy {
-    static func hasMoreReplies(
-        page: CommentPage, requestedPage: Int, requestOffset: String?, reset: Bool, existingCount: Int, mergedCount: Int
-    ) -> Bool {
-        let rawCount = page.replies?.count ?? 0
-        guard rawCount > 0 else { return false }
-        if !reset, mergedCount <= existingCount { return false }
+    static func hasMoreReplies(page: CommentPage, requestedPage: Int, requestOffset: String?, reset: Bool,
+        existingCount: Int, mergedCount: Int) -> Bool {
+        guard (page.replies?.count ?? 0) > 0, reset || mergedCount > existingCount else { return false }
         if let serverTotal = page.root?.replyCount, serverTotal >= 0, mergedCount >= serverTotal { return false }
         if let cursor = page.cursor {
-            if cursor.isEnd == true { return false }
-            guard let nextOffset = cursor.effectiveNext, !nextOffset.isEmpty else { return false }
-            if !reset, let requestOffset, !requestOffset.isEmpty, nextOffset == requestOffset { return false }
-            return true
+            guard cursor.isEnd != true, let nextOffset = cursor.effectiveNext, !nextOffset.isEmpty else { return false }
+            return reset || requestOffset?.emptyToNil != nextOffset
         }
         return page.hasMoreReplyPages(requestedPage: requestedPage)
     }
-    static func hasMoreDialogReplies(
-        page: CommentPage, requestOffset: String?, reset: Bool, existingCount: Int, mergedCount: Int
-    ) -> Bool {
-        let rawCount = page.replies?.count ?? 0
-        guard rawCount > 0 else { return false }
-        if !reset, mergedCount <= existingCount { return false }
-        guard let cursor = page.cursor, cursor.isEnd == false, let nextOffset = cursor.effectiveNext,
-            !nextOffset.isEmpty
+    static func hasMoreDialogReplies(page: CommentPage, requestOffset: String?, reset: Bool, existingCount: Int,
+        mergedCount: Int) -> Bool {
+        guard (page.replies?.count ?? 0) > 0, reset || mergedCount > existingCount,
+            let cursor = page.cursor, cursor.isEnd == false, let nextOffset = cursor.effectiveNext, !nextOffset.isEmpty
         else { return false }
-        if !reset, let requestOffset, !requestOffset.isEmpty, nextOffset == requestOffset { return false }
-        return true
+        return reset || requestOffset?.emptyToNil != nextOffset
     }
 }
 
 nonisolated struct CommentCursor: Decodable, Sendable {
     let next, nextOffset: String?
     let isEnd: Bool?
-    var effectiveNext: String? { Self.nonEmpty(nextOffset) ?? Self.nonEmpty(next) }
+    var effectiveNext: String? { nextOffset?.trimmedNil ?? next?.trimmedNil }
     enum CodingKeys: String, CodingKey {
-        case next
-        case nextOffset = "next_offset"
-        case isEnd = "is_end"
-        case paginationReply = "pagination_reply"
+        case next, nextOffset = "next_offset", isEnd = "is_end", paginationReply = "pagination_reply"
     }
     init(next: String?, nextOffset: String?, isEnd: Bool?) {
-        self.next = Self.nonEmpty(next)
-        self.nextOffset = Self.nonEmpty(nextOffset)
+        self.next = next?.trimmedNil
+        self.nextOffset = nextOffset?.trimmedNil
         self.isEnd = isEnd
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        next = container.decodeLossyStringIfPresent(forKey: .next)
-        let nestedPagination = try? container.decodeIfPresent(
-            CommentCursorPaginationReply.self, forKey: .paginationReply)
-        nextOffset = container.decodeLossyStringIfPresent(forKey: .nextOffset) ?? nestedPagination?.nextOffset
-        isEnd = container.decodeLossyBoolIfPresent(forKey: .isEnd) ?? nestedPagination?.isEnd
-    }
-    private static func nonEmpty(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        next = c.lossyStr(.next)
+        let nested: CommentCursorPaginationReply? = c.soft(.paginationReply)
+        nextOffset = c.lossyStr(.nextOffset) ?? nested?.nextOffset
+        isEnd = c.lossyBool(.isEnd) ?? nested?.isEnd
     }
 }
 
 nonisolated private struct CommentCursorPaginationReply: Decodable, Sendable {
     let nextOffset: String?
     let isEnd: Bool?
-    enum CodingKeys: String, CodingKey {
-        case nextOffset = "next_offset"
-        case isEnd = "is_end"
-    }
+    enum CodingKeys: String, CodingKey { case nextOffset = "next_offset", isEnd = "is_end" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        nextOffset = container.decodeLossyStringIfPresent(forKey: .nextOffset)
-        isEnd = container.decodeLossyBoolIfPresent(forKey: .isEnd)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        nextOffset = c.lossyStr(.nextOffset)
+        isEnd = c.lossyBool(.isEnd)
     }
 }
 
@@ -2337,10 +1710,10 @@ nonisolated struct CommentTopic: Decodable, Equatable, Hashable, Sendable {
         self.id = id
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
         title = ""
-        link = container.decodeLossyStringIfPresent(forKey: .link)
-        id = container.decodeLossyIntIfPresent(forKey: .id)
+        link = c.lossyStr(.link)
+        id = c.lossyInt(.id)
     }
 }
 
@@ -2355,74 +1728,59 @@ nonisolated struct CommentVoteRef: Decodable, Equatable, Hashable, Sendable {
         self.count = count
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decodeLossyIntIfPresent(forKey: .id) ?? 0
-        title = container.decodeLossyStringIfPresent(forKey: .title) ?? ""
-        count = container.decodeLossyIntIfPresent(forKey: .count)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.id) ?? 0
+        title = c.lossyStr(.title) ?? ""
+        count = c.lossyInt(.count)
     }
 }
 
 nonisolated struct CommentRichNote: Decodable, Equatable, Hashable, Sendable {
     let summary, clickURL: String?
     let opusID: Int?
-    enum CodingKeys: String, CodingKey {
-        case summary
-        case clickURL = "click_url"
-        case opusID = "opus_id"
-    }
+    enum CodingKeys: String, CodingKey { case summary, clickURL = "click_url", opusID = "opus_id" }
     init(summary: String? = nil, clickURL: String? = nil, opusID: Int? = nil) {
         self.summary = summary
         self.clickURL = clickURL
         self.opusID = opusID
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        summary = container.decodeLossyStringIfPresent(forKey: .summary)
-        clickURL = container.decodeLossyStringIfPresent(forKey: .clickURL)
-        opusID = container.decodeLossyIntIfPresent(forKey: .opusID)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        summary = c.lossyStr(.summary)
+        clickURL = c.lossyStr(.clickURL)
+        opusID = c.lossyInt(.opusID)
     }
     var resolvedURL: URL? {
-        if let raw = clickURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-            let url = URL(string: raw.normalizedBiliURL()) ?? URL(string: raw)
-        { return url }
-        if let opusID, opusID > 0 { return URL(string: "https://www.bilibili.com/opus/\(opusID)") }
-        return nil
+        if let raw = clickURL?.trimmedNil, let url = URL(string: raw.normalizedBiliURL()) ?? URL(string: raw) {
+            return url
+        }
+        return (opusID ?? 0) > 0 ? URL(string: "https://www.bilibili.com/opus/\(opusID!)") : nil
     }
 }
 
 nonisolated struct CommentCardLabel: Decodable, Equatable, Hashable, Sendable {
     let textContent: String
     let jumpURL: String?
-    enum CodingKeys: String, CodingKey {
-        case textContent = "text_content"
-        case jumpURL = "jump_url"
-    }
+    enum CodingKeys: String, CodingKey { case textContent = "text_content", jumpURL = "jump_url" }
     init(textContent: String, jumpURL: String? = nil) {
         self.textContent = textContent
         self.jumpURL = jumpURL
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        textContent = container.decodeLossyStringIfPresent(forKey: .textContent) ?? ""
-        jumpURL = container.decodeLossyStringIfPresent(forKey: .jumpURL)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        textContent = c.lossyStr(.textContent) ?? ""
+        jumpURL = c.lossyStr(.jumpURL)
     }
 }
 
 nonisolated struct CommentVoteOption: Decodable, Equatable, Hashable, Sendable {
     enum LabelKind: Int, Equatable, Hashable, Sendable {
-        case unspecified = 0
-        case red = 1
-        case blue = 2
-        case plain = 3
+        case unspecified = 0, red = 1, blue = 2, plain = 3
     }
     let labelKind: LabelKind
     let desc: String
     let idx, voteID: Int?
-    enum CodingKeys: String, CodingKey {
-        case labelKind = "label_kind"
-        case desc, idx
-        case voteID = "vote_id"
-    }
+    enum CodingKeys: String, CodingKey { case desc, idx, labelKind = "label_kind", voteID = "vote_id" }
     init(labelKind: LabelKind, desc: String, idx: Int? = nil, voteID: Int? = nil) {
         self.labelKind = labelKind
         self.desc = desc
@@ -2430,20 +1788,16 @@ nonisolated struct CommentVoteOption: Decodable, Equatable, Hashable, Sendable {
         self.voteID = voteID
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let rawKind = container.decodeLossyIntIfPresent(forKey: .labelKind) ?? 0
-        labelKind = LabelKind(rawValue: rawKind) ?? .unspecified
-        desc = container.decodeLossyStringIfPresent(forKey: .desc) ?? ""
-        idx = container.decodeLossyIntIfPresent(forKey: .idx)
-        voteID = container.decodeLossyIntIfPresent(forKey: .voteID)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        labelKind = LabelKind(rawValue: c.lossyInt(.labelKind) ?? 0) ?? .unspecified
+        desc = c.lossyStr(.desc) ?? ""
+        idx = c.lossyInt(.idx)
+        voteID = c.lossyInt(.voteID)
     }
 }
 
 nonisolated enum CommentTranslationSwitch: Int, Equatable, Hashable, Sendable {
-    case unspecified = 0
-    case unsupported = 1
-    case showTranslation = 2
-    case showOrigin = 3
+    case unspecified = 0, unsupported = 1, showTranslation = 2, showOrigin = 3
 }
 
 nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
@@ -2461,64 +1815,45 @@ nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
     let isNote: Bool
     var id: Int { rpid }
     var canTranslate: Bool { translationSwitch == .showTranslation }
-    var hasUpLikedCardLabel: Bool {
-        cardLabels.contains { $0.textContent.trimmingCharacters(in: .whitespacesAndNewlines) == "UP主觉得很赞" }
-    }
+    var hasUpLikedCardLabel: Bool { cardLabels.contains { $0.textContent.trimmedNil == "UP主觉得很赞" } }
     var containsGoodsPromotion: Bool {
         content?.containsGoodsPromotion == true || replies?.contains(where: \.containsGoodsPromotion) == true
     }
     enum CodingKeys: String, CodingKey {
-        case rpid, member, content, like, ctime, replies
-        case action
-        case rootID = "root"
-        case parentID = "parent"
-        case dialogID = "dialog"
-        case replyCount = "rcount"
-        case likeState = "like_state"
-        case isPinned = "is_pinned"
-        case isUpLiked = "is_up_liked"
-        case isUpReplied = "is_up_replied"
-        case upAction = "up_action"
+        case rpid, member, content, like, ctime, replies, action, rootID = "root", parentID = "parent"
+        case dialogID = "dialog", replyCount = "rcount", likeState = "like_state", isPinned = "is_pinned"
+        case isUpLiked = "is_up_liked", isUpReplied = "is_up_replied", upAction = "up_action"
         case replyControl = "reply_control"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        rpid = container.decodeLossyIntIfPresent(forKey: .rpid) ?? 0
-        rootID = container.decodeLossyIntIfPresent(forKey: .rootID)
-        parentID = container.decodeLossyIntIfPresent(forKey: .parentID)
-        dialogID = container.decodeLossyIntIfPresent(forKey: .dialogID)
-        member = try container.decodeIfPresent(CommentMember.self, forKey: .member)
-        content = try container.decodeIfPresent(CommentContent.self, forKey: .content)
-        like = container.decodeLossyIntIfPresent(forKey: .like)
-        ctime = container.decodeLossyIntIfPresent(forKey: .ctime)
-        replies = try container.decodeIfPresent([Comment].self, forKey: .replies)
-        replyCount = container.decodeLossyIntIfPresent(forKey: .replyCount)
-        likeState =
-            container.decodeLossyIntIfPresent(forKey: .action) ?? container.decodeLossyIntIfPresent(forKey: .likeState)
-        let upAction = try? container.decodeIfPresent(CommentUpAction.self, forKey: .upAction)
-        let replyControl = try? container.decodeIfPresent(CommentReplyControl.self, forKey: .replyControl)
-        isPinned =
-            (container.decodeLossyBoolIfPresent(forKey: .isPinned) ?? false) || (replyControl?.isUpTop ?? false)
-            || (replyControl?.isAdminTop ?? false) || (replyControl?.isVoteTop ?? false)
-        isUpLiked =
-            (container.decodeLossyBoolIfPresent(forKey: .isUpLiked) ?? false) || (upAction?.like ?? false)
-            || (replyControl?.upLike ?? false)
-        isUpReplied =
-            (container.decodeLossyBoolIfPresent(forKey: .isUpReplied) ?? false) || (upAction?.reply ?? false)
-            || (replyControl?.upReply ?? false)
-        translationSwitch =
-            replyControl?.translationSwitch.flatMap(CommentTranslationSwitch.init(rawValue:)) ?? .unspecified
-        cardLabels = replyControl?.cardLabels?.filter { !$0.textContent.isEmpty } ?? []
-        voteOption = replyControl?.voteOption
-        isNote = (replyControl?.isNote ?? false) || (replyControl?.isNoteV2 ?? false)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rpid = c.lossyInt(.rpid) ?? 0
+        rootID = c.lossyInt(.rootID)
+        parentID = c.lossyInt(.parentID)
+        dialogID = c.lossyInt(.dialogID)
+        member = try c.opt(.member)
+        content = try c.opt(.content)
+        like = c.lossyInt(.like)
+        ctime = c.lossyInt(.ctime)
+        replies = try c.opt(.replies)
+        replyCount = c.lossyInt(.replyCount)
+        likeState = c.lossyInt(.action, .likeState)
+        let upAction: CommentUpAction? = c.soft(.upAction)
+        let rc: CommentReplyControl? = c.soft(.replyControl)
+        isPinned = (c.lossyBool(.isPinned) ?? false) || (rc?.isUpTop ?? false)
+            || (rc?.isAdminTop ?? false) || (rc?.isVoteTop ?? false)
+        isUpLiked = (c.lossyBool(.isUpLiked) ?? false) || (upAction?.like ?? false) || (rc?.upLike ?? false)
+        isUpReplied = (c.lossyBool(.isUpReplied) ?? false) || (upAction?.reply ?? false) || (rc?.upReply ?? false)
+        translationSwitch = rc?.translationSwitch.flatMap(CommentTranslationSwitch.init(rawValue:)) ?? .unspecified
+        cardLabels = rc?.cardLabels?.filter { !$0.textContent.isEmpty } ?? []
+        voteOption = rc?.voteOption
+        isNote = (rc?.isNote ?? false) || (rc?.isNoteV2 ?? false)
     }
-    init(
-        rpid: Int, rootID: Int? = nil, parentID: Int? = nil, dialogID: Int? = nil, member: CommentMember? = nil,
+    init(rpid: Int, rootID: Int? = nil, parentID: Int? = nil, dialogID: Int? = nil, member: CommentMember? = nil,
         content: CommentContent? = nil, like: Int? = nil, ctime: Int? = nil, replies: [Comment]? = nil,
         replyCount: Int? = nil, likeState: Int? = nil, isPinned: Bool = false, isUpLiked: Bool = false,
         isUpReplied: Bool = false, translationSwitch: CommentTranslationSwitch = .unspecified,
-        cardLabels: [CommentCardLabel] = [], voteOption: CommentVoteOption? = nil, isNote: Bool = false
-    ) {
+        cardLabels: [CommentCardLabel] = [], voteOption: CommentVoteOption? = nil, isNote: Bool = false) {
         self.rpid = rpid
         self.rootID = rootID
         self.parentID = parentID
@@ -2538,43 +1873,30 @@ nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
         self.voteOption = voteOption
         self.isNote = isNote
     }
-    func markingPinned() -> Comment { withPinned(true) }
-    func withPinned(_ pinned: Bool) -> Comment {
-        guard isPinned != pinned else { return self }
-        return Comment(
-            rpid: rpid, rootID: rootID, parentID: parentID, dialogID: dialogID, member: member, content: content,
-            like: like, ctime: ctime, replies: replies, replyCount: replyCount, likeState: likeState, isPinned: pinned,
-            isUpLiked: isUpLiked, isUpReplied: isUpReplied, translationSwitch: translationSwitch,
-            cardLabels: cardLabels, voteOption: voteOption, isNote: isNote)
-    }
-    func withReplies(_ updatedReplies: [Comment]?) -> Comment {
-        guard replies != updatedReplies else { return self }
-        return Comment(
-            rpid: rpid, rootID: rootID, parentID: parentID, dialogID: dialogID, member: member, content: content,
-            like: like, ctime: ctime, replies: updatedReplies, replyCount: replyCount, likeState: likeState,
+    private func copy(replies: [Comment]?, replyCount: Int?, isPinned: Bool) -> Comment {
+        Comment(rpid: rpid, rootID: rootID, parentID: parentID, dialogID: dialogID, member: member, content: content,
+            like: like, ctime: ctime, replies: replies, replyCount: replyCount, likeState: likeState,
             isPinned: isPinned, isUpLiked: isUpLiked, isUpReplied: isUpReplied, translationSwitch: translationSwitch,
             cardLabels: cardLabels, voteOption: voteOption, isNote: isNote)
+    }
+    func markingPinned() -> Comment { withPinned(true) }
+    func withPinned(_ pinned: Bool) -> Comment {
+        isPinned == pinned ? self : copy(replies: replies, replyCount: replyCount, isPinned: pinned)
+    }
+    func withReplies(_ updatedReplies: [Comment]?) -> Comment {
+        replies == updatedReplies ? self : copy(replies: updatedReplies, replyCount: replyCount, isPinned: isPinned)
     }
     func withInsertedSubReply(_ reply: Comment) -> Comment {
         var existing = replies ?? []
         if !existing.contains(where: { $0.id == reply.id }) { existing.insert(reply, at: 0) }
-        let nextCount = max((replyCount ?? (replies?.count ?? 0)) + 1, existing.count)
-        return Comment(
-            rpid: rpid, rootID: rootID, parentID: parentID, dialogID: dialogID, member: member, content: content,
-            like: like, ctime: ctime, replies: existing, replyCount: nextCount, likeState: likeState,
-            isPinned: isPinned, isUpLiked: isUpLiked, isUpReplied: isUpReplied, translationSwitch: translationSwitch,
-            cardLabels: cardLabels, voteOption: voteOption, isNote: isNote)
+        return copy(replies: existing, replyCount: max((replyCount ?? (replies?.count ?? 0)) + 1, existing.count),
+            isPinned: isPinned)
     }
     func removingReplies(matching targetRPID: Int) -> Comment {
         guard let existing = replies, existing.contains(where: { $0.id == targetRPID }) else { return self }
         let remaining = existing.filter { $0.id != targetRPID }
-        let removedCount = existing.count - remaining.count
-        let nextCount = replyCount.map { max(remaining.count, $0 - removedCount) }
-        return Comment(
-            rpid: rpid, rootID: rootID, parentID: parentID, dialogID: dialogID, member: member, content: content,
-            like: like, ctime: ctime, replies: remaining, replyCount: nextCount, likeState: likeState,
-            isPinned: isPinned, isUpLiked: isUpLiked, isUpReplied: isUpReplied, translationSwitch: translationSwitch,
-            cardLabels: cardLabels, voteOption: voteOption, isNote: isNote)
+        let nextCount = replyCount.map { max(remaining.count, $0 - (existing.count - remaining.count)) }
+        return copy(replies: remaining, replyCount: nextCount, isPinned: isPinned)
     }
 }
 
@@ -2582,9 +1904,9 @@ private nonisolated struct CommentUpAction: Decodable, Sendable {
     let like, reply: Bool?
     enum CodingKeys: String, CodingKey { case like, reply }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        like = container.decodeLossyBoolIfPresent(forKey: .like)
-        reply = container.decodeLossyBoolIfPresent(forKey: .reply)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        like = c.lossyBool(.like)
+        reply = c.lossyBool(.reply)
     }
 }
 
@@ -2594,29 +1916,22 @@ private nonisolated struct CommentReplyControl: Decodable, Sendable {
     let voteOption: CommentVoteOption?
     let translationSwitch: Int?
     enum CodingKeys: String, CodingKey {
-        case upLike = "up_like"
-        case upReply = "up_reply"
-        case isUpTop = "is_up_top"
-        case isAdminTop = "is_admin_top"
-        case isVoteTop = "is_vote_top"
-        case isNote = "is_note"
-        case isNoteV2 = "is_note_v2"
-        case cardLabels = "card_labels"
-        case voteOption = "vote_option"
-        case translationSwitch = "translation_switch"
+        case upLike = "up_like", upReply = "up_reply", isUpTop = "is_up_top", isAdminTop = "is_admin_top"
+        case isVoteTop = "is_vote_top", isNote = "is_note", isNoteV2 = "is_note_v2", cardLabels = "card_labels"
+        case voteOption = "vote_option", translationSwitch = "translation_switch"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        upLike = container.decodeLossyBoolIfPresent(forKey: .upLike)
-        upReply = container.decodeLossyBoolIfPresent(forKey: .upReply)
-        isUpTop = container.decodeLossyBoolIfPresent(forKey: .isUpTop)
-        isAdminTop = container.decodeLossyBoolIfPresent(forKey: .isAdminTop)
-        isVoteTop = container.decodeLossyBoolIfPresent(forKey: .isVoteTop)
-        isNote = container.decodeLossyBoolIfPresent(forKey: .isNote)
-        isNoteV2 = container.decodeLossyBoolIfPresent(forKey: .isNoteV2)
-        cardLabels = try? container.decodeIfPresent([CommentCardLabel].self, forKey: .cardLabels)
-        voteOption = try? container.decodeIfPresent(CommentVoteOption.self, forKey: .voteOption)
-        translationSwitch = container.decodeLossyIntIfPresent(forKey: .translationSwitch)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        upLike = c.lossyBool(.upLike)
+        upReply = c.lossyBool(.upReply)
+        isUpTop = c.lossyBool(.isUpTop)
+        isAdminTop = c.lossyBool(.isAdminTop)
+        isVoteTop = c.lossyBool(.isVoteTop)
+        isNote = c.lossyBool(.isNote)
+        isNoteV2 = c.lossyBool(.isNoteV2)
+        cardLabels = c.soft(.cardLabels)
+        voteOption = c.soft(.voteOption)
+        translationSwitch = c.lossyInt(.translationSwitch)
     }
 }
 
@@ -2627,14 +1942,10 @@ nonisolated struct CommentMember: Decodable, Hashable, Sendable {
     let vipType, vipStatus: Int
     let nicknameColor: String?
     enum CodingKeys: String, CodingKey {
-        case mid, uname, avatar, vip
-        case levelInfo = "level_info"
-        case isSeniorMember = "is_senior_member"
+        case mid, uname, avatar, vip, levelInfo = "level_info", isSeniorMember = "is_senior_member"
     }
-    init(
-        mid: String?, uname: String?, avatar: String?, levelInfo: CommentLevelInfo? = nil, isSeniorMember: Bool = false,
-        vipType: Int = 0, vipStatus: Int = 0, nicknameColor: String? = nil
-    ) {
+    init(mid: String?, uname: String?, avatar: String?, levelInfo: CommentLevelInfo? = nil,
+        isSeniorMember: Bool = false, vipType: Int = 0, vipStatus: Int = 0, nicknameColor: String? = nil) {
         self.mid = mid
         self.uname = uname
         self.avatar = avatar
@@ -2645,30 +1956,21 @@ nonisolated struct CommentMember: Decodable, Hashable, Sendable {
         self.nicknameColor = nicknameColor
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyStringIfPresent(forKey: .mid)
-        uname = try container.decodeIfPresent(String.self, forKey: .uname)
-        avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
-        levelInfo = try container.decodeIfPresent(CommentLevelInfo.self, forKey: .levelInfo)
-        isSeniorMember = (container.decodeLossyIntIfPresent(forKey: .isSeniorMember) ?? 0) == 1
-        let vip = try? container.decodeIfPresent(CommentMemberVIP.self, forKey: .vip)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyStr(.mid)
+        uname = try c.opt(.uname)
+        avatar = try c.opt(.avatar)
+        levelInfo = try c.opt(.levelInfo)
+        isSeniorMember = c.lossyInt(.isSeniorMember) == 1
+        let vip: CommentMemberVIP? = c.soft(.vip)
         vipType = vip?.vipType ?? 0
         vipStatus = vip?.vipStatus ?? 0
         nicknameColor = vip?.nicknameColor
     }
-    nonisolated var hasVIPNicknameColor: Bool {
-        if let nicknameColor, !nicknameColor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
-        return vipStatus == 1 && vipType >= 2
-    }
+    nonisolated var hasVIPNicknameColor: Bool { nicknameColor?.trimmedNil != nil || (vipStatus == 1 && vipType >= 2) }
     nonisolated var videoOwner: VideoOwner? {
-        guard let numericMID else { return nil }
-        let trimmedName = uname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return VideoOwner(mid: numericMID, name: trimmedName.isEmpty ? "用户 \(numericMID)" : trimmedName, face: avatar)
-    }
-    private nonisolated var numericMID: Int? {
-        let rawMID = mid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let numericMID = Int(rawMID), numericMID > 0 else { return nil }
-        return numericMID
+        guard let numericMID = mid?.trimmedNil.flatMap(Int.init), numericMID > 0 else { return nil }
+        return VideoOwner(mid: numericMID, name: uname?.trimmedNil ?? "用户 \(numericMID)", face: avatar)
     }
 }
 
@@ -2676,32 +1978,25 @@ private nonisolated struct CommentMemberVIP: Decodable, Sendable {
     let vipType, vipStatus: Int?
     let nicknameColor: String?
     enum CodingKeys: String, CodingKey {
-        case vipType
-        case type
-        case vipStatus
-        case status
-        case nicknameColorSnake = "nickname_color"
+        case vipType, type, vipStatus, status, nicknameColorSnake = "nickname_color"
         case nicknameColorCamel = "nicknameColor"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        vipType =
-            container.decodeLossyIntIfPresent(forKey: .vipType) ?? container.decodeLossyIntIfPresent(forKey: .type)
-        vipStatus =
-            container.decodeLossyIntIfPresent(forKey: .vipStatus) ?? container.decodeLossyIntIfPresent(forKey: .status)
-        nicknameColor =
-            try container.decodeIfPresent(String.self, forKey: .nicknameColorSnake)
-            ?? (try container.decodeIfPresent(String.self, forKey: .nicknameColorCamel))
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        vipType = c.lossyInt(.vipType, .type)
+        vipStatus = c.lossyInt(.vipStatus, .status)
+        nicknameColor = try c.firstOpt(.nicknameColorSnake, .nicknameColorCamel)
     }
 }
 
-nonisolated struct CommentLevelInfo: Decodable, Hashable, Sendable {
+nonisolated struct CommentLevelInfo: Hashable, Sendable {
     let currentLevel: Int?
+}
+
+nonisolated extension CommentLevelInfo: Decodable {
     enum CodingKeys: String, CodingKey { case currentLevel = "current_level" }
-    init(currentLevel: Int?) { self.currentLevel = currentLevel }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        currentLevel = container.decodeLossyIntIfPresent(forKey: .currentLevel)
+        currentLevel = try decoder.container(keyedBy: CodingKeys.self).lossyInt(.currentLevel)
     }
 }
 
@@ -2718,24 +2013,12 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
     let richNote: CommentRichNote?
     private let hasGoodsMetadata: Bool
     enum CodingKeys: String, CodingKey {
-        case message
-        case emote
-        case emotes
-        case jumpURL = "jump_url"
-        case jumpURLs = "jump_urls"
-        case urls
-        case pictures
-        case pics
-        case images
-        case topics
-        case vote
-        case richText = "rich_text"
+        case message, emote, emotes, urls, pictures, pics, images, topics, vote, jumpURL = "jump_url"
+        case jumpURLs = "jump_urls", richText = "rich_text"
     }
-    init(
-        message: String?, emotes: [String: CommentEmote] = [:], pictures: [DynamicImageItem] = [],
+    init(message: String?, emotes: [String: CommentEmote] = [:], pictures: [DynamicImageItem] = [],
         jumpURLs: DynamicJSONValue? = nil, mentions: [BiliMention] = [], topics: [String: CommentTopic] = [:],
-        vote: CommentVoteRef? = nil, richNote: CommentRichNote? = nil, hasGoodsMetadata: Bool = false
-    ) {
+        vote: CommentVoteRef? = nil, richNote: CommentRichNote? = nil, hasGoodsMetadata: Bool = false) {
         self.message = message
         self.emotes = emotes
         self.pictures = pictures
@@ -2748,23 +2031,15 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
     }
     init(from decoder: Decoder) throws {
         let raw = try? DynamicJSONValue(from: decoder)
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        message = container.decodeLossyStringIfPresent(forKey: .message)
-        let emoteMap = try container.decodeIfPresent([String: CommentEmote].self, forKey: .emote)
-        let emotesMap = try container.decodeIfPresent([String: CommentEmote].self, forKey: .emotes)
-        emotes = emoteMap ?? emotesMap ?? [:]
-        jumpURLs =
-            (try? container.decodeIfPresent(DynamicJSONValue.self, forKey: .jumpURL))
-            ?? (try? container.decodeIfPresent(DynamicJSONValue.self, forKey: .jumpURLs))
-            ?? (try? container.decodeIfPresent(DynamicJSONValue.self, forKey: .urls))
-        pictures =
-            (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .pictures))
-            ?? (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .pics))
-            ?? (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .images)) ?? []
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        message = c.lossyStr(.message)
+        emotes = try c.firstOpt(.emote, .emotes) ?? [:]
+        jumpURLs = c.soft(.jumpURL, .jumpURLs, .urls)
+        pictures = c.soft(.pictures, .pics, .images) ?? []
         mentions = BiliMentionExtractor.commentMentions(raw: raw, message: message, jumpURLs: jumpURLs)
-        topics = (try? container.decodeIfPresent([String: CommentTopic].self, forKey: .topics)) ?? [:]
-        vote = try? container.decodeIfPresent(CommentVoteRef.self, forKey: .vote)
-        richNote = (try? container.decodeIfPresent(CommentWebRichText.self, forKey: .richText))?.note
+        topics = c.soft(.topics) ?? [:]
+        vote = c.soft(.vote)
+        richNote = (c.soft(.richText) as CommentWebRichText?)?.note
         hasGoodsMetadata = raw?.containsGoodsMetadata == true
     }
     func emote(for text: String) -> CommentEmote? { emotes[text] ?? emotes.values.first { $0.text == text } }
@@ -2781,20 +2056,11 @@ nonisolated struct CommentEmote: Decodable, Hashable, Sendable {
     let width, height, size: Int?
     let jumpURL, jumpTitle: String?
     enum CodingKeys: String, CodingKey {
-        case text, url, width, height, size, meta
-        case gifURL = "gif_url"
-        case gifUrl = "gifUrl"
-        case webpURL = "webp_url"
-        case webpUrl = "webpUrl"
-        case jumpURL = "jump_url"
-        case jumpUrl = "jumpUrl"
-        case jumpTitle = "jump_title"
-        case jumpTitleCamel = "jumpTitle"
+        case text, url, width, height, size, meta, gifUrl, webpUrl, jumpUrl, gifURL = "gif_url", webpURL = "webp_url"
+        case jumpURL = "jump_url", jumpTitle = "jump_title", jumpTitleCamel = "jumpTitle"
     }
-    init(
-        text: String?, url: String?, gifURL: String? = nil, webpURL: String? = nil, width: Int? = nil,
-        height: Int? = nil, size: Int? = nil, jumpURL: String? = nil, jumpTitle: String? = nil
-    ) {
+    init(text: String?, url: String?, gifURL: String? = nil, webpURL: String? = nil, width: Int? = nil,
+        height: Int? = nil, size: Int? = nil, jumpURL: String? = nil, jumpTitle: String? = nil) {
         self.text = text
         self.url = url
         self.gifURL = gifURL
@@ -2806,25 +2072,16 @@ nonisolated struct CommentEmote: Decodable, Hashable, Sendable {
         self.jumpTitle = jumpTitle
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        text = container.decodeLossyStringIfPresent(forKey: .text)
-        url = container.decodeLossyStringIfPresent(forKey: .url)
-        gifURL =
-            container.decodeLossyStringIfPresent(forKey: .gifURL)
-            ?? container.decodeLossyStringIfPresent(forKey: .gifUrl)
-        webpURL =
-            container.decodeLossyStringIfPresent(forKey: .webpURL)
-            ?? container.decodeLossyStringIfPresent(forKey: .webpUrl)
-        width = container.decodeLossyIntIfPresent(forKey: .width)
-        height = container.decodeLossyIntIfPresent(forKey: .height)
-        let meta = try? container.decodeIfPresent(CommentEmoteMeta.self, forKey: .meta)
-        size = container.decodeLossyIntIfPresent(forKey: .size) ?? meta?.size
-        jumpURL =
-            container.decodeLossyStringIfPresent(forKey: .jumpURL)
-            ?? container.decodeLossyStringIfPresent(forKey: .jumpUrl)
-        jumpTitle =
-            container.decodeLossyStringIfPresent(forKey: .jumpTitle)
-            ?? container.decodeLossyStringIfPresent(forKey: .jumpTitleCamel)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = c.lossyStr(.text)
+        url = c.lossyStr(.url)
+        gifURL = c.lossyStr(.gifURL, .gifUrl)
+        webpURL = c.lossyStr(.webpURL, .webpUrl)
+        width = c.lossyInt(.width)
+        height = c.lossyInt(.height)
+        size = c.lossyInt(.size) ?? (c.soft(.meta) as CommentEmoteMeta?)?.size
+        jumpURL = c.lossyStr(.jumpURL, .jumpUrl)
+        jumpTitle = c.lossyStr(.jumpTitle, .jumpTitleCamel)
     }
     var displayURL: String? { (url ?? webpURL ?? gifURL)?.normalizedBiliURL() }
     var animatedPreviewURL: String? { (webpURL ?? gifURL ?? url)?.normalizedBiliURL() }
@@ -2845,23 +2102,18 @@ nonisolated struct AccountVideoEntry: Identifiable, Hashable {
     let playbackTime, playbackDuration: TimeInterval?
     let pgcSeasonID, pgcEpisodeID: Int?
     var videoItem: VideoItem {
-        VideoItem(
-            bvid: bvid, aid: aid, title: title, pic: pic, desc: nil, duration: duration, pubdate: nil, owner: owner,
-            stat: stat, cid: cid, pages: nil, dimension: nil, historyResumeTime: resumeTime, historyCID: cid,
-            pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID)
+        VideoItem(bvid: bvid, aid: aid, title: title, pic: pic, desc: nil, duration: duration, pubdate: nil,
+            owner: owner, stat: stat, cid: cid, pages: nil, dimension: nil, historyResumeTime: resumeTime,
+            historyCID: cid, pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID)
     }
     var resumeTime: TimeInterval? {
         guard let playbackTime, playbackTime >= TimeInterval(LibraryStore.defaultPlaybackHistorySyncThresholdSeconds)
         else { return nil }
-        if let playbackDuration, playbackDuration > 0 {
-            let remaining = playbackDuration - playbackTime
-            guard remaining > 15, playbackTime / playbackDuration < 0.96 else { return nil }
-        }
+        if let d = playbackDuration, d > 0, d - playbackTime <= 15 || playbackTime / d >= 0.96 { return nil }
         return playbackTime
     }
     var playbackProgress: Double? {
-        guard let playbackTime, playbackTime > 0 else { return nil }
-        guard let playbackDuration, playbackDuration > 0 else { return nil }
+        guard let playbackTime, playbackTime > 0, let playbackDuration, playbackDuration > 0 else { return nil }
         return min(max(playbackTime / playbackDuration, 0), 1)
     }
 }
@@ -2869,26 +2121,17 @@ nonisolated struct AccountVideoEntry: Identifiable, Hashable {
 nonisolated struct VideoHistoryProgress: Decodable, Hashable {
     let progress: TimeInterval?
     let lastPlayCid: Int?
-    enum CodingKeys: String, CodingKey {
-        case progress
-        case lastPlayCid = "last_play_cid"
-        case cid
-    }
+    enum CodingKeys: String, CodingKey { case progress, cid, lastPlayCid = "last_play_cid" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        progress = container.decodeLossyDoubleIfPresent(forKey: .progress)
-        lastPlayCid =
-            container.decodeLossyIntIfPresent(forKey: .lastPlayCid) ?? container.decodeLossyIntIfPresent(forKey: .cid)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        progress = c.lossyDouble(.progress)
+        lastPlayCid = c.lossyInt(.lastPlayCid, .cid)
     }
-    func resumeTime(
-        duration: TimeInterval?,
+    func resumeTime(duration: TimeInterval?,
         minimumProgress: TimeInterval = TimeInterval(LibraryStore.defaultPlaybackHistorySyncThresholdSeconds)
     ) -> TimeInterval? {
         guard let progress, progress >= minimumProgress else { return nil }
-        if let duration, duration > 0 {
-            let remaining = duration - progress
-            guard remaining > 15, progress / duration < 0.96 else { return nil }
-        }
+        if let duration, duration > 0, duration - progress <= 15 || progress / duration >= 0.96 { return nil }
         return progress
     }
 }
@@ -2909,50 +2152,33 @@ nonisolated struct SearchVideoItem: Identifiable, Decodable, Hashable, Sendable 
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
         case bvid, aid, title, pic, author, mid, play, danmaku, duration, description, pubdate, badge
-        case videoReview = "video_review"
-        case isChargeVideo = "is_charge_video"
-        case isUpowerExclusive = "is_upower_exclusive"
-        case isUpowerPlay = "is_upower_play"
-        case chargingPay = "charging_pay"
+        case videoReview = "video_review", isChargeVideo = "is_charge_video"
+        case isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play", chargingPay = "charging_pay"
         case elecArcType = "elec_arc_type"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        bvid = try container.decodeIfPresent(String.self, forKey: .bvid) ?? ""
-        aid = container.decodeLossyIntIfPresent(forKey: .aid)
-        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
-        pic = try container.decodeIfPresent(String.self, forKey: .pic)
-        author = try container.decodeIfPresent(String.self, forKey: .author)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid)
-        play = container.decodeLossyIntIfPresent(forKey: .play)
-        danmaku =
-            container.decodeLossyIntIfPresent(forKey: .danmaku)
-            ?? container.decodeLossyIntIfPresent(forKey: .videoReview)
-        duration = container.decodeLossyStringIfPresent(forKey: .duration)
-        description = try container.decodeIfPresent(String.self, forKey: .description)
-        pubdate = container.decodeLossyIntIfPresent(forKey: .pubdate)
-        let badgeText = container.decodeLossyStringIfPresent(forKey: .badge)
-        isChargingExclusive =
-            VideoItem.decodeTruthyFlag(from: container, forKey: .isChargeVideo)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerExclusive)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerPlay)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .chargingPay)
-            || (container.decodeLossyIntIfPresent(forKey: .elecArcType) ?? 0) > 0
-            || VideoItem.isChargingBadgeText(badgeText)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bvid = try c.opt(.bvid) ?? ""
+        aid = c.lossyInt(.aid)
+        title = try c.opt(.title) ?? "Untitled"
+        pic = try c.opt(.pic)
+        author = try c.opt(.author)
+        mid = c.lossyInt(.mid)
+        play = c.lossyInt(.play)
+        danmaku = c.lossyInt(.danmaku, .videoReview)
+        duration = c.lossyStr(.duration)
+        description = try c.opt(.description)
+        pubdate = c.lossyInt(.pubdate)
+        isChargingExclusive = c.anyTruthy(.isChargeVideo, .isUpowerExclusive, .isUpowerPlay, .chargingPay)
+            || (c.lossyInt(.elecArcType) ?? 0) > 0 || VideoItem.isChargingBadgeText(c.lossyStr(.badge))
     }
     func asVideoItem() -> VideoItem {
         VideoItem(
             bvid: bvid, aid: aid, title: title.removingHTMLTags(), pic: pic?.normalizedBiliURL(), desc: description,
-            duration: duration.flatMap(Self.durationSeconds), pubdate: pubdate,
+            duration: duration.map { parseColonDurationSeconds($0) ?? 0 }, pubdate: pubdate,
             owner: VideoOwner(mid: mid ?? 0, name: author ?? "", face: nil),
             stat: VideoStat(view: play, danmaku: danmaku, reply: nil, like: nil, coin: nil, favorite: nil), cid: nil,
             pages: nil, dimension: nil, isChargingExclusive: isChargingExclusive)
-    }
-    nonisolated private static func durationSeconds(_ value: String) -> Int {
-        let parts = value.split(separator: ":").compactMap { Int($0) }
-        if parts.count == 2 { return parts[0] * 60 + parts[1] }
-        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
-        return 0
     }
 }
 
@@ -2965,24 +2191,19 @@ nonisolated struct SearchUserItem: Identifiable, Decodable, Hashable, Sendable {
     let officialDescription: String?
     let isFollowing: Bool?
     enum CodingKeys: String, CodingKey {
-        case mid, fans, videos
-        case name = "uname"
-        case face = "upic"
-        case sign = "usign"
-        case officialVerify = "official_verify"
+        case mid, fans, videos, name = "uname", face = "upic", sign = "usign", officialVerify = "official_verify"
         case isFollowing = "is_atten"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid) ?? 0
-        name = ((try? container.decodeIfPresent(String.self, forKey: .name)) ?? "Unknown").removingHTMLTags()
-        face = try? container.decodeIfPresent(String.self, forKey: .face)
-        sign = try? container.decodeIfPresent(String.self, forKey: .sign)
-        fans = container.decodeLossyIntIfPresent(forKey: .fans)
-        videos = container.decodeLossyIntIfPresent(forKey: .videos)
-        officialDescription = try? container.decodeIfPresent(SearchUserOfficialVerify.self, forKey: .officialVerify)?
-            .desc
-        isFollowing = container.decodeLossyBoolIfPresent(forKey: .isFollowing)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyInt(.mid) ?? 0
+        name = ((c.soft(.name) as String?) ?? "Unknown").removingHTMLTags()
+        face = c.soft(.face)
+        sign = c.soft(.sign)
+        fans = c.lossyInt(.fans)
+        videos = c.lossyInt(.videos)
+        officialDescription = (c.soft(.officialVerify) as SearchUserOfficialVerify?)?.desc
+        isFollowing = c.lossyBool(.isFollowing)
     }
     var owner: VideoOwner { VideoOwner(mid: mid, name: name, face: face?.normalizedBiliURL()) }
 }
@@ -2990,50 +2211,35 @@ nonisolated struct SearchUserItem: Identifiable, Decodable, Hashable, Sendable {
 nonisolated struct SearchUserOfficialVerify: Decodable, Hashable, Sendable { let desc: String? }
 
 nonisolated struct SearchMediaItem: Identifiable, Decodable, Hashable, Sendable {
-    var id: String {
-        if let mediaID { return "media-\(mediaID)" }
-        if let seasonID { return "season-\(seasonID)" }
-        return title
-    }
+    var id: String { mediaID.map { "media-\($0)" } ?? seasonID.map { "season-\($0)" } ?? title }
     let mediaID, seasonID: Int?
     let title: String
     let cover, description, typeName, indexShow, rating, stylesText, url, gotoURL: String?
     enum CodingKeys: String, CodingKey {
-        case title, cover, url, rating, styles
-        case mediaID = "media_id"
-        case seasonID = "season_id"
-        case description = "desc"
-        case typeName = "season_type_name"
-        case indexShow = "index_show"
-        case gotoURL = "goto_url"
+        case title, cover, url, rating, styles, mediaID = "media_id", seasonID = "season_id", description = "desc"
+        case typeName = "season_type_name", indexShow = "index_show", gotoURL = "goto_url"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mediaID = container.decodeLossyIntIfPresent(forKey: .mediaID)
-        seasonID = container.decodeLossyIntIfPresent(forKey: .seasonID)
-        title = ((try? container.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled").removingHTMLTags()
-        cover = try? container.decodeIfPresent(String.self, forKey: .cover)
-        description = try? container.decodeIfPresent(String.self, forKey: .description)
-        typeName = try? container.decodeIfPresent(String.self, forKey: .typeName)
-        indexShow = try? container.decodeIfPresent(String.self, forKey: .indexShow)
-        rating =
-            (try? container.decodeIfPresent(SearchMediaRating.self, forKey: .rating))?.displayScore
-            ?? container.decodeLossyStringIfPresent(forKey: .rating)
-        stylesText =
-            (try? container.decodeIfPresent([String].self, forKey: .styles))?.joined(separator: " / ")
-            ?? container.decodeLossyStringIfPresent(forKey: .styles)
-        url = try? container.decodeIfPresent(String.self, forKey: .url)
-        gotoURL = try? container.decodeIfPresent(String.self, forKey: .gotoURL)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mediaID = c.lossyInt(.mediaID)
+        seasonID = c.lossyInt(.seasonID)
+        title = ((c.soft(.title) as String?) ?? "Untitled").removingHTMLTags()
+        cover = c.soft(.cover)
+        description = c.soft(.description)
+        typeName = c.soft(.typeName)
+        indexShow = c.soft(.indexShow)
+        rating = (c.soft(.rating) as SearchMediaRating?)?.displayScore ?? c.lossyStr(.rating)
+        stylesText = (c.soft(.styles) as [String]?)?.joined(separator: " / ") ?? c.lossyStr(.styles)
+        url = c.soft(.url)
+        gotoURL = c.soft(.gotoURL)
     }
     var destinationURL: URL? {
-        for rawURL in [url, gotoURL] {
-            guard let rawURL, !rawURL.isEmpty else { continue }
-            let normalized = rawURL.normalizedBiliURL()
-            if let url = URL(string: normalized) { return url }
+        if let destination = [url,
+            gotoURL].compactMap({ $0?.emptyToNil?.normalizedBiliURL() }).compactMap(URL.init(string:)).first {
+            return destination
         }
         if let seasonID { return URL(string: "https://www.bilibili.com/bangumi/play/ss\(seasonID)") }
-        if let mediaID { return URL(string: "https://www.bilibili.com/bangumi/media/md\(mediaID)") }
-        return nil
+        return mediaID.flatMap { URL(string: "https://www.bilibili.com/bangumi/media/md\($0)") }
     }
 }
 
@@ -3041,15 +2247,10 @@ nonisolated struct SearchMediaRating: Decodable, Hashable, Sendable {
     let score: Double?
     enum CodingKeys: String, CodingKey { case score }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        score =
-            (try? container.decodeIfPresent(Double.self, forKey: .score))
-            ?? container.decodeLossyStringIfPresent(forKey: .score).flatMap(Double.init)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        score = c.soft(.score) ?? c.lossyStr(.score).flatMap(Double.init)
     }
-    var displayScore: String? {
-        guard let score else { return nil }
-        return String(format: "%.1f", score)
-    }
+    var displayScore: String? { score.map { String(format: "%.1f", $0) } }
 }
 
 nonisolated struct SearchArticleItem: Identifiable, Decodable, Hashable, Sendable {
@@ -3061,34 +2262,25 @@ nonisolated struct SearchArticleItem: Identifiable, Decodable, Hashable, Sendabl
     let view, reply, like, pubTime: Int?
     let url: String?
     enum CodingKeys: String, CodingKey {
-        case title, author, view, reply, like, url
-        case articleID = "id"
-        case description = "desc"
-        case imageURLs = "image_urls"
-        case pubTime = "pub_time"
-        case pubTimeAlt = "pubdate"
+        case title, author, view, reply, like, url, articleID = "id", description = "desc", imageURLs = "image_urls"
+        case pubTime = "pub_time", pubTimeAlt = "pubdate"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        articleID = container.decodeLossyIntIfPresent(forKey: .articleID) ?? 0
-        title = ((try? container.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled").removingHTMLTags()
-        description = try? container.decodeIfPresent(String.self, forKey: .description)
-        author = try? container.decodeIfPresent(String.self, forKey: .author)
-        imageURLs = ((try? container.decodeIfPresent([String].self, forKey: .imageURLs)) ?? []).map {
-            $0.normalizedBiliURL()
-        }
-        view = container.decodeLossyIntIfPresent(forKey: .view)
-        reply = container.decodeLossyIntIfPresent(forKey: .reply)
-        like = container.decodeLossyIntIfPresent(forKey: .like)
-        pubTime =
-            container.decodeLossyIntIfPresent(forKey: .pubTime)
-            ?? container.decodeLossyIntIfPresent(forKey: .pubTimeAlt)
-        url = try? container.decodeIfPresent(String.self, forKey: .url)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        articleID = c.lossyInt(.articleID) ?? 0
+        title = ((c.soft(.title) as String?) ?? "Untitled").removingHTMLTags()
+        description = c.soft(.description)
+        author = c.soft(.author)
+        imageURLs = ((c.soft(.imageURLs) as [String]?) ?? []).map { $0.normalizedBiliURL() }
+        view = c.lossyInt(.view)
+        reply = c.lossyInt(.reply)
+        like = c.lossyInt(.like)
+        pubTime = c.lossyInt(.pubTime, .pubTimeAlt)
+        url = c.soft(.url)
     }
     var destinationURL: URL? {
-        if let url, !url.isEmpty, let destination = URL(string: url.normalizedBiliURL()) { return destination }
-        guard articleID > 0 else { return nil }
-        return URL(string: "https://www.bilibili.com/read/cv\(articleID)")
+        if let raw = url?.emptyToNil, let destination = URL(string: raw.normalizedBiliURL()) { return destination }
+        return articleID > 0 ? URL(string: "https://www.bilibili.com/read/cv\(articleID)") : nil
     }
     var articleRoute: ArticleRoute? {
         let source: ArticleRoute.Source
@@ -3097,11 +2289,9 @@ nonisolated struct SearchArticleItem: Identifiable, Decodable, Hashable, Sendabl
         } else if let destinationURL {
             source = ArticleRoute.parseSource(from: destinationURL)
         } else { return nil }
-        let coverURL = imageURLs.first.flatMap { URL(string: $0) }
-        return ArticleRoute(
-            source: source, title: title, coverURL: coverURL, authorName: author,
-            commentOID: articleID > 0 ? String(articleID) : nil, commentType: articleID > 0 ? 12 : nil,
-            webURL: destinationURL)
+        return ArticleRoute(source: source, title: title, coverURL: imageURLs.first.flatMap(URL.init(string:)),
+            authorName: author, commentOID: articleID > 0 ? String(articleID) : nil,
+            commentType: articleID > 0 ? 12 : nil, webURL: destinationURL)
     }
 }
 
@@ -3120,17 +2310,13 @@ nonisolated struct SearchSuggestItem: Identifiable, Decodable, Hashable, Sendabl
 }
 
 nonisolated struct HotSearchData: Decodable, Sendable { let trending: HotSearchTrending? }
-
 nonisolated struct HotSearchTrending: Decodable, Sendable { let list: [HotSearchItem]? }
 
 nonisolated struct HotSearchItem: Identifiable, Decodable, Hashable, Sendable {
     var id: String { keyword }
     let keyword: String
     let showName, icon: String?
-    enum CodingKeys: String, CodingKey {
-        case keyword, icon
-        case showName = "show_name"
-    }
+    enum CodingKeys: String, CodingKey { case keyword, icon, showName = "show_name" }
 }
 
 nonisolated struct EmptyBiliPayload: Decodable, Sendable {}
@@ -3147,41 +2333,32 @@ nonisolated struct VideoArchiveRelationState: Decodable, Hashable {
     let isLiked: Bool
     let coinCount: Int
     let isFavorited, isFollowing: Bool
+    private enum CodingKeys: String, CodingKey { case like, coin, favorite, attention }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        isLiked = container.decodeLossyBoolIfPresent(forKey: .like) ?? false
-        coinCount = container.decodeLossyIntIfPresent(forKey: .coin) ?? 0
-        isFavorited = container.decodeLossyBoolIfPresent(forKey: .favorite) ?? false
-        isFollowing = container.decodeLossyBoolIfPresent(forKey: .attention) ?? false
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isLiked = c.lossyBool(.like) ?? false
+        coinCount = c.lossyInt(.coin) ?? 0
+        isFavorited = c.lossyBool(.favorite) ?? false
+        isFollowing = c.lossyBool(.attention) ?? false
     }
     var interactionState: VideoInteractionState {
-        VideoInteractionState(
-            isLiked: isLiked, coinCount: coinCount, isFavorited: isFavorited, isFollowing: isFollowing)
-    }
-    private enum CodingKeys: String, CodingKey {
-        case like
-        case coin
-        case favorite
-        case attention
+        VideoInteractionState(isLiked: isLiked, coinCount: coinCount, isFavorited: isFavorited,
+            isFollowing: isFollowing)
     }
 }
 
 nonisolated struct VideoCoinState: Decodable, Hashable {
     let multiply: Int?
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        multiply = container.decodeLossyIntIfPresent(forKey: .multiply)
-    }
     private enum CodingKeys: String, CodingKey { case multiply }
+    init(from decoder: Decoder) throws { multiply =
+        try decoder.container(keyedBy: CodingKeys.self).lossyInt(.multiply) }
 }
 
 nonisolated struct VideoFavoriteState: Decodable, Hashable {
     let favoured: Bool?
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        favoured = container.decodeLossyBoolIfPresent(forKey: .favoured)
-    }
     private enum CodingKeys: String, CodingKey { case favoured }
+    init(from decoder: Decoder) throws { favoured =
+        try decoder.container(keyedBy: CodingKeys.self).lossyBool(.favoured) }
 }
 
 nonisolated struct FavoriteFolderListData: Decodable, Hashable { let list: [FavoriteFolder]? }
@@ -3194,50 +2371,44 @@ nonisolated struct FavoriteFolder: Identifiable, Decodable, Hashable {
     let cover, intro: String?
     let attr, state, ctime, mtime: Int?
     enum CodingKeys: String, CodingKey {
-        case id, title, cover, intro, attr, state, ctime, mtime
-        case ownerMID = "mid"
-        case mediaID = "media_id"
-        case favState = "fav_state"
-        case mediaCount = "media_count"
+        case id, title, cover, intro, attr, state, ctime, mtime, ownerMID = "mid", mediaID = "media_id"
+        case favState = "fav_state", mediaCount = "media_count"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        // APP space previews also carry a local id; resource/list requires media_id.
-        id = container.decodeLossyIntIfPresent(forKey: .mediaID) ?? container.decodeLossyIntIfPresent(forKey: .id) ?? 0
-        ownerMID = container.decodeLossyIntIfPresent(forKey: .ownerMID)
-        title = try container.decodeIfPresent(String.self, forKey: .title)
-        favState = container.decodeLossyIntIfPresent(forKey: .favState)
-        mediaCount = container.decodeLossyIntIfPresent(forKey: .mediaCount)
-        cover = try container.decodeIfPresent(String.self, forKey: .cover)
-        intro = try container.decodeIfPresent(String.self, forKey: .intro)
-        attr = container.decodeLossyIntIfPresent(forKey: .attr)
-        state = container.decodeLossyIntIfPresent(forKey: .state)
-        ctime = container.decodeLossyIntIfPresent(forKey: .ctime)
-        mtime = container.decodeLossyIntIfPresent(forKey: .mtime)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyInt(.mediaID, .id) ?? 0
+        ownerMID = c.lossyInt(.ownerMID)
+        title = try c.opt(.title)
+        favState = c.lossyInt(.favState)
+        mediaCount = c.lossyInt(.mediaCount)
+        cover = try c.opt(.cover)
+        intro = try c.opt(.intro)
+        attr = c.lossyInt(.attr)
+        state = c.lossyInt(.state)
+        ctime = c.lossyInt(.ctime)
+        mtime = c.lossyInt(.mtime)
     }
-    var displayTitle: String {
-        let normalizedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return normalizedTitle?.isEmpty == false ? normalizedTitle! : "未命名收藏夹"
-    }
+    var displayTitle: String { title?.trimmedNil ?? "未命名收藏夹" }
     var isDefaultFolder: Bool { attr.map { ($0 & 2) == 0 } ?? false }
     var isPrivateFolder: Bool { attr.map { ($0 & 1) != 0 } ?? false }
-    func canManage(accountMID: Int?) -> Bool {
-        guard id > 0, attr != nil, let accountMID else { return false }
-        // Missing ownership is not treated as management permission.
-        return ownerMID == accountMID
-    }
+    func canManage(accountMID: Int?) -> Bool { id > 0 && attr != nil && accountMID != nil && ownerMID == accountMID }
     var isFavorited: Bool { favState == 1 }
 }
 
 nonisolated private func firstNonBlankDynamicText(_ values: [String?]) -> String? {
-    values.compactMap { $0?.removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+    values.compactMap { $0?.removingHTMLTags().trimmedNil }.first
 }
 
 nonisolated private func joinedDynamicText(_ values: [String?], separator: String = "") -> String? {
-    let text = values.compactMap { $0?.removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines) }.filter {
-        !$0.isEmpty
-    }.joined(separator: separator)
-    return text.isEmpty ? nil : text
+    values.compactMap { $0?.removingHTMLTags().trimmedNil }.joined(separator: separator).emptyToNil
+}
+
+nonisolated private func extractLooseBVID(_ text: String?) -> String? {
+    guard let text, let regex = BiliModelCompiledRegex.looseBVIDRegex,
+        let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        let range = Range(match.range, in: text)
+    else { return nil }
+    return String(text[range])
 }
 
 nonisolated struct BiliMention: Hashable, Sendable {
@@ -3245,12 +2416,12 @@ nonisolated struct BiliMention: Hashable, Sendable {
     let mid: Int?
     let url: String?
     init?(text: String?, mid: Int? = nil, url: String? = nil) {
-        guard let displayText = Self.normalizedDisplayText(text) else { return nil }
-        let resolvedMID = mid ?? Self.userMID(in: url)
-        self.text = displayText
-        self.mid = resolvedMID
-        let normalizedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.url = normalizedURL?.isEmpty == false ? normalizedURL : nil
+        guard let raw = text?.removingHTMLTags().trimmedNil?.trimmingCharacters(in: CharacterSet(charactersIn: "：:")),
+            !raw.isEmpty
+        else { return nil }
+        self.text = raw.hasPrefix("@") ? raw : "@\(raw)"
+        self.mid = mid ?? Self.userMID(in: url)
+        self.url = url?.trimmedNil
     }
     var name: String { text.hasPrefix("@") ? String(text.dropFirst()) : text }
     var destinationURL: URL? {
@@ -3262,35 +2433,26 @@ nonisolated struct BiliMention: Hashable, Sendable {
             if !name.isEmpty { components.queryItems = [URLQueryItem(name: "name", value: name)] }
             return components.url
         }
-        guard let url else { return nil }
-        let normalized = url.normalizedBiliURL()
+        guard let normalized = url?.normalizedBiliURL() else { return nil }
         if let mid = Self.userMID(in: normalized), mid > 0 { return URL(string: "https://space.bilibili.com/\(mid)") }
         return URL(string: normalized)
     }
-    private static func normalizedDisplayText(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(
-            in: CharacterSet(charactersIn: "：:"))
-        guard !trimmed.isEmpty else { return nil }
-        return trimmed.hasPrefix("@") ? trimmed : "@\(trimmed)"
-    }
     static func userMID(in rawURL: String?) -> Int? {
-        guard let rawURL = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURL.isEmpty else { return nil }
-        let normalized = rawURL.normalizedBiliURL()
+        guard let normalized = rawURL?.trimmedNil?.normalizedBiliURL() else { return nil }
         if let components = URLComponents(string: normalized) {
             if let queryMID = components.queryItems?.first(where: {
                 ["mid", "uid", "vmid"].contains($0.name.lowercased())
             })?.value.flatMap(Int.init) { return queryMID }
             let host = components.host?.lowercased()
-            let pathID = components.path.split(separator: "/").compactMap { Int($0) }.first
-            if host == "space.bilibili.com" || host == "space" { return pathID }
+            if host == "space.bilibili.com" || host == "space" {
+                return components.path.split(separator: "/").compactMap { Int($0) }.first
+            }
         }
+        let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
         for regex in BiliModelCompiledRegex.spaceMIDRegexes {
-            let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
-            guard let match = regex.firstMatch(in: normalized, range: range),
-                let matchRange = Range(match.range(at: 1), in: normalized)
-            else { continue }
-            if let mid = Int(normalized[matchRange]) { return mid }
+            if let match = regex.firstMatch(in: normalized, range: range),
+                let matchRange = Range(match.range(at: 1), in: normalized), let mid = Int(normalized[matchRange])
+            { return mid }
         }
         return nil
     }
@@ -3301,45 +2463,33 @@ nonisolated enum BiliMentionExtractor {
         -> [BiliMention]
     { unique(mentions(in: raw, context: .commentRoot) + mentions(in: jumpURLs, context: .jumpURLs)) }
     static func richTextMention(object: [String: DynamicJSONValue], type: String?, text: String?) -> BiliMention? {
-        guard isMentionType(type) else { return nil }
-        let url = firstText([object["jump_url"], object["jumpUrl"], object["url"], object["uri"], object["link"]])
-        let mid =
-            firstInt([
-                object["rid"], object["mid"], object["uid"], object["user_id"], object["user_mid"], object["vmid"],
-            ]) ?? BiliMention.userMID(in: url)
-        let mentionText = firstNonBlankDynamicText([
-            text, textValue(object["orig_text"]), textValue(object["text"]), textValue(object["name"]),
-            textValue(object["uname"]),
-        ])
+        guard type?.uppercased().contains("AT") == true else { return nil }
+        let url = object.firstText("jump_url", "jumpUrl", "url", "uri", "link")
+        let mid = object.firstInt("rid", "mid", "uid", "user_id", "user_mid", "vmid") ?? BiliMention.userMID(in: url)
+        let mentionText = firstNonBlankDynamicText([text, object.firstText("orig_text", "text", "name", "uname")])
         return BiliMention(text: mentionText, mid: mid, url: url)
     }
-    private enum Context {
-        case commentRoot
-        case jumpURLs
-        case memberList
-        case nested
-    }
+    private enum Context { case commentRoot, jumpURLs, memberList, nested }
     private static func mentions(in value: DynamicJSONValue?, context: Context) -> [BiliMention] {
         guard let value else { return [] }
         switch value {
         case .array(let values):
             return unique(values.flatMap { mentions(in: $0, context: context == .jumpURLs ? .jumpURLs : .memberList) })
         case .object(let object):
-            var result = [BiliMention]()
-            result.append(contentsOf: mentionsFromNameToMIDMaps(object))
-            for (key, child) in object where key.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("@") {
+            var result = ["at_name_to_mid", "atNameToMid", "at_name_to_mid_map", "atNameToMidMap"].flatMap { key -> [BiliMention] in
+                guard case .object(let map)? = object[key] else { return [] }
+                return map.compactMap { BiliMention(text: $0.key, mid: $0.value.intValueForDynamicParsing) }
+            }
+            for (key, child) in object where key.trimmedNil?.hasPrefix("@") == true {
                 let url = firstNavigationalText(in: child)
                 let mid = firstMID(in: child) ?? BiliMention.userMID(in: url)
                 if let mention = BiliMention(text: key, mid: mid, url: url) { result.append(mention) }
             }
             if context == .memberList, let mention = mentionObject(object) { result.append(mention) }
-            for key in [
-                "members", "member", "at_members", "atMembers", "users", "user", "jump_url", "jump_urls", "jumpURL",
-                "jumpURLs",
-            ] {
+            for key in ["members", "member", "at_members", "atMembers", "users", "user", "jump_url", "jump_urls",
+                "jumpURL", "jumpURLs"] {
                 guard let child = object[key] else { continue }
-                let childContext: Context = key.lowercased().contains("jump") ? .jumpURLs : .memberList
-                result.append(contentsOf: mentions(in: child, context: childContext))
+                result.append(contentsOf: mentions(in: child, context: key.lowercased().contains("jump") ? .jumpURLs : .memberList))
             }
             if context == .jumpURLs || context == .nested {
                 for child in object.values { result.append(contentsOf: mentions(in: child, context: .nested)) }
@@ -3348,86 +2498,37 @@ nonisolated enum BiliMentionExtractor {
         case .string, .number, .bool, .null: return []
         }
     }
-    private static func mentionsFromNameToMIDMaps(_ object: [String: DynamicJSONValue]) -> [BiliMention] {
-        let keys = ["at_name_to_mid", "atNameToMid", "at_name_to_mid_map", "atNameToMidMap"]
-        return keys.flatMap { key -> [BiliMention] in
-            guard case .object(let map)? = object[key] else { return [] }
-            return map.compactMap { name, value in BiliMention(text: name, mid: intValue(value)) }
-        }
-    }
     private static func mentionObject(_ object: [String: DynamicJSONValue]) -> BiliMention? {
-        let url = firstText([
-            object["jump_url"], object["jumpUrl"], object["space_url"], object["spaceUrl"], object["url"],
-            object["uri"], object["link"],
-        ])
-        let mid =
-            firstInt([
-                object["mid"], object["uid"], object["user_id"], object["user_mid"], object["vmid"], object["rid"],
-            ]) ?? BiliMention.userMID(in: url)
-        let text = firstNonBlankDynamicText([
-            textValue(object["uname"]), textValue(object["name"]), textValue(object["nickname"]),
-            textValue(object["text"]), textValue(object["orig_text"]),
-        ])
+        let url = object.firstText("jump_url", "jumpUrl", "space_url", "spaceUrl", "url", "uri", "link")
+        let mid = object.firstInt("mid", "uid", "user_id", "user_mid", "vmid", "rid") ?? BiliMention.userMID(in: url)
+        let text = object.firstText("uname", "name", "nickname", "text", "orig_text")
         guard mid != nil || text?.hasPrefix("@") == true || BiliMention.userMID(in: url) != nil else { return nil }
         return BiliMention(text: text, mid: mid, url: url)
     }
     private static func firstMID(in value: DynamicJSONValue) -> Int? {
         switch value {
         case .object(let object):
-            return firstInt([
-                object["mid"], object["uid"], object["user_id"], object["user_mid"], object["vmid"], object["rid"],
-            ]) ?? BiliMention.userMID(in: firstNavigationalText(in: value))
-        case .array(let values): return values.lazy.compactMap(firstMID).first
-        case .string(let string), .number(let string): return BiliMention.userMID(in: string)
-        case .bool, .null: return nil
+            object.firstInt("mid", "uid", "user_id", "user_mid", "vmid", "rid")
+                ?? BiliMention.userMID(in: firstNavigationalText(in: value))
+        case .array(let values): values.lazy.compactMap(firstMID).first
+        case .string(let s), .number(let s): BiliMention.userMID(in: s)
+        case .bool, .null: nil
         }
     }
     private static func firstNavigationalText(in value: DynamicJSONValue) -> String? {
         switch value {
-        case .string(let string), .number(let string): return string
-        case .array(let values): return values.lazy.compactMap(firstNavigationalText).first
+        case .string(let s), .number(let s): s
+        case .array(let values): values.lazy.compactMap(firstNavigationalText).first
         case .object(let object):
-            let preferred = firstText([
-                object["jump_url"], object["jumpUrl"], object["space_url"], object["spaceUrl"], object["url"],
-                object["uri"], object["link"], object["native_url"], object["raw_url"],
-            ])
-            if let preferred { return preferred }
-            return object.values.lazy.compactMap(firstNavigationalText).first
-        case .bool, .null: return nil
+            object.firstText(
+                "jump_url", "jumpUrl", "space_url", "spaceUrl", "url", "uri", "link", "native_url", "raw_url")
+                ?? object.values.lazy.compactMap(firstNavigationalText).first
+        case .bool, .null: nil
         }
-    }
-    private static func firstText(_ values: [DynamicJSONValue?]) -> String? {
-        firstNonBlankDynamicText(values.map(textValue))
-    }
-    private static func firstInt(_ values: [DynamicJSONValue?]) -> Int? { values.lazy.compactMap(intValue).first }
-    private static func textValue(_ value: DynamicJSONValue?) -> String? {
-        guard let value else { return nil }
-        switch value {
-        case .string(let string), .number(let string): return string
-        case .bool, .array, .object, .null: return nil
-        }
-    }
-    private static func intValue(_ value: DynamicJSONValue?) -> Int? {
-        guard let value else { return nil }
-        switch value {
-        case .string(let string), .number(let string): return Int(string)
-        case .bool(let bool): return bool ? 1 : 0
-        case .array, .object, .null: return nil
-        }
-    }
-    private static func isMentionType(_ type: String?) -> Bool {
-        guard let type else { return false }
-        return type.uppercased().contains("AT")
     }
     private static func unique(_ mentions: [BiliMention]) -> [BiliMention] {
         var seen = Set<String>()
-        var result = [BiliMention]()
-        for mention in mentions {
-            let key = "\(mention.text)|\(mention.mid.map(String.init) ?? "")|\(mention.url ?? "")"
-            guard seen.insert(key).inserted else { continue }
-            result.append(mention)
-        }
-        return result
+        return mentions.filter { seen.insert("\($0.text)|\($0.mid.map(String.init) ?? "")|\($0.url ?? "")").inserted }
     }
 }
 
@@ -3438,10 +2539,8 @@ nonisolated enum DynamicTextSegment: Hashable {
     case mention(text: String, mid: Int?, url: String?)
     var displayText: String {
         switch self {
-        case .text(let text): return text
-        case .emoji(let text, _): return text
-        case .link: return "查看链接"
-        case .mention(let text, _, _): return text
+        case .text(let text), .emoji(let text, _), .mention(let text, _, _): text
+        case .link: "查看链接"
         }
     }
     static func displayText(from segments: [DynamicTextSegment]) -> String? {
@@ -3450,11 +2549,9 @@ nonisolated enum DynamicTextSegment: Hashable {
 }
 
 nonisolated private func firstNonEmptyDynamicSegments(_ values: [[DynamicTextSegment]]) -> [DynamicTextSegment] {
-    guard
-        let segments = values.first(where: { segments in
-            DynamicTextSegment.displayText(from: segments)?.isEmpty == false
-        })
-    else { return [] }
+    guard let segments = values.first(where: { DynamicTextSegment.displayText(from: $0)?.isEmpty == false }) else {
+        return []
+    }
     return normalizedDynamicSegments(segments)
 }
 
@@ -3462,46 +2559,31 @@ nonisolated private func normalizedDynamicSegments(_ segments: [DynamicTextSegme
     var result = [DynamicTextSegment]()
     for segment in segments {
         switch segment {
-        case .text(let value):
-            guard !value.isEmpty else { continue }
+        case .text(let value) where !value.isEmpty:
             if case .text(let previous) = result.last {
-                result.removeLast()
-                result.append(.text(previous + value))
+                result[result.count - 1] = .text(previous + value)
             } else { result.append(.text(value)) }
-        case .emoji(let text, let url):
-            guard !text.isEmpty else { continue }
-            result.append(.emoji(text: text, url: url))
-        case .link(let title, let url):
-            guard !url.isEmpty else { continue }
+        case .emoji(let text, let url) where !text.isEmpty: result.append(.emoji(text: text, url: url))
+        case .link(let title, let url) where !url.isEmpty:
             result.append(.link(title: title.isEmpty ? "查看链接" : title, url: url))
-        case .mention(let text, let mid, let url):
-            guard !text.isEmpty else { continue }
+        case .mention(let text, let mid, let url) where !text.isEmpty:
             result.append(.mention(text: text, mid: mid, url: url))
+        default: break
         }
     }
-    // APIs occasionally append a formatting newline or spaces to the body.
-    // Keep whitespace inside the body intact, but do not let an empty boundary
-    // become an extra TextKit line (and a misleading "展开" affordance).
-    while !result.isEmpty {
-        guard case .text(let value) = result[0] else { break }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            result.removeFirst()
-        } else {
+    while case .text(let value)? = result.first {
+        if let trimmed = value.trimmedNil {
             result[0] = .text(trimmed)
             break
         }
+        result.removeFirst()
     }
-    while !result.isEmpty {
-        let lastIndex = result.count - 1
-        guard case .text(let value) = result[lastIndex] else { break }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            result.removeLast()
-        } else {
-            result[lastIndex] = .text(trimmed)
+    while case .text(let value)? = result.last {
+        if let trimmed = value.trimmedNil {
+            result[result.count - 1] = .text(trimmed)
             break
         }
+        result.removeLast()
     }
     return result
 }
@@ -3517,15 +2599,21 @@ nonisolated private func dynamicPlainTextSegments(_ text: String?) -> [DynamicTe
     guard !matches.isEmpty else { return [.text(normalizedText)] }
     var result = [DynamicTextSegment]()
     var cursor = normalizedText.startIndex
+    let punctuation = CharacterSet(charactersIn: ".,，。!！?？;；:：、)]}）】》\"'")
     for match in matches {
         guard let range = Range(match.range, in: normalizedText), range.lowerBound >= cursor else { continue }
         if range.lowerBound > cursor { result.append(.text(String(normalizedText[cursor..<range.lowerBound]))) }
         let rawURL = String(normalizedText[range])
-        let trimmed = dynamicURLByTrimmingTrailingPunctuation(rawURL)
-        if let url = normalizedOpenDynamicURL(trimmed.url) {
+        var urlPart = rawURL
+        var trailing = ""
+        while let last = urlPart.last, let scalar = String(last).unicodeScalars.first, punctuation.contains(scalar) {
+            trailing.insert(last, at: trailing.startIndex)
+            urlPart.removeLast()
+        }
+        if let url = normalizedOpenDynamicURL(urlPart) {
             result.append(.link(title: "查看链接", url: url))
         } else { result.append(.text(rawURL)) }
-        if !trimmed.trailing.isEmpty { result.append(.text(trimmed.trailing)) }
+        if !trailing.isEmpty { result.append(.text(trailing)) }
         cursor = range.upperBound
     }
     if cursor < normalizedText.endIndex { result.append(.text(String(normalizedText[cursor...]))) }
@@ -3533,84 +2621,52 @@ nonisolated private func dynamicPlainTextSegments(_ text: String?) -> [DynamicTe
 }
 
 nonisolated private func normalizedOpenDynamicURL(_ raw: String?) -> String? {
-    guard let raw else { return nil }
-    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL()
-    guard let components = URLComponents(string: normalized), let scheme = components.scheme?.lowercased(),
-        scheme == "http" || scheme == "https", components.host?.isEmpty == false
+    guard let normalized = raw?.trimmedNil?.normalizedBiliURL(),
+        let components = URLComponents(string: normalized), let scheme = components.scheme?.lowercased(),
+        (scheme == "http" || scheme == "https"), components.host?.isEmpty == false
     else { return nil }
     return normalized
 }
 
-nonisolated private func dynamicURLByTrimmingTrailingPunctuation(_ raw: String) -> (url: String, trailing: String) {
-    let punctuation = CharacterSet(charactersIn: ".,，。!！?？;；:：、)]}）】》\"'")
-    var url = raw
-    var trailing = ""
-    while let last = url.last, let scalar = String(last).unicodeScalars.first, punctuation.contains(scalar) {
-        trailing.insert(last, at: trailing.startIndex)
-        url.removeLast()
-    }
-    return (url, trailing)
-}
-
 nonisolated private func shouldRenderDynamicLinkNode(type: String?, url: String?) -> Bool {
-    let uppercasedType = (type ?? "").uppercased()
-    if uppercasedType.contains("AT") || uppercasedType.contains("TOPIC") || uppercasedType.contains("EMOJI") {
-        return false
-    }
-    if uppercasedType.contains("WEB") || uppercasedType.contains("LINK") || uppercasedType.contains("URL")
-        || uppercasedType.contains("ARTICLE") || uppercasedType.contains("GOODS") || uppercasedType.contains("VOTE")
-        || uppercasedType.contains("LOTTERY")
-    { return true }
+    let upper = (type ?? "").uppercased()
+    if ["AT", "TOPIC", "EMOJI"].contains(where: upper.contains) { return false }
+    if ["WEB", "LINK", "URL", "ARTICLE", "GOODS", "VOTE", "LOTTERY"].contains(where: upper.contains) { return true }
     return normalizedOpenDynamicURL(url) != nil
 }
 
 nonisolated private func uniqueDynamicImages(_ groups: [[DynamicImageItem]]) -> [DynamicImageItem] {
     var seen = Set<String>()
-    var result = [DynamicImageItem]()
-    for item in groups.flatMap({ $0 }) {
+    return groups.flatMap { $0 }.filter { item in
         let key = item.normalizedURL ?? item.url
-        guard !key.isEmpty, seen.insert(key).inserted else { continue }
-        result.append(item)
+        return !key.isEmpty && seen.insert(key).inserted
     }
-    return result
 }
 
 enum BiliContentFilter {
     nonisolated static let goodsURLPrefix = "https://gaoneng.bilibili.com/tetris"
-    nonisolated static let dynamicAdKeywords = [
-        "领券", "满减", "美团", "清仓", "热卖", "闪购", "神券", "手淘", "淘宝", "推广", "下单", "转转", "按摩仪", "拼多多", "优惠券", "百亿补贴", "长按复制",
-        "全网最低", "券后价格", "手机京东", "长按copy", "长按Fu制", "全网zui低",
-    ]
+    nonisolated static let dynamicAdKeywords = ["领券", "满减", "美团", "清仓", "热卖", "闪购", "神券", "手淘", "淘宝", "推广", "下单", "转转",
+        "按摩仪", "拼多多", "优惠券", "百亿补贴", "长按复制", "全网最低", "券后价格", "手机京东", "长按copy", "长按Fu制", "全网zui低"]
     nonisolated static func isGoodsDynamicAdditionalType(_ type: String?) -> Bool {
-        guard let type else { return false }
-        return type.uppercased().contains("ADDITIONAL_TYPE_GOODS")
+        type?.uppercased().contains("ADDITIONAL_TYPE_GOODS") == true
     }
     nonisolated static func isGoodsKey(_ key: String) -> Bool {
-        let normalized = key.lowercased()
-        return normalized.contains("goods") || normalized.contains("commodity") || normalized.contains("commerce")
-            || normalized.contains("shopping") || normalized.contains("shop") || normalized.contains("mall")
+        let lower = key.lowercased()
+        return ["goods", "commodity", "commerce", "shopping", "shop", "mall"].contains(where: lower.contains)
     }
     nonisolated static func isGoodsText(_ text: String) -> Bool {
-        let normalized = text.lowercased()
-        return normalized.contains(goodsURLPrefix) || normalized.contains("additional_type_goods")
-            || normalized.contains("desc_type_goods") || normalized.contains("goods_cm_control")
-            || normalized.contains("goods_item_id") || normalized.contains("goods_prefetched_cache")
-            || normalized.contains("gaoneng.bilibili.com/tetris") || normalized.contains("mall.bilibili.com")
-            || normalized.contains("b23.tv/mall") || normalized.contains("bilibili.com/mall")
-            || normalized.contains("会员购") || normalized.contains("小黄车") || normalized.contains("small_shop")
+        let lower = text.lowercased()
+        return [goodsURLPrefix, "additional_type_goods", "desc_type_goods", "goods_cm_control", "goods_item_id",
+            "goods_prefetched_cache", "gaoneng.bilibili.com/tetris", "mall.bilibili.com", "b23.tv/mall",
+            "bilibili.com/mall", "会员购", "小黄车", "small_shop"].contains(where: lower.contains)
     }
     nonisolated static func isDynamicAdCandidateType(_ type: String?) -> Bool {
-        guard let type else { return false }
-        switch type.uppercased() {
-        case "DYNAMIC_TYPE_DRAW", "DYNAMIC_TYPE_WORD", "DYNAMIC_TYPE_ARTICLE": return true
-        default: return false
-        }
+        guard let upper = type?.uppercased() else { return false }
+        return upper == "DYNAMIC_TYPE_DRAW" || upper == "DYNAMIC_TYPE_WORD" || upper == "DYNAMIC_TYPE_ARTICLE"
     }
     nonisolated static func isDynamicAdText(_ text: String?) -> Bool {
         guard let text, !text.isEmpty else { return false }
-        return dynamicAdKeywords.contains { keyword in
-            text.range(of: keyword, options: [.caseInsensitive, .widthInsensitive]) != nil
-        }
+        return dynamicAdKeywords.contains { text.range(of: $0, options: [.caseInsensitive, .widthInsensitive]) != nil }
     }
 }
 
@@ -3619,28 +2675,20 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
     let blockedAtMentionLimit: Int
     let blockedKeywords: [String]
     let blockedAuthorMIDs: Set<Int64>
-    init(
-        blocksGoodsComments: Bool = true, blocksAtOnlyComments: Bool = false, blockedAtMentionLimit: Int = 0,
-        blockedKeywords: [String] = [], blockedAuthorMIDs: Set<Int64> = []
-    ) {
+    init(blocksGoodsComments: Bool = true, blocksAtOnlyComments: Bool = false, blockedAtMentionLimit: Int = 0,
+        blockedKeywords: [String] = [], blockedAuthorMIDs: Set<Int64> = []) {
         self.blocksGoodsComments = blocksGoodsComments
         self.blocksAtOnlyComments = blocksAtOnlyComments
         self.blockedAtMentionLimit = max(0, blockedAtMentionLimit)
-        self.blockedKeywords = blockedKeywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter {
-            !$0.isEmpty
-        }
+        self.blockedKeywords = blockedKeywords.compactMap(\.trimmedNil)
         self.blockedAuthorMIDs = blockedAuthorMIDs
     }
     func shouldHide(_ comment: Comment) -> Bool {
-        if let midString = comment.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines),
-            let mid = Int64(midString), blockedAuthorMIDs.contains(mid)
-        { return true }
+        if let mid = comment.member?.mid?.trimmedNil.flatMap(Int64.init),
+            blockedAuthorMIDs.contains(mid) { return true }
         if blocksGoodsComments, comment.containsGoodsPromotion { return true }
         if blocksAtOnlyComments, Self.isAtOnlyComment(comment) { return true }
-        if blockedAtMentionLimit > 0 {
-            let mentionCount = comment.content?.mentions.count ?? 0
-            if mentionCount >= blockedAtMentionLimit { return true }
-        }
+        if blockedAtMentionLimit > 0, (comment.content?.mentions.count ?? 0) >= blockedAtMentionLimit { return true }
         if !blockedKeywords.isEmpty, let message = comment.content?.message, !message.isEmpty,
             Self.matchesBlockedKeywords(blockedKeywords, in: message)
         { return true }
@@ -3683,19 +2731,14 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
         }
         return false
     }
-    /// 匹配仅包含 `@他人`（无正文、无表情、无图片）的纯艾特评论；子楼互评保留前缀后的正文判定。
     static func isAtOnlyComment(_ comment: Comment) -> Bool {
-        guard let content = comment.content else { return false }
-        let mentions = content.mentions
-        guard !mentions.isEmpty, content.emotes.isEmpty, content.pictures.isEmpty, let message = content.message,
-            !message.isEmpty
+        guard let content = comment.content, !content.mentions.isEmpty, content.emotes.isEmpty,
+            content.pictures.isEmpty, let message = content.message, !message.isEmpty
         else { return false }
-        let mentionNames = Set(
-            mentions.compactMap { mention -> String? in
-                let trimmed = mention.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return nil }
-                return trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
-            })
+        let mentionNames = Set(content.mentions.compactMap { m -> String? in
+            guard let trimmed = m.text.trimmedNil else { return nil }
+            return trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+        })
         guard !mentionNames.isEmpty else { return false }
         var index = message.startIndex
         if let rootID = comment.rootID, let parentID = comment.parentID, rootID != parentID {
@@ -3704,22 +2747,18 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
         }
         var hasAtToken = false
         while index < message.endIndex {
-            let character = message[index]
-            if character == " " || character == "\n" || character == "\r" || character == "\t" {
+            let ch = message[index]
+            if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" {
                 index = message.index(after: index)
                 continue
             }
-            guard character == "@" else { return false }
+            guard ch == "@" else { return false }
             index = message.index(after: index)
             let nameStart = index
-            while index < message.endIndex {
-                let current = message[index]
-                if current == " " || current == "@" || current == "\n" || current == "\r" || current == "\t" { break }
+            while index < message.endIndex, !" @\n\r\t".contains(message[index]) {
                 index = message.index(after: index)
             }
-            guard index > nameStart else { return false }
-            let token = String(message[nameStart..<index])
-            guard mentionNames.contains(token) else { return false }
+            guard index > nameStart, mentionNames.contains(String(message[nameStart..<index])) else { return false }
             hasAtToken = true
         }
         return hasAtToken
@@ -3740,12 +2779,9 @@ nonisolated private struct DynamicCodingKey: CodingKey {
 }
 
 nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
-    case string(String)
-    case number(String)
-    case bool(Bool)
-    case array([DynamicJSONValue])
-    case object([String: DynamicJSONValue])
-    case null
+    case string(String), number(String), bool(Bool), array([DynamicJSONValue]), object([String: DynamicJSONValue]), null
+    private static let textLookupKeys = ["text", "orig_text", "raw_text", "content", "summary", "desc", "title"]
+    private static let majorFallbackKeys = ["common", "article", "pgc", "courses", "music", "medialist", "ugc_season"]
     init(from decoder: Decoder) throws {
         if var array = try? decoder.unkeyedContainer() {
             var values = [DynamicJSONValue]()
@@ -3759,9 +2795,8 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         }
         if let object = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             var values = [String: DynamicJSONValue]()
-            for key in object.allKeys {
-                values[key.stringValue] = try? object.decode(DynamicJSONValue.self, forKey: key)
-            }
+            for key in object.allKeys { values[key.stringValue] = try? object.decode(DynamicJSONValue.self,
+                forKey: key) }
             self = .object(values)
             return
         }
@@ -3781,43 +2816,38 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
     func encode(to encoder: Encoder) throws {
         switch self {
         case .string(let value), .number(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
+            var c = encoder.singleValueContainer()
+            try c.encode(value)
         case .bool(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
+            var c = encoder.singleValueContainer()
+            try c.encode(value)
         case .array(let values):
-            var container = encoder.unkeyedContainer()
-            for value in values { try container.encode(value) }
+            var c = encoder.unkeyedContainer()
+            for value in values { try c.encode(value) }
         case .object(let object):
-            var container = encoder.container(keyedBy: DynamicCodingKey.self)
+            var c = encoder.container(keyedBy: DynamicCodingKey.self)
             for (key, value) in object {
-                if let codingKey = DynamicCodingKey(stringValue: key) { try container.encode(value, forKey: codingKey) }
+                if let codingKey = DynamicCodingKey(stringValue: key) { try c.encode(value, forKey: codingKey) }
             }
         case .null:
-            var container = encoder.singleValueContainer()
-            try container.encodeNil()
+            var c = encoder.singleValueContainer()
+            try c.encodeNil()
         }
     }
     var textValue: String? {
         switch self {
-        case .string(let value), .number(let value): return value
-        case .bool, .array, .object, .null: return nil
+        case .string(let value), .number(let value): value
+        case .bool, .array, .object, .null: nil
         }
     }
     var dynamicDisplayText: String? {
         switch self {
-        case .string(let value), .number(let value): return value
-        case .array(let values): return joinedDynamicText(values.map(\.dynamicDisplayText))
+        case .string(let value), .number(let value): value
+        case .array(let values): joinedDynamicText(values.map(\.dynamicDisplayText))
         case .object(let object):
-            if let richText = object["rich_text_nodes"]?.richTextNodesDisplayText { return richText }
-            return firstNonBlankDynamicText([
-                object["text"]?.dynamicDisplayText, object["orig_text"]?.dynamicDisplayText,
-                object["raw_text"]?.dynamicDisplayText, object["content"]?.dynamicDisplayText,
-                object["summary"]?.dynamicDisplayText, object["desc"]?.dynamicDisplayText,
-                object["title"]?.dynamicDisplayText,
-            ])
-        case .bool, .null: return nil
+            object["rich_text_nodes"]?.richTextNodesDisplayText
+                ?? firstNonBlankDynamicText(Self.textLookupKeys.map { object[$0]?.dynamicDisplayText })
+        case .bool, .null: nil
         }
     }
     var dynamicTextSegments: [DynamicTextSegment] {
@@ -3826,52 +2856,36 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         case .array(let values): return normalizedDynamicSegments(values.flatMap(\.dynamicTextSegments))
         case .object(let object):
             if let richText = object["rich_text_nodes"]?.richTextNodesSegments, !richText.isEmpty { return richText }
-            return firstNonEmptyDynamicSegments([
-                object["text"]?.dynamicTextSegments ?? [], object["orig_text"]?.dynamicTextSegments ?? [],
-                object["raw_text"]?.dynamicTextSegments ?? [], object["content"]?.dynamicTextSegments ?? [],
-                object["summary"]?.dynamicTextSegments ?? [], object["desc"]?.dynamicTextSegments ?? [],
-                object["title"]?.dynamicTextSegments ?? [],
-            ])
+            return firstNonEmptyDynamicSegments(Self.textLookupKeys.map { object[$0]?.dynamicTextSegments ?? [] })
         case .bool, .null: return []
         }
     }
     var richTextNodesDisplayText: String? { DynamicTextSegment.displayText(from: richTextNodesSegments) }
     var richTextNodesSegments: [DynamicTextSegment] {
         switch self {
-        case .array(let values): return normalizedDynamicSegments(values.flatMap(\.richTextNodeSegments))
-        case .object: return richTextNodeSegments
-        case .string(let value), .number(let value): return dynamicPlainTextSegments(value)
-        case .bool, .null: return []
+        case .array(let values): normalizedDynamicSegments(values.flatMap(\.richTextNodeSegments))
+        case .object: richTextNodeSegments
+        case .string(let value), .number(let value): dynamicPlainTextSegments(value)
+        case .bool, .null: []
         }
     }
-    var richTextNodeDisplayText: String? { DynamicTextSegment.displayText(from: richTextNodeSegments) }
     var richTextNodeSegments: [DynamicTextSegment] {
         switch self {
         case .object(let object):
             let type = object["type"]?.textValue
-            let emojiObject = object["emoji"]?.objectValue
-            let text = firstNonBlankDynamicText([
-                object["text"]?.textValue, object["orig_text"]?.textValue, object["raw_text"]?.textValue,
-                emojiObject?["text"]?.textValue,
-            ])
-            let emojiText = firstNonBlankDynamicText([
-                emojiObject?["text"]?.textValue, object["emoji"]?.textValue, text,
-            ])
+            let emojiObj = object["emoji"]?.objectValue
+            let text = firstNonBlankDynamicText([object.firstText("text", "orig_text", "raw_text"), emojiObj?["text"]?.textValue])
+            let emojiText = firstNonBlankDynamicText([emojiObj?["text"]?.textValue, object["emoji"]?.textValue, text])
             let emojiURL = firstNonBlankDynamicText([
-                emojiObject?["icon_url"]?.textValue, emojiObject?["url"]?.textValue, emojiObject?["gif_url"]?.textValue,
-                emojiObject?["image_url"]?.textValue, emojiObject?["img_url"]?.textValue,
-                emojiObject?["webp_url"]?.textValue, object["icon_url"]?.textValue, object["emoji_url"]?.textValue,
-            ])?.normalizedBiliURL()
-            if emojiObject != nil || (type ?? "").uppercased().contains("EMOJI") {
-                if let emojiText, !emojiText.isEmpty { return [.emoji(text: emojiText, url: emojiURL)] }
+                emojiObj?.firstText("icon_url", "url", "gif_url", "image_url", "img_url", "webp_url"),
+                object.firstText("icon_url", "emoji_url"), ])?.normalizedBiliURL()
+            if emojiObj != nil || (type ?? "").uppercased().contains("EMOJI"), let emojiText, !emojiText.isEmpty {
+                return [.emoji(text: emojiText, url: emojiURL)]
             }
             if let mention = BiliMentionExtractor.richTextMention(object: object, type: type, text: text) {
                 return [.mention(text: mention.text, mid: mention.mid, url: mention.url)]
             }
-            let linkCandidate = firstNonBlankDynamicText([
-                object["jump_url"]?.textValue, object["url"]?.textValue, object["uri"]?.textValue,
-                object["link"]?.textValue,
-            ])
+            let linkCandidate = object.firstText("jump_url", "url", "uri", "link")
             if shouldRenderDynamicLinkNode(type: type, url: linkCandidate),
                 let url = normalizedOpenDynamicURL(linkCandidate ?? text)
             { return [.link(title: "查看链接", url: url)] }
@@ -3884,50 +2898,33 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         switch self {
         case .array(let values): return values.flatMap(\.dynamicImageItems)
         case .object(let object):
-            var groups = [[DynamicImageItem]]()
-            if let image = imageItem(from: object) { groups.append([image]) }
-            for key in ["pics", "images", "items", "covers"] { groups.append(object[key]?.dynamicImageItems ?? []) }
-            return uniqueDynamicImages(groups)
+            let head = imageItem(from: object).map { [[$0]] } ?? []
+            return uniqueDynamicImages(head + ["pics", "images", "items", "covers"].map { object[$0]?.dynamicImageItems ?? [] })
         case .string, .number, .bool, .null: return []
         }
     }
     var dynamicMajorFallbackDisplayText: String? {
         switch self {
-        case .object(let object):
-            return firstNonBlankDynamicText([
-                object["common"]?.dynamicDisplayText, object["article"]?.dynamicDisplayText,
-                object["pgc"]?.dynamicDisplayText, object["courses"]?.dynamicDisplayText,
-                object["music"]?.dynamicDisplayText, object["medialist"]?.dynamicDisplayText,
-                object["ugc_season"]?.dynamicDisplayText,
-            ])
-        case .array(let values): return firstNonBlankDynamicText(values.map(\.dynamicMajorFallbackDisplayText))
-        case .string, .number, .bool, .null: return nil
+        case .object(let object): firstNonBlankDynamicText(
+            Self.majorFallbackKeys.map { object[$0]?.dynamicDisplayText })
+        case .array(let values): firstNonBlankDynamicText(values.map(\.dynamicMajorFallbackDisplayText))
+        case .string, .number, .bool, .null: nil
         }
     }
     var dynamicMajorFallbackTextSegments: [DynamicTextSegment] {
         switch self {
-        case .object(let object):
-            return firstNonEmptyDynamicSegments([
-                object["common"]?.dynamicTextSegments ?? [], object["article"]?.dynamicTextSegments ?? [],
-                object["pgc"]?.dynamicTextSegments ?? [], object["courses"]?.dynamicTextSegments ?? [],
-                object["music"]?.dynamicTextSegments ?? [], object["medialist"]?.dynamicTextSegments ?? [],
-                object["ugc_season"]?.dynamicTextSegments ?? [],
-            ])
-        case .array(let values): return firstNonEmptyDynamicSegments(values.map(\.dynamicMajorFallbackTextSegments))
-        case .string, .number, .bool, .null: return []
+        case .object(let object): firstNonEmptyDynamicSegments(
+            Self.majorFallbackKeys.map { object[$0]?.dynamicTextSegments ?? [] })
+        case .array(let values): firstNonEmptyDynamicSegments(values.map(\.dynamicMajorFallbackTextSegments))
+        case .string, .number, .bool, .null: []
         }
     }
     var dynamicMajorFallbackImageItems: [DynamicImageItem] {
         switch self {
-        case .object(let object):
-            return uniqueDynamicImages([
-                object["common"]?.dynamicImageItems ?? [], object["article"]?.dynamicImageItems ?? [],
-                object["pgc"]?.dynamicImageItems ?? [], object["courses"]?.dynamicImageItems ?? [],
-                object["music"]?.dynamicImageItems ?? [], object["medialist"]?.dynamicImageItems ?? [],
-                object["ugc_season"]?.dynamicImageItems ?? [],
-            ])
-        case .array(let values): return uniqueDynamicImages(values.map(\.dynamicMajorFallbackImageItems))
-        case .string, .number, .bool, .null: return []
+        case .object(let object): uniqueDynamicImages(Self.majorFallbackKeys.map { object[$0]?.dynamicImageItems
+            ?? [] })
+        case .array(let values): uniqueDynamicImages(values.map(\.dynamicMajorFallbackImageItems))
+        case .string, .number, .bool, .null: []
         }
     }
     var dynamicMajorFallbackArchive: DynamicArchive? {
@@ -3945,10 +2942,9 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         switch self {
         case .object(let object):
             for key in ["live", "live_rcmd", "common", "additional"] {
-                guard let data = try? JSONEncoder().encode(object[key]) else { continue }
-                if let live = try? JSONDecoder().decode(DynamicLive.self, from: data), live.hasLiveIdentity {
-                    return live
-                }
+                if let data = try? JSONEncoder().encode(object[key]),
+                    let live = try? JSONDecoder().decode(DynamicLive.self, from: data), live.hasLiveIdentity
+                { return live }
             }
             return nil
         case .array(let values): return values.lazy.compactMap(\.dynamicMajorFallbackLive).first
@@ -3961,11 +2957,10 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         case .bool, .null: return false
         case .array(let values): return values.contains(where: \.containsGoodsMetadata)
         case .object(let object):
-            for (key, value) in object {
-                if BiliContentFilter.isGoodsKey(key), !value.isEmptyMetadataValue { return true }
-                if BiliContentFilter.isGoodsText(key) || value.containsGoodsMetadata { return true }
+            return object.contains { key, value in
+                (BiliContentFilter.isGoodsKey(key) && !value.isEmptyMetadataValue)
+                    || BiliContentFilter.isGoodsText(key) || value.containsGoodsMetadata
             }
-            return false
         }
     }
     var accountVideoEntries: [AccountVideoEntry] {
@@ -3976,8 +2971,7 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
                 let entries = object[key]?.accountVideoEntries ?? []
                 if !entries.isEmpty { return entries }
             }
-            if let entry = accountVideoEntry { return [entry] }
-            return []
+            return accountVideoEntry.map { [$0] } ?? []
         case .string, .number, .bool, .null: return []
         }
     }
@@ -3985,152 +2979,99 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
     var textValueForDynamicParsing: String? { textValue }
     var objectValueForDynamicParsing: [String: DynamicJSONValue]? { objectValue }
     private var dynamicVideoArchiveCandidate: DynamicArchive? {
-        guard case .object(let object) = self else { return nil }
-        return DynamicArchive(fallbackObject: object)
+        objectValue.flatMap(DynamicArchive.init(fallbackObject:))
     }
     private var accountVideoEntry: AccountVideoEntry? {
         guard case .object(let object) = self else { return nil }
         let history = object["history"]?.objectValue
         let upper = object["upper"]?.objectValue
         let ownerObject = object["owner"]?.objectValue
-        let statObject = object["stat"]?.objectValue ?? object["cnt_info"]?.objectValue
-        let routeURL = firstNonBlankDynamicText([
-            object["uri"]?.textValue, object["url"]?.textValue, object["link"]?.textValue,
-        ])
-        let historyBusiness = history?["business"]?.textValue?.lowercased()
-        let isPGCHistory = historyBusiness?.contains("pgc") == true
+        let statObject = object.firstObject("stat", "cnt_info")
+        let routeURL = object.firstText("uri", "url", "link")
+        let isPGCHistory = history?["business"]?.textValue?.lowercased().contains("pgc") == true
         let routePGCEpisodeID = Self.pgcID(from: routeURL, prefix: "ep")
-        let rawPGCEpisodeID =
-            Self.positiveID(history?["epid"]?.intValue) ?? Self.positiveID(history?["ep_id"]?.intValue)
-            ?? Self.positiveID(object["epid"]?.intValue) ?? Self.positiveID(object["ep_id"]?.intValue)
+        let rawPGCEpisodeID = Self.positiveID(history?.firstInt("epid", "ep_id") ?? object.firstInt("epid", "ep_id"))
             ?? (isPGCHistory ? Self.positiveID(history?["oid"]?.intValue) : nil)
-        let isPGC =
-            routePGCEpisodeID != nil || rawPGCEpisodeID != nil || isPGCHistory
+        let isPGC = routePGCEpisodeID != nil || rawPGCEpisodeID != nil || isPGCHistory
             || routeURL?.contains("/bangumi/play/") == true
-        let pgcEpisodeID = isPGC ? routePGCEpisodeID ?? rawPGCEpisodeID : nil
-        let pgcSeasonID =
-            isPGC
-            ? Self.positiveID(object["season_id"]?.intValue) ?? Self.positiveID(history?["season_id"]?.intValue)
-                ?? Self.pgcID(from: routeURL, prefix: "ss") : nil
-        let routeBVID =
-            firstNonBlankDynamicText([
-                object["bvid"]?.textValue, history?["bvid"]?.textValue, object["bvid_str"]?.textValue,
-            ]) ?? Self.bvid(from: routeURL)
-        let bvid = routeBVID ?? pgcEpisodeID.map { "ep\($0)" } ?? pgcSeasonID.map { "ss\($0)" }
-        guard let bvid, !bvid.isEmpty else { return nil }
-        let aid =
-            object["aid"]?.intValue ?? history?["aid"]?.intValue ?? (!isPGC ? object["id"]?.intValue : nil)
-            ?? (!isPGC ? object["rid"]?.intValue : nil) ?? (!isPGC ? history?["oid"]?.intValue : nil)
-        let title =
-            firstNonBlankDynamicText([
-                object["title"]?.textValue, object["long_title"]?.textValue, object["name"]?.textValue,
-            ]) ?? "未命名视频"
-        let pic = firstNonBlankDynamicText([
-            object["pic"]?.textValue, object["cover"]?.textValue, object["cover_url"]?.textValue,
-            object["thumbnail"]?.textValue,
-        ])?.normalizedBiliURL()
+        let pgcEpisodeID = isPGC ? (routePGCEpisodeID ?? rawPGCEpisodeID) : nil
+        let pgcSeasonID = isPGC ? (Self.positiveID(object["season_id"]?.intValue ?? history?["season_id"]?.intValue)
+                ?? Self.pgcID(from: routeURL, prefix: "ss")) : nil
+        let routeBVID = firstNonBlankDynamicText([
+            object["bvid"]?.textValue, history?["bvid"]?.textValue, object["bvid_str"]?.textValue,
+        ]) ?? extractLooseBVID(routeURL)
+        guard let bvid = (routeBVID ?? pgcEpisodeID.map { "ep\($0)" } ?? pgcSeasonID.map { "ss\($0)" })?.emptyToNil else {
+            return nil
+        }
+        let aid = object["aid"]?.intValue ?? history?["aid"]?.intValue
+            ?? (!isPGC ? (object.firstInt("id", "rid") ?? history?["oid"]?.intValue) : nil)
+        let title = object.firstText("title", "long_title", "name") ?? "未命名视频"
+        let pic = object.firstText("pic", "cover", "cover_url", "thumbnail")?.normalizedBiliURL()
         let duration = object["duration"]?.intValue
         let cid = object["cid"]?.intValue ?? history?["cid"]?.intValue
-        let ownerMID =
-            upper?["mid"]?.intValue ?? ownerObject?["mid"]?.intValue ?? object["author_mid"]?.intValue
-            ?? object["mid"]?.intValue
+        let ownerMID = upper?["mid"]?.intValue ?? ownerObject?["mid"]?.intValue ?? object.firstInt("author_mid", "mid")
         let ownerName = firstNonBlankDynamicText([
-            upper?["name"]?.textValue, ownerObject?["name"]?.textValue, object["author_name"]?.textValue,
-            object["author"]?.textValue, object["owner_name"]?.textValue,
-        ])
+            upper?["name"]?.textValue, ownerObject?["name"]?.textValue,
+            object.firstText("author_name", "author", "owner_name"), ])
         let ownerFace = firstNonBlankDynamicText([
-            upper?["face"]?.textValue, ownerObject?["face"]?.textValue, object["author_face"]?.textValue,
-            object["owner_face"]?.textValue,
+            upper?["face"]?.textValue, ownerObject?["face"]?.textValue, object.firstText("author_face", "owner_face"),
         ])?.normalizedBiliURL()
-        let owner =
-            (ownerMID != nil || ownerName != nil || ownerFace != nil)
+        let owner = (ownerMID != nil || ownerName != nil || ownerFace != nil)
             ? VideoOwner(mid: ownerMID ?? 0, name: ownerName ?? "", face: ownerFace) : nil
-        let stat = VideoStat(
-            view: statObject?["play"]?.intValue ?? statObject?["view"]?.intValue,
-            danmaku: statObject?["danmaku"]?.intValue, reply: statObject?["reply"]?.intValue,
-            like: statObject?["like"]?.intValue, coin: statObject?["coin"]?.intValue,
-            favorite: statObject?["collect"]?.intValue ?? statObject?["favorite"]?.intValue)
-        let timestamp =
-            object["view_at"]?.doubleValue ?? object["fav_time"]?.doubleValue ?? object["add_at"]?.doubleValue
-            ?? object["mtime"]?.doubleValue ?? object["ctime"]?.doubleValue
-        let progress = object["progress"]?.doubleValue
-        let playbackTime = progress.map { $0 < 0 ? TimeInterval(duration ?? 0) : TimeInterval($0) }
+        let stat = VideoStat(view: statObject?.firstInt("play", "view"), danmaku: statObject?["danmaku"]?.intValue,
+            reply: statObject?["reply"]?.intValue, like: statObject?["like"]?.intValue,
+            coin: statObject?["coin"]?.intValue, favorite: statObject?.firstInt("collect", "favorite"))
+        let timestamp = ["view_at", "fav_time", "add_at", "mtime", "ctime"].lazy.compactMap { object[$0]?.doubleValue }.first
+        let playbackTime = object["progress"]?.doubleValue.map { $0 < 0 ? TimeInterval(duration ?? 0) : TimeInterval($0) }
         return AccountVideoEntry(
             bvid: bvid, aid: aid, title: title, pic: pic, duration: duration, owner: owner, stat: stat, cid: cid,
             savedAt: timestamp.map { Date(timeIntervalSince1970: $0) } ?? Date(), playbackTime: playbackTime,
             playbackDuration: duration.map(TimeInterval.init), pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID)
     }
     private func imageItem(from object: [String: DynamicJSONValue]) -> DynamicImageItem? {
-        let url = firstNonBlankDynamicText([
-            object["src"]?.textValue, object["url"]?.textValue, object["img_src"]?.textValue,
-            object["raw_url"]?.textValue, object["image_url"]?.textValue, object["cover"]?.textValue,
-            object["cover_url"]?.textValue, object["pic"]?.textValue, object["thumb"]?.textValue,
-            object["thumbnail"]?.textValue, object["gif_url"]?.textValue, object["gifUrl"]?.textValue,
-            object["animated_url"]?.textValue, object["animatedUrl"]?.textValue,
-        ])
-        guard let url, !url.isEmpty else { return nil }
+        guard let url = object.firstText("src", "url", "img_src", "raw_url", "image_url", "cover", "cover_url", "pic",
+            "thumb", "thumbnail", "gif_url", "gifUrl", "animated_url", "animatedUrl")?.emptyToNil
+        else { return nil }
         let livePhotoValue = object["live_photo"] ?? object["livePhoto"]
-        let livePhotoFlag: String? = {
-            if dynamicTruthy(object["is_live_photo"]) || dynamicTruthy(object["isLivePhoto"]) { return "live-photo" }
-            guard let value = livePhotoValue else { return nil }
-            if dynamicTruthy(value) { return "live-photo" }
-            return value.textValue
-        }()
-        let livePhotoObjectURL: String? = {
-            guard case .object(let values) = livePhotoValue else { return nil }
-            return firstNonBlankDynamicText([
-                values["video_url"]?.textValue, values["video_src"]?.textValue, values["live_video_url"]?.textValue,
-                values["liveVideoUrl"]?.textValue, values["videoUrl"]?.textValue, values["url"]?.textValue,
-                values["src"]?.textValue,
-            ])
-        }()
+        let isExplicitLive = dynamicTruthy(object["is_live_photo"]) || dynamicTruthy(object["isLivePhoto"])
+        let livePhotoFlag = isExplicitLive ? "live-photo"
+            : (livePhotoValue.map { dynamicTruthy($0) ? "live-photo" : $0.textValue } ?? nil)
+        let livePhotoObjectURL = livePhotoValue?.objectValue?.firstText(
+            "video_url", "video_src", "live_video_url", "liveVideoUrl", "videoUrl", "url", "src")
         return DynamicImageItem(
-            url: url,
-            width: firstDynamicInt([object["width"], object["img_width"], object["image_width"], object["w"]]),
-            height: firstDynamicInt([object["height"], object["img_height"], object["image_height"], object["h"]]),
-            size: firstDynamicDouble([object["size"], object["img_size"], object["image_size"]]),
+            url: url, width: object.firstInt("width", "img_width", "image_width", "w"),
+            height: object.firstInt("height", "img_height", "image_height", "h"),
+            size: ["size", "img_size", "image_size"].lazy.compactMap { object[$0]?.doubleValue }.first,
             mediaType: firstNonBlankDynamicText([
-                object["media_type"]?.textValue, object["mediaType"]?.textValue, object["mime_type"]?.textValue,
-                object["mimeType"]?.textValue, object["image_type"]?.textValue, object["imageType"]?.textValue,
-                object["img_type"]?.textValue, object["picture_type"]?.textValue, object["type"]?.textValue,
-                object["format"]?.textValue, livePhotoFlag,
-            ]),
-            isLivePhoto: dynamicTruthy(object["is_live_photo"]) || dynamicTruthy(object["isLivePhoto"])
-                || dynamicTruthy(livePhotoValue),
-            liveVideoURL: firstNonBlankDynamicText([
-                object["live_video_url"]?.textValue, object["liveVideoUrl"]?.textValue, object["video_url"]?.textValue,
-                object["videoUrl"]?.textValue, object["video_src"]?.textValue, object["videoSrc"]?.textValue,
-                object["live_url"]?.textValue, object["liveUrl"]?.textValue, livePhotoObjectURL,
-            ]), isAnimatedGIF: dynamicTruthy(object["is_gif"]) || dynamicTruthy(object["isGif"]),
-            animatedImageURL: firstNonBlankDynamicText([
-                object["gif_url"]?.textValue, object["gifUrl"]?.textValue, object["animated_url"]?.textValue,
-                object["animatedUrl"]?.textValue,
-            ]))
+                object.firstText("media_type", "mediaType", "mime_type", "mimeType", "image_type", "imageType",
+                    "img_type", "picture_type", "type", "format"),
+                livePhotoFlag, ]),
+            isLivePhoto: isExplicitLive || dynamicTruthy(livePhotoValue), liveVideoURL: firstNonBlankDynamicText([
+                object.firstText("live_video_url", "liveVideoUrl", "video_url", "videoUrl", "video_src", "videoSrc",
+                    "live_url", "liveUrl"),
+                livePhotoObjectURL, ]),
+            isAnimatedGIF: dynamicTruthy(object["is_gif"]) || dynamicTruthy(object["isGif"]),
+            animatedImageURL: object.firstText("gif_url", "gifUrl", "animated_url", "animatedUrl"))
     }
     private func dynamicTruthy(_ value: DynamicJSONValue?) -> Bool {
         switch value {
-        case .bool(let value): return value
-        case .number(let value), .string(let value):
-            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return ["1", "true", "yes", "on", "live", "live-photo", "livephoto"].contains(normalized)
+        case .bool(let flag): return flag
+        case .number(let s), .string(let s):
+            return ["1", "true", "yes", "on", "live", "live-photo", "livephoto"].contains(s.trimmedNil?.lowercased() ?? "")
         default: return false
         }
     }
-    private func firstDynamicInt(_ values: [DynamicJSONValue?]) -> Int? { values.lazy.compactMap(\.?.intValue).first }
-    private func firstDynamicDouble(_ values: [DynamicJSONValue?]) -> Double? {
-        values.lazy.compactMap(\.?.doubleValue).first
-    }
     private var intValue: Int? {
         switch self {
-        case .number(let value), .string(let value): return Int(value)
-        case .bool(let value): return value ? 1 : 0
-        case .array, .object, .null: return nil
+        case .number(let s), .string(let s): Int(s)
+        case .bool(let flag): flag ? 1 : 0
+        case .array, .object, .null: nil
         }
     }
     private var doubleValue: Double? {
         switch self {
-        case .number(let value), .string(let value): return Double(value)
-        case .bool, .array, .object, .null: return nil
+        case .number(let s), .string(let s): Double(s)
+        case .bool, .array, .object, .null: nil
         }
     }
     private var objectValue: [String: DynamicJSONValue]? {
@@ -4139,28 +3080,18 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
     }
     private var isEmptyMetadataValue: Bool {
         switch self {
-        case .null: return true
-        case .string(let value), .number(let value):
-            return value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .bool: return false
-        case .array(let values): return values.isEmpty
-        case .object(let object): return object.isEmpty
+        case .null: true
+        case .string(let s), .number(let s): s.trimmedNil == nil
+        case .bool: false
+        case .array(let values): values.isEmpty
+        case .object(let object): object.isEmpty
         }
-    }
-    private static func bvid(from text: String?) -> String? {
-        guard let text else { return nil }
-        guard let range = text.range(of: #"BV[A-Za-z0-9]{10,}"#, options: .regularExpression) else { return nil }
-        return String(text[range])
     }
     private static func pgcID(from text: String?, prefix: String) -> Int? {
         guard let text, let range = text.range(of: "\(prefix)/?[0-9]+", options: .regularExpression) else { return nil }
-        let digits = String(text[range].filter(\.isNumber))
-        return positiveID(Int(digits))
+        return positiveID(Int(String(text[range].filter(\.isNumber))))
     }
-    private static func positiveID(_ value: Int?) -> Int? {
-        guard let value, value > 0 else { return nil }
-        return value
-    }
+    private static func positiveID(_ value: Int?) -> Int? { (value ?? 0) > 0 ? value : nil }
 }
 
 nonisolated private struct DynamicDiscardedValue: Decodable {}
@@ -4169,15 +3100,12 @@ nonisolated struct DynamicFeedData: Decodable, Hashable {
     let items: [DynamicFeedItem]?
     let hasMore: Bool?
     let offset: String?
-    enum CodingKeys: String, CodingKey {
-        case items, offset
-        case hasMore = "has_more"
-    }
+    enum CodingKeys: String, CodingKey { case items, offset, hasMore = "has_more" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        items = try container.decodeIfPresent([DynamicFeedItem].self, forKey: .items)
-        hasMore = container.decodeLossyBoolIfPresent(forKey: .hasMore)
-        offset = container.decodeLossyStringIfPresent(forKey: .offset)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.opt(.items)
+        hasMore = c.lossyBool(.hasMore)
+        offset = c.lossyStr(.offset)
     }
 }
 
@@ -4186,10 +3114,7 @@ nonisolated struct DynamicDetailData: Decodable, Hashable { let item: DynamicFee
 nonisolated struct DynamicPortalData: Decodable, Hashable {
     let liveUsers: DynamicPortalLiveUsers?
     let upList: DynamicPortalUpList?
-    enum CodingKeys: String, CodingKey {
-        case liveUsers = "live_users"
-        case upList = "up_list"
-    }
+    enum CodingKeys: String, CodingKey { case liveUsers = "live_users", upList = "up_list" }
 }
 
 nonisolated struct DynamicPortalLiveUsers: Decodable, Hashable {
@@ -4197,9 +3122,9 @@ nonisolated struct DynamicPortalLiveUsers: Decodable, Hashable {
     let items: [DynamicPortalLiveUser]
     enum CodingKeys: String, CodingKey { case count, items }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        count = container.decodeLossyIntIfPresent(forKey: .count)
-        items = try container.decodeIfPresent([DynamicPortalLiveUser].self, forKey: .items) ?? []
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        count = c.lossyInt(.count)
+        items = try c.opt(.items) ?? []
     }
 }
 
@@ -4207,15 +3132,12 @@ nonisolated struct DynamicPortalUpList: Decodable, Hashable {
     let items: [DynamicPortalUpItem]
     let hasMore: Bool?
     let offset: String?
-    enum CodingKeys: String, CodingKey {
-        case items, offset
-        case hasMore = "has_more"
-    }
+    enum CodingKeys: String, CodingKey { case items, offset, hasMore = "has_more" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        items = try container.decodeIfPresent([DynamicPortalUpItem].self, forKey: .items) ?? []
-        hasMore = container.decodeLossyBoolIfPresent(forKey: .hasMore)
-        offset = container.decodeLossyStringIfPresent(forKey: .offset)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.opt(.items) ?? []
+        hasMore = c.lossyBool(.hasMore)
+        offset = c.lossyStr(.offset)
     }
 }
 
@@ -4224,18 +3146,13 @@ nonisolated struct DynamicPortalUpItem: Decodable, Hashable {
     let uname: String
     let face: String?
     let hasUpdate: Bool?
-    enum CodingKeys: String, CodingKey {
-        case mid, uname, name, face
-        case hasUpdate = "has_update"
-    }
+    enum CodingKeys: String, CodingKey { case mid, uname, name, face, hasUpdate = "has_update" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid) ?? 0
-        uname =
-            container.decodeLossyStringIfPresent(forKey: .uname) ?? container.decodeLossyStringIfPresent(forKey: .name)
-            ?? ""
-        face = container.decodeLossyStringIfPresent(forKey: .face)?.normalizedBiliURL()
-        hasUpdate = container.decodeLossyBoolIfPresent(forKey: .hasUpdate)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyInt(.mid) ?? 0
+        uname = c.lossyStr(.uname, .name) ?? ""
+        face = c.lossyStr(.face)?.normalizedBiliURL()
+        hasUpdate = c.lossyBool(.hasUpdate)
     }
     var owner: VideoOwner { VideoOwner(mid: mid, name: uname, face: face) }
 }
@@ -4247,70 +3164,68 @@ nonisolated struct DynamicPortalLiveUser: Decodable, Hashable {
     let roomID: Int?
     let title: String?
     enum CodingKeys: String, CodingKey {
-        case mid, uname, name, face, title
-        case roomID = "room_id"
-        case roomIDAlt = "roomid"
-        case roomIDCamel = "roomId"
+        case mid, uname, name, face, title, roomID = "room_id", roomIDAlt = "roomid", roomIDCamel = "roomId"
         case jumpURL = "jump_url"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid) ?? 0
-        uname =
-            container.decodeLossyStringIfPresent(forKey: .uname) ?? container.decodeLossyStringIfPresent(forKey: .name)
-            ?? ""
-        face = container.decodeLossyStringIfPresent(forKey: .face)?.normalizedBiliURL()
-        title = container.decodeLossyStringIfPresent(forKey: .title)
-        roomID =
-            container.decodeLossyIntIfPresent(forKey: .roomID) ?? container.decodeLossyIntIfPresent(forKey: .roomIDAlt)
-            ?? container.decodeLossyIntIfPresent(forKey: .roomIDCamel)
-            ?? Self.roomID(from: container.decodeLossyStringIfPresent(forKey: .jumpURL))
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyInt(.mid) ?? 0
+        uname = c.lossyStr(.uname, .name) ?? ""
+        face = c.lossyStr(.face)?.normalizedBiliURL()
+        title = c.lossyStr(.title)
+        roomID = c.lossyInt(.roomID, .roomIDAlt, .roomIDCamel)
+            ?? c.lossyStr(.jumpURL).flatMap { raw in
+                raw.range(of: #"\d+"#, options: .regularExpression).flatMap { Int(raw[$0]) }
+            }
     }
     var owner: VideoOwner { VideoOwner(mid: mid, name: uname, face: face) }
     var liveRoom: LiveRoom? {
         guard let roomID, roomID > 0 else { return nil }
-        let roomTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return LiveRoom(
-            roomID: roomID, title: roomTitle.isEmpty ? uname : roomTitle, uname: uname, uid: mid > 0 ? mid : nil,
+        return LiveRoom(roomID: roomID, title: title?.trimmedNil ?? uname, uname: uname, uid: mid > 0 ? mid : nil,
             face: face, cover: nil, keyframe: nil, online: nil, areaName: nil, parentAreaName: nil, liveStatus: 1)
-    }
-    private static func roomID(from text: String?) -> Int? {
-        guard let text else { return nil }
-        guard let range = text.range(of: #"\d+"#, options: .regularExpression) else { return nil }
-        return Int(text[range])
     }
 }
 
-nonisolated struct DynamicFeedItem: Identifiable, Decodable, Hashable {
+nonisolated protocol DynamicModularCard {
+    var type: String? { get }
+    var modules: DynamicModules? { get }
+}
+
+nonisolated extension DynamicModularCard {
+    var author: DynamicAuthor? { modules?.moduleAuthor }
+    var displayText: String? {
+        firstNonBlankDynamicText([modules?.moduleDynamic?.desc?.displayText,
+            modules?.moduleDynamic?.major?.displayText])
+    }
+    var textSegments: [DynamicTextSegment] {
+        firstNonEmptyDynamicSegments([modules?.moduleDynamic?.desc?.segments ?? [],
+            modules?.moduleDynamic?.major?.segments ?? []])
+    }
+    var pgc: DynamicPGC? {
+        (type == "DYNAMIC_TYPE_PGC" || type == "DYNAMIC_TYPE_PGC_UNION") ? modules?.moduleDynamic?.major?.pgc : nil
+    }
+    var archive: DynamicArchive? { modules?.moduleDynamic?.major?.resolvedArchive }
+    var live: DynamicLive? { modules?.moduleDynamic?.major?.live }
+    var paidContent: DynamicPaidContent? { modules?.moduleDynamic?.paidContent }
+    var imageItems: [DynamicImageItem] {
+        uniqueDynamicImages([modules?.moduleDynamic?.major?.imageItems ?? [],
+            modules?.moduleDynamic?.desc?.imageItems ?? []])
+    }
+    fileprivate var keywordFilterTextSources: [String] {
+        [
+            displayText, DynamicTextSegment.displayText(from: textSegments), archive?.title, archive?.desc,
+            live?.displayTitle, paidContent?.title, paidContent?.subtitle,
+        ].compactMap { $0?.trimmedNil }
+    }
+}
+
+nonisolated struct DynamicFeedItem: Identifiable, Decodable, Hashable, DynamicModularCard {
     nonisolated var id: String { idStr }
     let idStr: String
     let type: String?
     let basic: DynamicBasic?
     let modules: DynamicModules?
     let original: DynamicOriginalItem?
-    var author: DynamicAuthor? { modules?.moduleAuthor }
-    var displayText: String? {
-        firstNonBlankDynamicText([
-            modules?.moduleDynamic?.desc?.displayText, modules?.moduleDynamic?.major?.displayText,
-        ])
-    }
-    var textSegments: [DynamicTextSegment] {
-        firstNonEmptyDynamicSegments([
-            modules?.moduleDynamic?.desc?.segments ?? [], modules?.moduleDynamic?.major?.segments ?? [],
-        ])
-    }
-    var pgc: DynamicPGC? {
-        guard type == "DYNAMIC_TYPE_PGC" || type == "DYNAMIC_TYPE_PGC_UNION" else { return nil }
-        return modules?.moduleDynamic?.major?.pgc
-    }
-    var archive: DynamicArchive? { modules?.moduleDynamic?.major?.resolvedArchive }
-    var live: DynamicLive? { modules?.moduleDynamic?.major?.live }
-    var paidContent: DynamicPaidContent? { modules?.moduleDynamic?.paidContent }
-    var imageItems: [DynamicImageItem] {
-        uniqueDynamicImages([
-            modules?.moduleDynamic?.major?.imageItems ?? [], modules?.moduleDynamic?.desc?.imageItems ?? [],
-        ])
-    }
     var isForward: Bool { type == "DYNAMIC_TYPE_FORWARD" }
     var containsGoodsPromotion: Bool {
         modules?.moduleDynamic?.containsGoodsPromotion == true || original?.containsGoodsPromotion == true
@@ -4320,19 +3235,19 @@ nonisolated struct DynamicFeedItem: Identifiable, Decodable, Hashable {
             || original?.containsDynamicAdPromotion == true
     }
     var isChargingVideo: Bool {
-        if let paidContent, paidContent.isChargeExclusive, !paidContent.isChargeArticleLike,
-            paidContent.kind != .article, paidContent.kind != .course
-        { return true }
-        if archive?.isChargingExclusive == true { return true }
-        if VideoItem.isChargingBadgeText(author?.pubAction)
-            || VideoItem.isChargingBadgeText(modules?.moduleTag?.content)
-        { return true }
-        if let originalPaid = original?.paidContent, originalPaid.isChargeExclusive, !originalPaid.isChargeArticleLike,
-            originalPaid.kind != .article, originalPaid.kind != .course
-        { return true }
-        if original?.archive?.isChargingExclusive == true { return true }
-        return VideoItem.isChargingBadgeText(original?.author?.pubAction)
-            || VideoItem.isChargingBadgeText(original?.modules?.moduleTag?.content)
+        func hasChargingSignal(paid: DynamicPaidContent?, archive: DynamicArchive?, pubAction: String?, tag: String?
+        ) -> Bool {
+            if let paid, paid.isChargeExclusive, !paid.isChargeArticleLike, paid.kind != .article,
+                paid.kind != .course {
+                return true
+            }
+            return archive?.isChargingExclusive == true
+                || VideoItem.isChargingBadgeText(pubAction) || VideoItem.isChargingBadgeText(tag)
+        }
+        return hasChargingSignal(
+            paid: paidContent, archive: archive, pubAction: author?.pubAction, tag: modules?.moduleTag?.content)
+            || hasChargingSignal(paid: original?.paidContent, archive: original?.archive,
+                pubAction: original?.author?.pubAction, tag: original?.modules?.moduleTag?.content)
     }
     var replyCount: Int? {
         modules?.moduleStat?.comment?.count ?? modules?.moduleStat?.reply?.count ?? modules?.moduleStat?.comments?.count
@@ -4346,24 +3261,27 @@ nonisolated struct DynamicFeedItem: Identifiable, Decodable, Hashable {
         let majorKeys = modules?.moduleDynamic?.major?.diagnosticKeys.joined(separator: ",") ?? "-"
         let additional = modules?.moduleDynamic?.additional
         let additionalKeys = additional?.diagnosticKeys.joined(separator: ",") ?? "-"
-        return
-            "id=\(idStr) type=\(type ?? "-") major=[\(majorKeys)] additionalType=\(additional?.type ?? "-") additional=[\(additionalKeys)] originalType=\(original?.type ?? "-")"
+        return "id=\(idStr) type=\(type ?? "-") major=[\(majorKeys)] additionalType=\(additional?.type ?? "-") additional=[\(additionalKeys)] originalType=\(original?.type ?? "-")"
     }
     enum CodingKeys: String, CodingKey {
-        case idStr = "id_str"
-        case idValue = "id"
-        case type, basic, modules
-        case original = "orig"
+        case type, basic, modules, idStr = "id_str", idValue = "id", original = "orig"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        idStr =
-            container.decodeLossyStringIfPresent(forKey: .idStr) ?? container.decodeLossyStringIfPresent(
-                forKey: .idValue) ?? UUID().uuidString
-        type = try container.decodeIfPresent(String.self, forKey: .type)
-        basic = try? container.decodeIfPresent(DynamicBasic.self, forKey: .basic)
-        modules = try container.decodeIfPresent(DynamicModules.self, forKey: .modules)
-        original = try? container.decodeIfPresent(DynamicOriginalItem.self, forKey: .original)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        idStr = c.lossyStr(.idStr, .idValue) ?? UUID().uuidString
+        type = try c.opt(.type)
+        basic = c.soft(.basic)
+        modules = try c.opt(.modules)
+        original = c.soft(.original)
+    }
+    func matchesBlockedDynamicKeywords(_ keywords: [String]) -> Bool {
+        let normalizedKeywords = keywords.compactMap(\.trimmedNil)
+        guard !normalizedKeywords.isEmpty else { return false }
+        let searchText = (keywordFilterTextSources + (original?.keywordFilterTextSources ?? [])).joined(separator: "\n")
+        guard !searchText.isEmpty else { return false }
+        return normalizedKeywords.contains {
+            searchText.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
+        }
     }
 }
 
@@ -4372,47 +3290,22 @@ nonisolated struct DynamicBasic: Decodable, Hashable {
     let commentType: Int?
     let ridStr: String?
     enum CodingKeys: String, CodingKey {
-        case commentIDStr = "comment_id_str"
-        case commentType = "comment_type"
-        case ridStr = "rid_str"
+        case commentIDStr = "comment_id_str", commentType = "comment_type", ridStr = "rid_str"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        commentIDStr = container.decodeLossyStringIfPresent(forKey: .commentIDStr)
-        commentType = container.decodeLossyIntIfPresent(forKey: .commentType)
-        ridStr = container.decodeLossyStringIfPresent(forKey: .ridStr)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        commentIDStr = c.lossyStr(.commentIDStr)
+        commentType = c.lossyInt(.commentType)
+        ridStr = c.lossyStr(.ridStr)
     }
 }
 
-nonisolated struct DynamicOriginalItem: Identifiable, Decodable, Hashable {
+nonisolated struct DynamicOriginalItem: Identifiable, Decodable, Hashable, DynamicModularCard {
     var id: String { idStr }
     let idStr: String
     let type: String?
     let modules: DynamicModules?
     let visible: Bool?
-    var author: DynamicAuthor? { modules?.moduleAuthor }
-    var displayText: String? {
-        firstNonBlankDynamicText([
-            modules?.moduleDynamic?.desc?.displayText, modules?.moduleDynamic?.major?.displayText,
-        ])
-    }
-    var textSegments: [DynamicTextSegment] {
-        firstNonEmptyDynamicSegments([
-            modules?.moduleDynamic?.desc?.segments ?? [], modules?.moduleDynamic?.major?.segments ?? [],
-        ])
-    }
-    var pgc: DynamicPGC? {
-        guard type == "DYNAMIC_TYPE_PGC" || type == "DYNAMIC_TYPE_PGC_UNION" else { return nil }
-        return modules?.moduleDynamic?.major?.pgc
-    }
-    var archive: DynamicArchive? { modules?.moduleDynamic?.major?.resolvedArchive }
-    var live: DynamicLive? { modules?.moduleDynamic?.major?.live }
-    var paidContent: DynamicPaidContent? { modules?.moduleDynamic?.paidContent }
-    var imageItems: [DynamicImageItem] {
-        uniqueDynamicImages([
-            modules?.moduleDynamic?.major?.imageItems ?? [], modules?.moduleDynamic?.desc?.imageItems ?? [],
-        ])
-    }
     var hasDisplayableContent: Bool {
         displayText?.isEmpty == false || DynamicTextSegment.displayText(from: textSegments)?.isEmpty == false
             || archive != nil || live != nil || paidContent != nil || !imageItems.isEmpty
@@ -4421,57 +3314,13 @@ nonisolated struct DynamicOriginalItem: Identifiable, Decodable, Hashable {
     var containsDynamicAdPromotion: Bool {
         BiliContentFilter.isDynamicAdCandidateType(type) && modules?.moduleDynamic?.containsDynamicAdPromotion == true
     }
-    enum CodingKeys: String, CodingKey {
-        case idStr = "id_str"
-        case idValue = "id"
-        case type, modules, visible
-    }
+    enum CodingKeys: String, CodingKey { case type, modules, visible, idStr = "id_str", idValue = "id" }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        idStr =
-            container.decodeLossyStringIfPresent(forKey: .idStr) ?? container.decodeLossyStringIfPresent(
-                forKey: .idValue) ?? UUID().uuidString
-        type = try container.decodeIfPresent(String.self, forKey: .type)
-        modules = try container.decodeIfPresent(DynamicModules.self, forKey: .modules)
-        visible = container.decodeLossyBoolIfPresent(forKey: .visible)
-    }
-}
-
-nonisolated extension DynamicFeedItem {
-    func matchesBlockedDynamicKeywords(_ keywords: [String]) -> Bool {
-        let normalizedKeywords = keywords.compactMap(Self.normalizedBlockedDynamicKeyword)
-        guard !normalizedKeywords.isEmpty else { return false }
-        let searchText = keywordFilterTextSources.joined(separator: "\n")
-        guard !searchText.isEmpty else { return false }
-        return normalizedKeywords.contains { keyword in
-            searchText.range(of: keyword, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
-        }
-    }
-    fileprivate var keywordFilterTextSources: [String] {
-        compactNonBlankDynamicFilterTexts([
-            displayText, DynamicTextSegment.displayText(from: textSegments), archive?.title, archive?.desc,
-            live?.displayTitle, paidContent?.title, paidContent?.subtitle,
-        ]) + (original?.keywordFilterTextSources ?? [])
-    }
-    private static func normalizedBlockedDynamicKeyword(_ keyword: String) -> String? {
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-}
-
-nonisolated extension DynamicOriginalItem {
-    fileprivate var keywordFilterTextSources: [String] {
-        compactNonBlankDynamicFilterTexts([
-            displayText, DynamicTextSegment.displayText(from: textSegments), archive?.title, archive?.desc,
-            live?.displayTitle, paidContent?.title, paidContent?.subtitle,
-        ])
-    }
-}
-
-nonisolated private func compactNonBlankDynamicFilterTexts(_ values: [String?]) -> [String] {
-    values.compactMap { value in
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        idStr = c.lossyStr(.idStr, .idValue) ?? UUID().uuidString
+        type = try c.opt(.type)
+        modules = try c.opt(.modules)
+        visible = c.lossyBool(.visible)
     }
 }
 
@@ -4481,9 +3330,7 @@ nonisolated struct DynamicModules: Decodable, Hashable {
     let moduleStat: DynamicModuleStat?
     let moduleTag: RecommendFeedReason?
     enum CodingKeys: String, CodingKey {
-        case moduleAuthor = "module_author"
-        case moduleDynamic = "module_dynamic"
-        case moduleStat = "module_stat"
+        case moduleAuthor = "module_author", moduleDynamic = "module_dynamic", moduleStat = "module_stat"
         case moduleTag = "module_tag"
     }
 }
@@ -4494,19 +3341,16 @@ nonisolated struct DynamicAuthor: Decodable, Hashable {
     let pubTS: Int?
     let pubAction: String?
     enum CodingKeys: String, CodingKey {
-        case mid, name, face
-        case pubTime = "pub_time"
-        case pubTS = "pub_ts"
-        case pubAction = "pub_action"
+        case mid, name, face, pubTime = "pub_time", pubTS = "pub_ts", pubAction = "pub_action"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        mid = container.decodeLossyIntIfPresent(forKey: .mid)
-        name = try container.decodeIfPresent(String.self, forKey: .name)
-        face = try container.decodeIfPresent(String.self, forKey: .face)
-        pubTime = try container.decodeIfPresent(String.self, forKey: .pubTime)
-        pubTS = container.decodeLossyIntIfPresent(forKey: .pubTS)
-        pubAction = try container.decodeIfPresent(String.self, forKey: .pubAction)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyInt(.mid)
+        name = try c.opt(.name)
+        face = try c.opt(.face)
+        pubTime = try c.opt(.pubTime)
+        pubTS = c.lossyInt(.pubTS)
+        pubAction = try c.opt(.pubAction)
     }
     var owner: VideoOwner { VideoOwner(mid: mid ?? 0, name: name ?? "", face: face) }
 }
@@ -4517,10 +3361,10 @@ nonisolated struct DynamicModuleDynamic: Decodable, Hashable {
     let additional: DynamicAdditional?
     enum CodingKeys: String, CodingKey { case desc, major, additional }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        desc = try? container.decodeIfPresent(DynamicText.self, forKey: .desc)
-        major = try? container.decodeIfPresent(DynamicMajor.self, forKey: .major)
-        additional = try? container.decodeIfPresent(DynamicAdditional.self, forKey: .additional)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        desc = c.soft(.desc)
+        major = c.soft(.major)
+        additional = c.soft(.additional)
     }
     var paidContent: DynamicPaidContent? { major?.paidContent ?? additional?.paidContent }
     var containsGoodsPromotion: Bool {
@@ -4538,12 +3382,6 @@ nonisolated struct DynamicText: Decodable, Hashable {
     let imageItems: [DynamicImageItem]
     let containsGoodsPromotion: Bool
     var displayText: String? { firstNonBlankDynamicText([DynamicTextSegment.displayText(from: segments), text]) }
-    enum CodingKeys: String, CodingKey {
-        case text, content
-        case rawText = "raw_text"
-        case origText = "orig_text"
-        case richTextNodes = "rich_text_nodes"
-    }
     init(from decoder: Decoder) throws {
         let raw = try DynamicJSONValue(from: decoder)
         text = raw.dynamicDisplayText
@@ -4560,43 +3398,13 @@ nonisolated struct DynamicAdditional: Decodable, Hashable {
     enum CodingKeys: String, CodingKey { case type }
     init(from decoder: Decoder) throws {
         raw = try DynamicJSONValue(from: decoder)
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        type = container.decodeLossyStringIfPresent(forKey: .type)
+        type = try decoder.container(keyedBy: CodingKeys.self).lossyStr(.type)
     }
     var containsGoodsPromotion: Bool {
         BiliContentFilter.isGoodsDynamicAdditionalType(type) || raw.containsGoodsMetadata
     }
     var paidContent: DynamicPaidContent? { DynamicPaidContent(raw: raw, sourceKey: type, preferredKind: nil) }
     var diagnosticKeys: [String] { raw.objectValueForDynamicParsing?.keys.sorted() ?? [] }
-}
-
-nonisolated struct DynamicRichTextNode: Decodable, Hashable {
-    let text, origText: String?
-    let emoji: DynamicRichTextEmoji?
-    enum CodingKeys: String, CodingKey {
-        case text, emoji
-        case origText = "orig_text"
-    }
-    var displayText: String { firstNonBlankDynamicText([text, origText, emoji?.text]) ?? "" }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        text = container.decodeLossyStringIfPresent(forKey: .text)
-        origText = container.decodeLossyStringIfPresent(forKey: .origText)
-        emoji = try? container.decodeIfPresent(DynamicRichTextEmoji.self, forKey: .emoji)
-    }
-}
-
-nonisolated struct DynamicRichTextEmoji: Decodable, Hashable {
-    let text: String?
-    enum CodingKeys: String, CodingKey { case text }
-    init(from decoder: Decoder) throws {
-        if let value = try? decoder.singleValueContainer().decode(String.self) {
-            text = value
-            return
-        }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        text = container.decodeLossyStringIfPresent(forKey: .text)
-    }
 }
 
 nonisolated struct DynamicMajor: Decodable, Hashable {
@@ -4613,8 +3421,7 @@ nonisolated struct DynamicMajor: Decodable, Hashable {
     let fallbackImageItems: [DynamicImageItem]
     let diagnosticKeys: [String]
     var resolvedArchive: DynamicArchive? {
-        if let archive, archive.bvid?.isEmpty == false { return archive }
-        return fallbackArchive ?? archive
+        (archive?.bvid?.isEmpty == false) ? archive : (fallbackArchive ?? archive)
     }
     var displayText: String? { firstNonBlankDynamicText([draw?.displayText, opus?.displayText, fallbackDisplayText]) }
     var segments: [DynamicTextSegment] {
@@ -4629,23 +3436,16 @@ nonisolated struct DynamicMajor: Decodable, Hashable {
             || BiliContentFilter.isDynamicAdText(fallbackDisplayText)
             || BiliContentFilter.isDynamicAdText(DynamicTextSegment.displayText(from: fallbackSegments))
     }
-    enum CodingKeys: String, CodingKey {
-        case archive, opus, draw, live, pgc
-        case liveRcmd = "live_rcmd"
-        case common
-    }
+    enum CodingKeys: String, CodingKey { case archive, opus, draw, live, pgc, common, liveRcmd = "live_rcmd" }
     init(from decoder: Decoder) throws {
         let raw = try DynamicJSONValue(from: decoder)
         article = DynamicArticle(raw: raw.objectValueForDynamicParsing?["article"])
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        pgc = try? container.decodeIfPresent(DynamicPGC.self, forKey: .pgc)
-        archive = try? container.decodeIfPresent(DynamicArchive.self, forKey: .archive)
-        opus = try? container.decodeIfPresent(DynamicOpus.self, forKey: .opus)
-        draw = try? container.decodeIfPresent(DynamicDraw.self, forKey: .draw)
-        live =
-            (try? container.decodeIfPresent(DynamicLive.self, forKey: .live))
-            ?? (try? container.decodeIfPresent(DynamicLive.self, forKey: .liveRcmd))
-            ?? (try? container.decodeIfPresent(DynamicLive.self, forKey: .common)) ?? raw.dynamicMajorFallbackLive
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pgc = c.soft(.pgc)
+        archive = c.soft(.archive)
+        opus = c.soft(.opus)
+        draw = c.soft(.draw)
+        live = c.soft(.live, .liveRcmd, .common) ?? raw.dynamicMajorFallbackLive
         paidContent = DynamicPaidContent(raw: raw, sourceKey: nil, preferredKind: nil)
         fallbackArchive = raw.dynamicMajorFallbackArchive
         fallbackDisplayText = raw.dynamicMajorFallbackDisplayText
@@ -4656,13 +3456,7 @@ nonisolated struct DynamicMajor: Decodable, Hashable {
 }
 
 nonisolated struct DynamicPaidContent: Hashable {
-    enum Kind: String, Hashable {
-        case video
-        case article
-        case course
-        case collection
-        case unknown
-    }
+    enum Kind: String, Hashable { case video, article, course, collection, unknown }
     let kind: Kind
     let title: String
     let subtitle, cover, jumpURL, bvid: String?
@@ -4672,21 +3466,17 @@ nonisolated struct DynamicPaidContent: Hashable {
     init?(raw: DynamicJSONValue, sourceKey: String?, preferredKind: Kind?) {
         guard case .object(let rootObject) = raw else { return nil }
         let rootType = rootObject["type"]?.textValueForDynamicParsing
-        let candidates = Self.candidateObjects(from: rootObject, sourceKey: sourceKey)
-        for candidate in candidates {
+        for candidate in Self.candidateObjects(from: rootObject, sourceKey: sourceKey) {
             if let content = Self.content(
-                from: candidate.object, sourceKey: candidate.key, rootType: rootType, preferredKind: preferredKind)
-            {
+                from: candidate.object, sourceKey: candidate.key, rootType: rootType, preferredKind: preferredKind) {
                 self = content
                 return
             }
         }
         return nil
     }
-    private init(
-        kind: Kind, title: String, subtitle: String?, cover: String?, jumpURL: String?, bvid: String?, aid: Int?,
-        cvid: Int?, badgeText: String, isChargeExclusive: Bool, isLocked: Bool
-    ) {
+    private init(kind: Kind, title: String, subtitle: String?, cover: String?, jumpURL: String?, bvid: String?,
+        aid: Int?, cvid: Int?, badgeText: String, isChargeExclusive: Bool, isLocked: Bool) {
         self.kind = kind
         self.title = title
         self.subtitle = subtitle
@@ -4703,13 +3493,12 @@ nonisolated struct DynamicPaidContent: Hashable {
     var normalizedJumpURL: URL? {
         if let jumpURL, let url = URL(string: jumpURL.normalizedBiliURL()) { return url }
         if let bvid, !bvid.isEmpty { return URL(string: "https://www.bilibili.com/video/\(bvid)") }
-        if let cvid, cvid > 0 { return URL(string: "https://www.bilibili.com/read/cv\(cvid)") }
-        return nil
+        return (cvid ?? 0) > 0 ? URL(string: "https://www.bilibili.com/read/cv\(cvid!)") : nil
     }
     var isChargeArticleLike: Bool {
         guard isChargeExclusive else { return false }
         if kind == .article || cvid != nil { return true }
-        let corpus = compactNonBlankDynamicFilterTexts([title, subtitle, badgeText]).joined(separator: " ").lowercased()
+        let corpus = [title, subtitle, badgeText].compactMap { $0?.trimmedNil }.joined(separator: " ").lowercased()
         return corpus.contains("专栏") || corpus.contains("article")
     }
     func chargePageURL(author: DynamicAuthor?) -> URL? {
@@ -4719,8 +3508,7 @@ nonisolated struct DynamicPaidContent: Hashable {
     }
     func asVideoItem(author: DynamicAuthor?) -> VideoItem? {
         guard kind == .video, let bvid, !bvid.isEmpty else { return nil }
-        return VideoItem(
-            bvid: bvid, aid: aid, title: title, pic: normalizedCoverURL, desc: subtitle, duration: nil,
+        return VideoItem(bvid: bvid, aid: aid, title: title, pic: normalizedCoverURL, desc: subtitle, duration: nil,
             pubdate: author?.pubTS, owner: author?.owner, stat: nil, cid: nil, pages: nil, dimension: nil,
             isChargingExclusive: isChargeExclusive)
     }
@@ -4733,17 +3521,16 @@ nonisolated struct DynamicPaidContent: Hashable {
             guard let value else { return }
             switch value {
             case .object(let object):
-                let signature = "\(key)#\(object.keys.sorted().joined(separator: ","))"
-                guard seenKeys.insert(signature).inserted else { return }
+                guard seenKeys.insert("\(key)#\(object.keys.sorted().joined(separator: ","))").inserted else { return }
                 result.append((key, object))
-                for nestedKey in [
-                    "content", "card", "item", "resource", "source", "sketch", "desc", "badge", "button", "cover_info",
-                ] {
+                for nestedKey in ["content", "card", "item", "resource", "source", "sketch", "desc", "badge", "button",
+                    "cover_info"] {
                     if let nested = object[nestedKey]?.objectValueForDynamicParsing {
                         append("\(key).\(nestedKey)", value: .object(nested))
                     }
                 }
-            case .array(let values): for (index, item) in values.enumerated() { append("\(key).\(index)", value: item) }
+            case .array(let values):
+                for (index, item) in values.enumerated() { append("\(key).\(index)", value: item) }
             case .string(let text):
                 if let data = text.data(using: .utf8),
                     let decoded = try? JSONDecoder().decode(DynamicJSONValue.self, from: data)
@@ -4752,177 +3539,112 @@ nonisolated struct DynamicPaidContent: Hashable {
             }
         }
         if let sourceKey { append(sourceKey, value: .object(root)) }
-        let preferredKeys = [
+        for key in [
             "upower_common", "upower_lottery", "charge", "paid", "blocked", "common", "article", "courses", "course",
             "pgc", "ugc_season", "medialist", "subscription", "subscription_new", "archive", "video",
-        ]
-        for key in preferredKeys { append(key, value: root[key]) }
+        ] { append(key, value: root[key]) }
         append("root", value: .object(root))
         return result
     }
-    private static func content(
-        from object: [String: DynamicJSONValue], sourceKey: String, rootType: String?, preferredKind: Kind?
-    ) -> DynamicPaidContent? {
+    private static func content(from object: [String: DynamicJSONValue], sourceKey: String, rootType: String?,
+        preferredKind: Kind?) -> DynamicPaidContent? {
         let objectType = object["type"]?.textValueForDynamicParsing
         let objectSubtype = object["sub_type"]?.textValueForDynamicParsing
-        // Only trust structural API fields for paid-content identity. User-authored
-        // titles/descriptions can naturally mention "充电" without being upower-only.
-        let chargeSignalCorpus = compactNonBlankDynamicFilterTexts([
-            sourceKey, rootType, objectType, objectSubtype, object["badge_text"]?.dynamicDisplayText,
-            object["type_name"]?.dynamicDisplayText, object["hint_message"]?.dynamicDisplayText,
-            nestedText(object, path: ["badge", "text"]), nestedText(object, path: ["badge", "title"]),
-            nestedText(object, path: ["button", "text"]),
-        ])
+        let chargeSignalCorpus = [
+            sourceKey, rootType, objectType, objectSubtype,
+            object["badge_text"]?.dynamicDisplayText, object["type_name"]?.dynamicDisplayText,
+            object["hint_message"]?.dynamicDisplayText,
+            object["badge"]?.objectValueForDynamicParsing?["text"]?.dynamicDisplayText,
+            object["badge"]?.objectValueForDynamicParsing?["title"]?.dynamicDisplayText,
+            object["button"]?.objectValueForDynamicParsing?["text"]?.dynamicDisplayText,
+        ].compactMap { $0?.trimmedNil }
         let lowerSource = "\(sourceKey) \(rootType ?? "") \(objectType ?? "") \(objectSubtype ?? "")".lowercased()
-        let isChargeExclusive = hasTruthyChargeFlag(in: object) || chargeSignalCorpus.contains { isChargeMarker($0) }
-        let kind = preferredKind ?? inferredKind(source: lowerSource, object: object)
-        if sourceKey.contains("archive") || sourceKey.contains("video") { guard isChargeExclusive else { return nil } }
-        let jumpURLText = normalizedJumpURLString(
-            firstNonBlankDynamicText([
-                object["jump_url"]?.textValueForDynamicParsing, object["jumpUrl"]?.textValueForDynamicParsing,
-                object["url"]?.textValueForDynamicParsing, object["uri"]?.textValueForDynamicParsing,
-                object["link"]?.textValueForDynamicParsing, object["web_url"]?.textValueForDynamicParsing,
-                object["schema"]?.textValueForDynamicParsing,
-            ]))
-        let bvid = firstNonBlankDynamicText([
-            object["bvid"]?.textValueForDynamicParsing, object["bvid_str"]?.textValueForDynamicParsing,
-            bvid(from: jumpURLText),
-        ])
-        let cvid = firstNonNilInt([
-            object["cvid"]?.intValueForDynamicParsing, object["cv_id"]?.intValueForDynamicParsing,
-            cvid(from: jumpURLText), kind == .article ? object["id"]?.intValueForDynamicParsing : nil,
-            kind == .article ? object["rid"]?.intValueForDynamicParsing : nil,
-        ])
-        let resolvedKind: Kind = {
-            if kind == .unknown, bvid != nil { return .video }
-            if kind == .unknown, cvid != nil { return .article }
-            return kind
-        }()
+        let isChargeExclusive = hasTruthyChargeFlag(in: object) || chargeSignalCorpus.contains(where: isChargeMarker)
         guard isChargeExclusive else { return nil }
-        let title =
-            firstNonBlankDynamicText([
-                object["title"]?.dynamicDisplayText, object["name"]?.dynamicDisplayText,
-                object["long_title"]?.dynamicDisplayText, object["headline"]?.dynamicDisplayText,
-                object["desc"]?.dynamicDisplayText, object["summary"]?.dynamicDisplayText,
-                object["content"]?.dynamicDisplayText, object["message"]?.dynamicDisplayText,
-                object["hint_message"]?.dynamicDisplayText,
-            ]) ?? defaultTitle(kind: resolvedKind, isChargeExclusive: isChargeExclusive)
+        let kind = preferredKind ?? inferredKind(source: lowerSource, object: object)
+        let jumpURLText = normalizedJumpURLString(
+            object.firstText("jump_url", "jumpUrl", "url", "uri", "link", "web_url", "schema"))
+        let bvid = firstNonBlankDynamicText([object.firstText("bvid", "bvid_str"), extractLooseBVID(jumpURLText)])
+        let cvid = object.firstInt("cvid", "cv_id") ?? Self.cvid(from: jumpURLText)
+            ?? (kind == .article ? object.firstInt("id", "rid") : nil)
+        let resolvedKind: Kind = (kind == .unknown && bvid != nil) ? .video
+            : ((kind == .unknown && cvid != nil) ? .article : kind)
+        let title = object.firstDisplayText(
+            "title", "name", "long_title", "headline", "desc", "summary", "content", "message", "hint_message")
+            ?? defaultLabel(kind: resolvedKind, isChargeExclusive: true, fallbackSuffix: "内容")
+        guard title.trimmedNil != nil else { return nil }
         let subtitle = firstNonBlankDynamicText([
-            object["sub_title"]?.dynamicDisplayText, object["subtitle"]?.dynamicDisplayText,
+            object.firstDisplayText("sub_title", "subtitle"),
             object["desc"]?.dynamicDisplayText == title ? nil : object["desc"]?.dynamicDisplayText,
             object["summary"]?.dynamicDisplayText == title ? nil : object["summary"]?.dynamicDisplayText,
-            object["hint_message"]?.dynamicDisplayText == title ? nil : object["hint_message"]?.dynamicDisplayText,
-        ])
-        let cover = firstImageURL(from: object)
-        let badge = badgeText(object: object, kind: resolvedKind, isChargeExclusive: isChargeExclusive)
-        let isLocked =
-            lowerSource.contains("blocked")
-            || chargeSignalCorpus.contains { text in
-                let normalized = text.lowercased()
-                return normalized.contains("不可见") || normalized.contains("暂不可见") || normalized.contains("需充电")
-                    || normalized.contains("解锁") || normalized.contains("locked")
-            }
-        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            object["hint_message"]?.dynamicDisplayText == title ? nil : object["hint_message"]?.dynamicDisplayText, ])
+        let badgeCandidate = firstNonBlankDynamicText([
+            object.firstDisplayText("badge_text", "type_name", "label", "tag"),
+            object["badge"]?.objectValueForDynamicParsing?.firstDisplayText("text", "title"),
+            object["button"]?.objectValueForDynamicParsing?["text"]?.dynamicDisplayText, ])
+        let badge = (badgeCandidate.map(isChargeMarker) == true ? badgeCandidate : nil)
+            ?? defaultLabel(kind: resolvedKind, isChargeExclusive: true, fallbackSuffix: "")
+        let isLocked = lowerSource.contains("blocked") || chargeSignalCorpus.contains { text in
+            let lower = text.lowercased()
+            return ["不可见", "暂不可见", "需充电", "解锁", "locked"].contains(where: lower.contains)
+        }
         return DynamicPaidContent(
-            kind: resolvedKind, title: title, subtitle: subtitle, cover: cover, jumpURL: jumpURLText, bvid: bvid,
-            aid: firstNonNilInt([
-                object["aid"]?.intValueForDynamicParsing, object["id"]?.intValueForDynamicParsing,
-                object["rid"]?.intValueForDynamicParsing,
-            ]), cvid: cvid, badgeText: badge, isChargeExclusive: isChargeExclusive, isLocked: isLocked)
+            kind: resolvedKind, title: title, subtitle: subtitle, cover: firstImageURL(from: object),
+            jumpURL: jumpURLText, bvid: bvid, aid: object.firstInt("aid", "id", "rid"), cvid: cvid,
+            badgeText: badge, isChargeExclusive: true, isLocked: isLocked)
     }
     private static func inferredKind(source: String, object: [String: DynamicJSONValue]) -> Kind {
         if source.contains("article") || source.contains("read") || cvid(from: source) != nil { return .article }
-        if source.contains("course") || source.contains("courses") { return .course }
-        if source.contains("pgc") || source.contains("season") || source.contains("medialist")
-            || source.contains("subscription")
-        { return .collection }
-        if source.contains("archive") || source.contains("video") || source.contains("ugc") || object["bvid"] != nil
-            || object["bvid_str"] != nil
-        { return .video }
-        if object["cvid"] != nil || object["cv_id"] != nil { return .article }
-        return .unknown
+        if source.contains("course") { return .course }
+        if ["pgc", "season", "medialist", "subscription"].contains(where: source.contains) { return .collection }
+        if ["archive", "video", "ugc"].contains(where: source.contains) || object["bvid"] != nil || object["bvid_str"] != nil {
+            return .video
+        }
+        return (object["cvid"] != nil || object["cv_id"] != nil) ? .article : .unknown
     }
-    private static func firstNonNilInt(_ values: [Int?]) -> Int? { values.compactMap { $0 }.first }
     private static func hasTruthyChargeFlag(in object: [String: DynamicJSONValue]) -> Bool {
-        let flagKeys = [
-            "is_upower_exclusive", "is_upower_play", "is_charge", "is_charged", "need_charge", "need_pay", "is_paid",
-            "pay_only", "locked",
-        ]
-        return flagKeys.contains { key in
+        [
+            "is_upower_exclusive", "is_upower_play", "is_charge", "is_charged",
+            "need_charge", "need_pay", "is_paid", "pay_only", "locked",
+        ].contains { key in
             switch object[key] {
-            case .bool(let value): return value
-            case .number(let value): return value != "0"
-            case .string(let value):
-                let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                return normalized == "1" || normalized == "true" || normalized == "yes"
-            case .object, .array, .null, .none: return false
+            case .bool(let v): v
+            case .number(let v): v != "0"
+            case .string(let v): ["1", "true", "yes"].contains(v.trimmedNil?.lowercased() ?? "")
+            default: false
             }
         }
     }
     private static func isChargeMarker(_ text: String) -> Bool {
-        let normalized = text.lowercased()
-        return normalized.contains("upower") || normalized.contains("charge") || normalized.contains("paid")
-            || normalized.contains("exclusive") || normalized.contains("充电") || normalized.contains("付费")
-            || normalized.contains("专属")
+        let lower = text.lowercased()
+        return ["upower", "charge", "paid", "exclusive", "充电", "付费", "专属"].contains(where: lower.contains)
     }
     private static func firstImageURL(from object: [String: DynamicJSONValue]) -> String? {
-        let directKeys = [
-            "cover", "cover_url", "pic", "image", "image_url", "img_src", "thumbnail", "thumb", "bg_img", "background",
-            "poster",
-        ]
-        for key in directKeys { if let url = imageURL(from: object[key]) { return url } }
+        for key in ["cover", "cover_url", "pic", "image", "image_url", "img_src", "thumbnail", "thumb", "bg_img",
+            "background", "poster"] {
+            if let value = object[key] {
+                if let normalized = value.textValueForDynamicParsing?.trimmedNil?.normalizedBiliURL(),
+                    normalized.hasPrefix("http://") || normalized.hasPrefix("https://")
+                { return normalized }
+                if let nested = value.objectValueForDynamicParsing, let url = firstImageURL(from: nested) { return url }
+            }
+        }
         for key in ["covers", "pics", "images", "items"] {
-            if let image = object[key]?.dynamicImageItems.first?.normalizedURL { return image }
+            if let url = object[key]?.dynamicImageItems.first?.normalizedURL { return url }
         }
         for key in ["cover_info", "image", "pic", "content", "card", "item", "resource"] {
-            if let nested = object[key]?.objectValueForDynamicParsing, let url = firstImageURL(from: nested) {
-                return url
-            }
+            if let nested = object[key]?.objectValueForDynamicParsing,
+                let url = firstImageURL(from: nested) { return url }
         }
         return nil
     }
-    private static func imageURL(from value: DynamicJSONValue?) -> String? {
-        guard let value else { return nil }
-        if let text = value.textValueForDynamicParsing {
-            let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL()
-            guard normalized.hasPrefix("http://") || normalized.hasPrefix("https://") else { return nil }
-            return normalized
-        }
-        if let object = value.objectValueForDynamicParsing { return firstImageURL(from: object) }
-        return nil
-    }
-    private static func badgeText(object: [String: DynamicJSONValue], kind: Kind, isChargeExclusive: Bool) -> String {
-        let candidate = firstNonBlankDynamicText([
-            object["badge_text"]?.dynamicDisplayText, object["type_name"]?.dynamicDisplayText,
-            object["label"]?.dynamicDisplayText, object["tag"]?.dynamicDisplayText,
-            nestedText(object, path: ["badge", "text"]), nestedText(object, path: ["badge", "title"]),
-            nestedText(object, path: ["button", "text"]),
-        ])
-        if let candidate, isChargeMarker(candidate) { return candidate }
+    private static func defaultLabel(kind: Kind, isChargeExclusive: Bool, fallbackSuffix: String) -> String {
         if isChargeExclusive {
             switch kind {
             case .video: return "充电视频"
             case .article: return "充电专栏"
             case .course: return "充电课程"
-            case .collection, .unknown: return "充电专属"
-            }
-        }
-        if let candidate, !candidate.isEmpty { return candidate }
-        switch kind {
-        case .video: return "视频"
-        case .article: return "专栏"
-        case .course: return "课程"
-        case .collection: return "合集"
-        case .unknown: return "动态内容"
-        }
-    }
-    private static func defaultTitle(kind: Kind, isChargeExclusive: Bool) -> String {
-        if isChargeExclusive {
-            switch kind {
-            case .video: return "充电视频"
-            case .article: return "充电专栏"
-            case .course: return "充电课程"
-            case .collection, .unknown: return "充电专属内容"
+            case .collection, .unknown: return "充电专属\(fallbackSuffix)"
             }
         }
         switch kind {
@@ -4932,38 +3654,21 @@ nonisolated struct DynamicPaidContent: Hashable {
         case .collection: return "合集"
         case .unknown: return "动态内容"
         }
-    }
-    private static func nestedText(_ object: [String: DynamicJSONValue], path: [String]) -> String? {
-        guard let first = path.first else { return nil }
-        var value = object[first]
-        for key in path.dropFirst() { value = value?.objectValueForDynamicParsing?[key] }
-        return value?.dynamicDisplayText
     }
     private static func normalizedJumpURLString(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let bvid = bvid(from: trimmed) { return "https://www.bilibili.com/video/\(bvid)" }
+        guard let trimmed = value?.trimmedNil else { return nil }
+        if let bvid = extractLooseBVID(trimmed) { return "https://www.bilibili.com/video/\(bvid)" }
         if let cvid = cvid(from: trimmed) { return "https://www.bilibili.com/read/cv\(cvid)" }
         let normalized = trimmed.normalizedBiliURL()
-        if normalized.hasPrefix("http://") || normalized.hasPrefix("https://") { return normalized }
-        return nil
-    }
-    private static func bvid(from text: String?) -> String? {
-        guard let text, let regex = BiliModelCompiledRegex.looseBVIDRegex,
-            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-            let range = Range(match.range, in: text)
-        else { return nil }
-        return String(text[range])
+        return (normalized.hasPrefix("http://") || normalized.hasPrefix("https://")) ? normalized : nil
     }
     private static func cvid(from text: String?) -> Int? {
         guard let text else { return nil }
         let fullRange = NSRange(text.startIndex..., in: text)
         for regex in BiliModelCompiledRegex.cvidRegexes {
-            guard let match = regex.firstMatch(in: text, range: fullRange), match.numberOfRanges >= 2,
+            if let match = regex.firstMatch(in: text, range: fullRange), match.numberOfRanges >= 2,
                 let range = Range(match.range(at: 1), in: text), let value = Int(text[range])
-            else { continue }
-            return value
+            { return value }
         }
         return nil
     }
@@ -4977,112 +3682,71 @@ nonisolated struct DynamicLive: Decodable, Hashable {
     let areaName, watchedText: String?
     let liveStatus: Int?
     let badgeText: String?
-    enum CodingKeys: String, CodingKey {
-        case link, title, cover, uid, online
-        case livePlayInfo = "live_play_info"
-        case roomID = "room_id"
-        case roomIDAlt = "roomid"
-        case liveID = "live_id"
-        case liveStatus = "live_status"
-        case areaName = "area_name"
-        case watchedShow = "watched_show"
-        case coverURL = "cover_url"
-        case keyframe
-        case pendants
-        case badgeText = "badge_text"
-        case status
-    }
     init(from decoder: Decoder) throws {
         if let value = try? decoder.singleValueContainer().decode(String.self), let data = value.data(using: .utf8),
-            let decoded = try? JSONDecoder().decode(DynamicLive.self, from: data)
-        {
+            let decoded = try? JSONDecoder().decode(DynamicLive.self, from: data) {
             self = decoded
             return
         }
-        let raw = try DynamicJSONValue(from: decoder)
-        let rawObject = raw.objectValueForDynamicParsing ?? [:]
+        let rawObject = try DynamicJSONValue(from: decoder).objectValueForDynamicParsing ?? [:]
         let embeddedObject = Self.embeddedContentObject(from: rawObject) ?? [:]
         let object = rawObject.merging(embeddedObject) { current, _ in current }
-        let playInfo =
-            embeddedObject["live_play_info"]?.objectValueForDynamicParsing ?? rawObject["live_play_info"]?
-            .objectValueForDynamicParsing ?? object["live_play_info"]?.objectValueForDynamicParsing
-        let source = playInfo ?? object
+        let source = embeddedObject["live_play_info"]?.objectValueForDynamicParsing
+            ?? rawObject["live_play_info"]?.objectValueForDynamicParsing
+            ?? object["live_play_info"]?.objectValueForDynamicParsing ?? object
         let watchedShow = source["watched_show"]?.objectValueForDynamicParsing
-        let pendants =
-            source["pendants"]?.objectValueForDynamicParsing ?? object["pendants"]?.objectValueForDynamicParsing
-        title = firstNonBlankDynamicText([
-            source["title"]?.textValueForDynamicParsing, object["title"]?.textValueForDynamicParsing,
-            object["desc"]?.textValueForDynamicParsing,
-        ])
+        let pendants = source["pendants"]?.objectValueForDynamicParsing ?? object["pendants"]?.objectValueForDynamicParsing
+        title = firstNonBlankDynamicText([source["title"]?.textValue, object.firstText("title", "desc")])
         cover = Self.firstImageURL(from: [source, object, embeddedObject, rawObject])
         let linkValue = firstNonBlankDynamicText([
-            source["link"]?.textValueForDynamicParsing, source["jump_url"]?.textValueForDynamicParsing,
-            source["url"]?.textValueForDynamicParsing, object["link"]?.textValueForDynamicParsing,
-            object["jump_url"]?.textValueForDynamicParsing,
-        ])?.normalizedBiliURL()
-        roomID =
-            source["room_id"]?.intValueForDynamicParsing ?? source["roomid"]?.intValueForDynamicParsing ?? Self.roomID(
-                from: linkValue) ?? object["room_id"]?.intValueForDynamicParsing
-            ?? object["roomid"]?.intValueForDynamicParsing
+            source.firstText("link", "jump_url", "url"), object.firstText("link", "jump_url"), ])?.normalizedBiliURL()
+        roomID = source.firstInt("room_id", "roomid") ?? Self.roomID(from: linkValue) ?? object.firstInt("room_id", "roomid")
         uid = source["uid"]?.intValueForDynamicParsing ?? object["uid"]?.intValueForDynamicParsing
         link = linkValue
-        online =
-            source["online"]?.intValueForDynamicParsing ?? source["watched_show"]?.intValueForDynamicParsing
-            ?? watchedShow?["num"]?.intValueForDynamicParsing ?? watchedShow?["watched_num"]?.intValueForDynamicParsing
-        areaName = firstNonBlankDynamicText([
-            source["area_name"]?.textValueForDynamicParsing, source["area"]?.textValueForDynamicParsing,
-            object["area_name"]?.textValueForDynamicParsing,
-        ])
+        online = source.firstInt("online", "watched_show") ?? watchedShow?.firstInt("num", "watched_num")
+        areaName = firstNonBlankDynamicText([source.firstText("area_name", "area"), object["area_name"]?.textValue])
         watchedText = firstNonBlankDynamicText([
-            watchedShow?["text_large"]?.textValueForDynamicParsing,
-            watchedShow?["text_small"]?.textValueForDynamicParsing, watchedShow?["text"]?.textValueForDynamicParsing,
-            watchedShow?["watched_show_text"]?.textValueForDynamicParsing,
-            source["watched_show"]?.textValueForDynamicParsing,
-        ])
-        liveStatus =
-            source["live_status"]?.intValueForDynamicParsing ?? source["status"]?.intValueForDynamicParsing
-            ?? object["live_status"]?.intValueForDynamicParsing
+            watchedShow?.firstText("text_large", "text_small", "text", "watched_show_text"),
+            source["watched_show"]?.textValue, ])
+        liveStatus = source.firstInt("live_status", "status") ?? object["live_status"]?.intValueForDynamicParsing
         badgeText = firstNonBlankDynamicText([
-            source["badge_text"]?.textValueForDynamicParsing, object["badge_text"]?.textValueForDynamicParsing,
-            Self.badgeText(from: pendants),
+            source["badge_text"]?.textValue, object["badge_text"]?.textValue,
+            pendants?.values.compactMap(\.objectValueForDynamicParsing).compactMap { $0.firstText("text", "content", "name") }.first,
         ])
     }
     private static func roomID(from link: String?) -> Int? {
         guard let link, !link.isEmpty else { return nil }
         if let components = URLComponents(string: link) {
             for key in ["room_id", "roomid"] {
-                if let value = components.queryItems?.first(where: { $0.name == key })?.value, let roomID = Int(value) {
+                if let roomID = components.queryItems?.first(where: { $0.name == key })?.value.flatMap(Int.init) {
                     return roomID
                 }
             }
-            let pathParts = components.path.split(separator: "/").map(String.init)
-            for part in pathParts.reversed() { if let roomID = Int(part) { return roomID } }
+            if let roomID = components.path.split(separator: "/").reversed().compactMap({ Int($0) }).first {
+                return roomID
+            }
         }
-        if let range = link.range(of: #"live\.bilibili\.com/(?:h5/)?\d+"#, options: .regularExpression) {
-            let matched = String(link[range])
-            if let digitRange = matched.range(of: #"\d+"#, options: .regularExpression),
-                let value = Int(matched[digitRange])
-            { return value }
-        }
-        return nil
+        guard let range = link.range(of: #"live\.bilibili\.com/(?:h5/)?\d+"#, options: .regularExpression) else { return nil }
+        let matched = String(link[range])
+        return matched.range(of: #"\d+"#, options: .regularExpression).flatMap { Int(matched[$0]) }
     }
     private static func embeddedContentObject(from object: [String: DynamicJSONValue]) -> [String: DynamicJSONValue]? {
         for key in ["content", "card", "live_play_info"] {
             guard let value = object[key] else { continue }
             if let nested = value.objectValueForDynamicParsing { return nested }
-            guard let text = value.textValueForDynamicParsing, let data = text.data(using: .utf8),
-                let decoded = try? JSONDecoder().decode(DynamicJSONValue.self, from: data)
-            else { continue }
-            if let nested = decoded.objectValueForDynamicParsing { return nested }
+            if let data = value.textValueForDynamicParsing?.data(using: .utf8),
+                let nested = (try? JSONDecoder().decode(DynamicJSONValue.self,
+                    from: data))?.objectValueForDynamicParsing
+            { return nested }
         }
         return nil
     }
     private static func firstImageURL(from objects: [[String: DynamicJSONValue]]) -> String? {
-        let keys = [
-            "cover", "cover_url", "keyframe", "live_cover", "room_cover", "user_cover", "system_cover", "pic", "image",
-            "image_url", "img_src", "thumbnail", "thumb",
-        ]
-        for object in objects { for key in keys { if let url = imageURL(from: object[key]) { return url } } }
+        let keys = ["cover", "cover_url", "keyframe", "live_cover", "room_cover", "user_cover", "system_cover", "pic",
+            "image", "image_url", "img_src", "thumbnail", "thumb"]
+        for object in objects {
+            for key in keys { if let url = imageURL(from: object[key]) { return url } }
+        }
         for object in objects {
             for key in ["cover_info", "image", "pic", "room_info", "live_play_info"] {
                 if let nested = object[key]?.objectValueForDynamicParsing, let url = firstImageURL(from: [nested]) {
@@ -5093,63 +3757,31 @@ nonisolated struct DynamicLive: Decodable, Hashable {
         return nil
     }
     private static func imageURL(from value: DynamicJSONValue?) -> String? {
-        guard let value else { return nil }
-        if let text = value.textValueForDynamicParsing, let url = normalizedImageURL(text) { return url }
-        if let object = value.objectValueForDynamicParsing { return firstImageURL(from: [object]) }
-        return nil
-    }
-    private static func normalizedImageURL(_ value: String) -> String? {
-        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL()
-        guard normalized.hasPrefix("https://") || normalized.hasPrefix("http://"), let url = URL(string: normalized)
-        else { return nil }
-        let pathExtension = url.pathExtension.lowercased()
-        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "avif"]
-        guard
+        if let normalized = value?.textValueForDynamicParsing?.trimmedNil?.normalizedBiliURL(),
+            normalized.hasPrefix("https://") || normalized.hasPrefix("http://"), let url = URL(string: normalized),
             normalized.contains("hdslb.com") || normalized.contains("biliimg.com")
-                || imageExtensions.contains(pathExtension)
-        else { return nil }
-        return normalized
-    }
-    private static func badgeText(from pendants: [String: DynamicJSONValue]?) -> String? {
-        guard let pendants else { return nil }
-        let candidates = pendants.values.compactMap(\.objectValueForDynamicParsing)
-        for candidate in candidates {
-            if let text = firstNonBlankDynamicText([
-                candidate["text"]?.textValueForDynamicParsing, candidate["content"]?.textValueForDynamicParsing,
-                candidate["name"]?.textValueForDynamicParsing,
-            ]) { return text }
-        }
-        return nil
+                || ["jpg", "jpeg", "png", "webp", "gif", "avif"].contains(url.pathExtension.lowercased())
+        { return normalized }
+        return value?.objectValueForDynamicParsing.flatMap { firstImageURL(from: [$0]) }
     }
     var normalizedCoverURL: String? { cover?.normalizedBiliURL() }
-    var normalizedLinkURL: URL? {
-        guard let link, !link.isEmpty else { return nil }
-        return URL(string: link.normalizedBiliURL())
-    }
-    var displayTitle: String {
-        title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? title! : "直播中"
-    }
-    var statusText: String {
-        if let badgeText, !badgeText.isEmpty { return badgeText }
-        return liveStatus == 1 || liveStatus == nil ? "直播中" : "直播"
-    }
+    var normalizedLinkURL: URL? { link?.emptyToNil.flatMap { URL(string: $0.normalizedBiliURL()) } }
+    var displayTitle: String { title?.trimmedNil != nil ? title! : "直播中" }
+    var statusText: String { badgeText?.emptyToNil ?? ((liveStatus == 1 || liveStatus == nil) ? "直播中" : "直播") }
     var viewerText: String? {
-        if let watchedText, !watchedText.isEmpty { return watchedText }
-        if let online, online > 0 { return "\(BiliFormatters.compactCount(online)) 人看过" }
-        return nil
+        if let watched = watchedText?.emptyToNil { return watched }
+        return (online ?? 0) > 0 ? "\(BiliFormatters.compactCount(online!)) 人看过" : nil
     }
     var hasLiveIdentity: Bool {
-        roomID != nil || uid != nil || normalizedLinkURL != nil || normalizedCoverURL != nil
-            || title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        roomID != nil || uid != nil || normalizedLinkURL != nil || normalizedCoverURL != nil || title?.trimmedNil != nil
     }
     func asLiveRoom(author: DynamicAuthor?) -> LiveRoom? {
         let parsedRoomID = roomID ?? Self.roomID(from: link)
         let anchorUID = uid ?? author?.mid
         guard (parsedRoomID ?? 0) > 0 || (anchorUID ?? 0) > 0 else { return nil }
-        return LiveRoom(
-            roomID: parsedRoomID ?? 0, title: displayTitle, uname: author?.name ?? "Unknown", uid: anchorUID,
-            face: author?.face, cover: cover, keyframe: cover, online: online, areaName: areaName, parentAreaName: nil,
-            liveStatus: liveStatus)
+        return LiveRoom(roomID: parsedRoomID ?? 0, title: displayTitle, uname: author?.name ?? "Unknown",
+            uid: anchorUID, face: author?.face, cover: cover, keyframe: cover, online: online, areaName: areaName,
+            parentAreaName: nil, liveStatus: liveStatus)
     }
 }
 
@@ -5158,30 +3790,24 @@ nonisolated struct DynamicOpus: Decodable, Hashable {
     let summary, content, desc: DynamicText?
     let pics: [DynamicImageItem]?
     enum CodingKeys: String, CodingKey {
-        case title, summary, content, desc, pics, images, items
-        case opusID = "opus_id"
-        case jumpURL = "jump_url"
+        case title, summary, content, desc, pics, images, items, opusID = "opus_id", jumpURL = "jump_url"
     }
-    var displayText: String? {
-        firstNonBlankDynamicText([summary?.displayText, content?.displayText, desc?.displayText, title])
-    }
+    var displayText: String? { firstNonBlankDynamicText([summary?.displayText, content?.displayText, desc?.displayText,
+        title]) }
     var segments: [DynamicTextSegment] {
         firstNonEmptyDynamicSegments([
             summary?.segments ?? [], content?.segments ?? [], desc?.segments ?? [], dynamicPlainTextSegments(title),
         ])
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        opusID = container.decodeLossyStringIfPresent(forKey: .opusID)
-        jumpURL = container.decodeLossyStringIfPresent(forKey: .jumpURL)
-        title = container.decodeLossyStringIfPresent(forKey: .title)
-        summary = try? container.decodeIfPresent(DynamicText.self, forKey: .summary)
-        content = try? container.decodeIfPresent(DynamicText.self, forKey: .content)
-        desc = try? container.decodeIfPresent(DynamicText.self, forKey: .desc)
-        pics =
-            (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .pics))
-            ?? (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .images))
-            ?? (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .items))
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        opusID = c.lossyStr(.opusID)
+        jumpURL = c.lossyStr(.jumpURL)
+        title = c.lossyStr(.title)
+        summary = c.soft(.summary)
+        content = c.soft(.content)
+        desc = c.soft(.desc)
+        pics = c.soft(.pics, .images, .items)
     }
     var containsGoodsPromotion: Bool {
         summary?.containsGoodsPromotion == true || content?.containsGoodsPromotion == true
@@ -5201,19 +3827,13 @@ nonisolated struct DynamicDraw: Decodable, Hashable {
     var segments: [DynamicTextSegment] {
         firstNonEmptyDynamicSegments([summary?.segments ?? [], desc?.segments ?? [], dynamicPlainTextSegments(title)])
     }
-    enum CodingKeys: String, CodingKey {
-        case items, title, summary, desc
-        case pics, images
-    }
+    enum CodingKeys: String, CodingKey { case items, title, summary, desc, pics, images }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        items =
-            (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .items))
-            ?? (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .pics))
-            ?? (try? container.decodeIfPresent([DynamicImageItem].self, forKey: .images))
-        title = container.decodeLossyStringIfPresent(forKey: .title)
-        summary = try? container.decodeIfPresent(DynamicText.self, forKey: .summary)
-        desc = try? container.decodeIfPresent(DynamicText.self, forKey: .desc)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = c.soft(.items, .pics, .images)
+        title = c.lossyStr(.title)
+        summary = c.soft(.summary)
+        desc = c.soft(.desc)
     }
     var containsGoodsPromotion: Bool { summary?.containsGoodsPromotion == true || desc?.containsGoodsPromotion == true }
     var containsDynamicAdPromotion: Bool {
@@ -5236,46 +3856,19 @@ nonisolated struct DynamicImageItem: Decodable, Hashable, Sendable {
     let isAnimatedGIFFlag: Bool
     let animatedImageURL: String?
     enum CodingKeys: String, CodingKey {
-        case src, url, width, height, size
-        case type, format
-        case mediaType = "media_type"
-        case mimeType = "mime_type"
-        case imageType = "image_type"
-        case imgType = "img_type"
-        case pictureType = "picture_type"
-        case livePhoto = "live_photo"
-        case livePhotoCamel = "livePhoto"
-        case isLivePhoto = "is_live_photo"
-        case isLivePhotoCamel = "isLivePhoto"
-        case liveVideoURL = "live_video_url"
-        case liveVideoURLCamel = "liveVideoUrl"
-        case videoURL = "video_url"
-        case videoURLCamel = "videoUrl"
-        case videoSrc = "video_src"
-        case videoSrcCamel = "videoSrc"
-        case gifURL = "gif_url"
-        case gifURLCamel = "gifUrl"
-        case animatedURL = "animated_url"
-        case animatedURLCamel = "animatedUrl"
-        case isGIF = "is_gif"
-        case isGIFCamel = "isGif"
-        case imgSrc = "img_src"
-        case imgWidth = "img_width"
-        case imgHeight = "img_height"
-        case imgSize = "img_size"
-        case rawURL = "raw_url"
-        case imageURL = "image_url"
-        case imageWidth = "image_width"
-        case imageHeight = "image_height"
-        case originalWidth = "orig_width"
-        case originalHeight = "orig_height"
-        case widthShort = "w"
-        case heightShort = "h"
+        case src, url, width, height, size, type, format, mediaType = "media_type", mimeType = "mime_type"
+        case imageType = "image_type", imgType = "img_type", pictureType = "picture_type", livePhoto = "live_photo"
+        case livePhotoCamel = "livePhoto", isLivePhoto = "is_live_photo", isLivePhotoCamel = "isLivePhoto"
+        case liveVideoURL = "live_video_url", liveVideoURLCamel = "liveVideoUrl", videoURL = "video_url"
+        case videoURLCamel = "videoUrl", videoSrc = "video_src", videoSrcCamel = "videoSrc", gifURL = "gif_url"
+        case gifURLCamel = "gifUrl", animatedURL = "animated_url", animatedURLCamel = "animatedUrl", isGIF = "is_gif"
+        case isGIFCamel = "isGif", imgSrc = "img_src", imgWidth = "img_width", imgHeight = "img_height"
+        case imgSize = "img_size", rawURL = "raw_url", imageURL = "image_url", imageWidth = "image_width"
+        case imageHeight = "image_height", originalWidth = "orig_width", originalHeight = "orig_height"
+        case widthShort = "w", heightShort = "h"
     }
-    init(
-        url: String, width: Int?, height: Int?, size: Double?, mediaType: String? = nil, isLivePhoto: Bool = false,
-        liveVideoURL: String? = nil, isAnimatedGIF: Bool = false, animatedImageURL: String? = nil
-    ) {
+    init(url: String, width: Int?, height: Int?, size: Double?, mediaType: String? = nil, isLivePhoto: Bool = false,
+        liveVideoURL: String? = nil, isAnimatedGIF: Bool = false, animatedImageURL: String? = nil) {
         self.url = url
         self.width = width
         self.height = height
@@ -5287,130 +3880,64 @@ nonisolated struct DynamicImageItem: Decodable, Hashable, Sendable {
         self.animatedImageURL = animatedImageURL
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        url =
-            container.decodeLossyStringIfPresent(forKey: .src) ?? container.decodeLossyStringIfPresent(forKey: .url)
-            ?? container.decodeLossyStringIfPresent(forKey: .imgSrc) ?? container.decodeLossyStringIfPresent(
-                forKey: .rawURL) ?? container.decodeLossyStringIfPresent(forKey: .imageURL) ?? ""
-        width =
-            container.decodeLossyIntIfPresent(forKey: .width) ?? container.decodeLossyIntIfPresent(forKey: .imgWidth)
-            ?? container.decodeLossyIntIfPresent(forKey: .imageWidth) ?? container.decodeLossyIntIfPresent(
-                forKey: .originalWidth) ?? container.decodeLossyIntIfPresent(forKey: .widthShort)
-        height =
-            container.decodeLossyIntIfPresent(forKey: .height) ?? container.decodeLossyIntIfPresent(forKey: .imgHeight)
-            ?? container.decodeLossyIntIfPresent(forKey: .imageHeight) ?? container.decodeLossyIntIfPresent(
-                forKey: .originalHeight) ?? container.decodeLossyIntIfPresent(forKey: .heightShort)
-        size =
-            (try? container.decodeIfPresent(Double.self, forKey: .size))
-            ?? (try? container.decodeIfPresent(Double.self, forKey: .imgSize)) ?? container.decodeLossyStringIfPresent(
-                forKey: .size
-            ).flatMap(Double.init) ?? container.decodeLossyStringIfPresent(forKey: .imgSize).flatMap(Double.init)
-        let decodedMediaType = [
-            container.decodeLossyStringIfPresent(forKey: .mediaType),
-            container.decodeLossyStringIfPresent(forKey: .mimeType),
-            container.decodeLossyStringIfPresent(forKey: .imageType),
-            container.decodeLossyStringIfPresent(forKey: .imgType),
-            container.decodeLossyStringIfPresent(forKey: .pictureType),
-            container.decodeLossyStringIfPresent(forKey: .type), container.decodeLossyStringIfPresent(forKey: .format),
-        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
-        let livePhotoValue =
-            (try? container.decode(DynamicJSONValue.self, forKey: .livePhoto))
-            ?? (try? container.decode(DynamicJSONValue.self, forKey: .livePhotoCamel))
-        let isLivePhoto =
-            container.decodeLossyBoolIfPresent(forKey: .isLivePhoto) == true
-            || container.decodeLossyBoolIfPresent(forKey: .isLivePhotoCamel) == true
-        let isGIF =
-            container.decodeLossyBoolIfPresent(forKey: .isGIF) == true
-            || container.decodeLossyBoolIfPresent(forKey: .isGIFCamel) == true
-        animatedImageURL =
-            container.decodeLossyStringIfPresent(forKey: .gifURL) ?? container.decodeLossyStringIfPresent(
-                forKey: .gifURLCamel) ?? container.decodeLossyStringIfPresent(forKey: .animatedURL)
-            ?? container.decodeLossyStringIfPresent(forKey: .animatedURLCamel)
-        let livePhotoObjectURL: String? = {
-            guard case .object(let values) = livePhotoValue else { return nil }
-            return firstNonBlankDynamicText([
-                values["video_url"]?.textValue, values["video_src"]?.textValue, values["live_video_url"]?.textValue,
-                values["liveVideoUrl"]?.textValue, values["videoUrl"]?.textValue, values["url"]?.textValue,
-                values["src"]?.textValue,
-            ])
-        }()
-        let hasLivePhotoObject: Bool = {
-            guard case .object(let values) = livePhotoValue else { return false }
-            return !values.isEmpty
-        }()
-        liveVideoURL =
-            container.decodeLossyStringIfPresent(forKey: .liveVideoURL) ?? container.decodeLossyStringIfPresent(
-                forKey: .liveVideoURLCamel) ?? container.decodeLossyStringIfPresent(forKey: .videoURL)
-            ?? container.decodeLossyStringIfPresent(forKey: .videoURLCamel) ?? container.decodeLossyStringIfPresent(
-                forKey: .videoSrc) ?? container.decodeLossyStringIfPresent(forKey: .videoSrcCamel) ?? livePhotoObjectURL
-        let liveFlag =
-            container.decodeLossyStringIfPresent(forKey: .livePhoto)
-            ?? container.decodeLossyStringIfPresent(forKey: .livePhotoCamel)
-        let liveFlagValue =
-            container.decodeLossyBoolIfPresent(forKey: .livePhoto)
-            ?? container.decodeLossyBoolIfPresent(forKey: .livePhotoCamel)
-        mediaType =
-            decodedMediaType ?? liveFlag ?? (isLivePhoto ? "live-photo" : nil)
-            ?? (liveFlagValue == true ? "live-photo" : nil) ?? (hasLivePhotoObject ? "live-photo" : nil)
-        isLivePhotoFlag = isLivePhoto || liveFlagValue == true || hasLivePhotoObject || liveVideoURL != nil
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = c.lossyStr(.src, .url, .imgSrc, .rawURL, .imageURL) ?? ""
+        width = c.lossyInt(.width, .imgWidth, .imageWidth, .originalWidth, .widthShort)
+        height = c.lossyInt(.height, .imgHeight, .imageHeight, .originalHeight, .heightShort)
+        size = c.soft(.size, .imgSize) ?? c.lossyStr(.size).flatMap(Double.init)
+            ?? c.lossyStr(.imgSize).flatMap(Double.init)
+        let decodedMediaType = ([.mediaType, .mimeType, .imageType, .imgType, .pictureType, .type,
+            .format] as [CodingKeys])
+            .compactMap { c.lossyStr($0)?.trimmedNil }.first
+        let livePhotoValue: DynamicJSONValue? = c.soft(.livePhoto, .livePhotoCamel)
+        let isLivePhoto = c.lossyBool(.isLivePhoto) == true || c.lossyBool(.isLivePhotoCamel) == true
+        let isGIF = c.lossyBool(.isGIF) == true || c.lossyBool(.isGIFCamel) == true
+        animatedImageURL = c.lossyStr(.gifURL, .gifURLCamel, .animatedURL, .animatedURLCamel)
+        let liveObject = livePhotoValue?.objectValueForDynamicParsing
+        let hasLivePhotoObject = liveObject?.isEmpty == false
+        liveVideoURL = c.lossyStr(.liveVideoURL, .liveVideoURLCamel, .videoURL, .videoURLCamel, .videoSrc,
+            .videoSrcCamel)
+            ?? liveObject?.firstText("video_url", "video_src", "live_video_url", "liveVideoUrl", "videoUrl", "url", "src")
+        let liveFlag = c.lossyStr(.livePhoto, .livePhotoCamel)
+        let liveFlagValue = c.lossyBool(.livePhoto, .livePhotoCamel) == true
+        mediaType = decodedMediaType ?? liveFlag ?? ((isLivePhoto || liveFlagValue || hasLivePhotoObject) ? "live-photo" : nil)
+        isLivePhotoFlag = isLivePhoto || liveFlagValue || hasLivePhotoObject || liveVideoURL != nil
         isAnimatedGIFFlag = isGIF || animatedImageURL != nil
     }
-    var normalizedURL: String? {
-        let normalized = url.trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL()
-        return normalized.isEmpty ? nil : normalized
-    }
+    var normalizedURL: String? { url.trimmedNil?.normalizedBiliURL().emptyToNil }
     var aspectRatio: Double {
         if let width, let height, width > 0, height > 0 { return Double(width) / Double(height) }
-        if let ratio = normalizedURL?.biliImageURLAspectRatio { return ratio }
-        return 1
+        return normalizedURL?.biliImageURLAspectRatio ?? 1
     }
-    var normalizedLiveVideoURL: String? {
-        let normalized = liveVideoURL?.trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL() ?? ""
-        return normalized.isEmpty ? nil : normalized
-    }
-    var normalizedAnimatedImageURL: String? {
-        let normalized = animatedImageURL?.trimmingCharacters(in: .whitespacesAndNewlines).normalizedBiliURL() ?? ""
-        return normalized.isEmpty ? nil : normalized
-    }
+    var normalizedLiveVideoURL: String? { liveVideoURL?.trimmedNil?.normalizedBiliURL().emptyToNil }
+    var normalizedAnimatedImageURL: String? { animatedImageURL?.trimmedNil?.normalizedBiliURL().emptyToNil }
     var isLongImage: Bool {
-        let text = (mediaType ?? "").lowercased().replacingOccurrences(of: "_", with: "").replacingOccurrences(
-            of: "-", with: "")
+        let text = (mediaType ?? "").lowercased().replacingOccurrences(of: "_", with: "").replacingOccurrences(of: "-", with: "")
         return text.contains("long") || text.contains("长图") || aspectRatio < 0.62
     }
     var isAnimatedGIF: Bool {
-        let text =
-            "\(mediaType ?? "") \(normalizedAnimatedImageURL ?? "") \(normalizedURL ?? url)".lowercased()
-            .removingPercentEncoding
-            ?? "\(mediaType ?? "") \(normalizedAnimatedImageURL ?? "") \(normalizedURL ?? url)".lowercased()
+        let raw = "\(mediaType ?? "") \(normalizedAnimatedImageURL ?? "") \(normalizedURL ?? url)".lowercased()
+        let text = raw.removingPercentEncoding ?? raw
         return isAnimatedGIFFlag || text.contains("gif") || text.contains("image/gif")
     }
     var isLiveImage: Bool {
-        let text = (mediaType ?? "").lowercased().replacingOccurrences(of: " ", with: "").replacingOccurrences(
-            of: "_", with: ""
-        ).replacingOccurrences(of: "-", with: "")
-        return isLivePhotoFlag || text.contains("live") || text.contains("livephoto") || text.contains("实况")
-            || normalizedLiveVideoURL != nil
+        let text = (mediaType ?? "").lowercased()
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "_", with: "")
+            .replacingOccurrences(of: "-", with: "")
+        return isLivePhotoFlag || text.contains("live") || text.contains("实况") || normalizedLiveVideoURL != nil
     }
-    var mediaBadgeText: String? {
-        if isLiveImage { return "LIVE" }
-        if isAnimatedGIF { return "GIF" }
-        return nil
-    }
+    var mediaBadgeText: String? { isLiveImage ? "LIVE" : (isAnimatedGIF ? "GIF" : nil) }
 }
 
 nonisolated struct DynamicModuleStat: Decodable, Hashable {
     let like, reply, comment, comments, repost, forward: DynamicStatItem?
-    enum CodingKeys: String, CodingKey { case like, reply, comment, comments, repost, forward }
 }
 
 nonisolated struct DynamicStatItem: Decodable, Hashable {
     let count: Int?
     let status: Bool?
-    enum CodingKeys: String, CodingKey {
-        case count, status, text
-        case countText = "count_text"
-        case countStr = "count_str"
-    }
+    enum CodingKeys: String, CodingKey { case count, status, text, countText = "count_text", countStr = "count_str" }
     init(from decoder: Decoder) throws {
         if let single = try? decoder.singleValueContainer() {
             if let value = try? single.decode(Int.self) {
@@ -5429,23 +3956,17 @@ nonisolated struct DynamicStatItem: Decodable, Hashable {
                 return
             }
         }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        count =
-            container.decodeLossyIntIfPresent(forKey: .count) ?? Self.parseCount(
-                container.decodeLossyStringIfPresent(forKey: .countText)) ?? Self.parseCount(
-                container.decodeLossyStringIfPresent(forKey: .countStr))
-            ?? Self.parseCount(container.decodeLossyStringIfPresent(forKey: .text))
-        status = container.decodeLossyBoolIfPresent(forKey: .status)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        count = c.lossyInt(.count)
+            ?? ([.countText, .countStr,
+                .text] as [CodingKeys]).lazy.compactMap { Self.parseCount(c.lossyStr($0)) }.first
+        status = c.lossyBool(.status)
     }
     private static func parseCount(_ value: String?) -> Int? {
-        guard var text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        text = text.replacingOccurrences(of: ",", with: "")
+        guard let text = value?.trimmedNil?.replacingOccurrences(of: ",", with: "") else { return nil }
         if let value = Int(text) { return value }
-        let units: [(suffix: String, multiplier: Double)] = [("亿", 100_000_000), ("万", 10_000)]
-        for unit in units where text.hasSuffix(unit.suffix) {
-            let numberText = String(text.dropLast(unit.suffix.count))
-            guard let number = Double(numberText) else { continue }
-            return Int(number * unit.multiplier)
+        for (suffix, multiplier) in [("亿", 100_000_000.0), ("万", 10_000.0)] where text.hasSuffix(suffix) {
+            if let number = Double(text.dropLast(suffix.count)) { return Int(number * multiplier) }
         }
         return nil
     }
@@ -5458,167 +3979,93 @@ nonisolated struct DynamicArchive: Decodable, Hashable {
     let stat: DynamicArchiveStat?
     let isChargingExclusive: Bool
     enum CodingKeys: String, CodingKey {
-        case aid, bvid, title, cover, desc, stat, duration, length, badge, type
-        case badgeText = "badge_text"
-        case isUpowerExclusive = "is_upower_exclusive"
-        case isUpowerPlay = "is_upower_play"
-        case isChargeVideo = "is_charge_video"
-        case chargingPay = "charging_pay"
-        case elecArcType = "elec_arc_type"
-        case durationText = "duration_text"
-        case durationTextAlt = "durationText"
-        case durationStr = "duration_str"
-        case durationString = "duration_string"
-        case durationSecond = "duration_second"
-        case durationSeconds = "duration_seconds"
-        case durationTime = "duration_time"
-        case durationMS = "duration_ms"
-        case durationMillis = "duration_millis"
-        case coverRightText = "cover_right_text"
-        case coverRightTextAlt = "coverRightText"
+        case aid, bvid, title, cover, desc, stat, duration, length, badge, type, durationText, coverRightText
+        case badgeText = "badge_text", isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
+        case isChargeVideo = "is_charge_video", chargingPay = "charging_pay", elecArcType = "elec_arc_type"
+        case durationTextSnake = "duration_text", durationStr = "duration_str", durationString = "duration_string"
+        case durationSecond = "duration_second", durationSeconds = "duration_seconds", durationTime = "duration_time"
+        case durationMS = "duration_ms", durationMillis = "duration_millis", coverRightTextSnake = "cover_right_text"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        aid = container.decodeLossyIntIfPresent(forKey: .aid)
-        bvid = try container.decodeIfPresent(String.self, forKey: .bvid)
-        title = try container.decodeIfPresent(String.self, forKey: .title)
-        cover = try container.decodeIfPresent(String.self, forKey: .cover)
-        desc = try container.decodeIfPresent(String.self, forKey: .desc)
-        durationText = firstNonBlankDynamicText([
-            container.decodeLossyStringIfPresent(forKey: .durationText),
-            container.decodeLossyStringIfPresent(forKey: .durationTextAlt),
-            container.decodeLossyStringIfPresent(forKey: .durationStr),
-            container.decodeLossyStringIfPresent(forKey: .durationString),
-            container.decodeLossyStringIfPresent(forKey: .length),
-            container.decodeLossyStringIfPresent(forKey: .coverRightText),
-            container.decodeLossyStringIfPresent(forKey: .coverRightTextAlt),
-            container.decodeLossyStringIfPresent(forKey: .duration),
-        ])
-        duration = Self.durationSeconds(
-            text: durationText,
-            seconds: container.decodeLossyIntIfPresent(forKey: .duration) ?? container.decodeLossyIntIfPresent(
-                forKey: .durationSecond) ?? container.decodeLossyIntIfPresent(forKey: .durationSeconds)
-                ?? container.decodeLossyIntIfPresent(forKey: .durationTime),
-            milliseconds: container.decodeLossyIntIfPresent(forKey: .durationMS)
-                ?? container.decodeLossyIntIfPresent(forKey: .durationMillis))
-        stat = try container.decodeIfPresent(DynamicArchiveStat.self, forKey: .stat)
-        let badgeObj = try? container.decodeIfPresent(RecommendFeedReason.self, forKey: .badge)
-        let badgeStr =
-            badgeObj?.content ?? container.decodeLossyStringIfPresent(forKey: .badge)
-            ?? container.decodeLossyStringIfPresent(forKey: .badgeText)
-        isChargingExclusive =
-            VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerExclusive)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isUpowerPlay)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .isChargeVideo)
-            || VideoItem.decodeTruthyFlag(from: container, forKey: .chargingPay)
-            || (container.decodeLossyIntIfPresent(forKey: .elecArcType) ?? 0) > 0
-            || container.decodeLossyIntIfPresent(forKey: .type) == 2 || VideoItem.isChargingBadgeText(badgeStr)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        aid = c.lossyInt(.aid)
+        bvid = try c.opt(.bvid)
+        title = try c.opt(.title)
+        cover = try c.opt(.cover)
+        desc = try c.opt(.desc)
+        durationText = firstNonBlankDynamicText(
+            ([
+                .durationTextSnake, .durationText, .durationStr, .durationString,
+                .length, .coverRightTextSnake, .coverRightText, .duration,
+            ] as [CodingKeys]).map { c.lossyStr($0) })
+        duration = Self.durationSeconds(text: durationText,
+            seconds: c.lossyInt(.duration, .durationSecond, .durationSeconds, .durationTime),
+            milliseconds: c.lossyInt(.durationMS, .durationMillis))
+        stat = try c.opt(.stat)
+        let badgeStr = (c.soft(.badge) as RecommendFeedReason?)?.content ?? c.lossyStr(.badge, .badgeText)
+        isChargingExclusive = c.anyTruthy(.isUpowerExclusive, .isUpowerPlay, .isChargeVideo, .chargingPay)
+            || (c.lossyInt(.elecArcType) ?? 0) > 0
+            || c.lossyInt(.type) == 2 || VideoItem.isChargingBadgeText(badgeStr)
     }
     init?(fallbackObject object: [String: DynamicJSONValue]) {
-        let jumpURL = firstNonBlankDynamicText([
-            object["jump_url"]?.textValueForDynamicParsing, object["url"]?.textValueForDynamicParsing,
-            object["uri"]?.textValueForDynamicParsing, object["link"]?.textValueForDynamicParsing,
-            object["jumpUrl"]?.textValueForDynamicParsing,
-        ])
-        let bvid = firstNonBlankDynamicText([
-            object["bvid"]?.textValueForDynamicParsing, object["bvid_str"]?.textValueForDynamicParsing,
-            Self.bvid(from: jumpURL),
-        ])
-        guard let bvid, !bvid.isEmpty else { return nil }
-        let statObject =
-            object["stat"]?.objectValueForDynamicParsing ?? object["cnt_info"]?.objectValueForDynamicParsing
-        let durationText = firstNonBlankDynamicText([
-            object["duration_text"]?.textValueForDynamicParsing, object["durationText"]?.textValueForDynamicParsing,
-            object["duration_str"]?.textValueForDynamicParsing, object["duration_string"]?.textValueForDynamicParsing,
-            object["length"]?.textValueForDynamicParsing, object["cover_right_text"]?.textValueForDynamicParsing,
-            object["coverRightText"]?.textValueForDynamicParsing, object["duration"]?.textValueForDynamicParsing,
-        ])
-        self.aid =
-            object["aid"]?.intValueForDynamicParsing ?? object["id"]?.intValueForDynamicParsing
-            ?? object["rid"]?.intValueForDynamicParsing
+        let jumpURL = object.firstText("jump_url", "url", "uri", "link", "jumpUrl")
+        guard let bvid = firstNonBlankDynamicText([object.firstText("bvid", "bvid_str"), extractLooseBVID(jumpURL)])?.emptyToNil
+        else { return nil }
+        let durationText = object.firstText("duration_text", "durationText", "duration_str", "duration_string",
+            "length", "cover_right_text", "coverRightText", "duration")
+        self.aid = object.firstInt("aid", "id", "rid")
         self.bvid = bvid
-        self.title = firstNonBlankDynamicText([
-            object["title"]?.textValueForDynamicParsing, object["long_title"]?.textValueForDynamicParsing,
-            object["name"]?.textValueForDynamicParsing, object["desc"]?.textValueForDynamicParsing,
-        ])
-        self.cover = firstNonBlankDynamicText([
-            object["cover"]?.textValueForDynamicParsing, object["cover_url"]?.textValueForDynamicParsing,
-            object["pic"]?.textValueForDynamicParsing, object["image_url"]?.textValueForDynamicParsing,
-            object["thumbnail"]?.textValueForDynamicParsing, object["thumb"]?.textValueForDynamicParsing,
-        ])?.normalizedBiliURL()
+        self.title = object.firstText("title", "long_title", "name", "desc")
+        self.cover = object.firstText("cover", "cover_url", "pic", "image_url", "thumbnail", "thumb")?.normalizedBiliURL()
         self.desc = object["desc"]?.textValueForDynamicParsing
         self.durationText = durationText
-        self.duration = Self.durationSeconds(
-            text: durationText,
-            seconds: object["duration"]?.intValueForDynamicParsing ?? object["duration_second"]?
-                .intValueForDynamicParsing ?? object["duration_seconds"]?.intValueForDynamicParsing
-                ?? object["duration_time"]?.intValueForDynamicParsing,
-            milliseconds: object["duration_ms"]?.intValueForDynamicParsing
-                ?? object["duration_millis"]?.intValueForDynamicParsing)
-        self.stat = DynamicArchiveStat(fallbackObject: statObject)
-        let badgeObj = object["badge"]?.objectValueForDynamicParsing
+        self.duration = Self.durationSeconds(text: durationText,
+            seconds: object.firstInt("duration", "duration_second", "duration_seconds", "duration_time"),
+            milliseconds: object.firstInt("duration_ms", "duration_millis"))
+        self.stat = DynamicArchiveStat(fallbackObject: object.firstObject("stat", "cnt_info"))
         let badgeStr = firstNonBlankDynamicText([
-            badgeObj?["text"]?.textValueForDynamicParsing, object["badge"]?.textValueForDynamicParsing,
-            object["badge_text"]?.textValueForDynamicParsing,
-        ])
-        self.isChargingExclusive =
-            (object["is_upower_exclusive"]?.intValueForDynamicParsing ?? 0) > 0
-            || (object["is_upower_play"]?.intValueForDynamicParsing ?? 0) > 0
-            || (object["is_charge_video"]?.intValueForDynamicParsing ?? 0) > 0
-            || (object["charging_pay"]?.intValueForDynamicParsing ?? 0) > 0
-            || (object["elec_arc_type"]?.intValueForDynamicParsing ?? 0) > 0
+            object["badge"]?.objectValueForDynamicParsing?["text"]?.textValue,
+            object.firstText("badge", "badge_text"), ])
+        let flagKeys = ["is_upower_exclusive", "is_upower_play", "is_charge_video", "charging_pay", "elec_arc_type"]
+        self.isChargingExclusive = flagKeys.contains { (object[$0]?.intValueForDynamicParsing ?? 0) > 0 }
             || object["type"]?.intValueForDynamicParsing == 2 || VideoItem.isChargingBadgeText(badgeStr)
     }
     func asVideoItem(author: DynamicAuthor?) -> VideoItem? {
         guard let bvid, !bvid.isEmpty else { return nil }
         return VideoItem(
             bvid: bvid, aid: aid, title: title ?? "视频", pic: cover?.normalizedBiliURL(), desc: desc, duration: duration,
-            pubdate: author?.pubTS, owner: author?.owner,
-            stat: VideoStat(
+            pubdate: author?.pubTS, owner: author?.owner, stat: VideoStat(
                 view: stat?.play, danmaku: stat?.danmaku, reply: stat?.reply, like: stat?.like, coin: stat?.coin,
-                favorite: stat?.favorite), cid: nil, pages: nil, dimension: nil,
-            isChargingExclusive: isChargingExclusive)
+                favorite: stat?.favorite),
+            cid: nil, pages: nil, dimension: nil, isChargingExclusive: isChargingExclusive)
     }
     nonisolated private static func durationSeconds(text: String?, seconds: Int?, milliseconds: Int?) -> Int? {
         if let parsed = text.flatMap(durationSeconds) { return parsed }
         if let normalized = normalizedSeconds(seconds) { return normalized }
-        if let milliseconds, milliseconds > 0 { return max(milliseconds / 1000, 1) }
-        return nil
+        return (milliseconds ?? 0) > 0 ? max(milliseconds! / 1000, 1) : nil
     }
     nonisolated private static func durationSeconds(_ value: String) -> Int? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != "--:--" else { return nil }
+        guard let trimmed = value.trimmedNil, trimmed != "--:--" else { return nil }
         if let seconds = Int(trimmed), let normalized = normalizedSeconds(seconds) { return normalized }
         let normalizedText = trimmed.replacingOccurrences(of: "：", with: ":").replacingOccurrences(of: " ", with: "")
-        let parts = normalizedText.split(separator: ":").compactMap { Int($0) }
-        if parts.count == 2 { return positiveDuration(parts[0] * 60 + parts[1]) }
-        if parts.count == 3 { return positiveDuration(parts[0] * 3600 + parts[1] * 60 + parts[2]) }
-        return chineseDurationSeconds(normalizedText)
+        if let colon = parseColonDurationSeconds(normalizedText), colon > 0 { return colon }
+        guard let regex = BiliModelCompiledRegex.chineseDurationRegex,
+            let match = regex.firstMatch(in: normalizedText, range: NSRange(normalizedText.startIndex...,
+                in: normalizedText)),
+            match.range.length > 0
+        else { return nil }
+        func part(_ index: Int) -> Int {
+            guard match.range(at: index).location != NSNotFound,
+                let range = Range(match.range(at: index), in: normalizedText)
+            else { return 0 }
+            return Int(normalizedText[range]) ?? 0
+        }
+        let total = part(1) * 3600 + part(2) * 60 + part(3)
+        return total > 0 ? total : nil
     }
     nonisolated private static func normalizedSeconds(_ value: Int?) -> Int? {
         guard let value, value > 0 else { return nil }
-        if value > 100_000 { return max(value / 1000, 1) }
-        return value
-    }
-    nonisolated private static func positiveDuration(_ value: Int) -> Int? { value > 0 ? value : nil }
-    nonisolated private static func chineseDurationSeconds(_ value: String) -> Int? {
-        guard let regex = BiliModelCompiledRegex.chineseDurationRegex,
-            let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
-            match.range.length > 0
-        else { return nil }
-        func component(_ index: Int) -> Int {
-            guard match.range(at: index).location != NSNotFound, let range = Range(match.range(at: index), in: value)
-            else { return 0 }
-            return Int(value[range]) ?? 0
-        }
-        return positiveDuration(component(1) * 3600 + component(2) * 60 + component(3))
-    }
-    nonisolated private static func bvid(from text: String?) -> String? {
-        guard let text, let regex = BiliModelCompiledRegex.looseBVIDRegex,
-            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-            let range = Range(match.range, in: text)
-        else { return nil }
-        return String(text[range])
+        return value > 100_000 ? max(value / 1000, 1) : value
     }
 }
 
@@ -5626,25 +4073,23 @@ nonisolated struct DynamicArchiveStat: Decodable, Hashable {
     let play, danmaku, reply, like, coin, favorite: Int?
     enum CodingKeys: String, CodingKey { case play, danmaku, reply, like, coin, favorite }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        play = VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .play))
-        danmaku = VideoStat.parseCoverCount(container.decodeLossyStringIfPresent(forKey: .danmaku))
-        reply = container.decodeLossyIntIfPresent(forKey: .reply)
-        like = container.decodeLossyIntIfPresent(forKey: .like)
-        coin = container.decodeLossyIntIfPresent(forKey: .coin)
-        favorite = container.decodeLossyIntIfPresent(forKey: .favorite)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        play = VideoStat.parseCoverCount(c.lossyStr(.play))
+        danmaku = VideoStat.parseCoverCount(c.lossyStr(.danmaku))
+        reply = c.lossyInt(.reply)
+        like = c.lossyInt(.like)
+        coin = c.lossyInt(.coin)
+        favorite = c.lossyInt(.favorite)
     }
     init?(fallbackObject object: [String: DynamicJSONValue]?) {
         guard let object else { return nil }
-        play =
-            object["play"]?.intValueForDynamicParsing ?? object["view"]?.intValueForDynamicParsing ?? object[
-                "view_count"]?.intValueForDynamicParsing
+        play = object.firstInt("play", "view", "view_count")
             ?? VideoStat.parseCoverCount(object["play"]?.textValueForDynamicParsing)
         danmaku = VideoStat.parseCoverCount(object["danmaku"]?.textValueForDynamicParsing)
-        reply = object["reply"]?.intValueForDynamicParsing ?? object["comment"]?.intValueForDynamicParsing
+        reply = object.firstInt("reply", "comment")
         like = object["like"]?.intValueForDynamicParsing
         coin = object["coin"]?.intValueForDynamicParsing
-        favorite = object["favorite"]?.intValueForDynamicParsing ?? object["collect"]?.intValueForDynamicParsing
+        favorite = object.firstInt("favorite", "collect")
     }
 }
 
@@ -5671,6 +4116,11 @@ nonisolated private enum BiliModelCompiledRegex {
 }
 
 nonisolated extension String {
+    var emptyToNil: String? { isEmpty ? nil : self }
+    var trimmedNil: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
     func normalizedBiliURL() -> String {
         if hasPrefix("//") { return "https:" + self }
         if hasPrefix("http://") { return replacingOccurrences(of: "http://", with: "https://") }
@@ -5701,38 +4151,33 @@ nonisolated extension String {
     }
     func biliImageOriginalURL() -> String {
         let normalized = normalizedBiliURL()
-        guard normalized.contains("hdslb.com") else { return normalized }
-        return normalized.biliImageBaseURL()
+        return normalized.contains("hdslb.com") ? normalized.biliImageBaseURL() : normalized
     }
     func biliImageThumbnailURL(fitting size: CGSize, scale: CGFloat, maximumPixelLength: Int = 1280) -> String {
         biliImageThumbnailURL(
-            maxSide: Self.biliThumbnailMaxPixelSide(fitting: size, scale: scale, maximumPixelLength: maximumPixelLength)
-        )
+            maxSide: Self.biliThumbnailMaxPixelSide(fitting: size, scale: scale,
+                maximumPixelLength: maximumPixelLength))
     }
     func biliImageCacheIdentityURLString() -> String {
         let normalized = normalizedBiliURL()
         guard normalized.contains("hdslb.com") else { return normalized }
         let base = normalized.biliImageBaseURL()
         let fullRange = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
-        // Keep bounded viewer previews separate from the original at the same decode size.
         if normalized.hasSuffix("_0e.webp"),
             let match = BiliModelCompiledRegex.fit0eWebpSuffixRegex?.firstMatch(in: normalized, range: fullRange),
             let suffix = Range(match.range, in: normalized)
         { return "\(base)#fit\(normalized[suffix])" }
-        let hasAtWidthSuffix =
-            normalized.contains("@")
+        let hasAtWidthSuffix = normalized.contains("@")
             && BiliModelCompiledRegex.atWidthResizeRegex?.firstMatch(in: normalized, range: fullRange) != nil
         guard normalized.contains("imageView2") || hasAtWidthSuffix else { return base }
         let sourcePixelBucket = normalized.biliImageURLPixelBucket.map { "#src-\($0)" } ?? ""
         if let ratio = normalized.biliImageURLAspectRatio {
-            let ratioBucket = Int((ratio * 100).rounded())
-            return "\(base)#crop-\(ratioBucket)\(sourcePixelBucket)"
+            return "\(base)#crop-\(Int((ratio * 100).rounded()))\(sourcePixelBucket)"
         }
         return "\(base)#fit\(sourcePixelBucket)"
     }
     static func biliThumbnailMaxPixelSide(fitting size: CGSize, scale: CGFloat, maximumPixelLength: Int = 1280) -> Int {
-        Swift.max(
-            biliThumbnailPixelLength(size.width, scale: scale, maximum: maximumPixelLength),
+        Swift.max(biliThumbnailPixelLength(size.width, scale: scale, maximum: maximumPixelLength),
             biliThumbnailPixelLength(size.height, scale: scale, maximum: maximumPixelLength))
     }
     var biliImageURLAspectRatio: Double? {
@@ -5741,14 +4186,12 @@ nonisolated extension String {
         for (index, regex) in BiliModelCompiledRegex.aspectRatioCandidateRegexes.enumerated() {
             guard let match = regex.firstMatch(in: normalized, range: range), match.numberOfRanges >= 3,
                 let firstRange = Range(match.range(at: 1), in: normalized),
-                let secondRange = Range(match.range(at: 2), in: normalized), let first = Double(normalized[firstRange]),
-                let second = Double(normalized[secondRange]), first > 0, second > 0
+                let secondRange = Range(match.range(at: 2), in: normalized),
+                let first = Double(normalized[firstRange]), let second = Double(normalized[secondRange]),
+                first > 0, second > 0
             else { continue }
-            let width = index == 0 ? first : second
-            let height = index == 0 ? second : first
-            let ratio = width / height
-            guard ratio >= 0.05, ratio <= 20 else { continue }
-            return ratio
+            let ratio = index == 0 ? first / second : second / first
+            if ratio >= 0.05, ratio <= 20 { return ratio }
         }
         return nil
     }
@@ -5756,56 +4199,40 @@ nonisolated extension String {
         let normalized = normalizedBiliURL()
         var pixelLengths = [Int]()
         if normalized.range(of: "/w/", options: .caseInsensitive) != nil
-            || normalized.range(of: "/h/", options: .caseInsensitive) != nil
-        {
+            || normalized.range(of: "/h/", options: .caseInsensitive) != nil {
             let pieces = normalized.split(separator: "/")
             for index in pieces.indices {
                 let key = pieces[index].lowercased()
-                guard key == "w" || key == "h" else { continue }
                 let nextIndex = pieces.index(after: index)
-                guard nextIndex < pieces.endIndex, let value = Int(pieces[nextIndex]), value > 0 else { continue }
-                pixelLengths.append(value)
+                if (key == "w" || key == "h"), nextIndex < pieces.endIndex,
+                    let value = Int(pieces[nextIndex]), value > 0
+                { pixelLengths.append(value) }
             }
         }
-        // Suffix form (`base@480w_270h_75q.webp`): parse the resize digits
-        // after '@'. Path-segment parsing above cannot see them.
         if let suffixStart = normalized.firstIndex(of: "@") {
             let suffix = String(normalized[normalized.index(after: suffixStart)...])
             let suffixRange = NSRange(suffix.startIndex..<suffix.endIndex, in: suffix)
-            if let match = BiliModelCompiledRegex.pixelBucketWidthRegex?.firstMatch(in: suffix, range: suffixRange),
-                let valueRange = Range(match.range(at: 1), in: suffix), let value = Int(suffix[valueRange]), value > 0
-            { pixelLengths.append(value) }
-            if let match = BiliModelCompiledRegex.pixelBucketHeightRegex?.firstMatch(in: suffix, range: suffixRange),
-                let valueRange = Range(match.range(at: 1), in: suffix), let value = Int(suffix[valueRange]), value > 0
-            { pixelLengths.append(value) }
+            for regex in [BiliModelCompiledRegex.pixelBucketWidthRegex, BiliModelCompiledRegex.pixelBucketHeightRegex] {
+                if let match = regex?.firstMatch(in: suffix, range: suffixRange),
+                    let valueRange = Range(match.range(at: 1), in: suffix), let value = Int(suffix[valueRange]),
+                        value > 0
+                { pixelLengths.append(value) }
+            }
         }
         guard let maxSide = pixelLengths.max() else { return nil }
-        let bucket = 160
-        return ((maxSide + bucket - 1) / bucket) * bucket
+        return ((maxSide + 159) / 160) * 160
     }
-    /// Builds the resize suffix URL the hdslb CDN actually honors:
-    /// `<base>@<w>w_<h>h[_<q>q].webp`. The `?imageView2/...` query form this
-    /// used to emit is ignored by the CDN, which returned the untouched
-    /// original — see docs/ibili-cover-clarity-analysis-2026-11-13.md.
-    /// The quality piece follows the user's cover-clarity preference; `nil`
-    /// lets the CDN apply its default.
     private func biliResizeSuffixURL(dimensions: String) -> String {
-        let base = biliImageBaseURL()
-        var suffix = "@\(dimensions)"
-        if let quality = RemoteImageClarityPreset.stored().quality { suffix += "_\(quality)q" }
-        return "\(base)\(suffix).webp"
+        let qualitySuffix = RemoteImageClarityPreset.stored().quality.map { "_\($0)q" } ?? ""
+        return "\(biliImageBaseURL())@\(dimensions)\(qualitySuffix).webp"
     }
     private static func biliThumbnailPixelLength(_ points: CGFloat, scale: CGFloat, minimum: Int = 96, maximum: Int)
-        -> Int
-    {
+        -> Int {
         let scaled = Int(ceil(Swift.max(points, 1) * Swift.max(scale, 1)))
-        let bucket = 16
-        let bucketed = ((scaled + bucket - 1) / bucket) * bucket
-        return Swift.min(Swift.max(bucketed, minimum), maximum)
+        return Swift.min(Swift.max(((scaled + 15) / 16) * 16, minimum), maximum)
     }
     private func biliImageBaseURL() -> String {
-        let queryStart = firstIndex(of: "?") ?? endIndex
-        var base = String(self[..<queryStart])
+        var base = String(self[..<(firstIndex(of: "?") ?? endIndex)])
         let lastSlash = base.lastIndex(of: "/") ?? base.startIndex
         if let suffixStart = base[lastSlash...].firstIndex(of: "@") { base = String(base[..<suffixStart]) }
         return base
@@ -5818,34 +4245,73 @@ nonisolated extension String {
 }
 
 extension KeyedDecodingContainer {
-    nonisolated func decodeLossyIntIfPresent(forKey key: Key) -> Int? {
-        if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
-        if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(value) }
-        if let value = try? decodeIfPresent(String.self, forKey: key) { return Int(value) }
+    nonisolated func req<T: Decodable>(_ key: Key) throws -> T { try decode(T.self, forKey: key) }
+    nonisolated func opt<T: Decodable>(_ key: Key) throws -> T? { try decodeIfPresent(T.self, forKey: key) }
+    nonisolated func firstOpt<T: Decodable>(_ keys: Key...) throws -> T? {
+        for key in keys { if let value = try decodeIfPresent(T.self, forKey: key) { return value } }
         return nil
     }
-    nonisolated func decodeLossyDoubleIfPresent(forKey key: Key) -> Double? {
-        if let value = try? decodeIfPresent(Double.self, forKey: key) { return value }
-        if let value = try? decodeIfPresent(Int.self, forKey: key) { return Double(value) }
-        if let value = try? decodeIfPresent(String.self, forKey: key) { return Double(value) }
+    nonisolated func soft<T: Decodable>(_ keys: Key...) -> T? {
+        for key in keys { if let value = try? decodeIfPresent(T.self, forKey: key) { return value } }
         return nil
     }
-    nonisolated func decodeLossyStringIfPresent(forKey key: Key) -> String? {
-        if let value = try? decodeIfPresent(String.self, forKey: key) { return value }
-        if let value = try? decodeIfPresent(Int.self, forKey: key) { return String(value) }
-        if let value = try? decodeIfPresent(Double.self, forKey: key) { return String(format: "%.3f", value) }
+    nonisolated func lossyInt(_ keys: Key...) -> Int? {
+        for key in keys { if let value = decodeLossyIntIfPresent(forKey: key) { return value } }
         return nil
     }
-    nonisolated func decodeLossyBoolIfPresent(forKey key: Key) -> Bool? {
-        if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value }
-        if let value = try? decodeIfPresent(Int.self, forKey: key) { return value != 0 }
-        if let value = try? decodeIfPresent(String.self, forKey: key) {
-            switch value.lowercased() {
+    nonisolated func lossyDouble(_ keys: Key...) -> Double? {
+        for key in keys {
+            if let v = try? decodeIfPresent(Double.self, forKey: key) { return v }
+            if let v = try? decodeIfPresent(Int.self, forKey: key) { return Double(v) }
+            if let v = (try? decodeIfPresent(String.self, forKey: key)).flatMap(Double.init) { return v }
+        }
+        return nil
+    }
+    nonisolated func lossyStr(_ keys: Key...) -> String? {
+        for key in keys {
+            if let v = try? decodeIfPresent(String.self, forKey: key) { return v }
+            if let v = try? decodeIfPresent(Int.self, forKey: key) { return String(v) }
+            if let v = try? decodeIfPresent(Double.self, forKey: key) { return String(format: "%.3f", v) }
+        }
+        return nil
+    }
+    nonisolated func lossyBool(_ keys: Key...) -> Bool? {
+        for key in keys {
+            if let v = try? decodeIfPresent(Bool.self, forKey: key) { return v }
+            if let v = try? decodeIfPresent(Int.self, forKey: key) { return v != 0 }
+            switch (try? decodeIfPresent(String.self, forKey: key))?.lowercased() {
             case "true", "1", "yes": return true
             case "false", "0", "no": return false
-            default: return nil
+            default: continue
             }
         }
+        return nil
+    }
+    nonisolated func anyTruthy(_ keys: Key...) -> Bool {
+        keys.contains { key in
+            if (try? decodeIfPresent(Bool.self, forKey: key)) == true { return true }
+            if (decodeLossyIntIfPresent(forKey: key) ?? 0) > 0 { return true }
+            return ["true", "1", "yes"].contains((try? decodeIfPresent(String.self, forKey: key))?.trimmedNil?.lowercased() ?? "")
+        }
+    }
+    nonisolated func decodeLossyIntIfPresent(forKey key: Key) -> Int? {
+        if let v = try? decodeIfPresent(Int.self, forKey: key) { return v }
+        if let v = try? decodeIfPresent(Double.self, forKey: key) { return Int(v) }
+        return (try? decodeIfPresent(String.self, forKey: key)).flatMap(Int.init)
+    }
+}
+
+nonisolated extension Dictionary where Key == String, Value == DynamicJSONValue {
+    func firstText(_ keys: String...) -> String? { firstNonBlankDynamicText(keys.map { self[$0]?.textValue }) }
+    func firstDisplayText(_ keys: String...) -> String? {
+        firstNonBlankDynamicText(keys.map { self[$0]?.dynamicDisplayText })
+    }
+    func firstInt(_ keys: String...) -> Int? {
+        for key in keys { if let value = self[key]?.intValueForDynamicParsing { return value } }
+        return nil
+    }
+    func firstObject(_ keys: String...) -> [String: DynamicJSONValue]? {
+        for key in keys { if let value = self[key]?.objectValueForDynamicParsing { return value } }
         return nil
     }
 }
@@ -5861,44 +4327,27 @@ nonisolated struct SearchLiveRoomItem: Identifiable, Decodable, Hashable, Sendab
     let liveStatus: Int?
     var id: Int { roomID }
     enum CodingKeys: String, CodingKey {
-        case roomID = "roomid"
-        case uid
-        case uname
-        case uface
-        case title
-        case cover
-        case userCover = "user_cover"
-        case online
-        case cateName = "cate_name"
-        case liveStatus = "live_status"
+        case uid, uname, uface, title, cover, online, roomID = "roomid", userCover = "user_cover"
+        case cateName = "cate_name", liveStatus = "live_status"
     }
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        roomID = (try? container.decodeIfPresent(Int.self, forKey: .roomID)) ?? 0
-        uid = (try? container.decodeIfPresent(Int.self, forKey: .uid)) ?? 0
-        uname = Self.stripHTML(try? container.decodeIfPresent(String.self, forKey: .uname)) ?? ""
-        uface = try? container.decodeIfPresent(String.self, forKey: .uface)
-        title = Self.stripHTML(try? container.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        cover = try? container.decodeIfPresent(String.self, forKey: .cover)
-        userCover = try? container.decodeIfPresent(String.self, forKey: .userCover)
-        online = try? container.decodeIfPresent(Int.self, forKey: .online)
-        cateName = Self.stripHTML(try? container.decodeIfPresent(String.self, forKey: .cateName))
-        liveStatus = try? container.decodeIfPresent(Int.self, forKey: .liveStatus)
-    }
-    private static func stripHTML(_ value: String?) -> String? {
-        value?.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        roomID = c.soft(.roomID) ?? 0
+        uid = c.soft(.uid) ?? 0
+        uname = (c.soft(.uname) as String?)?.removingHTMLTags() ?? ""
+        uface = c.soft(.uface)
+        title = (c.soft(.title) as String?)?.removingHTMLTags() ?? ""
+        cover = c.soft(.cover)
+        userCover = c.soft(.userCover)
+        online = c.soft(.online)
+        cateName = (c.soft(.cateName) as String?)?.removingHTMLTags()
+        liveStatus = c.soft(.liveStatus)
     }
     var resolvedCoverURL: URL? {
-        let raw = [userCover, cover, uface].compactMap { $0 }.first { !$0.isEmpty }
-        return raw.flatMap { URL(string: $0.normalizedBiliURL()) }
-    }
-    var resolvedFaceURL: URL? {
-        guard let uface, !uface.isEmpty else { return nil }
-        return URL(string: uface.normalizedBiliURL())
+        [userCover, cover, uface].compactMap { $0?.emptyToNil }.first.flatMap { URL(string: $0.normalizedBiliURL()) }
     }
     func asLiveRoom() -> LiveRoom {
-        LiveRoom(
-            roomID: roomID, title: title, uname: uname, uid: uid, face: uface, cover: userCover ?? cover ?? "",
+        LiveRoom(roomID: roomID, title: title, uname: uname, uid: uid, face: uface, cover: userCover ?? cover ?? "",
             keyframe: nil, online: online, areaName: cateName, parentAreaName: nil, liveStatus: liveStatus ?? 1)
     }
 }

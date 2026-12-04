@@ -1,7 +1,48 @@
+import Combine
 import SwiftUI
 import UIKit
 
-/// Actions wired by the root tab shell for the home top bar.
+final class FeedChromeTitleState: ObservableObject {
+    static let fadeDistance: CGFloat = 44
+    static let slideDistance: CGFloat = 24
+    @Published private(set) var progress: CGFloat = 0
+    private var restingInsetsTop: CGFloat = 0
+    func update(scrollSum: CGFloat, insetsTop: CGFloat, isRefreshing: Bool = false) {
+        if restingInsetsTop == 0 || scrollSum <= 0.5 { restingInsetsTop = insetsTop }
+        let insetInflatedByRefresh = insetsTop > restingInsetsTop + 1
+        if isRefreshing || insetInflatedByRefresh {
+            if progress != 0 { progress = 0 }
+            return
+        }
+        let next = Self.progress(forContentOffsetY: scrollSum)
+        guard abs(next - progress) >= 0.01 else { return }
+        progress = next
+    }
+    func reset() { if progress != 0 { progress = 0 } }
+    static func progress(forContentOffsetY offset: CGFloat) -> CGFloat {
+        min(max(offset, 0), fadeDistance) / fadeDistance
+    }
+}
+
+private struct FeedChromeTitleStateKey: EnvironmentKey { static let defaultValue: FeedChromeTitleState? = nil }
+private struct IsRootTabContentKey: EnvironmentKey { static let defaultValue = false }
+private struct HomeTopBarActionsKey: EnvironmentKey { static let defaultValue = HomeTopBarActions.none }
+
+extension EnvironmentValues {
+    var feedChromeTitleState: FeedChromeTitleState? {
+        get { self[FeedChromeTitleStateKey.self] }
+        set { self[FeedChromeTitleStateKey.self] = newValue }
+    }
+    var isRootTabContent: Bool {
+        get { self[IsRootTabContentKey.self] }
+        set { self[IsRootTabContentKey.self] = newValue }
+    }
+    var homeTopBarActions: HomeTopBarActions {
+        get { self[HomeTopBarActionsKey.self] }
+        set { self[HomeTopBarActionsKey.self] = newValue }
+    }
+}
+
 struct HomeTopBarActions {
     let accountMessageViewModel: AccountMessageCenterViewModel?
     let onOpenProfile: () -> Void
@@ -9,15 +50,6 @@ struct HomeTopBarActions {
     let onOpenRootPage: (AppTab) -> Void
     static let none = HomeTopBarActions(
         accountMessageViewModel: nil, onOpenProfile: {}, onOpenMessages: {}, onOpenRootPage: { _ in })
-}
-
-private struct HomeTopBarActionsKey: EnvironmentKey { static let defaultValue = HomeTopBarActions.none }
-
-extension EnvironmentValues {
-    var homeTopBarActions: HomeTopBarActions {
-        get { self[HomeTopBarActionsKey.self] }
-        set { self[HomeTopBarActionsKey.self] = newValue }
-    }
 }
 
 struct HomeTopBar: ToolbarContent {
@@ -38,7 +70,15 @@ struct HomeTopBar: ToolbarContent {
                 selection: selection, hiddenTabs: hiddenTabs, onSelect: onSelect, onOpenRootPage: actions.onOpenRootPage
             )
         }
-        ToolbarItem(placement: .topBarTrailing) { HomeTopBarProfileButton(actions: actions) }
+        ToolbarItem(placement: .topBarTrailing) {
+            if let vm = actions.accountMessageViewModel {
+                HomeTopBarProfileButtonWithUnread(
+                    viewModel: vm, action: actions.onOpenProfile, onOpenMessages: actions.onOpenMessages)
+            } else {
+                HomeTopBarProfileButtonContent(
+                    hasUnread: false, action: actions.onOpenProfile, onOpenMessages: actions.onOpenMessages)
+            }
+        }
     }
 }
 
@@ -57,16 +97,15 @@ struct FeedToolbarTitle: View {
     }
 }
 
-/// Toolbar-safe variant of `FeedToolbarTitle`: removes the text node from the
-/// hosting view once scrolled past `0.9` so UIKit `UIBarButtonItem` does not
-/// keep an invisible static text in the accessibility hierarchy.
 struct FeedScrolledToolbarTitle: View {
     let title, accessibilityID: String
     @ObservedObject var state: FeedChromeTitleState
     var body: some View {
         if state.progress <= 0.9 {
             FeedToolbarTitle(title: title, state: state, accessibilityID: accessibilityID)
-        } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+        } else {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        }
     }
 }
 
@@ -100,10 +139,9 @@ nonisolated enum RootFloatingFeedTitleLayout {
                 extraTopSafeAreaPadding: inlineTopSafeAreaPadding)
         }
         let effectiveTopSafeArea = max(safeAreaInsets.top, windowSafeAreaInsets?.top ?? 0)
-        let titleOffsetY: CGFloat
-        if effectiveTopSafeArea > 0 && effectiveTopSafeArea < minimumNavigationBarTopSafeArea {
-            titleOffsetY = -max(effectiveTopSafeArea - minimumTopEdgeMargin, 0)
-        } else { titleOffsetY = navigationBarTitleOffsetY }
+        let titleOffsetY =
+            (effectiveTopSafeArea > 0 && effectiveTopSafeArea < minimumNavigationBarTopSafeArea)
+            ? -max(effectiveTopSafeArea - minimumTopEdgeMargin, 0) : navigationBarTitleOffsetY
         return RootFloatingFeedTitlePlacement(
             usesInlineTopChrome: false, titleOffsetY: titleOffsetY, extraTopSafeAreaPadding: 0)
     }
@@ -121,9 +159,8 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         self.accessibilityID = accessibilityID
         self.isEnabled = isEnabled
         if let window = UIApplication.shared.playbackDetailForegroundKeyWindow {
-            let insets = window.safeAreaInsets
-            let windowInsets = EdgeInsets(
-                top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+            let i = window.safeAreaInsets
+            let windowInsets = EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
             _placement = State(
                 initialValue: RootFloatingFeedTitleLayout.resolve(
                     containerSize: window.bounds.size, safeAreaInsets: windowInsets,
@@ -141,8 +178,8 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         ) { proxy in
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
             let windowInsets = window.map {
-                let insets = $0.safeAreaInsets
-                return EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+                let i = $0.safeAreaInsets
+                return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
             }
             return RootFloatingFeedTitleLayout.resolve(
                 containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, windowBoundsSize: window?.bounds.size,
@@ -160,10 +197,6 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
 }
 
 extension View {
-    /// Floats a root feed large title in the inline navigation-bar leading slot
-    /// outside `UINavigationBar` (matching Ibili's `FeedChromeFloatingTitle`), or
-    /// falls back to top safe-area inline placement when iPhone Duo's folded cover
-    /// display moves system chrome to a vertical trailing rail.
     @ViewBuilder func rootFloatingFeedTitle(
         _ title: String, state: FeedChromeTitleState, accessibilityID: String, isEnabled: Bool = true
     ) -> some View {
@@ -173,27 +206,21 @@ extension View {
     }
 }
 
-/// Native SwiftUI menu button to pick the home feed mode (and hidden root tabs
-/// when tabs are collapsed). Staying pure SwiftUI lets iOS 26/27 Liquid Glass
-/// group it with the profile button horizontally on regular screens and
-/// vertically inside the right rail on iPhone Duo's cover display.
 private struct HomeModeMenuButton: View {
     let selection: HomePageSelection
     let hiddenTabs: [AppTab]
     let onSelect: (HomePageSelection) -> Void
     let onOpenRootPage: (AppTab) -> Void
-    private var selectionTitleBinding: Binding<String> {
-        Binding(
+    var body: some View {
+        let binding = Binding(
             get: { selection.title },
             set: { title in
-                guard let item = HomePageSelection.menuOrder.first(where: { $0.title == title }), item != selection
-                else { return }
-                onSelect(item)
+                if let item = HomePageSelection.menuOrder.first(where: { $0.title == title }), item != selection {
+                    onSelect(item)
+                }
             })
-    }
-    var body: some View {
         Menu {
-            Picker("切换首页页面", selection: selectionTitleBinding) {
+            Picker("切换首页页面", selection: binding) {
                 ForEach(HomePageSelection.menuOrder, id: \.title) { item in Text(item.title).tag(item.title) }
             }
             if !hiddenTabs.isEmpty {
@@ -214,19 +241,6 @@ private struct HomeModeMenuButton: View {
     }
 }
 
-private struct HomeTopBarProfileButton: View {
-    let actions: HomeTopBarActions
-    var body: some View {
-        if let viewModel = actions.accountMessageViewModel {
-            HomeTopBarProfileButtonWithUnread(
-                viewModel: viewModel, action: actions.onOpenProfile, onOpenMessages: actions.onOpenMessages)
-        } else {
-            HomeTopBarProfileButtonContent(
-                hasUnread: false, action: actions.onOpenProfile, onOpenMessages: actions.onOpenMessages)
-        }
-    }
-}
-
 private struct HomeTopBarProfileButtonWithUnread: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     let action: () -> Void
@@ -244,21 +258,22 @@ private struct HomeTopBarProfileButtonContent: View {
     let hasUnread: Bool
     let action: () -> Void
     let onOpenMessages: () -> Void
-    private var horizontalOpticalOffset: CGFloat { usesHorizontalBarOpticalOffset ? 5 : 0 }
     var body: some View {
         let showsUnread = sessionStore.isLoggedIn && hasUnread
         Menu {
             Button("个人空间", systemImage: "person.crop.circle", action: action)
             Button("消息", systemImage: "bubble.left.and.bubble.right", action: onOpenMessages)
         } label: {
-            avatar.overlay(alignment: .topLeading) { unreadDot(showsUnread: showsUnread) }.offset(
-                x: horizontalOpticalOffset
-            ).onGeometryChange(for: Bool.self) { proxy in
-                // Regular top navigation bars (iPhone, iPad, Duo inner screen)
-                // place toolbar items near the top edge (minY < 130pt), whereas
-                // iPhone Duo's outer cover screen moves them into a vertical
-                // right rail below the top status area (minY > 180pt) where
-                // the circular avatar is already concentric with the end cap.
+            AvatarRemoteImage(urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil, pixelSize: 96) {
+                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
+            }.frame(width: 32, height: 32).clipShape(Circle()).accessibilityHidden(true).overlay(alignment: .topLeading)
+            {
+                Circle().fill(appTintColor).frame(width: 8, height: 8).offset(x: 1, y: 1).opacity(showsUnread ? 1 : 0)
+                    .allowsHitTesting(false).accessibilityHidden(true).transaction {
+                        $0.animation = nil
+                        $0.disablesAnimations = true
+                    }
+            }.offset(x: usesHorizontalBarOpticalOffset ? 5 : 0).onGeometryChange(for: Bool.self) { proxy in
                 proxy.frame(in: .global).minY < 130
             } action: { isInTopHorizontalBar in
                 usesHorizontalBarOpticalOffset = isInTopHorizontalBar
@@ -266,21 +281,5 @@ private struct HomeTopBarProfileButtonContent: View {
         }.buttonStyle(.plain).accessibilityLabel("个人空间与消息").accessibilityValue(
             sessionStore.isLoggedIn ? (hasUnread ? "有未读消息" : "全部已读") : "未登录"
         ).accessibilityIdentifier("home.account.avatar")
-    }
-    /// Unread badge overlaid on the avatar view itself so its position rides
-    /// with whatever transform the toolbar/Menu applies to the label content —
-    /// as a ZStack sibling it drifted away from the photo on device (193).
-    /// The center sits on the photo circle's upper-left edge (45° diagonal).
-    private func unreadDot(showsUnread: Bool) -> some View {
-        Circle().fill(appTintColor).frame(width: 8, height: 8).offset(x: 1, y: 1).opacity(showsUnread ? 1 : 0)
-            .allowsHitTesting(false).accessibilityHidden(true).transaction {
-                $0.animation = nil
-                $0.disablesAnimations = true
-            }
-    }
-    private var avatar: some View {
-        AvatarRemoteImage(urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil, pixelSize: 96) {
-            Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-        }.frame(width: 32, height: 32).clipShape(Circle()).accessibilityHidden(true)
     }
 }

@@ -48,105 +48,75 @@ nonisolated struct VideoCommentRoute: Hashable, Sendable {
 }
 
 nonisolated enum AppLinkRouter {
+    private static let shortHosts: Set<String> = ["b23.tv", "bili2233.cn", "bili22.cn", "bili23.cn", "bili33.cn"]
+    private static let bareBiliPrefixes = [
+        "www.", "b23.tv/", "bili2233.cn/", "bili22.cn/", "bili23.cn/", "bili33.cn/", "bilibili.com/", "m.bilibili.com/",
+        "live.bilibili.com/",
+    ]
+    private static let rawURLTextRegex = try? NSRegularExpression(
+        pattern:
+            #"(?i)^(?:(?:https?:)?//|www\.|b23\.tv/|bili2233\.cn/|bili22\.cn/|bili23\.cn/|bili33\.cn/|bilibili\.com/|m\.bilibili\.com/|live\.bilibili\.com/)"#
+    )
     static func destination(for url: URL, api: BiliAPIClient) async -> AppLinkDestination {
         let unwrappedURL = unwrappedExternalURL(url)
         let normalizedURL = normalizedHTTPURL(unwrappedURL) ?? unwrappedURL
-        if let videoLink = BiliVideoLink(url: normalizedURL) {
-            if let video = await videoItem(for: videoLink, api: api) {
-                return videoDestination(video, url: normalizedURL)
-            }
-        }
-        if let room = liveRoom(from: normalizedURL) { return .liveRoom(room) }
-        if let owner = userOwner(from: normalizedURL) { return .user(owner) }
-        if let articleRoute = articleRoute(from: normalizedURL) { return .article(articleRoute) }
+        if let internalDest = await internalDestination(for: normalizedURL, api: api) { return internalDest }
         if isShortBiliHost(normalizedURL.host), let resolvedURL = await resolvedRedirectURL(from: normalizedURL),
-            resolvedURL.absoluteString != normalizedURL.absoluteString
+            resolvedURL.absoluteString != normalizedURL.absoluteString,
+            let destination = await internalDestination(for: normalizedHTTPURL(resolvedURL) ?? resolvedURL, api: api)
         {
-            if let destination = await internalDestination(
-                forResolvedURL: resolvedURL, originalURL: normalizedURL, api: api)
-            { return destination }
+            return destination
         }
         return .browser(normalizedURL)
     }
     static func canHandle(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
-        return scheme == "http" || scheme == "https" || scheme == "bilibili" || scheme == "cilicili"
+        return ["http", "https", "bilibili", "cilicili"].contains(scheme)
     }
     static func unwrappedExternalURL(_ url: URL) -> URL {
         guard let scheme = url.scheme?.lowercased(), scheme == "bilibili" || scheme == "cilicili" else { return url }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let queryItems = components?.queryItems ?? []
-        // 支持 cilicili://open?url=https://... 或 bilibili://browser?url=https://...
         for key in ["url", "target", "jump_url", "link"] {
-            if let rawTarget = queryItems.firstValue(named: key), let targetHTTP = normalizedHTTPURLString(rawTarget),
-                let targetURL = URL(string: targetHTTP)
-            { return targetURL }
+            if let raw = queryItems.firstValue(named: key), let http = normalizedHTTPURLString(raw),
+                let resolved = URL(string: http)
+            {
+                return resolved
+            }
         }
         let host = (components?.host ?? "").lowercased()
         let pathSegments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
         let queryString = components?.percentEncodedQuery.map { "?\($0)" } ?? ""
+        guard let first = pathSegments.first, !first.isEmpty else { return url }
         switch host {
         case "video":
-            if let target = pathSegments.first, !target.isEmpty {
-                let normalizedTarget: String
-                if target.uppercased().hasPrefix("BV") || target.lowercased().hasPrefix("av") {
-                    normalizedTarget = target
-                } else if target.allSatisfy(\.isNumber) {
-                    normalizedTarget = "av\(target)"
-                } else { normalizedTarget = target }
-                if let resolved = URL(string: "https://www.bilibili.com/video/\(normalizedTarget)\(queryString)") {
-                    return resolved
-                }
-            }
+            let normalized =
+                (first.uppercased().hasPrefix("BV") || first.lowercased().hasPrefix("av"))
+                ? first : (first.allSatisfy(\.isNumber) ? "av\(first)" : first)
+            return URL(string: "https://www.bilibili.com/video/\(normalized)\(queryString)") ?? url
         case "bangumi", "pgc":
             if pathSegments.count >= 2 {
                 let kind = pathSegments[0].lowercased()
                 let id = pathSegments[1]
-                if kind == "season", !id.isEmpty {
-                    let prefix = id.lowercased().hasPrefix("ss") ? id : "ss\(id)"
-                    if let resolved = URL(string: "https://www.bilibili.com/bangumi/play/\(prefix)\(queryString)") {
-                        return resolved
-                    }
-                } else if kind == "ep" || kind == "episode", !id.isEmpty {
-                    let prefix = id.lowercased().hasPrefix("ep") ? id : "ep\(id)"
-                    if let resolved = URL(string: "https://www.bilibili.com/bangumi/play/\(prefix)\(queryString)") {
-                        return resolved
-                    }
+                if !id.isEmpty, kind == "season" || kind == "ep" || kind == "episode" {
+                    let prefixTag = kind == "season" ? "ss" : "ep"
+                    let prefix = id.lowercased().hasPrefix(prefixTag) ? id : "\(prefixTag)\(id)"
+                    return URL(string: "https://www.bilibili.com/bangumi/play/\(prefix)\(queryString)") ?? url
                 }
-            } else if let first = pathSegments.first, !first.isEmpty {
+            } else {
                 let prefix =
                     first.lowercased().hasPrefix("ss") || first.lowercased().hasPrefix("ep") ? first : "ss\(first)"
-                if let resolved = URL(string: "https://www.bilibili.com/bangumi/play/\(prefix)\(queryString)") {
-                    return resolved
-                }
+                return URL(string: "https://www.bilibili.com/bangumi/play/\(prefix)\(queryString)") ?? url
             }
         case "article", "read":
-            if let first = pathSegments.first, !first.isEmpty {
-                let cv = first.lowercased().hasPrefix("cv") ? first : "cv\(first)"
-                if let resolved = URL(string: "https://www.bilibili.com/read/\(cv)\(queryString)") { return resolved }
-            }
-        case "opus":
-            if let opusID = pathSegments.first, !opusID.isEmpty,
-                let resolved = URL(string: "https://www.bilibili.com/opus/\(opusID)\(queryString)")
-            { return resolved }
-        case "space", "author":
-            if let mid = pathSegments.first, !mid.isEmpty,
-                let resolved = URL(string: "https://space.bilibili.com/\(mid)\(queryString)")
-            { return resolved }
-        case "live":
-            if let roomID = pathSegments.first, !roomID.isEmpty,
-                let resolved = URL(string: "https://live.bilibili.com/\(roomID)\(queryString)")
-            { return resolved }
+            let cv = first.lowercased().hasPrefix("cv") ? first : "cv\(first)"
+            return URL(string: "https://www.bilibili.com/read/\(cv)\(queryString)") ?? url
+        case "opus": return URL(string: "https://www.bilibili.com/opus/\(first)\(queryString)") ?? url
+        case "space", "author": return URL(string: "https://space.bilibili.com/\(first)\(queryString)") ?? url
+        case "live": return URL(string: "https://live.bilibili.com/\(first)\(queryString)") ?? url
         default: break
         }
         return url
-    }
-    private static func articleRoute(from url: URL) -> ArticleRoute? {
-        let source = ArticleRoute.parseSource(from: url)
-        switch source {
-        case .cv, .opus: return ArticleRoute(source: source, title: "专栏", webURL: url)
-        case .url: return nil
-        }
     }
     static func displayTitle(for url: URL) -> String {
         let normalizedURL = normalizedHTTPURL(url) ?? url
@@ -154,11 +124,12 @@ nonisolated enum AppLinkRouter {
         if liveRoom(from: normalizedURL) != nil { return "打开直播间" }
         if userOwner(from: normalizedURL) != nil { return "打开用户" }
         if isShortBiliHost(normalizedURL.host) { return "打开链接" }
-        return normalizedURL.host?.replacingPrefix("www.", with: "") ?? "查看链接"
+        guard let host = normalizedURL.host else { return "查看链接" }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
     static func inlineTitle(for url: URL, title rawTitle: String? = nil) -> String {
-        let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyAppLinkText
-        if let title, normalizedHTTPURLString(title) == nil, !looksLikeRawURLText(title) { return title }
+        let trimmed = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty, normalizedHTTPURLString(trimmed) == nil, !looksLikeRawURLText(trimmed) { return trimmed }
         return displayTitle(for: url)
     }
     static func normalizedHTTPURL(_ url: URL) -> URL? {
@@ -168,13 +139,7 @@ nonisolated enum AppLinkRouter {
         var value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
         value = value.normalizedBiliURL()
-        if value.hasPrefix("www.") || value.hasPrefix("b23.tv/") || value.hasPrefix("bili2233.cn/")
-            || value.hasPrefix("bili22.cn/") || value.hasPrefix("bili23.cn/") || value.hasPrefix("bili33.cn/")
-            || value.hasPrefix("bilibili.com/") || value.hasPrefix("m.bilibili.com/")
-            || value.hasPrefix("live.bilibili.com/")
-        {
-            value = "https://\(value)"
-        }
+        if bareBiliPrefixes.contains(where: value.hasPrefix) { value = "https://\(value)" }
         guard let components = URLComponents(string: value), let scheme = components.scheme?.lowercased(),
             scheme == "http" || scheme == "https", components.host?.isEmpty == false
         else { return nil }
@@ -182,70 +147,53 @@ nonisolated enum AppLinkRouter {
     }
     static func commentAnchor(for url: URL) -> VideoCommentAnchor? {
         let normalizedURL = normalizedHTTPURL(url) ?? url
-        guard BiliVideoLink(url: normalizedURL) != nil else { return nil }
-        return VideoCommentAnchor(url: normalizedURL)
-    }
-    private static func internalDestination(forResolvedURL resolvedURL: URL, originalURL _: URL, api: BiliAPIClient)
-        async -> AppLinkDestination?
-    {
-        let normalizedURL = normalizedHTTPURL(resolvedURL) ?? resolvedURL
-        if let videoLink = BiliVideoLink(url: normalizedURL), let video = await videoItem(for: videoLink, api: api) {
-            return videoDestination(video, url: normalizedURL)
-        }
-        if let room = liveRoom(from: normalizedURL) { return .liveRoom(room) }
-        if let owner = userOwner(from: normalizedURL) { return .user(owner) }
-        if let articleRoute = articleRoute(from: normalizedURL) { return .article(articleRoute) }
-        return nil
-    }
-    private static func videoDestination(_ video: VideoItem, url: URL) -> AppLinkDestination {
-        if let anchor = commentAnchor(for: url) {
-            return .videoComment(VideoCommentRoute(video: video, anchor: anchor))
-        }
-        return .video(video)
-    }
-    private static func videoItem(for link: BiliVideoLink, api: BiliAPIClient) async -> VideoItem? {
-        if let bvid = link.bvid { return seedVideo(bvid: bvid, aid: link.aid, resumeTime: link.resumeTime) }
-        guard let aid = link.aid else { return nil }
-        do {
-            let item = try await api.fetchVideoDetail(aid: aid)
-            if let resumeTime = link.resumeTime, resumeTime > 0.25 {
-                return VideoItem(
-                    bvid: item.bvid, aid: item.aid, title: item.title, pic: item.pic, desc: item.desc,
-                    duration: item.duration, pubdate: item.pubdate, owner: item.owner, stat: item.stat, cid: item.cid,
-                    pages: item.pages, dimension: item.dimension, historyResumeTime: resumeTime,
-                    historyCID: item.historyCID)
-            }
-            return item
-        } catch { return nil }
-    }
-    private static func seedVideo(bvid: String, aid: Int?, resumeTime: TimeInterval?) -> VideoItem {
-        VideoItem(
-            bvid: bvid, aid: aid, title: "正在加载", pic: nil, desc: nil, duration: nil, pubdate: nil, owner: nil,
-            stat: nil, cid: nil, pages: nil, dimension: nil, historyResumeTime: resumeTime, historyCID: nil)
-    }
-    private static func liveRoom(from url: URL) -> LiveRoom? {
-        guard isBiliHost(url.host) else { return nil }
-        let pathComponents = url.pathComponents
-        guard pathComponents.count >= 2 else { return nil }
-        let roomID = pathComponents.dropFirst().compactMap {
-            Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
-        }.first
-        guard let roomID, roomID > 0, url.host?.lowercased().contains("live.bilibili.com") == true else { return nil }
-        return LiveRoom(
-            roomID: roomID, title: "正在进入直播间", uname: "直播间", uid: nil, face: nil, cover: nil, keyframe: nil, online: nil,
-            areaName: nil, parentAreaName: nil, liveStatus: 1)
+        return BiliVideoLink(url: normalizedURL) != nil ? VideoCommentAnchor(url: normalizedURL) : nil
     }
     static func userOwner(from url: URL) -> VideoOwner? {
         let url = normalizedHTTPURL(url) ?? url
-        guard isBiliHost(url.host), url.host?.lowercased() == "space.bilibili.com" else { return nil }
-        let mid = url.pathComponents.dropFirst().compactMap {
-            Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
-        }.first
-        guard let mid, mid > 0 else { return nil }
+        guard isBiliHost(url.host), url.host?.lowercased() == "space.bilibili.com",
+            let mid = url.pathComponents.dropFirst().compactMap({
+                Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+            }).first, mid > 0
+        else { return nil }
         let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let name = queryItems.firstValue(named: "name") ?? queryItems.firstValue(named: "uname") ?? "用户主页"
-        let face = queryItems.firstValue(named: "face")?.normalizedBiliURL()
-        return VideoOwner(mid: mid, name: name, face: face)
+        return VideoOwner(mid: mid, name: name, face: queryItems.firstValue(named: "face")?.normalizedBiliURL())
+    }
+    private static func internalDestination(for normalizedURL: URL, api: BiliAPIClient) async -> AppLinkDestination? {
+        if let videoLink = BiliVideoLink(url: normalizedURL), let video = await videoItem(for: videoLink, api: api) {
+            return commentAnchor(for: normalizedURL).map { .videoComment(VideoCommentRoute(video: video, anchor: $0)) }
+                ?? .video(video)
+        }
+        if let room = liveRoom(from: normalizedURL) { return .liveRoom(room) }
+        if let owner = userOwner(from: normalizedURL) { return .user(owner) }
+        let source = ArticleRoute.parseSource(from: normalizedURL)
+        if case .url = source { return nil }
+        return .article(ArticleRoute(source: source, title: "专栏", webURL: normalizedURL))
+    }
+    private static func videoItem(for link: BiliVideoLink, api: BiliAPIClient) async -> VideoItem? {
+        if let bvid = link.bvid {
+            return VideoItem(
+                bvid: bvid, aid: link.aid, title: "正在加载", pic: nil, desc: nil, duration: nil, pubdate: nil, owner: nil,
+                stat: nil, cid: nil, pages: nil, dimension: nil, historyResumeTime: link.resumeTime, historyCID: nil)
+        }
+        guard let aid = link.aid, let item = try? await api.fetchVideoDetail(aid: aid) else { return nil }
+        guard let resumeTime = link.resumeTime, resumeTime > 0.25 else { return item }
+        return VideoItem(
+            bvid: item.bvid, aid: item.aid, title: item.title, pic: item.pic, desc: item.desc, duration: item.duration,
+            pubdate: item.pubdate, owner: item.owner, stat: item.stat, cid: item.cid, pages: item.pages,
+            dimension: item.dimension, historyResumeTime: resumeTime, historyCID: item.historyCID)
+    }
+    private static func liveRoom(from url: URL) -> LiveRoom? {
+        guard isBiliHost(url.host), url.host?.lowercased().contains("live.bilibili.com") == true,
+            url.pathComponents.count >= 2,
+            let roomID = url.pathComponents.dropFirst().compactMap({
+                Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+            }).first, roomID > 0
+        else { return nil }
+        return LiveRoom(
+            roomID: roomID, title: "正在进入直播间", uname: "直播间", uid: nil, face: nil, cover: nil, keyframe: nil, online: nil,
+            areaName: nil, parentAreaName: nil, liveStatus: 1)
     }
     private static func resolvedRedirectURL(from url: URL) async -> URL? {
         var request = URLRequest(url: url)
@@ -255,27 +203,18 @@ nonisolated enum AppLinkRouter {
         request.setValue(
             "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
             forHTTPHeaderField: "User-Agent")
-        do {
-            let (_, response) = try await BiliURLSessionFactory.sharedRedirectResolutionSession.data(for: request)
-            return response.url
-        } catch { return nil }
+        return (try? await BiliURLSessionFactory.sharedRedirectResolutionSession.data(for: request))?.1.url
     }
-    private static func isBiliHost(_ host: String?) -> Bool {
+    fileprivate static func isBiliHost(_ host: String?) -> Bool {
         guard let host = host?.lowercased() else { return false }
         return host == "bilibili.com" || host.hasSuffix(".bilibili.com")
     }
-    private static func isShortBiliHost(_ host: String?) -> Bool {
-        guard let host = host?.lowercased() else { return false }
-        return ["b23.tv", "bili2233.cn", "bili22.cn", "bili23.cn", "bili33.cn"].contains(host)
+    fileprivate static func isShortBiliHost(_ host: String?) -> Bool {
+        host.map { shortHosts.contains($0.lowercased()) } ?? false
     }
-    private static let rawURLTextRegex = try? NSRegularExpression(
-        pattern:
-            #"(?i)^(?:(?:https?:)?//|www\.|b23\.tv/|bili2233\.cn/|bili22\.cn/|bili23\.cn/|bili33\.cn/|bilibili\.com/|m\.bilibili\.com/|live\.bilibili\.com/)"#
-    )
     private static func looksLikeRawURLText(_ value: String) -> Bool {
-        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty, let regex = rawURLTextRegex else { return false }
-        return regex.firstMatch(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)) != nil
+        guard let regex = rawURLTextRegex else { return false }
+        return regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
     }
 }
 
@@ -289,56 +228,42 @@ nonisolated struct BiliVideoLink {
     let aid: Int?
     let resumeTime: TimeInterval?
     init?(url: URL) {
-        guard AppLinkRouter.normalizedHTTPURL(url) != nil, Self.isSupportedBiliVideoHost(url.host) else { return nil }
+        guard AppLinkRouter.normalizedHTTPURL(url) != nil,
+            AppLinkRouter.isBiliHost(url.host) || AppLinkRouter.isShortBiliHost(url.host)
+        else { return nil }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let queryItems = components?.queryItems ?? []
-        let queryBVID = queryItems.firstValue(named: "bvid").flatMap(Self.normalizedBVID)
-        let queryAID = queryItems.firstValue(named: "aid").flatMap(Int.init)
-        let pathBVID = Self.bvid(in: url.path)
-        let pathAID = Self.aid(in: url.path)
-        let stringBVID = Self.bvid(in: url.absoluteString)
-        let resolvedBVID = queryBVID ?? pathBVID ?? stringBVID
-        let resolvedAID = queryAID ?? pathAID
+        let resolvedBVID =
+            queryItems.firstValue(named: "bvid").flatMap(Self.normalizedBVID) ?? Self.firstCapture(
+                of: Self.bvidRegex, in: url.path
+            ).flatMap(Self.normalizedBVID)
+            ?? Self.firstCapture(of: Self.bvidRegex, in: url.absoluteString).flatMap(Self.normalizedBVID)
+        let resolvedAID =
+            queryItems.firstValue(named: "aid").flatMap(Int.init)
+            ?? Self.firstCapture(of: Self.aidRegex, in: url.path).flatMap(Int.init)
         guard resolvedBVID != nil || resolvedAID != nil else { return nil }
         bvid = resolvedBVID
         aid = resolvedAID
         resumeTime = Self.resumeTime(queryItems: queryItems, fragment: components?.fragment)
     }
-    private static func isSupportedBiliVideoHost(_ host: String?) -> Bool {
-        guard let host = host?.lowercased() else { return false }
-        return host == "bilibili.com" || host.hasSuffix(".bilibili.com") || host == "b23.tv" || host == "bili2233.cn"
-            || host == "bili22.cn" || host == "bili23.cn" || host == "bili33.cn"
-    }
-    private static func bvid(in value: String) -> String? {
-        guard let regex = bvidRegex else { return nil }
-        let range = NSRange(value.startIndex..<value.endIndex, in: value)
-        guard let match = regex.firstMatch(in: value, range: range),
-            let matchRange = Range(match.range(at: 1), in: value)
+    private static func firstCapture(of regex: NSRegularExpression?, in value: String) -> String? {
+        guard let regex,
+            let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..<value.endIndex, in: value)),
+            let range = Range(match.range(at: 1), in: value)
         else { return nil }
-        return normalizedBVID(String(value[matchRange]))
-    }
-    private static func aid(in value: String) -> Int? {
-        guard let regex = aidRegex else { return nil }
-        let range = NSRange(value.startIndex..<value.endIndex, in: value)
-        guard let match = regex.firstMatch(in: value, range: range),
-            let matchRange = Range(match.range(at: 1), in: value)
-        else { return nil }
-        return Int(value[matchRange])
+        return String(value[range])
     }
     private static func normalizedBVID(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let regex = normalizedBVIDRegex,
             regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) != nil
         else { return nil }
-        let suffix = trimmed.dropFirst(2)
-        return "BV\(suffix)"
+        return "BV\(trimmed.dropFirst(2))"
     }
     private static func resumeTime(queryItems: [URLQueryItem], fragment: String?) -> TimeInterval? {
-        let candidates = [
-            queryItems.firstValue(named: "t"), queryItems.firstValue(named: "start"),
-            queryItems.firstValue(named: "time"),
-        ]
-        for candidate in candidates { if let parsed = parseTime(candidate) { return parsed } }
+        for key in ["t", "start", "time"] {
+            if let parsed = parseTime(queryItems.firstValue(named: key)) { return parsed }
+        }
         if let startProgress = queryItems.firstValue(named: "start_progress").flatMap(Double.init), startProgress > 0 {
             return startProgress / 1000
         }
@@ -350,20 +275,17 @@ nonisolated struct BiliVideoLink {
     private static func parseTime(_ value: String?) -> TimeInterval? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
         if let seconds = Double(value), seconds > 0 { return seconds }
-        guard let regex = hmsTimeRegex else { return nil }
-        let range = NSRange(value.startIndex..<value.endIndex, in: value)
-        guard let match = regex.firstMatch(in: value, range: range) else { return nil }
-        let hours = number(at: 1, in: match, source: value) ?? 0
-        let minutes = number(at: 2, in: match, source: value) ?? 0
-        let seconds = number(at: 3, in: match, source: value) ?? 0
-        let total = hours * 3600 + minutes * 60 + seconds
-        return total > 0 ? total : nil
-    }
-    private static func number(at index: Int, in match: NSTextCheckingResult, source: String) -> Double? {
-        guard match.numberOfRanges > index, match.range(at: index).location != NSNotFound,
-            let range = Range(match.range(at: index), in: source)
+        guard let regex = hmsTimeRegex,
+            let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..<value.endIndex, in: value))
         else { return nil }
-        return Double(source[range])
+        func num(_ index: Int) -> Double {
+            guard match.numberOfRanges > index, match.range(at: index).location != NSNotFound,
+                let range = Range(match.range(at: index), in: value)
+            else { return 0 }
+            return Double(value[range]) ?? 0
+        }
+        let total = num(1) * 3600 + num(2) * 60 + num(3)
+        return total > 0 ? total : nil
     }
 }
 
@@ -373,13 +295,14 @@ extension Array where Element == URLQueryItem {
     }
 }
 
-private struct OpenAppURLActionKey: EnvironmentKey { static let defaultValue: ((URL) -> Void)? = nil }
-
 extension EnvironmentValues {
-    var openAppURLAction: ((URL) -> Void)? {
-        get { self[OpenAppURLActionKey.self] }
-        set { self[OpenAppURLActionKey.self] = newValue }
-    }
+    @Entry var openAppURLAction: ((URL) -> Void)? = nil
+    @Entry var openVideoAction: ((VideoItem) -> Void)? = nil
+    @Entry var openLiveRoomAction: ((LiveRoom) -> Void)? = nil
+    @Entry var prewarmVideoRouteAction: ((VideoItem) -> Void)? = nil
+    @Entry var openPgcSeasonRouteAction: ((PgcSeasonRoute) -> Void)? = nil
+    @Entry var openVideoOwnerRouteAction: ((VideoOwner) -> Void)? = nil
+    @Entry var shouldAllowVideoRouteTap: (() -> Bool)? = nil
 }
 
 struct AppLinkButton<Label: View>: View {
@@ -388,65 +311,10 @@ struct AppLinkButton<Label: View>: View {
     @Environment(\.openAppURLAction) private var openAppURL
     var body: some View {
         if let openAppURL {
-            Button {
-                openAppURL(url)
-            } label: {
-                label()
-            }.buttonStyle(.plain)
+            Button(action: { openAppURL(url) }, label: label).buttonStyle(.plain)
         } else {
-            Link(destination: url) { label() }
+            Link(destination: url, label: label)
         }
-    }
-}
-
-struct AppLinkButtons: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
-    let urls: [URL]
-    var limit = 3
-    var maxButtonWidth: CGFloat = 176
-    init(urls: [URL], limit: Int = 3, maxButtonWidth: CGFloat = 176) {
-        self.urls = Self.unique(urls)
-        self.limit = limit
-        self.maxButtonWidth = maxButtonWidth
-    }
-    var body: some View {
-        if !urls.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(visibleURLs, id: \.absoluteString) { url in
-                        AppLinkButton(url: url) {
-                            Label(AppLinkRouter.displayTitle(for: url), systemImage: "link").font(
-                                .caption.weight(.semibold)
-                            ).labelStyle(.titleAndIcon).foregroundStyle(appTintColor).lineLimit(1).truncationMode(
-                                .middle
-                            ).padding(.horizontal, 9).frame(maxWidth: maxButtonWidth, alignment: .leading).frame(
-                                height: 24
-                            ).background(appTintColor.opacity(0.10), in: Capsule()).overlay {
-                                Capsule().stroke(appTintColor.opacity(0.22), lineWidth: 0.5)
-                            }
-                        }.accessibilityLabel("打开链接")
-                    }
-                    if hiddenCount > 0 {
-                        Text("+\(hiddenCount)").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(
-                            .horizontal, 9
-                        ).frame(height: 24).background(Color(.tertiarySystemFill), in: Capsule()).accessibilityLabel(
-                            "还有 \(hiddenCount) 个链接")
-                    }
-                }.padding(.vertical, 1)
-            }.scrollClipDisabled()
-        }
-    }
-    private var visibleURLs: [URL] { Array(urls.prefix(limit)) }
-    private var hiddenCount: Int { max(urls.count - visibleURLs.count, 0) }
-    private static func unique(_ urls: [URL]) -> [URL] {
-        var seen = Set<String>()
-        var result = [URL]()
-        for url in urls {
-            let key = url.absoluteString
-            guard seen.insert(key).inserted else { continue }
-            result.append(url)
-        }
-        return result
     }
 }
 
@@ -455,14 +323,18 @@ enum BiliTextLinkExtractor {
         pattern:
             #"(?i)(?:(?:https?:)?//|www\.|b23\.tv/|bili2233\.cn/|bili22\.cn/|bili23\.cn/|bili33\.cn/|bilibili\.com/|m\.bilibili\.com/|live\.bilibili\.com/)[^\s<>"']+"#
     )
+    private static let trailingPunctuation = CharacterSet(charactersIn: ".,，。!！?？;；:：、)]}）】》\"'")
+    private static let mediaHints = ["icon", "image", "img", "pic", "cover", "avatar", "face", "gif", "webp"]
     static func matches(in text: String?) -> [BiliTextLinkMatch] {
-        guard let text, !text.isEmpty else { return [] }
-        guard text.contains(".") || text.contains("//") else { return [] }
-        guard let regex = linkMatchRegex else { return [] }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.matches(in: text, range: range).compactMap { match -> BiliTextLinkMatch? in
+        guard let text, !text.isEmpty, text.contains(".") || text.contains("//"), let regex = linkMatchRegex else {
+            return []
+        }
+        return regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).compactMap { match in
             guard let textRange = Range(match.range, in: text) else { return nil }
-            let trimmed = trimTrailingPunctuation(String(text[textRange]))
+            var trimmed = String(text[textRange])
+            while let last = trimmed.last, let scalar = String(last).unicodeScalars.first,
+                trailingPunctuation.contains(scalar)
+            { trimmed.removeLast() }
             guard !trimmed.isEmpty, let normalized = AppLinkRouter.normalizedHTTPURLString(trimmed),
                 let url = URL(string: normalized)
             else { return nil }
@@ -472,50 +344,34 @@ enum BiliTextLinkExtractor {
     }
     static func urls(in content: CommentContent?) -> [URL] {
         guard let content else { return [] }
-        return unique(urls(in: content.message) + urls(in: content.jumpURLs))
+        return (urls(in: content.message) + urls(in: content.jumpURLs)).removingDuplicateURLs()
     }
     static func urls(in text: String?) -> [URL] { matches(in: text).map(\.url).removingDuplicateURLs() }
     static func urls(in value: DynamicJSONValue?) -> [URL] {
         guard let value else { return [] }
         switch value {
         case .string(let string), .number(let string): return urls(in: string)
-        case .array(let values): return unique(values.flatMap { urls(in: $0) })
+        case .array(let values): return values.flatMap { urls(in: $0) }.removingDuplicateURLs()
         case .object(let object):
             let preferredKeys = ["jump_url", "jumpUrl", "url", "uri", "link", "native_url", "raw_url"]
-            var result = [URL]()
-            for key in object.keys { result.append(contentsOf: urls(in: key)) }
-            for key in preferredKeys { result.append(contentsOf: urls(in: object[key])) }
-            for (key, value) in object where !preferredKeys.contains(key) {
-                if isLikelyNavigationalURLKey(key) || value.isContainer { result.append(contentsOf: urls(in: value)) }
+            var result = object.keys.flatMap { urls(in: $0) } + preferredKeys.flatMap { urls(in: object[$0]) }
+            for (key, child) in object where !preferredKeys.contains(key) {
+                let lower = key.lowercased()
+                let isNavKey =
+                    (lower.contains("url") || lower.contains("uri") || lower.contains("link"))
+                    && !mediaHints.contains(where: lower.contains)
+                if isNavKey || child.isContainer { result.append(contentsOf: urls(in: child)) }
             }
-            return unique(result)
+            return result.removingDuplicateURLs()
         case .bool, .null: return []
         }
     }
     static func urls(in segments: [DynamicTextSegment]) -> [URL] {
-        let urls = segments.compactMap { segment -> URL? in
+        segments.compactMap { segment -> URL? in
             guard case .link(_, let rawURL) = segment, let normalized = AppLinkRouter.normalizedHTTPURLString(rawURL)
             else { return nil }
             return URL(string: normalized)
-        }
-        return unique(urls)
-    }
-    private static func trimTrailingPunctuation(_ raw: String) -> String {
-        let punctuation = CharacterSet(charactersIn: ".,，。!！?？;；:：、)]}）】》\"'")
-        var value = raw
-        while let last = value.last, let scalar = String(last).unicodeScalars.first, punctuation.contains(scalar) {
-            value.removeLast()
-        }
-        return value
-    }
-    private static func unique(_ urls: [URL]) -> [URL] { urls.removingDuplicateURLs() }
-    private static func isLikelyNavigationalURLKey(_ key: String) -> Bool {
-        let normalized = key.lowercased()
-        guard normalized.contains("url") || normalized.contains("uri") || normalized.contains("link") else {
-            return false
-        }
-        let mediaHints = ["icon", "image", "img", "pic", "cover", "avatar", "face", "gif", "webp"]
-        return !mediaHints.contains { normalized.contains($0) }
+        }.removingDuplicateURLs()
     }
 }
 
@@ -527,8 +383,8 @@ nonisolated struct BiliTextLinkMatch: Hashable {
 extension DynamicJSONValue {
     fileprivate var isContainer: Bool {
         switch self {
-        case .array, .object: return true
-        case .string, .number, .bool, .null: return false
+        case .array, .object: true
+        case .string, .number, .bool, .null: false
         }
     }
 }
@@ -536,19 +392,68 @@ extension DynamicJSONValue {
 extension Array where Element == URL {
     fileprivate nonisolated func removingDuplicateURLs() -> [URL] {
         var seen = Set<String>()
-        var result = [URL]()
-        for url in self {
-            guard seen.insert(url.absoluteString).inserted else { continue }
-            result.append(url)
-        }
-        return result
+        return filter { seen.insert($0.absoluteString).inserted }
     }
 }
 
-extension String {
-    fileprivate nonisolated func replacingPrefix(_ prefix: String, with replacement: String) -> String {
-        guard hasPrefix(prefix) else { return self }
-        return replacement + dropFirst(prefix.count)
+struct VideoOwnerRouteLink<Label: View>: View {
+    let owner: VideoOwner
+    @ViewBuilder let label: () -> Label
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
+    var body: some View {
+        if let openVideoOwnerRoute {
+            Button {
+                guard shouldAllowVideoRouteTap?() ?? true else { return }
+                openVideoOwnerRoute(owner)
+            } label: {
+                label()
+            }.buttonStyle(.plain)
+        } else {
+            NavigationLink(value: owner, label: label).buttonStyle(.plain)
+        }
     }
-    fileprivate nonisolated var nonEmptyAppLinkText: String? { isEmpty ? nil : self }
+}
+
+struct VideoRouteLink<Label: View>: View {
+    let video: VideoItem
+    let onOpen: (() -> Void)?
+    @ViewBuilder let label: () -> Label
+    @Environment(\.openVideoAction) private var openVideo
+    @Environment(\.prewarmVideoRouteAction) private var prewarmVideoRoute
+    @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
+    init(_ video: VideoItem, onOpen: (() -> Void)? = nil, @ViewBuilder label: @escaping () -> Label) {
+        self.video = video
+        self.onOpen = onOpen
+        self.label = label
+    }
+    var body: some View {
+        if let openVideo {
+            Button {
+                guard shouldAllowVideoRouteTap?() ?? true else { return }
+                onOpen?()
+                prewarmVideoRoute?(video)
+                openVideo(video)
+            } label: {
+                label()
+            }.buttonStyle(VideoRoutePrewarmButtonStyle(animatesPress: false) { prewarmVideoRoute?(video) })
+        } else {
+            NavigationLink(value: video, label: label).buttonStyle(
+                VideoRoutePrewarmButtonStyle(animatesPress: true) {
+                    onOpen?()
+                    prewarmVideoRoute?(video)
+                })
+        }
+    }
+}
+
+private struct VideoRoutePrewarmButtonStyle: ButtonStyle {
+    let animatesPress: Bool
+    let onPress: () -> Void
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle()).opacity(animatesPress && configuration.isPressed ? 0.94 : 1)
+            .scaleEffect(animatesPress && configuration.isPressed ? 0.985 : 1).animation(
+                animatesPress ? .smooth(duration: 0.12) : nil, value: configuration.isPressed
+            ).onChange(of: configuration.isPressed) { _, isPressed in if isPressed { onPress() } }
+    }
 }

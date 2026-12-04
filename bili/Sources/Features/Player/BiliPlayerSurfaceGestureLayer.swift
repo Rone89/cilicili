@@ -1,24 +1,220 @@
+import AVFoundation
+import Combine
+import CoreGraphics
+import Foundation
+import MediaPlayer
 import SwiftUI
 import UIKit
 
-struct BiliPlayerSurfaceGestureLayer<Content: View>: View {
+nonisolated enum PlayerDoubleTapGesturePolicy {
+    static func shouldTogglePlayback(locationX: CGFloat, width: CGFloat) -> Bool {
+        width > 0 && locationX >= 0 && locationX <= width
+    }
+}
+
+enum PlayerHorizontalSeekSensitivity {
+    private static let piliPlusDefaultSecondsPerFullWidth: TimeInterval = 90
+    private static let velocityBoostThresholdPointsPerSecond: CGFloat = 75
+    private static let velocityBoostSaturationPointsPerSecond: CGFloat = 650
+    static func secondsPerFullWidth(duration _: TimeInterval?) -> TimeInterval { piliPlusDefaultSecondsPerFullWidth }
+    static func effectiveSecondsPerFullWidth(duration: TimeInterval?, horizontalVelocity: CGFloat) -> TimeInterval {
+        let baseSeconds = secondsPerFullWidth(duration: duration)
+        let speed = abs(horizontalVelocity)
+        guard speed > velocityBoostThresholdPointsPerSecond else { return baseSeconds }
+        let normalized = min(max((speed - velocityBoostThresholdPointsPerSecond)
+                    / (velocityBoostSaturationPointsPerSecond - velocityBoostThresholdPointsPerSecond), 0), 1)
+        let maxFastSeconds: TimeInterval = if let duration, duration > 0 {
+                min(max(baseSeconds, min(max(360, duration * 0.85), 1_500)), duration)
+            } else { 360 }
+        guard maxFastSeconds > baseSeconds else { return baseSeconds }
+        return baseSeconds + (maxFastSeconds - baseSeconds) * Double(pow(normalized, 0.82))
+    }
+}
+
+enum PlayerSurfaceVerticalAdjustmentTarget: Equatable {
+    case brightness
+    case volume
+    var accessibilityLabel: String {
+        switch self {
+        case .brightness: "屏幕亮度"
+        case .volume: "音量"
+        }
+    }
+}
+
+nonisolated enum PlayerSurfaceGestureAxis: Equatable {
+    case horizontal
+    case vertical
+}
+
+nonisolated enum PlayerSurfaceGestureAxisPolicy {
+    static func axis(translation: CGSize, activationDistance: CGFloat, dominanceRatio: CGFloat)
+        -> PlayerSurfaceGestureAxis? {
+        let h = abs(translation.width)
+        let v = abs(translation.height)
+        if h >= activationDistance, h > v * dominanceRatio { return .horizontal }
+        if v >= activationDistance, v > h * dominanceRatio { return .vertical }
+        return nil
+    }
+}
+
+nonisolated enum PlayerSurfaceVerticalZoneAction: Equatable {
+    case brightness
+    case volume
+    case fullscreenToggle
+    var adjustmentTarget: PlayerSurfaceVerticalAdjustmentTarget? {
+        switch self {
+        case .brightness: .brightness
+        case .volume: .volume
+        case .fullscreenToggle: nil
+        }
+    }
+}
+
+nonisolated enum PlayerSurfaceFullscreenSwipeDirection: Equatable {
+    case enterFullscreen
+    case exitFullscreen
+}
+
+nonisolated enum PlayerSurfaceVerticalAdjustmentPolicy {
+    static func target(startLocationX: CGFloat, width: CGFloat) -> PlayerSurfaceVerticalAdjustmentTarget? {
+        guard width > 0, startLocationX >= 0, startLocationX <= width else { return nil }
+        return startLocationX < width / 2 ? .brightness : .volume
+    }
+    static func zoneAction(startLocationX: CGFloat, width: CGFloat, threeZoneEnabled: Bool)
+        -> PlayerSurfaceVerticalZoneAction? {
+        guard width > 0, startLocationX >= 0, startLocationX <= width else { return nil }
+        guard threeZoneEnabled else { return startLocationX < width / 2 ? .brightness : .volume }
+        let third = width / 3
+        if startLocationX < third { return .brightness }
+        return startLocationX < third * 2 ? .fullscreenToggle : .volume
+    }
+    static func fullscreenSwipeDirection(verticalTranslation: CGFloat, isFullscreenActive: Bool, threshold: CGFloat = 36
+    ) -> PlayerSurfaceFullscreenSwipeDirection? {
+        if !isFullscreenActive && verticalTranslation <= -threshold { return .enterFullscreen }
+        if isFullscreenActive && verticalTranslation >= threshold { return .exitFullscreen }
+        return nil
+    }
+    static func shouldBegin(translation: CGSize, activationDistance: CGFloat, dominanceRatio: CGFloat) -> Bool {
+        PlayerSurfaceGestureAxisPolicy.axis(
+            translation: translation, activationDistance: activationDistance, dominanceRatio: dominanceRatio)
+            == .vertical
+    }
+    static func adjustedValue(initialValue: Float, verticalTranslation: CGFloat, height: CGFloat) -> Float {
+        let clamped = min(max(initialValue, 0), 1)
+        guard height > 0 else { return clamped }
+        return min(max(clamped - Float(verticalTranslation / height), 0), 1)
+    }
+    static func shouldPresentHardwareVolumeIndicator(
+        previousValue: Float, currentValue: Float, isVerticalAdjusting: Bool) -> Bool {
+        !isVerticalAdjusting && abs(currentValue - previousValue) > 0.0001
+    }
+}
+
+nonisolated enum PlayerSurfacePinchFullscreenPolicy {
+    static let enterFullscreenScaleThreshold: CGFloat = 1.22
+    static let exitFullscreenScaleThreshold: CGFloat = 0.80
+    static func action(scale: CGFloat, isFullscreenActive: Bool) -> PlayerSurfaceFullscreenSwipeDirection? {
+        guard scale.isFinite, scale > 0 else { return nil }
+        if !isFullscreenActive, scale >= enterFullscreenScaleThreshold { return .enterFullscreen }
+        if isFullscreenActive, scale <= exitFullscreenScaleThreshold { return .exitFullscreen }
+        return nil
+    }
+}
+
+@MainActor final class PlayerSystemControlsController: ObservableObject {
+    private weak var volumeView: MPVolumeView?
+    private weak var screen: UIScreen?
+    private var outputVolumeCancellable: AnyCancellable?
+    @Published private(set) var outputVolume: Float
+    init() {
+        let audioSession = AVAudioSession.sharedInstance()
+        outputVolume = audioSession.outputVolume
+        outputVolumeCancellable = audioSession.publisher(for: \.outputVolume, options: [.new]).removeDuplicates()
+            .receive(on: DispatchQueue.main).sink { [weak self] value in self?.outputVolume = value }
+    }
+    var displayBrightness: Float? { screen.map { Float($0.brightness) } }
+    func attach(volumeView: MPVolumeView, screen: UIScreen?) {
+        self.volumeView = volumeView
+        self.screen = screen
+    }
+    func setOutputVolume(_ value: Float) {
+        guard let volumeView, let slider = Self.findVolumeSlider(in: volumeView) else { return }
+        slider.setValue(min(max(value, 0), 1), animated: false)
+        slider.sendActions(for: .valueChanged)
+    }
+    private static func findVolumeSlider(in view: UIView) -> UISlider? {
+        if let slider = view as? UISlider { return slider }
+        for subview in view.subviews { if let slider = findVolumeSlider(in: subview) { return slider } }
+        return nil
+    }
+    func setDisplayBrightness(_ value: Float) { screen?.brightness = CGFloat(min(max(value, 0), 1)) }
+}
+
+private struct PlayerSystemControlsHost: UIViewRepresentable {
+    let controller: PlayerSystemControlsController
+    func makeUIView(context _: Context) -> PlayerSystemControlsHostView {
+        let view = PlayerSystemControlsHostView()
+        view.onScreenChange = { [weak controller] volumeView, screen in
+            controller?.attach(volumeView: volumeView, screen: screen)
+        }
+        controller.attach(volumeView: view.volumeView, screen: view.window?.windowScene?.screen)
+        return view
+    }
+    func updateUIView(_ uiView: PlayerSystemControlsHostView, context _: Context) {
+        controller.attach(volumeView: uiView.volumeView, screen: uiView.window?.windowScene?.screen)
+    }
+}
+
+final class PlayerSystemControlsHostView: UIView {
+    static let hiddenVolumeViewFrame = CGRect(x: 0, y: 0, width: 120, height: 40)
+    static func configureHiddenVolumeView(_ volumeView: MPVolumeView) {
+        volumeView.showsVolumeSlider = true
+        volumeView.isUserInteractionEnabled = false
+        volumeView.isHidden = false
+        volumeView.alpha = 1.0
+        volumeView.backgroundColor = .clear
+        volumeView.tintColor = .clear
+        volumeView.setMinimumVolumeSliderImage(UIImage(), for: .normal)
+        volumeView.setMaximumVolumeSliderImage(UIImage(), for: .normal)
+        volumeView.setVolumeThumbImage(UIImage(), for: .normal)
+    }
+    let volumeView = MPVolumeView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame)
+    var onScreenChange: ((MPVolumeView, UIScreen?) -> Void)?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        alpha = 1.0
+        Self.configureHiddenVolumeView(volumeView)
+        addSubview(volumeView)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        volumeView.frame = Self.hiddenVolumeViewFrame
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onScreenChange?(volumeView, window?.windowScene?.screen)
+    }
+}
+
+struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
+    @EnvironmentObject private var libraryStore: LibraryStore
     let content: Content
-    let clock: PlayerPlaybackClock
-    let durationHint: TimeInterval?
-    let canSeek, allowsDoubleTapPlaybackToggle: Bool
-    let onSingleTap: () -> Void
-    let onDoubleTap: () -> Void
-    let onBeginSpeedBoost: () -> Bool
-    var onUpdateSpeedBoost: (CGFloat, CGFloat) -> Void = { _, _ in }
-    let onEndSpeedBoost: (PlayerSpeedBoostEndReason) -> Void
-    let onHorizontalSeekStart: (Double) -> Void
-    let onHorizontalSeekChanged: (Double, CGFloat) -> Void
-    let onHorizontalSeekEnded: (Double) -> Void
-    let onHorizontalSeekCancelled: () -> Void
-    let onHorizontalSeekCancelPendingChanged: (Bool) -> Void
-    var threeZoneVerticalGestureEnabled: Bool = false
-    var pinchFullscreenGestureEnabled: Bool = false
-    var isFullscreenActive: Bool = false
+    let visibilityActions: BiliPlayerPlaybackControlsVisibilityActions
+    let speedBoostActions: BiliPlayerSpeedBoostActions
+    let viewModel: PlayerStateViewModel
+    let allowsDoubleTapPlaybackToggle: Bool
+    let seekPreviewModel: PlayerSeekPreviewModel
+    let seekPreviewAPI: BiliAPIClient?
+    let seekPreviewContext: PlayerSeekPreviewContext?
+    let holdCurrentFrameForSeek: () -> Void
+    let prepareUserSeekWarmup: (Double, Bool) -> Void
+    let resetPreparedScrubProgress: () -> Void
+    var isFullscreenActive = false
     var onRequestFullscreen: (() -> Void)? = nil
     var onExitFullscreen: (() -> Void)? = nil
     @StateObject private var systemControlsController = PlayerSystemControlsController()
@@ -28,81 +224,101 @@ struct BiliPlayerSurfaceGestureLayer<Content: View>: View {
     @State private var hardwareVolumeIndicatorValue: Float?
     @State private var hardwareVolumeIndicatorDismissTask: Task<Void, Never>?
     @State private var lastGestureRequestedVolume: Float?
+    private var resolvedDuration: TimeInterval { viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0 }
     var body: some View {
         ZStack {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            PlayerSystemControlsHost(controller: systemControlsController).frame(width: 1, height: 1).allowsHitTesting(
-                false
-            ).accessibilityHidden(true)
+            PlayerSystemControlsHost(controller: systemControlsController).frame(width: 1, height: 1)
+                .allowsHitTesting(false).accessibilityHidden(true)
             BiliPlayerUIKitSurfaceGestureOverlay(
-                clock: clock, durationHint: durationHint, canSeek: canSeek,
-                allowsDoubleTapPlaybackToggle: allowsDoubleTapPlaybackToggle, onSingleTap: onSingleTap,
-                onDoubleTap: onDoubleTap, onBeginSpeedBoost: onBeginSpeedBoost, onUpdateSpeedBoost: onUpdateSpeedBoost,
-                onEndSpeedBoost: onEndSpeedBoost, onHorizontalSeekStart: onHorizontalSeekStart,
-                onHorizontalSeekChanged: onHorizontalSeekChanged, onHorizontalSeekEnded: onHorizontalSeekEnded,
-                onHorizontalSeekCancelled: onHorizontalSeekCancelled,
-                onHorizontalSeekCancelPendingChanged: onHorizontalSeekCancelPendingChanged,
-                threeZoneVerticalGestureEnabled: threeZoneVerticalGestureEnabled,
-                pinchFullscreenGestureEnabled: pinchFullscreenGestureEnabled, isFullscreenActive: isFullscreenActive,
-                onRequestFullscreen: onRequestFullscreen, onExitFullscreen: onExitFullscreen,
-                systemValueProvider: { target in systemValue(for: target) },
-                onVerticalAdjustmentBegan: { target, value in
+                clock: viewModel.playbackClock, durationHint: viewModel.displayDuration, canSeek: viewModel.canSeek,
+                allowsDoubleTapPlaybackToggle: allowsDoubleTapPlaybackToggle, onSingleTap: {
+                    if !viewModel.isTerminated { visibilityActions.toggle() }
+                }, onDoubleTap: {
+                    guard !viewModel.isTerminated else { return }
+                    viewModel.togglePlayback()
+                    visibilityActions.showAndSchedule()
+                }, onBeginSpeedBoost: { speedBoostActions.beginIfNeeded() }, onUpdateSpeedBoost: { h, v in
+                    speedBoostActions.updateGestureOffset(horizontalOffset: h, verticalOffset: v)
+                }, onEndSpeedBoost: { reason in speedBoostActions.end(reason: reason) },
+                onHorizontalSeekStart: { progress in
+                    seekPreviewModel.beginScrub(
+                        api: seekPreviewAPI, context: seekPreviewContext, source: .surfaceGesture, progress: progress,
+                        duration: resolvedDuration)
+                    guard !viewModel.isTerminated else { return }
+                    visibilityActions.playbackControlsVisibility.hide(animated: false)
+                    prepareUserSeekWarmup(progress, true)
+                    viewModel.beginUserScrubInteraction(source: .surfaceGesture)
+                }, onHorizontalSeekChanged: { progress, velocity in
+                    seekPreviewModel.updateScrub(progress: progress, duration: resolvedDuration)
+                    guard !viewModel.isTerminated else { return }
+                    prepareUserSeekWarmup(progress, false)
+                    viewModel.updateLiveScrubPreview(toProgress: progress, horizontalVelocity: velocity)
+                }, onHorizontalSeekEnded: { progress in
+                    seekPreviewModel.endScrub()
+                    if !viewModel.isTerminated {
+                        prepareUserSeekWarmup(progress, true)
+                        holdCurrentFrameForSeek()
+                        viewModel.seekAfterSliderCommit(to: progress)
+                    }
+                    viewModel.playbackClock.clearSeekPreview()
+                    resetPreparedScrubProgress()
+                }, onHorizontalSeekCancelled: {
+                    seekPreviewModel.endScrub()
+                    viewModel.cancelUserScrubInteraction()
+                    viewModel.playbackClock.clearSeekPreview()
+                    resetPreparedScrubProgress()
+                }, onHorizontalSeekCancelPendingChanged: { seekPreviewModel.setCancellationPending($0) },
+                threeZoneVerticalGestureEnabled: libraryStore.playerThreeZoneVerticalGestureEnabled,
+                pinchFullscreenGestureEnabled: libraryStore.playerPinchFullscreenGestureEnabled,
+                isFullscreenActive: isFullscreenActive, onRequestFullscreen: onRequestFullscreen,
+                onExitFullscreen: onExitFullscreen, systemValueProvider: { target in
+                    target == .brightness ? systemControlsController.displayBrightness
+                        : systemControlsController.outputVolume
+                }, onVerticalAdjustmentBegan: { target, value in
                     isVerticalAdjusting = true
                     dismissHardwareVolumeIndicator()
                     verticalAdjustmentTarget = target
                     verticalAdjustmentValue = value
-                },
-                onVerticalAdjustmentChanged: { target, value in
+                }, onVerticalAdjustmentChanged: { target, value in
                     verticalAdjustmentTarget = target
                     verticalAdjustmentValue = value
-                    applySystemValue(value, for: target)
-                },
-                onVerticalAdjustmentEnded: {
+                    switch target {
+                    case .brightness: systemControlsController.setDisplayBrightness(value)
+                    case .volume: lastGestureRequestedVolume = value
+                        systemControlsController.setOutputVolume(value)
+                    }
+                }, onVerticalAdjustmentEnded: {
                     isVerticalAdjusting = false
                     verticalAdjustmentTarget = nil
                     verticalAdjustmentValue = nil
-                }
-            ).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+                }).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
             if isVerticalAdjusting, let verticalAdjustmentTarget, let verticalAdjustmentValue {
                 PlayerSurfaceVerticalAdjustmentIndicator(
-                    target: verticalAdjustmentTarget, value: verticalAdjustmentValue
-                ).allowsHitTesting(false)
+                    target: verticalAdjustmentTarget, value: verticalAdjustmentValue).allowsHitTesting(false)
             } else if let hardwareVolumeIndicatorValue {
                 PlayerSurfaceVerticalAdjustmentIndicator(target: .volume, value: hardwareVolumeIndicatorValue)
                     .allowsHitTesting(false).transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onChange(
-            of: systemControlsController.outputVolume
-        ) { previousValue, currentValue in
-            handleOutputVolumeChange(previousValue: previousValue, currentValue: currentValue)
-        }.onDisappear { dismissHardwareVolumeIndicator() }.accessibilityElement().accessibilityLabel("播放器画面")
-            .accessibilityIdentifier("ui.player.surface").accessibilityAddTraits(.isButton).accessibilityAction {
-                onSingleTap()
-            }
-    }
-    private func systemValue(for target: PlayerSurfaceVerticalAdjustmentTarget) -> Float? {
-        switch target {
-        case .brightness: return systemControlsController.displayBrightness
-        case .volume: return systemControlsController.outputVolume
-        }
-    }
-    private func applySystemValue(_ value: Float, for target: PlayerSurfaceVerticalAdjustmentTarget) {
-        switch target {
-        case .brightness: systemControlsController.setDisplayBrightness(value)
-        case .volume:
-            lastGestureRequestedVolume = value
-            systemControlsController.setOutputVolume(value)
-        }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            .onChange(of: systemControlsController.outputVolume) { prev, curr in
+                handleOutputVolumeChange(previousValue: prev, currentValue: curr)
+            }.onDisappear {
+                dismissHardwareVolumeIndicator()
+                seekPreviewModel.endScrub()
+                speedBoostActions.end(reason: .disappear)
+            }.accessibilityElement().accessibilityLabel("播放器画面").accessibilityIdentifier("ui.player.surface")
+            .accessibilityAddTraits(.isButton).accessibilityAction {
+                if !viewModel.isTerminated { visibilityActions.toggle() }
+            }.id(ObjectIdentifier(viewModel))
     }
     private func handleOutputVolumeChange(previousValue: Float, currentValue: Float) {
         if isVerticalAdjusting { return }
         if let lastGestureRequestedVolume, abs(lastGestureRequestedVolume - currentValue) <= 0.0001 {
             self.lastGestureRequestedVolume = nil
-            return
-        }
+            return }
         lastGestureRequestedVolume = nil
-        guard
-            PlayerSurfaceVerticalAdjustmentPolicy.shouldPresentHardwareVolumeIndicator(
+        guard PlayerSurfaceVerticalAdjustmentPolicy.shouldPresentHardwareVolumeIndicator(
                 previousValue: previousValue, currentValue: currentValue, isVerticalAdjusting: isVerticalAdjusting)
         else { return }
         hardwareVolumeIndicatorDismissTask?.cancel()
@@ -124,24 +340,19 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
     let clock: PlayerPlaybackClock
     let durationHint: TimeInterval?
     let canSeek, allowsDoubleTapPlaybackToggle: Bool
-    let onSingleTap: () -> Void
-    let onDoubleTap: () -> Void
+    let onSingleTap, onDoubleTap: () -> Void
     let onBeginSpeedBoost: () -> Bool
-    var onUpdateSpeedBoost: (CGFloat, CGFloat) -> Void = { _, _ in }
+    let onUpdateSpeedBoost: (CGFloat, CGFloat) -> Void
     let onEndSpeedBoost: (PlayerSpeedBoostEndReason) -> Void
     let onHorizontalSeekStart: (Double) -> Void
     let onHorizontalSeekChanged: (Double, CGFloat) -> Void
     let onHorizontalSeekEnded: (Double) -> Void
     let onHorizontalSeekCancelled: () -> Void
     let onHorizontalSeekCancelPendingChanged: (Bool) -> Void
-    var threeZoneVerticalGestureEnabled: Bool = false
-    var pinchFullscreenGestureEnabled: Bool = false
-    var isFullscreenActive: Bool = false
-    var onRequestFullscreen: (() -> Void)? = nil
-    var onExitFullscreen: (() -> Void)? = nil
+    let threeZoneVerticalGestureEnabled, pinchFullscreenGestureEnabled, isFullscreenActive: Bool
+    let onRequestFullscreen, onExitFullscreen: (() -> Void)?
     let systemValueProvider: (PlayerSurfaceVerticalAdjustmentTarget) -> Float?
-    let onVerticalAdjustmentBegan: (PlayerSurfaceVerticalAdjustmentTarget, Float) -> Void
-    let onVerticalAdjustmentChanged: (PlayerSurfaceVerticalAdjustmentTarget, Float) -> Void
+    let onVerticalAdjustmentBegan, onVerticalAdjustmentChanged: (PlayerSurfaceVerticalAdjustmentTarget, Float) -> Void
     let onVerticalAdjustmentEnded: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
     func makeUIView(context: Context) -> UIView {
@@ -184,14 +395,13 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             super.init()
         }
         func install(on view: UIView) {
+            for tap in [singleTapGesture, doubleTapGesture] {
+                tap.cancelsTouchesInView = false
+                tap.delaysTouchesBegan = false
+                tap.delegate = self
+            }
             singleTapGesture.numberOfTapsRequired = 1
-            singleTapGesture.cancelsTouchesInView = false
-            singleTapGesture.delaysTouchesBegan = false
-            singleTapGesture.delegate = self
             doubleTapGesture.numberOfTapsRequired = 2
-            doubleTapGesture.cancelsTouchesInView = false
-            doubleTapGesture.delaysTouchesBegan = false
-            doubleTapGesture.delegate = self
             panGesture.maximumNumberOfTouches = 1
             panGesture.cancelsTouchesInView = true
             panGesture.delaysTouchesBegan = false
@@ -206,23 +416,19 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             pinchGesture.cancelsTouchesInView = true
             pinchGesture.delaysTouchesBegan = false
             pinchGesture.delegate = self
-            view.addGestureRecognizer(singleTapGesture)
-            view.addGestureRecognizer(doubleTapGesture)
-            view.addGestureRecognizer(panGesture)
-            view.addGestureRecognizer(longPressGesture)
-            view.addGestureRecognizer(pinchGesture)
-            syncDoubleTapRequirement()
-            syncGestureEnablement()
+            for g in [singleTapGesture, doubleTapGesture, panGesture, longPressGesture, pinchGesture] {
+                view.addGestureRecognizer(g)
+            }
+            syncGestureConfig()
         }
         func update(parent: BiliPlayerUIKitSurfaceGestureOverlay, on _: UIView) {
             self.parent = parent
-            syncDoubleTapRequirement()
-            syncGestureEnablement()
+            syncGestureConfig()
         }
-        private func syncGestureEnablement() { pinchGesture.isEnabled = parent.pinchFullscreenGestureEnabled }
-        private func syncDoubleTapRequirement() {
+        private func syncGestureConfig() {
             doubleTapGesture.isEnabled = parent.allowsDoubleTapPlaybackToggle
             if parent.allowsDoubleTapPlaybackToggle { singleTapGesture.require(toFail: doubleTapGesture) }
+            pinchGesture.isEnabled = parent.pinchFullscreenGestureEnabled
         }
         func cancelActiveInteractions(speedBoostReason: PlayerSpeedBoostEndReason) {
             if case .seeking = panMode {
@@ -252,8 +458,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         }
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
-            case .began:
-                guard !isSpeedBoostActive, !isPanInteractionActive, !isPinchInteractionActive else { return }
+            case .began: guard !isSpeedBoostActive, !isPanInteractionActive, !isPinchInteractionActive else { return }
                 if let view = gesture.view {
                     let location = gesture.location(in: view)
                     guard PlayerSpeedBoostPolicy.allowsGestureStart(at: location.x, containerWidth: view.bounds.width)
@@ -263,17 +468,14 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 let didBegin = parent.onBeginSpeedBoost()
                 isSpeedBoostActive = didBegin
                 if didBegin, case .undecided = panMode { panMode = .ignored }
-            case .changed:
-                guard isSpeedBoostActive, let view = gesture.view else { return }
+            case .changed: guard isSpeedBoostActive, let view = gesture.view else { return }
                 let location = gesture.location(in: view)
-                parent.onUpdateSpeedBoost(
-                    location.x - speedBoostStartLocation.x, location.y - speedBoostStartLocation.y)
-            case .ended:
-                guard isSpeedBoostActive else { return }
+                parent.onUpdateSpeedBoost(location.x - speedBoostStartLocation.x,
+                    location.y - speedBoostStartLocation.y)
+            case .ended: guard isSpeedBoostActive else { return }
                 isSpeedBoostActive = false
                 parent.onEndSpeedBoost(.gestureEnded)
-            case .cancelled, .failed:
-                guard isSpeedBoostActive else { return }
+            case .cancelled, .failed: guard isSpeedBoostActive else { return }
                 isSpeedBoostActive = false
                 parent.onEndSpeedBoost(.systemInterrupted)
             default: break
@@ -282,21 +484,18 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
             switch gesture.state {
-            case .began:
-                panStartLocation = gesture.location(in: view)
+            case .began: panStartLocation = gesture.location(in: view)
                 lastHorizontalTranslationX = 0
                 currentSeekProgress = nil
                 isHorizontalSeekCancelPending = false
                 panMode = (isSpeedBoostActive || isPinchInteractionActive) ? .ignored : .undecided
-            case .changed:
-                guard !isSpeedBoostActive, !isPinchInteractionActive else { return }
+            case .changed: guard !isSpeedBoostActive, !isPinchInteractionActive else { return }
                 let translation = gesture.translation(in: view)
                 let location = gesture.location(in: view)
                 let velocity = gesture.velocity(in: view)
                 let size = view.bounds.size
-                if case .undecided = panMode {
-                    beginPanIfNeeded(translation: translation, location: location, size: size)
-                }
+                if case .undecided = panMode { beginPanIfNeeded(translation: translation, location: location,
+                    size: size) }
                 updatePan(translation: translation, location: location, velocity: velocity, size: size)
             case .ended: finishPan(commitsSeek: !isSpeedBoostActive, gesture: gesture, in: view)
             case .cancelled, .failed: finishPan(commitsSeek: false, gesture: gesture, in: view)
@@ -305,24 +504,20 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         }
         private var isPanInteractionActive: Bool {
             switch panMode {
-            case .seeking, .adjusting, .fullscreenToggle: return true
-            case .undecided, .ignored: return false
+            case .seeking, .adjusting, .fullscreenToggle: true
+            case .undecided, .ignored: false
             }
         }
         private func beginPanIfNeeded(translation: CGPoint, location: CGPoint, size: CGSize) {
-            guard
-                let axis = PlayerSurfaceGestureAxisPolicy.axis(
+            guard let axis = PlayerSurfaceGestureAxisPolicy.axis(
                     translation: CGSize(width: translation.x, height: translation.y), activationDistance: 8,
-                    dominanceRatio: 2.0)
-            else { return }
+                    dominanceRatio: 2.0) else { return }
             switch axis {
             case .horizontal:
                 guard parent.canSeek, let duration = parent.clock.duration ?? parent.durationHint, duration > 0,
-                    size.width > 0
-                else {
+                    size.width > 0 else {
                     panMode = .ignored
-                    return
-                }
+                    return }
                 let startProgress = min(max(parent.clock.progress, 0), 1)
                 panMode = .seeking(duration: duration)
                 lastHorizontalTranslationX = 0
@@ -331,47 +526,36 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 parent.clock.updateSeekPreview(progress: startProgress, force: true)
                 parent.onHorizontalSeekStart(startProgress)
                 parent.onHorizontalSeekCancelPendingChanged(isHorizontalSeekCancelPending)
-            case .vertical:
-                guard
+            case .vertical: guard
                     let action = PlayerSurfaceVerticalAdjustmentPolicy.zoneAction(
                         startLocationX: panStartLocation.x, width: size.width,
-                        threeZoneEnabled: parent.threeZoneVerticalGestureEnabled)
-                else {
+                        threeZoneEnabled: parent.threeZoneVerticalGestureEnabled) else {
                     panMode = .ignored
-                    return
-                }
+                    return }
                 switch action {
                 case .brightness, .volume:
                     guard let target = action.adjustmentTarget, let initialValue = parent.systemValueProvider(target)
                     else {
                         panMode = .ignored
-                        return
-                    }
+                        return }
                     panMode = .adjusting(target: target, initialValue: initialValue)
                     parent.onVerticalAdjustmentBegan(target, initialValue)
                 case .fullscreenToggle:
                     let canTrigger =
-                        parent.isFullscreenActive
-                        ? (parent.onExitFullscreen != nil) : (parent.onRequestFullscreen != nil)
-                    guard canTrigger else {
-                        panMode = .ignored
-                        return
-                    }
-                    panMode = .fullscreenToggle(didTrigger: false)
+                        parent.isFullscreenActive ? parent.onExitFullscreen != nil : parent.onRequestFullscreen != nil
+                    panMode = canTrigger ? .fullscreenToggle(didTrigger: false) : .ignored
                 }
             }
         }
         private func updatePan(translation: CGPoint, location: CGPoint, velocity: CGPoint, size: CGSize) {
             switch panMode {
-            case .seeking(let duration):
-                guard size.width > 0 else { return }
+            case .seeking(let duration): guard size.width > 0 else { return }
                 let stepDX = translation.x - lastHorizontalTranslationX
                 lastHorizontalTranslationX = translation.x
                 let baseProgress = currentSeekProgress ?? parent.clock.progress
                 let effectiveSeconds = PlayerHorizontalSeekSensitivity.effectiveSecondsPerFullWidth(
                     duration: duration, horizontalVelocity: velocity.x)
-                let progressDelta = Double(stepDX / size.width) * effectiveSeconds / duration
-                let progress = min(max(baseProgress + progressDelta, 0), 1)
+                let progress = min(max(baseProgress + Double(stepDX / size.width) * effectiveSeconds / duration, 0), 1)
                 currentSeekProgress = progress
                 parent.clock.updateSeekPreview(progress: progress)
                 let cancelPending = Self.horizontalSeekShouldCancel(at: location, size: size)
@@ -380,43 +564,33 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     parent.onHorizontalSeekCancelPendingChanged(cancelPending)
                 }
                 parent.onHorizontalSeekChanged(progress, velocity.x)
-            case .adjusting(let target, let initialValue):
-                let value = PlayerSurfaceVerticalAdjustmentPolicy.adjustedValue(
-                    initialValue: initialValue, verticalTranslation: translation.y, height: size.height)
-                parent.onVerticalAdjustmentChanged(target, value)
-            case .fullscreenToggle(let didTrigger):
-                guard !didTrigger else { return }
-                if let direction = PlayerSurfaceVerticalAdjustmentPolicy.fullscreenSwipeDirection(
-                    verticalTranslation: translation.y, isFullscreenActive: parent.isFullscreenActive)
-                {
-                    panMode = .fullscreenToggle(didTrigger: true)
-                    Haptics.light()
-                    switch direction {
-                    case .enterFullscreen: parent.onRequestFullscreen?()
-                    case .exitFullscreen: parent.onExitFullscreen?()
-                    }
-                }
+            case .adjusting(let target, let initialValue): parent.onVerticalAdjustmentChanged(
+                    target, PlayerSurfaceVerticalAdjustmentPolicy.adjustedValue(
+                        initialValue: initialValue, verticalTranslation: translation.y, height: size.height))
+            case .fullscreenToggle(let didTrigger): guard !didTrigger,
+                    let direction = PlayerSurfaceVerticalAdjustmentPolicy.fullscreenSwipeDirection(
+                        verticalTranslation: translation.y, isFullscreenActive: parent.isFullscreenActive)
+                else { return }
+                panMode = .fullscreenToggle(didTrigger: true)
+                Haptics.light()
+                if direction == .enterFullscreen { parent.onRequestFullscreen?() } else { parent.onExitFullscreen?() }
             case .undecided, .ignored: break
             }
         }
         private func finishPan(commitsSeek: Bool, gesture: UIPanGestureRecognizer, in view: UIView) {
             switch panMode {
-            case .seeking:
-                if commitsSeek {
-                    updatePan(
-                        translation: gesture.translation(in: view), location: gesture.location(in: view),
+            case .seeking: if commitsSeek {
+                    updatePan(translation: gesture.translation(in: view), location: gesture.location(in: view),
                         velocity: gesture.velocity(in: view), size: view.bounds.size)
                 }
                 if commitsSeek, !isHorizontalSeekCancelPending {
-                    let progress = currentSeekProgress ?? parent.clock.progress
-                    parent.onHorizontalSeekEnded(progress)
+                    parent.onHorizontalSeekEnded(currentSeekProgress ?? parent.clock.progress)
                 } else {
                     parent.onHorizontalSeekCancelled()
                     parent.clock.clearSeekPreview()
                 }
             case .adjusting: parent.onVerticalAdjustmentEnded()
-            case .fullscreenToggle: break
-            case .undecided, .ignored: break
+            case .fullscreenToggle, .undecided, .ignored: break
             }
             resetPanState()
         }
@@ -429,10 +603,8 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         }
         private static func horizontalSeekShouldCancel(at location: CGPoint, size: CGSize) -> Bool {
             guard size.width > 0, size.height > 0 else { return false }
-            let topCancelHeight = size.height * 0.125
-            let edgeCancelWidth = size.width * 0.125
-            return location.y <= topCancelHeight
-                && (location.x <= edgeCancelWidth || location.x >= size.width - edgeCancelWidth)
+            let edgeW = size.width * 0.125
+            return location.y <= size.height * 0.125 && (location.x <= edgeW || location.x >= size.width - edgeW)
         }
         @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
             switch gesture.state {
@@ -443,26 +615,14 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 if case .undecided = panMode { panMode = .ignored }
             case .changed:
                 guard isPinchInteractionActive, parent.pinchFullscreenGestureEnabled, !didTriggerPinchFullscreen,
-                    !isSpeedBoostActive
-                else { return }
-                guard
-                    let direction = PlayerSurfacePinchFullscreenPolicy.action(
-                        scale: gesture.scale, isFullscreenActive: parent.isFullscreenActive)
-                else { return }
-                switch direction {
-                case .enterFullscreen:
-                    guard let onRequestFullscreen = parent.onRequestFullscreen else { return }
-                    didTriggerPinchFullscreen = true
-                    Haptics.light()
-                    onRequestFullscreen()
-                case .exitFullscreen:
-                    guard let onExitFullscreen = parent.onExitFullscreen else { return }
-                    didTriggerPinchFullscreen = true
-                    Haptics.light()
-                    onExitFullscreen()
-                }
-            case .ended, .cancelled, .failed:
-                isPinchInteractionActive = false
+                    !isSpeedBoostActive, let direction = PlayerSurfacePinchFullscreenPolicy.action(
+                        scale: gesture.scale, isFullscreenActive: parent.isFullscreenActive) else { return }
+                let action = direction == .enterFullscreen ? parent.onRequestFullscreen : parent.onExitFullscreen
+                guard let action else { return }
+                didTriggerPinchFullscreen = true
+                Haptics.light()
+                action()
+            case .ended, .cancelled, .failed: isPinchInteractionActive = false
                 didTriggerPinchFullscreen = false
             default: break
             }
@@ -473,16 +633,16 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             }
             return true
         }
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            if (gestureRecognizer === panGesture && otherGestureRecognizer === longPressGesture)
-                || (gestureRecognizer === longPressGesture && otherGestureRecognizer === panGesture)
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            let pair = (gestureRecognizer, otherGestureRecognizer)
+            if (pair.0 === panGesture && pair.1 === longPressGesture)
+                || (pair.0 === longPressGesture && pair.1 === panGesture)
             { return true }
-            if (gestureRecognizer === pinchGesture && otherGestureRecognizer === panGesture)
-                || (gestureRecognizer === panGesture && otherGestureRecognizer === pinchGesture)
-            { return !isPanInteractionActive }
+            if (pair.0 === pinchGesture && pair.1 === panGesture) || (pair.0 === panGesture
+                && pair.1 === pinchGesture) {
+                return !isPanInteractionActive
+            }
             return false
         }
     }
@@ -492,20 +652,20 @@ struct PlayerSurfaceVerticalAdjustmentIndicator: View {
     let target: PlayerSurfaceVerticalAdjustmentTarget
     let value: Float
     var body: some View {
+        let percentText = "\(Int((value * 100).rounded()))%"
         VStack(spacing: 8) {
             Image(systemName: systemImage).font(.title3.weight(.semibold))
-            Text("\(Int((value * 100).rounded()))%").font(.caption.weight(.semibold)).monospacedDigit()
+            Text(percentText).font(.caption.weight(.semibold)).monospacedDigit()
             ProgressView(value: Double(value), total: 1).tint(.white).frame(width: 86)
-        }.biliLiquidGlassForeground(shadowOpacity: 0.20).padding(14).frame(minWidth: 112).biliPlayerClearGlass(
-            interactive: false, in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        ).accessibilityLabel(target.accessibilityLabel).accessibilityValue("\(Int((value * 100).rounded()))%")
+        }.biliLiquidGlassForeground(shadowOpacity: 0.20).padding(14).frame(minWidth: 112)
+            .biliPlayerClearGlass(interactive: false, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .accessibilityLabel(target.accessibilityLabel).accessibilityValue(percentText)
             .accessibilityAddTraits(.updatesFrequently)
     }
     private var systemImage: String {
         switch target {
         case .brightness: return "sun.max.fill"
-        case .volume:
-            if value <= 0.01 { return "speaker.slash.fill" }
+        case .volume: if value <= 0.01 { return "speaker.slash.fill" }
             return value < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"
         }
     }

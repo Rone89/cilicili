@@ -1,6 +1,23 @@
 import Combine
 import Foundation
 
+actor LiveFeedWarmCache {
+    static let shared = LiveFeedWarmCache()
+    private let freshnessInterval: TimeInterval = 90
+    private var cachedRooms = [LiveRoom]()
+    private var cachedAt: Date?
+    func rooms() -> [LiveRoom]? {
+        guard let cachedAt, Date().timeIntervalSince(cachedAt) < freshnessInterval, !cachedRooms.isEmpty else {
+            return nil
+        }
+        return cachedRooms
+    }
+    func store(_ rooms: [LiveRoom]) {
+        cachedRooms = rooms
+        cachedAt = Date()
+    }
+}
+
 nonisolated enum LiveFeedSource: Equatable {
     case recommended
     case followed
@@ -126,8 +143,7 @@ nonisolated struct LiveFeedCategory: Hashable {
             state = .loaded
             scheduleImagePrefetch(for: cachedRooms)
             refreshCachedInitialPage()
-            return
-        }
+            return }
         await loadFirstPage(isUserInitiated: false)
     }
     func refresh() async {
@@ -148,32 +164,23 @@ nonisolated struct LiveFeedCategory: Hashable {
         isLoadingMore = false
         loadMoreMessage = nil
         state = .loading
-        let startPage: Int
         if isUserInitiated && source == .recommended {
             recommendedRefreshPage = (recommendedRefreshPage % 5) + 1
-            startPage = recommendedRefreshPage
-        } else {
-            recommendedRefreshPage = 1
-            startPage = 1
-        }
+        } else { recommendedRefreshPage = 1 }
         await loadPage(
-            startPage, reset: true, generation: currentGeneration, refreshIndex: currentRefreshIndex,
+            recommendedRefreshPage, reset: true, generation: currentGeneration, refreshIndex: currentRefreshIndex,
             previousRooms: previousRooms, previousPage: previousPage, previousHasMore: previousHasMore)
     }
     func loadMore() async {
         guard !requiresLogin, hasMore, !state.isLoading, !isLoadingMore else { return }
-        let currentGeneration = generation
-        let nextPage = page
         loadMoreMessage = nil
         isLoadingMore = true
-        await loadPage(
-            nextPage, reset: false, generation: currentGeneration, refreshIndex: refreshIndex, previousRooms: rooms,
+        await loadPage(page, reset: false, generation: generation, refreshIndex: refreshIndex, previousRooms: rooms,
             previousPage: page, previousHasMore: hasMore)
     }
     private func loadPage(
         _ targetPage: Int, reset: Bool, generation targetGeneration: Int, refreshIndex targetRefreshIndex: Int,
-        previousRooms: [LiveRoom], previousPage: Int, previousHasMore: Bool
-    ) async {
+        previousRooms: [LiveRoom], previousPage: Int, previousHasMore: Bool) async {
         defer {
             if targetGeneration == generation {
                 isLoadingMore = false
@@ -185,15 +192,13 @@ nonisolated struct LiveFeedCategory: Hashable {
             let startingCount = updatedRooms.count
             var nextPage = targetPage
             var canContinue = true
-            // A page can contain only duplicate recommendations or offline followed accounts.
             for _ in 0..<3 {
                 let result = try await fetchPage(nextPage, refreshIndex: targetRefreshIndex)
                 try Task.checkCancellation()
                 guard targetGeneration == generation else { return }
                 updatedRooms = Self.appendingUnique(result.rooms, to: updatedRooms)
                 nextPage += 1
-                canContinue =
-                    result.hasMore && !result.rooms.isEmpty
+                canContinue = result.hasMore && !result.rooms.isEmpty
                     && (result.liveCount.map { updatedRooms.count < $0 } ?? true)
                 if !canContinue || updatedRooms.count > startingCount { break }
             }
@@ -234,15 +239,13 @@ nonisolated struct LiveFeedCategory: Hashable {
         }
     }
     private func fetchPage(_ page: Int, refreshIndex: Int) async throws -> (
-        rooms: [LiveRoom], hasMore: Bool, liveCount: Int?
-    ) {
+        rooms: [LiveRoom], hasMore: Bool, liveCount: Int?) {
         switch source {
         case .recommended:
-            let rooms: [LiveRoom]
-            if let selectedCategory {
-                rooms = try await api.fetchLiveRooms(
-                    parentAreaID: selectedCategory.parentID, areaID: selectedCategory.areaID, page: page)
-            } else { rooms = try await api.fetchLiveRooms(page: page, refreshIndex: refreshIndex) }
+            let rooms = if let selectedCategory {
+                    try await api.fetchLiveRooms(
+                        parentAreaID: selectedCategory.parentID, areaID: selectedCategory.areaID, page: page)
+                } else { try await api.fetchLiveRooms(page: page, refreshIndex: refreshIndex) }
             return (rooms, !rooms.isEmpty, nil)
         case .followed:
             let result = try await api.fetchFollowedLiveRooms(page: page, pageSize: pageSize)
@@ -250,8 +253,7 @@ nonisolated struct LiveFeedCategory: Hashable {
             let reachedOfflineTail = rooms.count < result.roomList.count || rooms.isEmpty
             let hasMoreByPage = result.totalPages.map { page < $0 } ?? (result.roomList.count >= pageSize)
             let hasMoreByCount = result.liveCount.map { (page * pageSize) < $0 } ?? true
-            let hasMore = !reachedOfflineTail && hasMoreByPage && hasMoreByCount
-            return (rooms, hasMore, result.liveCount)
+            return (rooms, !reachedOfflineTail && hasMoreByPage && hasMoreByCount, result.liveCount)
         }
     }
     private func refreshCachedInitialPage() {
@@ -287,14 +289,10 @@ nonisolated struct LiveFeedCategory: Hashable {
     private func coverSource(for room: LiveRoom) -> (identity: String, source: RemoteImageSource)? {
         let coverCandidates = room.coverCandidates
         if let cover = coverCandidates.first,
-            let url = URL(string: cover.biliCoverThumbnailURL(width: 420, height: 236))
-        {
-            let fallbackURL: URL?
-            if coverCandidates.count > 1 {
-                fallbackURL = URL(string: coverCandidates[1].biliCoverThumbnailURL(width: 420, height: 236))
-            } else if let face = room.face?.normalizedBiliURL() {
-                fallbackURL = URL(string: face.biliAvatarThumbnailURL(size: 240))
-            } else { fallbackURL = nil }
+            let url = URL(string: cover.biliCoverThumbnailURL(width: 420, height: 236)) {
+            let fallbackURL = coverCandidates.dropFirst().first.flatMap {
+                    URL(string: $0.biliCoverThumbnailURL(width: 420, height: 236))
+                } ?? (room.face?.normalizedBiliURL()).flatMap { URL(string: $0.biliAvatarThumbnailURL(size: 240)) }
             return (coverCandidates.joined(separator: "|"), RemoteImageSource(url: url, fallbackURL: fallbackURL))
         }
         guard let face = room.face?.normalizedBiliURL(), let url = URL(string: face.biliImageThumbnailURL(maxSide: 420))

@@ -1,26 +1,12 @@
 import Combine
 import SwiftUI
+import UIKit
 
-/// 详情页 UIKit 外壳：竖屏内容区。
-///
-/// 复用现有 SwiftUI 内容组件（`VideoDetailNativeContentTabView` + 每个 tab 的
-/// `VideoDetailContentPage`），不重写。由容器 VC 用 `UIHostingController` 承载。
-///
-/// 布局对齐原项目「叠放」结构：内容区始终全屏高度，顶部用 `topInset` 留白，
-/// 播放器盖在上层收缩。滚动时只有播放器高度变、内容区尺寸不变 → 无反馈抽搐。
-/// 接收 120Hz 外层头部滚动进度的纯 UIKit 同步协议（播放器裁剪容器与顶部 44pt 收起栏共用）。
 @MainActor protocol VideoDetailPausedHeaderSyncing: AnyObject {
     func applyPausedHeaderState(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration)
     func animatePausedHeaderStep(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration)
 }
 
-/// 详情页头部联动驱动（纯 UIKit，非 `ObservableObject`）。
-///
-/// 借鉴 PiliPlus 播放页「单一外层联动 + 播放器原比例上滑推出 + 顶部 44pt 继续播放栏」模型，
-/// 同帧同步驱动：
-/// 1. 简介与评论双侧的内容区垂直联动（`VideoDetailNestedSheetChrome`），平移期间列表自身 `contentOffset` 严格不动；
-/// 2. 顶部播放器裁剪与原比例上移（`VideoDetailShellSurfaceHost`），120Hz 零 SwiftUI 重建、零画面压扁缩放；
-/// 3. 顶部安全区背景色插值与 44pt「▶ 继续播放」收起栏（`VideoDetailPausedCollapsedHeaderView`）。
 @MainActor final class VideoDetailContentSheetDriver {
     private final class WeakHeaderObserver {
         weak var value: (any VideoDetailPausedHeaderSyncing)?
@@ -38,9 +24,7 @@ import SwiftUI
     private var activeAnimationCompletion: (() -> Void)?
     private var pendingPostAnimationConfiguration: (config: VideoDetailContentSheetConfiguration, offset: CGFloat)?
     private var headerDragStartOffset: CGFloat = 0
-    /// 外层滚动偏移变化回调：`(outerOffset, configuration)`。
     var onOuterOffsetChange: ((CGFloat, VideoDetailContentSheetConfiguration) -> Void)?
-    /// 手势拖拽/减速/动画完全停稳后的回调，用于延后提交 SwiftUI 工具栏与状态栏样式切换。
     var onInteractionSettled: ((CGFloat, VideoDetailContentSheetConfiguration) -> Void)?
     func setScrollInteracting(_ interacting: Bool) {
         guard isScrollInteracting != interacting else { return }
@@ -58,8 +42,7 @@ import SwiftUI
     }
     func unregister(chrome: VideoDetailNestedSheetChrome) { chromes.removeValue(forKey: ObjectIdentifier(chrome)) }
     func registerHeaderObserver(_ observer: any VideoDetailPausedHeaderSyncing) {
-        let id = ObjectIdentifier(observer)
-        headerObservers[id] = WeakHeaderObserver(observer)
+        headerObservers[ObjectIdentifier(observer)] = WeakHeaderObserver(observer)
         observer.applyPausedHeaderState(outerOffset: outerOffset, configuration: configuration)
     }
     func unregisterHeaderObserver(_ observer: any VideoDetailPausedHeaderSyncing) {
@@ -102,7 +85,6 @@ import SwiftUI
         notifyHeaderObservers(outerOffset: clamped, configuration: configuration, animatedStep: false)
         onOuterOffsetChange?(clamped, configuration)
     }
-    /// 供顶部收起栏的下拉手势直接驱动外层联动（即使评论已深滚动至第 50 条，也可直接把播放器丝滑拉回）。
     func beginHeaderDrag() {
         cancelActiveAnimation()
         setScrollInteracting(true)
@@ -130,10 +112,8 @@ import SwiftUI
         }
         let current = min(max(headerDragStartOffset - translationY, 0), configuration.maxTravel)
         outerOffset = current
-        // 手指向下拉（velocityY > 0）对应 outerOffset 减小（scroll velocity < 0）。
-        let scrollVelocityY = -velocityY / 1000
         let target = VideoDetailContentSheetPolicy.snapTargetOffset(
-            currentOffset: current, velocityY: scrollVelocityY, maxTravel: configuration.maxTravel,
+            currentOffset: current, velocityY: -velocityY / 1000, maxTravel: configuration.maxTravel,
             isPausedCoverMode: true)
         animate(to: target, duration: 0.24)
     }
@@ -153,7 +133,6 @@ import SwiftUI
         animator.stopAnimation(true)
         completion?()
     }
-    /// 平滑动画切换播放器停靠位置（供点击「继续播放」/「展开视频」或恢复播放展开使用）。
     func animate(
         to targetOffset: CGFloat, nextConfiguration: VideoDetailContentSheetConfiguration? = nil,
         nextConfigurationOffset: CGFloat? = nil, duration: TimeInterval = 0.24, onCompletion: (() -> Void)? = nil
@@ -178,7 +157,9 @@ import SwiftUI
         isAnimating = true
         if configuration.isPausedCoverMode,
             !configuration.usesCollapsedToolbar(forOuterOffset: clampedTarget, currentlyVisible: true)
-        { onOuterOffsetChange?(clampedTarget, configuration) }
+        {
+            onOuterOffsetChange?(clampedTarget, configuration)
+        }
         for chrome in chromes.values { chrome.setSheetHeightPinnedToMaxTravel(true) }
         pendingPostAnimationConfiguration = nextConfiguration.map { ($0, nextConfigurationOffset ?? clampedTarget) }
         let finish: () -> Void = { [weak self] in
@@ -243,17 +224,14 @@ import SwiftUI
             }
             if animatedStep {
                 observer.animatePausedHeaderStep(outerOffset: outerOffset, configuration: configuration)
-            } else { observer.applyPausedHeaderState(outerOffset: outerOffset, configuration: configuration) }
+            } else {
+                observer.applyPausedHeaderState(outerOffset: outerOffset, configuration: configuration)
+            }
         }
         for id in staleIDs { headerObservers.removeValue(forKey: id) }
     }
 }
 
-/// 独立面板外层原生 `UIScrollView`：
-/// - 上方透明区域（`point.y < sheetView.frame.minY`）直接返回 `nil`，100% 透传给底层播放器；
-/// - 背景永久保持 `.clear`，绝不遮挡后台横向切页的另一页内容；
-/// - 通过单向手势仲裁（`shouldClaimVerticalPan` + `shouldBeRequiredToFailBy`）独占播放器滑出/拉回行程，
-///   彻底避免外层与内层 `UITableView` / `UIScrollView` 同时识别并逐帧 `pinInner` 互搏导致的 120Hz 掉帧。
 @MainActor final class VideoDetailSheetOuterScrollView: UIScrollView, UIGestureRecognizerDelegate {
     weak var sheetView: UIView?
     weak var innerScrollView: UIScrollView?
@@ -319,11 +297,6 @@ import SwiftUI
     }
 }
 
-/// 详情页顶部状态栏过渡遮罩（纯 UIKit 120Hz 驱动，不拦截任何触摸）：
-/// - 未收起时在 `0 .. safeAreaTop` 绘制纯黑底色，与播放器黑底无缝衔接；
-/// - 暂停态上滑过渡期间将状态栏底色按 `collapsedHeaderRatio` 平滑插值到页面真实深/浅色 `VideoDetailTheme.background`，
-///   全程保持容器 `alpha == 1` 且在 `0.98` 时精确过渡完毕，避免提前淡出露出黑色根底色；
-/// - 完全收起后（`collapsedHeaderRatio >= 0.99`）以零色差隐藏，让系统原生 `.hard` `topEdgeEffect` 接管状态栏与导航栏整片区域。
 @MainActor final class VideoDetailPausedStatusBarScrimView: UIView, VideoDetailPausedHeaderSyncing {
     let statusBarBackgroundView = UIView()
     private let blackOverlayView = UIView()
@@ -352,10 +325,8 @@ import SwiftUI
         updateResolvedBackgroundColor()
     }
     private func updateResolvedBackgroundColor() {
-        let style: UIUserInterfaceStyle
-        if let pageColorScheme {
-            style = pageColorScheme == .dark ? .dark : .light
-        } else { style = traitCollection.userInterfaceStyle }
+        let style: UIUserInterfaceStyle =
+            pageColorScheme.map { $0 == .dark ? .dark : .light } ?? traitCollection.userInterfaceStyle
         statusBarBackgroundView.backgroundColor = UIColor(VideoDetailTheme.background).resolvedColor(
             with: UITraitCollection(userInterfaceStyle: style))
     }
@@ -376,14 +347,11 @@ import SwiftUI
             blackOverlayView.frame = statusBarBackgroundView.bounds
         }
     }
-    // MARK: - VideoDetailPausedHeaderSyncing
     func applyPausedHeaderState(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration) {
-        let ratio = configuration.collapsedHeaderRatio(forOuterOffset: outerOffset)
-        applyRatioAppearance(ratio, isAnimatedStep: false)
+        applyRatioAppearance(configuration.collapsedHeaderRatio(forOuterOffset: outerOffset), isAnimatedStep: false)
     }
     func animatePausedHeaderStep(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration) {
-        let ratio = configuration.collapsedHeaderRatio(forOuterOffset: outerOffset)
-        applyRatioAppearance(ratio, isAnimatedStep: true)
+        applyRatioAppearance(configuration.collapsedHeaderRatio(forOuterOffset: outerOffset), isAnimatedStep: true)
     }
     private func applyRatioAppearance(_ ratio: CGFloat, isAnimatedStep: Bool) {
         let clamped = min(max(ratio, 0), 1)
@@ -395,13 +363,14 @@ import SwiftUI
         currentRatio = clamped
         if statusBarBackgroundView.isHidden != shouldHide { statusBarBackgroundView.isHidden = shouldHide }
         if statusBarBackgroundView.alpha != 1 { statusBarBackgroundView.alpha = 1 }
-        // 二次缓入保持滑动前中段状态栏深色对比（白字清晰），在 0.98 抵顶触发系统顶栏与反色前精确抵达页面底色。
         let normalized = min(max(clamped / 0.98, 0), 1)
         let targetBlackAlpha = 1 - normalized * normalized
         if abs(blackOverlayView.alpha - targetBlackAlpha) > 0.002
             || (targetBlackAlpha == 0 && blackOverlayView.alpha != 0)
             || (targetBlackAlpha == 1 && blackOverlayView.alpha != 1)
-        { blackOverlayView.alpha = targetBlackAlpha }
+        {
+            blackOverlayView.alpha = targetBlackAlpha
+        }
     }
 }
 
@@ -421,10 +390,6 @@ import SwiftUI
     static func dismantleUIView(_ uiView: VideoDetailPausedStatusBarScrimView, coordinator _: ()) { uiView.detach() }
 }
 
-/// 嵌套内容区联动容器（外层原生 `UIScrollView` + `sheetView` + 全铺 `slideView`）：
-///
-/// 简介页与评论页共同挂载同一套容器；外层只负责与顶部播放器/44pt 收起栏做 1:1 垂直联动，
-/// 内层列表自身 `contentInset.top` 保持稳定不变，彻底消除相对滑动与交接跳动。
 @MainActor final class VideoDetailNestedSheetChrome: NSObject, UIScrollViewDelegate {
     let outerScrollView = VideoDetailSheetOuterScrollView(frame: .zero)
     let sheetView = UIView()
@@ -446,7 +411,6 @@ import SwiftUI
     private var lastTopEdgeActiveTab = false
     private var lastBottomEdgeEnabled = false
     private var lastBottomEdgeActiveTab = false
-    private var lastUsesSurfaceBacking = false
     private weak var cachedNavigationBar: UINavigationBar?
     private weak var cachedToolbar: UIToolbar?
     private var isSyncingOuter = false
@@ -458,8 +422,6 @@ import SwiftUI
         self.containerView = container
         self.slideView = slideView
         self.innerScrollView = innerScrollView
-        // iOS 26/27 上嵌套在内层的 UIScrollView 不会渲染边缘模糊，由始终贴齐视口上下沿的
-        // `outerScrollView` 统一拥有顶部 `.hard` 与底部 `.soft` 边缘效果。
         innerScrollView.topEdgeEffect.isHidden = true
         innerScrollView.bottomEdgeEffect.isHidden = true
         outerScrollView.delegate = self
@@ -574,7 +536,6 @@ import SwiftUI
         lastTopEdgeActiveTab = false
         lastBottomEdgeEnabled = false
         lastBottomEdgeActiveTab = false
-        lastUsesSurfaceBacking = false
         outerScrollView.onDidMoveToWindowOrLayout = nil
         driver?.unregister(chrome: self)
         driver = nil
@@ -628,8 +589,6 @@ import SwiftUI
         let shouldEnable =
             configuration.isCompactStacked && configuration.isPausedCoverMode
             && (lastTopEdgeEnabled ? ratio >= 0.85 : ratio >= 0.98)
-        // `outerScrollView` 永久保持透明，确保横向左右滑切换简介/评论时前台 `zIndex(1)` 容器
-        // 绝不遮挡后台 `zIndex(0)` 的另一页内容（底色由根宿主与各自 `slideView` 提供）。
         if outerScrollView.backgroundColor != .clear { outerScrollView.backgroundColor = .clear }
         let needsNavBarRefresh =
             shouldEnable && isActiveTab
@@ -648,7 +607,9 @@ import SwiftUI
                 cachedNavigationBar = resolved
                 navBar = resolved
             }
-        } else { navBar = nil }
+        } else {
+            navBar = nil
+        }
         topEdgeBinding.update(
             scrollView: outerScrollView, navigationBar: navBar, enabled: shouldEnable, isActiveContent: isActiveTab)
     }
@@ -657,19 +618,10 @@ import SwiftUI
         guard maxTravel > 0.5 else { return false }
         let outerO = outerScrollView.contentOffset.y
         let innerVirtualY = max(0, (innerScrollView?.contentOffset.y ?? 0) + (innerScrollView?.contentInset.top ?? 0))
-        if outerO <= 0.5 {
-            // 播放器完整展开态：仅向上拖（dy < 0）由外层收起播放器；向下拖立即让给内层滚动回顶。
-            return dy < 0
-        }
-        if outerO >= maxTravel - 0.5 {
-            // 播放器完全收起态：仅当内层已在顶部且向下拖（dy > 0）时由外层拉回播放器；其余全归内层原生滚动。
-            return dy > 0 && innerVirtualY <= 0.5
-        }
-        // 半收起中间态：上下拖动均由外层独占驱动播放器显隐，内层保持完全静止零重排。
+        if outerO <= 0.5 { return dy < 0 }
+        if outerO >= maxTravel - 0.5 { return dy > 0 && innerVirtualY <= 0.5 }
         return true
     }
-    /// 供内部简介 `UIScrollView` 或评论 `UITableView` 在 `scrollViewDidScroll` 开头调用。
-    /// 返回 `true` 表示当前滚动已被外层头部联动消费（内部列表已锁稳，无需额外上报）。
     @discardableResult func coordinateInnerDidScroll(_ scrollView: UIScrollView) -> Bool {
         guard !isSyncingInner else { return true }
         let maxTravel = configuration.maxTravel
@@ -710,34 +662,7 @@ import SwiftUI
         }
         return false
     }
-    func handleInnerWillBeginDragging(_ scrollView: UIScrollView) {
-        driver?.cancelActiveAnimation()
-        let maxTravel = configuration.maxTravel
-        guard maxTravel > 0.5 else {
-            resetGestureTracking()
-            return
-        }
-        setSheetHeightPinnedToMaxTravel(true)
-        let innerVirtualY = max(0, scrollView.contentOffset.y + scrollView.contentInset.top)
-        let outerO = outerScrollView.contentOffset.y
-        if outerO >= maxTravel - 0.5, innerVirtualY > 0.5 {
-            outerPinnedAtTopForInnerScroll = true
-            lockedInnerVirtualOffsetY = nil
-        } else {
-            outerPinnedAtTopForInnerScroll = false
-            lockedInnerVirtualOffsetY = innerVirtualY
-        }
-    }
-    func handleInnerDidEndScroll() {
-        guard !outerScrollView.isDragging, !outerScrollView.isDecelerating else { return }
-        resetGestureTracking()
-        setSheetHeightPinnedToMaxTravel(false)
-        driver?.flushPendingInactiveChromes()
-    }
-    // MARK: - UIScrollViewDelegate (Outer ScrollView)
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        driver?.cancelActiveAnimation()
-        driver?.setScrollInteracting(true)
+    private func beginScrollTracking(outerOffsetY: CGFloat, innerScrollView: UIScrollView?) {
         let maxTravel = configuration.maxTravel
         guard maxTravel > 0.5 else {
             resetGestureTracking()
@@ -745,13 +670,28 @@ import SwiftUI
         }
         setSheetHeightPinnedToMaxTravel(true)
         let innerVirtualY = max(0, (innerScrollView?.contentOffset.y ?? 0) + (innerScrollView?.contentInset.top ?? 0))
-        if scrollView.contentOffset.y >= maxTravel - 0.5, innerVirtualY > 0.5 {
+        if outerOffsetY >= maxTravel - 0.5, innerVirtualY > 0.5 {
             outerPinnedAtTopForInnerScroll = true
             lockedInnerVirtualOffsetY = nil
         } else {
             outerPinnedAtTopForInnerScroll = false
             lockedInnerVirtualOffsetY = innerVirtualY
         }
+    }
+    func handleInnerWillBeginDragging(_ scrollView: UIScrollView) {
+        driver?.cancelActiveAnimation()
+        beginScrollTracking(outerOffsetY: outerScrollView.contentOffset.y, innerScrollView: scrollView)
+    }
+    func handleInnerDidEndScroll() {
+        guard !outerScrollView.isDragging, !outerScrollView.isDecelerating else { return }
+        resetGestureTracking()
+        setSheetHeightPinnedToMaxTravel(false)
+        driver?.flushPendingInactiveChromes()
+    }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        driver?.cancelActiveAnimation()
+        driver?.setScrollInteracting(true)
+        beginScrollTracking(outerOffsetY: scrollView.contentOffset.y, innerScrollView: innerScrollView)
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !isSyncingOuter else { return }
@@ -797,27 +737,22 @@ import SwiftUI
             targetContentOffset.pointee.y = maxTravel
             return
         }
-        let target = VideoDetailContentSheetPolicy.snapTargetOffset(
+        targetContentOffset.pointee.y = VideoDetailContentSheetPolicy.snapTargetOffset(
             currentOffset: scrollView.contentOffset.y, velocityY: velocity.y, maxTravel: maxTravel,
             isPausedCoverMode: configuration.isPausedCoverMode)
-        targetContentOffset.pointee.y = target
     }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard !decelerate else { return }
+        finishOuterScrollInteraction()
+    }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { finishOuterScrollInteraction() }
+    private func finishOuterScrollInteraction() {
         resetGestureTracking()
         setSheetHeightPinnedToMaxTravel(false)
         refreshTopEdgeEffectBinding(force: false)
         driver?.flushPendingInactiveChromes()
         driver?.setScrollInteracting(false)
     }
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        resetGestureTracking()
-        setSheetHeightPinnedToMaxTravel(false)
-        refreshTopEdgeEffectBinding(force: false)
-        driver?.flushPendingInactiveChromes()
-        driver?.setScrollInteracting(false)
-    }
-    // MARK: - Helpers
     private func resetGestureTracking() {
         outerPinnedAtTopForInnerScroll = false
         lockedInnerVirtualOffsetY = nil
@@ -871,9 +806,6 @@ import SwiftUI
         let topBarInset = configuration.pausedTopBarContentInset
         let restingOriginY = configuration.topSafeArea + configuration.restingTopY
         let sheetMinY = max(restingOriginY - topBarInset, 0)
-        // 对标 PiliPlus `ExtendedNestedScrollView` 固定 body 视口高度：
-        // 当存在垂直收起行程（暂停态或竖屏播放态折叠）时，面板高度常驻为满行程高度（`bounds.height`），
-        // 拖拽首帧、120Hz 滑动全程及静置均零尺寸变更，彻底消除 `UITableView`/`LazyVStack` 同步建行掉帧。
         let effectiveOffset: CGFloat =
             configuration.isCompactStacked && configuration.maxTravel > 0.5
             ? configuration.maxTravel : (isSheetHeightPinnedToMaxTravel ? configuration.maxTravel : outerOffset)
@@ -894,8 +826,6 @@ import SwiftUI
 
 struct VideoDetailShellContentView: View {
     @MainActor final class State: ObservableObject {
-        /// 内容顶部留白 = 播放器最大（expanded）高度。仅在旋转/比例变化时更新，
-        /// 滚动时不变（滚动只改播放器实际高度或覆盖裁剪位置，不动内容区）。
         @Published var topInset: CGFloat = 0
         @Published var bottomInset: CGFloat = 0
         @Published var scrollAdjustment: VideoDetailScrollAdjustment?
@@ -931,44 +861,24 @@ struct VideoDetailShellContentView: View {
     let onSelectionWillChange: (VideoDetailContentTab) -> Void
     let onScrollOffsetChange: (VideoDetailContentTab, CGFloat) -> Void
     let onScrollPhaseChange: (VideoDetailContentTab, ScrollPhase) -> Void
-    var body: some View {
-        let _ = updateGate.revision
-        VideoDetailShellContentBody(
-            viewModel: viewModel, runtimeSettings: runtimeSettings, state: state, layoutWidth: layoutWidth,
-            placesTopInsetInScrollContent: placesTopInsetInScrollContent,
-            standardHorizontalInset: standardHorizontalInset,
-            interactiveMinimumPlayerHeight: interactiveMinimumPlayerHeight, contentRevision: updateGate.revision,
-            selectedContentTab: $selectedContentTab, onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-            onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
-            onOpenCommentComposer: onOpenCommentComposer, onReply: onReply, onReplyInThread: onReplyInThread,
-            openVideoOwnerRoute: openVideoOwnerRoute, onSelectedTabChange: onSelectedTabChange,
-            onSelectionWillChange: onSelectionWillChange, onScrollOffsetChange: onScrollOffsetChange,
-            onScrollPhaseChange: onScrollPhaseChange)
+    private var allowsContentTap: Bool {
+        !state.suppressesInteractiveContentActions && state.contentTapGuard.shouldAllowContentTap()
     }
-}
-
-private struct VideoDetailShellContentBody: View {
-    let viewModel: VideoDetailViewModel
-    @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
-    @ObservedObject var state: VideoDetailShellContentView.State
-    let layoutWidth: CGFloat
-    let placesTopInsetInScrollContent: Bool
-    let standardHorizontalInset, interactiveMinimumPlayerHeight: CGFloat
-    let contentRevision: Int
-    @Binding var selectedContentTab: VideoDetailContentTab
-    let onShowNetworkDiagnostics: () -> Void
-    let onShowFavoriteFolders: () -> Void
-    let onShowCoinPicker: () -> Void
-    let onOpenCommentComposer: (Comment?) -> Void
-    let onReply: (Comment) -> Void
-    let onReplyInThread: ((Comment, Comment) -> Void)?
-    let openVideoOwnerRoute: ((VideoOwner) -> Void)?
-    let onSelectedTabChange: (VideoDetailContentTab) -> Void
-    let onSelectionWillChange: (VideoDetailContentTab) -> Void
-    let onScrollOffsetChange: (VideoDetailContentTab, CGFloat) -> Void
-    let onScrollPhaseChange: (VideoDetailContentTab, ScrollPhase) -> Void
     var body: some View {
+        let contentRevision = updateGate.revision
         let contentActionsSuppressed = state.suppressesInteractiveContentActions
+        let guardedReply: (Comment) -> Void = { comment in
+            guard allowsContentTap else { return }
+            onReply(comment)
+        }
+        let guardedReplyInThread: (Comment, Comment) -> Void = { rootComment, targetReply in
+            guard allowsContentTap else { return }
+            if let onReplyInThread { onReplyInThread(rootComment, targetReply) } else { onReply(rootComment) }
+        }
+        let guardedOpenRootComposer: () -> Void = {
+            guard allowsContentTap else { return }
+            onOpenCommentComposer(nil)
+        }
         VideoDetailNativeContentTabView(
             selection: $selectedContentTab, layoutWidth: layoutWidth, topInset: state.topInset,
             standardHorizontalInset: standardHorizontalInset, bottomInset: state.bottomInset,
@@ -993,67 +903,716 @@ private struct VideoDetailShellContentBody: View {
                 let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
                 return AnyView(
                     VideoDetailCommentsUIKitPage(
-                        viewModel: viewModel,
-                        onReply: { comment in
-                            guard !state.suppressesInteractiveContentActions,
-                                state.contentTapGuard.shouldAllowContentTap()
-                            else { return }
-                            onReply(comment)
-                        },
-                        onReplyInThread: { rootComment, targetReply in
-                            guard !state.suppressesInteractiveContentActions,
-                                state.contentTapGuard.shouldAllowContentTap()
-                            else { return }
-                            if let onReplyInThread {
-                                onReplyInThread(rootComment, targetReply)
-                            } else { onReply(rootComment) }
-                        }, onComposeReply: { comment in onOpenCommentComposer(comment) },
-                        onOpenCommentComposer: {
-                            guard !state.suppressesInteractiveContentActions,
-                                state.contentTapGuard.shouldAllowContentTap()
-                            else { return }
-                            onOpenCommentComposer(nil)
-                        }, context: pageContext
-                    )// 评论页绕过了 `VideoDetailContentPage`，点赞所需的 target 环境
-                    // 需要在这里补上，否则行内点赞按钮会退化成不可点的角标。
-                        .commentLikeTarget(
-                            oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type,
-                            referer: bvid.isEmpty
-                                ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
-                        ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
-                            \.commentModerationContext, viewModel.makeCommentModerationContext()
-                        ).environment(\.commentActionCoordinator, viewModel.commentActionCoordinator))
+                        viewModel: viewModel, onReply: guardedReply, onReplyInThread: guardedReplyInThread,
+                        onComposeReply: { onOpenCommentComposer($0) }, onOpenCommentComposer: guardedOpenRootComposer,
+                        context: pageContext
+                    ).commentLikeTarget(
+                        oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type,
+                        referer: bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+                    ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
+                        \.commentModerationContext, viewModel.makeCommentModerationContext()
+                    ).environment(\.commentActionCoordinator, viewModel.commentActionCoordinator))
             },
             content: { tab, mountsSecondaryContent in
                 VideoDetailContentPage(
                     viewModel: viewModel, layoutWidth: layoutWidth, tab: tab,
                     mountsSecondaryContent: mountsSecondaryContent, runtimeSettings: runtimeSettings.snapshot,
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
-                    onShowCoinPicker: onShowCoinPicker,
-                    onReply: { comment in
-                        guard !state.suppressesInteractiveContentActions, state.contentTapGuard.shouldAllowContentTap()
-                        else { return }
-                        onReply(comment)
-                    },
-                    onReplyInThread: { rootComment, targetReply in
-                        guard !state.suppressesInteractiveContentActions, state.contentTapGuard.shouldAllowContentTap()
-                        else { return }
-                        if let onReplyInThread {
-                            onReplyInThread(rootComment, targetReply)
-                        } else { onReply(rootComment) }
-                    }, showsSummary: false, onComposeReply: { onOpenCommentComposer($0) },
-                    onOpenCommentComposer: {
-                        guard !state.suppressesInteractiveContentActions, state.contentTapGuard.shouldAllowContentTap()
-                        else { return }
-                        onOpenCommentComposer(nil)
-                    })
+                    onShowCoinPicker: onShowCoinPicker, onReply: guardedReply, onReplyInThread: guardedReplyInThread,
+                    showsSummary: false, onComposeReply: { onOpenCommentComposer($0) },
+                    onOpenCommentComposer: guardedOpenRootComposer)
             }
-        ).allowsHitTesting(!contentActionsSuppressed).environment(
-            \.shouldAllowVideoRouteTap,
-            { !state.suppressesInteractiveContentActions && state.contentTapGuard.shouldAllowContentTap() }
-        ).environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute).environment(
-            \.commentContentOwnerMID, viewModel.detail.owner?.mid
-        ).onChange(of: selectedContentTab) { _, tab in onSelectedTabChange(tab) }.background(
-            VideoDetailTheme.background)
+        ).allowsHitTesting(!contentActionsSuppressed).environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
+            .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute).environment(
+                \.commentContentOwnerMID, viewModel.detail.owner?.mid
+            ).onChange(of: selectedContentTab) { _, tab in onSelectedTabChange(tab) }.background(
+                VideoDetailTheme.background)
+    }
+}
+
+struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.navigationHistoryContext) private var navigationHistory
+    @Environment(\.videoDetailUsesTransparentNavigationBar) private var usesTransparentNavigationBar
+    let seedVideo: VideoItem
+    let viewModel: VideoDetailViewModel
+    let runtimeSettings: VideoDetailRuntimeSettingsStore
+    @Binding var selectedContentTab: VideoDetailContentTab
+    @Binding var sheetRoute: VideoDetailSheetRoute?
+    @Binding var hidesSystemChrome: Bool
+    @Binding var hidesBottomToolbarForInlineOverlay: Bool
+    @Binding var usesAdaptiveStatusBarStyle: Bool
+    @Binding var isPausedCollapsedToolbarVisible: Bool
+    @Binding var isShowingDanmakuSettings: Bool
+    @Binding var isShowingFavoriteFolders: Bool
+    @Binding var isShowingCoinPicker: Bool
+    @Binding var isShowingNetworkDiagnostics: Bool
+    let collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge
+    let splitColumnOverlay: VideoDetailSplitColumnOverlayController
+    let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
+    let onOpenCommentComposer: (Comment?) -> Void
+    let onOpenDanmakuComposer: () -> Void
+    let onNavigateBack: () -> Void
+    func makeUIViewController(context: Context) -> VideoDetailRotationBridgeViewController {
+        runtimeSettings.bind(dependencies.libraryStore)
+        let systemChromeVisibility = $hidesSystemChrome
+        let inlineOverlayBottomToolbarHidden = $hidesBottomToolbarForInlineOverlay
+        let adaptiveStatusBarStyle = $usesAdaptiveStatusBarStyle
+        let pausedCollapsedToolbarVisible = $isPausedCollapsedToolbarVisible
+        func syncAsync(_ binding: Binding<Bool>, _ value: Bool) {
+            DispatchQueue.main.async { if binding.wrappedValue != value { binding.wrappedValue = value } }
+        }
+        let controller = VideoDetailRotationBridgeViewController(
+            initialVideo: seedVideo, viewModel: viewModel, runtimeSettings: runtimeSettings, dependencies: dependencies,
+            openVideoOwnerRoute: openVideoOwnerRoute, selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute,
+            splitColumnOverlay: splitColumnOverlay, submitReply: submitReply,
+            onShowNetworkDiagnostics: { isShowingNetworkDiagnostics = true },
+            onShowFavoriteFolders: { isShowingFavoriteFolders = true },
+            onShowCoinPicker: { isShowingCoinPicker = true }, onOpenCommentComposer: onOpenCommentComposer,
+            onOpenDanmakuComposer: onOpenDanmakuComposer, onShowDanmakuSettings: { isShowingDanmakuSettings = true },
+            onPresentPlayerMoreControls: { playerViewModel, onDismiss in
+                guard sheetRoute == nil else {
+                    onDismiss()
+                    return
+                }
+                sheetRoute = .moreControls(
+                    VideoDetailMoreControlsSheetPresentation(playerViewModel: playerViewModel, onDismiss: onDismiss))
+            },
+            onDismissPlayerMoreControls: {
+                guard case .some(.moreControls(let presentation)) = sheetRoute else { return }
+                presentation.finish()
+                sheetRoute = nil
+            },
+            onReply: { comment in
+                guard sheetRoute == nil else { return }
+                sheetRoute = .commentThread(
+                    VideoDetailCommentThreadSheetPresentation(rootComment: comment, secondaryID: nil))
+            },
+            onReplyInThread: { rootComment, targetReply in
+                guard sheetRoute == nil else { return }
+                sheetRoute = .commentThread(
+                    VideoDetailCommentThreadSheetPresentation(
+                        rootComment: rootComment, secondaryID: targetReply.id, targetReply: targetReply,
+                        opensDialogDirectly: VideoDetailCommentReplyDialogEligibility.canShowDialog(
+                            for: targetReply, rootComment: rootComment)))
+            }, onSystemChromeVisibilityChange: { systemChromeVisibility.wrappedValue = $0 },
+            onInlineOverlayBottomToolbarHiddenChange: { syncAsync(inlineOverlayBottomToolbarHidden, $0) },
+            onStatusBarCoveredBySheetChange: { syncAsync(adaptiveStatusBarStyle, $0) },
+            onPausedCollapsedToolbarVisibilityChange: { syncAsync(pausedCollapsedToolbarVisible, $0) },
+            collapsedHeaderBridge: collapsedHeaderBridge, usesTransparentNavigationBar: usesTransparentNavigationBar,
+            onNavigateBack: onNavigateBack)
+        controller.updateNavigationHistory(navigationHistory)
+        return controller
+    }
+    func updateUIViewController(_ controller: VideoDetailRotationBridgeViewController, context _: Context) {
+        controller.updateNavigateBackAction(onNavigateBack)
+        controller.updateSelectedContentTab($selectedContentTab)
+        controller.updateSheetRoute($sheetRoute)
+        controller.scheduleNavigationHistoryUpdate(navigationHistory)
+    }
+    static func dismantleUIViewController(
+        _ uiViewController: VideoDetailRotationBridgeViewController, coordinator _: Void
+    ) { uiViewController.prepareForDismantle() }
+}
+
+struct VideoDetailToolbarSegmentedPickerView: View {
+    static let toolbarWidth: CGFloat = 180
+    @Binding var selection: VideoDetailContentTab
+    var body: some View {
+        Picker("内容", selection: $selection) {
+            Text("简介").tag(VideoDetailContentTab.detail)
+            Text("评论").tag(VideoDetailContentTab.comments)
+        }.pickerStyle(.segmented).frame(width: Self.toolbarWidth).accessibilityIdentifier("video.detail.toolbar-picker")
+    }
+}
+
+struct VideoDetailVerticalToolbarTabButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let tab: VideoDetailContentTab
+    let isSelected: Bool
+    let action: () -> Void
+    private var symbolName: String { tab == .detail ? "info.circle" : "text.bubble" }
+    private var symbolFontSize: CGFloat { tab == .detail ? 18 : 16 }
+    private var accessibilityID: String {
+        tab == .detail ? "video.detail.toolbar-picker.detail" : "video.detail.toolbar-picker.comments"
+    }
+    var body: some View {
+        Button {
+            if reduceMotion { action() } else { withAnimation(.easeInOut(duration: 0.2)) { action() } }
+        } label: {
+            Image(systemName: symbolName).font(.system(size: symbolFontSize, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.72)).frame(width: 38, height: 38)
+                .background { Circle().fill(Color.primary.opacity(isSelected ? 0.11 : 0)) }
+        }.tint(.primary).accessibilityLabel(tab.title).accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier(accessibilityID)
+    }
+}
+
+struct VideoDetailSplitColumnBottomToolbar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var selectionNamespace
+    let navigationHistory: NavigationHistoryContext?
+    let onNavigateBack: () -> Void
+    @Binding var selection: VideoDetailContentTab
+    let onOpenDanmakuComposer: (() -> Void)?
+    var body: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                if let navigationHistory {
+                    VideoDetailHistoryBackMenu(
+                        history: navigationHistory, onBack: onNavigateBack, circularControlSize: 44
+                    ).glassEffect(.regular.interactive(), in: .circle)
+                } else {
+                    Button(action: onNavigateBack) {
+                        Image(systemName: "chevron.backward").font(.system(size: 17, weight: .medium)).frame(
+                            width: 44, height: 44
+                        ).contentShape(Circle())
+                    }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("返回")
+                        .accessibilityIdentifier("video.detail.history-back").glassEffect(
+                            .regular.interactive(), in: .circle)
+                }
+                Spacer(minLength: 8)
+                segmentedControl
+                Spacer(minLength: 8)
+                if let onOpenDanmakuComposer {
+                    Button(action: onOpenDanmakuComposer) {
+                        Image("DanmakuCompose").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("发弹幕")
+                        .accessibilityIdentifier("video.detail.toolbar-danmaku").glassEffect(
+                            .regular.interactive(), in: .circle)
+                } else {
+                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+                }
+            }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+        }
+    }
+    private var segmentedControl: some View {
+        HStack(spacing: 0) {
+            ForEach(VideoDetailContentTab.allCases) { tab in
+                let isSelected = selection == tab
+                let segmentTitle = tab == .detail ? "简介" : "评论"
+                Button {
+                    guard selection != tab else { return }
+                    if reduceMotion {
+                        selection = tab
+                    } else {
+                        withAnimation(.snappy(duration: 0.24, extraBounce: 0)) { selection = tab }
+                    }
+                } label: {
+                    Text(segmentTitle).font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.75)).frame(
+                            maxWidth: .infinity, maxHeight: .infinity
+                        ).background {
+                            if isSelected {
+                                Capsule().fill(Color.primary.opacity(0.11)).matchedGeometryEffect(
+                                    id: "video.detail.split.segment.thumb", in: selectionNamespace)
+                            }
+                        }.contentShape(Capsule())
+                }.buttonStyle(.plain).accessibilityLabel(segmentTitle).accessibilityAddTraits(
+                    isSelected ? .isSelected : [])
+            }
+        }.padding(4).frame(width: VideoDetailToolbarSegmentedPickerView.toolbarWidth, height: 44).glassEffect(
+            .regular.interactive(), in: .capsule
+        ).accessibilityElement(children: .contain).accessibilityIdentifier("video.detail.toolbar-picker")
+    }
+}
+
+struct VideoDetailSplitSelectionSheetPayload: Identifiable {
+    let id = UUID()
+    let sectionTitle: String
+    let items: [VideoDetailCompactSelectionItem]
+    let selectItem: (VideoDetailCompactSelectionItem) -> Void
+}
+
+struct VideoDetailSplitCommentDialogPayload: Identifiable {
+    let id = UUID()
+    let rootComment, focusReply: Comment
+    let store: VideoDetailCommentThreadRenderStore
+    let loadDialog: (Comment, Comment) async -> Void
+    let reloadDialog: (Comment, Comment) async -> Void
+    let loadMoreDialog: (Comment, Comment) async -> Void
+    var composerExtras: RichCommentComposerExtras? = nil
+    let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
+    var submitReplyWithMetadata:
+        (
+            (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws
+                -> Void
+        )? = nil
+}
+
+struct VideoDetailSplitInlineComposerPayload {
+    let ownerID: ObjectIdentifier
+    let targetID: String
+    let content: AnyView
+    let onDismiss: () -> Void
+}
+
+struct VideoDetailSplitUtilitySheetPayload: Identifiable {
+    let id: UUID
+    let content: AnyView
+    let onDismiss: () -> Void
+    init(id: UUID = UUID(), content: AnyView, onDismiss: @escaping () -> Void) {
+        self.id = id
+        self.content = content
+        self.onDismiss = onDismiss
+    }
+}
+
+@MainActor final class VideoDetailSplitColumnOverlayController: ObservableObject {
+    @Published var isSplitColumnMode = false
+    @Published var selectionSheet: VideoDetailSplitSelectionSheetPayload?
+    @Published var commentDialogSheet: VideoDetailSplitCommentDialogPayload?
+    @Published var utilitySheet: VideoDetailSplitUtilitySheetPayload?
+    @Published var inlineComposer: VideoDetailSplitInlineComposerPayload?
+    private(set) var stackedBelowPlayerSheetMaxHeight: CGFloat?
+    var hasActiveOverlay: Bool {
+        selectionSheet != nil || commentDialogSheet != nil || utilitySheet != nil || inlineComposer != nil
+    }
+    func updateStackedBelowPlayerSheetMaxHeight(_ height: CGFloat?) { stackedBelowPlayerSheetMaxHeight = height }
+    func setSplitColumnMode(_ active: Bool) {
+        guard isSplitColumnMode != active else { return }
+        isSplitColumnMode = active
+        if !active { dismissAll() }
+    }
+    func presentInlineComposer(
+        ownerID: ObjectIdentifier, targetID: String, content: AnyView, onDismiss: @escaping () -> Void
+    ) {
+        inlineComposer = VideoDetailSplitInlineComposerPayload(
+            ownerID: ownerID, targetID: targetID, content: content, onDismiss: onDismiss)
+    }
+    func dismissInlineComposerIfOwned(by ownerID: ObjectIdentifier) {
+        guard inlineComposer?.ownerID == ownerID else { return }
+        inlineComposer = nil
+    }
+    func dismissAll() {
+        selectionSheet = nil
+        commentDialogSheet = nil
+        if let utility = utilitySheet {
+            utilitySheet = nil
+            utility.onDismiss()
+        }
+        if let composer = inlineComposer {
+            inlineComposer = nil
+            composer.onDismiss()
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var videoDetailSplitColumnOverlay: VideoDetailSplitColumnOverlayController? = nil
+    @Entry var videoDetailSplitSheetDismiss: (() -> Void)? = nil
+}
+
+@MainActor final class VideoDetailSplitColumnSheetContainerController: UIViewController {
+    private let overlay: VideoDetailSplitColumnOverlayController
+    private let viewModel: VideoDetailViewModel
+    private let dependencies: AppDependencies
+    private let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
+    private let onDismissCommentThreadRoute: () -> Void
+    private var cancellables = Set<AnyCancellable>()
+    private var selectionSheetPresenter, commentThreadPresenter, commentDialogPresenter: SplitLiquidGlassSheetPresenter?
+    private var utilitySheetPresenter: SplitLiquidGlassSheetPresenter?
+    private var inlineComposerHost: UIHostingController<AnyView>?
+    private var activeSelectionID, activeCommentThreadID, activeCommentDialogID, activeUtilitySheetID: UUID?
+    private var activeInlineComposerTargetID: String?
+    private var currentCommentThreadPresentation: VideoDetailCommentThreadSheetPresentation?
+    private var currentSheetHeightFraction: CGFloat = 0.94
+    private var lastReportedOverlayVisible = false
+    var onOverlayVisibilityChange: ((Bool) -> Void)?
+    private var allPresenters: [SplitLiquidGlassSheetPresenter?] {
+        [selectionSheetPresenter, commentThreadPresenter, commentDialogPresenter, utilitySheetPresenter]
+    }
+    var hasVisibleOverlay: Bool { allPresenters.contains { $0 != nil } || inlineComposerHost != nil }
+    private func notifyOverlayVisibilityIfNeeded() {
+        let visible = hasVisibleOverlay
+        viewIfLoaded?.isUserInteractionEnabled = visible
+        guard visible != lastReportedOverlayVisible else { return }
+        lastReportedOverlayVisible = visible
+        onOverlayVisibilityChange?(visible)
+    }
+    init(
+        overlay: VideoDetailSplitColumnOverlayController, viewModel: VideoDetailViewModel,
+        dependencies: AppDependencies,
+        submitReply: @escaping (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void,
+        onDismissCommentThreadRoute: @escaping () -> Void
+    ) {
+        self.overlay = overlay
+        self.viewModel = viewModel
+        self.dependencies = dependencies
+        self.submitReply = submitReply
+        self.onDismissCommentThreadRoute = onDismissCommentThreadRoute
+        super.init(nibName: nil, bundle: nil)
+    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func loadView() {
+        let passthroughView = PassthroughSplitOverlayView()
+        passthroughView.backgroundColor = .clear
+        passthroughView.clipsToBounds = true
+        passthroughView.isUserInteractionEnabled = false
+        view = passthroughView
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        bindOverlayState()
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bounds = view.bounds
+        for presenter in allPresenters { presenter?.layout(in: bounds) }
+        inlineComposerHost?.view.frame = bounds
+    }
+    func updateGeometry(frame: CGRect, isSplitActive: Bool, sheetHeightFraction: CGFloat = 0.94) {
+        let fractionChanged = abs(currentSheetHeightFraction - sheetHeightFraction) > 0.005
+        currentSheetHeightFraction = sheetHeightFraction
+        if view.frame != frame || fractionChanged {
+            view.frame = frame
+            for presenter in allPresenters { presenter?.updateHeightFraction(sheetHeightFraction) }
+            view.setNeedsLayout()
+        }
+        view.isHidden = !isSplitActive
+        overlay.setSplitColumnMode(isSplitActive)
+        syncCommentThreadIfNeeded()
+    }
+    func updateCommentThreadPresentation(_ presentation: VideoDetailCommentThreadSheetPresentation?) {
+        currentCommentThreadPresentation = presentation
+        syncCommentThreadIfNeeded()
+    }
+    private func bindOverlayState() {
+        overlay.$selectionSheet.receive(on: RunLoop.main).sink { [weak self] in self?.syncSelectionSheet($0) }.store(
+            in: &cancellables)
+        overlay.$commentDialogSheet.receive(on: RunLoop.main).sink { [weak self] in self?.syncCommentDialog($0) }.store(
+            in: &cancellables)
+        overlay.$utilitySheet.receive(on: RunLoop.main).sink { [weak self] in self?.syncUtilitySheet($0) }.store(
+            in: &cancellables)
+        overlay.$inlineComposer.receive(on: RunLoop.main).sink { [weak self] in self?.syncInlineComposer($0) }.store(
+            in: &cancellables)
+        overlay.$isSplitColumnMode.receive(on: RunLoop.main).sink { [weak self] _ in self?.syncCommentThreadIfNeeded() }
+            .store(in: &cancellables)
+    }
+    private var videoReferer: String {
+        let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        return bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+    }
+    private func wrappedEnvironment<V: View>(_ content: V, onDismiss: @escaping () -> Void) -> AnyView {
+        AnyView(
+            content.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environmentObject(
+                dependencies.sessionStore
+            ).environment(\.appThemeTintColor, dependencies.libraryStore.appTintColor).environment(
+                \.commentBodyCollapseLineLimit, dependencies.libraryStore.commentBodyCollapseLineLimit
+            ).environment(
+                \.commentInlineReplyExpandThreshold, dependencies.libraryStore.commentInlineReplyExpandThreshold
+            ).environment(\.videoDetailSplitColumnOverlay, overlay).environment(
+                \.videoDetailSplitSheetDismiss, onDismiss
+            ).environment(\.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset)
+                .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid).commentLikeTarget(
+                    oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: videoReferer
+                ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
+                    \.commentModerationContext, viewModel.makeCommentModerationContext()
+                ).softTopScrollEdgeContainer())
+    }
+    private func syncSheetPresenter(
+        id: UUID?, activeID: inout UUID?, presenter: inout SplitLiquidGlassSheetPresenter?,
+        build: () -> (root: AnyView, onDismiss: () -> Void)
+    ) {
+        guard overlay.isSplitColumnMode, let id else {
+            activeID = nil
+            presenter?.dismiss(animated: true)
+            presenter = nil
+            notifyOverlayVisibilityIfNeeded()
+            return
+        }
+        guard id != activeID else { return }
+        activeID = id
+        presenter?.dismiss(animated: false)
+        let built = build()
+        let nextPresenter = SplitLiquidGlassSheetPresenter(
+            parent: self, rootView: built.root, heightFraction: currentSheetHeightFraction,
+            extendsContentUnderGrabber: true, onDismissRequest: built.onDismiss)
+        presenter = nextPresenter
+        nextPresenter.present(in: view, animated: true)
+        reorderOverlayLayers()
+    }
+    private func syncSelectionSheet(_ payload: VideoDetailSplitSelectionSheetPayload?) {
+        syncSheetPresenter(id: payload?.id, activeID: &activeSelectionID, presenter: &selectionSheetPresenter) {
+            let onDismiss: () -> Void = { [weak self] in self?.overlay.selectionSheet = nil }
+            let root = wrappedEnvironment(
+                VideoDetailCompactSelectionSheet(
+                    sectionTitle: payload!.sectionTitle, items: payload!.items, selectItem: payload!.selectItem),
+                onDismiss: onDismiss)
+            return (root, onDismiss)
+        }
+    }
+    private func syncCommentThreadIfNeeded() {
+        let presentation = currentCommentThreadPresentation
+        syncSheetPresenter(id: presentation?.id, activeID: &activeCommentThreadID, presenter: &commentThreadPresenter) {
+            let presentation = presentation!
+            let onDismiss: () -> Void = { [weak self] in
+                guard let self else { return }
+                self.overlay.commentDialogSheet = nil
+                self.viewModel.clearDeepLinkCommentThreadAnchor()
+                self.onDismissCommentThreadRoute()
+            }
+            let submitWithMetadata:
+                (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata)
+                    async throws -> Void = { [weak viewModel] target, message, pictures, metadata in
+                        guard let viewModel else { throw CancellationError() }
+                        try await viewModel.submitCommentDraft(
+                            target: target, message: message, pictures: pictures, metadata: metadata)
+                    }
+            let inner = wrappedEnvironment(
+                viewModel.makeCommentRepliesSheet(
+                    presentation: presentation, submitReply: submitReply, submitReplyWithMetadata: submitWithMetadata),
+                onDismiss: onDismiss)
+            return (inner, onDismiss)
+        }
+    }
+    private func syncCommentDialog(_ payload: VideoDetailSplitCommentDialogPayload?) {
+        syncSheetPresenter(id: payload?.id, activeID: &activeCommentDialogID, presenter: &commentDialogPresenter) {
+            let payload = payload!
+            let onDismiss: () -> Void = { [weak self] in self?.overlay.commentDialogSheet = nil }
+            let root = wrappedEnvironment(
+                CommentDialogSheet(
+                    rootComment: payload.rootComment, focusReply: payload.focusReply, store: payload.store,
+                    loadDialog: payload.loadDialog, reloadDialog: payload.reloadDialog,
+                    loadMoreDialog: payload.loadMoreDialog,
+                    composerExtras: payload.composerExtras ?? viewModel.makeRichCommentComposerExtras(),
+                    submitReply: payload.submitReply, submitReplyWithMetadata: payload.submitReplyWithMetadata),
+                onDismiss: onDismiss)
+            return (root, onDismiss)
+        }
+    }
+    private func syncUtilitySheet(_ payload: VideoDetailSplitUtilitySheetPayload?) {
+        syncSheetPresenter(id: payload?.id, activeID: &activeUtilitySheetID, presenter: &utilitySheetPresenter) {
+            let payload = payload!
+            let onDismiss: () -> Void = { [weak self] in
+                guard let self else { return }
+                let current = self.overlay.utilitySheet
+                self.overlay.utilitySheet = nil
+                current?.onDismiss()
+            }
+            return (wrappedEnvironment(payload.content, onDismiss: onDismiss), onDismiss)
+        }
+    }
+    private func syncInlineComposer(_ payload: VideoDetailSplitInlineComposerPayload?) {
+        guard overlay.isSplitColumnMode, let payload else {
+            activeInlineComposerTargetID = nil
+            removeInlineComposerHost()
+            return
+        }
+        let wrapped = wrappedEnvironment(payload.content, onDismiss: payload.onDismiss)
+        if let existing = inlineComposerHost, activeInlineComposerTargetID == payload.targetID {
+            existing.rootView = wrapped
+            reorderOverlayLayers()
+            return
+        }
+        removeInlineComposerHost()
+        activeInlineComposerTargetID = payload.targetID
+        let host = UIHostingController(rootView: wrapped)
+        host.view.backgroundColor = .clear
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addChild(host)
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        inlineComposerHost = host
+        reorderOverlayLayers()
+    }
+    private func removeInlineComposerHost() {
+        guard let host = inlineComposerHost else { return }
+        inlineComposerHost = nil
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+        notifyOverlayVisibilityIfNeeded()
+    }
+    private func reorderOverlayLayers() {
+        for presenter in allPresenters {
+            if let container = presenter?.containerView { view.bringSubviewToFront(container) }
+        }
+        if let composerView = inlineComposerHost?.view { view.bringSubviewToFront(composerView) }
+        notifyOverlayVisibilityIfNeeded()
+    }
+}
+
+private final class PassthroughSplitOverlayView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.01, !subviews.isEmpty else { return nil }
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
+nonisolated enum VideoDetailSplitSheetHeaderMetrics {
+    static let grabberAreaHeight: CGFloat = 22
+    static let standardHostingTopOffset: CGFloat = 18
+    static let floatingHeaderTopPadding: CGFloat = 22
+    static let floatingHeaderBottomPadding: CGFloat = 8
+    static let floatingHeaderHorizontalPadding: CGFloat = 14
+}
+
+@MainActor private final class SplitLiquidGlassSheetPresenter: NSObject, UIGestureRecognizerDelegate {
+    private weak var parent: UIViewController?
+    private var heightFraction: CGFloat
+    private let extendsContentUnderGrabber: Bool
+    private let onDismissRequest: () -> Void
+    let containerView = UIView()
+    private let backdropView = UIView()
+    private let shadowWrapperView = UIView()
+    private let glassView: UIVisualEffectView
+    private let grabberHandleView = UIView()
+    private let grabberPillView = UIView()
+    private let hostingController: UIHostingController<AnyView>
+    private var activeAnimator: UIViewPropertyAnimator?
+    private var isDismissing = false
+    private var cardHeight: CGFloat = 320
+    init(
+        parent: UIViewController, rootView: AnyView, heightFraction: CGFloat, extendsContentUnderGrabber: Bool = false,
+        onDismissRequest: @escaping () -> Void
+    ) {
+        self.parent = parent
+        self.heightFraction = heightFraction
+        self.extendsContentUnderGrabber = extendsContentUnderGrabber
+        self.onDismissRequest = onDismissRequest
+        self.hostingController = UIHostingController(rootView: rootView)
+        let glassEffect = UIGlassEffect(style: .regular)
+        glassEffect.isInteractive = false
+        self.glassView = UIVisualEffectView(effect: glassEffect)
+        super.init()
+        configureViews()
+    }
+    private func configureViews() {
+        containerView.backgroundColor = .clear
+        containerView.accessibilityIdentifier = "video.detail.splitSheet"
+        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.24)
+        backdropView.alpha = 0
+        backdropView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleBackdropTap)))
+        containerView.addSubview(backdropView)
+        shadowWrapperView.backgroundColor = .clear
+        shadowWrapperView.layer.shadowColor = UIColor.black.cgColor
+        shadowWrapperView.layer.shadowOpacity = 0.20
+        shadowWrapperView.layer.shadowRadius = 22
+        shadowWrapperView.layer.shadowOffset = CGSize(width: 0, height: -4)
+        containerView.addSubview(shadowWrapperView)
+        glassView.clipsToBounds = true
+        glassView.layer.cornerRadius = 28
+        glassView.layer.cornerCurve = .continuous
+        glassView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        shadowWrapperView.addSubview(glassView)
+        hostingController.view.backgroundColor = .clear
+        hostingController.safeAreaRegions = []
+        glassView.contentView.addSubview(hostingController.view)
+        grabberHandleView.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
+        grabberHandleView.addGestureRecognizer(pan)
+        glassView.contentView.addSubview(grabberHandleView)
+        grabberPillView.backgroundColor = UIColor.label.withAlphaComponent(0.26)
+        grabberPillView.layer.cornerRadius = 2.5
+        grabberPillView.isUserInteractionEnabled = false
+        grabberHandleView.addSubview(grabberPillView)
+    }
+    func present(in hostView: UIView, animated: Bool) {
+        guard let parent else { return }
+        parent.addChild(hostingController)
+        containerView.frame = hostView.bounds
+        hostView.addSubview(containerView)
+        hostingController.didMove(toParent: parent)
+        layout(in: hostView.bounds)
+        if animated {
+            shadowWrapperView.transform = CGAffineTransform(translationX: 0, y: cardHeight + 24)
+            backdropView.alpha = 0
+            let animator = UIViewPropertyAnimator(duration: 0.36, dampingRatio: 0.88) { [weak self] in
+                guard let self else { return }
+                self.shadowWrapperView.transform = .identity
+                self.backdropView.alpha = 1
+            }
+            activeAnimator = animator
+            animator.startAnimation()
+        } else {
+            shadowWrapperView.transform = .identity
+            backdropView.alpha = 1
+        }
+    }
+    func updateHeightFraction(_ fraction: CGFloat) { heightFraction = fraction }
+    func layout(in bounds: CGRect) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        containerView.frame = bounds
+        let topMargin: CGFloat = heightFraction >= 0.99 ? 0 : 12
+        let maxAvailable = max(bounds.height - topMargin, 0)
+        let targetHeight = (bounds.height * heightFraction).rounded()
+        cardHeight = min(maxAvailable, max(min(220, maxAvailable), targetHeight))
+        let topY = max(0, bounds.height - cardHeight)
+        backdropView.frame = bounds
+        let previousTransform = shadowWrapperView.transform
+        shadowWrapperView.transform = .identity
+        shadowWrapperView.frame = CGRect(x: 0, y: topY, width: bounds.width, height: cardHeight)
+        glassView.frame = shadowWrapperView.bounds
+        grabberHandleView.frame = CGRect(
+            x: 0, y: 0, width: bounds.width, height: VideoDetailSplitSheetHeaderMetrics.grabberAreaHeight)
+        grabberPillView.frame = CGRect(x: (bounds.width - 36) * 0.5, y: 8, width: 36, height: 5)
+        let hostingTopY: CGFloat =
+            extendsContentUnderGrabber ? 0 : VideoDetailSplitSheetHeaderMetrics.standardHostingTopOffset
+        hostingController.view.frame = CGRect(
+            x: 0, y: hostingTopY, width: bounds.width, height: max(0, cardHeight - hostingTopY))
+        shadowWrapperView.transform = previousTransform
+    }
+    func dismiss(animated: Bool) {
+        guard !isDismissing else { return }
+        isDismissing = true
+        for v in [containerView, backdropView, shadowWrapperView, glassView] { v.isUserInteractionEnabled = false }
+        activeAnimator?.stopAnimation(true)
+        activeAnimator = nil
+        let container = containerView
+        let host = hostingController
+        let shadowWrapper = shadowWrapperView
+        let backdrop = backdropView
+        let teardown: () -> Void = {
+            host.willMove(toParent: nil)
+            container.removeFromSuperview()
+            host.removeFromParent()
+        }
+        guard animated else {
+            teardown()
+            return
+        }
+        let targetOffset = cardHeight + 32
+        UIView.animate(
+            withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: 0,
+            options: [.beginFromCurrentState, .allowUserInteraction]
+        ) {
+            shadowWrapper.transform = CGAffineTransform(translationX: 0, y: targetOffset)
+            backdrop.alpha = 0
+        } completion: { _ in
+            teardown()
+        }
+    }
+    @objc private func handleBackdropTap() { onDismissRequest() }
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        let translationY = max(0, gesture.translation(in: containerView).y)
+        let velocityY = gesture.velocity(in: containerView).y
+        switch gesture.state {
+        case .began:
+            activeAnimator?.stopAnimation(true)
+            activeAnimator = nil
+        case .changed:
+            shadowWrapperView.transform = CGAffineTransform(translationX: 0, y: translationY)
+            let progress = min(1, translationY / max(cardHeight, 1))
+            backdropView.alpha = max(0.15, 1 - progress * 0.85)
+        case .ended, .cancelled:
+            if translationY > 96 || velocityY > 650 {
+                onDismissRequest()
+            } else {
+                let animator = UIViewPropertyAnimator(duration: 0.28, dampingRatio: 0.86) { [weak self] in
+                    guard let self else { return }
+                    self.shadowWrapperView.transform = .identity
+                    self.backdropView.alpha = 1
+                }
+                activeAnimator = animator
+                animator.startAnimation()
+            }
+        default: break
+        }
     }
 }

@@ -1,4 +1,68 @@
+import Foundation
 import SwiftUI
+
+nonisolated enum HomePageSelection: Equatable {
+    case feed(HomeFeedMode)
+    case live
+    static var menuOrder: [Self] { HomeFeedMode.allCases.map(Self.feed) + [.live] }
+    var title: String {
+        switch self {
+        case .feed(let mode): mode.title
+        case .live: "直播"
+        }
+    }
+}
+
+nonisolated enum HomeFeedMode: String, CaseIterable, Hashable, Identifiable, Sendable {
+    case recommend, popular
+    var id: String { rawValue }
+    var title: String { self == .recommend ? "推荐" : "热门" }
+    var systemImage: String { self == .recommend ? "wand.and.stars.inverse" : "chart.line.uptrend.xyaxis" }
+    func requiresRefreshAfterSwitch(from previousMode: HomeFeedMode, restoredContent: Bool) -> Bool {
+        !(previousMode == .popular && self == .recommend && restoredContent)
+    }
+}
+
+struct HomeFeedLaunchConfiguration {
+    let autoOpenDetail: Bool
+    let startVideo: VideoItem?
+    let onVideoSelect: ((VideoItem) -> Void)?
+}
+
+@MainActor final class HomeFeedModeSwitcher {
+    private var switchTask: Task<Void, Never>?
+    var didAutoOpenDetail = false
+    func switchMode(
+        _ mode: HomeFeedMode, viewModel: HomeViewModel, scrollActions: HomeFeedScrollActions,
+        nativeRefreshActionStore: HomeNativeRefreshActionStore
+    ) {
+        guard viewModel.mode != mode else { return }
+        switchTask?.cancel()
+        scrollActions.requestScrollToTop(animated: false)
+        let nativeRefreshAction = nativeRefreshActionStore.action
+        switchTask = Task { @MainActor in await viewModel.switchMode(mode, using: nativeRefreshAction) }
+    }
+    func openDetail(for video: VideoItem, onVideoSelect: ((VideoItem) -> Void)?, appendDetailPath: (VideoItem) -> Void)
+    { if let onVideoSelect { onVideoSelect(video) } else { appendDetailPath(video) } }
+    func openFirstDetailIfNeeded(
+        launch: HomeFeedLaunchConfiguration, detailPathIsEmpty: Bool, videos: [VideoItem],
+        appendDetailPath: (VideoItem) -> Void
+    ) {
+        guard launch.autoOpenDetail, !didAutoOpenDetail, detailPathIsEmpty,
+            let video = launch.startVideo ?? videos.first
+        else { return }
+        didAutoOpenDetail = true
+        openDetail(for: video, onVideoSelect: launch.onVideoSelect, appendDetailPath: appendDetailPath)
+    }
+    deinit { switchTask?.cancel() }
+}
+
+@MainActor struct HomeFeedScreenActionStore {
+    let preload = HomeFeedPreloadActions()
+    let mode = HomeFeedModeSwitcher()
+    let scroll = HomeFeedScrollActions()
+    let nativeRefresh = HomeNativeRefreshActionStore()
+}
 
 struct HomeView: View {
     @Environment(\.homeTopBarActions) private var topBarActions
@@ -51,5 +115,159 @@ struct HomeView: View {
         actionStore.mode.switchMode(
             mode, viewModel: viewModel, scrollActions: actionStore.scroll,
             nativeRefreshActionStore: actionStore.nativeRefresh)
+    }
+}
+
+struct HomeFeedScreenContent: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
+    @StateObject private var runtimeSettings = HomeRuntimeSettingsStore()
+    @ObservedObject var viewModel: HomeViewModel
+    @Binding var detailPath: NavigationPath
+    let actionStore: HomeFeedScreenActionStore
+    let launchConfiguration: HomeFeedLaunchConfiguration
+    @State private var viewportState = HomeFeedViewportState()
+    private var effectiveLayout: HomeFeedLayout {
+        let base = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            runtimeSettings.homeFeedLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
+        guard !restrictsHomeFeedLayoutToAdaptiveGrid, dynamicTypeSize.isAccessibilitySize else { return base }
+        switch base {
+        case .doubleColumn, .borderedDoubleColumn: return .singleColumn
+        case .singleColumn, .borderedSingleColumn: return base
+        }
+    }
+    private var preloadContext: HomeFeedPreloadContext {
+        let store = dependencies.libraryStore
+        return HomeFeedPreloadContext(
+            api: dependencies.api, preferredQuality: store.effectivePreferredVideoQuality,
+            cdnPreference: store.effectivePlaybackCDNPreference)
+    }
+    private var contentActions: HomeFeedContentActions {
+        let context = preloadContext
+        return HomeFeedContentActions(
+            onVideoSelect: launchConfiguration.onVideoSelect,
+            onVideoTap: { video in
+                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                viewModel.recordRecommendClick(video)
+                actionStore.mode.openDetail(
+                    for: video, onVideoSelect: launchConfiguration.onVideoSelect,
+                    appendDetailPath: { detailPath.append($0) })
+            }, onVideoPress: { video in actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context) },
+            onCardAppear: { video, index in
+                viewModel.recordRecommendExposure(video, index: index)
+                viewModel.scheduleImageLookahead(visibleIndex: index)
+                actionStore.preload.recordVisibleCard(video, index: index, context: context)
+            }, onCardDisappear: { video in actionStore.preload.recordCardDisappearance(video) },
+            onLoadMore: { video in await viewModel.loadMoreIfNeeded(current: video) },
+            onRefreshFromLastSeenMarker: { actionStore.scroll.requestProgrammaticRefresh() },
+            recommendationFeedback: HomeRecommendationFeedbackPolicy.isAvailable(mode: viewModel.mode)
+                ? HomeRecommendationFeedbackActions(
+                    canSubmit: viewModel.canSubmitRecommendationFeedback,
+                    canSynchronizeBlock: viewModel.canSynchronizeRecommendationBlock,
+                    isBusy: viewModel.isSubmittingRecommendationFeedback,
+                    submit: viewModel.performRecommendationFeedback, block: viewModel.blockRecommendationUP) : nil)
+    }
+    var body: some View {
+        let layout = effectiveLayout
+        let metrics = viewportState.layoutMetrics(for: layout, horizontalSizeClass: horizontalSizeClass)
+        let prefetchProfile = HomeFeedCoverPrefetchProfile.make(
+            layout: layout, metrics: metrics, displayScale: displayScale)
+        HomeFeedScrollView(
+            viewModel: viewModel, viewportState: $viewportState, scrollActions: actionStore.scroll,
+            nativeRefreshActionStore: actionStore.nativeRefresh, layout: layout
+        ) {
+            HomeFeedContentSection(
+                metrics: metrics, cells: viewModel.videoCells, lastSeenMarkerIndex: viewModel.lastSeenMarkerIndex,
+                isLoadingMore: viewModel.state.isLoading && !viewModel.isRefreshing && !viewModel.isUserRefreshing,
+                actions: contentActions, viewportHeight: viewportState.viewportHeight)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: prefetchProfile.cacheIdentity) {
+            viewModel.updateImagePrefetchProfile(prefetchProfile)
+        }.background(layout.homeFeedBackground).overlay(alignment: .top) { topBannerOverlay }.task {
+            runtimeSettings.bind(dependencies.libraryStore)
+            await viewModel.loadInitial()
+            actionStore.mode.openFirstDetailIfNeeded(
+                launch: launchConfiguration, detailPathIsEmpty: detailPath.isEmpty, videos: viewModel.videos,
+                appendDetailPath: { detailPath.append($0) })
+        }.onChange(of: viewModel.videos.first?.id) { _, _ in
+            actionStore.mode.openFirstDetailIfNeeded(
+                launch: launchConfiguration, detailPathIsEmpty: detailPath.isEmpty, videos: viewModel.videos,
+                appendDetailPath: { detailPath.append($0) })
+        }.navigationBarTitleDisplayMode(.inline).onAppear {
+            StageOneBaselineMetricsStore.shared.markHomeFirstInteractive()
+        }
+    }
+    private var topBannerOverlay: some View {
+        Group {
+            if let notice = viewModel.recommendationFeedbackNotice {
+                HomeRecommendationFeedbackNoticeView(
+                    notice: notice, isUndoing: viewModel.isSubmittingRecommendationFeedback,
+                    onUndo: viewModel.canUndoRecommendationFeedback
+                        ? { Task { await viewModel.undoLastRecommendationFeedback() } } : nil
+                ).transition(.move(edge: .top).combined(with: .opacity)).accessibilityIdentifier(
+                    "home.recommendation.feedbackMessage")
+            } else if viewModel.pendingColdStartFreshCount > 0 {
+                Button {
+                    viewModel.applyPendingColdStartFreshVideos()
+                    actionStore.scroll.requestScrollToTop(animated: true)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up").font(.caption.weight(.bold))
+                        Text("有 \(viewModel.pendingColdStartFreshCount) 条新推荐").font(.subheadline.weight(.semibold))
+                    }.foregroundStyle(.primary).padding(.horizontal, 14).padding(.vertical, 9).glassEffect(
+                        .regular.interactive(), in: Capsule())
+                }.buttonStyle(.plain).padding(.top, 10).transition(.move(edge: .top).combined(with: .opacity))
+                    .accessibilityIdentifier("home.coldStart.freshFeedBanner")
+            }
+        }.animation(.smooth(duration: 0.24), value: viewModel.recommendationFeedbackNotice).animation(
+            .smooth(duration: 0.24), value: viewModel.pendingColdStartFreshCount > 0
+        ).task(id: viewModel.recommendationFeedbackNotice) {
+            guard viewModel.recommendationFeedbackNotice != nil else { return }
+            let delaySeconds = viewModel.canUndoRecommendationFeedback ? 4 : 3
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            if !Task.isCancelled { viewModel.clearRecommendationFeedbackNotice() }
+        }
+    }
+}
+
+enum HomeRecommendationFeedbackNotice: Equatable {
+    case success(String)
+    case failure(String)
+    var message: String {
+        switch self {
+        case .success(let message), .failure(let message): message
+        }
+    }
+}
+
+struct HomeRecommendationFeedbackNoticeView: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let notice: HomeRecommendationFeedbackNotice
+    var isUndoing = false
+    var onUndo: (() -> Void)? = nil
+    var body: some View {
+        Group {
+            switch notice {
+            case .success(let message):
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").font(.subheadline.weight(.semibold)).foregroundStyle(
+                        appTintColor)
+                    Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    if let onUndo {
+                        Divider().frame(height: 14)
+                        Button(action: onUndo) {
+                            Text("撤销").font(.subheadline.weight(.semibold)).foregroundStyle(appTintColor)
+                        }.buttonStyle(.plain).disabled(isUndoing).accessibilityIdentifier("home.recommendation.undo")
+                    }
+                }.padding(.horizontal, 14).padding(.vertical, 9).glassEffect(.regular.interactive(), in: Capsule())
+                    .accessibilityElement(children: .contain).accessibilityLabel(message)
+            case .failure(let message):
+                VideoDetailNoticeLabel(message: message, systemImage: "info.circle").padding(.horizontal, 14).padding(
+                    .vertical, 9
+                ).glassEffect(.regular, in: Capsule()).allowsHitTesting(false)
+            }
+        }.padding(.top, 10).padding(.horizontal, 16)
     }
 }

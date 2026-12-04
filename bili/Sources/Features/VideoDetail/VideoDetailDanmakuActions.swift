@@ -1,13 +1,16 @@
 import Foundation
+import SwiftUI
+import UIKit
+
+struct DanmakuScheduleKey: Equatable {
+    let cid, segmentIndex: Int
+    let includesPreviousSegment: Bool
+}
 
 extension VideoDetailViewModel {
     func scheduleDanmakuLoadIfNeeded(force: Bool = false) {
         guard !isPlaybackInvalidatedForNavigation else { return }
-        guard let cid = selectedCID else {
-            resetDanmakuLoad(clearItems: true)
-            return
-        }
-        guard isDanmakuEnabled else {
+        guard let cid = selectedCID, isDanmakuEnabled else {
             resetDanmakuLoad(clearItems: true)
             return
         }
@@ -38,6 +41,907 @@ extension VideoDetailViewModel {
             else { return }
             let currentPlaybackTime = self.stablePlayerViewModel?.currentTime ?? playbackTime
             self.scheduleDanmakuSegments(cid: cid, around: currentPlaybackTime, force: false, generation: generation)
+        }
+    }
+    func loadFullDanmakuFallback(cid: Int, generation: Int) async {
+        guard danmakuLoadGeneration == generation else { return }
+        didFallbackToFullDanmakuLoad = true
+        danmakuSegmentTasks.values.forEach { $0.cancel() }
+        danmakuSegmentTasks.removeAll()
+        loadingDanmakuSegments.removeAll()
+        loadedDanmakuSegments.removeAll()
+        danmakuSegmentItems.removeAll()
+        danmakuTask?.cancel()
+        let fallbackGeneration = advanceDanmakuLoadGeneration()
+        danmakuState = .loading
+        danmakuTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { self.clearFullDanmakuTaskIfCurrent(generation: fallbackGeneration) }
+            do {
+                let items = try await self.api.fetchDanmaku(cid: cid)
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid,
+                    self.isDanmakuEnabled, self.danmakuLoadGeneration == fallbackGeneration
+                else { return }
+                self.updateDanmakuItems(self.sortedDanmakuItems(items))
+                self.danmakuState = .loaded
+            } catch {
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid,
+                    self.danmakuLoadGeneration == fallbackGeneration
+                else { return }
+                self.updateDanmakuItems([])
+                self.danmakuState = .failed(error.localizedDescription)
+            }
+        }
+    }
+    func refreshDanmakuItemsFromSegments() { updateDanmakuItems(Self.mergedDanmakuItems(from: danmakuSegmentItems)) }
+    nonisolated static func mergedDanmakuItems(from segmentsByIndex: [Int: [DanmakuItem]]) -> [DanmakuItem] {
+        var seen = Set<String>()
+        var merged = [DanmakuItem]()
+        let segments = segmentsByIndex.keys.sorted()
+        let totalItemCount = segments.reduce(0) { count, segment in count + (segmentsByIndex[segment]?.count ?? 0) }
+        merged.reserveCapacity(totalItemCount)
+        var previousItem: DanmakuItem?
+        var isAlreadySorted = true
+        for segment in segments {
+            for item in segmentsByIndex[segment] ?? [] where seen.insert(item.id).inserted {
+                if let previousItem,
+                    item.time < previousItem.time || (item.time == previousItem.time && item.id < previousItem.id)
+                {
+                    isAlreadySorted = false
+                }
+                merged.append(item)
+                previousItem = item
+            }
+        }
+        return isAlreadySorted ? merged : sortedDanmakuItems(merged)
+    }
+    func updateDanmakuItems(_ items: [DanmakuItem]) {
+        danmakuItems = items
+        danmakuItemsRevision &+= 1
+        syncDanmakuRenderStore()
+    }
+    nonisolated static func sortedDanmakuItems(_ items: [DanmakuItem]) -> [DanmakuItem] {
+        items.sorted { lhs, rhs in
+            if lhs.time != rhs.time { return lhs.time < rhs.time }
+            return lhs.id < rhs.id
+        }
+    }
+    func sortedDanmakuItems(_ items: [DanmakuItem]) -> [DanmakuItem] { Self.sortedDanmakuItems(items) }
+    static let danmakuSendCooldownSeconds: TimeInterval = 5
+    func danmakuDraft(for cid: Int?) -> String {
+        guard let cid else { return "" }
+        return danmakuDraftsByCID[cid] ?? ""
+    }
+    func updateDanmakuDraft(_ text: String, for cid: Int?) {
+        guard let cid else { return }
+        if text.isEmpty { danmakuDraftsByCID.removeValue(forKey: cid) } else { danmakuDraftsByCID[cid] = text }
+    }
+    func remainingDanmakuCooldownSeconds(now: Date = Date()) -> Int {
+        guard let lastSentAt = lastDanmakuSentAt else { return 0 }
+        let elapsed = now.timeIntervalSince(lastSentAt)
+        guard elapsed >= 0, elapsed < Self.danmakuSendCooldownSeconds else { return 0 }
+        return Int(ceil(Self.danmakuSendCooldownSeconds - elapsed))
+    }
+    @discardableResult func sendVideoDanmaku(
+        message: String, progressMilliseconds: Int, style: DanmakuSendStylePreference
+    ) async throws -> DanmakuItem {
+        guard let cid = selectedCID, cid > 0, !detail.bvid.isEmpty else { throw BiliAPIError.missingPayload }
+        guard !isDanmakuClosedByOwner else { throw BiliAPIError.api(code: 36_704, message: "UP 主已关闭弹幕") }
+        let remainingCooldown = remainingDanmakuCooldownSeconds()
+        if remainingCooldown > 0 {
+            throw BiliAPIError.api(code: 36_703, message: "发送弹幕过于频繁，请 \(remainingCooldown) 秒后再试")
+        }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedStyle = style.normalized
+        libraryStore.setDanmakuSendStyle(normalizedStyle)
+        let request = DanmakuPostRequest(
+            cid: cid, bvid: detail.bvid, message: trimmed, progressMilliseconds: progressMilliseconds,
+            mode: normalizedStyle.mode, fontSize: normalizedStyle.fontSize, colorRGB: normalizedStyle.colorRGB,
+            isVIPColorful: normalizedStyle.isVIPColorful)
+        let response = try await api.sendVideoDanmaku(request)
+        lastDanmakuSentAt = Date()
+        danmakuDraftsByCID.removeValue(forKey: cid)
+        if !isDanmakuEnabled {
+            isDanmakuEnabled = true
+            libraryStore.setDanmakuEnabled(true)
+        }
+        let presentationTime = max(0, Double(progressMilliseconds) / 1_000)
+        let sentItem = DanmakuItem(
+            id: "\(cid)-self-\(response.resolvedIdentifier)", time: presentationTime,
+            mode: normalizedStyle.mode.rawValue, fontSize: Double(normalizedStyle.fontSize.rawValue),
+            color: normalizedStyle.isVIPColorful
+                ? DanmakuSendStylePreference.defaultColorRGB : normalizedStyle.colorRGB,
+            colorful: normalizedStyle.isVIPColorful ? DanmakuItem.vipGradualColorType : 0, text: trimmed,
+            isSelfSent: true)
+        insertSelfSentDanmaku(sentItem, cid: cid)
+        return sentItem
+    }
+    func insertSelfSentDanmaku(_ item: DanmakuItem, cid: Int) {
+        let segmentIndex = danmakuSegmentIndex(for: item.time)
+        var existingSegment = danmakuSegmentItems[segmentIndex] ?? []
+        if !existingSegment.contains(where: { $0.id == item.id }) {
+            existingSegment.append(item)
+            danmakuSegmentItems[segmentIndex] = sortedDanmakuItems(existingSegment)
+        }
+        if didFallbackToFullDanmakuLoad {
+            var merged = danmakuItems
+            if !merged.contains(where: { $0.id == item.id }) {
+                merged.append(item)
+                updateDanmakuItems(sortedDanmakuItems(merged))
+            }
+        } else {
+            refreshDanmakuItemsFromSegments()
+        }
+        if danmakuState == .idle { danmakuState = .loaded }
+        let fallbackCache = didFallbackToFullDanmakuLoad
+        Task(priority: .utility) {
+            await DanmakuResourceCache.shared.appendDanmaku(
+                item, for: cid, segmentIndex: fallbackCache ? 0 : segmentIndex)
+        }
+    }
+    func loadDanmakuSegment(cid: Int, segmentIndex: Int, generation: Int) {
+        guard danmakuLoadGeneration == generation else { return }
+        loadingDanmakuSegments.insert(segmentIndex)
+        let task = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { self.clearDanmakuSegmentTaskIfCurrent(segmentIndex: segmentIndex, generation: generation) }
+            do {
+                let result = try await self.api.fetchDanmakuSegmentWithState(cid: cid, segmentIndex: segmentIndex)
+                guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation) else {
+                    return
+                }
+                let sortedSegment = await Task.detached(priority: .utility) {
+                    VideoDetailViewModel.sortedDanmakuItems(result.items)
+                }.value
+                guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation) else {
+                    return
+                }
+                if result.isClosedByOwner { self.isDanmakuClosedByOwner = true }
+                let selfSent = (self.danmakuSegmentItems[segmentIndex] ?? []).filter(\.isSelfSent)
+                self.danmakuSegmentItems[segmentIndex] =
+                    selfSent.isEmpty ? sortedSegment : Self.sortedDanmakuItems(sortedSegment + selfSent)
+                self.loadedDanmakuSegments.insert(segmentIndex)
+                self.refreshDanmakuItemsFromSegments()
+                self.danmakuState = .loaded
+            } catch {
+                guard self.canApplyDanmakuSegment(cid: cid, segmentIndex: segmentIndex, generation: generation) else {
+                    return
+                }
+                if segmentIndex == 1, self.danmakuItems.isEmpty, !self.didFallbackToFullDanmakuLoad {
+                    await self.loadFullDanmakuFallback(cid: cid, generation: generation)
+                } else if self.loadedDanmakuSegments.isEmpty, self.danmakuItems.isEmpty,
+                    self.danmakuSegmentTasks.count <= 1
+                {
+                    self.danmakuState = .failed(error.localizedDescription)
+                }
+            }
+        }
+        danmakuSegmentTasks[segmentIndex] = task
+    }
+    private func canApplyDanmakuSegment(cid: Int, segmentIndex: Int, generation: Int) -> Bool {
+        guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation, selectedCID == cid, isDanmakuEnabled,
+            !didFallbackToFullDanmakuLoad, danmakuLoadGeneration == generation
+        else { return false }
+        guard let currentSegment = lastDanmakuScheduleKey?.segmentIndex else { return true }
+        return retainedDanmakuSegmentRange(around: currentSegment).contains(segmentIndex)
+    }
+    func danmakuSegmentsToLoad(around playbackTime: TimeInterval) -> [Int] {
+        let current = danmakuSegmentIndex(for: playbackTime)
+        var segments = [current]
+        guard !isDanmakuUnderPlaybackLoad else { return boundedDanmakuSegments(segments) }
+        if !shouldThrottleDanmakuSegmentPrefetch { segments.append(current + 1) }
+        let offset = playbackTime - TimeInterval(current - 1) * Self.danmakuSegmentDuration
+        if current > 1, offset < 18, !shouldThrottleDanmakuSegmentPrefetch { segments.insert(current - 1, at: 0) }
+        return boundedDanmakuSegments(segments)
+    }
+    var shouldThrottleDanmakuSegmentPrefetch: Bool {
+        isDanmakuUnderPlaybackLoad || PlaybackEnvironment.current.shouldPreferConservativePlayback
+            || effectiveDanmakuSettings.loadFactor < 0.72
+    }
+    func boundedDanmakuSegments(_ segments: [Int]) -> [Int] {
+        var bounded = Array(Set(segments.filter { $0 >= 1 })).sorted()
+        if let maxSegment = maxDanmakuSegmentIndex { bounded = bounded.filter { $0 <= maxSegment } }
+        return bounded
+    }
+    func trimRetainedDanmakuSegments(around segmentIndex: Int) {
+        guard !danmakuSegmentItems.isEmpty else { return }
+        let retainedRange = retainedDanmakuSegmentRange(around: segmentIndex)
+        let removableSegments = danmakuSegmentItems.keys.filter { !retainedRange.contains($0) }
+        guard !removableSegments.isEmpty else { return }
+        removableSegments.forEach { danmakuSegmentItems[$0] = nil }
+        loadedDanmakuSegments.subtract(removableSegments)
+        refreshDanmakuItemsFromSegments()
+    }
+    func retainedDanmakuSegmentRange(around segmentIndex: Int) -> ClosedRange<Int> {
+        isDanmakuUnderPlaybackLoad
+            ? max(1, segmentIndex - 1)...(segmentIndex + 1) : max(1, segmentIndex - 2)...(segmentIndex + 3)
+    }
+    func danmakuSegmentIndex(for playbackTime: TimeInterval) -> Int {
+        max(1, Int(max(0, playbackTime) / Self.danmakuSegmentDuration) + 1)
+    }
+    func danmakuScheduleKey(cid: Int, playbackTime: TimeInterval, segmentIndex: Int) -> DanmakuScheduleKey {
+        let segmentStart = TimeInterval(segmentIndex - 1) * Self.danmakuSegmentDuration
+        let secondsIntoSegment = max(0, playbackTime - segmentStart)
+        let isNearPreviousBoundary = segmentIndex > 1 && secondsIntoSegment < 18
+        return DanmakuScheduleKey(cid: cid, segmentIndex: segmentIndex, includesPreviousSegment: isNearPreviousBoundary)
+    }
+    var maxDanmakuSegmentIndex: Int? {
+        guard let duration = detail.duration, duration > 0 else { return nil }
+        return max(1, Int(ceil(Double(duration) / Self.danmakuSegmentDuration)))
+    }
+    func toggleDanmaku() {
+        isDanmakuEnabled.toggle()
+        libraryStore.setDanmakuEnabled(isDanmakuEnabled)
+        if isDanmakuEnabled, danmakuItems.isEmpty {
+            scheduleDanmakuLoadIfNeeded()
+        } else if !isDanmakuEnabled {
+            resetDanmakuLoad(clearItems: false)
+        }
+    }
+    func updateDanmakuSettings(_ settings: DanmakuSettings) {
+        let normalizedSettings = settings.normalized
+        danmakuSettings = normalizedSettings
+        libraryStore.setDanmakuSettings(normalizedSettings)
+    }
+    var effectiveDanmakuSettings: DanmakuSettings {
+        var settings = danmakuSettings
+        settings.loadFactor = 1.0
+        return settings.normalized
+    }
+    func scheduleDanmakuSegments(cid: Int, around playbackTime: TimeInterval, force: Bool, generation: Int? = nil) {
+        if force { resetDanmakuLoad(clearItems: true) }
+        let loadGeneration = generation ?? danmakuLoadGeneration
+        guard danmakuLoadGeneration == loadGeneration else { return }
+        guard !didFallbackToFullDanmakuLoad else { return }
+        let currentSegment = danmakuSegmentIndex(for: playbackTime)
+        let scheduleKey = danmakuScheduleKey(cid: cid, playbackTime: playbackTime, segmentIndex: currentSegment)
+        guard force || scheduleKey != lastDanmakuScheduleKey else {
+            if danmakuSegmentTasks.isEmpty, danmakuState.isLoading { danmakuState = .loaded }
+            return
+        }
+        lastDanmakuScheduleKey = scheduleKey
+        trimRetainedDanmakuSegments(around: currentSegment)
+        let segments = danmakuSegmentsToLoad(around: playbackTime).filter { segment in
+            !loadedDanmakuSegments.contains(segment) && !loadingDanmakuSegments.contains(segment)
+                && danmakuSegmentTasks[segment] == nil
+        }
+        guard !segments.isEmpty else {
+            if danmakuSegmentTasks.isEmpty, danmakuState.isLoading { danmakuState = .loaded }
+            return
+        }
+        if danmakuItems.isEmpty { danmakuState = .loading }
+        for segment in segments { loadDanmakuSegment(cid: cid, segmentIndex: segment, generation: loadGeneration) }
+    }
+    func resetDanmakuLoad(clearItems: Bool) {
+        danmakuStartupLoadTask?.cancel()
+        danmakuStartupLoadTask = nil
+        danmakuStartupLoadToken = nil
+        danmakuTask?.cancel()
+        danmakuTask = nil
+        danmakuSegmentTasks.values.forEach { $0.cancel() }
+        danmakuSegmentTasks.removeAll()
+        advanceDanmakuLoadGeneration()
+        loadedDanmakuSegments.removeAll()
+        loadingDanmakuSegments.removeAll()
+        danmakuSegmentItems.removeAll()
+        didFallbackToFullDanmakuLoad = false
+        lastDanmakuScheduleKey = nil
+        isDanmakuUnderPlaybackLoad = false
+        if clearItems {
+            isDanmakuClosedByOwner = false
+            updateDanmakuItems([])
+        }
+        danmakuState = .idle
+    }
+    @discardableResult func advanceDanmakuLoadGeneration() -> Int {
+        danmakuLoadGeneration += 1
+        return danmakuLoadGeneration
+    }
+    func clearFullDanmakuTaskIfCurrent(generation: Int) {
+        guard danmakuLoadGeneration == generation else { return }
+        danmakuTask = nil
+    }
+    func clearDanmakuSegmentTaskIfCurrent(segmentIndex: Int, generation: Int) {
+        guard danmakuLoadGeneration == generation else { return }
+        loadingDanmakuSegments.remove(segmentIndex)
+        danmakuSegmentTasks[segmentIndex] = nil
+        if danmakuSegmentTasks.isEmpty, danmakuTask == nil, danmakuState.isLoading { danmakuState = .loaded }
+    }
+}
+
+struct VideoDetailDanmakuComposerTarget: Identifiable, Equatable {
+    let cid: Int
+    let bvid: String
+    let progressMilliseconds: Int
+    let wasPlayingBeforeOpen: Bool
+    var id: String { "\(bvid)-\(cid)-\(progressMilliseconds)" }
+}
+
+private final class VideoDetailDanmakuComposerHostViewController: UIHostingController<AnyView> {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if let window = viewIfLoaded?.window { return AppOrientationLock.resolvedSupportedOrientations(for: window) }
+        return presentingViewController?.supportedInterfaceOrientations ?? AppOrientationLock.supportedOrientations
+    }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
+        presentingViewController?.preferredInterfaceOrientationForPresentation
+            ?? super.preferredInterfaceOrientationForPresentation
+    }
+    override var shouldAutorotate: Bool { presentingViewController?.shouldAutorotate ?? true }
+}
+
+struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
+    @Environment(\.colorScheme) private var inheritedColorScheme
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
+    @Binding var target: VideoDetailDanmakuComposerTarget?
+    @Binding var style: DanmakuSendStylePreference
+    let initialDraft: String
+    let isVIPAccount, isLoggedIn: Bool
+    let horizontalPadding: CGFloat
+    let onDraftChange: (String) -> Void
+    let onSubmit: (String, DanmakuSendStylePreference) async throws -> Void
+    let onDismiss: (VideoDetailDanmakuComposerTarget, Bool) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIViewController(context: Context) -> PresenterViewController {
+        let controller = PresenterViewController()
+        controller.view.backgroundColor = .clear
+        controller.view.isOpaque = false
+        return controller
+    }
+    func updateUIViewController(_ controller: PresenterViewController, context: Context) {
+        context.coordinator.update(
+            target: target, colorScheme: appContentColorScheme ?? inheritedColorScheme, style: $style,
+            initialDraft: initialDraft, isVIPAccount: isVIPAccount, isLoggedIn: isLoggedIn,
+            horizontalPadding: horizontalPadding, onDraftChange: onDraftChange, onSubmit: onSubmit,
+            onDismiss: onDismiss, presenter: controller, targetBinding: $target, splitColumnOverlay: splitColumnOverlay)
+    }
+    static func dismantleUIViewController(_ uiViewController: PresenterViewController, coordinator: Coordinator) {
+        coordinator.dismantle()
+    }
+    final class PresenterViewController: UIViewController {}
+    @MainActor final class Coordinator: NSObject, UIAdaptivePresentationControllerDelegate {
+        private weak var presentedController: VideoDetailDanmakuComposerHostViewController?
+        private var activeTarget: VideoDetailDanmakuComposerTarget?
+        private var pendingPresentationTask: Task<Void, Never>?
+        private weak var activeSplitOverlay: VideoDetailSplitColumnOverlayController?
+        private var onDismissHandler: ((VideoDetailDanmakuComposerTarget, Bool) -> Void)?
+        private var didSendCurrentTarget = false
+        private func dismissPresentedController(animated: Bool, completion: (() -> Void)? = nil) -> Bool {
+            guard let host = presentedController else { return false }
+            presentedController = nil
+            guard host.presentingViewController != nil || host.isBeingPresented else { return false }
+            host.dismiss(animated: animated, completion: completion)
+            return true
+        }
+        func dismantle() {
+            activeSplitOverlay?.dismissInlineComposerIfOwned(by: ObjectIdentifier(self))
+            activeSplitOverlay = nil
+            pendingPresentationTask?.cancel()
+            pendingPresentationTask = nil
+            _ = dismissPresentedController(animated: false)
+            activeTarget = nil
+        }
+        func update(
+            target: VideoDetailDanmakuComposerTarget?, colorScheme: ColorScheme,
+            style: Binding<DanmakuSendStylePreference>, initialDraft: String, isVIPAccount: Bool, isLoggedIn: Bool,
+            horizontalPadding: CGFloat, onDraftChange: @escaping (String) -> Void,
+            onSubmit: @escaping (String, DanmakuSendStylePreference) async throws -> Void,
+            onDismiss: @escaping (VideoDetailDanmakuComposerTarget, Bool) -> Void, presenter: UIViewController,
+            targetBinding: Binding<VideoDetailDanmakuComposerTarget?>,
+            splitColumnOverlay: VideoDetailSplitColumnOverlayController?
+        ) {
+            onDismissHandler = onDismiss
+            let ownerID = ObjectIdentifier(self)
+            guard let target else {
+                pendingPresentationTask?.cancel()
+                pendingPresentationTask = nil
+                if let overlay = splitColumnOverlay ?? activeSplitOverlay {
+                    DispatchQueue.main.async { overlay.dismissInlineComposerIfOwned(by: ownerID) }
+                }
+                activeSplitOverlay = nil
+                let (dismissedTarget, didSend) = (activeTarget, didSendCurrentTarget)
+                activeTarget = nil
+                didSendCurrentTarget = false
+                let notifyDismiss = { if let dismissedTarget { onDismiss(dismissedTarget, didSend) } }
+                if !dismissPresentedController(animated: true, completion: notifyDismiss) { notifyDismiss() }
+                return
+            }
+            if activeTarget?.id != target.id {
+                activeTarget = target
+                didSendCurrentTarget = false
+            }
+            let closeComposer: (Bool) -> Void = { [weak self] didSend in
+                if didSend { self?.didSendCurrentTarget = true }
+                targetBinding.wrappedValue = nil
+            }
+            let rootView = AnyView(
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.24).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {
+                        closeComposer(false)
+                    }
+                    VideoDetailDanmakuComposerView(
+                        initialDraft: initialDraft, style: style, isVIPAccount: isVIPAccount, isLoggedIn: isLoggedIn,
+                        horizontalPadding: horizontalPadding, onDraftChange: onDraftChange, onSubmit: onSubmit,
+                        onClose: closeComposer)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).environment(
+                    \.colorScheme, colorScheme
+                ).environment(\.appContentColorScheme, colorScheme).preferredColorScheme(colorScheme))
+            if let splitColumnOverlay, splitColumnOverlay.isSplitColumnMode {
+                _ = dismissPresentedController(animated: false)
+                activeSplitOverlay = splitColumnOverlay
+                let targetID = "danmaku-\(target.id)"
+                DispatchQueue.main.async {
+                    splitColumnOverlay.presentInlineComposer(
+                        ownerID: ownerID, targetID: targetID, content: rootView,
+                        onDismiss: { targetBinding.wrappedValue = nil })
+                }
+                return
+            }
+            if let overlay = activeSplitOverlay {
+                DispatchQueue.main.async { overlay.dismissInlineComposerIfOwned(by: ownerID) }
+                activeSplitOverlay = nil
+            }
+            if let presentedController {
+                presentedController.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+                presentedController.rootView = rootView
+                return
+            }
+            let host = VideoDetailDanmakuComposerHostViewController(rootView: rootView)
+            host.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+            host.view.backgroundColor = .clear
+            host.view.isOpaque = false
+            host.view.alpha = 0
+            host.modalPresentationStyle = .overFullScreen
+            host.modalTransitionStyle = .crossDissolve
+            host.presentationController?.delegate = self
+            presentedController = host
+            presentWhenAvailable(host, from: presenter)
+        }
+        private func presentWhenAvailable(
+            _ host: VideoDetailDanmakuComposerHostViewController, from presenter: UIViewController
+        ) {
+            pendingPresentationTask?.cancel()
+            pendingPresentationTask = Task { @MainActor [weak self, weak presenter] in
+                guard let self else { return }
+                while !Task.isCancelled {
+                    guard let presenter, self.presentedController === host else { return }
+                    var root = presenter
+                    while let parent = root.parent { root = parent }
+                    var anchor = root
+                    while let presented = anchor.presentedViewController, !presented.isBeingDismissed {
+                        anchor = presented
+                    }
+                    if anchor.viewIfLoaded?.window != nil, anchor.transitionCoordinator == nil,
+                        !anchor.isBeingPresented, !anchor.isBeingDismissed, anchor !== host
+                    {
+                        anchor.present(host, animated: false) {
+                            UIView.animate(
+                                withDuration: 0.16, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]
+                            ) { host.view.alpha = 1 }
+                        }
+                        self.pendingPresentationTask = nil
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+        }
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            pendingPresentationTask?.cancel()
+            pendingPresentationTask = nil
+            presentedController = nil
+            if let dismissedTarget = activeTarget {
+                let didSend = didSendCurrentTarget
+                activeTarget = nil
+                didSendCurrentTarget = false
+                onDismissHandler?(dismissedTarget, didSend)
+            }
+        }
+    }
+}
+
+struct VideoDetailDanmakuComposerView: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Binding var style: DanmakuSendStylePreference
+    let isVIPAccount, isLoggedIn: Bool
+    let horizontalPadding: CGFloat
+    let onDraftChange: (String) -> Void
+    let onSubmit: (String, DanmakuSendStylePreference) async throws -> Void
+    let onClose: (Bool) -> Void
+    @State private var draftText: String
+    @State private var showsStylePanel = false
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+    @State private var isInputFocused = false
+    init(
+        initialDraft: String, style: Binding<DanmakuSendStylePreference>, isVIPAccount: Bool, isLoggedIn: Bool,
+        horizontalPadding: CGFloat, onDraftChange: @escaping (String) -> Void,
+        onSubmit: @escaping (String, DanmakuSendStylePreference) async throws -> Void, onClose: @escaping (Bool) -> Void
+    ) {
+        _draftText = State(initialValue: initialDraft)
+        _style = style
+        self.isVIPAccount = isVIPAccount
+        self.isLoggedIn = isLoggedIn
+        self.horizontalPadding = horizontalPadding
+        self.onDraftChange = onDraftChange
+        self.onSubmit = onSubmit
+        self.onClose = onClose
+    }
+    private var trimmedText: String { draftText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool { !trimmedText.isEmpty && !isSubmitting }
+    private var isCompactHeight: Bool { verticalSizeClass == .compact }
+    private var maxEditorLines: Int { isCompactHeight ? 2 : 4 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 10) {
+            if let errorMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill").font(.footnote)
+                    Text(errorMessage).font(.footnote).lineLimit(2)
+                    Spacer(minLength: 0)
+                }.foregroundStyle(.red).padding(.horizontal, 4).accessibilityIdentifier(
+                    "video.detail.danmakuComposer.error")
+            } else if !isLoggedIn {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark").font(.footnote)
+                    Text("请先登录账号后再发送弹幕").font(.footnote)
+                }.foregroundStyle(.secondary).padding(.horizontal, 4)
+            }
+            inputBar
+            if showsStylePanel {
+                Divider().opacity(0.35)
+                stylePanel.transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }.padding(isCompactHeight ? 10 : 12).frame(maxWidth: 560).biliGlassEffect(
+            interactive: true, in: .rect(cornerRadius: 24, style: .continuous)
+        ).padding(.horizontal, min(horizontalPadding, 16)).padding(.vertical, isCompactHeight ? 6 : 10).animation(
+            .snappy(duration: 0.22), value: showsStylePanel
+        ).onAppear {
+            if !isVIPAccount && style.isVIPColorful { style.isVIPColorful = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { if !showsStylePanel { isInputFocused = true } }
+        }.onChange(of: draftText) { _, nextValue in
+            if errorMessage != nil { errorMessage = nil }
+            onDraftChange(nextValue)
+        }.onChange(of: isInputFocused) { _, focused in if focused && showsStylePanel { showsStylePanel = false } }
+    }
+    private var inputBar: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Button {
+                showsStylePanel.toggle()
+                isInputFocused = !showsStylePanel
+            } label: {
+                Image(systemName: "textformat").font(.system(size: 16, weight: .semibold)).foregroundStyle(
+                    showsStylePanel ? appTintColor : .secondary
+                ).frame(width: 36, height: 36).background(
+                    (showsStylePanel ? appTintColor.opacity(0.14) : Color(uiColor: .secondarySystemFill)), in: Circle())
+            }.buttonStyle(.plain).padding(.bottom, 1).accessibilityLabel("弹幕样式").accessibilityIdentifier(
+                "video.detail.danmakuComposer.styleToggle")
+            HStack(alignment: .bottom, spacing: 6) {
+                DanmakuAutoGrowingTextView(
+                    text: $draftText, isFocused: $isInputFocused, placeholder: "发条弹幕见证当下……", maxLines: maxEditorLines,
+                    maxLength: DanmakuSendStylePreference.maxMessageLength, isEditable: !isSubmitting,
+                    onSubmit: { submitIfReady() })
+                if draftText.count >= 80 || (!draftText.isEmpty && !isSubmitting) {
+                    HStack(spacing: 4) {
+                        if draftText.count >= 80 {
+                            Text("\(draftText.count)/\(DanmakuSendStylePreference.maxMessageLength)").font(
+                                .caption2.monospacedDigit()
+                            ).foregroundStyle(
+                                draftText.count >= DanmakuSendStylePreference.maxMessageLength ? .red : .secondary
+                            ).accessibilityIdentifier("video.detail.danmakuComposer.counter")
+                        }
+                        if !draftText.isEmpty && !isSubmitting {
+                            Button {
+                                draftText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").font(.subheadline).foregroundStyle(.tertiary)
+                            }.buttonStyle(.plain).accessibilityLabel("清空弹幕内容")
+                        }
+                    }.padding(.bottom, 9)
+                }
+            }.padding(.horizontal, 12).frame(minHeight: 38).background(
+                Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+            Button {
+                submitIfReady()
+            } label: {
+                Group {
+                    if isSubmitting {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    }
+                }.frame(width: 36, height: 36).background(
+                    canSend ? appTintColor : Color(uiColor: .tertiarySystemFill), in: Circle())
+            }.buttonStyle(.plain).padding(.bottom, 1).disabled(!canSend).accessibilityLabel("发送弹幕")
+                .accessibilityIdentifier("video.detail.danmakuComposer.send")
+        }
+    }
+    private var stylePanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            styleOptionRow(label: "字号", options: DanmakuSendFontSize.allCases, selected: style.fontSize, title: \.title)
+            { style.fontSize = $0 }
+            styleOptionRow(label: "位置", options: DanmakuSendMode.allCases, selected: style.mode, title: \.title) {
+                style.mode = $0
+            }
+            HStack(alignment: .top, spacing: 12) {
+                Text("颜色").font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(
+                    width: 32, alignment: .leading
+                ).padding(.top, 6)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+                    ForEach(DanmakuSendStylePreference.presetColors, id: \.self) { rgb in
+                        swatchButton(
+                            fill: AnyShapeStyle(color(from: rgb)), innerBorderOpacity: rgb == 0xFF_FF_FF ? 0.25 : 0.12,
+                            isSelected: !style.isVIPColorful && style.colorRGB == rgb,
+                            label: String(format: "颜色 #%06X", rgb)
+                        ) {
+                            style.isVIPColorful = false
+                            style.colorRGB = rgb
+                        }
+                    }
+                    if isVIPAccount {
+                        swatchButton(
+                            fill: AnyShapeStyle(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 1.0, green: 0.42, blue: 0.62),
+                                        Color(red: 1.0, green: 0.60, blue: 0.38),
+                                        Color(red: 1.0, green: 0.82, blue: 0.40),
+                                    ], startPoint: .topLeading, endPoint: .bottomTrailing)), innerBorderOpacity: nil,
+                            isSelected: style.isVIPColorful, label: "大会员渐变彩色"
+                        ) { style.isVIPColorful = true }
+                    }
+                    ColorPicker("自定义弹幕颜色", selection: customColorBinding, supportsOpacity: false).labelsHidden().frame(
+                        width: 28, height: 28
+                    ).accessibilityLabel("自定义弹幕颜色")
+                }
+            }
+        }.padding(.top, 2).padding(.bottom, 4).accessibilityIdentifier("video.detail.danmakuComposer.stylePanel")
+    }
+    private func styleOptionRow<Option: Identifiable & Equatable>(
+        label: String, options: [Option], selected: Option, title: KeyPath<Option, String>,
+        onSelect: @escaping (Option) -> Void
+    ) -> some View {
+        HStack(spacing: 12) {
+            Text(label).font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(
+                width: 32, alignment: .leading)
+            HStack(spacing: 8) {
+                ForEach(options) { option in
+                    let isSelected = selected == option
+                    Button {
+                        onSelect(option)
+                    } label: {
+                        Text(option[keyPath: title]).font(.footnote.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? appTintColor : .primary).padding(.horizontal, 14).padding(
+                                .vertical, 6
+                            ).background(
+                                isSelected ? appTintColor.opacity(0.16) : Color(uiColor: .secondarySystemFill),
+                                in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+    private func swatchButton(
+        fill: AnyShapeStyle, innerBorderOpacity: Double?, isSelected: Bool, label: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Circle().fill(fill).overlay {
+                if let innerBorderOpacity {
+                    Circle().strokeBorder(Color.primary.opacity(innerBorderOpacity), lineWidth: 1)
+                }
+            }.padding(3).overlay(Circle().strokeBorder(isSelected ? appTintColor : .clear, lineWidth: 2)).frame(
+                width: 28, height: 28)
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+    private func color(from rgb: UInt32) -> Color {
+        Color(
+            red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255,
+            blue: Double(rgb & 0xFF) / 255)
+    }
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: { color(from: style.colorRGB) },
+            set: { nextColor in
+                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (1, 1, 1, 1)
+                UIColor(nextColor).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+                let r = UInt32(min(max(Int((red * 255).rounded()), 0), 255))
+                let g = UInt32(min(max(Int((green * 255).rounded()), 0), 255))
+                let b = UInt32(min(max(Int((blue * 255).rounded()), 0), 255))
+                style.isVIPColorful = false
+                style.colorRGB = (r << 16) | (g << 8) | b
+            })
+    }
+    private func submitIfReady() {
+        guard canSend else { return }
+        let message = trimmedText
+        let effectiveStyle =
+            isVIPAccount
+            ? style
+            : DanmakuSendStylePreference(
+                mode: style.mode, fontSize: style.fontSize, colorRGB: style.colorRGB, isVIPColorful: false)
+        errorMessage = nil
+        isSubmitting = true
+        Task { @MainActor in
+            do {
+                try await onSubmit(message, effectiveStyle)
+                isSubmitting = false
+                isInputFocused = false
+                onClose(true)
+            } catch {
+                isSubmitting = false
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+@MainActor final class DanmakuComposerTextView: UITextView {
+    static let verticalInset: CGFloat = 9
+    static let minimumControlHeight: CGFloat = 38
+    let placeholderLabel: UILabel = {
+        let label = UILabel()
+        label.font = UIFont.preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .placeholderText
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        label.isUserInteractionEnabled = false
+        label.isAccessibilityElement = false
+        return label
+    }()
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        backgroundColor = .clear
+        font = UIFont.preferredFont(forTextStyle: .subheadline)
+        adjustsFontForContentSizeCategory = true
+        textColor = .label
+        returnKeyType = .send
+        enablesReturnKeyAutomatically = true
+        isScrollEnabled = false
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = true
+        textContainerInset = UIEdgeInsets(top: Self.verticalInset, left: 0, bottom: Self.verticalInset, right: 0)
+        self.textContainer.lineFragmentPadding = 0
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+        addSubview(placeholderLabel)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let lineHeight = ceil((font ?? UIFont.preferredFont(forTextStyle: .subheadline)).lineHeight)
+        let availableWidth = max(0, bounds.width - textContainerInset.left - textContainerInset.right)
+        placeholderLabel.frame = CGRect(
+            x: textContainerInset.left, y: textContainerInset.top, width: availableWidth, height: lineHeight)
+    }
+    func updatePlaceholderVisibility() { placeholderLabel.isHidden = !(text ?? "").isEmpty || markedTextRange != nil }
+    func measuredFittingHeight(forWidth width: CGFloat, maxLines: Int) -> (height: CGFloat, exceedsLimit: Bool) {
+        let lineHeight = (font ?? UIFont.preferredFont(forTextStyle: .subheadline)).lineHeight
+        let insetsHeight = textContainerInset.top + textContainerInset.bottom
+        let minHeight = max(Self.minimumControlHeight, ceil(lineHeight + insetsHeight))
+        let maxHeight = max(minHeight, ceil(lineHeight * CGFloat(max(1, maxLines)) + insetsHeight))
+        let rawHeight = ceil(sizeThatFits(CGSize(width: max(width, 40), height: .greatestFiniteMagnitude)).height)
+        return (height: min(max(rawHeight, minHeight), maxHeight), exceedsLimit: rawHeight > maxHeight + 1)
+    }
+    func syncScrollEnabled(forWidth width: CGFloat, maxLines: Int) {
+        let widthToMeasure = width > 1 ? width : bounds.width
+        guard widthToMeasure > 1 else { return }
+        let exceeds = measuredFittingHeight(forWidth: widthToMeasure, maxLines: maxLines).exceedsLimit
+        if isScrollEnabled != exceeds {
+            isScrollEnabled = exceeds
+            if !exceeds { contentOffset = .zero }
+        }
+    }
+}
+
+struct DanmakuAutoGrowingTextView: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    let placeholder: String
+    let maxLines, maxLength: Int
+    let isEditable: Bool
+    let onSubmit: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+    func makeUIView(context: Context) -> DanmakuComposerTextView {
+        let textView = DanmakuComposerTextView()
+        textView.delegate = context.coordinator
+        textView.placeholderLabel.text = placeholder
+        textView.text = text
+        textView.isEditable = isEditable
+        textView.accessibilityLabel = placeholder
+        textView.accessibilityIdentifier = "video.detail.danmakuComposer.editor"
+        textView.updatePlaceholderVisibility()
+        return textView
+    }
+    func updateUIView(_ uiView: DanmakuComposerTextView, context: Context) {
+        context.coordinator.parent = self
+        uiView.placeholderLabel.text = placeholder
+        uiView.isEditable = isEditable
+        if uiView.markedTextRange == nil && uiView.text != text {
+            uiView.text = text
+            uiView.updatePlaceholderVisibility()
+            if text.isEmpty {
+                uiView.isScrollEnabled = false
+                uiView.contentOffset = .zero
+            } else {
+                uiView.syncScrollEnabled(forWidth: uiView.bounds.width, maxLines: maxLines)
+            }
+            uiView.invalidateIntrinsicContentSize()
+        } else {
+            uiView.updatePlaceholderVisibility()
+            uiView.syncScrollEnabled(forWidth: uiView.bounds.width, maxLines: maxLines)
+        }
+        if isFocused, !uiView.isFirstResponder, uiView.isEditable {
+            DispatchQueue.main.async {
+                if uiView.window != nil, uiView.isEditable, !uiView.isFirstResponder { uiView.becomeFirstResponder() }
+            }
+        } else if !isFocused, uiView.isFirstResponder {
+            DispatchQueue.main.async { if uiView.isFirstResponder { uiView.resignFirstResponder() } }
+        }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: DanmakuComposerTextView, context: Context) -> CGSize? {
+        let proposedWidth = proposal.width ?? uiView.bounds.width
+        let resolvedWidth = proposedWidth > 1 ? proposedWidth : 240
+        return CGSize(
+            width: resolvedWidth,
+            height: uiView.measuredFittingHeight(forWidth: resolvedWidth, maxLines: maxLines).height)
+    }
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: DanmakuAutoGrowingTextView
+        init(parent: DanmakuAutoGrowingTextView) { self.parent = parent }
+        static func sanitizedSingleLineText(_ raw: String) -> String {
+            raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+        }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !parent.isFocused { DispatchQueue.main.async { self.parent.isFocused = true } }
+        }
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if parent.isFocused { DispatchQueue.main.async { self.parent.isFocused = false } }
+        }
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String)
+            -> Bool
+        {
+            if replacement == "\n", textView.markedTextRange == nil {
+                parent.onSubmit()
+                return false
+            }
+            if textView.markedTextRange != nil { return true }
+            let containsNewline = replacement.contains("\n") || replacement.contains("\r")
+            let current = textView.text ?? ""
+            guard let swiftRange = Range(range, in: current) else { return true }
+            let sanitized = containsNewline ? Self.sanitizedSingleLineText(replacement) : replacement
+            let remainingBudget = max(
+                0, parent.maxLength - current[..<swiftRange.lowerBound].count - current[swiftRange.upperBound...].count)
+            if !containsNewline && sanitized.count <= remainingBudget { return true }
+            let clipped = String(sanitized.prefix(remainingBudget))
+            textView.text = current.replacingCharacters(in: swiftRange, with: clipped)
+            textView.selectedRange = NSRange(location: range.location + (clipped as NSString).length, length: 0)
+            syncChangedText(textView)
+            return false
+        }
+        func textViewDidChange(_ textView: UITextView) { syncChangedText(textView) }
+        private func syncChangedText(_ textView: UITextView) {
+            let composerView = textView as? DanmakuComposerTextView
+            composerView?.updatePlaceholderVisibility()
+            if textView.markedTextRange != nil {
+                composerView?.syncScrollEnabled(forWidth: textView.bounds.width, maxLines: parent.maxLines)
+                textView.invalidateIntrinsicContentSize()
+                return
+            }
+            var current = textView.text ?? ""
+            let sanitized = Self.sanitizedSingleLineText(current)
+            let limited = sanitized.count > parent.maxLength ? String(sanitized.prefix(parent.maxLength)) : sanitized
+            if limited != current {
+                let clampedLocation = min(textView.selectedRange.location, (limited as NSString).length)
+                current = limited
+                textView.text = limited
+                textView.selectedRange = NSRange(location: clampedLocation, length: 0)
+                composerView?.updatePlaceholderVisibility()
+            }
+            composerView?.syncScrollEnabled(forWidth: textView.bounds.width, maxLines: parent.maxLines)
+            textView.invalidateIntrinsicContentSize()
+            if parent.text != current { parent.text = current }
         }
     }
 }
