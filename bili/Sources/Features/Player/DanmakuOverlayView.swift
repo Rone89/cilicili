@@ -494,7 +494,7 @@ enum DanmakuFrameRatePolicy {
                 minimum: min(compactPreferred, 60), maximum: compactPreferred, preferred: compactPreferred)
         }
         let preferred = Float(basePreferred)
-        let minimum: Float = preferred >= 120 ? 80 : min(preferred, 60)
+        let minimum: Float = preferred >= 120 ? 120 : min(preferred, 60)
         return CAFrameRateRange(minimum: minimum, maximum: preferred, preferred: preferred)
     }
     static func staticFrameRateRange(

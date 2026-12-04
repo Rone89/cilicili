@@ -7098,3 +7098,18 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 412，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：补充 `isCompactInlineViewport` 断言并新增 `testPrewarmBatchCoalescingHoldsTinyFarAheadItemsUntilBatchOrLeadThreshold`、`testSharedGlyphCacheClearsOnDidEnterBackgroundNotification` 与 `testVerdictPassesZeroDanmakuHitchesWithMinorVRRStepsAndFailsMajorStalls`，运行 `DanmakuSynchronizedLayerTests`（46/46）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **52/52 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机安装（Build 413）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 413`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
 - **待真机验收**：在 `RCe2027` 上复测 Build 413 的横屏 3 分钟巡检与竖屏小窗续航/温控表现。
+
+## 2026-12-05 消除滚动弹幕微抽搐：点播单调 VSync 时钟层 + 按需 120Hz 锁定与保活（Build 416）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `9abd6b3b`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (415)`，真机安装版本 `2.0.1 (416)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **问题定位**：
+  1. **媒体时钟抖动**：点播此前使用 `AVSynchronizedLayer(playerItem:)` 将弹幕 `CABasicAnimation` 绑在音频/HLS `CMTimebase` 上，音频缓冲量子与音画同步微校准（`±2–4ms`）导致 `120Hz` 下匀速滚动文字每帧像素推进在 `~2px ↔ ~4.3px` 间微颤，出现人眼追踪可见的“微微抽搐”。
+  2. **ProMotion `80↔120↔24/30Hz` 变帧率切档**：全刷下限此前为 `80Hz` 且低密段缺乏主动 VSync 保活，帧曝光时间在 `8.3ms / 12.5ms / 35–43ms` 间切换。
+- **已实现**：
+  1. **点播锚定单调 VSync 时钟层**：在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 将 `.avPlayer` 模式的 `AVSynchronizedLayer` 替换为锚定播放状态的单调 `CALayer`（`playerClockLayer`），稳态纯按 `CACurrentMediaTime()` 匀速推进；设 `±200ms` 漂移死区（稳态零重锚定），通过 KVO（`currentItem` / `timeControlStatus` / `rate`）与通知（`AVPlayerItemTimeJumped` / `AVPlayerItemPlaybackStalled` / `willEnterForegroundNotification`）毫秒级同步暂停、倍速、缓冲与 Seek，并保留 `isSyncLayerInstalled` 对外语义一致。
+  2. **严格 `120...120Hz` + 按需滚动保活器**：在 [DanmakuOverlayView.swift](bili/Sources/Features/Player/DanmakuOverlayView.swift) 将横屏全刷滚动弹幕 `CAFrameRateRange` 收紧为 `120...120`；在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 实现按需 `CADisplayLink`（120Hz 1×1 透明保活层），仅在横屏全刷且当前确有滚动弹幕在飞时激活，空屏、暂停、降载、紧凑小窗或仅静态弹幕时立即 `isPaused = true` 零功耗。
+  3. **亚像素边缘抗锯齿与共享缓存代际防竞态**：为 `DanmakuSyncBulletLayer` 启用 `allowsEdgeAntialiasing = true` 及线性过滤；为 `DanmakuSharedTextGlyphCache` 补充 `generationLock` 代际校验与 `queue: nil` 同步退后台清理，消除后台预热回写竞态。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 415，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：更新 `scrolling120.minimum == 120` 校验并新增 `testPlayerMonotonicClockIgnoresSteadyStateJitterAndSyncsPauseRateDriftAndSeek`、`testHighRefreshVSyncPacerEngagesOnlyWhenScrollingBulletsActivelyFlyInFullRefresh`，运行 `DanmakuSynchronizedLayerTests`（48/48）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **54/54 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机安装（Build 416）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 416`，包 SHA-256 `930a13d94a016ef9a711ea767136db3e56d9e670bf6ec973844d69db87795782`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
+- **待真机验收**：请用户在 `RCe2027` 上播放 1080P+ 横屏视频并肉眼追踪滚动弹幕，确认“微微抽搐”感是否彻底消除及 3 分钟巡检结果。

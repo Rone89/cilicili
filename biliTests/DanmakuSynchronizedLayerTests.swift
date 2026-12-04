@@ -912,7 +912,7 @@ import XCTest
                 displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: true), 30)
         let scroll120 = DanmakuFrameRatePolicy.scrollingFrameRateRange(
             displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false)
-        XCTAssertEqual(scroll120.minimum, 80)
+        XCTAssertEqual(scroll120.minimum, 120)
         XCTAssertEqual(scroll120.preferred, 120)
         XCTAssertEqual(scroll120.maximum, 120)
         let scrollCompact60 = DanmakuFrameRatePolicy.scrollingFrameRateRange(
@@ -1319,6 +1319,131 @@ import XCTest
         freshView.apply(configuration: Self.configuration(items: [item], settings: settings))
         freshView.debugScheduleForTesting(at: 0.5)
         XCTAssertEqual(freshView.debugSynchronousTextRasterizationCount, 1, "退后台通知应清空全局共享字形缓存")
+    }
+    func testPlayerMonotonicClockIgnoresSteadyStateJitterAndSyncsPauseRateDriftAndSeek() throws {
+        XCTAssertTrue(DanmakuSyncBulletLayer().allowsEdgeAntialiasing, "滚动弹幕图层应开启边缘抗锯齿优化亚像素步进")
+        let (view, window) = try makeAttachedView(width: 844, height: 390)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        var snapshot = (mediaTime: 10.0, isAdvancing: true, rate: 1.0)
+        view.debugPlayerClockSnapshotProvider = { snapshot }
+        let items = [
+            DanmakuItem(id: "mono-1", time: 10.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "单调时钟稳态测试"),
+        ]
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: items, itemsRevision: 1, currentTime: 10.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        let clockLayer = try XCTUnwrap(view.debugPlayerClockLayer)
+        XCTAssertEqual(clockLayer.speed, 1.0, accuracy: 0.001)
+        XCTAssertEqual(view.activeDanmakuCount, 1)
+
+        // 模拟稳态播放下 ±25ms / ±60ms 媒体时钟抖动：不得触发重锚定或重同步
+        let reanchorBaseline = view.debugPlayerClockReanchorCount
+        let resyncBaseline = view.debugResyncCount
+        let logicalAtStart = view.debugResolvedPlaybackTime
+        snapshot.mediaTime = logicalAtStart + 0.025
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        snapshot.mediaTime = logicalAtStart - 0.060
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertEqual(view.debugPlayerClockReanchorCount, reanchorBaseline, "死区内媒体时钟微抖不得重锚定单调层")
+        XCTAssertEqual(view.debugResyncCount, resyncBaseline)
+
+        // 暂停应立即冻结时间轴层
+        snapshot = (mediaTime: logicalAtStart, isAdvancing: false, rate: 1.0)
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertEqual(clockLayer.speed, 0.0, accuracy: 0.001)
+
+        // 恢复播放并切换 2.0x 倍速
+        snapshot = (mediaTime: logicalAtStart, isAdvancing: true, rate: 2.0)
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertEqual(clockLayer.speed, 2.0, accuracy: 0.001)
+
+        // 超过 200ms 死区的累计漂移（0.32s）：平滑重锚定但不清场重同步
+        let reanchorBeforeDrift = view.debugPlayerClockReanchorCount
+        snapshot.mediaTime = view.debugResolvedPlaybackTime + 0.32
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertGreaterThan(view.debugPlayerClockReanchorCount, reanchorBeforeDrift)
+        XCTAssertEqual(view.debugResyncCount, resyncBaseline)
+
+        // 大跨度 Seek（+4.0s）：触发全量重同步
+        snapshot.mediaTime = view.debugResolvedPlaybackTime + 4.0
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertEqual(view.debugResyncCount, resyncBaseline + 1)
+    }
+    func testHighRefreshVSyncPacerEngagesOnlyWhenScrollingBulletsActivelyFlyInFullRefresh() throws {
+        let (view, window) = try makeAttachedView(width: 844, height: 390)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        view.debugDisplayMaximumFPSOverride = 120
+        var snapshot = (mediaTime: 0.0, isAdvancing: true, rate: 1.0)
+        view.debugPlayerClockSnapshotProvider = { snapshot }
+
+        // 1. 空屏待机不得启动 VSync 保活器
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        XCTAssertFalse(view.debugIsVSyncPacerActive, "屏幕无滚动弹幕时不得开启高刷保活")
+
+        // 2. 横屏全刷 + 滚动弹幕在飞 -> 开启
+        let scrollItem = DanmakuItem(id: "pacer-scroll", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "滚动高刷保活")
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [scrollItem], itemsRevision: 2, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        view.debugScheduleForTesting(at: 0.0)
+        XCTAssertEqual(view.activeDanmakuCount, 1)
+        XCTAssertTrue(view.debugIsVSyncPacerActive, "横屏有滚动弹幕飞行时应开启 120Hz 保活")
+
+        // 3. 暂停立即停表；恢复播放重新激活
+        snapshot.isAdvancing = false
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertFalse(view.debugIsVSyncPacerActive, "暂停播放时必须停表")
+        snapshot.isAdvancing = true
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertTrue(view.debugIsVSyncPacerActive)
+
+        // 4. 降载模式下关闭保活；退出降载后恢复
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [scrollItem], itemsRevision: 2, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: true,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        XCTAssertFalse(view.debugIsVSyncPacerActive, "降载 30Hz 模式下不得维持 120Hz 保活")
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [scrollItem], itemsRevision: 2, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        XCTAssertTrue(view.debugIsVSyncPacerActive)
+
+        // 5. 紧凑竖屏内联窗（<=500x360）降为 60Hz -> 关闭 120Hz 保活
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 220)
+        view.layoutIfNeeded()
+        XCTAssertFalse(view.debugIsVSyncPacerActive, "紧凑竖屏小窗锁定 60Hz 时不得开启 120Hz 保活")
+
+        // 切回横屏后滚动弹幕飞出回收 -> 自动停表
+        view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+        view.layoutIfNeeded()
+        XCTAssertTrue(view.debugIsVSyncPacerActive)
+        snapshot.mediaTime = 15.0
+        view.debugScheduleForTesting(at: 15.0)
+        XCTAssertEqual(view.activeDanmakuCount, 0)
+        XCTAssertFalse(view.debugIsVSyncPacerActive, "滚动弹幕飞出回收后应立即停表")
+
+        // 6. 仅顶部静态弹幕（无滚动弹幕）-> 不启动 120Hz 保活
+        let topOnly = DanmakuItem(id: "pacer-top", time: 15.2, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "仅顶部弹幕")
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [scrollItem, topOnly], itemsRevision: 3, currentTime: 15.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        XCTAssertEqual(view.activeDanmakuCount, 1)
+        XCTAssertFalse(view.debugIsVSyncPacerActive, "仅静态顶部/底部弹幕时不得开启 120Hz 保活")
     }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width
