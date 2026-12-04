@@ -74,6 +74,7 @@ nonisolated struct DanmakuStabilityWindowSample: Codable, Equatable, Sendable, I
     let deferredBusyPeak: Int
     let availableMemoryMB: Int
     let thermalState: String
+    var maxDanmakuWorkMilliseconds: Double? = nil
     var id: Int { index }
 }
 
@@ -93,6 +94,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     let videoID: String
     let videoQuality: String
     let playbackRate: Double
+    var presentationMode: String? = nil
     let targetFPS: Int
     let totalFrames: Int
     let averageFPS: Double
@@ -105,6 +107,9 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     let severeHitchCount: Int
     let hangCount: Int
     let hitchTimeRatioPromille: Double
+    var maxDanmakuWorkMilliseconds: Double? = nil
+    var danmakuSevereHitchCount: Int? = nil
+    var externalSevereHitchCount: Int? = nil
     let peakActiveBullets: Int
     let averageActiveBullets: Double
     let peakPooledLayers: Int
@@ -124,10 +129,11 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             "结论: \(verdict.title) (\(verdictSummary))",
             "模式: \(mode.title) · 状态: \(status == "completed" ? "完整结束" : "提前结束") · 时长: \(String(format: "%.1fs", elapsedSeconds))",
             "设备: \(deviceModel) iOS \(systemVersion) · App \(appVersion) (\(buildNumber))",
-            "视频: \(videoID) · 清晰度: \(videoQuality) · 倍速: \(String(format: "%.2gx", playbackRate))",
+            "视频: \(videoID) · 清晰度: \(videoQuality) · 倍速: \(String(format: "%.2gx", playbackRate)) · 形态: \(presentationMode ?? "-")",
             "帧率: 平均 \(String(format: "%.1f", averageFPS)) fps · 最低窗口 \(String(format: "%.1f", minimumWindowFPS)) fps · 目标 \(targetFPS) Hz · 总帧数 \(totalFrames)",
             "帧耗时: avg \(String(format: "%.2f", averageFrameMilliseconds))ms · P95 \(String(format: "%.2f", p95FrameMilliseconds))ms · P99 \(String(format: "%.2f", p99FrameMilliseconds))ms · max \(String(format: "%.2f", maxFrameMilliseconds))ms",
             "掉帧统计: 卡顿占比 \(String(format: "%.2f", hitchTimeRatioPromille))‰ · 微掉帧 \(microHitchCount) · 明显卡顿(>34ms) \(severeHitchCount) · 严重停顿(>250ms) \(hangCount)",
+            "卡顿归因: 弹幕主线程峰值 \(String(format: "%.2f", maxDanmakuWorkMilliseconds ?? 0))ms · 弹幕关联卡顿 \(danmakuSevereHitchCount ?? 0) · 外部/系统卡顿 \(externalSevereHitchCount ?? 0)",
             "弹幕引擎: 同屏峰值 \(peakActiveBullets) · 同屏均值 \(String(format: "%.1f", averageActiveBullets)) · 累计上屏 \(placedBulletsDelta) · 轨道限流峰值 \(peakDeferredBusyCount) · 重同步 \(resyncCountDelta)",
             "光栅化与缓存: 命中率 \(String(format: "%.1f", cacheHitRatePercent))% · 后台预热 \(backgroundPrewarmDelta) · 主线程同步兜底 \(syncRasterizationDelta) · 图层池峰值 \(peakPooledLayers)",
             "系统状态: 最低可用内存 \(minAvailableMemoryMB) MB · 最高温控 \(peakThermalState)",
@@ -135,12 +141,13 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         if !windows.isEmpty {
             lines.append("--- 5秒分段明细 ---")
             for w in windows {
+                let dmMaxText = String(format: "%.1f", w.maxDanmakuWorkMilliseconds ?? 0)
                 lines.append(
                     String(
-                        format: "#%02d [%.0f-%.0fs] fps=%.1f p95=%.1fms max=%.1fms micro=%d severe=%d peak=%d placed=%d sync=%d prewarm=%d mem=%dMB %@",
+                        format: "#%02d [%.0f-%.0fs] fps=%.1f p95=%.1fms max=%.1fms micro=%d severe=%d peak=%d placed=%d sync=%d prewarm=%d dmMax=%@ms mem=%dMB %@",
                         w.index, w.startOffsetSeconds, w.endOffsetSeconds, w.fps, w.p95FrameMilliseconds,
                         w.maxFrameMilliseconds, w.microHitchCount, w.severeHitchCount, w.peakActiveBullets,
-                        w.placedDelta, w.syncRasterDelta, w.prewarmDelta, w.availableMemoryMB, w.thermalState))
+                        w.placedDelta, w.syncRasterDelta, w.prewarmDelta, dmMaxText, w.availableMemoryMB, w.thermalState))
             }
         }
         let encoder = JSONEncoder()
@@ -303,6 +310,16 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     @Published private(set) var liveSevereHitches = 0
     @Published private(set) var recentCompletionBannerReport: DanmakuStabilityReport?
 
+    private(set) static var isSamplingActive = false
+    private static var pendingDanmakuWorkSeconds: Double = 0
+    static func beginMainThreadWorkSample() -> CFTimeInterval {
+        isSamplingActive ? CACurrentMediaTime() : 0
+    }
+    static func endMainThreadWorkSample(_ start: CFTimeInterval) {
+        guard start > 0, isSamplingActive else { return }
+        pendingDanmakuWorkSeconds += max(0, CACurrentMediaTime() - start)
+    }
+
     private weak var activeRenderer: DanmakuSynchronizedLayerView?
     private weak var trackedPlayerViewModel: PlayerStateViewModel?
     private var displayLink: CADisplayLink?
@@ -315,6 +332,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
     private var currentVideoID = "-"
     private var currentQuality = "-"
     private var currentPlaybackRate = 1.0
+    private var currentPresentationMode = "-"
     private var runStartDate = Date()
     private var runStartTimestamp: CFTimeInterval?
     private var lastFrameTimestamp: CFTimeInterval?
@@ -333,7 +351,11 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
 
     private var microHitchCount = 0
     private var severeHitchCount = 0
+    private var danmakuSevereHitchCount = 0
+    private var externalSevereHitchCount = 0
     private var hangCount = 0
+    private var maxDanmakuWorkMilliseconds: Double = 0
+    private var windowMaxDanmakuWorkMilliseconds: Double = 0
     private var hitchExcessSeconds: Double = 0
     private var windowMicroHitchCount = 0
     private var windowSevereHitchCount = 0
@@ -401,7 +423,10 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         currentVideoID = detailViewModel?.detail.bvid.trimmedNil ?? "standalone"
         currentQuality = detailViewModel?.playbackRenderStore.qualityControlStore.qualityAccessoryButtonTitle ?? "-"
         currentPlaybackRate = playerViewModel?.playbackRate.rawValue ?? 1.0
+        currentPresentationMode = resolvedPresentationMode()
 
+        Self.pendingDanmakuWorkSeconds = 0
+        Self.isSamplingActive = true
         activeMode = mode
         isRunning = true
         runStartDate = Date()
@@ -427,7 +452,11 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
 
         microHitchCount = 0
         severeHitchCount = 0
+        danmakuSevereHitchCount = 0
+        externalSevereHitchCount = 0
         hangCount = 0
+        maxDanmakuWorkMilliseconds = 0
+        windowMaxDanmakuWorkMilliseconds = 0
         hitchExcessSeconds = 0
         windowMicroHitchCount = 0
         windowSevereHitchCount = 0
@@ -565,6 +594,7 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             videoID: currentVideoID,
             videoQuality: currentQuality,
             playbackRate: currentPlaybackRate,
+            presentationMode: currentPresentationMode,
             targetFPS: targetFPS,
             totalFrames: totalFrames,
             averageFPS: averageFPS,
@@ -577,6 +607,9 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             severeHitchCount: severeHitchCount,
             hangCount: hangCount,
             hitchTimeRatioPromille: hitchRatioPromille,
+            maxDanmakuWorkMilliseconds: maxDanmakuWorkMilliseconds,
+            danmakuSevereHitchCount: danmakuSevereHitchCount,
+            externalSevereHitchCount: externalSevereHitchCount,
             peakActiveBullets: max(peakActiveBullets, latestTelemetry.activeCount),
             averageActiveBullets: avgActive,
             peakPooledLayers: max(peakPooledLayers, latestTelemetry.pooledCount),
@@ -590,6 +623,8 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             peakThermalState: Self.thermalTitle(rank: peakThermalRank),
             windows: windows)
 
+        Self.isSamplingActive = false
+        Self.pendingDanmakuWorkSeconds = 0
         isRunning = false
         activeMode = nil
         trackedPlayerViewModel = nil
@@ -603,6 +638,8 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
         targetDuration: CFTimeInterval
     ) {
         guard isRunning else { return }
+        let frameDanmakuWorkMS = Self.pendingDanmakuWorkSeconds * 1_000
+        Self.pendingDanmakuWorkSeconds = 0
         if warmupDelaySeconds > 0 {
             if let origin = warmupOriginTimestamp {
                 if timestamp - origin < warmupDelaySeconds { return }
@@ -611,6 +648,8 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
                 return
             }
         }
+        maxDanmakuWorkMilliseconds = max(maxDanmakuWorkMilliseconds, frameDanmakuWorkMS)
+        windowMaxDanmakuWorkMilliseconds = max(windowMaxDanmakuWorkMilliseconds, frameDanmakuWorkMS)
         if targetDuration > 0.001 { targetFrameDuration = targetDuration }
         let resolvedNextTarget = explicitTargetTimestamp ?? (timestamp + max(targetDuration, 0.001))
         guard let start = runStartTimestamp else {
@@ -646,6 +685,11 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             if lateness > 0.026 {
                 severeHitchCount += 1
                 windowSevereHitchCount += 1
+                if frameDanmakuWorkMS >= 4.0 {
+                    danmakuSevereHitchCount += 1
+                } else {
+                    externalSevereHitchCount += 1
+                }
             }
             if lateness > 0.250 {
                 hangCount += 1
@@ -745,13 +789,15 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             prewarmDelta: prewarmDelta,
             deferredBusyPeak: max(windowDeferredBusyPeak, current.deferredBusyCount),
             availableMemoryMB: windowMinMemoryMB == Int.max ? -1 : windowMinMemoryMB,
-            thermalState: Self.thermalTitle(rank: windowPeakThermalRank))
+            thermalState: Self.thermalTitle(rank: windowPeakThermalRank),
+            maxDanmakuWorkMilliseconds: windowMaxDanmakuWorkMilliseconds)
         windows.append(sample)
         windowStartTimestamp = timestamp
         windowIntervals.removeAll(keepingCapacity: true)
         windowMicroHitchCount = 0
         windowSevereHitchCount = 0
         windowMaxLatenessSeconds = 0
+        windowMaxDanmakuWorkMilliseconds = 0
         windowBaselineTelemetry = current
         windowPeakActiveBullets = current.activeCount
         windowDeferredBusyPeak = current.deferredBusyCount
@@ -768,6 +814,11 @@ nonisolated struct DanmakuStabilityReport: Codable, Equatable, Sendable {
             guard let self, !Task.isCancelled else { return }
             self.recentCompletionBannerReport = nil
         }
+    }
+
+    private func resolvedPresentationMode() -> String {
+        guard let bounds = activeScreen()?.bounds, bounds.width > 0, bounds.height > 0 else { return "-" }
+        return bounds.width > bounds.height ? "横屏" : "竖屏"
     }
 
     private func activeScreen() -> UIScreen? {

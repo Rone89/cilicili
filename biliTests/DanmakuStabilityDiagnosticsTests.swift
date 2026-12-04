@@ -157,4 +157,52 @@ import XCTest
         XCTAssertEqual(report.hangCount, 0)
         XCTAssertEqual(report.verdict, .pass)
     }
+
+    func testInspectorAttributesDanmakuVsExternalSevereHitchesAndDecodesLegacyJSON() throws {
+        DanmakuStabilityReportStore.shared.clear()
+        let inspector = DanmakuStabilityInspector.shared
+        defer {
+            _ = inspector.stop(completedNormally: false)
+            inspector.dismissCompletionBanner()
+            DanmakuStabilityReportStore.shared.clear()
+        }
+
+        inspector.start(mode: .continuousManual, installDisplayLink: false)
+        let frame120 = 1.0 / 120.0
+        var timestamp: CFTimeInterval = 300.0
+        inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+
+        // 1) 外部卡顿：无弹幕主线程耗时记录但迟滞 40ms
+        timestamp += 0.048
+        inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+
+        // 2) 弹幕关联卡顿：弹幕主线程耗时 6ms 且迟滞 40ms
+        let workStart = DanmakuStabilityInspector.beginMainThreadWorkSample()
+        DanmakuStabilityInspector.endMainThreadWorkSample(workStart - 0.006)
+        timestamp += 0.048
+        inspector.recordFrameTimestampForTesting(timestamp, targetTimestamp: timestamp + frame120, targetDuration: frame120)
+
+        let report = try XCTUnwrap(inspector.stop(completedNormally: true))
+        XCTAssertEqual(report.severeHitchCount, 2)
+        XCTAssertEqual(report.danmakuSevereHitchCount, 1)
+        XCTAssertEqual(report.externalSevereHitchCount, 1)
+        XCTAssertGreaterThanOrEqual(report.maxDanmakuWorkMilliseconds ?? 0, 5.0)
+        XCTAssertTrue(report.exportText.contains("卡顿归因:"))
+
+        // 校验不含新增字段的旧 JSON 仍能兼容解码
+        let jsonMarker = "--- JSON ---\n"
+        let jsonRange = try XCTUnwrap(report.exportText.range(of: jsonMarker))
+        var obj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(report.exportText[jsonRange.upperBound...].utf8)) as? [String: Any])
+        obj.removeValue(forKey: "presentationMode")
+        obj.removeValue(forKey: "maxDanmakuWorkMilliseconds")
+        obj.removeValue(forKey: "danmakuSevereHitchCount")
+        obj.removeValue(forKey: "externalSevereHitchCount")
+        let legacyData = try JSONSerialization.data(withJSONObject: obj)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(DanmakuStabilityReport.self, from: legacyData)
+        XCTAssertEqual(decoded.severeHitchCount, 2)
+        XCTAssertNil(decoded.danmakuSevereHitchCount)
+    }
 }

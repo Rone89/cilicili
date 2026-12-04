@@ -1168,7 +1168,7 @@ import XCTest
         XCTAssertGreaterThan(view.activeDanmakuCount, 9, "continuation 应继续分帧消化剩余前瞻弹幕")
         XCTAssertEqual(view.activeDanmakuCount, 17, "剩余前瞻弹幕应在数次 continuation 后全部上屏")
     }
-    func testPooledBulletLayersRemainAttachedAndHiddenUntilTeardown() throws {
+    func testPooledBulletLayersDetachFromSyncSubtreeAndReattachOnReuse() throws {
         let (view, window) = try makeAttachedView(width: 430, height: 242)
         defer {
             view.stop()
@@ -1189,18 +1189,67 @@ import XCTest
             hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 0, bottomInset: 0))
         view.debugScheduleForTesting(at: 0.5)
         XCTAssertEqual(view.activeDanmakuCount, 3)
+        XCTAssertEqual(view.debugContainerSublayerCount, 3)
 
         view.debugScheduleForTesting(at: 9.0)
         XCTAssertEqual(view.activeDanmakuCount, 0)
         XCTAssertEqual(view.pooledLayerCount, 3)
-        XCTAssertEqual(view.debugPooledLayersAttachedAndHiddenCount, 3)
+        XCTAssertEqual(view.debugContainerSublayerCount, 0)
 
         view.debugScheduleForTesting(at: 11.0)
         XCTAssertEqual(view.activeDanmakuCount, 1)
-        XCTAssertEqual(view.debugPooledLayersAttachedAndHiddenCount, 2)
+        XCTAssertEqual(view.pooledLayerCount, 2)
+        XCTAssertEqual(view.debugContainerSublayerCount, 1)
 
         view.stop()
-        XCTAssertEqual(view.debugPooledLayersAttachedAndHiddenCount, 0)
+        XCTAssertEqual(view.debugContainerSublayerCount, 0)
+    }
+    func testDeferredEmotePrewarmIsNotSkippedByPrewarmHorizonCursor() async throws {
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let emoteURL = URL(string: "https://example.com/deferred-emote.png")!
+        let emoteImage = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { ctx in
+            UIColor.systemPink.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        final class EmoteState: @unchecked Sendable {
+            var isLoaded = false
+        }
+        let state = EmoteState()
+        view.cachedEmoteImageProvider = { url in
+            url == emoteURL && state.isLoaded ? emoteImage : nil
+        }
+        view.loadEmoteImageHandler = { url in
+            try? await Task.sleep(for: .milliseconds(40))
+            if url == emoteURL { state.isLoaded = true }
+            return url == emoteURL ? emoteImage : nil
+        }
+
+        let emote = BiliInlineEmote(token: "[表情]", url: emoteURL.absoluteString, width: 24, height: 24)
+        let items = [
+            DanmakuItem(
+                id: "emote-deferred-1", time: 4.0, mode: 1, fontSize: 25, color: 0xFFFFFF,
+                text: "表情预热测试[表情]", inlineEmotes: ["[表情]": emote])
+        ]
+        let settings = DanmakuSettings()
+        view.apply(configuration: Self.configuration(items: items, settings: settings))
+        view.debugScheduleForTesting(at: 0.0)
+        // 再次推进调度拍（模拟在表情下载完成前已扫过 0~8s 预热窗口）
+        view.debugScheduleForTesting(at: 0.25)
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !view.debugIsTextCached(for: items[0], settings: settings), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(view.debugIsTextCached(for: items[0], settings: settings), "表情下载完成后应回退游标补预热，而非被 prewarmHorizon 跳过")
+
+        view.debugScheduleForTesting(at: 3.5)
+        XCTAssertEqual(view.activeDanmakuCount, 1)
+        XCTAssertEqual(view.telemetrySnapshot.syncRasterizationCount, 0)
     }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width

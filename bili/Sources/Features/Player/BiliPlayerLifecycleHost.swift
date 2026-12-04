@@ -323,10 +323,12 @@ struct PlayerPlaybackProgressContext {
         let cid = context.historyCID ?? historyVideo.cid
         context.libraryStore.recordPlaybackProgress(video: historyVideo, cid: cid, progress: time, duration: duration)
         HomeRecommendFeedbackCenter.shared.recordPlayProgress(video: historyVideo, progress: time, duration: duration)
+        let api = context.dependencies.api
+        let logger = self.logger
         progressSaveTask?.cancel()
-        progressSaveTask = Task {
+        progressSaveTask = Task.detached(priority: .utility) {
             do {
-                try await context.dependencies.api.reportVideoHistory(
+                try await api.reportVideoHistory(
                     aid: aid, cid: cid, progress: time, duration: duration, bvid: bvid)
             } catch is CancellationError { return } catch {
                 logger.error(

@@ -7067,3 +7067,18 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 408，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：新增 `testSlidingWindowMergeFastPathAppendsTailAndDetectsNoOpOverlap`、`testSpeculativeBurstPacerSpreadsAheadPlacementsAndDrainsViaContinuation`、`testPooledBulletLayersRemainAttachedAndHiddenUntilTeardown` 与 `testWarmupDelaySkipsMenuDismissalHitchesBeforeStartingMeasurement`，运行 `DanmakuSynchronizedLayerTests`（43/43）与 `DanmakuStabilityDiagnosticsTests`（4/4），共计 **47/47 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机安装（Build 409）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 409`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装拉起至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
 - **待真机验收**：在 `RCe2027` 上复测 Build 409 的「3 分钟真实视频巡检」与「高密弹幕墙压测」，验证首个 5 秒窗及爆发段尖刺收敛至 `PASS` 区间。
+
+## 2026-12-05 修复 Build 409 表情预热游标跳漏、隐藏池层残留与 5 秒进度上报主线程阻塞，并新增零开销卡顿归因（Build 411）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `f5f2063f`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (410)`，真机安装版本 `2.0.1 (411)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **Build 409 真机 3 分钟巡检分析（`BV1RukxznE3s` · `1080P+` · `iPhone19,7` / `iOS 27.3`）**：
+  - `#03–#05 [10–25s]` 出现连续 `prewarm=0`，导致 `#06 [25–30s]` 出现 `sync=6`（命中率 `97.9%`）；低密段仍每隔 ~5s 出现单帧 `45–58ms` 尖刺。
+- **已实现**：
+  1. **修复表情延迟预热游标跳漏（消除 `sync=6`）**：在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) `prewarmUpcomingTextCache` 中记录 `earliestDeferredTime`（含缺失表情延迟与进行中任务），将 `lastPrewarmedHorizon` 收敛至 `min(rawHorizon, earliestDeferredTime)`；在 `handleEmoteImageLoaded` 顶部重置 `lastPrewarmedHorizon = nil`，并在图片失败冷却后仍继续补预热占位文本。
+  2. **回收即摘除池化层 + 轨道预判与首帧爆量限流**：将 `recycleLayer` 恢复 `detachFromSuperlayer: true`，避免 `AVSynchronizedLayer` 子树常驻数十个空闲层；在 `DanmakuSyncLaneAllocator` 新增 `canReserveScrollingLane`，于 `scheduleItem` 查缓存前提前 O(N) 跳过 `busy` 弹幕；`restartSchedulingAtPlaybackTime()` 在 `sortedItems.count > 32` 时启用前瞻帧预算限流。
+  3. **将每 5 秒历史心跳上报移出 `@MainActor`**：在 [BiliPlayerLifecycleHost.swift](bili/Sources/Features/Player/BiliPlayerLifecycleHost.swift) `PlayerPlaybackProgressCoordinator.saveProgress` 中将 `Task` 改为 `Task.detached(priority: .utility)`，避免在全局 `NonisolatedNonsendingByDefault` 下每 5 秒在主线程构造请求与解码响应。
+  4. **零开销卡顿归因与形态标识**：在 [DanmakuStabilityDiagnostics.swift](bili/Sources/Features/Player/DanmakuStabilityDiagnostics.swift) 新增 `beginMainThreadWorkSample` / `endMainThreadWorkSample` 统计每帧弹幕主线程峰值耗时 `dmMax`、区分「弹幕关联卡顿 vs 外部/系统卡顿」，并在报告中补充横/竖屏形态与 100% 向后兼容的可选 JSON 字段。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 410，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：更新 `testPooledBulletLayersDetachFromSyncSubtreeAndReattachOnReuse` 并新增 `testDeferredEmotePrewarmIsNotSkippedByPrewarmHorizonCursor` 与 `testInspectorAttributesDanmakuVsExternalSevereHitchesAndDecodesLegacyJSON`，运行 `DanmakuSynchronizedLayerTests`（44/44）与 `DanmakuStabilityDiagnosticsTests`（5/5），共计 **49/49 全部通过，0 失败**（`** TEST EXECUTE SUCCEEDED **`）。
+  - **真机安装（Build 411）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 411`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；设备当时处于锁屏状态，解锁后直接打开即可）。
+- **待真机验收**：在 `RCe2027` 上复测 Build 411，确认 `sync=0`、5 秒周期尖刺消失，并通过新增「卡顿归因」字段核查是否仍有外部/系统源卡顿。

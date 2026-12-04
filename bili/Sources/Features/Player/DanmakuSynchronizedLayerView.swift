@@ -27,6 +27,9 @@ struct DanmakuSyncLaneAllocator {
         topFreeAt = Array(repeating: 0, count: staticCount)
         bottomFreeAt = Array(repeating: 0, count: staticCount)
     }
+    func canReserveScrollingLane(at entryTime: Double, allowsOverlap: Bool) -> Bool {
+        allowsOverlap || scrollingFreeAt.contains { $0 <= entryTime }
+    }
     mutating func reserveScrollingLane(at entryTime: Double, reusableAt: Double, allowsOverlap: Bool) -> Int? {
         let count = scrollingFreeAt.count
         guard count > 0 else { return nil }
@@ -331,6 +334,7 @@ enum DanmakuSharedTextGlyphCache {
         guard let containerLayer else { return 0 }
         return layerPool.count { $0.superlayer === containerLayer && $0.isHidden }
     }
+    var debugContainerSublayerCount: Int { containerLayer?.sublayers?.count ?? 0 }
     func debugScheduleForTesting(at now: Double) {
         guard isRenderingActive, activeTimelineLayer != nil else { return }
         lastObservedPlaybackTime = now
@@ -401,6 +405,8 @@ enum DanmakuSharedTextGlyphCache {
         }
     }
     func apply(configuration: DanmakuOverlayConfiguration) {
+        let workStart = DanmakuStabilityInspector.beginMainThreadWorkSample()
+        defer { DanmakuStabilityInspector.endMainThreadWorkSample(workStart) }
         let previousParameters = layoutParameters
         let previousMaxVisibleCount = lastAppliedMaxVisibleCount
         let nextMaxVisibleCount = configuration.settings.danmakuKit.normalizedMaxVisibleCount
@@ -858,6 +864,8 @@ enum DanmakuSharedTextGlyphCache {
     private func handleSchedulerTick(at now: Double) {
         guard isRenderingActive, activeTimelineLayer != nil else { return }
         if clockMode == .standalone, !standaloneIsPlaying { return }
+        let workStart = DanmakuStabilityInspector.beginMainThreadWorkSample()
+        defer { DanmakuStabilityInspector.endMainThreadWorkSample(workStart) }
         if let lastObservedPlaybackTime, hasDiscontinuousTimeJump(from: lastObservedPlaybackTime, to: now) {
             resynchronizePresentation(at: now)
             return }
@@ -873,6 +881,8 @@ enum DanmakuSharedTextGlyphCache {
             self.pacingContinuationTask = nil
             guard self.isRenderingActive, self.activeTimelineLayer != nil else { return }
             if self.clockMode == .standalone, !self.standaloneIsPlaying { return }
+            let workStart = DanmakuStabilityInspector.beginMainThreadWorkSample()
+            defer { DanmakuStabilityInspector.endMainThreadWorkSample(workStart) }
             let now = self.resolvedPlaybackTime()
             self.recycleExpiredLayers(at: now)
             self.scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now, respectSpeculativeBudget: true)
@@ -886,7 +896,9 @@ enum DanmakuSharedTextGlyphCache {
         recycleAllActiveLayers()
         materializedAheadIds.removeAll()
         positionCursor(at: now)
-        scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
+        scheduleItems(
+            through: now + Self.schedulingLookAhead, currentTime: now,
+            respectSpeculativeBudget: sortedItems.count > 32)
     }
     private func resynchronizePresentation(at explicitTime: Double? = nil) {
         guard activeTimelineLayer != nil, bounds.width > 0, bounds.height > 0 else { return }
@@ -992,6 +1004,9 @@ enum DanmakuSharedTextGlyphCache {
             } else if item.isSelfSent {
                 effectiveStart = requestedStart
             } else { return .busy }
+            guard laneAllocator.canReserveScrollingLane(at: effectiveStart, allowsOverlap: allowsOverlap) else {
+                return .busy
+            }
             cached = cachedText(for: item, configuration: configuration)
             duration = DanmakuRenderPolicy.scrollDuration(viewportWidth: viewportWidth, bitmapWidth: cached.size.width)
             let bitmapWidth = max(cached.size.width, 1)
@@ -1174,11 +1189,9 @@ enum DanmakuSharedTextGlyphCache {
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, layoutParameters?.scrollLaneCount ?? 14))
     }
     private func recycleLayer(_ layer: DanmakuSyncBulletLayer) {
+        layer.prepareForReuse(detachFromSuperlayer: true)
         if layerPool.count < Self.maximumPooledLayers {
-            layer.prepareForReuse(detachFromSuperlayer: false)
             layerPool.append(layer)
-        } else {
-            layer.prepareForReuse(detachFromSuperlayer: true)
         }
     }
     private func dequeueLayer() -> DanmakuSyncBulletLayer { layerPool.popLast() ?? DanmakuSyncBulletLayer() }
@@ -1406,6 +1419,7 @@ enum DanmakuSharedTextGlyphCache {
         var seenPrefetchURLs = Set<URL>()
         var seenKeys = Set<String>()
         var lastVisitedTime = effectiveStart
+        var earliestDeferredTime: Double?
         while index < sortedItems.count, sortedItems[index].time <= endHorizon,
             jobs.count < Self.maximumPrewarmItemsPerPass {
             let item = sortedItems[index]
@@ -1413,7 +1427,13 @@ enum DanmakuSharedTextGlyphCache {
             index += 1
             guard DanmakuRenderPolicy.supports(item, settings: settings) else { continue }
             let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings, scale: scale)
-            guard !inFlightPrewarmKeys.contains(key), seenKeys.insert(key).inserted else { continue }
+            if inFlightPrewarmKeys.contains(key) {
+                if textCache.object(forKey: key as NSString) == nil {
+                    earliestDeferredTime = min(earliestDeferredTime ?? item.time, item.time)
+                }
+                continue
+            }
+            guard seenKeys.insert(key).inserted else { continue }
             if textCache.object(forKey: key as NSString) != nil { continue }
             if item.inlineEmotes.isEmpty,
                 let shared = DanmakuSharedTextGlyphCache.object(forKey: key as NSString)
@@ -1428,14 +1448,18 @@ enum DanmakuSharedTextGlyphCache {
                     shouldDeferPlaceholderPrewarm = true
                     if seenPrefetchURLs.insert(url).inserted { emoteURLsToPrefetch.append(url) }
                 }
-                if shouldDeferPlaceholderPrewarm { continue }
+                if shouldDeferPlaceholderPrewarm {
+                    earliestDeferredTime = min(earliestDeferredTime ?? item.time, item.time)
+                    continue
+                }
             }
             jobs.append(DanmakuPrewarmRawJob(
                     key: key, item: item, viewportWidth: width, fontWeight: settings.danmakuKit.fontWeight,
                     fontScale: settings.danmakuKit.fontScale, scale: scale, emotes: lookup.snapshots))
         }
         lastPrewarmSignature = signature
-        lastPrewarmedHorizon = jobs.count < Self.maximumPrewarmItemsPerPass ? endHorizon : lastVisitedTime
+        let rawHorizon = jobs.count < Self.maximumPrewarmItemsPerPass ? endHorizon : lastVisitedTime
+        lastPrewarmedHorizon = earliestDeferredTime.map { min(rawHorizon, $0) } ?? rawHorizon
         if !emoteURLsToPrefetch.isEmpty { requestEmoteImages(emoteURLsToPrefetch) }
         guard !jobs.isEmpty else { return }
         let queuedKeys = jobs.map(\.key)
@@ -1478,9 +1502,14 @@ enum DanmakuSharedTextGlyphCache {
     }
     private func handleEmoteImageLoaded(for url: URL, image: UIImage?) {
         activeEmoteLoadTasks[url] = nil
+        lastPrewarmedHorizon = nil
         let dependentKeys = incompleteCacheKeysByURL.removeValue(forKey: url) ?? []
         guard image != nil else {
             failedEmoteCooldownByURL[url] = ContinuousClock.now + Self.emoteRetryCooldown
+            if isRenderingActive, let configuration {
+                let now = lastObservedPlaybackTime ?? resolvedPlaybackTime()
+                prewarmUpcomingTextCache(after: now, through: now + Self.prewarmLookAhead, configuration: configuration)
+            }
             return }
         failedEmoteCooldownByURL.removeValue(forKey: url)
         for key in dependentKeys { textCache.removeObject(forKey: key as NSString) }
