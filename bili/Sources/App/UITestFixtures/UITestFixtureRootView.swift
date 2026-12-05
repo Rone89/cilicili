@@ -1302,10 +1302,23 @@ struct UITestFixtureRootView: View {
             }()
             func commentPayload(_ index: Int) -> [String: Any] {
                 let filler = index % 4 == 0 ? String(repeating: "这是一段用来撑高评论行的长文本内容，", count: 18) : ""
-                return [
+                var payload: [String: Any] = [
                     "rpid": index, "content": ["message": "详情评论 \(index)\(filler)"],
                     "member": ["mid": "1001", "uname": index == 1 ? (marker ?? "评论用户") : "评论用户"],
                 ]
+                if index == 1 && FixtureSupport.hasArg("--ui-test-comment-replies") {
+                    payload["rcount"] = 2
+                    payload["replies"] = [
+                        [
+                            "rpid": 10001,
+                            "root": 1,
+                            "parent": 1,
+                            "content": ["message": "测试子回复 1"],
+                            "member": ["mid": "1002", "uname": "回复用户"],
+                        ]
+                    ]
+                }
+                return payload
             }
             guard paginatesComments else {
                 return ["replies": (1...totalCommentCount).map(commentPayload), "cursor": ["is_end": true]]

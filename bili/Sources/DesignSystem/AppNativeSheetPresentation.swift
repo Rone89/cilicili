@@ -201,9 +201,10 @@ struct AppSheetCloseButton: View {
     var accessibilityIdentifier: String = ""
 
     var body: some View {
-        Button(role: .cancel, action: action) {
+        Button(action: action) {
             Image(systemName: "xmark")
         }
+        .tint(.primary)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
@@ -218,6 +219,7 @@ struct AppSheetBackButton: View {
         Button(action: action) {
             Image(systemName: "chevron.backward")
         }
+        .tint(.primary)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
@@ -233,6 +235,7 @@ private struct AppNativeSheetRootChromeModifier<TrailingContent: View>: ViewModi
         content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .softTopScrollEdgeContainer()
             .nativeBottomScrollEdgeBlur()
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
@@ -244,6 +247,7 @@ private struct AppNativeSheetRootChromeModifier<TrailingContent: View>: ViewModi
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     trailingContent
+                        .tint(.primary)
                 }
             }
     }
@@ -258,6 +262,7 @@ private struct AppNativeSheetRootCloseOnlyChromeModifier: ViewModifier {
         content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .softTopScrollEdgeContainer()
             .nativeBottomScrollEdgeBlur()
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
@@ -282,6 +287,7 @@ private struct AppNativeSheetSubpageChromeModifier<TrailingContent: View>: ViewM
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
+            .softTopScrollEdgeContainer()
             .nativeBottomScrollEdgeBlur()
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
@@ -293,6 +299,7 @@ private struct AppNativeSheetSubpageChromeModifier<TrailingContent: View>: ViewM
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     trailingContent
+                        .tint(.primary)
                 }
             }
     }
@@ -308,6 +315,7 @@ private struct AppNativeSheetSubpageBackOnlyChromeModifier: ViewModifier {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
+            .softTopScrollEdgeContainer()
             .nativeBottomScrollEdgeBlur()
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
@@ -333,6 +341,7 @@ private struct AppNativeNonVideoSheetSizingModifier: ViewModifier {
             shortContentFraction: shortContentFraction
         )
         let styled = content
+            .softTopScrollEdgeContainer()
             .presentationDetents(detents)
             .presentationDragIndicator(.visible)
         switch wideSizing {
@@ -369,6 +378,7 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
                 content
                     .inspector(isPresented: $isPresented) {
                         sheetContent()
+                            .softTopScrollEdgeContainer()
                             .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                             .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
                     }
@@ -389,6 +399,7 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
                     arrowEdge: .top
                 ) {
                     sheetContent()
+                        .softTopScrollEdgeContainer()
                         .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                         .frame(width: context.popoverWidth)
                         .frame(maxHeight: maxPopoverHeight)
@@ -397,17 +408,23 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
         case .sheet:
             content
                 .sheet(isPresented: $isPresented) {
-                    sheetContent()
+                    let base = sheetContent()
+                        .softTopScrollEdgeContainer()
                         .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                         .presentationDetents(detents)
                         .presentationDragIndicator(.visible)
-                        .presentationSizing(.form)
                         .modifier(
                             AppSheetBackgroundInteractionModifier(
                                 enabled: allowBackgroundInteraction,
+                                availableDetents: detents,
                                 upThroughDetent: interactionDetent
                             )
                         )
+                    if context.horizontalSizeClassIsRegular {
+                        base.presentationSizing(.form)
+                    } else {
+                        base
+                    }
                 }
         }
     }
@@ -445,6 +462,7 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
                     .inspector(isPresented: isPresented) {
                         if let current = item {
                             sheetContent(current)
+                                .softTopScrollEdgeContainer()
                                 .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                                 .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
                         }
@@ -466,6 +484,7 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
                     arrowEdge: .top
                 ) { current in
                     sheetContent(current)
+                        .softTopScrollEdgeContainer()
                         .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                         .frame(width: context.popoverWidth)
                         .frame(maxHeight: maxPopoverHeight)
@@ -474,17 +493,23 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
         case .sheet:
             content
                 .sheet(item: $item) { current in
-                    sheetContent(current)
+                    let base = sheetContent(current)
+                        .softTopScrollEdgeContainer()
                         .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                         .presentationDetents(detents)
                         .presentationDragIndicator(.visible)
-                        .presentationSizing(.form)
                         .modifier(
                             AppSheetBackgroundInteractionModifier(
                                 enabled: allowBackgroundInteraction,
+                                availableDetents: detents,
                                 upThroughDetent: interactionDetent
                             )
                         )
+                    if context.horizontalSizeClassIsRegular {
+                        base.presentationSizing(.form)
+                    } else {
+                        base
+                    }
                 }
         }
     }
@@ -492,15 +517,13 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
 
 private struct AppSheetBackgroundInteractionModifier: ViewModifier {
     let enabled: Bool
+    let availableDetents: Set<PresentationDetent>
     let upThroughDetent: PresentationDetent?
 
     func body(content: Content) -> some View {
-        if enabled {
-            if let upThroughDetent {
-                content.presentationBackgroundInteraction(.enabled(upThrough: upThroughDetent))
-            } else {
-                content.presentationBackgroundInteraction(.enabled(upThrough: .medium))
-            }
+        let targetDetent = upThroughDetent ?? .medium
+        if enabled, availableDetents.contains(targetDetent) {
+            content.presentationBackgroundInteraction(.enabled(upThrough: targetDetent))
         } else {
             content
         }

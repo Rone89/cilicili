@@ -219,9 +219,8 @@ struct VideoDetailCompactSelectionSheet: View {
         Button {
             withAnimation(.smooth(duration: 0.2)) { isReverseOrder.toggle() }
         } label: {
-            Image(systemName: isReverseOrder ? "arrow.down" : "arrow.up").font(.body.weight(.semibold)).foregroundStyle(
-                .secondary)
-        }.buttonStyle(.plain).tint(.secondary).accessibilityLabel(isReverseOrder ? "正序" : "倒序").accessibilityIdentifier(
+            Image(systemName: isReverseOrder ? "arrow.down" : "arrow.up").font(.body.weight(.semibold))
+        }.tint(.primary).accessibilityLabel(isReverseOrder ? "正序" : "倒序").accessibilityIdentifier(
             "video.detail.pageSheet.order")
     }
 }

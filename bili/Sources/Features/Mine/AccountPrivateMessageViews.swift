@@ -1038,7 +1038,8 @@ private struct AccountPrivateMessageReportSheet: View {
                 } label: {
                     if isSubmitting { ProgressView().controlSize(.small) } else { Text("提交") }
                 }
-                .buttonStyle(.glassProminent)
+                .fontWeight(.semibold)
+                .tint(.primary)
                 .disabled(!canSubmit || isSubmitting)
             }
         }.interactiveDismissDisabled(isSubmitting)

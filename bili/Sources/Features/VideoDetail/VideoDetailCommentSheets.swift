@@ -210,7 +210,7 @@ private struct CommentDialogPageView: View {
                     Divider()
                     dialogStateBody(snapshot: snapshot)
                 }
-            }.defersRemoteImageLoadsDuringFastScroll().hiddenInlineNavigationTitle().nativeTopScrollEdgeEffect().task(
+            }.defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
                 id: store.contentRevision
             ) { await loadDialog(rootComment, focusReply) }.onAppear {
                 scrollToFocusedReply(using: proxy, replyIDs: replyIDs, animated: false)
@@ -461,7 +461,7 @@ private struct CommentRepliesSheetContentHost: View {
                     ).padding(.horizontal, pad).padding(.vertical, 10)
                     repliesContentBody(snapshot: snapshot, blockedAuthorMIDs: blockedAuthorMIDs, pad: pad)
                 }
-            }.defersRemoteImageLoadsDuringFastScroll().hiddenInlineNavigationTitle().nativeTopScrollEdgeEffect().task(
+            }.defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
                 id: "\(store.contentRevision)-\(isActiveScreen)"
             ) {
                 guard isActiveScreen else { return }

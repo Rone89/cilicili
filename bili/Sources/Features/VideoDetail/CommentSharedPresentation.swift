@@ -812,7 +812,9 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
     var body: some View {
         NavigationStack {
             commentContent
+                .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
+                .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur()
                 .toolbar {
                     ToolbarItem(placement: .bottomBar) {
@@ -826,7 +828,6 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
                     }
                 }
         }
-        .toolbar(.visible, for: .navigationBar)
         .commentOwnerProfileSheet(route: $profileRoute)
     }
     private var commentContent: some View {
@@ -849,7 +850,9 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
     var body: some View {
         NavigationStack(path: $path) {
             wrappedContent(rootContent())
+                .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
+                .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur()
                 .toolbar {
                     ToolbarItem(placement: .bottomBar) {
@@ -864,8 +867,10 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                 }
                 .navigationDestination(for: Destination.self) { destination in
                     wrappedContent(destinationContent(destination))
+                        .navigationTitle("")
                         .navigationBarTitleDisplayMode(.inline)
                         .navigationBarBackButtonHidden(true)
+                        .softTopScrollEdgeContainer()
                         .nativeBottomScrollEdgeBlur()
                         .toolbar {
                             ToolbarItem(placement: .bottomBar) {
@@ -884,7 +889,6 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                         }
                 }
         }
-        .toolbar(.visible, for: .navigationBar)
         .commentOwnerProfileSheet(route: $profileRoute)
     }
     private func wrappedContent<Page: View>(_ page: Page) -> some View {
@@ -1701,6 +1705,7 @@ struct CommentShareCardSheet: View {
             }.background(Color(uiColor: .systemGroupedBackground))
                 .navigationTitle(payload.comments.count > 1 ? "保存对话链卡片" : "保存评论卡片")
                 .navigationBarTitleDisplayMode(.inline)
+                .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur()
                 .toolbar {
                     ToolbarItem(placement: .bottomBar) {
@@ -1712,12 +1717,12 @@ struct CommentShareCardSheet: View {
                             showsFooterQR.toggle()
                         } label: {
                             Image(systemName: showsFooterQR ? "qrcode" : "qrcode.viewfinder")
-                        }.accessibilityLabel(showsFooterQR ? "隐藏二维码与来源" : "显示二维码与来源")
+                        }.tint(.primary).accessibilityLabel(showsFooterQR ? "隐藏二维码与来源" : "显示二维码与来源")
                         Button {
                             Task { await exportCardImage(isShare: true) }
                         } label: {
                             Image(systemName: "square.and.arrow.up")
-                        }.disabled(isExporting).accessibilityLabel("分享")
+                        }.tint(.primary).disabled(isExporting).accessibilityLabel("分享")
                         Button {
                             Task { await exportCardImage(isShare: false) }
                         } label: {
@@ -1726,7 +1731,7 @@ struct CommentShareCardSheet: View {
                             } else {
                                 Text("保存")
                             }
-                        }.buttonStyle(.glassProminent).disabled(isExporting).accessibilityLabel("保存到相册")
+                        }.fontWeight(.semibold).tint(.primary).disabled(isExporting).accessibilityLabel("保存到相册")
                     }
                 }.sheet(
                 isPresented: Binding(get: { shareActivityItems != nil }, set: { if !$0 { shareActivityItems = nil } })
@@ -2113,7 +2118,7 @@ private struct CommentSheetPresentation: ViewModifier {
         if splitSheetDismiss != nil || managedDetents || videoSheetContext.wideMode != .sheet {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
                 \.colorScheme, contentColorScheme
-            ).environment(
+            ).preferredColorScheme(contentColorScheme).environment(
                 \.commentSheetToolbarConfiguration,
                 CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         } else {
@@ -2163,7 +2168,7 @@ extension View {
             \.openPgcSeasonRouteAction, nil)
     }
     fileprivate func commentOwnerProfileSheet(route: Binding<CommentOwnerProfileRoute?>) -> some View {
-        nativeBottomScrollEdgeBlurVisibility(isHidden: true).sheet(item: route) { item in
+        sheet(item: route) { item in
             NavigationStack {
                 UploaderView(owner: item.owner, horizontalInset: 20).environment(\.openVideoOwnerRouteAction, nil)
                     .environment(\.openVideoAction, nil).environment(\.openLiveRoomAction, nil).environment(

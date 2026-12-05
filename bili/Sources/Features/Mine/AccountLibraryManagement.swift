@@ -1106,7 +1106,8 @@ private struct FavoriteFolderEditor: View {
                         }
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .fontWeight(.semibold)
+                .tint(.primary)
                 .disabled(
                     loading || controller.isBusy || accountContext == nil
                         || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1182,7 +1183,8 @@ private struct FavoriteFolderSortSheet: View {
                             }
                         }
                     }
-                    .buttonStyle(.glassProminent)
+                    .fontWeight(.semibold)
+                    .tint(.primary)
                     .disabled(context == nil || controller.isBusy)
                 }.task {
                 ordered = folders

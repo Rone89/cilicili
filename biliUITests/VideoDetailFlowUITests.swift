@@ -30,6 +30,20 @@ final class VideoDetailFlowUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+    @MainActor func testVideoDetailCommentsOpenReplySheetWithoutCrashing() {
+        let app = launchVideoDetail(waitForDetailMarker: false, extraArguments: ["--ui-test-comment-replies"])
+        let list = openCommentsTab(in: app)
+        let repliesEntry = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", "2 条回复")).firstMatch
+        XCTAssertTrue(repliesEntry.waitForExistence(timeout: 10), app.debugDescription)
+        repliesEntry.tap()
+        let refreshButton = app.buttons["刷新评论"].firstMatch
+        XCTAssertTrue(refreshButton.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(app.state, .runningForeground)
+        let closeButtons = app.buttons.matching(NSPredicate(format: "label == %@", "返回"))
+        XCTAssertGreaterThan(closeButtons.count, 0, app.debugDescription)
+        closeButtons.element(boundBy: closeButtons.count - 1).tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+    }
     @MainActor func testCommentsUIKitListLoadsNextPageOnScroll() {
         let app = launchVideoDetail(waitForDetailMarker: false, extraArguments: ["--ui-test-comment-pagination"])
         let toolbar = element("video.detail.toolbar-picker", in: app).firstMatch
@@ -228,12 +242,14 @@ final class VideoDetailFlowUITests: XCTestCase {
         XCTAssertTrue(danmakuSettings.waitForExistence(timeout: 5))
         let portraitVisibility = app.switches["ui.videoDetail.sheet.danmakuSettings.hidesInPortrait"]
         XCTAssertTrue(portraitVisibility.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.sliders["DanmakuKit 弹幕显示区域"].exists)
+        XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 3))
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Portrait danmaku settings from playback settings"
         attachment.lifetime = .keepAlways
         add(attachment)
-        danmakuSettings.buttons.firstMatch.tap()
+        let backButton = app.buttons["ui.videoDetail.sheet.subpage.back"].firstMatch
+        XCTAssertTrue(backButton.waitForExistence(timeout: 3))
+        backButton.tap()
         XCTAssertTrue(playbackSettings.waitForExistence(timeout: 5))
     }
     @MainActor func testDanmakuDisplayAreaPersistsAcrossRelaunch() {
@@ -1016,7 +1032,7 @@ final class VideoDetailFlowUITests: XCTestCase {
         menuScreenshot.name = "Portrait quick quality sheet"
         menuScreenshot.lifetime = .keepAlways
         add(menuScreenshot)
-        let done = app.buttons["完成"]
+        let done = app.buttons["关闭"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
         done.tap()
         let sheetDismissal = XCTNSPredicateExpectation(

@@ -385,7 +385,7 @@ struct VideoDetailCoinSheetHost: View {
                         shouldLike.toggle()
                     } label: {
                         Image(systemName: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    }.disabled(isSubmitting).accessibilityLabel(shouldLike ? "投币同时点赞：开" : "投币同时点赞：关")
+                    }.tint(.primary).disabled(isSubmitting).accessibilityLabel(shouldLike ? "投币同时点赞：开" : "投币同时点赞：关")
                 }
         }.interactiveDismissDisabled(
             isSubmitting
@@ -465,13 +465,11 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
         let maxHeight = sheetContext.belowVideoDetentHeight
         let usesInspector = sheetContext.wideMode == .inspector
 
-        content
+        let base = content
             .environment(\.appVideoSheetContext, sheetContext)
             .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
-            .inspector(isPresented: usesInspector ? inspectorPresentedBinding : .constant(false)) {
-                inspectorActiveContent(maxHeight: maxHeight)
-                    .inspectorColumnWidth(min: 340, ideal: sheetContext.inspectorWidth, max: 440)
-            }
+
+        applySplitInspectorIfNeeded(base, usesInspector: usesInspector, sheetContext: sheetContext, maxHeight: maxHeight)
             .appAdaptiveVideoSheet(
                 item: sheetRouteBinding,
                 context: sheetContext,
@@ -556,6 +554,23 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             .onChange(of: $isShowingQualitySelection.wrappedValue) { _, newValue in
                 if !newValue { viewModel.isShowingQualitySelection = false }
             }
+    }
+
+    @ViewBuilder
+    private func applySplitInspectorIfNeeded<Base: View>(
+        _ base: Base,
+        usesInspector: Bool,
+        sheetContext: AppVideoSheetContext,
+        maxHeight: CGFloat?
+    ) -> some View {
+        if usesInspector {
+            base.inspector(isPresented: inspectorPresentedBinding) {
+                inspectorActiveContent(maxHeight: maxHeight)
+                    .inspectorColumnWidth(min: 340, ideal: sheetContext.inspectorWidth, max: 440)
+            }
+        } else {
+            base
+        }
     }
 
     private var inspectorPresentedBinding: Binding<Bool> {

@@ -384,6 +384,7 @@ private struct BiliPlayerMoreControlsSheet: View {
                 .listStyle(.insetGrouped)
                 .navigationTitle(showsRateChoices ? "倍速" : (configuration.replacesStandardMoreControls ? "更多设置" : "播放设置"))
                 .navigationBarTitleDisplayMode(.inline)
+                .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur()
                 .toolbar {
                     ToolbarItem(placement: .bottomBar) {

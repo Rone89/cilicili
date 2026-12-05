@@ -1113,8 +1113,7 @@ struct RichCommentComposerView: View {
         }.padding(14).frame(maxWidth: .infinity).biliGlassEffect(
             interactive: true, in: .rect(cornerRadius: 24, style: .continuous)
         ).padding(.horizontal, horizontalPadding).padding(.vertical, 12).presentationBackground(Color.clear)
-            .nativeBottomScrollEdgeBlur().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-            .presentationSizing(.form).interactiveDismissDisabled(
+            .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).interactiveDismissDisabled(
                 isSubmitting
             ).task {
                 if draft.replyTarget == nil { draft.replyTarget = target.authorName == nil ? nil : target }

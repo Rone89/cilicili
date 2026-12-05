@@ -77,7 +77,7 @@ import UIKit
                     didCopyDiagnostics = true
                 } label: {
                     Image(systemName: "doc.on.doc")
-                }.accessibilityLabel("复制直播播放诊断")
+                }.tint(.primary).accessibilityLabel("复制直播播放诊断")
             }
         }
     }

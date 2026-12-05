@@ -186,7 +186,7 @@ struct DynamicCommentsSheet: View {
                     }, dividerHorizontalPadding: 0, openCommentComposer: { composerTarget = .dynamic },
                     replyToComment: { root, parent in composerTarget = .reply(root: root, parent: parent) })
             }.defersRemoteImageLoadsDuringFastScroll().accessibilityIdentifier("dynamic.comments.scroll")
-                .hiddenInlineNavigationTitle().nativeTopScrollEdgeEffect().task {
+                .nativeTopScrollEdgeEffect().task {
                     runtimeSettings.bind(dependencies.libraryStore)
                     viewModel.setFilterPolicy(runtimeSettings.filterPolicy)
                     await viewModel.loadInitial()

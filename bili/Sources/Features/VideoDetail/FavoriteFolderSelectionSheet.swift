@@ -31,7 +31,8 @@ struct FavoriteFolderSelectionSheet: View {
                     dismiss()
                 } trailing: {
                     Button("保存", action: saveSelection)
-                        .buttonStyle(.glassProminent)
+                        .fontWeight(.semibold)
+                        .tint(.primary)
                         .disabled(store.favoriteFolderState.isLoading || store.isMutatingInteraction)
                 }
                 .task {

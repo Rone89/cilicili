@@ -1150,10 +1150,14 @@ private struct SurfaceOnlySettingsSubpageBottomBackContainer<Content: View>: Vie
     var body: some View {
         content()
             .navigationBarBackButtonHidden(true)
+            .softTopScrollEdgeContainer()
             .nativeBottomScrollEdgeBlur()
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
-                    AppSheetBackButton { dismiss() }
+                    AppSheetBackButton(
+                        action: { dismiss() },
+                        accessibilityIdentifier: "ui.videoDetail.sheet.subpage.back"
+                    )
                 }
                 ToolbarSpacer(.flexible, placement: .bottomBar)
             }

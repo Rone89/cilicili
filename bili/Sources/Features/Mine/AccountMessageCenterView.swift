@@ -426,6 +426,7 @@ private struct AccountMessageCommentThreadSheet: View {
             ).environment(\.openPgcSeasonRouteAction, nil).videoDestinations()
                 .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
+                .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur()
                 .toolbar {
                     ToolbarItem(placement: .bottomBar) {
@@ -435,6 +436,7 @@ private struct AccountMessageCommentThreadSheet: View {
                     if let originalURL = target.originalURL {
                         ToolbarItem(placement: .bottomBar) {
                             AppLinkButton(url: originalURL) { Image(systemName: "arrow.up.right.square") }
+                                .tint(.primary)
                                 .accessibilityLabel("查看\(target.contentTitle)")
                         }
                     }
@@ -748,7 +750,7 @@ struct AccountMessageDiagnosticsView: View {
             ScrollView {
                 Text(store.report).appTypography(.diagnostic, fallback: .system(.caption, design: .monospaced))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }.navigationTitle("消息诊断").navigationBarTitleDisplayMode(.inline).nativeBottomScrollEdgeBlur().toolbar {
+            }.navigationTitle("消息诊断").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().toolbar {
                 ToolbarItem(placement: .bottomBar) {
                     AppSheetCloseButton { dismiss() }
                 }
@@ -758,13 +760,13 @@ struct AccountMessageDiagnosticsView: View {
                         store.reset()
                     } label: {
                         Image(systemName: "trash")
-                    }.disabled(store.events.isEmpty).accessibilityLabel("清空诊断")
+                    }.tint(.primary).disabled(store.events.isEmpty).accessibilityLabel("清空诊断")
                     Button {
                         UIPasteboard.general.string = store.report
                         didCopy = true
                     } label: {
                         Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                    }.accessibilityLabel("复制诊断")
+                    }.tint(.primary).accessibilityLabel("复制诊断")
                 }
             }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
