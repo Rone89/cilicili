@@ -1428,6 +1428,90 @@ import XCTest
             view.debugFirstScrollAnimationFrameRateRange,
             CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30))
     }
+    func testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick() async throws {
+        DanmakuSharedTextGlyphCache.removeAll()
+        defer { DanmakuSharedTextGlyphCache.removeAll() }
+
+        let (view, window) = try makeAttachedView(width: 956, height: 440)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let settings = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(displayArea: .full, allowsDanmakuOverlap: true))
+
+        // Part A: 260 unique long danmaku across t=2.0...9.8s -> density cap keeps imminent bullets hot instead of thrashing
+        let denseItems = (0..<260).map { idx in
+            DanmakuItem(
+                id: "dense-\(idx)",
+                time: 2.0 + Double(idx) * 0.03,
+                mode: 1,
+                fontSize: 25,
+                color: 0xFFFFFF,
+                text: "高密长弹幕密度保护验证测试条目_\(idx)_横向占位宽度拉长")
+        }
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: denseItems, itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+            topInset: 0, bottomInset: 0))
+        view.debugPlayerClockSnapshotProvider = { (mediaTime: 0.0, isAdvancing: true, rate: 1.0) }
+        view.debugScheduleForTesting(at: 0.0)
+        view.debugScheduleForTesting(at: 0.5)
+        view.debugScheduleForTesting(at: 1.0)
+        view.debugScheduleForTesting(at: 1.5)
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !view.debugIsTextCached(for: denseItems[0], settings: settings), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(120))
+
+        for idx in 0..<25 {
+            XCTAssertTrue(
+                view.debugIsTextCached(for: denseItems[idx], settings: settings),
+                "近场即将上屏的高密弹幕 #\(idx) 不应被远端预热挤出缓存")
+        }
+        XCTAssertLessThan(
+            view.debugBackgroundPrewarmRasterizationCount, 160,
+            "高密场景后台预热应受密度预算约束，不得无界预热全部 260 条")
+
+        // Part B: 30 uncached urgent items (<= currentTime + 0.45) on a fresh view -> single tick caps urgent sync rasterizations <= 2
+        let (urgentView, urgentWindow) = try makeAttachedView(width: 956, height: 440)
+        defer {
+            urgentView.stop()
+            urgentWindow.isHidden = true
+            urgentWindow.rootViewController = nil
+        }
+        let urgentBurst = (0..<30).map { idx in
+            DanmakuItem(
+                id: "urgent-cap-\(idx)",
+                time: 0.05 + Double(idx) * 0.008,
+                mode: 1,
+                fontSize: 25,
+                color: 0xFFFFFF,
+                text: "紧急同步光栅化上限验证_\(idx)")
+        }
+        urgentView.apply(configuration: DanmakuOverlayConfiguration(
+            items: urgentBurst, itemsRevision: 1, currentTime: 0.35, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+            topInset: 0, bottomInset: 0))
+        urgentView.debugPlayerClockSnapshotProvider = { (mediaTime: 0.35, isAdvancing: true, rate: 1.0) }
+
+        let syncBeforeTick = urgentView.debugSynchronousTextRasterizationCount
+        urgentView.debugTickSchedulerForTesting(at: 0.35)
+        let singleTickSyncDelta = urgentView.debugSynchronousTextRasterizationCount - syncBeforeTick
+        XCTAssertLessThanOrEqual(singleTickSyncDelta, 2, "单次调度拍内主线程同步光栅化不得超过 2 次")
+
+        let drainDeadline = ContinuousClock.now + .seconds(2)
+        while urgentView.activeDanmakuCount < 30, ContinuousClock.now < drainDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(urgentView.activeDanmakuCount, 30, "分帧后台回填后所有紧急弹幕应正常上屏")
+        let totalSyncDelta = urgentView.debugSynchronousTextRasterizationCount - syncBeforeTick
+        XCTAssertLessThanOrEqual(totalSyncDelta, 8, "后台紧急回填接管后总同步光栅化应远低于 30")
+    }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width
         let height = image.height

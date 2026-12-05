@@ -7161,3 +7161,18 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 424，共享 `Xcode-27` 缓存）**：在 [DanmakuSmartMaskAndMergeTests.swift](biliTests/DanmakuSmartMaskAndMergeTests.swift) 新增跨窗口全屏迁移、初始 `window == nil` 延迟挂载、2.0x 倍速保持、`view.drawHierarchy` 真实 GPU 像素级人像区域裁剪（`centerAlpha == 0`）与 `Vision` `CVPixelBuffer` 掩码转换 3 项回归测试，运行 `DanmakuSmartMaskAndMergeTests`（10/10）与 `DanmakuSynchronizedLayerTests`（48/48），共计 **58/58 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机安装（Build 425）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 425`，包 SHA-256 `1b1c8ecfe1b7f9133c719a588351a33a6fc70d1ce264d72cb552480fbc6950ff`），已安装至真机 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；设备锁屏致自动拉起提示 `Locked`，解锁后直接打开即可）。
 - **待真机验收**：请在 `RCe2027` 解锁后实测带云端遮罩视频（如 `BV1GJ411x7h7`）及普通含人像视频（端侧 Vision 自动兜底），并在横竖屏全屏切换与倍速播放下确认弹幕从人物主体背后穿过。
+
+## 2026-12-05 根治高密横屏弹幕缓存反驱逐与主线程同步光栅化阻塞（Build 428）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `0dcc0e49`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (427)`，真机安装版本 `2.0.1 (428)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **Build 425 `BV1GJ411x7h7` 横屏 3 分钟巡检根因分析**：
+  - 巡检数据：`avg = 115.7 fps`、`hitch = 34.07‰`、`micro = 454`、`danmakuSevereHitchCount = 12`、`dmMax = 49.96ms`、`prewarm = 4,826`、`placed = 1,442`、`sync = 1,316`（**缓存命中率仅 8.7%**）。
+  - 根因：`BV1GJ411x7h7` 横屏 `@3x` 单条长弹幕约 `350–550 KB`，原 `32MB` `NSCache` 在同屏 77 条占满后，8 秒预热盲目写入超 200 条（约 100 MB），将 2 秒后即将上屏的弹幕提前挤出形成缓存反驱逐；叠加 `itemsRevision` 每 16 秒窗口滑动重置 `lastPrewarmedHorizon` 放大重复预热，以及周期调度拍内对堆积未命中弹幕缺乏主线程同步光栅化上限，导致单帧连续同步绘制 20–45 条拉出 `25–50ms` 主线程尖峰。
+- **已实现（[DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift)）**：
+  1. **确定性严格 LRU 字形缓存**：新增线程安全 `DanmakuBoundedGlyphCache`（`OSAllocatedUnfairLock` + 双向链表，容量 `64MB / 640` 条）替换 `NSCache`，并提升 `DanmakuSharedTextGlyphCache` 上限至 `36MB`，确保仅淘汰最久未用的历史弹幕。
+  2. **密度封顶近场优先预热与去重**：`prewarmUpcomingTextCache` 按 `min(max(maxActive + 24, 64), 110)` 控制在屏外预热预算，高密下不再越界预热远端条目；移除 `itemsRevision` 对 `lastPrewarmSignature` 的无条件重置，16 秒窗口尾部追加不再重复扫描已预热区间。
+  3. **周期调度单拍主线程同步光栅化硬上限 + 后台紧急回填**：在周期调度与续调中设置 `maximumUrgentSyncRasterizationsPerTick = 2`（且超时 `3.5ms` 即停），超出部分交由 `prewarmUrgentImminentItems`（`.userInitiated` 最高 16 条）即时后台光栅化并经 `24ms` 续调分帧上屏；队列繁忙（`busyInPass > 0`）时同步保持 `cursor` 附近条目预热热度。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 427，共享 `Xcode-27` 缓存）**：在 [DanmakuSynchronizedLayerTests.swift](biliTests/DanmakuSynchronizedLayerTests.swift) 新增 `testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick`，运行 `DanmakuSynchronizedLayerTests`（49/49）、`DanmakuSmartMaskAndMergeTests`（10/10）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **65/65 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机安装（Build 428）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 428`，包 SHA-256 `0c60a46cecc599f791fc688a046a305a8be4405ea8ee1b44be72fcf7ec50d4bc`），已成功安装并拉起至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
+- **待真机验收**：请在 `RCe2027` 上以 `BV1GJ411x7h7`（`1080P+` · 横屏 · `1x` · 智能防挡开启）复测 3 分钟弹幕稳定性巡检，对比命中率回升、`dmMax` 下降与 `PASS` 结论。

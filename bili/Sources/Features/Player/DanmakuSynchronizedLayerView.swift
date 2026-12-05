@@ -147,10 +147,116 @@ private nonisolated struct DanmakuPrewarmRawJob: Sendable {
     let emotes: [URL: DanmakuEmoteBitmap]
 }
 
+private nonisolated final class DanmakuBoundedGlyphCache: @unchecked Sendable {
+    private final class Node {
+        let key: String
+        var value: DanmakuSyncCachedText
+        var cost: Int
+        var prev: Node?
+        var next: Node?
+        init(key: String, value: DanmakuSyncCachedText, cost: Int) {
+            self.key = key
+            self.value = value
+            self.cost = cost
+        }
+    }
+    private struct State {
+        var nodesByKey: [String: Node] = [:]
+        var head: Node?
+        var tail: Node?
+        var totalCost = 0
+    }
+    private let totalCostLimit: Int
+    private let countLimit: Int
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(totalCostLimit: Int, countLimit: Int) {
+        self.totalCostLimit = max(1, totalCostLimit)
+        self.countLimit = max(1, countLimit)
+    }
+
+    func object(forKey key: String) -> DanmakuSyncCachedText? {
+        state.withLock { s in
+            guard let node = s.nodesByKey[key] else { return nil }
+            Self.moveToHead(node, state: &s)
+            return node.value
+        }
+    }
+
+    func setObject(_ value: DanmakuSyncCachedText, forKey key: String, cost: Int) {
+        let clampedCost = max(1, cost)
+        state.withLock { s in
+            if let existing = s.nodesByKey[key] {
+                s.totalCost += clampedCost - existing.cost
+                existing.value = value
+                existing.cost = clampedCost
+                Self.moveToHead(existing, state: &s)
+            } else {
+                let node = Node(key: key, value: value, cost: clampedCost)
+                s.nodesByKey[key] = node
+                s.totalCost += clampedCost
+                Self.insertAtHead(node, state: &s)
+            }
+            while (s.totalCost > totalCostLimit || s.nodesByKey.count > countLimit),
+                let oldest = s.tail, oldest !== s.head
+            {
+                Self.remove(oldest, state: &s)
+            }
+        }
+    }
+
+    func removeObject(forKey key: String) {
+        state.withLock { s in
+            guard let node = s.nodesByKey[key] else { return }
+            Self.remove(node, state: &s)
+        }
+    }
+
+    func removeAllObjects() {
+        state.withLock { s in
+            s.nodesByKey.removeAll(keepingCapacity: false)
+            s.head = nil
+            s.tail = nil
+            s.totalCost = 0
+        }
+    }
+
+    private static func insertAtHead(_ node: Node, state: inout State) {
+        node.prev = nil
+        node.next = state.head
+        state.head?.prev = node
+        state.head = node
+        if state.tail == nil { state.tail = node }
+    }
+
+    private static func moveToHead(_ node: Node, state: inout State) {
+        guard state.head !== node else { return }
+        if node === state.tail { state.tail = node.prev }
+        node.prev?.next = node.next
+        node.next?.prev = node.prev
+        node.prev = nil
+        node.next = state.head
+        state.head?.prev = node
+        state.head = node
+        if state.tail == nil { state.tail = node }
+    }
+
+    private static func remove(_ node: Node, state: inout State) {
+        state.nodesByKey.removeValue(forKey: node.key)
+        state.totalCost -= node.cost
+        if node === state.head { state.head = node.next }
+        if node === state.tail { state.tail = node.prev }
+        node.prev?.next = node.next
+        node.next?.prev = node.prev
+        node.prev = nil
+        node.next = nil
+    }
+}
+
 enum DanmakuSharedTextGlyphCache {
     private nonisolated static let cache: NSCache<NSString, DanmakuSyncCachedText> = {
         let cache = NSCache<NSString, DanmakuSyncCachedText>()
-        cache.totalCostLimit = 24 * 1024 * 1024
+        cache.totalCostLimit = 36 * 1024 * 1024
         cache.countLimit = 640
         return cache
     }()
@@ -250,6 +356,11 @@ enum DanmakuSharedTextGlyphCache {
     private static let prewarmCoalesceLeadThreshold: Double = 4.5
     private static let minimumCoalescedPrewarmBatchCount = 6
     private static let maximumPrewarmItemsPerPass = 48
+    private static let maximumUrgentSyncRasterizationsPerTick = 2
+    private static let maximumUrgentPassDuration: CFTimeInterval = 0.0035
+    private static let maximumUrgentBackfillPrewarmCount = 16
+    private static let maximumPrewarmWindowItemsFloor = 64
+    private static let maximumPrewarmWindowItemsCeiling = 110
     private static let minimumRollingStartInterval: Double = 0.01
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
@@ -326,7 +437,7 @@ enum DanmakuSharedTextGlyphCache {
     private var pacingContinuationTask: Task<Void, Never>?
     private var isTransitioning = false
     private(set) var isLoadSheddingValue = false
-    private let textCache = NSCache<NSString, DanmakuSyncCachedText>()
+    private let textCache = DanmakuBoundedGlyphCache(totalCostLimit: 64 * 1024 * 1024, countLimit: 640)
     private var activeTimelineLayer: CALayer? { playerClockLayer ?? standaloneClockLayer }
     var cachedEmoteImageProvider: (URL) -> UIImage? = { BiliEmoteImageStore.shared.cachedImage(for: $0) }
     var loadEmoteImageHandler: (URL) async -> UIImage? = { await BiliEmoteImageStore.shared.image(for: $0) }
@@ -384,14 +495,13 @@ enum DanmakuSharedTextGlyphCache {
         textCache.object(
             forKey: Self.cacheKey(
                 for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized,
-                scale: resolvedDisplayScale)
-                as NSString) != nil
+                scale: resolvedDisplayScale)) != nil
     }
     func debugCachedTextHasMissingEmotes(for item: DanmakuItem, settings: DanmakuSettings) -> Bool? {
         let key = Self.cacheKey(
             for: item, viewportWidth: max(viewportWidth, 1), settings: settings.normalized,
             scale: resolvedDisplayScale)
-        return textCache.object(forKey: key as NSString).map { !$0.missingEmoteURLs.isEmpty }
+        return textCache.object(forKey: key).map { !$0.missingEmoteURLs.isEmpty }
     }
     func debugActiveBulletContents(for itemID: String) -> CGImage? {
         activeEntries.first { $0.item.id == itemID }?.layer.debugContentLayerImage
@@ -440,8 +550,6 @@ enum DanmakuSharedTextGlyphCache {
         clipsToBounds = true
         layer.allowsGroupOpacity = false
         scratchRollingStarts.reserveCapacity(256)
-        textCache.totalCostLimit = 32 * 1024 * 1024
-        textCache.countLimit = 768
         maskLoader.onDataReady = { [weak self] in self?.refreshSmartMaskFrameIfNeeded() }
         maskLoader.onPermanentFailure = { [weak self] in self?.updateSmartMaskActivity() }
         memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -554,6 +662,8 @@ enum DanmakuSharedTextGlyphCache {
             itemsChanged = false
         } else {
             lastAppliedItemsRevision = configuration.itemsRevision
+            let previousCount = rawSortedItems.count
+            let previousMaxTime = rawSortedItems.last?.time
             let mergeResult = Self.mergedByIdTrackingChanges(
                 current: rawSortedItems, incoming: configuration.items,
                 incomingIsSortedUnique: configuration.itemsAreSortedUnique)
@@ -563,6 +673,15 @@ enum DanmakuSharedTextGlyphCache {
                 mergesDuplicates: nextMergeDuplicates)
             sortedItems = nextMergeDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
             itemsChanged = mergeResult.didChange
+            if itemsChanged, let horizon = lastPrewarmedHorizon {
+                let firstIncomingTime = configuration.items.first?.time ?? .infinity
+                let appendedBeyondHorizonOnly = previousMaxTime != nil
+                    && rawSortedItems.count >= previousCount
+                    && firstIncomingTime > horizon
+                if !appendedBeyondHorizonOnly {
+                    lastPrewarmedHorizon = nil
+                }
+            }
         }
         if mergePolicyChanged && !itemsChanged {
             sortedItems = nextMergeDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
@@ -1190,7 +1309,9 @@ enum DanmakuSharedTextGlyphCache {
         lastObservedPlaybackTime = now
         if activeEntries.isEmpty && cursor >= sortedItems.count { return }
         recycleExpiredLayers(at: now)
-        scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now, respectSpeculativeBudget: true)
+        scheduleItems(
+            through: now + Self.schedulingLookAhead, currentTime: now,
+            respectSpeculativeBudget: true, respectUrgentSyncBudget: true)
     }
     private func schedulePacingContinuationIfNeeded() {
         guard pacingContinuationTask == nil else { return }
@@ -1204,7 +1325,9 @@ enum DanmakuSharedTextGlyphCache {
             defer { DanmakuStabilityInspector.endMainThreadWorkSample(workStart) }
             let now = self.resolvedPlaybackTime()
             self.recycleExpiredLayers(at: now)
-            self.scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now, respectSpeculativeBudget: true)
+            self.scheduleItems(
+                through: now + Self.schedulingLookAhead, currentTime: now,
+                respectSpeculativeBudget: true, respectUrgentSyncBudget: true)
         }
     }
     private func restartSchedulingAtPlaybackTime() {
@@ -1232,7 +1355,10 @@ enum DanmakuSharedTextGlyphCache {
         updateSmartMaskActivity()
     }
     private func positionCursor(at now: Double) { cursor = lowerBound(of: now - Self.schedulingLookAhead) }
-    private func scheduleItems(through horizon: Double, currentTime: Double, respectSpeculativeBudget: Bool = false) {
+    private func scheduleItems(
+        through horizon: Double, currentTime: Double,
+        respectSpeculativeBudget: Bool = false, respectUrgentSyncBudget: Bool = false
+    ) {
         guard let configuration else { return }
         if clockMode == .standalone, bounds.width <= 0 || bounds.height <= 0 { return }
         if cursor >= sortedItems.count || sortedItems[cursor].time > horizon {
@@ -1255,9 +1381,13 @@ enum DanmakuSharedTextGlyphCache {
         for entry in activeEntries where entry.mode == .scroll {
             Self.insertSortedStart(entry.startTime, into: &scratchRollingStarts)
         }
+        let passStart = CACurrentMediaTime()
+        let normalizedSettings = configuration.settings.normalized
         var firstBusyIndex: Int?
         var busyInPass = 0
         var speculativePlacementsInPass = 0
+        var urgentSyncRastersInPass = 0
+        var deferredUrgentPrewarmStartIndex: Int?
         var didPauseForPacing = false
         var index = cursor
         while index < sortedItems.count, sortedItems[index].time <= horizon {
@@ -1269,12 +1399,34 @@ enum DanmakuSharedTextGlyphCache {
                 didPauseForPacing = true
                 break
             }
+            if respectUrgentSyncBudget,
+                item.time <= currentTime + Self.speculativeLookAheadThreshold,
+                !item.isSelfSent,
+                !materializedAheadIds.contains(item.id),
+                !isTextCached(for: item, settings: normalizedSettings)
+            {
+                let elapsed = CACurrentMediaTime() - passStart
+                if urgentSyncRastersInPass >= Self.maximumUrgentSyncRasterizationsPerTick
+                    || (urgentSyncRastersInPass > 0 && elapsed >= Self.maximumUrgentPassDuration)
+                {
+                    didPauseForPacing = true
+                    deferredUrgentPrewarmStartIndex = index
+                    if firstBusyIndex == nil { firstBusyIndex = index }
+                    break
+                }
+            }
+            let syncBefore = debugSynchronousTextRasterizationCount
             let outcome = scheduleItem(
                 item, parameters: parameters, configuration: configuration,
                 frameRateRanges: frameRateRanges, currentTime: currentTime,
                 horizon: horizon, maximumActiveCount: maximumActiveCount,
                 sortedActiveRollingStarts: &scratchRollingStarts,
                 didBeginTransaction: &didBeginTransaction)
+            if item.time <= currentTime + Self.speculativeLookAheadThreshold,
+                debugSynchronousTextRasterizationCount > syncBefore
+            {
+                urgentSyncRastersInPass += 1
+            }
             if outcome == .busy {
                 busyInPass += 1
                 if firstBusyIndex == nil { firstBusyIndex = index }
@@ -1291,9 +1443,16 @@ enum DanmakuSharedTextGlyphCache {
             pacingContinuationTask?.cancel()
             pacingContinuationTask = nil
         }
+        if let deferredUrgentPrewarmStartIndex {
+            prewarmUrgentImminentItems(
+                startingAt: deferredUrgentPrewarmStartIndex, through: horizon, configuration: configuration)
+        } else if busyInPass > 0 {
+            prewarmUrgentImminentItems(
+                startingAt: firstBusyIndex ?? cursor, through: horizon, configuration: configuration)
+        }
         prewarmUpcomingTextCache(
             after: horizon, through: currentTime + Self.prewarmLookAhead,
-            currentTime: currentTime, configuration: configuration)
+            currentTime: currentTime, configuration: configuration, maximumActiveCount: maximumActiveCount)
         updateSmartMaskActivity()
     }
     private func scheduleItem(
@@ -1920,18 +2079,18 @@ enum DanmakuSharedTextGlyphCache {
         let key = Self.cacheKey(
             for: item, viewportWidth: width, settings: settings, scale: resolvedDisplayScale)
         let nsKey = key as NSString
-        if let cached = textCache.object(forKey: nsKey) {
+        if let cached = textCache.object(forKey: key) {
             if cached.missingEmoteURLs.isEmpty { return cached }
             if !cached.missingEmoteURLs.contains(where: { cachedEmoteImageProvider($0) != nil }) {
                 requestEmoteImages(Array(cached.missingEmoteURLs))
                 return cached
             }
-            textCache.removeObject(forKey: nsKey)
+            textCache.removeObject(forKey: key)
         }
         if item.inlineEmotes.isEmpty,
             let shared = DanmakuSharedTextGlyphCache.object(forKey: nsKey)
         {
-            textCache.setObject(shared, forKey: nsKey, cost: shared.image.bytesPerRow * shared.image.height)
+            textCache.setObject(shared, forKey: key, cost: shared.image.bytesPerRow * shared.image.height)
             return shared
         }
         debugSynchronousTextRasterizationCount += 1
@@ -1941,7 +2100,7 @@ enum DanmakuSharedTextGlyphCache {
             placeholderProvider: { BiliEmoteImageStore.shared.placeholderImage(size: $0) })
         let result = built.cached
         let cost = result.image.bytesPerRow * result.image.height
-        textCache.setObject(result, forKey: nsKey, cost: cost)
+        textCache.setObject(result, forKey: key, cost: cost)
         if item.inlineEmotes.isEmpty {
             DanmakuSharedTextGlyphCache.setObject(result, forKey: nsKey, cost: cost)
         }
@@ -1955,15 +2114,90 @@ enum DanmakuSharedTextGlyphCache {
         activePrewarmTasks.removeValue(forKey: id)
         for key in keys { inFlightPrewarmKeys.remove(key) }
     }
+    private func isTextCached(for item: DanmakuItem, settings: DanmakuSettings) -> Bool {
+        let key = Self.cacheKey(
+            for: item, viewportWidth: max(viewportWidth, 1), settings: settings, scale: resolvedDisplayScale)
+        if textCache.object(forKey: key) != nil { return true }
+        return item.inlineEmotes.isEmpty && DanmakuSharedTextGlyphCache.object(forKey: key as NSString) != nil
+    }
+    private func prewarmUrgentImminentItems(
+        startingAt startIndex: Int, through horizon: Double, configuration: DanmakuOverlayConfiguration
+    ) {
+        guard startIndex < sortedItems.count else { return }
+        let settings = configuration.settings.normalized
+        let width = max(viewportWidth, 1)
+        let scale = resolvedDisplayScale
+        let nowClock = ContinuousClock.now
+        var jobs: [DanmakuPrewarmRawJob] = []
+        var emoteURLsToPrefetch: [URL] = []
+        var seenPrefetchURLs = Set<URL>()
+        var seenKeys = Set<String>()
+        var index = max(0, startIndex)
+        while index < sortedItems.count, sortedItems[index].time <= horizon,
+            jobs.count < Self.maximumUrgentBackfillPrewarmCount
+        {
+            let item = sortedItems[index]
+            index += 1
+            guard !materializedAheadIds.contains(item.id),
+                DanmakuRenderPolicy.supports(item, settings: settings)
+            else { continue }
+            let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings, scale: scale)
+            guard !inFlightPrewarmKeys.contains(key), seenKeys.insert(key).inserted else { continue }
+            if textCache.object(forKey: key) != nil { continue }
+            if item.inlineEmotes.isEmpty,
+                let shared = DanmakuSharedTextGlyphCache.object(forKey: key as NSString)
+            {
+                textCache.setObject(shared, forKey: key, cost: shared.image.bytesPerRow * shared.image.height)
+                continue
+            }
+            let lookup = emoteSnapshots(for: referencedEmoteURLs(for: item))
+            if !lookup.missingURLs.isEmpty {
+                var shouldDefer = false
+                for url in lookup.missingURLs where !(failedEmoteCooldownByURL[url].map { $0 > nowClock } ?? false) {
+                    shouldDefer = true
+                    if seenPrefetchURLs.insert(url).inserted { emoteURLsToPrefetch.append(url) }
+                }
+                if shouldDefer { continue }
+            }
+            jobs.append(DanmakuPrewarmRawJob(
+                key: key, item: item, viewportWidth: width, fontWeight: settings.danmakuKit.fontWeight,
+                fontScale: settings.danmakuKit.fontScale, scale: scale, emotes: lookup.snapshots))
+        }
+        if !emoteURLsToPrefetch.isEmpty { requestEmoteImages(emoteURLsToPrefetch) }
+        guard !jobs.isEmpty else { return }
+        let queuedKeys = jobs.map(\.key)
+        for key in queuedKeys { inFlightPrewarmKeys.insert(key) }
+        let taskID = UUID()
+        let cache = textCache
+        let countLock = backgroundPrewarmCountLock
+        debugDispatchedPrewarmBatchCount &+= 1
+        activePrewarmTasks[taskID] = Task.detached(priority: .userInitiated) { [weak self] in
+            for job in jobs {
+                if Task.isCancelled { break }
+                if cache.object(forKey: job.key) != nil { continue }
+                let built = Self.buildTextGlyph(
+                    item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
+                    fontScale: job.fontScale, scale: job.scale, cachedEmotes: job.emotes)
+                let cost = built.cached.image.bytesPerRow * built.cached.image.height
+                countLock.withLock { $0 += 1 }
+                cache.setObject(built.cached, forKey: job.key, cost: cost)
+                if job.item.inlineEmotes.isEmpty {
+                    DanmakuSharedTextGlyphCache.setObject(built.cached, forKey: job.key as NSString, cost: cost)
+                }
+            }
+            await MainActor.run { [weak self] in
+                self?.finishPrewarmTask(id: taskID, keys: queuedKeys)
+            }
+        }
+    }
     private func prewarmUpcomingTextCache(
         after startHorizon: Double, through endHorizon: Double, currentTime: Double? = nil,
-        configuration: DanmakuOverlayConfiguration) {
+        configuration: DanmakuOverlayConfiguration, maximumActiveCount: Int? = nil) {
         guard endHorizon > startHorizon, !sortedItems.isEmpty else { return }
         let settings = configuration.settings.normalized
         let width = max(viewportWidth, 1)
         let scale = resolvedDisplayScale
         var hasher = Hasher()
-        hasher.combine(configuration.itemsRevision)
         hasher.combine(width)
         hasher.combine(scale)
         hasher.combine(settings.danmakuKit.fontWeight)
@@ -1972,6 +2206,28 @@ enum DanmakuSharedTextGlyphCache {
         let effectiveStart = (lastPrewarmSignature == signature ? lastPrewarmedHorizon : nil)
             .map { max(startHorizon, $0) } ?? startHorizon
         guard endHorizon > effectiveStart else { return }
+
+        let resolvedMaxActive = maximumActiveCount ?? DanmakuRenderPolicy.maximumActiveCount(
+            width: width, settings: settings, rate: configuration.playbackRate,
+            loadShedding: configuration.isLoadShedding)
+        let prewarmWindowBudget = min(
+            max(resolvedMaxActive + 24, Self.maximumPrewarmWindowItemsFloor),
+            Self.maximumPrewarmWindowItemsCeiling)
+        var upcomingAccountedCount = 0
+        var scanIndex = max(0, cursor)
+        while scanIndex < sortedItems.count, sortedItems[scanIndex].time < effectiveStart,
+            upcomingAccountedCount < prewarmWindowBudget
+        {
+            let upcomingItem = sortedItems[scanIndex]
+            scanIndex += 1
+            if !materializedAheadIds.contains(upcomingItem.id),
+                DanmakuRenderPolicy.supports(upcomingItem, settings: settings)
+            {
+                upcomingAccountedCount += 1
+            }
+        }
+        guard upcomingAccountedCount < prewarmWindowBudget else { return }
+
         let nowClock = ContinuousClock.now
         var index = lowerBound(of: effectiveStart)
         var jobs: [DanmakuPrewarmRawJob] = []
@@ -1980,25 +2236,32 @@ enum DanmakuSharedTextGlyphCache {
         var seenKeys = Set<String>()
         var lastVisitedTime = effectiveStart
         var earliestDeferredTime: Double?
+        var reachedWindowBudget = false
         while index < sortedItems.count, sortedItems[index].time <= endHorizon,
-            jobs.count < Self.maximumPrewarmItemsPerPass {
+            jobs.count < Self.maximumPrewarmItemsPerPass
+        {
+            if upcomingAccountedCount >= prewarmWindowBudget {
+                reachedWindowBudget = true
+                break
+            }
             let item = sortedItems[index]
             lastVisitedTime = item.time
             index += 1
             guard DanmakuRenderPolicy.supports(item, settings: settings) else { continue }
+            upcomingAccountedCount += 1
             let key = Self.cacheKey(for: item, viewportWidth: width, settings: settings, scale: scale)
             if inFlightPrewarmKeys.contains(key) {
-                if textCache.object(forKey: key as NSString) == nil {
+                if textCache.object(forKey: key) == nil {
                     earliestDeferredTime = min(earliestDeferredTime ?? item.time, item.time)
                 }
                 continue
             }
             guard seenKeys.insert(key).inserted else { continue }
-            if textCache.object(forKey: key as NSString) != nil { continue }
+            if textCache.object(forKey: key) != nil { continue }
             if item.inlineEmotes.isEmpty,
                 let shared = DanmakuSharedTextGlyphCache.object(forKey: key as NSString)
             {
-                textCache.setObject(shared, forKey: key as NSString, cost: shared.image.bytesPerRow * shared.image.height)
+                textCache.setObject(shared, forKey: key, cost: shared.image.bytesPerRow * shared.image.height)
                 continue
             }
             let lookup = emoteSnapshots(for: referencedEmoteURLs(for: item))
@@ -2018,7 +2281,8 @@ enum DanmakuSharedTextGlyphCache {
                     fontScale: settings.danmakuKit.fontScale, scale: scale, emotes: lookup.snapshots))
         }
         lastPrewarmSignature = signature
-        let rawHorizon = jobs.count < Self.maximumPrewarmItemsPerPass ? endHorizon : lastVisitedTime
+        let rawHorizon = (jobs.count < Self.maximumPrewarmItemsPerPass && !reachedWindowBudget)
+            ? endHorizon : lastVisitedTime
         lastPrewarmedHorizon = earliestDeferredTime.map { min(rawHorizon, $0) } ?? rawHorizon
         if !emoteURLsToPrefetch.isEmpty { requestEmoteImages(emoteURLsToPrefetch) }
         guard !jobs.isEmpty else { return }
@@ -2039,16 +2303,15 @@ enum DanmakuSharedTextGlyphCache {
         activePrewarmTasks[taskID] = Task.detached(priority: .utility) { [weak self] in
             for job in jobs {
                 if Task.isCancelled { break }
-                let nsKey = job.key as NSString
-                if cache.object(forKey: nsKey) != nil { continue }
+                if cache.object(forKey: job.key) != nil { continue }
                 let built = Self.buildTextGlyph(
                     item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
                     fontScale: job.fontScale, scale: job.scale, cachedEmotes: job.emotes)
                 let cost = built.cached.image.bytesPerRow * built.cached.image.height
                 countLock.withLock { $0 += 1 }
-                cache.setObject(built.cached, forKey: nsKey, cost: cost)
+                cache.setObject(built.cached, forKey: job.key, cost: cost)
                 if job.item.inlineEmotes.isEmpty {
-                    DanmakuSharedTextGlyphCache.setObject(built.cached, forKey: nsKey, cost: cost)
+                    DanmakuSharedTextGlyphCache.setObject(built.cached, forKey: job.key as NSString, cost: cost)
                 }
             }
             await MainActor.run { [weak self] in
@@ -2081,7 +2344,7 @@ enum DanmakuSharedTextGlyphCache {
             }
             return }
         failedEmoteCooldownByURL.removeValue(forKey: url)
-        for key in dependentKeys { textCache.removeObject(forKey: key as NSString) }
+        for key in dependentKeys { textCache.removeObject(forKey: key) }
         if let configuration, !activeEntries.isEmpty {
             var didBeginTransaction = false
             for index in activeEntries.indices where activeEntries[index].missingEmoteURLs.contains(url) {
