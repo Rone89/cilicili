@@ -189,7 +189,10 @@ private struct ArticleDetailView: View {
                 .automatic, for: .bottomBar
             ).toolbar {
                 DetailMoreToolbarMenu(
-                    shareURL: detail.webURL ?? route.webURL, identifier: "article.detail.more",
+                    shareURL: detail.webURL ?? route.webURL,
+                    shareSubject: detail.title.isEmpty ? nil : detail.title,
+                    shareLabel: "分享专栏",
+                    identifier: "article.detail.more",
                     onCopyToast: { commentActionCoordinator.showToast("已复制链接") },
                     onRefresh: { await refreshArticleAndComments() })
                 if richCommentComposerTarget == nil {
@@ -212,21 +215,7 @@ private struct ArticleDetailView: View {
                                 try await api.setArticleLike(cvID: cvID, liked: isLiked)
                             }
                         }
-                    ) {
-                        if let shareURL = detail.webURL ?? route.webURL {
-                            ShareLink(item: shareURL, subject: Text(detail.title)) {
-                                Image(systemName: "square.and.arrow.up").font(.body)
-                            }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
-                                .accessibilityLabel("分享专栏").accessibilityIdentifier("article.detail.composer.share")
-                        } else {
-                            Button {
-                            } label: {
-                                Image(systemName: "square.and.arrow.up").font(.body)
-                            }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
-                                .disabled(true).accessibilityLabel("分享专栏")
-                                .accessibilityIdentifier("article.detail.composer.share")
-                        }
-                    }
+                    )
                 }
             }.toolbar(richCommentComposerTarget != nil ? .hidden : .automatic, for: .bottomBar).background {
                 RichCommentComposerPresenter(
@@ -531,6 +520,8 @@ struct DetailStickyAuthorPrincipalToolbar: ToolbarContent {
 struct DetailMoreToolbarMenu: ToolbarContent {
     @Environment(\.openURL) private var openURL
     let shareURL: URL?
+    var shareSubject: String? = nil
+    var shareLabel: String = "分享"
     let identifier: String
     let onCopyToast: () -> Void
     let onRefresh: () async -> Void
@@ -538,6 +529,9 @@ struct DetailMoreToolbarMenu: ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 if let shareURL {
+                    ShareLink(item: shareURL, subject: shareSubject.map(Text.init)) {
+                        Label(shareLabel, systemImage: "square.and.arrow.up")
+                    }
                     Button("复制链接", systemImage: "link") {
                         UIPasteboard.general.string = shareURL.absoluteString
                         onCopyToast()
@@ -552,7 +546,7 @@ struct DetailMoreToolbarMenu: ToolbarContent {
     }
 }
 
-struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
+struct DetailBottomInteractionToolbar: ToolbarContent {
     @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -564,7 +558,6 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
     let openComment: () -> Void
     var onLikeStateChange: ((DynamicLikeDisplayState) -> Void)?
     let performLike: (Bool) async throws -> Void
-    @ViewBuilder let shareContent: () -> ShareContent
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
     @State private var errorMessage: String?
@@ -572,7 +565,7 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
         idPrefix: String, initialIsLiked: Bool, initialLikeCount: Int, commentCount: Int, canComment: Bool,
         canLike: Bool = true, syncsExternalLikeState: Bool = true, appliesHitArea: Bool = true,
         openComment: @escaping () -> Void, onLikeStateChange: ((DynamicLikeDisplayState) -> Void)? = nil,
-        performLike: @escaping (Bool) async throws -> Void, @ViewBuilder shareContent: @escaping () -> ShareContent
+        performLike: @escaping (Bool) async throws -> Void
     ) {
         self.idPrefix = idPrefix
         self.initialIsLiked = initialIsLiked
@@ -585,7 +578,6 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
         self.openComment = openComment
         self.onLikeStateChange = onLikeStateChange
         self.performLike = performLike
-        self.shareContent = shareContent
         _likeState = State(initialValue: DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount))
     }
     private var sourceLikeState: DynamicLikeDisplayState {
@@ -598,17 +590,13 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
             ToolbarItemGroup(placement: .bottomBar) {
                 commentButton
                 likeButton
-                shareContent()
             }
         } else {
             ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { commentButton }
             ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItemGroup(placement: .bottomBar) {
-                likeButton
-                shareContent()
-            }
+            ToolbarItem(placement: .bottomBar) { likeButton }
         }
     }
     @ViewBuilder private var commentButton: some View {

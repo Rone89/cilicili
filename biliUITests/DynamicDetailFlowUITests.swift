@@ -143,7 +143,9 @@ final class DynamicDetailFlowUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["dynamic.detail.inlineComments"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["dynamic.detail.composer.comment"].exists)
         XCTAssertTrue(app.buttons["dynamic.detail.composer.like"].exists)
-        XCTAssertTrue(app.buttons["dynamic.detail.composer.share"].exists)
+        XCTAssertFalse(app.buttons["dynamic.detail.composer.share"].exists)
+        let moreButton = app.buttons["dynamic.detail.more"]
+        XCTAssertTrue(moreButton.exists)
         let navigationBar = app.navigationBars.firstMatch
         let navigationTitle = app.staticTexts["动态详情"]
         let backButton = navigationBar.buttons.firstMatch
@@ -165,6 +167,8 @@ final class DynamicDetailFlowUITests: XCTestCase {
         }
         XCTAssertFalse(navigationTitle.isHittable)
         XCTAssertTrue(backButton.exists)
+        moreButton.tap()
+        XCTAssertTrue(app.buttons["分享动态"].waitForExistence(timeout: 3))
     }
     @MainActor func testAnimatedRootTabShellPushKeepsNativeNavigationStable() {
         assertAnimatedRootPushKeepsNativeNavigationStable()

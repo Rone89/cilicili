@@ -7306,3 +7306,14 @@
   - **UI 回归与截图实测（iPhone 18 Pro Max / iOS 27.0，Build 447）**：`VideoDetailFlowUITests`（`testPortraitMoreControlsOpensDanmakuSettings`、`testVideoDetailCommentsOpenReplySheetWithoutCrashing`、`testVideoDetailQuickQualitySheetShowsSelectionAndLocksUnavailableChoice`）、`DynamicRepliesPaginationUITests` 与 `DynamicDetailFlowUITests/testImageTextDynamicOpensNativeDetail` 共 **6/6 全部通过**（`** TEST SUCCEEDED **`）；导出截图核验：弹幕设置弹窗顶边严格落在视频下沿 `310pt` 下方（零遮挡），动态评论回复弹窗滚动后顶部 `.soft` 渐进模糊正常生效。
   - **真机安装（Build 448）**：`./scripts/install_device.sh` 编译 `Release-iphoneos` 通过（`** BUILD SUCCEEDED **`），签名校验通过（`2.0.1 (448)`，`SHA-256: f46fe9d660aa10e7d88322f93cab37f652fb2d9abbbd71743409f1aa245a48fb`），已成功安装至真机 `00008160-001C311028434036`（设备锁屏未自动拉起，解锁直接打开即可）。
 - **待真机交互验收**：请在 `RCe2027` 上解锁打开 Build 448 实测：1) 动态评论弹窗初始位置下移且有「评论」标题；2) 动态/专栏详情页底栏评论按钮左右等距；3) 弹窗向上滚动时顶部呈现原生 `.soft` 渐进模糊；4) 视频页竖屏下打开弹幕设置/选集/评论等弹窗不再覆盖视频画面。
+
+## 2026-12-06 动态/专栏底部分享迁入右上角更多菜单与 iPhone Duo 模拟器编译启动（Build 449）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `688b808d`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本 `2.0.1 (449)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **分享入口迁入右上角更多菜单（[ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift)、[DynamicFeedCard.swift](bili/Sources/Features/Dynamic/DynamicFeedCard.swift)）**：`DetailMoreToolbarMenu` 新增 `shareSubject` 与 `shareLabel`（专栏详情为「分享专栏」，动态详情为「分享动态」），在 `Menu` 顶部提供原生 `ShareLink`。
+  2. **详情页底部工具栏精简对称（[ArticleDetailView.swift](bili/Sources/Features/Dynamic/ArticleDetailView.swift)）**：移除 `DetailBottomInteractionToolbar` 的 `<ShareContent: View>` 泛型与 `shareContent` 闭包，常规底栏固定为「返回 · 弹性间距 · 评论 · 弹性间距 · 点赞」，`usesDuoVerticalBar` 分支保留「返回 · 弹性间距 · [评论, 点赞]」。
+  3. **UI 测试同步更新（[DynamicDetailFlowUITests.swift](biliUITests/DynamicDetailFlowUITests.swift)）**：`testImageTextDynamicOpensNativeDetail` 校验 `dynamic.detail.composer.share` 不再存在，点击 `dynamic.detail.more` 后校验菜单内存在「分享动态」。
+- **已验证（模拟器构建、测试与安装启动）**：
+  - **iPhone Duo（iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）**：`xcodebuild build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`），已安装 `Debug-iphonesimulator/bili.app` 并拉起 `cc.bili`（PID `77254`）。
+  - **UI 回归测试（iPhone 18 Pro Max / iOS 27.0，Build 449）**：`xcodebuild test-without-building -only-testing:biliUITests/DynamicDetailFlowUITests/testImageTextDynamicOpensNativeDetail` 通过（`** TEST EXECUTE SUCCEEDED **`）。

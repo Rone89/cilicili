@@ -452,6 +452,7 @@ private struct DynamicDetailView: View {
             ).toolbar {
                 DetailMoreToolbarMenu(
                     shareURL: display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)"),
+                    shareLabel: "分享动态",
                     identifier: "dynamic.detail.more", onCopyToast: { commentActionCoordinator.showToast("已复制链接") },
                     onRefresh: { await commentsViewModel.reload() })
                 if richCommentComposerTarget == nil {
@@ -463,13 +464,7 @@ private struct DynamicDetailView: View {
                         openComment: { richCommentComposerTarget = .dynamic },
                         onLikeStateChange: { currentLikeCount = $0.likeCount },
                         performLike: { try await api.setDynamicLike(dynamicID: display.dynamicID, liked: $0) }
-                    ) {
-                        ShareLink(item: URL(string: "https://t.bilibili.com/\(display.dynamicID)")!) {
-                            Image(systemName: "square.and.arrow.up").font(.body)
-                        }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
-                            .accessibilityLabel("分享动态").accessibilityIdentifier("dynamic.detail.composer.share")
-                            .dynamicCommentHitArea(.control)
-                    }
+                    )
                 }
             }.toolbar(richCommentComposerTarget != nil ? .hidden : .automatic, for: .bottomBar).background {
                 RichCommentComposerPresenter(
