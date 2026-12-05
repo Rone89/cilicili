@@ -537,7 +537,20 @@ final class VideoSurfaceContainerView: UIView {
     }
     private func installNativePlayerViewControllerIfPossible() {
         guard isNativePlaybackControllerEnabled, playerViewModel?.isNativeFullScreenPresented != true,
-            nativePlayerViewController.presentingViewController == nil, let parentController = nearestViewController
+            nativePlayerViewController.presentingViewController == nil
+        else { return }
+        if let existingParent = nativePlayerViewController.parent,
+           let window,
+           existingParent.viewIfLoaded?.window === window,
+           nativePlayerViewController.view.superview === drawableView
+        {
+            applyNativePlayerLayout()
+            nativePlayerViewController.view.isHidden = false
+            return
+        }
+        guard let parentController = nearestViewController,
+              !(parentController is UINavigationController),
+              !(parentController is UITabBarController)
         else { return }
         if nativePlayerViewController.parent !== parentController {
             removeNativePlayerViewController()
@@ -642,6 +655,10 @@ extension UIView {
             return }
         apply(target: target, allowsAnyLandscapeLock: false)
         scheduleRetry()
+    }
+    func enforceActiveOrientationIfNeeded(in targetScene: UIWindowScene) {
+        guard scene === targetScene else { return }
+        handleGeometryChange()
     }
     func cancel() {
         cancelTasks()

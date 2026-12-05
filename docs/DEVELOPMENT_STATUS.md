@@ -7332,3 +7332,21 @@
 - **已验证（本地模拟器单元测试）**：
   - 在 `iPhone 18 Pro Max (iOS 27.0)` 模拟器（Build 450，共享 `Xcode-27` 缓存）运行更新后的 `AdaptiveLayoutAndPlayerIdentityTests/testAppSheetSizingPolicyPortraitExemptionAndWideModes`、`AdaptiveLayoutAndPlayerIdentityTests/testVideoDetailBelowPlayerSheetHeightMatchesCurrentPlayerBottom` 与 `PlaybackDetailSharedLayoutTests`，全部通过（`** TEST SUCCEEDED **`）。
 - **待真机验收**：在竖屏视频播放页（含竖屏全屏）打开评论回复、弹幕设置、选集、播放队列、直播设置等弹窗时，弹窗允许覆盖下方视频区域，但最高不超过屏幕高度的 65%。
+
+## 2026-12-06 零卸载全屏舞台转场、交互式下拉退出与场景方向租约（Build 459）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `7bea551e`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本 `2.0.1 (459)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **独立 UIKit 全屏舞台与零卸载重排（[VideoFullscreenPresentation.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoFullscreenPresentation.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）**：新增 `VideoFullscreenStageController`，挂载于 `navigationController?.view ?? bridgeController?.view` 之上，通过 `loanContentContainerForFullscreenStage()` / `reclaimContentContainerFromFullscreenStage()` 在同一 `UIWindow` 内原子重排 `playerContentContainerView`（保持 `AVPlayerViewController` / 弹幕层 / 自定义 Liquid Glass 控件树零拆卸、零黑屏闪断，且不与 SwiftUI `.sheet` 及弹幕输入框产生模态冲突）。
+  2. **同窗口 `AVPlayerViewController` 父级保护（[VideoSurfaceView.swift](bili/Sources/Features/Player/VideoSurfaceView.swift)）**：`installNativePlayerViewControllerIfPossible()` 优先校验同窗口已有父控制器，并禁止直接将 `AVPlayerViewController` 挂载到 `UINavigationController` / `UITabBarController`，避免借用舞台触发子控制器栈污染。
+  3. **三阶段方向租约与场景代理（[AppOrientationLock.swift](bili/Sources/App/AppOrientationLock.swift)、[VideoFullscreenPresentation.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoFullscreenPresentation.swift)）**：新增 `AppSceneDelegate`（接入 iOS 26/27 `supportedInterfaceOrientationsForWindowScene:`、`windowScene(_:didUpdateEffectiveGeometry:)` 及 iOS <26 降级回调）与 `VideoFullscreenOrientationLease`（`.entering` / `.interactive` / `.restoring` 三阶段状态机与横屏双向设备方向跟随）。
+  4. **GPU 同步缩放+旋转与跟手下拉退出（[VideoFullscreenPresentation.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoFullscreenPresentation.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：支持按钮点击横屏全屏、物理横持自动入全屏、竖屏视频原地放大全屏、iPad/Duo 双栏原地放大全屏；支持顶部 88pt 及三区手势开启时中间 1/3 区域交互式跟手下拉退出（圆角与背景渐隐跟随，避让左亮度/右音量区），并修正横屏下 `AppVideoSheetContext.usesFullscreenLayout` 与 `effectiveIsLandscape` 判定，避免 `AppAdaptiveVideoSheetModifier` 误切分支导致桥接视图重建。
+- **已验证（本地模拟器单元测试）**：
+  - 在 `iPhone 18 Pro Max (iOS 27.0)` 模拟器（Build 459，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）串行执行共 **77 项测试全部通过（0 失败，`** TEST SUCCEEDED **`）**：
+    - `VideoFullscreenPresentationTests`（5/5，含 `UINavigationController` 零卸载与父级保持回归测试）；
+    - `NativeFullscreenOrientationLeaseTests`（12/12，含自定义控件横屏入场与退出回正验证）；
+    - `PlaybackDetailSharedLayoutTests`（全套）；
+    - `AdaptiveLayoutAndPlayerIdentityTests/testAppSheetSizingPolicyPortraitExemptionAndWideModes`；
+    - `VideoDetailSurfaceHostTests` 4 项表面/旋转核心用例（`testProductionSurfaceAcrossTwentyGeometryCycles`、`testShellHostReconcilesShiftedAndInlineResidueBoundsInLandscapeFullscreen`、`testShellHostReconcilesSwappedFullscreenBoundsOnlyAfterTransition`、`testDirectSurfaceRebindAndIdempotentTeardown`）。
+  - 另注：`VideoDetailSurfaceHostTests` 中其余 4 项与本轮改动无关的既有历史失败用例（`testPausedHeaderFadeCoverTracksSlidingPlayerBoundsAndResolvesLightPageColorScheme`、`testQualityTransitionFrameCoversRebindAndTracksGeometry`、`testQualityTransitionReleaseIgnoresStaleFirstFrameDuringRapidReplacement`、`testPortraitFullscreenConstrainsControlsAndDanmakuToCenteredNineSixteenArea`）保持基线现状。
+- **待真机确认**：真机 120fps 旋转缩放动画流畅度、下拉跟手退出手感（顶部热区/三区中区与左亮度右音量防误触）、物理横持进出全屏、竖屏视频原地缩放全屏、iPad/Duo 双栏原地放大全屏，以及全屏舞台激活期间弹窗与弹幕输入框表现。

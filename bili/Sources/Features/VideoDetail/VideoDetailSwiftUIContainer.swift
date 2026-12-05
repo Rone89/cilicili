@@ -405,6 +405,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
     @Published private(set) var isPlaybackActiveSnapshot = false
     @Published private(set) var isBareSurfaceTransitionActive = false
     @Published private(set) var retainsChromeDuringBareSurfaceTransition = false
+    @Published private(set) var isFullscreenStageActive = false
+    weak var activeSurfaceHost: VideoDetailShellSurfaceHost?
     private(set) var pausedContentCoverState = VideoDetailPausedContentCoverState()
     private(set) var isStatusBarCoveredBySheet = false
     private(set) var isPausedCollapsedToolbarVisible = false
@@ -549,6 +551,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         if toLandscape { resetPausedContentCover(updatesLayout: false) } else { resetPortraitEmbeddedGeometry() }
     }
     func finishSystemRotation() { recoverStableLayout() }
+    func setFullscreenStageActive(_ active: Bool) {
+        guard isFullscreenStageActive != active else { return }
+        isFullscreenStageActive = active
+    }
     func recoverStableLayout() {
         isBareSurfaceTransitionActive = false
         retainsChromeDuringBareSurfaceTransition = false
@@ -591,9 +597,14 @@ struct VideoRotationFrameReportFloatingWindow: View {
         rotationCoordinator: PlaybackRotationCoordinator
     ) -> VideoDetailShellLayout {
         lastHorizontalSizeClass = horizontalSizeClass
+        let effectiveIsLandscape =
+            (isFullscreenStageActive && rotationCoordinator.isInPlaceFullscreen)
+            ? false
+            : rotationCoordinator.layoutLandscape
+        let effectiveIsPortraitFullscreen = isFullscreenStageActive ? false : rotationCoordinator.isPortraitFullscreen
         let targetMode = AdaptiveLayoutPolicy.videoDetailMode(
             containerSize: size, horizontalSizeClass: horizontalSizeClass,
-            isFullscreenActive: rotationCoordinator.layoutLandscape || rotationCoordinator.isPortraitFullscreen,
+            isFullscreenActive: effectiveIsLandscape || effectiveIsPortraitFullscreen,
             adaptiveEnabled: true)
         let effectiveCompactBounds = size
         if targetMode == .compactStacked { lastCompactStageBoundsSize = effectiveCompactBounds }
@@ -615,8 +626,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
             bounds: CGRect(origin: .zero, size: size), safeAreaTop: safeAreaTop, safeAreaBottom: safeAreaBottom,
             safeAreaLeading: safeAreaLeading, safeAreaTrailing: safeAreaTrailing, videoAspectRatio: videoAspectRatio,
             currentPlayerHeight: effectivePlayerHeight, isPlaybackActive: isPlaybackActiveForLayout,
-            isLandscape: rotationCoordinator.layoutLandscape,
-            isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen,
+            isLandscape: effectiveIsLandscape,
+            isPortraitFullscreen: effectiveIsPortraitFullscreen,
             fullscreenContentFrameSize: lastEmbeddedContentSize, horizontalSizeClass: horizontalSizeClass)
         if !layout.usesFullscreenLayout {
             lastEmbeddedContentSize = layout.contentFrame.size
@@ -655,13 +666,19 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 contentFrame: layout.contentFrame, coverOffset: min(pausedContentCoverState.coverOffset, maxCover),
                 visibleTopY: visibleTopY)
         #endif
+        let isCompactFullscreenStageSheet =
+            isFullscreenStageActive && layout.adaptiveMode == .compactStacked
+            && (layout.playerFrame.width > layout.playerFrame.height
+                || layout.contentFrame.width > layout.contentFrame.height
+                || videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold)
+        let effectiveSheetUsesFullscreen = layout.usesFullscreenLayout || isCompactFullscreenStageSheet
         let nextVideoSheetContext = AppVideoSheetContext(
             adaptiveMode: layout.adaptiveMode,
             horizontalSizeClassIsRegular: lastHorizontalSizeClass == .regular,
             usesDuoFoldedHorizontalBounds: layout.usesDuoFoldedHorizontalBounds,
-            usesFullscreenLayout: layout.usesFullscreenLayout,
+            usesFullscreenLayout: effectiveSheetUsesFullscreen,
             containerWidth: max(layout.contentFrame.maxX, layout.playerFrame.maxX),
-            containerHeight: layout.usesFullscreenLayout ? layout.playerFrame.maxY : layout.contentFrame.maxY,
+            containerHeight: effectiveSheetUsesFullscreen ? layout.playerFrame.maxY : layout.contentFrame.maxY,
             playerBottomY: layout.playerFrame.maxY,
             playerCenterX: layout.playerFrame.midX,
             videoAspectRatio: videoAspectRatio
@@ -1259,7 +1276,16 @@ struct VideoRotationFrameReportFloatingWindow: View {
                     retainsChromeDuringBareSurfaceTransition: model.retainsChromeDuringBareSurfaceTransition,
                     isCollapsedChromeActive: false, pageColorScheme: pageColorScheme,
                     sheetDriver: layout.adaptiveMode == .compactStacked && !layout.usesFullscreenLayout
-                        ? model.contentState.sheetDriver : nil, onShowMoreControls: onShowMoreControls,
+                        ? model.contentState.sheetDriver : nil,
+                    onSurfaceHostChanged: { host in
+                        model.activeSurfaceHost = host
+                        host?.onSurfaceHostDismantled = { [weak model] in
+                            if model?.activeSurfaceHost === host {
+                                model?.activeSurfaceHost = nil
+                            }
+                        }
+                    },
+                    onShowMoreControls: onShowMoreControls,
                     onDismissMoreControls: onDismissMoreControls, onRequestFullscreen: onRequestFullscreen,
                     onExitFullscreen: onExitFullscreen, onToggleDanmaku: onToggleDanmaku,
                     onShowDanmakuSettings: onShowDanmakuSettings, onOpenDanmakuComposer: onOpenDanmakuComposer
@@ -1890,6 +1916,20 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private let libraryStore: LibraryStore
     private let navigationBarTouchPassthrough = PlaybackNavigationBarTouchPassthrough()
     private let collapsedBarDragController = VideoDetailCollapsedBarDragController()
+    private lazy var fullscreenStage = VideoFullscreenStageController(
+        bridgeController: self,
+        rotationCoordinator: rotationCoordinator,
+        libraryStore: libraryStore,
+        onImmersiveChanged: { [weak self] active in
+            self?.setImmersivePlayback(active)
+        },
+        onStageActiveChanged: { [weak self] active in
+            self?.contentController.contentModel.setFullscreenStageActive(active)
+        },
+        expectedPortraitInlineFrameProvider: { [weak self] portraitSize, hostView in
+            self?.expectedPortraitInlinePlayerFrame(in: portraitSize, in: hostView) ?? .zero
+        }
+    )
     init(
         initialVideo: VideoItem, viewModel: VideoDetailViewModel, runtimeSettings: VideoDetailRuntimeSettingsStore,
         dependencies: AppDependencies, openVideoOwnerRoute: ((VideoOwner) -> Void)?,
@@ -1952,7 +1992,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             guard let self else { return }
             self.contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
                 self.usesDuoVerticalRailInTwoColumnSplit(for: self.view.bounds.size))
-            if self.isViewActive, !self.rotationCoordinator.isTransitioning {
+            if self.isViewActive, !self.rotationCoordinator.isTransitioning, !self.fullscreenStage.isActive {
                 self.setImmersivePlayback(
                     self.shouldUseImmersiveChrome(
                         for: self.view.bounds.size, isLandscapeFullscreen: self.rotationCoordinator.layoutLandscape))
@@ -1974,7 +2014,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         guard contentController.contentModel.navigationHistory?.controller !== history?.controller else { return }
         DispatchQueue.main.async { [weak self] in self?.updateNavigationHistory(history) }
     }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { AppOrientationLock.supportedOrientations }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: view.window?.windowScene)
+            ?? AppOrientationLock.supportedOrientations
+    }
     private var isDuoFoldedCoverDisplay: Bool {
         AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
             containerSize: view.bounds.size,
@@ -2087,8 +2130,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
         contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
             usesDuoVerticalRailInTwoColumnSplit(for: view.bounds.size))
-        setImmersivePlayback(
-            shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
+        if !fullscreenStage.isActive {
+            setImmersivePlayback(
+                shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
+        }
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -2106,7 +2151,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             }
             contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: false)
         }
-        if isViewActive, !rotationCoordinator.isTransitioning {
+        if isViewActive, !rotationCoordinator.isTransitioning, !fullscreenStage.isActive {
             contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
                 usesDuoVerticalRailInTwoColumnSplit(for: view.bounds.size))
             setImmersivePlayback(
@@ -2134,8 +2179,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
             isLandscape: resolvedLandscapeForRecovery, isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen)
         contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
             usesDuoVerticalRailInTwoColumnSplit(for: view.bounds.size))
-        setImmersivePlayback(
-            shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
+        if !fullscreenStage.isActive {
+            setImmersivePlayback(
+                shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
+        }
         contentController.setSecondaryContentMounted(true)
         if rotationCoordinator.isTransitioning {
             recoverInterruptedRotationIfNeeded(reason: "viewDidAppear")
@@ -2213,6 +2260,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             isLeavingHierarchy: isLeavingHierarchy, preferredFrameInWindow: playerFrameInWindow,
             preferredWindow: preferredWindow)
         contentController.dismissPlayerMoreControls()
+        fullscreenStage.forceAbortAndRestore()
         recoverInterruptedRotationIfNeeded(reason: "viewWillDisappear")
         cancelRotationTasks()
         rotationCoordinator.deactivate(in: view.window?.windowScene)
@@ -2334,6 +2382,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         collapsedHeaderBridge?.onExpandPausedPlayer = nil
         navigationBarTouchPassthrough.end()
         setImmersivePlayback(false)
+        fullscreenStage.forceAbortAndRestore()
         recoverInterruptedRotationIfNeeded(reason: "dismantle")
         cancelRotationTasks()
         rotationCoordinator.deactivate(in: view.window?.windowScene)
@@ -2343,6 +2392,15 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override func viewWillTransition(to size: CGSize, with transitionCoordinator: UIViewControllerTransitionCoordinator)
     {
         super.viewWillTransition(to: size, with: transitionCoordinator)
+        if fullscreenStage.isActive {
+            fullscreenStage.handleViewWillTransition(to: size, with: transitionCoordinator)
+            transitionCoordinator.animate(alongsideTransition: { [weak self] _ in
+                self?.setNeedsStatusBarAppearanceUpdate()
+                self?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+            })
+            return
+        }
         let targetTreatsLandscapeAsSplitDetail = AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
             containerSize: size, traitCollection: traitCollection, adaptiveEnabled: true)
         let toLandscape: Bool
@@ -2350,6 +2408,25 @@ struct VideoRotationFrameReportFloatingWindow: View {
             toLandscape = rotationCoordinator.isLandscape
         } else {
             toLandscape = size.width > size.height
+        }
+        if !libraryStore.usesSystemNativePlaybackControlsUI,
+           toLandscape,
+           !targetTreatsLandscapeAsSplitDetail,
+           !contentController.isPortraitVideo,
+           let surfaceHost = contentController.contentModel.activeSurfaceHost
+        {
+            contentController.dismissPlayerMoreControls()
+            fullscreenStage.handlePhysicalRotationToLandscape(
+                surfaceHost: surfaceHost,
+                to: size,
+                with: transitionCoordinator
+            )
+            transitionCoordinator.animate(alongsideTransition: { [weak self] _ in
+                self?.setNeedsStatusBarAppearanceUpdate()
+                self?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+            })
+            return
         }
         let splitRotationAction = AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
             from: view.bounds.size, to: size, isCurrentlyInPlaceFullscreen: rotationCoordinator.isInPlaceFullscreen,
@@ -2405,6 +2482,27 @@ struct VideoRotationFrameReportFloatingWindow: View {
             })
     }
     private func requestFullscreen() {
+        if !libraryStore.usesSystemNativePlaybackControlsUI,
+           let surfaceHost = contentController.contentModel.activeSurfaceHost
+        {
+            if contentController.isPortraitVideo {
+                fullscreenStage.enterInPlaceZoomFullscreen(surfaceHost: surfaceHost, isPortraitVideo: true)
+                return
+            }
+            if AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
+                containerSize: view.bounds.size, traitCollection: traitCollection, adaptiveEnabled: true)
+            {
+                fullscreenStage.enterInPlaceZoomFullscreen(surfaceHost: surfaceHost, isPortraitVideo: false)
+                return
+            }
+            let scene = view.window?.windowScene
+            let targetMask = rotationPolicy.preferredLandscapeInterfaceOrientation(
+                currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
+                deviceOrientation: UIDevice.current.orientation)
+            let targetOrientation: UIInterfaceOrientation = targetMask == .landscapeLeft ? .landscapeLeft : .landscapeRight
+            fullscreenStage.enterLandscapeFullscreen(surfaceHost: surfaceHost, target: targetOrientation)
+            return
+        }
         if contentController.isPortraitVideo {
             setImmersivePlayback(true)
             rotationCoordinator.setPortraitFullscreen(true)
@@ -2439,6 +2537,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         }
     }
     private func requestExitFullscreen() {
+        if fullscreenStage.isActive {
+            fullscreenStage.exitFullscreen()
+            return
+        }
         if rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen {
             if rotationCoordinator.isPortraitFullscreen {
                 rotationCoordinator.setPortraitFullscreen(false)
@@ -2536,7 +2638,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isViewActive else { return }
-                if !self.recoverInterruptedRotationIfNeeded(reason: "applicationDidBecomeActive") {
+                if !self.recoverInterruptedRotationIfNeeded(reason: "applicationDidBecomeActive"),
+                   !self.fullscreenStage.isActive
+                {
                     self.contentController.recoverStableLayout()
                     self.setImmersivePlayback(
                         self.shouldUseImmersiveChrome(
@@ -2589,6 +2693,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
         }
     }
     @discardableResult private func recoverInterruptedRotationIfNeeded(reason: String) -> Bool {
+        if fullscreenStage.isTransitioning {
+            fullscreenStage.forceAbortAndRestore()
+        }
         guard rotationCoordinator.isTransitioning else { return false }
         rotationGeneration += 1
         cancelRotationTasks()
@@ -2615,6 +2722,24 @@ struct VideoRotationFrameReportFloatingWindow: View {
         return VideoDetailRotationRecoveryPolicy().resolvesLandscape(
             interfaceOrientation: view.window?.windowScene?.effectiveGeometry.interfaceOrientation,
             fallbackBounds: view.bounds.size)
+    }
+    private func expectedPortraitInlinePlayerFrame(in portraitSize: CGSize, in hostView: UIView) -> CGRect {
+        let model = contentController.contentModel
+        let layout = VideoDetailShellLayout.resolve(
+            bounds: CGRect(origin: .zero, size: portraitSize),
+            safeAreaTop: model.rootSafeAreaInsets.top,
+            safeAreaBottom: model.rootSafeAreaInsets.bottom,
+            safeAreaLeading: 0,
+            safeAreaTrailing: 0,
+            videoAspectRatio: model.videoAspectRatio,
+            currentPlayerHeight: nil,
+            isPlaybackActive: true,
+            isLandscape: false,
+            isPortraitFullscreen: false,
+            fullscreenContentFrameSize: portraitSize,
+            horizontalSizeClass: .compact
+        )
+        return view.convert(layout.playerFrame, to: hostView)
     }
     private func cancelRotationTasks() {
         rotationCompletionTask?.cancel()

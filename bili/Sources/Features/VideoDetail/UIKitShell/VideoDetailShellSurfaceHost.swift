@@ -400,6 +400,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
     let isBareSurfaceTransitionActive, retainsChromeDuringBareSurfaceTransition, isCollapsedChromeActive: Bool
     var pageColorScheme: ColorScheme = .dark
     var sheetDriver: VideoDetailContentSheetDriver? = nil
+    var onSurfaceHostChanged: ((VideoDetailShellSurfaceHost?) -> Void)? = nil
     let onShowMoreControls: (@escaping () -> Void) -> Void
     let onDismissMoreControls: () -> Void
     let onRequestFullscreen: () -> Void
@@ -422,10 +423,12 @@ struct VideoDetailFullscreenBatteryStatus: View {
         host.setDanmakuCanvasSize(danmakuCanvasSize)
         context.coordinator.configure(host: host, playerViewModel: playerViewModel)
         context.coordinator.attachIfPossible(to: host)
+        onSurfaceHostChanged?(host)
         return host
     }
     func updateUIView(_ uiView: VideoDetailShellSurfaceHost, context: Context) {
         uiView.setPageColorScheme(pageColorScheme)
+        onSurfaceHostChanged?(uiView)
         guard !uiView.isTornDown, !detailViewModel.didTransferToSystemMiniPlayer else {
             uiView.attachSheetDriver(nil)
             context.coordinator.dismantle()
@@ -442,6 +445,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
         coordinator.attachIfPossible(to: uiView)
     }
     static func dismantleUIView(_ uiView: VideoDetailShellSurfaceHost, coordinator: Coordinator) {
+        uiView.onSurfaceHostDismantled?()
         uiView.attachSheetDriver(nil)
         uiView.prepareForMiniPlayerExitIfDismantled()
         coordinator.dismantle()
@@ -676,6 +680,10 @@ struct VideoDetailFullscreenBatteryStatus: View {
     private var nativeControlsVisibilitySynchronizer: NativeControlsVisibilitySynchronizer?
     private var playbackTransitionIsVideoFrame = true
     private var videoGravity: AVLayerVideoGravity = .resizeAspect
+    var currentVideoGravity: AVLayerVideoGravity { videoGravity }
+    var currentVideoAspectRatio: CGFloat { state.videoAspectRatio }
+    private(set) var isContentLoanedToFullscreenStage = false
+    var onSurfaceHostDismantled: (() -> Void)?
     private let overlayHostingController: UIHostingController<AnyView>
     private let nativeDanmakuController = VideoDetailNativeDanmakuController()
     private var overlayOriginalParent: UIViewController?
@@ -1694,6 +1702,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
         updatePausedHeaderClipLayout(isAnimatedStep: true)
     }
     private func updatePausedHeaderClipLayout(isAnimatedStep: Bool = false) {
+        if isContentLoanedToFullscreenStage { return }
         let isFullscreenOrRotating =
             rotationCoordinator.isTransitioning || rotationCoordinator.layoutLandscape
             || rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen
@@ -1721,19 +1730,64 @@ struct VideoDetailFullscreenBatteryStatus: View {
             playerFadeCoverView.alpha = fadeAlpha
         }
         if playerClipContainerView.frame != bounds { playerClipContainerView.frame = bounds }
-        if playerContentContainerView.bounds != bounds { playerContentContainerView.bounds = bounds }
-        if playerFadeCoverView.bounds != bounds { playerFadeCoverView.bounds = bounds }
-        let targetCenter = CGPoint(x: bounds.midX, y: bounds.midY)
-        if playerContentContainerView.center != targetCenter { playerContentContainerView.center = targetCenter }
-        if playerFadeCoverView.center != targetCenter { playerFadeCoverView.center = targetCenter }
-        let targetTy: CGFloat = clampedSlide <= 0.5 ? 0 : -clampedSlide
-        let targetTransform: CGAffineTransform =
-            targetTy == 0 ? .identity : CGAffineTransform(translationX: 0, y: targetTy)
-        for container in [playerContentContainerView, playerFadeCoverView]
-        where abs(container.transform.ty - targetTy) > 0.01 || container.transform.a != 1 || container.transform.d != 1
-        { container.transform = targetTransform }
+        if !isContentLoanedToFullscreenStage {
+            if playerContentContainerView.bounds != bounds { playerContentContainerView.bounds = bounds }
+            if playerFadeCoverView.bounds != bounds { playerFadeCoverView.bounds = bounds }
+            let targetCenter = CGPoint(x: bounds.midX, y: bounds.midY)
+            if playerContentContainerView.center != targetCenter { playerContentContainerView.center = targetCenter }
+            if playerFadeCoverView.center != targetCenter { playerFadeCoverView.center = targetCenter }
+            let targetTy: CGFloat = clampedSlide <= 0.5 ? 0 : -clampedSlide
+            let targetTransform: CGAffineTransform =
+                targetTy == 0 ? .identity : CGAffineTransform(translationX: 0, y: targetTy)
+            for container in [playerContentContainerView, playerFadeCoverView]
+            where abs(container.transform.ty - targetTy) > 0.01 || container.transform.a != 1 || container.transform.d != 1
+            { container.transform = targetTransform }
+        }
+    }
+    func loanContentContainerForFullscreenStage() -> UIView? {
+        guard !isTornDown, !isTransferredToSystemMiniPlayer else { return nil }
+        isContentLoanedToFullscreenStage = true
+        playerContentContainerView.transform = .identity
+        return playerContentContainerView
+    }
+    func reclaimContentContainerFromFullscreenStage() {
+        guard isContentLoanedToFullscreenStage else { return }
+        isContentLoanedToFullscreenStage = false
+        UIView.performWithoutAnimation {
+            playerContentContainerView.transform = .identity
+            if playerContentContainerView.superview !== playerClipContainerView {
+                playerClipContainerView.insertSubview(playerContentContainerView, belowSubview: playerFadeCoverView)
+            }
+            playerContentContainerView.bounds = bounds
+            playerContentContainerView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            playerContentContainerView.setNeedsLayout()
+            playerContentContainerView.layoutIfNeeded()
+        }
+        setNeedsLayout()
+        layoutIfNeeded()
+    }
+    func setTransitionChromeHidden(_ hidden: Bool, animated: Bool, duration: TimeInterval = 0.14) {
+        guard !isTornDown else { return }
+        let usesCustomOverlay = libraryStore.usesCustomPlaybackControlsOverlay
+        let targetAlpha: CGFloat = hidden ? 0 : 1
+        overlayHostingController.view.isUserInteractionEnabled = !hidden && usesCustomOverlay
+        surfaceHostView.isUserInteractionEnabled = !hidden && !usesCustomOverlay
+        let updates = {
+            self.overlayHostingController.view.alpha = targetAlpha
+        }
+        if animated && duration > 0 {
+            UIView.animate(
+                withDuration: duration,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: updates
+            )
+        } else {
+            UIView.performWithoutAnimation(updates)
+        }
     }
     @discardableResult private func reconcileFullscreenBoundsIfNeeded() -> Bool {
+        guard !isContentLoanedToFullscreenStage else { return false }
         guard !rotationCoordinator.isTransitioning else { return false }
         guard
             rotationCoordinator.isLandscape || rotationCoordinator.isPortraitFullscreen
@@ -1783,6 +1837,9 @@ struct VideoDetailFullscreenBatteryStatus: View {
     }
     func tearDown() {
         guard !isTornDown else { return }
+        if isContentLoanedToFullscreenStage {
+            reclaimContentContainerFromFullscreenStage()
+        }
         isTornDown = true
         attachSheetDriver(nil)
         let playerVC = surfaceHostView.nativePlayerViewController

@@ -17,9 +17,26 @@ import UIKit
         if requestsGeometryUpdate { requestGeometryUpdate(to: orientations, in: targetScenes) }
     }
     static func resolvedSupportedOrientations(for window: UIWindow?) -> UIInterfaceOrientationMask {
+        if let scene = window?.windowScene,
+           let leaseMask = VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: scene)
+        {
+            return leaseMask
+        }
         if supportedOrientations != .portrait { return supportedOrientations }
         if AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: window) {
             return window?.traitCollection.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+        }
+        return .portrait
+    }
+    static func resolvedSupportedOrientations(for scene: UIWindowScene) -> UIInterfaceOrientationMask {
+        if let leaseMask = VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: scene) {
+            return leaseMask
+        }
+        if supportedOrientations != .portrait { return supportedOrientations }
+        if let window = primaryOrientationWindow(in: scene),
+           AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: window)
+        {
+            return window.traitCollection.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
         }
         return .portrait
     }
@@ -93,9 +110,45 @@ extension UIWindow {
     fileprivate var participatesInAppOrientationChrome: Bool { !isHidden && alpha > 0 && !(self is PlayerHostWindow) }
 }
 
+@MainActor final class AppSceneDelegate: NSObject, UIWindowSceneDelegate {
+    @objc(supportedInterfaceOrientationsForWindowScene:)
+    func supportedInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
+        AppOrientationLock.resolvedSupportedOrientations(for: windowScene)
+    }
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        didUpdate coordinateSpace: any UICoordinateSpace,
+        interfaceOrientation previousInterfaceOrientation: UIInterfaceOrientation,
+        traitCollection previousTraitCollection: UITraitCollection
+    ) {
+        guard #unavailable(iOS 26.0) else { return }
+        VideoFullscreenOrientationLease.shared.enforceActiveOrientationIfNeeded(in: windowScene)
+        NativeFullscreenOrientationLease.shared.enforceActiveOrientationIfNeeded(in: windowScene)
+    }
+    @available(iOS 26.0, *)
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        didUpdateEffectiveGeometry previousEffectiveGeometry: UIWindowScene.Geometry
+    ) {
+        VideoFullscreenOrientationLease.shared.enforceActiveOrientationIfNeeded(in: windowScene)
+        NativeFullscreenOrientationLease.shared.enforceActiveOrientationIfNeeded(in: windowScene)
+    }
+}
+
 @MainActor final class AppDelegate: NSObject, UIApplicationDelegate {
     private var hasRegisteredSceneLifecycleObservers = false
     isolated deinit { if hasRegisteredSceneLifecycleObservers { NotificationCenter.default.removeObserver(self) } }
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        if connectingSceneSession.role == .windowApplication {
+            configuration.delegateClass = AppSceneDelegate.self
+        }
+        return configuration
+    }
     func application(
         _ application: UIApplication,
         willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
