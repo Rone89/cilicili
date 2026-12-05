@@ -56,6 +56,7 @@ enum VideoSubtitlePreference: String, CaseIterable, Identifiable, Sendable {
     @Published private(set) var selectableTracksCID: Int?
     @Published private(set) var selectedLan: String?
     @Published private(set) var isLoadingTracks = false
+    private(set) var loadingTracksCID: Int?
     @Published private(set) var loadErrorMessage: String?
     let cueState = CueState()
     var currentCue: VideoSubtitleCue? { cueState.currentCue }
@@ -68,7 +69,10 @@ enum VideoSubtitlePreference: String, CaseIterable, Identifiable, Sendable {
         if selectableTracksCID != nextSelectableCID { selectableTracksCID = nextSelectableCID }
         if sortedTracks.isEmpty { setSelectedLan(nil) }
     }
-    func setIsLoadingTracks(_ loading: Bool) { if isLoadingTracks != loading { isLoadingTracks = loading } }
+    func setIsLoadingTracks(_ loading: Bool, forCID cid: Int? = nil) {
+        loadingTracksCID = loading ? cid : nil
+        if isLoadingTracks != loading { isLoadingTracks = loading }
+    }
     func setLoadErrorMessage(_ message: String?) { if loadErrorMessage != message { loadErrorMessage = message } }
     func cues(for lan: String) -> [VideoSubtitleCue]? { cuesByLan[lan] }
     func storeCues(_ cues: [VideoSubtitleCue], for lan: String) {
@@ -112,20 +116,24 @@ extension VideoDetailViewModel {
             if await loadSubtitleFixtureIfRequested() { return }
         #endif
         guard await waitForPlaybackStartupRelease(acceptsFailure: true) != nil, !Task.isCancelled else { return }
-        guard let aid = detail.aid, let cid = selectedCID else {
+        guard let cid = selectedCID, (detail.aid != nil || !detail.bvid.isEmpty) else {
             subtitleLogger.info(
                 "subtitle load skipped: aid=\(self.detail.aid.map(String.init) ?? "nil") cid=\(self.selectedCID.map(String.init) ?? "nil")"
             )
             return
         }
-        await loadSubtitleTracks(aid: aid, cid: cid, bvid: detail.bvid)
+        await loadSubtitleTracks(aid: detail.aid, cid: cid, bvid: detail.bvid)
     }
-    func loadSubtitleTracks(aid: Int, cid: Int, bvid: String?) async {
+    func loadSubtitleTracks(aid: Int?, cid: Int, bvid: String?) async {
         let store = subtitleRenderStore
-        guard !store.isLoadingTracks else { return }
-        store.setIsLoadingTracks(true)
+        guard !(store.isLoadingTracks && store.loadingTracksCID == cid) else { return }
+        store.setIsLoadingTracks(true, forCID: cid)
         store.setLoadErrorMessage(nil)
-        defer { store.setIsLoadingTracks(false) }
+        defer {
+            if store.loadingTracksCID == cid {
+                store.setIsLoadingTracks(false, forCID: nil)
+            }
+        }
         do {
             let supplemental = try await api.fetchVideoPlayerSupplementalInfo(aid: aid, cid: cid, bvid: bvid)
             guard !Task.isCancelled, selectedCID == cid else { return }
@@ -133,10 +141,11 @@ extension VideoDetailViewModel {
             store.setTracks(tracks, forCID: cid)
             updateDanmakuMaskInfo(supplemental.dmMask, forCID: cid)
             subtitleLogger.info(
-                "tracks loaded: count=\(tracks.count) lans=\(tracks.map(\.lan), privacy: .public) isLoggedInGate=aiTracksNeedLogin"
+                "tracks loaded: count=\(tracks.count) lans=\(tracks.map(\.lan), privacy: .public) dmMask=\(supplemental.dmMask?.normalizedURL != nil, privacy: .public)"
             )
             await applySubtitlePreference()
         } catch is CancellationError { return } catch {
+            markDanmakuMaskUnavailable(forCID: cid)
             store.setLoadErrorMessage("字幕轨加载失败")
             subtitleLogger.error("track fetch failed: \(String(describing: error), privacy: .public)")
         }

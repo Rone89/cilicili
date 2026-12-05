@@ -680,7 +680,7 @@ extension VideoDetailViewModel {
         cancelRelatedLoad()
         cancelCommentsLoadingTask()
         clearCommentThreadLoads()
-        resetDanmakuLoad(clearItems: true)
+        resetDanmakuLoad(clearItems: true, clearMask: true)
         detailLoadingTask?.cancel()
         detailLoadingTask = nil
         detailLoadingToken = nil

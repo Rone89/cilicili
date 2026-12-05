@@ -395,9 +395,11 @@ extension BiliAPIClient {
         guard !data.isEmpty else { throw BiliListenerPlaylistError.invalidResponse }
         return try BiliListenerPlaylistCodec.decodeResponse(try BiliListenerPlaylistCodec.unframe(data))
     }
-    func fetchVideoPlayerSupplementalInfo(aid: Int, cid: Int, bvid: String?) async throws -> VideoPlayerSupplementalInfo {
-        var query = ["aid": String(aid), "cid": String(cid)]
+    func fetchVideoPlayerSupplementalInfo(aid: Int?, cid: Int, bvid: String?) async throws -> VideoPlayerSupplementalInfo {
+        var query = ["cid": String(cid)]
+        if let aid, aid > 0 { query["aid"] = String(aid) }
         if let bvid, !bvid.isEmpty { query["bvid"] = bvid }
+        guard query["aid"] != nil || query["bvid"] != nil else { throw BiliAPIError.missingPayload }
         let signed = try await signedWBIQuery(query)
         let context = await interactionRequestContext()
         let response: BiliResponse<VideoPlayerSubtitlePayload> = try await get(

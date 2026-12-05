@@ -134,8 +134,17 @@ extension VideoDetailViewModel {
     }
     func updateDanmakuMaskInfo(_ maskInfo: VideoPlayerDanmakuMaskInfo?, forCID cid: Int) {
         guard selectedCID == cid else { return }
-        if danmakuMaskInfo != maskInfo {
+        if danmakuMaskInfo != maskInfo || danmakuMaskResolutionCID != cid {
             danmakuMaskInfo = maskInfo
+            danmakuMaskResolutionCID = cid
+            syncDanmakuRenderStore()
+        }
+    }
+    func markDanmakuMaskUnavailable(forCID cid: Int) {
+        guard selectedCID == cid else { return }
+        if danmakuMaskResolutionCID != cid || danmakuMaskInfo != nil {
+            danmakuMaskInfo = nil
+            danmakuMaskResolutionCID = cid
             syncDanmakuRenderStore()
         }
     }
@@ -362,7 +371,7 @@ extension VideoDetailViewModel {
         if danmakuItems.isEmpty { danmakuState = .loading }
         for segment in segments { loadDanmakuSegment(cid: cid, segmentIndex: segment, generation: loadGeneration) }
     }
-    func resetDanmakuLoad(clearItems: Bool) {
+    func resetDanmakuLoad(clearItems: Bool, clearMask: Bool = false) {
         danmakuStartupLoadTask?.cancel()
         danmakuStartupLoadTask = nil
         danmakuStartupLoadToken = nil
@@ -379,7 +388,10 @@ extension VideoDetailViewModel {
         isDanmakuUnderPlaybackLoad = false
         if clearItems {
             isDanmakuClosedByOwner = false
-            danmakuMaskInfo = nil
+            if clearMask {
+                danmakuMaskInfo = nil
+                danmakuMaskResolutionCID = nil
+            }
             updateDanmakuItems([])
         }
         danmakuState = .idle

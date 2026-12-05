@@ -563,7 +563,7 @@ extension VideoDetailViewModel {
         startPagePlayURLLoadTask { vm, token in vm.pageLoadingToken == token && vm.selectedCID == page.cid }
     }
     func resetPlaybackStateForSelectedPage() {
-        resetDanmakuLoad(clearItems: true)
+        resetDanmakuLoad(clearItems: true, clearMask: true)
         currentPlayURLData = nil
         clearVideoListenAudioVariants()
         playVariants = []

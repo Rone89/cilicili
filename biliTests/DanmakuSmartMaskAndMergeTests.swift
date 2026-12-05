@@ -294,6 +294,204 @@ import zlib
         XCTAssertFalse(decoded.mergesDuplicateDanmaku)
     }
 
+    func testSmartMaskSurvivesFullscreenWindowReparentingInitialNilWindowAnd2xPlaybackSpeed() async throws {
+        let cutoutSVG = """
+        <svg viewBox="0 0 320 180"><g transform="translate(0,180) scale(0.1,-0.1)">
+        <path d="M0 900 l0 -900 1000 0 0 1800 -1000 0z"/>
+        <path d="M2200 900 l0 -900 1000 0 0 1800 -1000 0z"/></g></svg>
+        """
+        let webMaskData = try Self.makeSyntheticWebMask(segments: [
+            (startMs: 0, frames: [(ptsMs: 0, svg: cutoutSVG)]),
+        ])
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let player = AVPlayer(playerItem: AVPlayerItem(url: URL(string: "https://example.invalid/reparent.m4s")!))
+        let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 800, height: 450))
+        view.attachPlaybackPlayer(player)
+        view.debugConfigureMaskRangeFetcher { _, range in
+            guard let range else { return webMaskData }
+            let lower = min(Int(range.lowerBound), webMaskData.count)
+            let upper = range.upperBound == UInt64.max
+                ? webMaskData.count - 1
+                : min(Int(range.upperBound), webMaskData.count - 1)
+            return lower <= upper ? webMaskData.subdata(in: lower..<(upper + 1)) : Data()
+        }
+        view.debugPlayerClockSnapshotProvider = { (mediaTime: 0.2, isAdvancing: true, rate: 2.0) }
+
+        let maskInfo = VideoPlayerDanmakuMaskInfo(
+            cid: 1, plat: 0, fps: 25, time: 0, maskURL: "//example.invalid/reparent.webmask")
+        let settingsOn = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(displayArea: .full, enablesSmartMask: true))
+        let bullet = DanmakuItem(id: "reparent-1", time: 0.2, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "全屏迁移测试")
+        let config2x = DanmakuOverlayConfiguration(
+            items: [bullet], itemsRevision: 1, currentTime: 0.2, isPlaying: true, playbackRate: 2.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: true, settings: settingsOn,
+            topInset: 0, bottomInset: 0, videoAspectRatio: 16.0 / 9.0, danmakuMaskInfo: maskInfo)
+
+        // 1) Initial apply while window == nil (simulating makeUIView), then mount to windowA without re-applying
+        view.apply(configuration: config2x)
+        let windowA = UIWindow(windowScene: scene)
+        windowA.isHidden = false
+        windowA.rootViewController = UIViewController()
+        windowA.rootViewController?.view.addSubview(view)
+        defer {
+            view.stop()
+            windowA.isHidden = true
+            windowA.rootViewController = nil
+        }
+
+        let deadline1 = ContinuousClock.now + .seconds(2)
+        while !view.debugIsSmartMaskApplied, ContinuousClock.now < deadline1 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(view.debugIsSmartMaskApplied, "初始 window==nil 配置并在 2.0x 倍速下挂载窗口后仍应自动生效")
+        XCTAssertEqual(view.debugSmartMaskModeName, "cloud")
+
+        // 2) Reparent windowA -> nil -> windowB without calling apply(configuration:) again (fullscreen switch)
+        let windowB = UIWindow(windowScene: scene)
+        windowB.isHidden = false
+        windowB.rootViewController = UIViewController()
+        defer {
+            windowB.isHidden = true
+            windowB.rootViewController = nil
+        }
+        view.removeFromSuperview()
+        XCTAssertFalse(view.debugIsSmartMaskApplied)
+        windowB.rootViewController?.view.addSubview(view)
+
+        let deadline2 = ContinuousClock.now + .seconds(2)
+        while !view.debugIsSmartMaskApplied, ContinuousClock.now < deadline2 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(view.debugIsSmartMaskApplied, "全屏切换跨窗口迁移后无需重新 apply 即可恢复遮罩")
+    }
+
+    func testSmartMaskPixelCompositingActuallyClipsDanmakuOverCenterPersonSilhouette() async throws {
+        let cutoutSVG = """
+        <svg viewBox="0 0 320 180"><g transform="translate(0,180) scale(0.1,-0.1)">
+        <path d="M0 900 l0 -900 1000 0 0 1800 -1000 0z"/>
+        <path d="M2200 900 l0 -900 1000 0 0 1800 -1000 0z"/></g></svg>
+        """
+        let webMaskData = try Self.makeSyntheticWebMask(segments: [
+            (startMs: 0, frames: [(ptsMs: 0, svg: cutoutSVG)]),
+        ])
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let player = AVPlayer(playerItem: AVPlayerItem(url: URL(string: "https://example.invalid/pixel.m4s")!))
+        let boundsSize = CGSize(width: 320, height: 180)
+        let view = DanmakuSynchronizedLayerView(frame: CGRect(origin: .zero, size: boundsSize))
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(view)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        view.layoutIfNeeded()
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        view.attachPlaybackPlayer(player)
+        view.debugConfigureMaskRangeFetcher { _, range in
+            guard let range else { return webMaskData }
+            let lower = min(Int(range.lowerBound), webMaskData.count)
+            let upper = range.upperBound == UInt64.max
+                ? webMaskData.count - 1
+                : min(Int(range.upperBound), webMaskData.count - 1)
+            return lower <= upper ? webMaskData.subdata(in: lower..<(upper + 1)) : Data()
+        }
+        view.debugPlayerClockSnapshotProvider = { (mediaTime: 0.0, isAdvancing: true, rate: 1.0) }
+        let maskInfo = VideoPlayerDanmakuMaskInfo(
+            cid: 1, plat: 0, fps: 25, time: 0, maskURL: "//example.invalid/pixel.webmask")
+        let settings = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(displayArea: .full, enablesSmartMask: true))
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [DanmakuItem(id: "px", time: 0.0, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "■■■■■■■■")],
+            itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+            topInset: 0, bottomInset: 0, videoAspectRatio: 16.0 / 9.0, danmakuMaskInfo: maskInfo))
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !view.debugIsSmartMaskApplied, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(view.debugIsSmartMaskApplied)
+
+        let container = try XCTUnwrap(view.debugContainerLayerForMaskTest)
+        let band = CALayer()
+        band.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
+        band.backgroundColor = UIColor.white.cgColor
+        container.addSublayer(band)
+        CATransaction.flush()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderedImage = UIGraphicsImageRenderer(size: boundsSize, format: format).image { _ in
+            XCTAssertTrue(view.drawHierarchy(in: view.bounds, afterScreenUpdates: true))
+        }
+        XCTAssertTrue(view.debugIsSmartMaskApplied)
+        let cgImage = try XCTUnwrap(renderedImage.cgImage)
+
+        let width = 320
+        let height = 180
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let ctx = try XCTUnwrap(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let leftAlpha = pixels[(90 * width + 40) * 4 + 3]
+        let centerAlpha = pixels[(90 * width + 160) * 4 + 3]
+        let rightAlpha = pixels[(90 * width + 280) * 4 + 3]
+        XCTAssertGreaterThan(leftAlpha, 200, "左侧背景区域弹幕应正常显示 (L=\(leftAlpha) C=\(centerAlpha) R=\(rightAlpha))")
+        XCTAssertEqual(centerAlpha, 0, "中间人像抠空区域弹幕必须被透明裁剪 (L=\(leftAlpha) C=\(centerAlpha) R=\(rightAlpha))")
+        XCTAssertGreaterThan(rightAlpha, 200, "右侧背景区域弹幕应正常显示 (L=\(leftAlpha) C=\(centerAlpha) R=\(rightAlpha))")
+    }
+
+    func testVisionPersonMaskGeneratorConvertsMatteBufferIntoAlphaMaskAndDetectsEmptyFrame() throws {
+        let width = 32
+        let height = 16
+        var buffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault, width, height, kCVPixelFormatType_OneComponent8, nil, &buffer)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let matte = try XCTUnwrap(buffer)
+
+        CVPixelBufferLockBaseAddress(matte, [])
+        let bpr = CVPixelBufferGetBytesPerRow(matte)
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(matte)).assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height {
+            for x in 0..<width {
+                let inPerson = (10..<22).contains(x) && (3..<13).contains(y)
+                base[y * bpr + x] = inPerson ? 255 : 0
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(matte, [])
+
+        let personFrame = try XCTUnwrap(
+            DanmakuVisionPersonMaskGenerator.makeMaskFrame(fromMatteBuffer: matte, ptsMilliseconds: 500))
+        XCTAssertFalse(personFrame.isFullOpaque)
+        guard case .bitmap(let image, let size, _) = personFrame.content else {
+            return XCTFail("Vision 掩码应生成位图帧")
+        }
+        XCTAssertEqual(size, CGSize(width: width, height: height))
+        let rendered = try XCTUnwrap(image.dataProvider?.data as Data?)
+        let cornerAlpha = rendered[(0 * width + 0) * 4 + 3]
+        let centerAlpha = rendered[(8 * width + 16) * 4 + 3]
+        XCTAssertEqual(cornerAlpha, 255, "背景像素 alpha=255 保留弹幕")
+        XCTAssertEqual(centerAlpha, 0, "人像像素 alpha=0 遮挡弹幕")
+
+        // Clear matte -> should report isFullOpaque = true to auto-detach mask
+        CVPixelBufferLockBaseAddress(matte, [])
+        for y in 0..<height { memset(base.advanced(by: y * bpr), 0, width) }
+        CVPixelBufferUnlockBaseAddress(matte, [])
+        let emptyFrame = try XCTUnwrap(
+            DanmakuVisionPersonMaskGenerator.makeMaskFrame(fromMatteBuffer: matte, ptsMilliseconds: 600))
+        XCTAssertTrue(emptyFrame.isFullOpaque)
+    }
+
     // MARK: - Helpers
 
     private static func makeSyntheticWebMask(segments: [(startMs: UInt64, frames: [(ptsMs: UInt64, svg: String)])])
