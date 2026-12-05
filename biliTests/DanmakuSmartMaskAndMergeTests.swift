@@ -32,6 +32,38 @@ import zlib
         XCTAssertNotNil(merged.first { $0.id == "11" && $0.mergedCount == 1 })
     }
 
+    func testIncrementalTailMergeMatchesFullDuplicateMergeExactly() {
+        let templates = ["哈哈哈", "哈哈哈哈！", "2333", "2333333", "666", "666666", "前方高能", "名场面打卡"]
+        var allItems: [DanmakuItem] = []
+        for idx in 0..<300 {
+            let mode = (idx % 17 == 0) ? 5 : ((idx % 23 == 0) ? 4 : 1)
+            let isSelf = (idx % 41 == 0)
+            let text = templates[idx % templates.count] + ((idx % 11 == 0) ? "_\(idx)" : "")
+            allItems.append(DanmakuItem(
+                id: "inc-\(idx)",
+                time: Double(idx) * 0.2,
+                mode: mode,
+                fontSize: 25,
+                color: 0xFFFFFF,
+                text: text,
+                isSelfSent: isSelf))
+        }
+        let fullMerged = DanmakuDuplicateMerger.merge(allItems)
+        var incremental = DanmakuDuplicateMerger.merge(Array(allItems[0..<120]))
+        incremental = DanmakuDuplicateMerger.mergeAppendingTail(existingMerged: incremental, tail: allItems[120..<180])
+        incremental = DanmakuDuplicateMerger.mergeAppendingTail(existingMerged: incremental, tail: allItems[180..<240])
+        incremental = DanmakuDuplicateMerger.mergeAppendingTail(existingMerged: incremental, tail: allItems[240..<300])
+
+        XCTAssertEqual(incremental.count, fullMerged.count)
+        for (lhs, rhs) in zip(incremental, fullMerged) {
+            XCTAssertEqual(lhs.id, rhs.id)
+            XCTAssertEqual(lhs.time, rhs.time, accuracy: 0.0001)
+            XCTAssertEqual(lhs.mergedCount, rhs.mergedCount)
+            XCTAssertEqual(lhs.text, rhs.text)
+            XCTAssertEqual(lhs.mode, rhs.mode)
+        }
+    }
+
     func testSynchronizedLayerTogglesDuplicateMergeLiveAndRendersMergedBadge() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let item = AVPlayerItem(url: URL(string: "https://example.invalid/danmaku-merge-probe.m4s")!)

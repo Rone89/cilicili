@@ -1512,6 +1512,68 @@ import XCTest
         let totalSyncDelta = urgentView.debugSynchronousTextRasterizationCount - syncBeforeTick
         XCTAssertLessThanOrEqual(totalSyncDelta, 8, "后台紧急回填接管后总同步光栅化应远低于 30")
     }
+    func testPortraitHighBusyBacklogStillPrewarmsImminentFutureLanesAndPreservesHorizonOnWindowSlide() async throws {
+        DanmakuSharedTextGlyphCache.removeAll()
+        defer { DanmakuSharedTextGlyphCache.removeAll() }
+
+        let (view, window) = try makeAttachedView(width: 430, height: 242)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let settings = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(
+                displayArea: .topHalf, allowsDanmakuOverlap: false, mergesDuplicateDanmaku: true))
+
+        // 120 overdue/busy backlog items in t=0.0...1.8s + 40 future-lane items in t=2.0...4.5s
+        let backlog = (0..<120).map { idx in
+            DanmakuItem(
+                id: "backlog-\(idx)", time: Double(idx) * 0.015, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "竖屏积压弹幕条目_\(idx)")
+        }
+        let futureLanes = (0..<40).map { idx in
+            DanmakuItem(
+                id: "future-\(idx)", time: 2.0 + Double(idx) * 0.06, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "竖屏未来轨道弹幕_\(idx)")
+        }
+        let initialItems = backlog + futureLanes
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: initialItems, itemsRevision: 1, currentTime: 1.8, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+            topInset: 0, bottomInset: 0, itemsAreSortedUnique: true))
+        view.debugPlayerClockSnapshotProvider = { (mediaTime: 1.8, isAdvancing: true, rate: 1.0) }
+        view.debugTickSchedulerForTesting(at: 1.8)
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !view.debugIsTextCached(for: futureLanes[0], settings: settings), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await Task.sleep(for: .milliseconds(120))
+        for idx in 0..<15 {
+            XCTAssertTrue(
+                view.debugIsTextCached(for: futureLanes[idx], settings: settings),
+                "竖屏积压 120 条时，未来轨道弹幕 #\(idx) 仍应完成预热")
+        }
+
+        // Simulate 16s sliding window shift appending tail far beyond prewarm horizon (t=32s)
+        let prewarmCountBeforeSlide = view.debugBackgroundPrewarmRasterizationCount
+        let tail = (0..<20).map { idx in
+            DanmakuItem(
+                id: "slide-tail-\(idx)", time: 32.0 + Double(idx) * 0.1, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "远端滑窗尾段_\(idx)")
+        }
+        let slidWindow = Array(initialItems.dropFirst(10)) + tail
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: slidWindow, itemsRevision: 2, currentTime: 1.8, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+            topInset: 0, bottomInset: 0, itemsAreSortedUnique: true))
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(
+            view.debugBackgroundPrewarmRasterizationCount, prewarmCountBeforeSlide,
+            "16 秒滑窗仅追加远端尾段时不应重置预热游标导致重复预热")
+    }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width
         let height = image.height

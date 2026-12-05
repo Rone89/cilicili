@@ -306,23 +306,45 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
 nonisolated enum DanmakuDuplicateMerger {
     static let defaultWindowSeconds: TimeInterval = 12.0
 
-    static func normalizedMergeKey(for text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        let trailingPunct: Set<Character> = ["!", "！", "?", "？", "~", "～", ".", "。", ",", "，", "…", " "]
-        var end = trimmed.endIndex
-        while end > trimmed.startIndex {
-            let prev = trimmed.index(before: end)
-            if trailingPunct.contains(trimmed[prev]) { end = prev } else { break }
+    @inline(__always)
+    private static func isTrailingPunctuation(_ ch: Character) -> Bool {
+        switch ch {
+        case "!", "！", "?", "？", "~", "～", ".", "。", ",", "，", "…", " ":
+            return true
+        default:
+            return false
         }
-        let core = end > trimmed.startIndex ? String(trimmed[..<end]) : trimmed
-        let lowered = core.lowercased()
-        let isAllSixes = lowered.count >= 3 && lowered.allSatisfy { $0 == "6" }
-        if isAllSixes { return "666" }
-        let isTwoThrees = lowered.count >= 3 && lowered.first == "2" && lowered.dropFirst().allSatisfy { $0 == "3" }
-        if isTwoThrees { return "233" }
+    }
+
+    static func normalizedMergeKey(for text: String) -> String {
+        var start = text.startIndex
+        var end = text.endIndex
+        while start < end, text[start].isWhitespace { start = text.index(after: start) }
+        while end > start {
+            let prev = text.index(before: end)
+            if text[prev].isWhitespace { end = prev } else { break }
+        }
+        guard start < end else { return "" }
+        var coreEnd = end
+        while coreEnd > start {
+            let prev = text.index(before: coreEnd)
+            if isTrailingPunctuation(text[prev]) { coreEnd = prev } else { break }
+        }
+        let slice = coreEnd > start ? text[start..<coreEnd] : text[start..<end]
+        let lowered = slice.lowercased()
+        var charCount = 0
+        var isAllSixes = true
+        var firstIsTwo = false
+        var restAllThrees = true
+        for ch in lowered {
+            if charCount == 0 { firstIsTwo = (ch == "2") } else if ch != "3" { restAllThrees = false }
+            if ch != "6" { isAllSixes = false }
+            charCount += 1
+        }
+        if charCount >= 3 && isAllSixes { return "666" }
+        if charCount >= 3 && firstIsTwo && restAllThrees { return "233" }
         var collapsed = ""
-        collapsed.reserveCapacity(lowered.count)
+        collapsed.reserveCapacity(lowered.utf8.count)
         var lastChar: Character?
         var repeatCount = 0
         for ch in lowered {
@@ -346,6 +368,13 @@ nonisolated enum DanmakuDuplicateMerger {
         let normalizedText: String
     }
 
+    private static func cachedNormalizedKey(for text: String, cache: inout [String: String]) -> String {
+        if let existing = cache[text] { return existing }
+        let computed = normalizedMergeKey(for: text)
+        cache[text] = computed
+        return computed
+    }
+
     static func merge(_ items: [DanmakuItem], windowSeconds: TimeInterval = defaultWindowSeconds) -> [DanmakuItem] {
         guard items.count > 1 else { return items }
         let window = max(0.5, windowSeconds)
@@ -353,13 +382,73 @@ nonisolated enum DanmakuDuplicateMerger {
         output.reserveCapacity(items.count)
         var activeClusterIndexByKey: [ClusterKey: Int] = [:]
         activeClusterIndexByKey.reserveCapacity(min(items.count, 256))
+        var keyCache: [String: String] = [:]
+        keyCache.reserveCapacity(min(items.count, 256))
 
         for item in items {
             if item.isSelfSent {
                 output.append(item)
                 continue
             }
-            let keyText = normalizedMergeKey(for: item.text)
+            let keyText = cachedNormalizedKey(for: item.text, cache: &keyCache)
+            guard !keyText.isEmpty else {
+                output.append(item)
+                continue
+            }
+            let bucket: ModeBucket = item.isTopAnchored ? .top : (item.isBottomAnchored ? .bottom : .scroll)
+            let clusterKey = ClusterKey(mode: bucket, normalizedText: keyText)
+            if let existingIndex = activeClusterIndexByKey[clusterKey] {
+                let existing = output[existingIndex]
+                if item.time - existing.time <= window, item.time >= existing.time - 0.001 {
+                    output[existingIndex] = existing.withMergedCount(existing.mergedCount + max(1, item.mergedCount))
+                    continue
+                }
+            }
+            activeClusterIndexByKey[clusterKey] = output.count
+            output.append(item)
+        }
+        return output
+    }
+
+    static func mergeAppendingTail(
+        existingMerged: [DanmakuItem],
+        tail: ArraySlice<DanmakuItem>,
+        windowSeconds: TimeInterval = defaultWindowSeconds
+    ) -> [DanmakuItem] {
+        guard !tail.isEmpty else { return existingMerged }
+        guard !existingMerged.isEmpty else { return merge(Array(tail), windowSeconds: windowSeconds) }
+        let window = max(0.5, windowSeconds)
+        let firstTailTime = tail.first!.time
+        let seedCutoff = firstTailTime - window - 0.001
+        var low = 0
+        var high = existingMerged.count
+        while low < high {
+            let mid = (low + high) / 2
+            if existingMerged[mid].time < seedCutoff { low = mid + 1 } else { high = mid }
+        }
+        let seedStart = low
+        var output = existingMerged
+        output.reserveCapacity(existingMerged.count + tail.count)
+        var activeClusterIndexByKey: [ClusterKey: Int] = [:]
+        activeClusterIndexByKey.reserveCapacity(min((output.count - seedStart) + tail.count, 256))
+        var keyCache: [String: String] = [:]
+        keyCache.reserveCapacity(min((output.count - seedStart) + tail.count, 256))
+
+        for idx in seedStart..<output.count {
+            let existing = output[idx]
+            if existing.isSelfSent { continue }
+            let keyText = cachedNormalizedKey(for: existing.text, cache: &keyCache)
+            guard !keyText.isEmpty else { continue }
+            let bucket: ModeBucket = existing.isTopAnchored ? .top : (existing.isBottomAnchored ? .bottom : .scroll)
+            activeClusterIndexByKey[ClusterKey(mode: bucket, normalizedText: keyText)] = idx
+        }
+
+        for item in tail {
+            if item.isSelfSent {
+                output.append(item)
+                continue
+            }
+            let keyText = cachedNormalizedKey(for: item.text, cache: &keyCache)
             guard !keyText.isEmpty else {
                 output.append(item)
                 continue

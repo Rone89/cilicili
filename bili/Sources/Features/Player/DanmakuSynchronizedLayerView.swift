@@ -358,9 +358,9 @@ enum DanmakuSharedTextGlyphCache {
     private static let maximumPrewarmItemsPerPass = 48
     private static let maximumUrgentSyncRasterizationsPerTick = 2
     private static let maximumUrgentPassDuration: CFTimeInterval = 0.0035
-    private static let maximumUrgentBackfillPrewarmCount = 16
-    private static let maximumPrewarmWindowItemsFloor = 64
-    private static let maximumPrewarmWindowItemsCeiling = 110
+    private static let maximumUrgentBackfillPrewarmCount = 56
+    private static let maximumPrewarmWindowItemsFloor = 96
+    private static let maximumPrewarmWindowItemsCeiling = 140
     private static let minimumRollingStartInterval: Double = 0.01
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
@@ -662,25 +662,33 @@ enum DanmakuSharedTextGlyphCache {
             itemsChanged = false
         } else {
             lastAppliedItemsRevision = configuration.itemsRevision
-            let previousCount = rawSortedItems.count
-            let previousMaxTime = rawSortedItems.last?.time
             let mergeResult = Self.mergedByIdTrackingChanges(
                 current: rawSortedItems, incoming: configuration.items,
                 incomingIsSortedUnique: configuration.itemsAreSortedUnique)
             rawSortedItems = mergeResult.items
-            pruneExpiredHistoryIfNeeded(
-                currentTime: resolvedPlaybackTime(), incomingItems: configuration.items,
-                mergesDuplicates: nextMergeDuplicates)
-            sortedItems = nextMergeDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
             itemsChanged = mergeResult.didChange
-            if itemsChanged, let horizon = lastPrewarmedHorizon {
-                let firstIncomingTime = configuration.items.first?.time ?? .infinity
-                let appendedBeyondHorizonOnly = previousMaxTime != nil
-                    && rawSortedItems.count >= previousCount
-                    && firstIncomingTime > horizon
-                if !appendedBeyondHorizonOnly {
+            if itemsChanged {
+                if nextMergeDuplicates {
+                    if !mergePolicyChanged, mergeResult.appendedTailCount > 0, !sortedItems.isEmpty,
+                        rawSortedItems.count >= mergeResult.appendedTailCount
+                    {
+                        let tailStart = rawSortedItems.count - mergeResult.appendedTailCount
+                        sortedItems = DanmakuDuplicateMerger.mergeAppendingTail(
+                            existingMerged: sortedItems, tail: rawSortedItems[tailStart...])
+                    } else {
+                        sortedItems = DanmakuDuplicateMerger.merge(rawSortedItems)
+                    }
+                } else {
+                    sortedItems = rawSortedItems
+                }
+                pruneExpiredHistoryIfNeeded(currentTime: resolvedPlaybackTime())
+                if let firstInserted = mergeResult.firstInsertedTime, let horizon = lastPrewarmedHorizon,
+                    firstInserted <= horizon
+                {
                     lastPrewarmedHorizon = nil
                 }
+            } else if mergePolicyChanged {
+                sortedItems = nextMergeDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
             }
         }
         if mergePolicyChanged && !itemsChanged {
@@ -705,8 +713,9 @@ enum DanmakuSharedTextGlyphCache {
         } else if itemsChanged {
             let now = resolvedPlaybackTime()
             positionCursor(at: now)
-            let shouldScheduleImmediately = clockMode == .standalone
-                || sortedItems.contains { $0.isSelfSent && !materializedAheadIds.contains($0.id) }
+            let hasPendingSelfSent = cursor < sortedItems.count
+                && sortedItems[cursor...].contains { $0.isSelfSent && !materializedAheadIds.contains($0.id) }
+            let shouldScheduleImmediately = clockMode == .standalone || hasPendingSelfSent
             if shouldScheduleImmediately, isRenderingActive, activeTimelineLayer != nil {
                 scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
             } else if isRenderingActive {
@@ -718,21 +727,60 @@ enum DanmakuSharedTextGlyphCache {
         syncSmartMaskConfiguration()
         updateSmartMaskActivity()
     }
-    private func pruneExpiredHistoryIfNeeded(
-        currentTime: Double, incomingItems: [DanmakuItem], mergesDuplicates: Bool
-    ) {
-        guard rawSortedItems.count > 600, currentTime > 60 else { return }
-        let cutoff = currentTime - 45
+    private func pruneExpiredHistoryIfNeeded(currentTime: Double) {
+        guard rawSortedItems.count > 400, currentTime > 25 else { return }
+        let cutoff = currentTime - 18
         guard let first = rawSortedItems.first, first.time < cutoff else { return }
-        let incomingIDs = Set(incomingItems.map(\.id))
-        let activeIDs = Set(activeEntries.map(\.item.id))
-        let originalCount = rawSortedItems.count
-        rawSortedItems.removeAll { item in
-            item.time < cutoff && !activeIDs.contains(item.id) && !incomingIDs.contains(item.id)
+        var low = 0
+        var high = rawSortedItems.count
+        while low < high {
+            let mid = (low + high) / 2
+            if rawSortedItems[mid].time < cutoff { low = mid + 1 } else { high = mid }
         }
-        guard rawSortedItems.count != originalCount else { return }
-        sortedItems = mergesDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
-        materializedAheadIds.formIntersection(Set(sortedItems.map(\.id)).union(activeIDs))
+        let rawDropCount = low
+        guard rawDropCount > 0 else { return }
+
+        let activeIDs = Set(activeEntries.map(\.item.id))
+        var preservedRawPrefix: [DanmakuItem] = []
+        for idx in 0..<rawDropCount {
+            let item = rawSortedItems[idx]
+            if activeIDs.contains(item.id) {
+                preservedRawPrefix.append(item)
+            } else {
+                materializedAheadIds.remove(item.id)
+            }
+        }
+        var nextRaw = preservedRawPrefix
+        nextRaw.reserveCapacity(preservedRawPrefix.count + (rawSortedItems.count - rawDropCount))
+        nextRaw.append(contentsOf: rawSortedItems[rawDropCount...])
+        let mergedDiffersFromRaw = sortedItems.count != rawSortedItems.count
+        rawSortedItems = nextRaw
+
+        if mergedDiffersFromRaw {
+            var sLow = 0
+            var sHigh = sortedItems.count
+            while sLow < sHigh {
+                let sMid = (sLow + sHigh) / 2
+                if sortedItems[sMid].time < cutoff { sLow = sMid + 1 } else { sHigh = sMid }
+            }
+            if sLow > 0 {
+                var preservedSortedPrefix: [DanmakuItem] = []
+                for idx in 0..<sLow {
+                    let item = sortedItems[idx]
+                    if activeIDs.contains(item.id) {
+                        preservedSortedPrefix.append(item)
+                    } else {
+                        materializedAheadIds.remove(item.id)
+                    }
+                }
+                var nextSorted = preservedSortedPrefix
+                nextSorted.reserveCapacity(preservedSortedPrefix.count + (sortedItems.count - sLow))
+                nextSorted.append(contentsOf: sortedItems[sLow...])
+                sortedItems = nextSorted
+            }
+        } else {
+            sortedItems = nextRaw
+        }
         positionCursor(at: currentTime)
     }
     nonisolated static func mergedById(current: [DanmakuItem], incoming: [DanmakuItem]) -> [DanmakuItem] {
@@ -740,16 +788,16 @@ enum DanmakuSharedTextGlyphCache {
     }
     nonisolated static func mergedByIdTrackingChanges(
         current: [DanmakuItem], incoming: [DanmakuItem], incomingIsSortedUnique: Bool = false
-    ) -> (items: [DanmakuItem], didChange: Bool) {
+    ) -> (items: [DanmakuItem], didChange: Bool, firstInsertedTime: Double?, appendedTailCount: Int) {
         if current.isEmpty {
             if incomingIsSortedUnique && isSortedByTime(incoming) {
-                return (incoming, !incoming.isEmpty)
+                return (incoming, !incoming.isEmpty, incoming.first?.time, 0)
             }
             let sortedIncoming = isSortedByTime(incoming) ? incoming : incoming.sorted { $0.time < $1.time }
             var seen = Set<String>()
             seen.reserveCapacity(sortedIncoming.count)
             let deduped = sortedIncoming.filter { seen.insert($0.id).inserted }
-            return (deduped, !deduped.isEmpty)
+            return (deduped, !deduped.isEmpty, deduped.first?.time, 0)
         }
         if !incoming.isEmpty, incomingIsSortedUnique, isSortedByTime(incoming), let firstIncoming = incoming.first,
             let lastCurrent = current.last
@@ -774,14 +822,14 @@ enum DanmakuSharedTextGlyphCache {
                 if overlapCount <= incoming.count,
                     (0..<overlapCount).allSatisfy({ current[currentSuffixStart + $0].id == incoming[$0].id })
                 {
-                    if overlapCount == incoming.count { return (current, false) }
+                    if overlapCount == incoming.count { return (current, false, nil, 0) }
                     let tail = incoming[overlapCount...]
                     if let firstTail = tail.first, firstTail.time >= lastCurrent.time {
                         if firstTail.time > lastCurrent.time {
                             var result = current
                             result.reserveCapacity(currentSuffixStart + incoming.count)
                             result.append(contentsOf: tail)
-                            return (result, true)
+                            return (result, true, firstTail.time, result.count - current.count)
                         }
                         var boundaryIDs = Set<String>()
                         var back = current.count - 1
@@ -791,12 +839,13 @@ enum DanmakuSharedTextGlyphCache {
                         }
                         var result = current
                         result.reserveCapacity(currentSuffixStart + incoming.count)
-                        var appended = false
+                        var firstAppendedTime: Double?
                         for item in tail where !boundaryIDs.contains(item.id) {
+                            if firstAppendedTime == nil { firstAppendedTime = item.time }
                             result.append(item)
-                            appended = true
                         }
-                        return (result, appended)
+                        let appendedCount = result.count - current.count
+                        return (result, appendedCount > 0, firstAppendedTime, appendedCount)
                     }
                 }
             }
@@ -805,19 +854,20 @@ enum DanmakuSharedTextGlyphCache {
             incoming.first?.id == current.first?.id, incoming[current.count - 1].id == lastCurrent.id,
             zip(current, incoming).allSatisfy({ $0.id == $1.id })
         {
-            if incoming.count == current.count { return (current, false) }
+            if incoming.count == current.count { return (current, false, nil, 0) }
             let tail = incoming[current.count...]
             if let firstTail = tail.first, firstTail.time >= lastCurrent.time, isSortedByTime(Array(tail)) {
                 var seen = Set<String>(minimumCapacity: incoming.count)
                 for item in current { seen.insert(item.id) }
                 var result = current
                 result.reserveCapacity(incoming.count)
-                var appended = false
+                var firstAppendedTime: Double?
                 for item in tail where seen.insert(item.id).inserted {
+                    if firstAppendedTime == nil { firstAppendedTime = item.time }
                     result.append(item)
-                    appended = true
                 }
-                return (result, appended)
+                let appendedCount = result.count - current.count
+                return (result, appendedCount > 0, firstAppendedTime, appendedCount)
             }
         }
         let sortedIncoming =
@@ -841,7 +891,7 @@ enum DanmakuSharedTextGlyphCache {
         for item in sortedCurrent[i...] where seen.insert(item.id).inserted { merged.append(item) }
         for item in sortedIncoming[j...] where seen.insert(item.id).inserted { merged.append(item) }
         let didChange = merged.count != current.count || !zip(merged, current).allSatisfy { $0.id == $1.id }
-        return (merged, didChange)
+        return (merged, didChange, didChange ? merged.first?.time : nil, 0)
     }
     private nonisolated static func isSortedByTime(_ items: [DanmakuItem]) -> Bool {
         guard items.count > 1 else { return true }
@@ -1386,7 +1436,7 @@ enum DanmakuSharedTextGlyphCache {
         var firstBusyIndex: Int?
         var busyInPass = 0
         var speculativePlacementsInPass = 0
-        var urgentSyncRastersInPass = 0
+        var syncRastersInPass = 0
         var deferredUrgentPrewarmStartIndex: Int?
         var didPauseForPacing = false
         var index = cursor
@@ -1399,15 +1449,16 @@ enum DanmakuSharedTextGlyphCache {
                 didPauseForPacing = true
                 break
             }
-            if respectUrgentSyncBudget,
-                item.time <= currentTime + Self.speculativeLookAheadThreshold,
+            let enforceSyncBudgetForItem = respectUrgentSyncBudget
+                && (item.time <= currentTime + Self.speculativeLookAheadThreshold || activeEntries.count >= 12)
+            if enforceSyncBudgetForItem,
                 !item.isSelfSent,
                 !materializedAheadIds.contains(item.id),
                 !isTextCached(for: item, settings: normalizedSettings)
             {
                 let elapsed = CACurrentMediaTime() - passStart
-                if urgentSyncRastersInPass >= Self.maximumUrgentSyncRasterizationsPerTick
-                    || (urgentSyncRastersInPass > 0 && elapsed >= Self.maximumUrgentPassDuration)
+                if syncRastersInPass >= Self.maximumUrgentSyncRasterizationsPerTick
+                    || (syncRastersInPass > 0 && elapsed >= Self.maximumUrgentPassDuration)
                 {
                     didPauseForPacing = true
                     deferredUrgentPrewarmStartIndex = index
@@ -1422,10 +1473,8 @@ enum DanmakuSharedTextGlyphCache {
                 horizon: horizon, maximumActiveCount: maximumActiveCount,
                 sortedActiveRollingStarts: &scratchRollingStarts,
                 didBeginTransaction: &didBeginTransaction)
-            if item.time <= currentTime + Self.speculativeLookAheadThreshold,
-                debugSynchronousTextRasterizationCount > syncBefore
-            {
-                urgentSyncRastersInPass += 1
+            if debugSynchronousTextRasterizationCount > syncBefore {
+                syncRastersInPass += 1
             }
             if outcome == .busy {
                 busyInPass += 1
@@ -1445,10 +1494,12 @@ enum DanmakuSharedTextGlyphCache {
         }
         if let deferredUrgentPrewarmStartIndex {
             prewarmUrgentImminentItems(
-                startingAt: deferredUrgentPrewarmStartIndex, through: horizon, configuration: configuration)
+                startingAt: deferredUrgentPrewarmStartIndex, currentTime: currentTime,
+                through: horizon, configuration: configuration)
         } else if busyInPass > 0 {
             prewarmUrgentImminentItems(
-                startingAt: firstBusyIndex ?? cursor, through: horizon, configuration: configuration)
+                startingAt: firstBusyIndex ?? cursor, currentTime: currentTime,
+                through: horizon, configuration: configuration)
         }
         prewarmUpcomingTextCache(
             after: horizon, through: currentTime + Self.prewarmLookAhead,
@@ -2121,9 +2172,12 @@ enum DanmakuSharedTextGlyphCache {
         return item.inlineEmotes.isEmpty && DanmakuSharedTextGlyphCache.object(forKey: key as NSString) != nil
     }
     private func prewarmUrgentImminentItems(
-        startingAt startIndex: Int, through horizon: Double, configuration: DanmakuOverlayConfiguration
+        startingAt startIndex: Int, currentTime: Double, through horizon: Double,
+        configuration: DanmakuOverlayConfiguration
     ) {
-        guard startIndex < sortedItems.count else { return }
+        let actionableFloor = lowerBound(of: max(0, currentTime - 0.35))
+        var index = max(0, startIndex, actionableFloor)
+        guard index < sortedItems.count else { return }
         let settings = configuration.settings.normalized
         let width = max(viewportWidth, 1)
         let scale = resolvedDisplayScale
@@ -2132,7 +2186,6 @@ enum DanmakuSharedTextGlyphCache {
         var emoteURLsToPrefetch: [URL] = []
         var seenPrefetchURLs = Set<URL>()
         var seenKeys = Set<String>()
-        var index = max(0, startIndex)
         while index < sortedItems.count, sortedItems[index].time <= horizon,
             jobs.count < Self.maximumUrgentBackfillPrewarmCount
         {
@@ -2207,14 +2260,15 @@ enum DanmakuSharedTextGlyphCache {
             .map { max(startHorizon, $0) } ?? startHorizon
         guard endHorizon > effectiveStart else { return }
 
+        let resolvedCurrentTime = currentTime ?? startHorizon
         let resolvedMaxActive = maximumActiveCount ?? DanmakuRenderPolicy.maximumActiveCount(
             width: width, settings: settings, rate: configuration.playbackRate,
             loadShedding: configuration.isLoadShedding)
         let prewarmWindowBudget = min(
-            max(resolvedMaxActive + 24, Self.maximumPrewarmWindowItemsFloor),
+            max(resolvedMaxActive + 48, Self.maximumPrewarmWindowItemsFloor),
             Self.maximumPrewarmWindowItemsCeiling)
         var upcomingAccountedCount = 0
-        var scanIndex = max(0, cursor)
+        var scanIndex = max(cursor, lowerBound(of: max(0, resolvedCurrentTime)))
         while scanIndex < sortedItems.count, sortedItems[scanIndex].time < effectiveStart,
             upcomingAccountedCount < prewarmWindowBudget
         {
@@ -2286,7 +2340,6 @@ enum DanmakuSharedTextGlyphCache {
         lastPrewarmedHorizon = earliestDeferredTime.map { min(rawHorizon, $0) } ?? rawHorizon
         if !emoteURLsToPrefetch.isEmpty { requestEmoteImages(emoteURLsToPrefetch) }
         guard !jobs.isEmpty else { return }
-        let resolvedCurrentTime = currentTime ?? startHorizon
         if let firstJobTime = jobs.first?.item.time,
             firstJobTime - resolvedCurrentTime > Self.prewarmCoalesceLeadThreshold,
             jobs.count < Self.minimumCoalescedPrewarmBatchCount
