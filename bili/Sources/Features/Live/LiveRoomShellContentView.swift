@@ -458,8 +458,7 @@ struct LiveRoomPortraitPlaybackSettings: View {
                 }.navigationDestination(for: LiveRoomPortraitMoreDestination.self) { _ in
                     LiveRoomPortraitDanmakuSubpage(viewModel: viewModel)
                 }
-        }.nativeTopNavigationChrome()
-            .modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 56))
+        }.modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 56))
             .sheet(isPresented: $showsDiagnostics) {
                 LivePlaybackDiagnosticsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
                     .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)

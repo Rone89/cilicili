@@ -4,7 +4,9 @@ enum TopScrollEdgePolicy {
     static func usesSoftTopScrollEdge(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
         prefersSoftTopScrollEdgeEffect
     }
-    static func hidesNavigationBarBackground(inSheetContainer _: Bool) -> Bool { true }
+    static func hidesNavigationBarBackground(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
+        !prefersSoftTopScrollEdgeEffect
+    }
 }
 
 extension EnvironmentValues {
@@ -46,7 +48,7 @@ extension View {
                 navigationTitleHideDistance: navigationTitleHideDistance))
     }
     @ViewBuilder func softTopScrollEdgeContainer() -> some View {
-        scrollEdgeEffectStyle(.soft, for: .top).toolbarBackground(.hidden, for: .navigationBar).environment(
+        scrollEdgeEffectStyle(.soft, for: .top).toolbarBackground(.automatic, for: .navigationBar).environment(
             \.prefersSoftTopScrollEdgeEffect, true)
     }
     func nativeBottomScrollEdgeBlur(isEnabled: Bool = true) -> some View {

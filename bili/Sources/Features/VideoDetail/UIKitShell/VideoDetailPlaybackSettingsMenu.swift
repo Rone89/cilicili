@@ -1115,7 +1115,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
                 }.navigationDestination(for: SurfaceOnlySettingsSubpage.self) { subpage($0) }.navigationDestination(
                 item: $destination
             ) { subpage($0) }
-        }.nativeTopNavigationChrome().playbackSettingsToastOverlay(message: $toastMessage, topPadding: 56)
+        }.playbackSettingsToastOverlay(message: $toastMessage, topPadding: 56)
             .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
     }
     private func subpage(_ target: SurfaceOnlySettingsSubpage) -> some View {

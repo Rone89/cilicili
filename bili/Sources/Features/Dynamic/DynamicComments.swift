@@ -172,7 +172,7 @@ struct DynamicCommentsSheet: View {
         .suggestedAuthor(mid: item.author?.mid, name: item.author?.name, face: item.author?.face)
     }
     var body: some View {
-        CommentOwnerProfileNavigationContainer {
+        CommentOwnerProfileNavigationContainer(title: "评论") {
             ScrollView {
                 DynamicCommentsSheetContent(
                     viewModel: viewModel, highlightedCommentID: nil,
@@ -257,7 +257,7 @@ struct DynamicCommentsSheetContent: View {
                 selectedSort: Binding(get: { viewModel.selectedSort }, set: selectSort),
                 canCompose: viewModel.canLoadComments, showsInlineComposer: showsInlineComposer,
                 commentCount: viewModel.displayedReplyCount, openCommentComposer: openCommentComposer
-            ).padding(.horizontal, contentHorizontalPadding).padding(.top, 4).padding(.bottom, 6)
+            ).padding(.horizontal, contentHorizontalPadding).padding(.top, 8).padding(.bottom, 6)
             DynamicCommentsListContent(
                 viewModel: viewModel, highlightedCommentID: highlightedCommentID, showReplies: showReplies,
                 showReplyInThread: showReplyInThread, contentHorizontalPadding: contentHorizontalPadding,

@@ -818,14 +818,14 @@ import XCTest
     }
     func testVideoDetailSheetHeightPolicyStaysBelowVideoAcrossAspectRatiosAndPreservesDynamicFallback() {
         // iPhone 18 Pro Max portrait (440x956), 16:9 video (playerHeight=248 -> bottom=310):
-        // 956 - 310 - 6 = 640 (no duplicate bottomSafeAreaInset subtraction)
+        // 956 - 310 - 26 = 620 (accounts for iOS 26/27 floating card bottom inset + height overhead)
         let phone16x9 = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
             containerHeight: 956, playerBottomY: 310, bottomSafeAreaInset: 34, videoAspectRatio: 16.0 / 9.0)
-        XCTAssertEqual(phone16x9, 640)
-        // 4:3 video on same phone (playerHeight=330 -> bottom=392): 956 - 392 - 6 = 558
+        XCTAssertEqual(phone16x9, 620)
+        // 4:3 video on same phone (playerHeight=330 -> bottom=392): 956 - 392 - 26 = 538
         let phone4x3 = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
             containerHeight: 956, playerBottomY: 392, bottomSafeAreaInset: 34, videoAspectRatio: 4.0 / 3.0)
-        XCTAssertEqual(phone4x3, 558)
+        XCTAssertEqual(phone4x3, 538)
         XCTAssertLessThan(phone4x3 ?? .greatestFiniteMagnitude, 956 * 0.7)
         // Vertical 9:16 video (videoAspectRatio < 0.9) is exempt from below-video restriction
         let phoneVertical = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
@@ -840,7 +840,7 @@ import XCTest
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
                 limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: phone4x3
-            ).detents, [.height(558)])
+            ).detents, [.height(538)])
         // Disabling height limit restores [.medium, .large]
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
@@ -854,7 +854,7 @@ import XCTest
                 containerHeight: 956, playerBottomY: 683, videoAspectRatio: 9.0 / 16.0))
         XCTAssertEqual(
             AppSheetSizingPolicy.belowVideoDetentHeight(
-                containerHeight: 956, playerBottomY: 310, videoAspectRatio: 1.0), 640)
+                containerHeight: 956, playerBottomY: 310, videoAspectRatio: 1.0), 620)
 
         // iPad / Duo unfolded portrait: horizontal video -> .popover, portrait video -> .sheet
         XCTAssertEqual(
@@ -1180,9 +1180,9 @@ import XCTest
         XCTAssertTrue(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true),
             "Modal sheets and embedded sheet containers must restore system `.soft` top progressive blur")
-        XCTAssertTrue(
+        XCTAssertFalse(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true),
-            "Modal sheets keep `.toolbarBackground(.hidden, for: .navigationBar)` uniformly while relying on `.soft` for top progressive blur"
+            "Modal sheets use automatic navigation bar background so iOS 26/27 `.soft` top scroll-edge blur renders properly"
         )
     }
     private func makeLocalTestVideo() async throws -> URL {

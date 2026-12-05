@@ -602,7 +602,7 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
             }
         } else {
             ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
-            ToolbarSpacer(.fixed, placement: .bottomBar)
+            ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { commentButton }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItemGroup(placement: .bottomBar) {

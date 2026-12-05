@@ -396,7 +396,7 @@ private struct BiliPlayerMoreControlsSheet: View {
                     }
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                 }
-        }.nativeTopNavigationChrome().appNativeNonVideoSheetSizing(kind: .shortContent, wideSizing: .form)
+        }.appNativeNonVideoSheetSizing(kind: .shortContent, wideSizing: .form)
     }
     private var decodeTitle: String {
         let diagnostics = viewModel.engineDiagnostics

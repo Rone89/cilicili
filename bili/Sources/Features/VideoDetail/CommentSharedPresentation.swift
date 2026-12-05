@@ -807,12 +807,16 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
     @Environment(\.commentSheetToolbarConfiguration) private var toolbarConfiguration
     @Environment(\.openAppURLAction) private var openAppURL
     @State private var profileRoute: CommentOwnerProfileRoute?
+    var title: String = "评论"
     @ViewBuilder let content: () -> Content
-    init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
+    init(title: String = "评论", @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
     var body: some View {
         NavigationStack {
             commentContent
-                .navigationTitle("")
+                .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur()
@@ -841,6 +845,8 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
 struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View, DestinationContent: View>: View {
     @Environment(\.openAppURLAction) private var openAppURL
     @Binding var path: [Destination]
+    var rootTitle: String = "评论回复"
+    var destinationTitle: String = "查看对话"
     let onDismiss: () -> Void
     let onRefreshRoot: () -> Void
     let onRefreshDestination: (Destination) -> Void
@@ -850,7 +856,7 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
     var body: some View {
         NavigationStack(path: $path) {
             wrappedContent(rootContent())
-                .navigationTitle("")
+                .navigationTitle(rootTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur()
@@ -867,7 +873,7 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                 }
                 .navigationDestination(for: Destination.self) { destination in
                     wrappedContent(destinationContent(destination))
-                        .navigationTitle("")
+                        .navigationTitle(destinationTitle)
                         .navigationBarTitleDisplayMode(.inline)
                         .navigationBarBackButtonHidden(true)
                         .softTopScrollEdgeContainer()

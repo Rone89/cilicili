@@ -164,7 +164,7 @@ struct CommentDialogSheet: View {
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
     var body: some View {
-        CommentOwnerProfileNavigationContainer {
+        CommentOwnerProfileNavigationContainer(title: "查看对话") {
             CommentDialogPageView(
                 rootComment: rootComment, focusReply: focusReply, store: store, loadDialog: loadDialog,
                 reloadDialog: reloadDialog, loadMoreDialog: loadMoreDialog)

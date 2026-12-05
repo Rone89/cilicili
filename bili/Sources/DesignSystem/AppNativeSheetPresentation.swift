@@ -91,7 +91,7 @@ nonisolated enum AppSheetSizingPolicy {
     static let portraitVideoAspectThreshold: CGFloat = 0.9
     static let minimumBelowVideoSheetHeight: CGFloat = 180
     static let minimumRemainingHeightAboveSheet: CGFloat = 200
-    static let belowVideoGap: CGFloat = 6
+    static let belowVideoGap: CGFloat = 26
 
     /// 计算不遮挡视频画面的最大弹窗高度。
     /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）时返回 `nil`，豁免高度限制以保持竖屏视频全画幅展示。
