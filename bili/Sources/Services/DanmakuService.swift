@@ -60,6 +60,25 @@ struct DanmakuSettings: Codable, Equatable, Sendable {
     }
 }
 
+nonisolated enum DanmakuFrameRateOption: Int, CaseIterable, Codable, Identifiable, Sendable {
+    case auto = 0
+    case fps60 = 60
+    case fps90 = 90
+    case fps120 = 120
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .auto: "跟随屏幕"
+        case .fps60: "60 fps"
+        case .fps90: "90 fps"
+        case .fps120: "120 fps"
+        }
+    }
+    static func resolve(_ raw: Int) -> DanmakuFrameRateOption {
+        DanmakuFrameRateOption(rawValue: raw) ?? .auto
+    }
+}
+
 nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
     static let minimumVisibleCount = 20
     static let maximumFiniteVisibleCount = 200
@@ -72,13 +91,15 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
     var fontWeight: DanmakuFontWeightOption
     var opacity, trackHeight, topPadding, bottomPadding: Double
     var enablesFloating, enablesTop, enablesBottom, blocksColorful: Bool
-    var enablesSmartMask, mergesDuplicateDanmaku: Bool
+    var enablesSmartMask, enablesLocalVisionMaskFallback, mergesDuplicateDanmaku: Bool
+    var preferredFrameRate: DanmakuFrameRateOption
     var maxVisibleCount: Int
     nonisolated init(displayArea: DanmakuDisplayArea = .topHalf, allowsDanmakuOverlap: Bool = false,
         fontScale: Double = 1.0, fontWeight: DanmakuFontWeightOption = .semibold, opacity: Double = 0.92,
         trackHeight: Double = 30, topPadding: Double = 0, bottomPadding: Double = 0, enablesFloating: Bool = true,
         enablesTop: Bool = true, enablesBottom: Bool = true, blocksColorful: Bool = false,
-        enablesSmartMask: Bool = true, mergesDuplicateDanmaku: Bool = false,
+        enablesSmartMask: Bool = false, enablesLocalVisionMaskFallback: Bool = false,
+        mergesDuplicateDanmaku: Bool = false, preferredFrameRate: DanmakuFrameRateOption = .auto,
         maxVisibleCount: Int = DanmakuKitRenderSettings.defaultMaxVisibleCount) {
         self.displayArea = displayArea
         self.allowsDanmakuOverlap = allowsDanmakuOverlap
@@ -93,13 +114,16 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
         self.enablesBottom = enablesBottom
         self.blocksColorful = blocksColorful
         self.enablesSmartMask = enablesSmartMask
+        self.enablesLocalVisionMaskFallback = enablesLocalVisionMaskFallback
         self.mergesDuplicateDanmaku = mergesDuplicateDanmaku
+        self.preferredFrameRate = preferredFrameRate
         self.maxVisibleCount = maxVisibleCount
     }
     enum CodingKeys: String, CodingKey {
         case displayArea, allowsDanmakuOverlap, fontScale, fontWeight, opacity, trackHeight, topPadding, bottomPadding
         case enablesFloating, enablesTop, enablesBottom, blocksColorful
-        case enablesSmartMask, mergesDuplicateDanmaku, maxVisibleCount
+        case enablesSmartMask, enablesLocalVisionMaskFallback, mergesDuplicateDanmaku, preferredFrameRate
+        case maxVisibleCount
     }
     nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -110,8 +134,10 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
             bottomPadding: try c.opt(.bottomPadding) ?? 0, enablesFloating: try c.opt(.enablesFloating) ?? true,
             enablesTop: try c.opt(.enablesTop) ?? true, enablesBottom: try c.opt(.enablesBottom) ?? true,
             blocksColorful: try c.opt(.blocksColorful) ?? false,
-            enablesSmartMask: try c.opt(.enablesSmartMask) ?? true,
+            enablesSmartMask: try c.opt(.enablesSmartMask) ?? false,
+            enablesLocalVisionMaskFallback: try c.opt(.enablesLocalVisionMaskFallback) ?? false,
             mergesDuplicateDanmaku: try c.opt(.mergesDuplicateDanmaku) ?? false,
+            preferredFrameRate: try c.opt(.preferredFrameRate) ?? .auto,
             maxVisibleCount: try c.opt(.maxVisibleCount) ?? Self.defaultMaxVisibleCount)
     }
     nonisolated static let `default` = DanmakuKitRenderSettings()
@@ -135,7 +161,8 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
             trackHeight: clamp(trackHeight, fallback: 30, 22, 60), topPadding: clamp(topPadding, fallback: 0, 0, 100),
             bottomPadding: clamp(bottomPadding, fallback: 0, 0, 100), enablesFloating: enablesFloating,
             enablesTop: enablesTop, enablesBottom: enablesBottom, blocksColorful: blocksColorful,
-            enablesSmartMask: enablesSmartMask, mergesDuplicateDanmaku: mergesDuplicateDanmaku,
+            enablesSmartMask: enablesSmartMask, enablesLocalVisionMaskFallback: enablesLocalVisionMaskFallback,
+            mergesDuplicateDanmaku: mergesDuplicateDanmaku, preferredFrameRate: preferredFrameRate,
             maxVisibleCount: normalizedMaxVisibleCount)
     }
 }

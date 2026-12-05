@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import UIKit
 
 struct VideoDetailDanmakuSettingsRenderSnapshot: Equatable {
     var isDanmakuEnabled = true
@@ -365,6 +366,261 @@ private struct VideoDetailDanmakuOverlayBody: View {
     }
 }
 
+final class VideoDetailNativeDanmakuContainerView: UIView {
+    let rendererHostView = DanmakuRendererHostView(frame: .zero)
+    var onBoundsSizeChanged: (() -> Void)?
+    private var lastReportedBoundsSize: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        addSubview(rendererHostView)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if rendererHostView.frame != bounds {
+            rendererHostView.frame = bounds
+        }
+        guard bounds.width > 0, bounds.height > 0,
+            abs(lastReportedBoundsSize.width - bounds.width) > 0.5
+                || abs(lastReportedBoundsSize.height - bounds.height) > 0.5
+        else { return }
+        lastReportedBoundsSize = bounds.size
+        onBoundsSizeChanged?()
+    }
+}
+
+@MainActor final class VideoDetailNativeDanmakuController {
+    private struct AppliedConfigurationSignature: Equatable {
+        let itemsRevision: Int
+        let videoAspectRatioMilli: Int?
+        let isPlaying: Bool
+        let playbackRateTenths: Int
+        let isEnabled: Bool
+        let hasPresentedPlayback: Bool
+        let isLoadShedding: Bool
+        let settings: DanmakuSettings
+        let topInsetTenths: Int
+        let bottomInsetTenths: Int
+        let maskURLString: String?
+        let allowsLocalVisionMaskFallback: Bool
+
+        init(itemsRevision: Int, videoAspectRatio: CGFloat?, isPlaying: Bool, playbackRate: Double,
+            isEnabled: Bool, hasPresentedPlayback: Bool, isLoadShedding: Bool, settings: DanmakuSettings,
+            topInset: CGFloat, bottomInset: CGFloat, maskURLString: String?, allowsLocalVisionMaskFallback: Bool) {
+            self.itemsRevision = itemsRevision
+            self.videoAspectRatioMilli = videoAspectRatio.flatMap { $0.isFinite ? Int(($0 * 1_000).rounded()) : nil }
+            self.isPlaying = isPlaying
+            self.playbackRateTenths = Int((max(playbackRate, 0.1) * 10).rounded())
+            self.isEnabled = isEnabled
+            self.hasPresentedPlayback = hasPresentedPlayback
+            self.isLoadShedding = isLoadShedding
+            self.settings = settings.normalized
+            self.topInsetTenths = Int((max(0, topInset) * 10).rounded())
+            self.bottomInsetTenths = Int((max(0, bottomInset) * 10).rounded())
+            self.maskURLString = maskURLString
+            self.allowsLocalVisionMaskFallback = allowsLocalVisionMaskFallback
+        }
+    }
+
+    let containerView = VideoDetailNativeDanmakuContainerView(frame: .zero)
+    private let overlayState = VideoDetailDanmakuOverlayState()
+    private var cancellables = Set<AnyCancellable>()
+    private var clockCancellable: AnyCancellable?
+    private weak var boundStore: VideoDetailDanmakuRenderStore?
+    private weak var boundPlayerViewModel: PlayerStateViewModel?
+    private var onPlaybackTime: ((TimeInterval, Bool) -> Void)?
+    private var lastReportedPlaybackSecond: Int?
+    private var lastSyncedClockTime: TimeInterval?
+    private var lastAppliedSignature: AppliedConfigurationSignature?
+    private var lastReportedHitchContext: (count: Int, visible: Bool)?
+
+    private var usesLandscapePlaybackChrome = false
+    private var isPortraitFullscreen = false
+    private var isFullscreenActive = false
+    private var logicalCanvasSize: CGSize?
+    private var videoAspectRatio: CGFloat = 16.0 / 9.0
+    private var isLayoutTransitioning = false
+    private(set) var isAudioOnlyPlayback = false
+
+    init() {
+        containerView.rendererHostView.setClockMode(.avPlayer)
+        containerView.onBoundsSizeChanged = { [weak self] in
+            self?.applyCurrentConfigurationIfNeeded()
+        }
+        overlayState.$snapshot.dropFirst().sink { [weak self] _ in
+            self?.applyCurrentConfigurationIfNeeded()
+        }.store(in: &cancellables)
+        DanmakuStabilityStressStore.shared.$activeOverlay.dropFirst().sink { [weak self] _ in
+            self?.applyCurrentConfigurationIfNeeded()
+        }.store(in: &cancellables)
+    }
+
+    func bind(
+        store: VideoDetailDanmakuRenderStore,
+        playerViewModel: PlayerStateViewModel,
+        onPlaybackTime: @escaping (TimeInterval, Bool) -> Void
+    ) {
+        self.onPlaybackTime = onPlaybackTime
+        guard !playerViewModel.isTerminated else {
+            unbindPlayerClock()
+            overlayState.unbind()
+            return
+        }
+        let needsRebind = boundStore !== store || boundPlayerViewModel !== playerViewModel || clockCancellable == nil
+        boundStore = store
+        boundPlayerViewModel = playerViewModel
+        containerView.rendererHostView.setClockMode(.avPlayer)
+        containerView.rendererHostView.setPlaybackPlayer(playerViewModel.danmakuSyncPlayer)
+        if needsRebind {
+            overlayState.bind(store: store, playerViewModel: playerViewModel)
+            bindPlaybackClock(playerViewModel: playerViewModel)
+        }
+        applyCurrentConfigurationIfNeeded()
+        reportPlaybackTime(playerViewModel.playbackClock.currentTime, force: true)
+    }
+
+    func updateLayoutContext(
+        usesLandscapePlaybackChrome: Bool,
+        isPortraitFullscreen: Bool,
+        isFullscreenActive: Bool,
+        logicalCanvasSize: CGSize?,
+        videoAspectRatio: CGFloat,
+        isLayoutTransitioning: Bool,
+        isAudioOnlyPlayback: Bool
+    ) {
+        self.usesLandscapePlaybackChrome = usesLandscapePlaybackChrome
+        self.isPortraitFullscreen = isPortraitFullscreen
+        self.isFullscreenActive = isFullscreenActive
+        self.logicalCanvasSize = logicalCanvasSize
+        if videoAspectRatio.isFinite, videoAspectRatio > 0.1 {
+            self.videoAspectRatio = videoAspectRatio
+        }
+        self.isLayoutTransitioning = isLayoutTransitioning
+        self.isAudioOnlyPlayback = isAudioOnlyPlayback
+        containerView.isHidden = isAudioOnlyPlayback
+        overlayState.setUsesLandscapePlaybackChrome(usesLandscapePlaybackChrome)
+        if isLayoutTransitioning { containerView.rendererHostView.setLayoutTransitioning(true) }
+        containerView.rendererHostView.setLogicalCanvasSize(logicalCanvasSize)
+        applyCurrentConfigurationIfNeeded()
+        if !isLayoutTransitioning { containerView.rendererHostView.setLayoutTransitioning(false) }
+    }
+
+    func stop() {
+        cancellables.removeAll()
+        unbindPlayerClock()
+        overlayState.unbind()
+        boundStore = nil
+        onPlaybackTime = nil
+        lastAppliedSignature = nil
+        lastReportedHitchContext = nil
+        containerView.rendererHostView.stop()
+    }
+
+    private func bindPlaybackClock(playerViewModel: PlayerStateViewModel) {
+        clockCancellable?.cancel()
+        lastSyncedClockTime = playerViewModel.playbackClock.currentTime
+        containerView.rendererHostView.synchronizePlaybackTime(playerViewModel.playbackClock.currentTime, force: true)
+        clockCancellable = playerViewModel.playbackClock.$currentTime.removeDuplicates { abs($0 - $1) < 0.05 }.sink {
+            [weak self] time in
+            guard let self else { return }
+            let shouldCheckDiscontinuity: Bool
+            if let previous = self.lastSyncedClockTime {
+                shouldCheckDiscontinuity =
+                    (time + 0.35 < previous) || (time - previous > 1.25) || (previous > 0 && time == 0)
+            } else {
+                shouldCheckDiscontinuity = true
+            }
+            self.lastSyncedClockTime = time
+            if shouldCheckDiscontinuity {
+                self.containerView.rendererHostView.synchronizePlaybackTime(time)
+            }
+            self.reportPlaybackTime(time)
+        }
+    }
+
+    private func unbindPlayerClock() {
+        clockCancellable?.cancel()
+        clockCancellable = nil
+        boundPlayerViewModel = nil
+        lastSyncedClockTime = nil
+        lastReportedPlaybackSecond = nil
+    }
+
+    private func applyCurrentConfigurationIfNeeded() {
+        let snapshot = overlayState.snapshot
+        let stressOverlay = DanmakuStabilityStressStore.shared.activeOverlay
+        let effectiveItems = stressOverlay?.items ?? snapshot.items
+        let effectiveRevision = stressOverlay?.revision ?? snapshot.itemsRevision
+        let effectiveSettings = stressOverlay?.settings ?? snapshot.settings
+        let visible = !isAudioOnlyPlayback && (stressOverlay != nil
+            ? !snapshot.isPictureInPictureActive
+            : (snapshot.isEnabled && (usesLandscapePlaybackChrome || !snapshot.settings.hidesInPortrait)
+                && !snapshot.isPictureInPictureActive))
+
+        if lastReportedHitchContext?.count != snapshot.items.count || lastReportedHitchContext?.visible != visible {
+            lastReportedHitchContext = (snapshot.items.count, visible)
+            PlaybackHitchMonitor.shared.updateDanmakuContext(itemCount: snapshot.items.count, isEnabled: visible)
+        }
+
+        let effectiveSize = logicalCanvasSize ?? containerView.bounds.size
+        let extraInsets: (top: CGFloat, bottom: CGFloat) = {
+            guard isFullscreenActive, isPortraitFullscreen, effectiveSize.width > 1, effectiveSize.height > 1 else {
+                return (0, 0)
+            }
+            let videoInsets = DanmakuVideoViewport.fullscreenContentInsets(
+                in: effectiveSize, videoAspectRatio: videoAspectRatio, isPortraitFullscreen: true)
+            let canvas = DanmakuVideoViewport.scrollingCanvas(
+                in: CGRect(origin: .zero, size: effectiveSize), aspectRatio: videoAspectRatio)
+            let canvasBottomInset = max(0, effectiveSize.height - canvas.maxY)
+            return (
+                top: max(0, videoInsets.top - canvas.minY) + 8,
+                bottom: max(0, videoInsets.bottom - canvasBottomInset)
+            )
+        }()
+        let topInset = (usesLandscapePlaybackChrome ? 0 : 8) + extraInsets.top
+        let bottomInset = (usesLandscapePlaybackChrome ? 84 : 54) + extraInsets.bottom
+        let isLoadShedding = snapshot.isLoadShedding || PlaybackDiagnosticsExperiment.forceDanmakuLoadShedding
+        let effectiveMaskInfo = stressOverlay == nil ? snapshot.danmakuMaskInfo : nil
+        let effectiveVisionFallback = stressOverlay == nil ? snapshot.allowsLocalVisionMaskFallback : false
+
+        let signature = AppliedConfigurationSignature(
+            itemsRevision: effectiveRevision, videoAspectRatio: videoAspectRatio, isPlaying: snapshot.isPlaying,
+            playbackRate: snapshot.playbackRate, isEnabled: visible, hasPresentedPlayback: snapshot.hasPresentedPlayback,
+            isLoadShedding: isLoadShedding, settings: effectiveSettings, topInset: topInset, bottomInset: bottomInset,
+            maskURLString: effectiveMaskInfo?.maskURL, allowsLocalVisionMaskFallback: effectiveVisionFallback)
+        guard lastAppliedSignature != signature else { return }
+        lastAppliedSignature = signature
+
+        let currentTime = boundPlayerViewModel?.playbackClock.currentTime ?? 0
+        if let player = boundPlayerViewModel?.danmakuSyncPlayer {
+            containerView.rendererHostView.setPlaybackPlayer(player)
+        }
+        containerView.rendererHostView.apply(configuration: DanmakuOverlayConfiguration(
+            items: effectiveItems, itemsRevision: effectiveRevision, currentTime: currentTime,
+            isPlaying: snapshot.isPlaying, playbackRate: snapshot.playbackRate, isEnabled: visible,
+            hasPresentedPlayback: snapshot.hasPresentedPlayback, isLoadShedding: isLoadShedding,
+            settings: effectiveSettings, topInset: topInset, bottomInset: bottomInset,
+            videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: true,
+            danmakuMaskInfo: effectiveMaskInfo, allowsLocalVisionMaskFallback: effectiveVisionFallback))
+    }
+
+    private func reportPlaybackTime(_ playbackTime: TimeInterval, force: Bool = false) {
+        guard let onPlaybackTime else { return }
+        let sanitizedTime = max(0, playbackTime)
+        let secondBucket = Int(sanitizedTime.rounded(.down))
+        guard force || lastReportedPlaybackSecond != secondBucket else { return }
+        lastReportedPlaybackSecond = secondBucket
+        onPlaybackTime(sanitizedTime, containerView.rendererHostView.isLoadSheddingValue)
+    }
+}
+
 struct DanmakuSettingsSheet: View {
     @ObservedObject var store: VideoDetailDanmakuSettingsRenderStore
     let toggleDanmaku: () -> Void
@@ -500,12 +756,43 @@ struct DanmakuSettingsUnifiedContent: View {
                     Toggle("海量弹幕（轨道满时仍显示）", isOn: kitBinding(\.allowsDanmakuOverlap)).padding(.horizontal, 14).padding(
                         .vertical, 11)
                     danmakuDivider(style: style)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("弹幕帧率").font(.subheadline)
+                            Spacer()
+                            Text(kit.preferredFrameRate.title).font(.caption).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(DanmakuFrameRateOption.allCases) { option in
+                                let isSelected = kit.preferredFrameRate == option
+                                Button {
+                                    updateKitSettings { $0.preferredFrameRate = option }
+                                } label: {
+                                    Text(option.title).font(.caption.weight(isSelected ? .semibold : .regular))
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary).frame(
+                                            maxWidth: .infinity
+                                        ).frame(height: 30).background(
+                                            isSelected ? style.activePillBackground : style.pillBackground,
+                                            in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }.accessibilityIdentifier("ui.danmakuKit.settings.frameRate")
+                    }.padding(14)
+                    danmakuDivider(style: style)
                     VStack(alignment: .leading, spacing: 3) {
                         Toggle("智能防挡人像", isOn: kitBinding(\.enablesSmartMask)).accessibilityIdentifier(
                             "ui.danmakuKit.settings.smartMask"
                         )
-                        Text("优先使用 B 站云端遮罩，无云端数据时自动启用端侧实时人像分割").font(.caption2).foregroundStyle(.secondary)
+                        Text("使用 B 站云端防挡遮罩，保护人物主体不被弹幕遮挡").font(.caption2).foregroundStyle(.secondary)
                     }.padding(.horizontal, 14).padding(.vertical, 10)
+                    if kit.enablesSmartMask {
+                        danmakuDivider(style: style)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Toggle("无云端遮罩时启用端侧 AI 兜底", isOn: kitBinding(\.enablesLocalVisionMaskFallback))
+                                .accessibilityIdentifier("ui.danmakuKit.settings.localVisionMask")
+                            Text("实时人像分割，可能增加功耗与掉帧").font(.caption2).foregroundStyle(.secondary)
+                        }.padding(.horizontal, 14).padding(.vertical, 10)
+                    }
                     danmakuDivider(style: style)
                     Toggle("合并重复弹幕", isOn: kitBinding(\.mergesDuplicateDanmaku)).accessibilityIdentifier(
                         "ui.danmakuKit.settings.mergeDuplicates"

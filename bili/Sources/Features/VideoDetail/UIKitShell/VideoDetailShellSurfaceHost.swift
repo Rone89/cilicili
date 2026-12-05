@@ -677,6 +677,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
     private var playbackTransitionIsVideoFrame = true
     private var videoGravity: AVLayerVideoGravity = .resizeAspect
     private let overlayHostingController: UIHostingController<AnyView>
+    private let nativeDanmakuController = VideoDetailNativeDanmakuController()
     private var overlayOriginalParent: UIViewController?
     private var didInstallNativeSystemControlsAccessories = false
     private var nativeFullScreenPresentationCancellable: AnyCancellable?
@@ -771,10 +772,17 @@ struct VideoDetailFullscreenBatteryStatus: View {
         playbackTransitionImageView.isHidden = true
         playerContentContainerView.addSubview(surfaceHostView)
         playerContentContainerView.addSubview(playbackTransitionImageView)
+        playerContentContainerView.addSubview(nativeDanmakuController.containerView)
         playerContentContainerView.addSubview(overlayHostingController.view)
         surfaceHostView.pinEdges(to: playerContentContainerView)
         playbackTransitionImageView.pinEdges(to: playerContentContainerView)
+        nativeDanmakuController.containerView.pinEdges(to: playerContentContainerView)
         overlayHostingController.view.pinEdges(to: playerContentContainerView)
+        nativeDanmakuController.bind(store: detailViewModel.danmakuRenderStore, playerViewModel: playerViewModel) {
+            [weak detailViewModel] playbackTime, underLoad in
+            detailViewModel?.updateDanmakuPlaybackTime(playbackTime, underLoad: underLoad)
+        }
+        bindNativeDanmakuLayoutContext(detailViewModel: detailViewModel)
         detailViewModel.playerIdentityRenderStore.snapshotPublisher.sink { [weak self] snapshot in
             self?.updatePlaybackTransition(
                 snapshot: snapshot.transitionSnapshot, opacity: snapshot.transitionPlayerOpacity)
@@ -877,6 +885,12 @@ struct VideoDetailFullscreenBatteryStatus: View {
         let overlayParent: UIView =
             isFullScreen ? (playerVC.contentOverlayView ?? playerContentContainerView) : playerContentContainerView
         let isOverlayInsidePlayer = overlayParent === playerVC.contentOverlayView
+        let danmakuView = nativeDanmakuController.containerView
+        if danmakuView.superview !== overlayParent {
+            danmakuView.removeFromSuperview()
+            overlayParent.addSubview(danmakuView)
+            danmakuView.pinEdges(to: overlayParent)
+        }
         if isOverlayInsidePlayer, overlayHostingController.parent != nil {
             overlayHostingController.willMove(toParent: nil)
             overlayHostingController.removeFromParent()
@@ -885,7 +899,10 @@ struct VideoDetailFullscreenBatteryStatus: View {
             overlayView.removeFromSuperview()
             overlayParent.addSubview(overlayView)
             overlayView.pinEdges(to: overlayParent)
+        } else {
+            overlayParent.bringSubviewToFront(overlayView)
         }
+        syncNativeDanmakuLayoutContext()
         if !isOverlayInsidePlayer, overlayHostingController.parent !== overlayOriginalParent {
             if overlayHostingController.parent != nil {
                 overlayHostingController.willMove(toParent: nil)
@@ -1787,6 +1804,8 @@ struct VideoDetailFullscreenBatteryStatus: View {
         playbackTransitionImageView.removeFromSuperview()
         surfaceHostView.tearDown()
         surfaceHostView.removeFromSuperview()
+        nativeDanmakuController.stop()
+        nativeDanmakuController.containerView.removeFromSuperview()
         overlayHostingController.rootView = AnyView(EmptyView())
         overlayHostingController.willMove(toParent: nil)
         overlayHostingController.view.removeFromSuperview()
@@ -1865,6 +1884,13 @@ struct VideoDetailFullscreenBatteryStatus: View {
     func setPlayerViewModel(_ playerViewModel: PlayerStateViewModel) {
         guard canMutateBoundPlayer, state.playerViewModel !== playerViewModel else { return }
         state.playerViewModel = playerViewModel
+        if let detailViewModel {
+            nativeDanmakuController.bind(store: detailViewModel.danmakuRenderStore, playerViewModel: playerViewModel) {
+                [weak detailViewModel] playbackTime, underLoad in
+                detailViewModel?.updateDanmakuPlaybackTime(playbackTime, underLoad: underLoad)
+            }
+        }
+        syncNativeDanmakuLayoutContext()
         bindNativeFullScreenPresentation(for: playerViewModel)
         playerViewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
         surfaceHostView.setPlayerViewModel(playerViewModel)
@@ -1939,6 +1965,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
     func setDanmakuCanvasSize(_ size: CGSize?) {
         guard state.danmakuCanvasSize != size else { return }
         state.danmakuCanvasSize = size
+        syncNativeDanmakuLayoutContext()
         #if DEBUG
             state.playerViewModel.onVideoDetailPlaybackDiagnosticLayoutEvent?(.danmakuCanvasConfigured)
         #endif
@@ -1946,6 +1973,49 @@ struct VideoDetailFullscreenBatteryStatus: View {
     func setVideoAspectRatio(_ aspectRatio: CGFloat) {
         guard aspectRatio > 0.1, abs(state.videoAspectRatio - aspectRatio) > 0.001 else { return }
         state.videoAspectRatio = aspectRatio
+        syncNativeDanmakuLayoutContext()
+    }
+    private func bindNativeDanmakuLayoutContext(detailViewModel _: VideoDetailViewModel) {
+        rotationCoordinator.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncNativeDanmakuLayoutContext()
+            }
+        }.store(in: &cancellables)
+        state.$videoAspectRatio.removeDuplicates().sink { [weak self] _ in
+            self?.syncNativeDanmakuLayoutContext()
+        }.store(in: &cancellables)
+        state.$danmakuCanvasSize.removeDuplicates().sink { [weak self] _ in
+            self?.syncNativeDanmakuLayoutContext()
+        }.store(in: &cancellables)
+        overlayState.$snapshot
+            .map { $0.playbackContentMode == .audioOnly }
+            .removeDuplicates()
+            .sink { [weak self] isAudioOnly in
+                self?.syncNativeDanmakuLayoutContext(isAudioOnlyOverride: isAudioOnly)
+            }.store(in: &cancellables)
+        syncNativeDanmakuLayoutContext()
+    }
+    private func syncNativeDanmakuLayoutContext(isAudioOnlyOverride: Bool? = nil) {
+        let isAudioOnly = isAudioOnlyOverride ?? (overlayState.snapshot.playbackContentMode == .audioOnly)
+        let usesLandscapeChrome: Bool = {
+            if rotationCoordinator.prewarmLandscape != nil {
+                return rotationCoordinator.isLandscape || rotationCoordinator.isPortraitFullscreen
+            }
+            return rotationCoordinator.layoutLandscape || rotationCoordinator.isPortraitFullscreen
+        }()
+        let isFullscreenActive = state.playerViewModel.isNativeFullScreenPresented
+            || rotationCoordinator.layoutLandscape
+            || rotationCoordinator.isLandscape
+            || rotationCoordinator.isPortraitFullscreen
+            || rotationCoordinator.isInPlaceFullscreen
+        nativeDanmakuController.updateLayoutContext(
+            usesLandscapePlaybackChrome: usesLandscapeChrome,
+            isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen,
+            isFullscreenActive: isFullscreenActive,
+            logicalCanvasSize: state.danmakuCanvasSize,
+            videoAspectRatio: state.videoAspectRatio,
+            isLayoutTransitioning: rotationCoordinator.isSystemRotationTransitioning,
+            isAudioOnlyPlayback: isAudioOnly)
     }
     func setCollapsedChromeActive(_ active: Bool) {
         guard state.isCollapsedChromeActive != active else { return }
@@ -2201,16 +2271,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 }
                 if showsCenterPlaybackControl { centerPlaybackControl.zIndex(5) }
                 if !isAudioOnlyPlayback {
-                    let danmakuExtra = danmakuExtraInsets(in: proxy.size, videoInsets: videoInsets)
-                    VideoDetailPlayerSurfaceDanmakuLayer(
-                        store: detailViewModel.danmakuRenderStore, playerViewModel: viewModel,
-                        usesLandscapePlaybackChrome: danmakuUsesLandscapePlaybackChrome,
-                        logicalCanvasSize: danmakuCanvasSize, videoAspectRatio: videoAspectRatio,
-                        additionalTopInset: danmakuExtra.top + (isPortraitFullscreen ? 8 : 0),
-                        additionalBottomInset: danmakuExtra.bottom,
-                        isLayoutTransitioning: rotationCoordinator.isSystemRotationTransitioning,
-                        onPlaybackTime: { detailViewModel.updateDanmakuPlaybackTime($0, underLoad: $1) }
-                    ).allowsHitTesting(false).zIndex(2.5)
                     VideoDetailPlayerSurfaceSubtitleLayer(
                         store: detailViewModel.subtitleRenderStore, controlsVisibility: playbackControlsVisibility,
                         clock: viewModel.playbackClock, cid: detailViewModel.selectedCID,

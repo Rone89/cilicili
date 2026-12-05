@@ -357,7 +357,8 @@ enum DanmakuRenderPolicy {
             case .heavy: .heavy
             case .black: .black
             }
-        return UIFont.systemFont(ofSize: pointSize, weight: uiWeight)
+        let baseFont = UIFont.systemFont(ofSize: pointSize, weight: uiWeight)
+        return baseFont.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: pointSize) } ?? baseFont
     }
     static func maximumActiveCount(width: CGFloat, settings: DanmakuSettings, rate: Double, loadShedding: Bool) -> Int {
         let kit = settings.danmakuKit
@@ -486,38 +487,35 @@ nonisolated enum DanmakuEmoteAttributedTextRenderer {
 
 enum DanmakuFrameRatePolicy {
     static func preferredFramesPerSecond(
-        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool) -> Int {
+        displayMaximum: Int, requestedFrameRate: DanmakuFrameRateOption = .auto,
+        isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
+    ) -> Int {
         guard !isLoadShedding, !isLowPowerMode, !isThermallyConstrained else { return 30 }
-        return min(max(displayMaximum > 0 ? displayMaximum : 60, 30), 120)
+        let screenMax = min(max(displayMaximum > 0 ? displayMaximum : 60, 30), 120)
+        guard requestedFrameRate != .auto else { return screenMax }
+        return min(max(requestedFrameRate.rawValue, 30), screenMax)
     }
     static func scrollingFrameRateRange(
-        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool,
+        displayMaximum: Int, requestedFrameRate: DanmakuFrameRateOption = .auto,
+        isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool,
         isCompactInlineViewport: Bool = false
     ) -> CAFrameRateRange {
         _ = isCompactInlineViewport
-        let basePreferred = preferredFramesPerSecond(
-            displayMaximum: displayMaximum, isLoadShedding: isLoadShedding,
-            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained)
-        if isLoadShedding || isLowPowerMode || isThermallyConstrained {
-            let capped = Float(min(basePreferred, 30))
-            return CAFrameRateRange(minimum: capped, maximum: capped, preferred: capped)
-        }
-        let preferred = Float(basePreferred)
-        let minimum: Float = preferred >= 120 ? 120 : min(preferred, 60)
-        return CAFrameRateRange(minimum: minimum, maximum: preferred, preferred: preferred)
+        let fps = Float(preferredFramesPerSecond(
+            displayMaximum: displayMaximum, requestedFrameRate: requestedFrameRate,
+            isLoadShedding: isLoadShedding, isLowPowerMode: isLowPowerMode,
+            isThermallyConstrained: isThermallyConstrained))
+        return CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
     }
     static func staticFrameRateRange(
-        displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
+        displayMaximum: Int, requestedFrameRate: DanmakuFrameRateOption = .auto,
+        isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
     ) -> CAFrameRateRange {
-        let basePreferred = preferredFramesPerSecond(
-            displayMaximum: displayMaximum, isLoadShedding: isLoadShedding,
-            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained)
-        if isLoadShedding || isLowPowerMode || isThermallyConstrained {
-            let capped = Float(min(basePreferred, 30))
-            return CAFrameRateRange(minimum: capped, maximum: capped, preferred: capped)
-        }
-        let preferred = Float(basePreferred)
-        return CAFrameRateRange(minimum: min(preferred, 60), maximum: preferred, preferred: preferred)
+        let fps = Float(preferredFramesPerSecond(
+            displayMaximum: displayMaximum, requestedFrameRate: requestedFrameRate,
+            isLoadShedding: isLoadShedding, isLowPowerMode: isLowPowerMode,
+            isThermallyConstrained: isThermallyConstrained))
+        return CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
     }
 }
 

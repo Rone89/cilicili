@@ -322,8 +322,10 @@ import zlib
         }
         """
         let decoded = try JSONDecoder().decode(DanmakuKitRenderSettings.self, from: Data(legacyJSON.utf8))
-        XCTAssertTrue(decoded.enablesSmartMask)
+        XCTAssertFalse(decoded.enablesSmartMask)
+        XCTAssertFalse(decoded.enablesLocalVisionMaskFallback)
         XCTAssertFalse(decoded.mergesDuplicateDanmaku)
+        XCTAssertEqual(decoded.preferredFrameRate, .auto)
     }
 
     func testSmartMaskSurvivesFullscreenWindowReparentingInitialNilWindowAnd2xPlaybackSpeed() async throws {

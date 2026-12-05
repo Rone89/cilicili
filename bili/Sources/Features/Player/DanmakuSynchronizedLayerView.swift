@@ -97,7 +97,7 @@ final class DanmakuSyncBulletLayer: CALayer {
         contentsGravity = .resize
         allowsGroupOpacity = false
         isOpaque = false
-        allowsEdgeAntialiasing = true
+        allowsEdgeAntialiasing = false
         minificationFilter = .linear
         magnificationFilter = .linear
     }
@@ -320,10 +320,6 @@ enum DanmakuSharedTextGlyphCache {
     }
 }
 
-private final class DanmakuVSyncRateVoteProxy: NSObject {
-    @objc func handleVSyncRateVote(_: CADisplayLink) {}
-}
-
 @MainActor final class DanmakuSynchronizedLayerView: UIView {
     private enum DanmakuSyncMode: Equatable { case scroll, top, bottom }
     private enum ItemSchedulingOutcome { case placed, skipped, busy }
@@ -368,10 +364,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
     private static let minimumRollingStartInterval: Double = 0.01
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
-    private static let playerClockDriftDeadband: Double = 0.20
-    private static let playerClockSlewReleaseThreshold: Double = 0.03
-    private static let playerClockMaxSlewFraction: Double = 0.04
-    private static let playerClockMinSlewFraction: Double = 0.015
     private static let recycleGrace: Double = 0.2
     private static let lateEntryGrace: Double = 3
     private static let maximumPooledLayers = 96
@@ -382,36 +374,25 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
     private var lastAppliedFilterPolicy: SyncFilterPolicy?
     private var lastAppliedItemsRevision: Int?
     private var lastAppliedMergeDuplicates = false
+    private var lastAppliedEffectiveLoadShedding = false
+    private var lastAppliedPreferredFrameRate: DanmakuFrameRateOption = .auto
     private var viewportWidth: CGFloat { max(bounds.width, 1) }
     private var clockMode: DanmakuTimelineClockMode = .avPlayer
     private weak var playbackPlayer: AVPlayer?
     private weak var attachedPlayerItem: AVPlayerItem?
     private var currentItemObservation: NSKeyValueObservation?
-    private var playerTimeControlObservation: NSKeyValueObservation?
-    private var playerRateObservation: NSKeyValueObservation?
     private var timeObserver: Any?
     private weak var timeObserverPlayer: AVPlayer?
     private var timeJumpObserver: NSObjectProtocol?
-    private var playbackStalledObserver: NSObjectProtocol?
     private var memoryWarningObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
-    private var foregroundObserver: NSObjectProtocol?
     private var activePrewarmTasks: [UUID: Task<Void, Never>] = [:]
     private var inFlightPrewarmKeys: Set<String> = []
     private let backgroundPrewarmCountLock = OSAllocatedUnfairLock(initialState: 0)
     private var activeEmoteLoadTasks: [URL: Task<Void, Never>] = [:]
     private var incompleteCacheKeysByURL: [URL: Set<String>] = [:]
     private var failedEmoteCooldownByURL: [URL: ContinuousClock.Instant] = [:]
-    private var playerClockLayer: CALayer?
-    private var playerAnchorLogicalTime: Double = 0
-    private var playerAnchorHostTime: CFTimeInterval = 0
-    private var playerClockIsPlaying = false
-    private var playerClockRate: Double = 1
-    private var playerClockEffectiveRate: Double = 1
-    private var hasPlayerTimeAnchor = false
-    private var vsyncRateVoteLink: CADisplayLink?
-    private var isAppInBackground = false
-    private var lastAppliedEffectiveLoadShedding = false
+    private var synchronizedLayer: AVSynchronizedLayer?
     private var standaloneClockLayer: CALayer?
     private var standaloneSchedulerTimer: Timer?
     private var standaloneAnchorLogicalTime: Double = 0
@@ -448,19 +429,16 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
     private var pacingContinuationTask: Task<Void, Never>?
     private var isTransitioning = false
     private(set) var isLoadSheddingValue = false
-    private let textCache = DanmakuBoundedGlyphCache(totalCostLimit: 72 * 1024 * 1024, countLimit: 640)
-    private var activeTimelineLayer: CALayer? { playerClockLayer ?? standaloneClockLayer }
+    private let textCache = DanmakuBoundedGlyphCache(totalCostLimit: 96 * 1024 * 1024, countLimit: 640)
+    private var activeTimelineLayer: CALayer? { synchronizedLayer ?? standaloneClockLayer }
     var cachedEmoteImageProvider: (URL) -> UIImage? = { BiliEmoteImageStore.shared.cachedImage(for: $0) }
     var loadEmoteImageHandler: (URL) async -> UIImage? = { await BiliEmoteImageStore.shared.image(for: $0) }
-    var isSyncLayerInstalled: Bool { playerClockLayer != nil }
+    var isSyncLayerInstalled: Bool { synchronizedLayer != nil }
     var isStandaloneClockInstalled: Bool { standaloneClockLayer != nil }
     var debugStandaloneClockLayer: CALayer? { standaloneClockLayer }
-    var debugPlayerClockLayer: CALayer? { playerClockLayer }
-    private(set) var debugPlayerClockReanchorCount = 0
+    var debugSynchronizedLayer: AVSynchronizedLayer? { synchronizedLayer }
     var debugPlayerClockSnapshotProvider: (() -> (mediaTime: Double, isAdvancing: Bool, rate: Double))?
     var debugDisplayMaximumFPSOverride: Int?
-    var debugIsVSyncRateVoterActive: Bool { vsyncRateVoteLink.map { !$0.isPaused } ?? false }
-    var debugVSyncRateVoterFrameRateRange: CAFrameRateRange? { vsyncRateVoteLink?.preferredFrameRateRange }
     var debugFirstStaticAnimationFrameRateRange: CAFrameRateRange? {
         activeEntries.lazy.compactMap { $0.layer.animation(forKey: "danmaku.sync.visibility")?.preferredFrameRateRange }.first
     }
@@ -582,19 +560,10 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.isAppInBackground = true
                 self?.textCache.removeAllObjects()
                 self?.layerPool.removeAll(keepingCapacity: false)
                 self?.maskLoader.clearCache()
                 self?.updateSmartMaskActivity()
-                self?.updateVSyncRateVoterState()
-            }
-        }
-        foregroundObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.handleWillEnterForeground()
             }
         }
     }
@@ -611,7 +580,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             syncSmartMaskConfiguration()
             updateSmartMaskActivity()
         }
-        updateVSyncRateVoterState()
     }
     private var resolvedDisplayScale: CGFloat {
         if let scale = window?.windowScene?.screen.scale, scale > 0 { return scale }
@@ -624,15 +592,9 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             memoryWarningObserver = nil
             if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
             backgroundObserver = nil
-            if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
-            foregroundObserver = nil
             cancelEmoteLoads()
             currentItemObservation?.invalidate()
             currentItemObservation = nil
-            playerTimeControlObservation?.invalidate()
-            playerTimeControlObservation = nil
-            playerRateObservation?.invalidate()
-            playerRateObservation = nil
             teardownRendering()
             maskLoader.reset()
             visionMaskGenerator.reset()
@@ -656,6 +618,9 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         let previousEffectiveLoadShedding = lastAppliedEffectiveLoadShedding
         let nextEffectiveLoadShedding = isEffectiveLoadShedding(for: configuration)
         lastAppliedEffectiveLoadShedding = nextEffectiveLoadShedding
+        let previousPreferredFrameRate = lastAppliedPreferredFrameRate
+        let nextPreferredFrameRate = configuration.settings.normalized.danmakuKit.preferredFrameRate
+        lastAppliedPreferredFrameRate = nextPreferredFrameRate
         isLoadSheddingValue = configuration.isLoadShedding
         let parameters = resolveLayoutParameters(for: configuration)
         let parametersChanged = parameters != previousParameters
@@ -673,13 +638,10 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             restartSchedulingAtPlaybackTime()
             updateRenderingActivity()
             updateSmartMaskActivity()
-            updateVSyncRateVoterState()
             return }
-        let didStandaloneTimeJump = syncStandaloneClock(
+        let didTimeJump = syncStandaloneClock(
             currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
             playbackRate: configuration.playbackRate)
-        let didPlayerTimeJump = (clockMode == .avPlayer && playerClockLayer != nil) ? syncPlayerClock() : false
-        let didTimeJump = didStandaloneTimeJump || didPlayerTimeJump
         let itemsChanged: Bool
         if lastAppliedItemsRevision == configuration.itemsRevision {
             itemsChanged = false
@@ -746,15 +708,15 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
                     configuration: configuration)
             }
         } else if activeTimelineLayer == nil { updateRenderingActivity() }
-        if previousEffectiveLoadShedding != nextEffectiveLoadShedding, !activeEntries.isEmpty,
-            isRenderingActive, activeTimelineLayer != nil
+        if (previousEffectiveLoadShedding != nextEffectiveLoadShedding
+            || previousPreferredFrameRate != nextPreferredFrameRate),
+            !activeEntries.isEmpty, isRenderingActive, activeTimelineLayer != nil
         {
             refreshActiveAnimationFrameRateRanges(for: configuration)
         }
         updateRenderingActivity()
         syncSmartMaskConfiguration()
         updateSmartMaskActivity()
-        updateVSyncRateVoterState()
     }
     private func pruneExpiredHistoryIfNeeded(currentTime: Double) {
         guard rawSortedItems.count > 400, currentTime > 25 else { return }
@@ -929,15 +891,14 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
     }
     func synchronizePlaybackTime(_ time: TimeInterval, force: Bool) {
         switch clockMode {
-        case .avPlayer: guard playerClockLayer != nil else { return }
-            let snapshotTime = resolvedPlayerSnapshot().mediaTime
+        case .avPlayer: guard synchronizedLayer != nil else { return }
+            let snapshotTime = resolvedPlaybackTime()
             let sanitized = time.isFinite ? max(0, time) : snapshotTime
             let targetTime = abs(snapshotTime - sanitized) <= 0.5 ? snapshotTime : sanitized
-            let previousLogical = resolvedPlaybackTime()
-            let isJump = hasDiscontinuousTimeJump(from: previousLogical, to: targetTime)
-            let jumpedFromSync = syncPlayerClock(
-                explicitMediaTime: (force || isJump) ? targetTime : snapshotTime, forceReanchor: force || isJump)
-            if force || isJump || jumpedFromSync { resynchronizePresentation(at: resolvedPlaybackTime()) }
+            let previous = lastObservedPlaybackTime ?? snapshotTime
+            if force || hasDiscontinuousTimeJump(from: previous, to: targetTime) {
+                resynchronizePresentation(at: targetTime)
+            }
         case .standalone:
             let didJump = syncStandaloneClock(
                 currentTime: time, isPlaying: standaloneIsPlaying, playbackRate: standalonePlaybackRate,
@@ -955,7 +916,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             syncSmartMaskConfiguration()
             updateSmartMaskActivity()
         }
-        updateVSyncRateVoterState()
     }
     func setLayoutTransitioning(_ transitioning: Bool) {
         guard isTransitioning != transitioning else { return }
@@ -979,10 +939,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         if clockMode == .avPlayer { teardownRendering() }
         currentItemObservation?.invalidate()
         currentItemObservation = nil
-        playerTimeControlObservation?.invalidate()
-        playerTimeControlObservation = nil
-        playerRateObservation?.invalidate()
-        playerRateObservation = nil
         playbackPlayer = player
         updateRenderingActivity()
         syncSmartMaskConfiguration()
@@ -993,42 +949,14 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
                     guard let self, self.isRenderingActive, self.clockMode == .avPlayer, self.playbackPlayer === observedPlayer else { return }
-                    self.installPlayerClockLayerIfNeeded(for: observedPlayer.currentItem)
-                    if self.playerClockLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
+                    self.installSynchronizedLayerIfNeeded(for: observedPlayer.currentItem)
+                    if self.synchronizedLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
                 }
             } else {
                 Task { @MainActor [weak self] in
                     guard let self, self.isRenderingActive, self.clockMode == .avPlayer, self.playbackPlayer === observedPlayer else { return }
-                    self.installPlayerClockLayerIfNeeded(for: observedPlayer.currentItem)
-                    if self.playerClockLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
-                }
-            }
-        }
-        playerTimeControlObservation = player.observe(\.timeControlStatus, options: [.new]) {
-            [weak self] observedPlayer, _ in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    guard let self, self.playbackPlayer === observedPlayer else { return }
-                    self.handlePlayerMotionStateChanged()
-                }
-            } else {
-                Task { @MainActor [weak self] in
-                    guard let self, self.playbackPlayer === observedPlayer else { return }
-                    self.handlePlayerMotionStateChanged()
-                }
-            }
-        }
-        playerRateObservation = player.observe(\.rate, options: [.new]) {
-            [weak self] observedPlayer, _ in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    guard let self, self.playbackPlayer === observedPlayer else { return }
-                    self.handlePlayerMotionStateChanged()
-                }
-            } else {
-                Task { @MainActor [weak self] in
-                    guard let self, self.playbackPlayer === observedPlayer else { return }
-                    self.handlePlayerMotionStateChanged()
+                    self.installSynchronizedLayerIfNeeded(for: observedPlayer.currentItem)
+                    if self.synchronizedLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
                 }
             }
         }
@@ -1049,11 +977,11 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             guard let player = playbackPlayer else {
                 teardownRendering()
                 return }
-            installPlayerClockLayerIfNeeded(for: player.currentItem)
-            if playerClockLayer != nil, timeObserver == nil { addScheduler(to: player) }
+            installSynchronizedLayerIfNeeded(for: player.currentItem)
+            if synchronizedLayer != nil, timeObserver == nil { addScheduler(to: player) }
             syncSmartMaskConfiguration()
         case .standalone: removeTimeObserverIfNeeded()
-            teardownPlayerClockLayer()
+            teardownSynchronizedLayer()
             if let configuration, !hasStandaloneTimeAnchor {
                 syncStandaloneClock(currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
                     playbackRate: configuration.playbackRate)
@@ -1061,7 +989,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             installStandaloneClockLayerIfNeeded()
             if standaloneClockLayer != nil { addStandaloneSchedulerIfNeeded() }
         }
-        updateVSyncRateVoterState()
     }
     private func teardownRendering() {
         pacingContinuationTask?.cancel()
@@ -1071,8 +998,7 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         for task in activePrewarmTasks.values { task.cancel() }
         activePrewarmTasks.removeAll()
         inFlightPrewarmKeys.removeAll()
-        teardownVSyncRateVoter()
-        teardownPlayerClockLayer()
+        teardownSynchronizedLayer()
         teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
         removeStandaloneSchedulerIfNeeded()
@@ -1096,31 +1022,23 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         layer.addSublayer(timelineLayer)
         containerLayer = container
     }
-    private func installPlayerClockLayerIfNeeded(for item: AVPlayerItem?) {
-        if playerClockLayer != nil, attachedPlayerItem === item { return }
-        teardownPlayerClockLayer()
+    private func installSynchronizedLayerIfNeeded(for item: AVPlayerItem?) {
+        if let existing = synchronizedLayer, existing.playerItem === item { return }
+        teardownSynchronizedLayer()
         guard let item else { return }
         attachedPlayerItem = item
         let nullActions: [String: CAAction] = [
             "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "opacity": NSNull(), "sublayers": NSNull(),
             "masksToBounds": NSNull(), "speed": NSNull(), "timeOffset": NSNull(), "beginTime": NSNull(),
         ]
-        let clockLayer = CALayer()
-        clockLayer.fillMode = .both
-        installContainerLayer(on: clockLayer, actions: nullActions)
-        playerClockLayer = clockLayer
-        hasPlayerTimeAnchor = false
-        _ = syncPlayerClock(forceReanchor: true)
-        PlayerMetricsLog.logger.info("danmakuSync monotonic player clock installed")
+        let syncLayer = AVSynchronizedLayer(playerItem: item)
+        installContainerLayer(on: syncLayer, actions: nullActions)
+        synchronizedLayer = syncLayer
+        PlayerMetricsLog.logger.info("danmakuSync AVSynchronizedLayer installed")
         timeJumpObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemTimeJumped, object: item, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.handleTimeJumpNotification() }
-        }
-        playbackStalledObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.handlePlayerMotionStateChanged() }
         }
         restartSchedulingAtPlaybackTime()
     }
@@ -1143,7 +1061,7 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         for pooled in layerPool { pooled.prepareForReuse(detachFromSuperlayer: true) }
         standaloneClockLayer?.removeFromSuperlayer()
         standaloneClockLayer = nil
-        if playerClockLayer == nil { containerLayer = nil }
+        if synchronizedLayer == nil { containerLayer = nil }
     }
     @discardableResult private func syncStandaloneClock(
         currentTime rawTime: TimeInterval, isPlaying: Bool, playbackRate: Double, forceResync: Bool = false) -> Bool {
@@ -1158,7 +1076,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             standalonePlaybackRate = sanitizedRate
             hasStandaloneTimeAnchor = true
             applyStandaloneClockLayerTiming()
-            updateVSyncRateVoterState()
             return false
         }
         let previousLogical = currentStandaloneLogicalTime(at: nowHost)
@@ -1177,7 +1094,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             standaloneIsPlaying = isPlaying
             standalonePlaybackRate = sanitizedRate
             applyStandaloneClockLayerTiming()
-            updateVSyncRateVoterState()
         }
         return isDiscontinuousJump
     }
@@ -1222,132 +1138,17 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         }
         CATransaction.commit()
     }
-    private func resolvedPlayerSnapshot() -> (mediaTime: Double, isAdvancing: Bool, rate: Double) {
-        if let provider = debugPlayerClockSnapshotProvider {
-            let sample = provider()
-            let sanitizedTime = sample.mediaTime.isFinite ? max(0, sample.mediaTime) : 0
-            let sanitizedRate = sample.rate.isFinite ? max(0.1, sample.rate) : 1
-            return (sanitizedTime, sample.isAdvancing, sanitizedRate)
-        }
-        let mediaTime: Double = {
-            if let timebase = attachedPlayerItem?.timebase {
-                let sec = CMTimebaseGetTime(timebase).seconds
-                if sec.isFinite { return max(0, sec) }
+    private var isPlaybackAdvancing: Bool {
+        switch clockMode {
+        case .standalone:
+            return standaloneIsPlaying
+        case .avPlayer:
+            if let provider = debugPlayerClockSnapshotProvider {
+                return provider().isAdvancing
             }
-            if let sec = playbackPlayer?.currentTime().seconds, sec.isFinite { return max(0, sec) }
-            return 0
-        }()
-        guard let player = playbackPlayer, let item = attachedPlayerItem,
-            player.timeControlStatus == .playing, player.rate > 0.001
-        else {
-            let configuredRate = configuration?.playbackRate ?? 1
-            let fallbackRate = (configuredRate.isFinite && configuredRate > 0.05) ? configuredRate : 1
-            return (mediaTime, false, fallbackRate)
+            guard let player = playbackPlayer else { return false }
+            return player.timeControlStatus == .playing && player.rate > 0.001
         }
-        if let timebase = item.timebase {
-            let timebaseRate = CMTimebaseGetRate(timebase)
-            if timebaseRate.isFinite, timebaseRate <= 0.001 {
-                return (mediaTime, false, Double(player.rate))
-            }
-        }
-        return (mediaTime, true, Double(player.rate))
-    }
-    private func currentPlayerLogicalTime(at hostTime: CFTimeInterval) -> Double {
-        guard hasPlayerTimeAnchor else { return resolvedPlayerSnapshot().mediaTime }
-        guard playerClockIsPlaying else { return max(0, playerAnchorLogicalTime) }
-        return max(0, playerAnchorLogicalTime + max(0, hostTime - playerAnchorHostTime) * playerClockEffectiveRate)
-    }
-    private static func slewedClockRate(baseRate: Double, drift: Double) -> Double {
-        let clampedBase = max(0.1, baseRate)
-        let fraction = min(playerClockMaxSlewFraction, max(playerClockMinSlewFraction, abs(drift) * 0.08))
-        let factor = drift >= 0 ? (1.0 + fraction) : (1.0 - fraction)
-        return max(0.1, clampedBase * factor)
-    }
-    @discardableResult
-    private func syncPlayerClock(explicitMediaTime: Double? = nil, forceReanchor: Bool = false) -> Bool {
-        guard clockMode == .avPlayer, let clockLayer = playerClockLayer else { return false }
-        let snapshot = resolvedPlayerSnapshot()
-        let rawMedia = explicitMediaTime ?? snapshot.mediaTime
-        let mediaTime = rawMedia.isFinite ? max(0, rawMedia) : 0
-        let nowHost = CACurrentMediaTime()
-        if !hasPlayerTimeAnchor {
-            playerAnchorLogicalTime = mediaTime
-            playerAnchorHostTime = nowHost
-            playerClockIsPlaying = snapshot.isAdvancing
-            playerClockRate = snapshot.rate
-            playerClockEffectiveRate = snapshot.rate
-            hasPlayerTimeAnchor = true
-            applyMonotonicClockTiming(
-                to: clockLayer, logicalNow: mediaTime, isPlaying: snapshot.isAdvancing, rate: snapshot.rate,
-                hostNow: nowHost)
-            updateVSyncRateVoterState()
-            return false
-        }
-        let previousLogical = currentPlayerLogicalTime(at: nowHost)
-        let playingChanged = playerClockIsPlaying != snapshot.isAdvancing
-        let rateChanged = snapshot.isAdvancing && abs(playerClockRate - snapshot.rate) > 0.001
-        let drift = mediaTime - previousLogical
-        let isDiscontinuousJump = hasDiscontinuousTimeJump(from: previousLogical, to: mediaTime)
-        let isCurrentlySlewing = snapshot.isAdvancing && abs(playerClockEffectiveRate - snapshot.rate) > 0.0005
-        let slewReachedTarget = isCurrentlySlewing && (
-            (playerClockEffectiveRate > snapshot.rate && drift <= Self.playerClockSlewReleaseThreshold)
-                || (playerClockEffectiveRate < snapshot.rate && drift >= -Self.playerClockSlewReleaseThreshold))
-        if !forceReanchor && !isDiscontinuousJump && !playingChanged && !rateChanged {
-            if snapshot.isAdvancing {
-                if !isCurrentlySlewing && abs(drift) <= Self.playerClockDriftDeadband { return false }
-                if isCurrentlySlewing && !slewReachedTarget {
-                    let targetRate = Self.slewedClockRate(baseRate: snapshot.rate, drift: drift)
-                    if abs(targetRate - playerClockEffectiveRate) < 0.004 { return false }
-                }
-            } else if abs(drift) <= 0.02 {
-                return false
-            }
-        }
-        let nextLogical: Double
-        let nextEffectiveRate: Double
-        if isDiscontinuousJump || forceReanchor || !snapshot.isAdvancing {
-            nextLogical = mediaTime
-            nextEffectiveRate = snapshot.rate
-        } else if abs(drift) > Self.playerClockDriftDeadband
-            || (isCurrentlySlewing && !slewReachedTarget && abs(drift) > Self.playerClockSlewReleaseThreshold)
-        {
-            nextLogical = previousLogical
-            nextEffectiveRate = Self.slewedClockRate(baseRate: snapshot.rate, drift: drift)
-        } else {
-            nextLogical = (playingChanged || rateChanged)
-                ? (abs(drift) <= 0.08 ? previousLogical : mediaTime)
-                : previousLogical
-            nextEffectiveRate = snapshot.rate
-        }
-        playerAnchorLogicalTime = nextLogical
-        playerAnchorHostTime = nowHost
-        playerClockIsPlaying = snapshot.isAdvancing
-        playerClockRate = snapshot.rate
-        playerClockEffectiveRate = nextEffectiveRate
-        debugPlayerClockReanchorCount &+= 1
-        applyMonotonicClockTiming(
-            to: clockLayer, logicalNow: nextLogical, isPlaying: snapshot.isAdvancing, rate: nextEffectiveRate,
-            hostNow: nowHost)
-        updateSmartMaskActivity()
-        updateVSyncRateVoterState()
-        return isDiscontinuousJump
-    }
-    private func handlePlayerMotionStateChanged() {
-        guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else { return }
-        if syncPlayerClock() {
-            resynchronizePresentation(at: resolvedPlaybackTime())
-        }
-    }
-    private func handleWillEnterForeground() {
-        isAppInBackground = false
-        guard isRenderingActive else {
-            updateVSyncRateVoterState()
-            return
-        }
-        if clockMode == .avPlayer, playerClockLayer != nil {
-            _ = syncPlayerClock(forceReanchor: true)
-        }
-        updateVSyncRateVoterState()
     }
     private func addStandaloneSchedulerIfNeeded() {
         guard standaloneSchedulerTimer == nil else { return }
@@ -1365,34 +1166,24 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         standaloneSchedulerTimer = nil
     }
     private func handleTimeJumpNotification() {
-        guard isRenderingActive, playerClockLayer != nil else { return }
-        let mediaNow = resolvedPlayerSnapshot().mediaTime
-        let previous = lastObservedPlaybackTime ?? resolvedPlaybackTime()
-        guard hasDiscontinuousTimeJump(from: previous, to: mediaNow) else {
-            _ = syncPlayerClock(explicitMediaTime: mediaNow)
-            return
-        }
-        _ = syncPlayerClock(explicitMediaTime: mediaNow, forceReanchor: true)
+        guard isRenderingActive, synchronizedLayer != nil else { return }
+        let mediaNow = resolvedPlaybackTime()
+        let previous = lastObservedPlaybackTime ?? mediaNow
+        guard hasDiscontinuousTimeJump(from: previous, to: mediaNow) else { return }
         resynchronizePresentation(at: mediaNow)
     }
     private func hasDiscontinuousTimeJump(from previous: Double, to current: Double) -> Bool {
         current + Self.backwardSeekResyncThreshold < previous || current - previous > Self.seekResyncThreshold
     }
-    private func teardownPlayerClockLayer() {
-        guard playerClockLayer != nil || attachedPlayerItem != nil || timeJumpObserver != nil
-            || playbackStalledObserver != nil else { return }
+    private func teardownSynchronizedLayer() {
+        guard synchronizedLayer != nil || attachedPlayerItem != nil || timeJumpObserver != nil else { return }
         recycleAllActiveLayers()
         for pooled in layerPool { pooled.prepareForReuse(detachFromSuperlayer: true) }
         timeJumpObserver.map { NotificationCenter.default.removeObserver($0) }
         timeJumpObserver = nil
-        playbackStalledObserver.map { NotificationCenter.default.removeObserver($0) }
-        playbackStalledObserver = nil
         attachedPlayerItem = nil
-        hasPlayerTimeAnchor = false
-        playerClockIsPlaying = false
-        playerClockEffectiveRate = 1
-        playerClockLayer?.removeFromSuperlayer()
-        playerClockLayer = nil
+        synchronizedLayer?.removeFromSuperlayer()
+        synchronizedLayer = nil
         if standaloneClockLayer == nil { containerLayer = nil }
     }
     private func removeTimeObserverIfNeeded() {
@@ -1412,12 +1203,8 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         }
     }
     private func handlePlayerPeriodicTick(mediaSeconds: Double) {
-        guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else { return }
-        if syncPlayerClock(explicitMediaTime: mediaSeconds) {
-            resynchronizePresentation(at: resolvedPlaybackTime())
-            return
-        }
-        handleSchedulerTick(at: resolvedPlaybackTime())
+        guard isRenderingActive, clockMode == .avPlayer, synchronizedLayer != nil else { return }
+        handleSchedulerTick(at: mediaSeconds)
     }
     private func handleSchedulerTick(at now: Double) {
         guard isRenderingActive, activeTimelineLayer != nil else { return }
@@ -1474,7 +1261,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         updateSmartMaskActivity()
-        updateVSyncRateVoterState()
     }
     private func positionCursor(at now: Double) { cursor = lowerBound(of: now - Self.schedulingLookAhead) }
     private func scheduleItems(
@@ -1577,7 +1363,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             after: horizon, through: currentTime + Self.prewarmLookAhead,
             currentTime: currentTime, configuration: configuration, maximumActiveCount: maximumActiveCount)
         updateSmartMaskActivity()
-        updateVSyncRateVoterState()
     }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
@@ -1767,41 +1552,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
     private func isEffectiveLoadShedding(for configuration: DanmakuOverlayConfiguration) -> Bool {
         configuration.isLoadShedding && configuration.playbackRate <= 1.15
     }
-    private var shouldRunHighRefreshVSyncVoter: Bool {
-        guard isRenderingActive, !isAppInBackground, let configuration else { return false }
-        let isAdvancing = (clockMode == .avPlayer) ? playerClockIsPlaying : standaloneIsPlaying
-        guard isAdvancing else { return false }
-        guard activeEntries.contains(where: { $0.mode == .scroll }) else { return false }
-        let environment = PlaybackEnvironment.current
-        guard !environment.isLowPowerModeEnabled, !environment.isThermallyConstrained else { return false }
-        guard !isEffectiveLoadShedding(for: configuration) else { return false }
-        let displayMax = debugDisplayMaximumFPSOverride ?? window?.windowScene?.screen.maximumFramesPerSecond ?? 60
-        return displayMax >= 90
-    }
-    private func updateVSyncRateVoterState() {
-        if shouldRunHighRefreshVSyncVoter {
-            let displayMax = debugDisplayMaximumFPSOverride ?? window?.windowScene?.screen.maximumFramesPerSecond ?? 60
-            let targetFPS = Float(min(max(displayMax, 60), 120))
-            let range = CAFrameRateRange(minimum: targetFPS, maximum: targetFPS, preferred: targetFPS)
-            if let existing = vsyncRateVoteLink {
-                if existing.preferredFrameRateRange != range { existing.preferredFrameRateRange = range }
-                if existing.isPaused { existing.isPaused = false }
-            } else {
-                let link = CADisplayLink(
-                    target: DanmakuVSyncRateVoteProxy(),
-                    selector: #selector(DanmakuVSyncRateVoteProxy.handleVSyncRateVote(_:)))
-                link.preferredFrameRateRange = range
-                link.add(to: .main, forMode: .common)
-                vsyncRateVoteLink = link
-            }
-        } else if vsyncRateVoteLink?.isPaused == false {
-            vsyncRateVoteLink?.isPaused = true
-        }
-    }
-    private func teardownVSyncRateVoter() {
-        vsyncRateVoteLink?.invalidate()
-        vsyncRateVoteLink = nil
-    }
     private func refreshActiveAnimationFrameRateRanges(for configuration: DanmakuOverlayConfiguration) {
         guard !activeEntries.isEmpty else { return }
         let frameRateRanges = resolvedFrameRateRanges(for: configuration)
@@ -1824,14 +1574,17 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         let displayMax = debugDisplayMaximumFPSOverride ?? window?.windowScene?.screen.maximumFramesPerSecond ?? 60
         let isCompactInlineViewport = viewportWidth <= 500 && bounds.height > 0 && bounds.height <= 360
         let effectiveLoadShedding = isEffectiveLoadShedding(for: configuration)
+        let requestedFrameRate = configuration.settings.normalized.danmakuKit.preferredFrameRate
         let scrolling = DanmakuFrameRatePolicy.scrollingFrameRateRange(
             displayMaximum: displayMax,
+            requestedFrameRate: requestedFrameRate,
             isLoadShedding: effectiveLoadShedding,
             isLowPowerMode: environment.isLowPowerModeEnabled,
             isThermallyConstrained: environment.isThermallyConstrained,
             isCompactInlineViewport: isCompactInlineViewport)
         let staticAnchored = DanmakuFrameRatePolicy.staticFrameRateRange(
             displayMaximum: displayMax,
+            requestedFrameRate: requestedFrameRate,
             isLoadShedding: effectiveLoadShedding,
             isLowPowerMode: environment.isLowPowerModeEnabled,
             isThermallyConstrained: environment.isThermallyConstrained)
@@ -1869,7 +1622,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         if writeIndex < activeEntries.count {
             activeEntries.removeSubrange(writeIndex...)
             updateSmartMaskActivity()
-            updateVSyncRateVoterState()
         }
     }
     private func recycleAllActiveLayers() {
@@ -1884,7 +1636,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         lastRemappedParameters = nil
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, layoutParameters?.scrollLaneCount ?? 14))
         updateSmartMaskActivity()
-        updateVSyncRateVoterState()
     }
     private func recycleLayer(_ layer: DanmakuSyncBulletLayer) {
         layer.prepareForReuse(detachFromSuperlayer: true)
@@ -1961,7 +1712,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         updateSmartMaskActivity()
-        updateVSyncRateVoterState()
     }
     // MARK: - Smart Person Mask (Cloud 15Hz / On-Device Vision 10Hz)
     private func syncSmartMaskConfiguration() {
@@ -1988,8 +1738,9 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         if configuration.danmakuMaskInfo?.normalizedURL != nil, !maskLoader.hasFailedPermanently {
             return .cloud
         }
-        let allowsVision = configuration.allowsLocalVisionMaskFallback
-            || (configuration.danmakuMaskInfo?.normalizedURL != nil && maskLoader.hasFailedPermanently)
+        let allowsVision = configuration.settings.danmakuKit.enablesLocalVisionMaskFallback
+            && (configuration.allowsLocalVisionMaskFallback
+                || (configuration.danmakuMaskInfo?.normalizedURL != nil && maskLoader.hasFailedPermanently))
         if allowsVision, !isSeekingOrBufferingLoadShedding, !visionMaskGenerator.hasFailedPermanently {
             return .localVision
         }
@@ -2015,7 +1766,7 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             return
         }
         refreshSmartMaskFrameIfNeeded()
-        if playerClockIsPlaying {
+        if isPlaybackAdvancing {
             if maskTimer == nil {
                 let interval = (mode == .cloud) ? (1.0 / 15.0) : (1.0 / 10.0)
                 let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -2031,6 +1782,8 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         }
     }
     private func refreshSmartMaskFrameIfNeeded() {
+        let workStart = DanmakuStabilityInspector.beginMainThreadWorkSample()
+        defer { DanmakuStabilityInspector.endMainThreadWorkSample(workStart) }
         let mode = resolvedSmartMaskMode
         guard mode != .disabled else {
             detachSmartMaskLayer()
@@ -2047,7 +1800,7 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             if let cached = visionMaskGenerator.latestFrame {
                 applySmartMaskFrameIfNeeded(cached)
             }
-            visionMaskGenerator.requestFrameIfNeeded(at: now, isPlaying: playerClockIsPlaying) {
+            visionMaskGenerator.requestFrameIfNeeded(at: now, isPlaying: isPlaybackAdvancing) {
                 [weak self] frame in
                 guard let self, self.resolvedSmartMaskMode == .localVision else { return }
                 self.applySmartMaskFrameIfNeeded(frame)
@@ -2201,7 +1954,6 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             positionCursor(at: now)
             scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         }
-        updateVSyncRateVoterState()
     }
     private func rebuildAllocatorIfNeeded(parameters: SyncLayoutParameters) {
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))
@@ -2215,10 +1967,16 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
     private func resolvedPlaybackTime() -> Double {
         switch clockMode {
         case .avPlayer:
-            if hasPlayerTimeAnchor && (playerClockIsPlaying || debugPlayerClockSnapshotProvider != nil) {
-                return currentPlayerLogicalTime(at: CACurrentMediaTime())
+            if let provider = debugPlayerClockSnapshotProvider {
+                let t = provider().mediaTime
+                return t.isFinite ? max(0, t) : 0
             }
-            return resolvedPlayerSnapshot().mediaTime
+            if let tb = attachedPlayerItem?.timebase {
+                let sec = CMTimebaseGetTime(tb).seconds
+                if sec.isFinite { return max(0, sec) }
+            }
+            if let sec = playbackPlayer?.currentTime().seconds, sec.isFinite { return max(0, sec) }
+            return 0
         case .standalone: return currentStandaloneLogicalTime(at: CACurrentMediaTime())
         }
     }
@@ -2572,6 +2330,9 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         ]
         return CGGradient(colorsSpace: sharedColorSpace, colors: gradientColors as CFArray, locations: [0.0, 0.52, 1.0])
     }()
+    private nonisolated static func plainTextHaloBlur(for font: UIFont) -> CGFloat {
+        min(max(font.pointSize * 0.085, 1.5), 2.2)
+    }
     fileprivate nonisolated static func buildTextGlyph(
         item: DanmakuItem, viewportWidth: CGFloat, fontWeight: DanmakuFontWeightOption, fontScale: Double,
         scale: CGFloat, cachedEmotes: [URL: DanmakuEmoteBitmap], placeholderProvider: ((CGFloat) -> UIImage)? = nil
@@ -2583,8 +2344,10 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
             red: CGFloat((item.color >> 16) & 0xFF) / 255, green: CGFloat((item.color >> 8) & 0xFF) / 255,
             blue: CGFloat(item.color & 0xFF) / 255, alpha: 1)
         if item.inlineEmotes.isEmpty {
-            let plainHorizontalPadding: CGFloat = item.isSelfSent ? 16 : 4
-            let plainVerticalPadding: CGFloat = item.isSelfSent ? 8 : 4
+            let haloBlur = plainTextHaloBlur(for: font)
+            let haloInset = ceil(haloBlur * 1.8) + 1
+            let plainHorizontalPadding: CGFloat = max(item.isSelfSent ? 18 : 8, haloInset * 2)
+            let plainVerticalPadding: CGFloat = max(item.isSelfSent ? 12 : 8, haloInset * 2)
             let cgImage = rasterizePlainTextCoreText(
                 text: item.text, font: font, color: color, scale: scale,
                 horizontalPadding: plainHorizontalPadding, verticalPadding: plainVerticalPadding,
@@ -2678,8 +2441,8 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         cgContext.scaleBy(x: resolvedScale, y: resolvedScale)
         cgContext.setAllowsAntialiasing(true)
         cgContext.setShouldAntialias(true)
-        cgContext.setAllowsFontSmoothing(false)
-        cgContext.setShouldSmoothFonts(false)
+        cgContext.setAllowsFontSmoothing(true)
+        cgContext.setShouldSmoothFonts(true)
         cgContext.setAllowsFontSubpixelPositioning(true)
         cgContext.setShouldSubpixelPositionFonts(true)
         cgContext.setAllowsFontSubpixelQuantization(true)
@@ -2697,24 +2460,22 @@ private final class DanmakuVSyncRateVoteProxy: NSObject {
         let originX = ((horizontalPadding * 0.5) * resolvedScale).rounded() / resolvedScale
         let rawBaselineY = max((clampedSize.height - (ascent + descent)) * 0.5, 0) + descent
         let baselineY = (rawBaselineY * resolvedScale).rounded() / resolvedScale
-        let strokeWidth = min(max(font.pointSize * 0.085, 1.4), 2.0)
-        let outlineColor: UIColor = {
-            guard !isVIPGradientColorful else { return UIColor.black.withAlphaComponent(0.86) }
+        let haloBlur = plainTextHaloBlur(for: font)
+        let haloColor: UIColor = {
+            guard !isVIPGradientColorful else { return UIColor.black }
             var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
             color.getRed(&r, green: &g, blue: &b, alpha: nil)
             let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            return luminance < 0.15
-                ? UIColor.white.withAlphaComponent(0.78)
-                : UIColor.black.withAlphaComponent(0.86)
+            return luminance < 0.15 ? UIColor.white.withAlphaComponent(0.9) : UIColor.black
         }()
         cgContext.saveGState()
-        cgContext.textPosition = CGPoint(x: originX, y: baselineY)
-        cgContext.setTextDrawingMode(.stroke)
-        cgContext.setLineWidth(strokeWidth)
-        cgContext.setLineJoin(.round)
-        cgContext.setLineCap(.round)
-        cgContext.setStrokeColor(outlineColor.cgColor)
-        CTLineDraw(line, cgContext)
+        cgContext.setShadow(offset: .zero, blur: haloBlur, color: haloColor.cgColor)
+        cgContext.setTextDrawingMode(.fill)
+        cgContext.setFillColor(haloColor.cgColor)
+        for _ in 0..<2 {
+            cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+            CTLineDraw(line, cgContext)
+        }
         cgContext.restoreGState()
         if isVIPGradientColorful, let gradient = sharedVIPGradient {
             cgContext.saveGState()

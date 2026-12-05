@@ -41,7 +41,8 @@ import UIKit
     private var playerItem: AVPlayerItem?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var lastVideoFrameImage: UIImage?
-    private var asyncFirstFrameSeedTask, recoveryFrameCacheTask: Task<Void, Never>?
+    private var asyncFirstFrameSeedTask, recoveryFrameCacheTask, idleVideoOutputDetachTask: Task<Void, Never>?
+    private var didAttemptInitialRecoveryFrameSeed = false
     private var source: PlayerStreamSource?
     private var hlsBridge: LocalHLSBridge?
     private var currentItemCreatedAt: CFTimeInterval?
@@ -275,6 +276,9 @@ import UIKit
         asyncFirstFrameSeedTask = nil
         recoveryFrameCacheTask?.cancel()
         recoveryFrameCacheTask = nil
+        idleVideoOutputDetachTask?.cancel()
+        idleVideoOutputDetachTask = nil
+        didAttemptInitialRecoveryFrameSeed = false
     }
     private func resetSeekProtectionAndWatchdogs() {
         seekProtectionReleaseTask?.cancel()
@@ -299,6 +303,7 @@ import UIKit
         attachVideoOutput(to: item)
         recoverSurface()
         ensurePeriodicTimeObserver()
+        scheduleIdleVideoOutputDetach(afterNanoseconds: 1_800_000_000, reason: "backgroundRecoverySettled")
         return true
     }
     @discardableResult func rebuildPlayerItemForPlaybackRecovery(at time: TimeInterval) -> TimeInterval? {
@@ -1054,6 +1059,37 @@ import UIKit
         item.add(output)
         videoOutput = output
     }
+    private func ensureVideoOutputAttached(to item: AVPlayerItem) {
+        guard source?.playbackContentMode != .audioOnly else { return }
+        if let existing = videoOutput, item.outputs.contains(where: { $0 === existing }) { return }
+        attachVideoOutput(to: item)
+    }
+    private func detachVideoOutputIfIdle(reason: String) {
+        guard didReportFirstFrame, !shouldReportRenderedVideoTimeForSeekRecovery,
+            recoveryFrameCacheTask == nil, asyncFirstFrameSeedTask == nil,
+            lastVideoFrameImage != nil || didAttemptInitialRecoveryFrameSeed
+        else { return }
+        #if DEBUG
+            if debugRecoveryTraceID != nil { return }
+        #endif
+        guard let output = videoOutput else { return }
+        playerItem?.remove(output)
+        if let currentItem = player.currentItem, currentItem !== playerItem {
+            currentItem.remove(output)
+        }
+        videoOutput = nil
+        PlayerMetricsLog.logger.info("avPlayerVideoOutput detached reason=\(reason, privacy: .public)")
+    }
+    private func scheduleIdleVideoOutputDetach(afterNanoseconds delay: UInt64, reason: String) {
+        idleVideoOutputDetachTask?.cancel()
+        let generation = playbackGeneration
+        idleVideoOutputDetachTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard let self, !Task.isCancelled, self.isCurrentPlaybackGeneration(generation) else { return }
+            self.idleVideoOutputDetachTask = nil
+            self.detachVideoOutputIfIdle(reason: reason)
+        }
+    }
     nonisolated static func makeRecoveryImage(from pixelBuffer: CVPixelBuffer, maxDimension: CGFloat = 720) -> UIImage?
     {
         let width = CVPixelBufferGetWidth(pixelBuffer)
@@ -1163,9 +1199,11 @@ import UIKit
             guard let self, !Task.isCancelled, self.isCurrentPlaybackGeneration(generation), self.playerItem === item,
                 self.player.currentItem === item else { return }
             self.asyncFirstFrameSeedTask = nil
-            guard let image else { return }
-            if requiresBlackFrameCheck, image.biliLooksLikeBlackFrame { return }
-            self.lastVideoFrameImage = image
+            if let image, !(requiresBlackFrameCheck && image.biliLooksLikeBlackFrame) {
+                self.lastVideoFrameImage = image
+            }
+            self.didAttemptInitialRecoveryFrameSeed = true
+            self.detachVideoOutputIfIdle(reason: "asyncFirstFrameSeedFinished")
         }
     }
     private func isCurrentPlaybackGeneration(_ generation: Int) -> Bool {
@@ -1889,6 +1927,9 @@ import UIKit
         if let targetDisplayTime, targetDisplayTime.isFinite, targetDisplayTime >= 0 {
             seekProtectionTargetTime = targetDisplayTime
         } else { seekProtectionTargetTime = nil }
+        idleVideoOutputDetachTask?.cancel()
+        idleVideoOutputDetachTask = nil
+        if let item = player.currentItem { ensureVideoOutputAttached(to: item) }
         if let item = player.currentItem, let source {
             applySeekProtection(to: item, source: source, shouldRecordMetric: true)
         }
@@ -1994,6 +2035,7 @@ import UIKit
         guard let item = player.currentItem, let source else { return }
         configureStartupBuffering(for: item, source: source)
         applyRateAwareBuffering()
+        scheduleIdleVideoOutputDetach(afterNanoseconds: 1_350_000_000, reason: "seekRecoveryEnded")
         PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title, message:
                 "seekProtect=off reason=\(reason) elapsed=\(elapsedMilliseconds.map { "\($0)ms" } ?? "-") buffer=\(String(format: "%.1f", item.preferredForwardBufferDuration))s peak=\(Int(item.preferredPeakBitRate.rounded()))"
         )
@@ -2195,7 +2237,12 @@ import UIKit
                 "[DASH-HLS] firstFrame elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: currentItemCreatedAt), format: .fixed(precision: 1), privacy: .public) localhostTotal=\(requests.total, privacy: .public) localhostManifests=\(requests.manifests, privacy: .public)"
             )
         }
-        if asyncFirstFrameSeedTask == nil, lastVideoFrameImage == nil { scheduleRecoveryFrameCacheSeed() }
+        if asyncFirstFrameSeedTask == nil, lastVideoFrameImage == nil {
+            scheduleRecoveryFrameCacheSeed()
+        } else if asyncFirstFrameSeedTask == nil {
+            didAttemptInitialRecoveryFrameSeed = true
+            detachVideoOutputIfIdle(reason: "firstFrameReady")
+        }
         let resolvedTime = currentTime ?? displayTime(fromPlayerTime: player.currentTime().seconds)
         onFirstFrame?(resolvedTime.isFinite ? max(resolvedTime, 0) : 0)
         restoreSteadyStateBufferingAfterFirstFrame()
@@ -2204,6 +2251,8 @@ import UIKit
         guard lastVideoFrameImage == nil else {
             recoveryFrameCacheTask?.cancel()
             recoveryFrameCacheTask = nil
+            didAttemptInitialRecoveryFrameSeed = true
+            detachVideoOutputIfIdle(reason: "recoverySeedAlreadyCached")
             return }
         recoveryFrameCacheTask?.cancel()
         let generation = playbackGeneration
@@ -2218,14 +2267,20 @@ import UIKit
                     self.playerItem === item, self.player.currentItem === item else { return }
                 if self.lastVideoFrameImage != nil {
                     self.recoveryFrameCacheTask = nil
+                    self.didAttemptInitialRecoveryFrameSeed = true
+                    self.detachVideoOutputIfIdle(reason: "recoverySeedCached")
                     return }
                 _ = self.currentVideoFrameImage()
                 if self.lastVideoFrameImage != nil {
                     self.recoveryFrameCacheTask = nil
+                    self.didAttemptInitialRecoveryFrameSeed = true
+                    self.detachVideoOutputIfIdle(reason: "recoverySeedCaptured")
                     return }
             }
             guard let self, self.isCurrentPlaybackGeneration(generation) else { return }
             self.recoveryFrameCacheTask = nil
+            self.didAttemptInitialRecoveryFrameSeed = true
+            self.detachVideoOutputIfIdle(reason: "recoverySeedExhausted")
         }
     }
     private func scheduleFirstFrameWatchdogIfNeeded(reason: String) {
@@ -2277,6 +2332,7 @@ import UIKit
         guard !isSeekProtectionActive, let item = player.currentItem, let source = self.source else { return }
         configureStartupBuffering(for: item, source: source)
         applyRateAwareBuffering()
+        scheduleIdleVideoOutputDetach(afterNanoseconds: 1_350_000_000, reason: "seekRecoveryEnded")
         PlayerMetricsLog.record(.startupBreakdown, metricsID: source.metricsID, title: source.title, message:
                 "bridge=steadyBuffer buffer=\(String(format: "%.2fs", item.preferredForwardBufferDuration)) waits=\(player.automaticallyWaitsToMinimizeStalling)"
         )
