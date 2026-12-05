@@ -275,11 +275,6 @@ extension UIApplication {
     var danmakuItems: [DanmakuItem] = []
     var danmakuItemsRevision = 0
     var danmakuMaskInfo: VideoPlayerDanmakuMaskInfo?
-    var danmakuMaskResolutionCID: Int?
-    var allowsLocalVisionDanmakuMaskFallback: Bool {
-        guard let selectedCID else { return false }
-        return danmakuMaskResolutionCID == selectedCID && danmakuMaskInfo?.normalizedURL == nil
-    }
     @Published var danmakuState: LoadingState = .idle
     @Published var isDanmakuEnabled = true {
         didSet { scheduleRenderStoreSync([.playback, .danmakuSettings, .danmaku]) }

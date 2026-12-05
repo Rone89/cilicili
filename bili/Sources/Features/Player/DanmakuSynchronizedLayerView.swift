@@ -379,7 +379,7 @@ enum DanmakuSharedTextGlyphCache {
     private var lastAppliedItemsRevision: Int?
     private var lastAppliedMergeDuplicates = false
     private var lastAppliedEffectiveLoadShedding = false
-    private var lastAppliedPreferredFrameRate: DanmakuFrameRateOption = .auto
+    private var lastAppliedPreferredFrameRate: DanmakuFrameRateOption = .fps60
     private var viewportWidth: CGFloat { max(bounds.width, 1) }
     private var clockMode: DanmakuTimelineClockMode = .avPlayer
     private weak var playbackPlayer: AVPlayer?
@@ -417,9 +417,8 @@ enum DanmakuSharedTextGlyphCache {
     private var containerLayer: CALayer?
     private var rawSortedItems: [DanmakuItem] = []
     private var sortedItems: [DanmakuItem] = []
-    private enum ActiveSmartMaskMode: Equatable { case disabled, cloud, localVision }
+    private enum ActiveSmartMaskMode: Equatable { case disabled, cloud }
     private let maskLoader = DanmakuSmartMaskStreamLoader()
-    private let visionMaskGenerator = DanmakuVisionPersonMaskGenerator()
     private var lastAppliedMaskMode: ActiveSmartMaskMode = .disabled
     private var maskTimer: Timer?
     private var maskHostLayer: CALayer?
@@ -465,7 +464,6 @@ enum DanmakuSharedTextGlyphCache {
         switch resolvedSmartMaskMode {
         case .disabled: "disabled"
         case .cloud: "cloud"
-        case .localVision: "localVision"
         }
     }
     func debugConfigureMaskRangeFetcher(_ fetcher: ((URL, ClosedRange<UInt64>?) async throws -> Data)?) {
@@ -626,7 +624,6 @@ enum DanmakuSharedTextGlyphCache {
             playerRateObservation = nil
             teardownRendering()
             maskLoader.reset()
-            visionMaskGenerator.reset()
         }
     }
     func apply(configuration: DanmakuOverlayConfiguration) {
@@ -662,7 +659,6 @@ enum DanmakuSharedTextGlyphCache {
             rawSortedItems = []
             sortedItems = []
             maskLoader.configure(maskInfo: nil)
-            visionMaskGenerator.reset()
             detachSmartMaskLayer()
             restartSchedulingAtPlaybackTime()
             updateRenderingActivity()
@@ -963,7 +959,6 @@ enum DanmakuSharedTextGlyphCache {
         failedEmoteCooldownByURL.removeAll()
         teardownRendering()
         maskLoader.reset()
-        visionMaskGenerator.reset()
         layerPool.removeAll(keepingCapacity: false)
     }
     func attachPlaybackPlayer(_ player: AVPlayer?) {
@@ -1068,7 +1063,6 @@ enum DanmakuSharedTextGlyphCache {
         removeStandaloneSchedulerIfNeeded()
         maskTimer?.invalidate()
         maskTimer = nil
-        visionMaskGenerator.pause()
         detachSmartMaskLayer()
         lastObservedPlaybackTime = nil
     }
@@ -1914,12 +1908,10 @@ enum DanmakuSharedTextGlyphCache {
             configuration.hasPresentedPlayback, configuration.settings.danmakuKit.enablesSmartMask
         else {
             maskLoader.configure(maskInfo: nil)
-            visionMaskGenerator.reset()
             detachSmartMaskLayer()
             return
         }
         maskLoader.configure(maskInfo: configuration.danmakuMaskInfo)
-        visionMaskGenerator.attach(player: playbackPlayer)
     }
     private var resolvedSmartMaskMode: ActiveSmartMaskMode {
         guard clockMode == .avPlayer, isRenderingActive, activeTimelineLayer != nil, let configuration else {
@@ -1929,15 +1921,8 @@ enum DanmakuSharedTextGlyphCache {
         guard !activeEntries.isEmpty else { return .disabled }
         let environment = PlaybackEnvironment.current
         guard !environment.isThermallyConstrained, !environment.isLowPowerModeEnabled else { return .disabled }
-        let isSeekingOrBufferingLoadShedding = isEffectiveLoadShedding(for: configuration)
         if configuration.danmakuMaskInfo?.normalizedURL != nil, !maskLoader.hasFailedPermanently {
             return .cloud
-        }
-        let allowsVision = configuration.settings.danmakuKit.enablesLocalVisionMaskFallback
-            && (configuration.allowsLocalVisionMaskFallback
-                || (configuration.danmakuMaskInfo?.normalizedURL != nil && maskLoader.hasFailedPermanently))
-        if allowsVision, !isSeekingOrBufferingLoadShedding, !visionMaskGenerator.hasFailedPermanently {
-            return .localVision
         }
         return .disabled
     }
@@ -1946,9 +1931,6 @@ enum DanmakuSharedTextGlyphCache {
         let modeChanged = mode != lastAppliedMaskMode
         if modeChanged {
             lastAppliedMaskFramePTS = nil
-            if lastAppliedMaskMode == .localVision {
-                visionMaskGenerator.pause()
-            }
             maskTimer?.invalidate()
             maskTimer = nil
             lastAppliedMaskMode = mode
@@ -1956,14 +1938,13 @@ enum DanmakuSharedTextGlyphCache {
         guard mode != .disabled else {
             maskTimer?.invalidate()
             maskTimer = nil
-            visionMaskGenerator.pause()
             detachSmartMaskLayer()
             return
         }
         refreshSmartMaskFrameIfNeeded()
         if isPlaybackAdvancing {
             if maskTimer == nil {
-                let interval = (mode == .cloud) ? (1.0 / 15.0) : (1.0 / 10.0)
+                let interval = 1.0 / 15.0
                 let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.refreshSmartMaskFrameIfNeeded() }
                 }
@@ -1991,15 +1972,6 @@ enum DanmakuSharedTextGlyphCache {
         case .cloud:
             guard let frame = maskLoader.frame(at: now) else { return }
             applySmartMaskFrameIfNeeded(frame)
-        case .localVision:
-            if let cached = visionMaskGenerator.latestFrame {
-                applySmartMaskFrameIfNeeded(cached)
-            }
-            visionMaskGenerator.requestFrameIfNeeded(at: now, isPlaying: isPlaybackAdvancing) {
-                [weak self] frame in
-                guard let self, self.resolvedSmartMaskMode == .localVision else { return }
-                self.applySmartMaskFrameIfNeeded(frame)
-            }
         }
     }
     private func applySmartMaskFrameIfNeeded(_ frame: DanmakuMaskDecodedFrame) {

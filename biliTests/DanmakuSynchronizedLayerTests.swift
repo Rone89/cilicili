@@ -1416,10 +1416,26 @@ import XCTest
 
         let scrollItem = DanmakuItem(id: "strict-120", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏单调高刷")
         let staticItem = DanmakuItem(id: "static-120", time: 0.3, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "顶部统一高刷")
+        // 默认弹幕设置应使用 60fps
         view.apply(configuration: DanmakuOverlayConfiguration(
             items: [scrollItem, staticItem], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
             isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
             settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        view.debugScheduleForTesting(at: 0.0)
+        XCTAssertEqual(
+            view.debugFirstScrollAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
+        XCTAssertEqual(
+            view.debugFirstStaticAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
+
+        // 跟随屏幕模式在 120Hz 屏幕上锁定 120Hz
+        let autoFollowSettings = DanmakuSettings(
+            hidesInPortrait: false, danmakuKit: DanmakuKitRenderSettings(preferredFrameRate: .auto))
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [scrollItem, staticItem], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: autoFollowSettings, topInset: 0, bottomInset: 0))
         view.debugScheduleForTesting(at: 0.0)
         XCTAssertEqual(view.layer.sublayers?.count, 1, "只应挂载单调时钟图层，不得附加主线程保活或 CADisplayLink 图层")
         XCTAssertNotNil(view.debugPlayerClockLayer)
@@ -1444,7 +1460,7 @@ import XCTest
         view.apply(configuration: DanmakuOverlayConfiguration(
             items: [scrollItem, staticItem], itemsRevision: 1, currentTime: 0.5, isPlaying: true, playbackRate: 2.0,
             isEnabled: true, hasPresentedPlayback: true, isLoadShedding: true,
-            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+            settings: autoFollowSettings, topInset: 0, bottomInset: 0))
         XCTAssertEqual(
             view.debugFirstScrollAnimationFrameRateRange,
             CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))

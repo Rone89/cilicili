@@ -74,6 +74,7 @@ private struct ArticleDetailView: View {
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
     @State private var viewportGeometry: DetailViewportGeometry?
+    @State private var currentLikeCount: Int?
     init(
         route: ArticleRoute, detail: ArticleDetail, api: BiliAPIClient, isNavigationTitleHidden: Binding<Bool>,
         onRefresh: @escaping () async -> Void
@@ -83,6 +84,7 @@ private struct ArticleDetailView: View {
         self.api = api
         _isNavigationTitleHidden = isNavigationTitleHidden
         self.onRefresh = onRefresh
+        _currentLikeCount = State(initialValue: detail.stats?.likeCount ?? route.initialLikeCount)
         _commentsViewModel = StateObject(
             wrappedValue: DynamicCommentsViewModel(
                 commentOID: detail.commentOID ?? route.commentOID, commentType: detail.commentType ?? route.commentType,
@@ -200,6 +202,7 @@ private struct ArticleDetailView: View {
                             in: .whitespacesAndNewlines
                         ).isEmpty || (detail.cvID ?? 0) > 0, syncsExternalLikeState: false, appliesHitArea: false,
                         openComment: { richCommentComposerTarget = .dynamic },
+                        onLikeStateChange: { currentLikeCount = $0.likeCount },
                         performLike: { isLiked in
                             if let dynamicID = (detail.dynamicID ?? route.dynamicID)?.trimmingCharacters(
                                 in: .whitespacesAndNewlines), !dynamicID.isEmpty
@@ -213,15 +216,15 @@ private struct ArticleDetailView: View {
                         if let shareURL = detail.webURL ?? route.webURL {
                             ShareLink(item: shareURL, subject: Text(detail.title)) {
                                 Image(systemName: "square.and.arrow.up").font(.body)
-                            }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).accessibilityLabel(
-                                "分享专栏"
-                            ).accessibilityIdentifier("article.detail.composer.share")
+                            }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
+                                .accessibilityLabel("分享专栏").accessibilityIdentifier("article.detail.composer.share")
                         } else {
                             Button {
                             } label: {
                                 Image(systemName: "square.and.arrow.up").font(.body)
-                            }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).disabled(true)
-                                .accessibilityLabel("分享专栏").accessibilityIdentifier("article.detail.composer.share")
+                            }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
+                                .disabled(true).accessibilityLabel("分享专栏")
+                                .accessibilityIdentifier("article.detail.composer.share")
                         }
                     }
                 }
@@ -321,8 +324,8 @@ private struct ArticleDetailView: View {
     }
     private func statsBar(_ stats: ArticleStats) -> some View {
         let items: [(String, Int?)] = [
-            ("eye", stats.viewCount), ("hand.thumbsup", stats.likeCount), ("bitcoinsign.circle", stats.coinCount),
-            ("star", stats.favoriteCount), ("bubble.right", stats.replyCount),
+            ("eye", stats.viewCount), ("hand.thumbsup", currentLikeCount ?? stats.likeCount),
+            ("bitcoinsign.circle", stats.coinCount), ("star", stats.favoriteCount), ("bubble.right", stats.replyCount),
         ]
         return HStack(spacing: 16) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
@@ -618,7 +621,7 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Image(systemName: "square.and.pencil").font(.body)
                         Text("发一条友善的电波…").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    }.padding(.horizontal, 8)
+                    }.padding(.horizontal, 4)
                 }.buttonBorderShape(.capsule)
             }
         }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
@@ -628,21 +631,11 @@ struct DetailBottomInteractionToolbar<ShareContent: View>: ToolbarContent {
         if appliesHitArea { base.dynamicCommentHitArea(.control) } else { base }
     }
     @ViewBuilder private var likeButton: some View {
+        let likeTint: Color = likeState.isLiked ? .accentColor : .primary
         let base = Button(action: toggleLike) {
-            if usesDuoVerticalBar {
-                Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(.body).symbolEffect(
-                    .bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(.body).symbolEffect(
-                        .bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
-                    if likeState.likeCount > 0 {
-                        Text(BiliFormatters.compactCount(likeState.likeCount)).font(.subheadline.weight(.medium))
-                            .monospacedDigit().contentTransition(.numericText(value: Double(likeState.likeCount)))
-                    }
-                }.padding(.horizontal, 4)
-            }
-        }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary).disabled(
+            Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(.body).symbolEffect(
+                .bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
+        }.controlSize(.small).imageScale(.medium).foregroundStyle(likeTint).tint(likeTint).disabled(
             isMutatingLike || !canLike
         ).accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞").accessibilityValue(
             "\(likeState.isLiked ? "已点赞" : "未点赞")，\(likeState.likeCount) 个赞"

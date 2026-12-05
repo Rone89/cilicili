@@ -318,14 +318,33 @@ import zlib
           "enablesTop": true,
           "enablesBottom": true,
           "blocksColorful": false,
+          "enablesLocalVisionMaskFallback": true,
           "maxVisibleCount": 80
         }
         """
         let decoded = try JSONDecoder().decode(DanmakuKitRenderSettings.self, from: Data(legacyJSON.utf8))
         XCTAssertFalse(decoded.enablesSmartMask)
-        XCTAssertFalse(decoded.enablesLocalVisionMaskFallback)
         XCTAssertFalse(decoded.mergesDuplicateDanmaku)
-        XCTAssertEqual(decoded.preferredFrameRate, .auto)
+        XCTAssertEqual(decoded.preferredFrameRate, .fps60)
+        XCTAssertEqual(DanmakuKitRenderSettings.default.preferredFrameRate, .fps60)
+        XCTAssertFalse(DanmakuKitRenderSettings.default.enablesSmartMask)
+    }
+
+    func testCloudOnlySmartMaskRemainsDisabledWithoutCloudMaskInfo() throws {
+        let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 800, height: 450))
+        view.attachPlaybackPlayer(AVPlayer())
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [DanmakuItem(id: "cloud-only", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "无云端遮罩")],
+            itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0, isEnabled: true,
+            hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(
+                hidesInPortrait: false,
+                danmakuKit: DanmakuKitRenderSettings(enablesSmartMask: true)),
+            topInset: 0, bottomInset: 0, videoAspectRatio: 16.0 / 9.0, itemsAreSortedUnique: true,
+            danmakuMaskInfo: nil))
+        view.debugScheduleForTesting(at: 0.0)
+        XCTAssertEqual(view.debugSmartMaskModeName, "disabled")
+        view.stop()
     }
 
     func testSmartMaskSurvivesFullscreenWindowReparentingInitialNilWindowAnd2xPlaybackSpeed() async throws {
@@ -482,48 +501,6 @@ import zlib
         XCTAssertGreaterThan(leftAlpha, 200, "左侧背景区域弹幕应正常显示 (L=\(leftAlpha) C=\(centerAlpha) R=\(rightAlpha))")
         XCTAssertEqual(centerAlpha, 0, "中间人像抠空区域弹幕必须被透明裁剪 (L=\(leftAlpha) C=\(centerAlpha) R=\(rightAlpha))")
         XCTAssertGreaterThan(rightAlpha, 200, "右侧背景区域弹幕应正常显示 (L=\(leftAlpha) C=\(centerAlpha) R=\(rightAlpha))")
-    }
-
-    func testVisionPersonMaskGeneratorConvertsMatteBufferIntoAlphaMaskAndDetectsEmptyFrame() throws {
-        let width = 32
-        let height = 16
-        var buffer: CVPixelBuffer?
-        let status = CVPixelBufferCreate(
-            kCFAllocatorDefault, width, height, kCVPixelFormatType_OneComponent8, nil, &buffer)
-        XCTAssertEqual(status, kCVReturnSuccess)
-        let matte = try XCTUnwrap(buffer)
-
-        CVPixelBufferLockBaseAddress(matte, [])
-        let bpr = CVPixelBufferGetBytesPerRow(matte)
-        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(matte)).assumingMemoryBound(to: UInt8.self)
-        for y in 0..<height {
-            for x in 0..<width {
-                let inPerson = (10..<22).contains(x) && (3..<13).contains(y)
-                base[y * bpr + x] = inPerson ? 255 : 0
-            }
-        }
-        CVPixelBufferUnlockBaseAddress(matte, [])
-
-        let personFrame = try XCTUnwrap(
-            DanmakuVisionPersonMaskGenerator.makeMaskFrame(fromMatteBuffer: matte, ptsMilliseconds: 500))
-        XCTAssertFalse(personFrame.isFullOpaque)
-        guard case .bitmap(let image, let size, _) = personFrame.content else {
-            return XCTFail("Vision 掩码应生成位图帧")
-        }
-        XCTAssertEqual(size, CGSize(width: width, height: height))
-        let rendered = try XCTUnwrap(image.dataProvider?.data as Data?)
-        let cornerAlpha = rendered[(0 * width + 0) * 4 + 3]
-        let centerAlpha = rendered[(8 * width + 16) * 4 + 3]
-        XCTAssertEqual(cornerAlpha, 255, "背景像素 alpha=255 保留弹幕")
-        XCTAssertEqual(centerAlpha, 0, "人像像素 alpha=0 遮挡弹幕")
-
-        // Clear matte -> should report isFullOpaque = true to auto-detach mask
-        CVPixelBufferLockBaseAddress(matte, [])
-        for y in 0..<height { memset(base.advanced(by: y * bpr), 0, width) }
-        CVPixelBufferUnlockBaseAddress(matte, [])
-        let emptyFrame = try XCTUnwrap(
-            DanmakuVisionPersonMaskGenerator.makeMaskFrame(fromMatteBuffer: matte, ptsMilliseconds: 600))
-        XCTAssertTrue(emptyFrame.isFullOpaque)
     }
 
     // MARK: - Helpers

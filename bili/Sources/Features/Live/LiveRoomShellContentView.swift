@@ -463,7 +463,6 @@ struct LiveRoomPortraitPlaybackSettings: View {
                             updateSettings: viewModel.updateDanmakuSettings
                         ).padding(.horizontal, 16).padding(.vertical, 12)
                     }.navigationTitle("弹幕设置").navigationBarTitleDisplayMode(.inline)
-                        .bottomBarBackButton(allowsHistoryMenu: false)
                 }
         }.nativeTopNavigationChrome()
             .modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 56))

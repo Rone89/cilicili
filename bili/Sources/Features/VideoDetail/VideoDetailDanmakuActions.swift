@@ -134,17 +134,15 @@ extension VideoDetailViewModel {
     }
     func updateDanmakuMaskInfo(_ maskInfo: VideoPlayerDanmakuMaskInfo?, forCID cid: Int) {
         guard selectedCID == cid else { return }
-        if danmakuMaskInfo != maskInfo || danmakuMaskResolutionCID != cid {
+        if danmakuMaskInfo != maskInfo {
             danmakuMaskInfo = maskInfo
-            danmakuMaskResolutionCID = cid
             syncDanmakuRenderStore()
         }
     }
     func markDanmakuMaskUnavailable(forCID cid: Int) {
         guard selectedCID == cid else { return }
-        if danmakuMaskResolutionCID != cid || danmakuMaskInfo != nil {
+        if danmakuMaskInfo != nil {
             danmakuMaskInfo = nil
-            danmakuMaskResolutionCID = cid
             syncDanmakuRenderStore()
         }
     }
@@ -390,7 +388,6 @@ extension VideoDetailViewModel {
             isDanmakuClosedByOwner = false
             if clearMask {
                 danmakuMaskInfo = nil
-                danmakuMaskResolutionCID = nil
             }
             updateDanmakuItems([])
         }

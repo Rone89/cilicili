@@ -1127,7 +1127,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
             target, usesLandscapePanel: false, detailViewModel: detailViewModel, viewModel: viewModel,
             libraryStore: libraryStore, qualityStore: qualityStore, selectPlayVariant: selectPlayVariant,
             onToggleDanmaku: onToggleDanmaku, closeSheet: closeSheet
-        ).bottomBarBackButton(allowsHistoryMenu: false)
+        )
     }
     private func portraitRow(
         _ destination: SurfaceOnlySettingsSubpage, title: String, systemImage: String, value: String, tintsPrimary: Bool
