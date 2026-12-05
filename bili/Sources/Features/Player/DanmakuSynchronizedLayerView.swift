@@ -263,6 +263,7 @@ enum DanmakuSharedTextGlyphCache {
     private var lastAppliedMaxVisibleCount: Int?
     private var lastAppliedFilterPolicy: SyncFilterPolicy?
     private var lastAppliedItemsRevision: Int?
+    private var lastAppliedMergeDuplicates = false
     private var viewportWidth: CGFloat { max(bounds.width, 1) }
     private var clockMode: DanmakuTimelineClockMode = .avPlayer
     private weak var playbackPlayer: AVPlayer?
@@ -297,7 +298,17 @@ enum DanmakuSharedTextGlyphCache {
     private var standalonePlaybackRate: Double = 1
     private var hasStandaloneTimeAnchor = false
     private var containerLayer: CALayer?
+    private var rawSortedItems: [DanmakuItem] = []
     private var sortedItems: [DanmakuItem] = []
+    private let maskLoader = DanmakuSmartMaskStreamLoader()
+    private var maskTimer: Timer?
+    private var maskHostLayer: CALayer?
+    private var maskShapeLayer: CAShapeLayer?
+    private var maskBitmapLayer: CALayer?
+    private var maskOuterBars: [CALayer] = []
+    private var lastAppliedMaskFramePTS: UInt64?
+    private var lastAppliedMaskBounds: CGRect = .zero
+    private var lastAppliedMaskAspectRatio: CGFloat?
     private var cursor = 0
     private var laneAllocator = DanmakuSyncLaneAllocator(laneCount: 14)
     private var activeEntries: [SyncActiveEntry] = []
@@ -323,6 +334,14 @@ enum DanmakuSharedTextGlyphCache {
     private(set) var debugPlayerClockReanchorCount = 0
     var debugPlayerClockSnapshotProvider: (() -> (mediaTime: Double, isAdvancing: Bool, rate: Double))?
     var debugDisplayMaximumFPSOverride: Int?
+    var debugIsSmartMaskApplied: Bool { containerLayer?.mask != nil }
+    var debugSmartMaskOuterBarCount: Int { maskOuterBars.count }
+    func debugConfigureMaskRangeFetcher(_ fetcher: ((URL, ClosedRange<UInt64>?) async throws -> Data)?) {
+        maskLoader.rangeDataFetcher = fetcher
+    }
+    func debugApplySmartMaskFrameForTesting(_ frame: DanmakuMaskDecodedFrame) {
+        applySmartMaskFrame(frame)
+    }
     var debugResolvedPlaybackTime: Double { resolvedPlaybackTime() }
     var activeDanmakuCount: Int { activeEntries.count }
     var pooledLayerCount: Int { layerPool.count }
@@ -418,6 +437,7 @@ enum DanmakuSharedTextGlyphCache {
             MainActor.assumeIsolated {
                 self?.textCache.removeAllObjects()
                 self?.layerPool.removeAll(keepingCapacity: false)
+                self?.maskLoader.clearCache()
                 DanmakuSharedTextGlyphCache.removeAll()
             }
         }
@@ -427,6 +447,8 @@ enum DanmakuSharedTextGlyphCache {
             MainActor.assumeIsolated {
                 self?.textCache.removeAllObjects()
                 self?.layerPool.removeAll(keepingCapacity: false)
+                self?.maskLoader.clearCache()
+                self?.updateSmartMaskActivity()
             }
         }
         foregroundObserver = NotificationCenter.default.addObserver(
@@ -479,9 +501,12 @@ enum DanmakuSharedTextGlyphCache {
         let previousFilterPolicy = lastAppliedFilterPolicy
         let nextFilterPolicy = SyncFilterPolicy(settings: configuration.settings.danmakuKit)
         let filterPolicyChanged = previousFilterPolicy.map { $0 != nextFilterPolicy } ?? false
+        let nextMergeDuplicates = configuration.settings.danmakuKit.mergesDuplicateDanmaku
+        let mergePolicyChanged = nextMergeDuplicates != lastAppliedMergeDuplicates
         self.configuration = configuration
         self.lastAppliedMaxVisibleCount = nextMaxVisibleCount
         self.lastAppliedFilterPolicy = nextFilterPolicy
+        self.lastAppliedMergeDuplicates = nextMergeDuplicates
         isLoadSheddingValue = configuration.isLoadShedding
         let parameters = resolveLayoutParameters(for: configuration)
         let parametersChanged = parameters != previousParameters
@@ -491,10 +516,20 @@ enum DanmakuSharedTextGlyphCache {
             if parametersChanged { rebuildAllocatorIfNeeded(parameters: parameters) }
             hasStandaloneTimeAnchor = false
             lastAppliedItemsRevision = nil
+            rawSortedItems = []
             sortedItems = []
+            maskLoader.clearCache()
+            detachSmartMaskLayer()
             restartSchedulingAtPlaybackTime()
             updateRenderingActivity()
+            updateSmartMaskActivity()
             return }
+        if clockMode == .avPlayer, configuration.settings.danmakuKit.enablesSmartMask {
+            maskLoader.configure(maskInfo: configuration.danmakuMaskInfo)
+        } else {
+            maskLoader.configure(maskInfo: nil)
+            detachSmartMaskLayer()
+        }
         let didStandaloneTimeJump = syncStandaloneClock(
             currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
             playbackRate: configuration.playbackRate)
@@ -506,13 +541,19 @@ enum DanmakuSharedTextGlyphCache {
         } else {
             lastAppliedItemsRevision = configuration.itemsRevision
             let mergeResult = Self.mergedByIdTrackingChanges(
-                current: sortedItems, incoming: configuration.items,
+                current: rawSortedItems, incoming: configuration.items,
                 incomingIsSortedUnique: configuration.itemsAreSortedUnique)
-            sortedItems = mergeResult.items
-            pruneExpiredHistoryIfNeeded(currentTime: resolvedPlaybackTime(), incomingItems: configuration.items)
+            rawSortedItems = mergeResult.items
+            pruneExpiredHistoryIfNeeded(
+                currentTime: resolvedPlaybackTime(), incomingItems: configuration.items,
+                mergesDuplicates: nextMergeDuplicates)
+            sortedItems = nextMergeDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
             itemsChanged = mergeResult.didChange
         }
-        if sortedItems.isEmpty || (previousMaxVisibleCount.map { nextMaxVisibleCount < $0 } ?? false) {
+        if mergePolicyChanged && !itemsChanged {
+            sortedItems = nextMergeDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
+        }
+        if sortedItems.isEmpty || (previousMaxVisibleCount.map { nextMaxVisibleCount < $0 } ?? false) || mergePolicyChanged {
             if parametersChanged { rebuildAllocatorIfNeeded(parameters: parameters) }
             restartSchedulingAtPlaybackTime()
         } else if didTimeJump, activeTimelineLayer != nil {
@@ -541,18 +582,22 @@ enum DanmakuSharedTextGlyphCache {
             }
         } else if activeTimelineLayer == nil { updateRenderingActivity() }
         updateRenderingActivity()
+        updateSmartMaskActivity()
     }
-    private func pruneExpiredHistoryIfNeeded(currentTime: Double, incomingItems: [DanmakuItem]) {
-        guard sortedItems.count > 600, currentTime > 60 else { return }
+    private func pruneExpiredHistoryIfNeeded(
+        currentTime: Double, incomingItems: [DanmakuItem], mergesDuplicates: Bool
+    ) {
+        guard rawSortedItems.count > 600, currentTime > 60 else { return }
         let cutoff = currentTime - 45
-        guard let first = sortedItems.first, first.time < cutoff else { return }
+        guard let first = rawSortedItems.first, first.time < cutoff else { return }
         let incomingIDs = Set(incomingItems.map(\.id))
         let activeIDs = Set(activeEntries.map(\.item.id))
-        let originalCount = sortedItems.count
-        sortedItems.removeAll { item in
+        let originalCount = rawSortedItems.count
+        rawSortedItems.removeAll { item in
             item.time < cutoff && !activeIDs.contains(item.id) && !incomingIDs.contains(item.id)
         }
-        guard sortedItems.count != originalCount else { return }
+        guard rawSortedItems.count != originalCount else { return }
+        sortedItems = mergesDuplicates ? DanmakuDuplicateMerger.merge(rawSortedItems) : rawSortedItems
         materializedAheadIds.formIntersection(Set(sortedItems.map(\.id)).union(activeIDs))
         positionCursor(at: currentTime)
     }
@@ -806,6 +851,10 @@ enum DanmakuSharedTextGlyphCache {
         teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
         removeStandaloneSchedulerIfNeeded()
+        maskTimer?.invalidate()
+        maskTimer = nil
+        maskLoader.reset()
+        detachSmartMaskLayer()
         lastObservedPlaybackTime = nil
     }
     private func installContainerLayer(on timelineLayer: CALayer, actions: [String: CAAction]) {
@@ -1022,6 +1071,7 @@ enum DanmakuSharedTextGlyphCache {
         applyMonotonicClockTiming(
             to: clockLayer, logicalNow: nextLogical, isPlaying: snapshot.isAdvancing, rate: snapshot.rate,
             hostNow: nowHost)
+        updateSmartMaskActivity()
         return isDiscontinuousJump
     }
     private func handlePlayerMotionStateChanged() {
@@ -1155,6 +1205,7 @@ enum DanmakuSharedTextGlyphCache {
         recycleAllActiveLayers()
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
+        updateSmartMaskActivity()
     }
     private func positionCursor(at now: Double) { cursor = lowerBound(of: now - Self.schedulingLookAhead) }
     private func scheduleItems(through horizon: Double, currentTime: Double, respectSpeculativeBudget: Bool = false) {
@@ -1219,6 +1270,7 @@ enum DanmakuSharedTextGlyphCache {
         prewarmUpcomingTextCache(
             after: horizon, through: currentTime + Self.prewarmLookAhead,
             currentTime: currentTime, configuration: configuration)
+        updateSmartMaskActivity()
     }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
@@ -1444,7 +1496,8 @@ enum DanmakuSharedTextGlyphCache {
         }
         if writeIndex < activeEntries.count {
             activeEntries.removeSubrange(writeIndex...)
-            }
+            updateSmartMaskActivity()
+        }
     }
     private func recycleAllActiveLayers() {
         pacingContinuationTask?.cancel()
@@ -1457,6 +1510,7 @@ enum DanmakuSharedTextGlyphCache {
         debugLastPassBusyCount = 0
         lastRemappedParameters = nil
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, layoutParameters?.scrollLaneCount ?? 14))
+        updateSmartMaskActivity()
     }
     private func recycleLayer(_ layer: DanmakuSyncBulletLayer) {
         layer.prepareForReuse(detachFromSuperlayer: true)
@@ -1532,6 +1586,153 @@ enum DanmakuSharedTextGlyphCache {
         }
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
+        updateSmartMaskActivity()
+    }
+    // MARK: - Smart Person Mask (15Hz Low-Overhead Compositing)
+    private var shouldRunSmartMask: Bool {
+        guard clockMode == .avPlayer, isRenderingActive, activeTimelineLayer != nil, let configuration else { return false }
+        guard configuration.settings.danmakuKit.enablesSmartMask, configuration.danmakuMaskInfo?.normalizedURL != nil else {
+            return false
+        }
+        guard !activeEntries.isEmpty else { return false }
+        let environment = PlaybackEnvironment.current
+        guard !configuration.isLoadShedding, !environment.isThermallyConstrained, !environment.isLowPowerModeEnabled else {
+            return false
+        }
+        return true
+    }
+    private func updateSmartMaskActivity() {
+        guard shouldRunSmartMask else {
+            maskTimer?.invalidate()
+            maskTimer = nil
+            detachSmartMaskLayer()
+            return
+        }
+        refreshSmartMaskFrameIfNeeded()
+        if playerClockIsPlaying {
+            if maskTimer == nil {
+                let timer = Timer(timeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refreshSmartMaskFrameIfNeeded() }
+                }
+                timer.tolerance = 0.012
+                RunLoop.main.add(timer, forMode: .common)
+                maskTimer = timer
+            }
+        } else {
+            maskTimer?.invalidate()
+            maskTimer = nil
+        }
+    }
+    private func refreshSmartMaskFrameIfNeeded() {
+        guard shouldRunSmartMask else { return }
+        let now = resolvedPlaybackTime()
+        guard let frame = maskLoader.frame(at: now) else { return }
+        let currentAspect = configuration?.videoAspectRatio
+        let needsUpdate = lastAppliedMaskFramePTS != frame.ptsMilliseconds
+            || lastAppliedMaskBounds != bounds
+            || lastAppliedMaskAspectRatio != currentAspect
+        guard needsUpdate else { return }
+        applySmartMaskFrame(frame)
+    }
+    private func applySmartMaskFrame(_ frame: DanmakuMaskDecodedFrame) {
+        guard let containerLayer, bounds.width > 0, bounds.height > 0 else { return }
+        if frame.isFullOpaque {
+            detachSmartMaskLayer()
+            lastAppliedMaskFramePTS = frame.ptsMilliseconds
+            lastAppliedMaskBounds = bounds
+            lastAppliedMaskAspectRatio = configuration?.videoAspectRatio
+            return
+        }
+        let host: CALayer
+        let shape: CAShapeLayer
+        let bitmap: CALayer
+        if let existingHost = maskHostLayer, let existingShape = maskShapeLayer, let existingBitmap = maskBitmapLayer {
+            host = existingHost
+            shape = existingShape
+            bitmap = existingBitmap
+        } else {
+            let nullActions: [String: CAAction] = [
+                "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "transform": NSNull(),
+                "path": NSNull(), "contents": NSNull(), "hidden": NSNull(), "mask": NSNull(),
+            ]
+            let newHost = CALayer()
+            newHost.actions = nullActions
+            var bars: [CALayer] = []
+            for _ in 0..<4 {
+                let bar = CALayer()
+                bar.actions = nullActions
+                bar.backgroundColor = UIColor.black.cgColor
+                newHost.addSublayer(bar)
+                bars.append(bar)
+            }
+            let newShape = CAShapeLayer()
+            newShape.actions = nullActions
+            newShape.fillColor = UIColor.black.cgColor
+            newShape.fillRule = .evenOdd
+            newHost.addSublayer(newShape)
+
+            let newBitmap = CALayer()
+            newBitmap.actions = nullActions
+            newBitmap.contentsGravity = .resize
+            newBitmap.minificationFilter = .linear
+            newBitmap.magnificationFilter = .linear
+            newHost.addSublayer(newBitmap)
+
+            maskHostLayer = newHost
+            maskOuterBars = bars
+            maskShapeLayer = newShape
+            maskBitmapLayer = newBitmap
+            host = newHost
+            shape = newShape
+            bitmap = newBitmap
+        }
+
+        let pictureRect = DanmakuVideoViewport.aspectFit(in: bounds, aspectRatio: configuration?.videoAspectRatio)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        host.frame = bounds
+        if maskOuterBars.count == 4 {
+            maskOuterBars[0].frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, pictureRect.minY))
+            maskOuterBars[1].frame = CGRect(
+                x: 0, y: pictureRect.maxY, width: bounds.width, height: max(0, bounds.height - pictureRect.maxY))
+            maskOuterBars[2].frame = CGRect(
+                x: 0, y: pictureRect.minY, width: max(0, pictureRect.minX), height: pictureRect.height)
+            maskOuterBars[3].frame = CGRect(
+                x: pictureRect.maxX, y: pictureRect.minY, width: max(0, bounds.width - pictureRect.maxX),
+                height: pictureRect.height)
+        }
+        switch frame.content {
+        case .vector(let path, let viewBox, _):
+            if !bitmap.isHidden { bitmap.isHidden = true }
+            if shape.isHidden { shape.isHidden = false }
+            let scaleX = pictureRect.width / max(viewBox.width, 1)
+            let scaleY = pictureRect.height / max(viewBox.height, 1)
+            shape.transform = CATransform3DIdentity
+            shape.bounds = CGRect(origin: .zero, size: viewBox)
+            shape.position = CGPoint(x: pictureRect.midX, y: pictureRect.midY)
+            shape.transform = CATransform3DMakeScale(scaleX, scaleY, 1)
+            shape.path = path
+        case .bitmap(let image, _, _):
+            if !shape.isHidden { shape.isHidden = true }
+            if bitmap.isHidden { bitmap.isHidden = false }
+            bitmap.frame = pictureRect
+            bitmap.contents = image
+        }
+        if containerLayer.mask !== host { containerLayer.mask = host }
+        CATransaction.commit()
+        lastAppliedMaskFramePTS = frame.ptsMilliseconds
+        lastAppliedMaskBounds = bounds
+        lastAppliedMaskAspectRatio = configuration?.videoAspectRatio
+    }
+    private func detachSmartMaskLayer() {
+        if let containerLayer, containerLayer.mask != nil {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            containerLayer.mask = nil
+            CATransaction.commit()
+        }
+        lastAppliedMaskFramePTS = nil
+        lastAppliedMaskBounds = .zero
     }
     private func resolveLayoutParameters(for configuration: DanmakuOverlayConfiguration) -> SyncLayoutParameters {
         let settings = configuration.settings.normalized
@@ -1603,6 +1804,7 @@ enum DanmakuSharedTextGlyphCache {
             "\(item.text)|\(item.color)|\(Int(item.fontSize))|\(item.mode)|\(widthBucket)|\(settings.danmakuKit.fontWeight)|\(settings.danmakuKit.fontScale)|s\(scaleBucket)"
         if item.colorful != 0 { base += "|c\(item.colorful)" }
         if item.isSelfSent { base += "|self" }
+        if item.mergedCount > 1 { base += "|x\(item.mergedCount)" }
         if !item.inlineEmotes.isEmpty {
             base += "|" + item.inlineEmotes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.url)" }.joined(separator: ",")
         }
@@ -1846,7 +2048,8 @@ enum DanmakuSharedTextGlyphCache {
             let cgImage = rasterizePlainTextCoreText(
                 text: item.text, font: font, color: color, scale: scale,
                 horizontalPadding: plainHorizontalPadding, verticalPadding: plainVerticalPadding,
-                isVIPGradientColorful: item.isVIPGradientColorful, isSelfSent: item.isSelfSent)
+                isVIPGradientColorful: item.isVIPGradientColorful, isSelfSent: item.isSelfSent,
+                mergedCount: item.mergedCount)
             return (DanmakuSyncCachedText(
                 image: cgImage.image, size: cgImage.size, missingEmoteURLs: []), [])
         }
@@ -1859,12 +2062,28 @@ enum DanmakuSharedTextGlyphCache {
         let rendered = DanmakuEmoteAttributedTextRenderer.render(
             item.text, emotes: item.inlineEmotes, font: font, color: color, shadow: textShadow,
             cachedImageForURL: { cachedEmotes[$0]?.uiImage }, placeholderImageForSize: placeholderProvider)
-        let textSize = rendered.attributedText.boundingRect(
+        let composedAttributed: NSAttributedString
+        if item.mergedCount > 1 {
+            let mutable = NSMutableAttributedString(attributedString: rendered.attributedText)
+            let badgeFont = UIFont.monospacedDigitSystemFont(ofSize: max(11, font.pointSize * 0.76), weight: .bold)
+            let badgeColor: UIColor = (item.color & 0xFF_FF_FF) == 0xFF_FF_FF && !item.isVIPGradientColorful
+                ? UIColor(red: 1.0, green: 0.88, blue: 0.42, alpha: 1.0) : color
+            mutable.append(NSAttributedString(
+                string: " ×\(item.mergedCount)",
+                attributes: [
+                    .font: badgeFont, .foregroundColor: badgeColor, .shadow: textShadow,
+                    .baselineOffset: font.pointSize * 0.14,
+                ]))
+            composedAttributed = mutable
+        } else {
+            composedAttributed = rendered.attributedText
+        }
+        let textSize = composedAttributed.boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
         let clampedSize = CGSize(width: min(ceil(max(textSize.width, font.pointSize) + horizontalPadding), 4096),
             height: min(ceil(max(textSize.height, font.lineHeight) + verticalPadding), 512))
-        let cgImage = rasterizeTextGlyph(attributedText: rendered.attributedText, size: clampedSize, scale: scale,
+        let cgImage = rasterizeTextGlyph(attributedText: composedAttributed, size: clampedSize, scale: scale,
             isVIPGradientColorful: item.isVIPGradientColorful, isSelfSent: item.isSelfSent)
         return (DanmakuSyncCachedText(
                 image: cgImage, size: clampedSize, missingEmoteURLs: Set(rendered.missingImageURLs)),
@@ -1873,13 +2092,24 @@ enum DanmakuSharedTextGlyphCache {
     private nonisolated static func rasterizePlainTextCoreText(
         text: String, font: UIFont, color: UIColor, scale: CGFloat,
         horizontalPadding: CGFloat, verticalPadding: CGFloat,
-        isVIPGradientColorful: Bool, isSelfSent: Bool
+        isVIPGradientColorful: Bool, isSelfSent: Bool, mergedCount: Int = 1
     ) -> (image: CGImage, size: CGSize) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
-        ]
-        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let fgKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, fgKey: true]
+        let attributed: NSAttributedString
+        let badgeStartUTF16: Int
+        if mergedCount > 1 {
+            let mutable = NSMutableAttributedString(string: text, attributes: attributes)
+            badgeStartUTF16 = mutable.length
+            let badgeFont = UIFont.monospacedDigitSystemFont(ofSize: max(11, font.pointSize * 0.76), weight: .bold)
+            mutable.append(NSAttributedString(
+                string: " ×\(mergedCount)",
+                attributes: [.font: badgeFont, fgKey: true, .baselineOffset: font.pointSize * 0.14]))
+            attributed = mutable
+        } else {
+            badgeStartUTF16 = text.utf16.count
+            attributed = NSAttributedString(string: text, attributes: attributes)
+        }
         let line = CTLineCreateWithAttributedString(attributed)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -1962,12 +2192,32 @@ enum DanmakuSharedTextGlyphCache {
             cgContext.endTransparencyLayer()
             cgContext.restoreGState()
         } else {
-            cgContext.saveGState()
-            cgContext.textPosition = CGPoint(x: originX, y: baselineY)
-            cgContext.setTextDrawingMode(.fill)
-            cgContext.setFillColor(color.cgColor)
-            CTLineDraw(line, cgContext)
-            cgContext.restoreGState()
+            let badgeColor: UIColor = {
+                var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
+                color.getRed(&r, green: &g, blue: &b, alpha: nil)
+                let isNearWhite = r > 0.92 && g > 0.92 && b > 0.92
+                return isNearWhite ? UIColor(red: 1.0, green: 0.88, blue: 0.42, alpha: 1.0) : color
+            }()
+            if mergedCount > 1 {
+                let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+                cgContext.saveGState()
+                cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+                cgContext.setTextDrawingMode(.fill)
+                for run in runs {
+                    let runRange = CTRunGetStringRange(run)
+                    let isBadgeRun = runRange.location >= badgeStartUTF16
+                    cgContext.setFillColor((isBadgeRun ? badgeColor : color).cgColor)
+                    CTRunDraw(run, cgContext, CFRange(location: 0, length: 0))
+                }
+                cgContext.restoreGState()
+            } else {
+                cgContext.saveGState()
+                cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+                cgContext.setTextDrawingMode(.fill)
+                cgContext.setFillColor(color.cgColor)
+                CTLineDraw(line, cgContext)
+                cgContext.restoreGState()
+            }
         }
         return (cgContext.makeImage() ?? fallbackClearImage(), clampedSize)
     }

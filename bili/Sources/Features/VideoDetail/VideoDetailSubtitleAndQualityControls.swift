@@ -127,9 +127,11 @@ extension VideoDetailViewModel {
         store.setLoadErrorMessage(nil)
         defer { store.setIsLoadingTracks(false) }
         do {
-            let tracks = try await api.fetchVideoSubtitleTracks(aid: aid, cid: cid, bvid: bvid)
+            let supplemental = try await api.fetchVideoPlayerSupplementalInfo(aid: aid, cid: cid, bvid: bvid)
             guard !Task.isCancelled, selectedCID == cid else { return }
+            let tracks = supplemental.subtitles
             store.setTracks(tracks, forCID: cid)
+            updateDanmakuMaskInfo(supplemental.dmMask, forCID: cid)
             subtitleLogger.info(
                 "tracks loaded: count=\(tracks.count) lans=\(tracks.map(\.lan), privacy: .public) isLoggedInGate=aiTracksNeedLogin"
             )

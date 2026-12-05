@@ -54,7 +54,35 @@ nonisolated struct VideoSubtitleCue: Decodable, Sendable, Equatable {
 
 nonisolated struct VideoSubtitleCueList: Decodable, Sendable, Equatable { let body: [VideoSubtitleCue]? }
 nonisolated struct VideoPlayerSubtitleInfo: Decodable, Sendable, Equatable { let subtitles: [VideoSubtitleTrack]? }
-nonisolated struct VideoPlayerSubtitlePayload: Decodable, Sendable, Equatable { let subtitle: VideoPlayerSubtitleInfo? }
+nonisolated struct VideoPlayerDanmakuMaskInfo: Decodable, Sendable, Equatable {
+    let cid, plat, fps, time: Int?
+    let maskURL: String?
+    enum CodingKeys: String, CodingKey {
+        case cid, plat, fps, time
+        case maskURL = "mask_url"
+    }
+    var normalizedURL: URL? {
+        guard let raw = maskURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let absolute: String
+        if raw.hasPrefix("//") { absolute = "https:" + raw }
+        else if raw.hasPrefix("http://") { absolute = "https://" + raw.dropFirst("http://".count) }
+        else if raw.hasPrefix("https://") { absolute = raw }
+        else { absolute = "https://" + raw }
+        return URL(string: absolute)
+    }
+}
+nonisolated struct VideoPlayerSupplementalInfo: Sendable, Equatable {
+    let subtitles: [VideoSubtitleTrack]
+    let dmMask: VideoPlayerDanmakuMaskInfo?
+}
+nonisolated struct VideoPlayerSubtitlePayload: Decodable, Sendable, Equatable {
+    let subtitle: VideoPlayerSubtitleInfo?
+    let dmMask: VideoPlayerDanmakuMaskInfo?
+    enum CodingKeys: String, CodingKey {
+        case subtitle
+        case dmMask = "dm_mask"
+    }
+}
 
 nonisolated enum PlayURLCodecPreference: String, CaseIterable {
     case av1, hevc, automatic, avc
@@ -367,14 +395,18 @@ extension BiliAPIClient {
         guard !data.isEmpty else { throw BiliListenerPlaylistError.invalidResponse }
         return try BiliListenerPlaylistCodec.decodeResponse(try BiliListenerPlaylistCodec.unframe(data))
     }
-    func fetchVideoSubtitleTracks(aid: Int, cid: Int, bvid: String?) async throws -> [VideoSubtitleTrack] {
+    func fetchVideoPlayerSupplementalInfo(aid: Int, cid: Int, bvid: String?) async throws -> VideoPlayerSupplementalInfo {
         var query = ["aid": String(aid), "cid": String(cid)]
         if let bvid, !bvid.isEmpty { query["bvid"] = bvid }
         let signed = try await signedWBIQuery(query)
         let context = await interactionRequestContext()
         let response: BiliResponse<VideoPlayerSubtitlePayload> = try await get(
             base: baseURL, path: "/x/player/wbi/v2", query: signed, cookieHeader: context.cookieHeader)
-        return response.payload?.subtitle?.subtitles ?? []
+        return VideoPlayerSupplementalInfo(
+            subtitles: response.payload?.subtitle?.subtitles ?? [], dmMask: response.payload?.dmMask)
+    }
+    func fetchVideoSubtitleTracks(aid: Int, cid: Int, bvid: String?) async throws -> [VideoSubtitleTrack] {
+        try await fetchVideoPlayerSupplementalInfo(aid: aid, cid: cid, bvid: bvid).subtitles
     }
     func fetchVideoSubtitleCues(subtitleURL: String) async throws -> [VideoSubtitleCue] {
         guard let requestURL = URL(string: Self.normalizedSubtitleURL(subtitleURL)) else {

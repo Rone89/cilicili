@@ -7128,3 +7128,18 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 418，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：新增 `testScrollingAnimationAppliesStrict120HzInLandscapeAndRemapsWithoutKeepaliveSublayer` 并校准 `testLiveMaxVisibleCountUpdateScalesBurstAdmissionBeyondLegacyFortyFourCap` 对照 `DanmakuRenderPolicy.maximumActiveCount` 动态预期，运行 `DanmakuSynchronizedLayerTests`（48/48）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **54/54 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机安装（Build 419）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 419`，包 SHA-256 `d3f1141277c54160db5c9a93f574c201fe63da36b4e63cd8ebb4e6933e18b54e`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；设备当前锁屏致自动拉起提示 `Locked`，解锁后即可打开）。
 - **待真机验收**：请在 `RCe2027` 上解锁复测 Build 419 的横屏 3 分钟巡检，确认恢复 `PASS`、微掉帧回落、温控回稳且保持顺滑观感。
+
+## 2026-12-05 Build 419 真机 PASS 验收与新增「智能防挡人像遮罩 + 重复弹幕合并」（Build 421）
+
+- **Build 419 真机 3 分钟双态 PASS 验收（`BV1RukxznE3s` · `1080P+` · `iPhone19,7` / `iOS 27.3`）**：
+  - **竖屏**：`119.6 fps`（最低窗 `117.8 fps`、`max = 40.7ms`、`hitch = 3.30‰`、`micro = 57`、`danmakuSevereHitchCount = 0`、`100.0%` 命中率、`nominal` 温控）-> **`PASS`**。
+  - **横屏**：`119.7 fps`（最低窗 `119.2 fps`、`P95 = P99 = 8.33ms`、`max = 25.46ms`、`hitch = 2.78‰`、`micro = 45`、**`>34ms` 明显卡顿归零（弹幕 0 / 外部 0）**、峰值 `59` 条同屏零掉帧、`100.0%` 命中率、`nominal` 温控）-> **`PASS`**。
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `a74cd52e`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (420)`，Release 产物版本 `2.0.1 (421)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **重复弹幕合并（`×N` 徽标）**：在 [DanmakuService.swift](bili/Sources/Services/DanmakuService.swift) 新增 `DanmakuKitRenderSettings.mergesDuplicateDanmaku`（默认 `false`，向后兼容解码）、`DanmakuItem.mergedCount` 与 `DanmakuDuplicateMerger`（`12s` 滑动时间窗 + 尾标点/空白/经典“哈哈/233/666”变体归一化聚类，保留自发弹幕与同模式隔离）；在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 支持切换开关实时重排，并在纯文本 CoreText 与内嵌表情图文通路渲染带圆角黑边与高亮数字的 `×N` 徽标。
+  2. **智能防挡人像遮罩（`dm_mask` / `.webmask` / `.mobmask`）**：复用 [BiliAPIClient+VideoPlayback.swift](bili/Sources/Services/BiliAPIClient+VideoPlayback.swift) 现有 `/x/player/wbi/v2` 请求提取 `dm_mask`（零额外网络请求），经 `VideoDetailViewModel` -> `VideoDetailDanmakuOverlayAndSettings` -> `DanmakuOverlayView` 传至渲染引擎；新增 [DanmakuSmartMaskEngine.swift](bili/Sources/Features/Player/DanmakuSmartMaskEngine.swift) 实现 `MASK` 二进制头/索引表解析、zlib Gzip 解压、零依赖 `<svg><g transform><path d>` 完整矢量路径与 `1bpp` `.mobmask` 位图解码及 4 段 LRU HTTP `Range` 流式拉取；在 `DanmakuSynchronizedLayerView` 以 `15Hz` 轻量更新带 4 条黑边保护栏的 `containerLayer.mask`，并在全不透明帧/空屏/降载/关闭开关时自动卸载遮罩以节省 GPU 开销。
+  3. **弹幕设置开关**：在 [VideoDetailDanmakuOverlayAndSettings.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift) 新增「智能防挡人像」（默认开启）与「合并重复弹幕」（默认关闭）开关，实时预览卡片同步显示合并 `×6` 效果。
+- **已验证（本地模拟器与 Release 产物）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 420，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：新增 [DanmakuSmartMaskAndMergeTests.swift](biliTests/DanmakuSmartMaskAndMergeTests.swift)（7/7），与 `DanmakuSynchronizedLayerTests`（48/48）、`DanmakuStabilityDiagnosticsTests`（6/6）、`VideoDanmakuSendingTests`（9/9）合计 **70/70 全部通过，0 失败**。
+  - **真机 Release 构建（Build 421）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`）且签名校验通过（SHA-256 `56469fa07d92a2c672c28a6d03c5f6a0c0e28d2cdcbdf1ff01a33ed14db0284b`）；因 `RCe2027` 当时处于离线/休眠（`CoreDeviceError 4016`），待唤醒设备后可直接用 `SKIP_BUILD=1 ./scripts/install_device.sh` 免重编安装。
+- **待真机验收**：唤醒 `RCe2027` 安装 Build 421 后，实测带 `dm_mask` 视频（如 `BV1GJ411x7h7`）的人像防挡效果及高密视频的「合并重复弹幕」观感。

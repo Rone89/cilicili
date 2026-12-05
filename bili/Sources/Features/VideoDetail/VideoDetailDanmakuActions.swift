@@ -132,6 +132,13 @@ extension VideoDetailViewModel {
         danmakuItemsRevision &+= 1
         syncDanmakuRenderStore()
     }
+    func updateDanmakuMaskInfo(_ maskInfo: VideoPlayerDanmakuMaskInfo?, forCID cid: Int) {
+        guard selectedCID == cid else { return }
+        if danmakuMaskInfo != maskInfo {
+            danmakuMaskInfo = maskInfo
+            syncDanmakuRenderStore()
+        }
+    }
     nonisolated static func sortedDanmakuItems(_ items: [DanmakuItem]) -> [DanmakuItem] {
         items.sorted { lhs, rhs in
             if lhs.time != rhs.time { return lhs.time < rhs.time }
@@ -372,6 +379,7 @@ extension VideoDetailViewModel {
         isDanmakuUnderPlaybackLoad = false
         if clearItems {
             isDanmakuClosedByOwner = false
+            danmakuMaskInfo = nil
             updateDanmakuItems([])
         }
         danmakuState = .idle

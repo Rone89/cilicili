@@ -18,6 +18,7 @@ struct DanmakuOverlayConfiguration {
     let topInset, bottomInset: CGFloat
     var videoAspectRatio: CGFloat? = nil
     var itemsAreSortedUnique = false
+    var danmakuMaskInfo: VideoPlayerDanmakuMaskInfo? = nil
 }
 
 struct DanmakuOverlayView: UIViewRepresentable {
@@ -30,10 +31,11 @@ struct DanmakuOverlayView: UIViewRepresentable {
         let isEnabled, hasPresentedPlayback, isLoadShedding: Bool
         let settings: DanmakuSettings
         let topInsetTenths, bottomInsetTenths: Int
+        let maskURLString: String?
         init(itemsRevision: Int, clockMode: DanmakuTimelineClockMode, videoAspectRatio: CGFloat?,
             isPlaying: Bool, playbackRate: Double, isEnabled: Bool,
             hasPresentedPlayback: Bool, isLoadShedding: Bool, settings: DanmakuSettings, topInset: CGFloat,
-            bottomInset: CGFloat) {
+            bottomInset: CGFloat, maskURLString: String?) {
             self.itemsRevision = itemsRevision
             self.clockMode = clockMode
             videoAspectRatioMilli = videoAspectRatio.flatMap { $0.isFinite ? Int(($0 * 1_000).rounded()) : nil }
@@ -45,6 +47,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
             self.settings = settings.normalized
             topInsetTenths = Int((max(0, topInset) * 10).rounded())
             bottomInsetTenths = Int((max(0, bottomInset) * 10).rounded())
+            self.maskURLString = maskURLString
         }
     }
     let clockMode: DanmakuTimelineClockMode
@@ -63,12 +66,14 @@ struct DanmakuOverlayView: UIViewRepresentable {
     let playbackClock: PlayerPlaybackClock?
     let onPlaybackTime: ((TimeInterval, Bool) -> Void)?
     let itemsAreSortedUnique: Bool
+    let danmakuMaskInfo: VideoPlayerDanmakuMaskInfo?
     init(items: [DanmakuItem], itemsRevision: Int, currentTime: TimeInterval = 0, isPlaying: Bool, playbackRate: Double,
         isEnabled: Bool, hasPresentedPlayback: Bool, isLoadShedding: Bool = false, settings: DanmakuSettings,
         topInset: CGFloat, bottomInset: CGFloat, isLayoutTransitioning: Bool = false,
         playbackClock: PlayerPlaybackClock? = nil, onPlaybackTime: ((TimeInterval, Bool) -> Void)? = nil,
         clockMode: DanmakuTimelineClockMode = .avPlayer, syncPlayer: AVPlayer? = nil, logicalCanvasSize: CGSize? = nil,
-        videoAspectRatio: CGFloat? = nil, itemsAreSortedUnique: Bool = false) {
+        videoAspectRatio: CGFloat? = nil, itemsAreSortedUnique: Bool = false,
+        danmakuMaskInfo: VideoPlayerDanmakuMaskInfo? = nil) {
         self.clockMode = clockMode
         self.syncPlayer = syncPlayer
         self.videoAspectRatio = videoAspectRatio
@@ -88,6 +93,7 @@ struct DanmakuOverlayView: UIViewRepresentable {
         self.playbackClock = playbackClock
         self.onPlaybackTime = onPlaybackTime
         self.itemsAreSortedUnique = itemsAreSortedUnique
+        self.danmakuMaskInfo = danmakuMaskInfo
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> DanmakuRendererHostView {
@@ -130,13 +136,14 @@ struct DanmakuOverlayView: UIViewRepresentable {
             items: items, itemsRevision: itemsRevision, currentTime: resolvedCurrentTime, isPlaying: isPlaying,
             playbackRate: playbackRate, isEnabled: isEnabled, hasPresentedPlayback: hasPresentedPlayback,
             isLoadShedding: isLoadShedding, settings: settings, topInset: topInset, bottomInset: bottomInset,
-            videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: itemsAreSortedUnique)
+            videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: itemsAreSortedUnique,
+            danmakuMaskInfo: danmakuMaskInfo)
     }
     private func configurationSignature() -> ConfigurationSignature {
         ConfigurationSignature(itemsRevision: itemsRevision, clockMode: clockMode, videoAspectRatio: videoAspectRatio,
             isPlaying: isPlaying, playbackRate: playbackRate, isEnabled: isEnabled,
             hasPresentedPlayback: hasPresentedPlayback, isLoadShedding: isLoadShedding, settings: settings,
-            topInset: topInset, bottomInset: bottomInset)
+            topInset: topInset, bottomInset: bottomInset, maskURLString: danmakuMaskInfo?.maskURL)
     }
     static func dismantleUIView(_ uiView: DanmakuRendererHostView, coordinator: Coordinator) {
         coordinator.unbind()

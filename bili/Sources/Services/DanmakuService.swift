@@ -72,11 +72,13 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
     var fontWeight: DanmakuFontWeightOption
     var opacity, trackHeight, topPadding, bottomPadding: Double
     var enablesFloating, enablesTop, enablesBottom, blocksColorful: Bool
+    var enablesSmartMask, mergesDuplicateDanmaku: Bool
     var maxVisibleCount: Int
     nonisolated init(displayArea: DanmakuDisplayArea = .topHalf, allowsDanmakuOverlap: Bool = false,
         fontScale: Double = 1.0, fontWeight: DanmakuFontWeightOption = .semibold, opacity: Double = 0.92,
         trackHeight: Double = 30, topPadding: Double = 0, bottomPadding: Double = 0, enablesFloating: Bool = true,
         enablesTop: Bool = true, enablesBottom: Bool = true, blocksColorful: Bool = false,
+        enablesSmartMask: Bool = true, mergesDuplicateDanmaku: Bool = false,
         maxVisibleCount: Int = DanmakuKitRenderSettings.defaultMaxVisibleCount) {
         self.displayArea = displayArea
         self.allowsDanmakuOverlap = allowsDanmakuOverlap
@@ -90,11 +92,14 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
         self.enablesTop = enablesTop
         self.enablesBottom = enablesBottom
         self.blocksColorful = blocksColorful
+        self.enablesSmartMask = enablesSmartMask
+        self.mergesDuplicateDanmaku = mergesDuplicateDanmaku
         self.maxVisibleCount = maxVisibleCount
     }
     enum CodingKeys: String, CodingKey {
         case displayArea, allowsDanmakuOverlap, fontScale, fontWeight, opacity, trackHeight, topPadding, bottomPadding
-        case enablesFloating, enablesTop, enablesBottom, blocksColorful, maxVisibleCount
+        case enablesFloating, enablesTop, enablesBottom, blocksColorful
+        case enablesSmartMask, mergesDuplicateDanmaku, maxVisibleCount
     }
     nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -105,6 +110,8 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
             bottomPadding: try c.opt(.bottomPadding) ?? 0, enablesFloating: try c.opt(.enablesFloating) ?? true,
             enablesTop: try c.opt(.enablesTop) ?? true, enablesBottom: try c.opt(.enablesBottom) ?? true,
             blocksColorful: try c.opt(.blocksColorful) ?? false,
+            enablesSmartMask: try c.opt(.enablesSmartMask) ?? true,
+            mergesDuplicateDanmaku: try c.opt(.mergesDuplicateDanmaku) ?? false,
             maxVisibleCount: try c.opt(.maxVisibleCount) ?? Self.defaultMaxVisibleCount)
     }
     nonisolated static let `default` = DanmakuKitRenderSettings()
@@ -128,6 +135,7 @@ nonisolated struct DanmakuKitRenderSettings: Codable, Equatable, Sendable {
             trackHeight: clamp(trackHeight, fallback: 30, 22, 60), topPadding: clamp(topPadding, fallback: 0, 0, 100),
             bottomPadding: clamp(bottomPadding, fallback: 0, 0, 100), enablesFloating: enablesFloating,
             enablesTop: enablesTop, enablesBottom: enablesBottom, blocksColorful: blocksColorful,
+            enablesSmartMask: enablesSmartMask, mergesDuplicateDanmaku: mergesDuplicateDanmaku,
             maxVisibleCount: normalizedMaxVisibleCount)
     }
 }
@@ -263,8 +271,10 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
     let senderName: String?
     let inlineEmotes: [String: BiliInlineEmote]
     let isSelfSent: Bool
+    let mergedCount: Int
     init(id: String, time: TimeInterval, mode: Int, fontSize: Double, color: UInt32, colorful: Int = 0, text: String,
-        senderName: String? = nil, inlineEmotes: [String: BiliInlineEmote] = [:], isSelfSent: Bool = false) {
+        senderName: String? = nil, inlineEmotes: [String: BiliInlineEmote] = [:], isSelfSent: Bool = false,
+        mergedCount: Int = 1) {
         self.id = id
         self.time = time
         self.mode = mode
@@ -275,6 +285,13 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
         self.senderName = senderName
         self.inlineEmotes = inlineEmotes
         self.isSelfSent = isSelfSent
+        self.mergedCount = max(1, mergedCount)
+    }
+    nonisolated var displayText: String { mergedCount > 1 ? "\(text) ×\(mergedCount)" : text }
+    nonisolated func withMergedCount(_ count: Int) -> DanmakuItem {
+        DanmakuItem(
+            id: id, time: time, mode: mode, fontSize: fontSize, color: color, colorful: colorful, text: text,
+            senderName: senderName, inlineEmotes: inlineEmotes, isSelfSent: isSelfSent, mergedCount: max(1, count))
     }
     nonisolated var isVIPGradientColorful: Bool { colorful == Self.vipGradualColorType }
     nonisolated var isColorful: Bool {
@@ -284,6 +301,83 @@ nonisolated struct DanmakuItem: Identifiable, Hashable, Sendable {
     nonisolated var isBottomAnchored: Bool { mode == 4 }
     nonisolated var isTopAnchored: Bool { mode == 5 }
     nonisolated var isSupported: Bool { (1...5).contains(mode) }
+}
+
+nonisolated enum DanmakuDuplicateMerger {
+    static let defaultWindowSeconds: TimeInterval = 12.0
+
+    static func normalizedMergeKey(for text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let trailingPunct: Set<Character> = ["!", "！", "?", "？", "~", "～", ".", "。", ",", "，", "…", " "]
+        var end = trimmed.endIndex
+        while end > trimmed.startIndex {
+            let prev = trimmed.index(before: end)
+            if trailingPunct.contains(trimmed[prev]) { end = prev } else { break }
+        }
+        let core = end > trimmed.startIndex ? String(trimmed[..<end]) : trimmed
+        let lowered = core.lowercased()
+        let isAllSixes = lowered.count >= 3 && lowered.allSatisfy { $0 == "6" }
+        if isAllSixes { return "666" }
+        let isTwoThrees = lowered.count >= 3 && lowered.first == "2" && lowered.dropFirst().allSatisfy { $0 == "3" }
+        if isTwoThrees { return "233" }
+        var collapsed = ""
+        collapsed.reserveCapacity(lowered.count)
+        var lastChar: Character?
+        var repeatCount = 0
+        for ch in lowered {
+            let normalizedCh: Character = ch.isWhitespace ? " " : ch
+            if normalizedCh == lastChar {
+                repeatCount += 1
+                if normalizedCh == " " { continue }
+                if !normalizedCh.isNumber, repeatCount > 3 { continue }
+            } else {
+                lastChar = normalizedCh
+                repeatCount = 1
+            }
+            collapsed.append(normalizedCh)
+        }
+        return collapsed
+    }
+
+    private enum ModeBucket: Hashable { case scroll, top, bottom }
+    private struct ClusterKey: Hashable {
+        let mode: ModeBucket
+        let normalizedText: String
+    }
+
+    static func merge(_ items: [DanmakuItem], windowSeconds: TimeInterval = defaultWindowSeconds) -> [DanmakuItem] {
+        guard items.count > 1 else { return items }
+        let window = max(0.5, windowSeconds)
+        var output: [DanmakuItem] = []
+        output.reserveCapacity(items.count)
+        var activeClusterIndexByKey: [ClusterKey: Int] = [:]
+        activeClusterIndexByKey.reserveCapacity(min(items.count, 256))
+
+        for item in items {
+            if item.isSelfSent {
+                output.append(item)
+                continue
+            }
+            let keyText = normalizedMergeKey(for: item.text)
+            guard !keyText.isEmpty else {
+                output.append(item)
+                continue
+            }
+            let bucket: ModeBucket = item.isTopAnchored ? .top : (item.isBottomAnchored ? .bottom : .scroll)
+            let clusterKey = ClusterKey(mode: bucket, normalizedText: keyText)
+            if let existingIndex = activeClusterIndexByKey[clusterKey] {
+                let existing = output[existingIndex]
+                if item.time - existing.time <= window, item.time >= existing.time - 0.001 {
+                    output[existingIndex] = existing.withMergedCount(existing.mergedCount + max(1, item.mergedCount))
+                    continue
+                }
+            }
+            activeClusterIndexByKey[clusterKey] = output.count
+            output.append(item)
+        }
+        return output
+    }
 }
 
 // MARK: - Danmaku XML & Protobuf Parsers

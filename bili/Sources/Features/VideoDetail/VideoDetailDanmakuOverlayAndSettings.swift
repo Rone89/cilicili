@@ -17,16 +17,18 @@ struct VideoDetailDanmakuRenderSnapshot: Equatable {
     var itemsRevision = 0
     var isDanmakuEnabled = true
     var effectiveSettings = DanmakuSettings.default
+    var dmMaskInfo: VideoPlayerDanmakuMaskInfo?
     init() {}
     init(viewModel: VideoDetailViewModel) {
         items = viewModel.danmakuItems
         itemsRevision = viewModel.danmakuItemsRevision
         isDanmakuEnabled = viewModel.isDanmakuEnabled
         effectiveSettings = viewModel.effectiveDanmakuSettings
+        dmMaskInfo = viewModel.danmakuMaskInfo
     }
     static func == (lhs: VideoDetailDanmakuRenderSnapshot, rhs: VideoDetailDanmakuRenderSnapshot) -> Bool {
         lhs.itemsRevision == rhs.itemsRevision && lhs.isDanmakuEnabled == rhs.isDanmakuEnabled
-            && lhs.effectiveSettings == rhs.effectiveSettings
+            && lhs.effectiveSettings == rhs.effectiveSettings && lhs.dmMaskInfo == rhs.dmMaskInfo
     }
 }
 
@@ -65,11 +67,12 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
     var isLoadShedding = false
     var isPictureInPictureActive = false
     var settings: DanmakuSettings = .default
+    var danmakuMaskInfo: VideoPlayerDanmakuMaskInfo?
     static func == (lhs: VideoDetailDanmakuOverlaySnapshot, rhs: VideoDetailDanmakuOverlaySnapshot) -> Bool {
         lhs.itemsRevision == rhs.itemsRevision && lhs.isPlaying == rhs.isPlaying && lhs.playbackRate == rhs.playbackRate
             && lhs.isEnabled == rhs.isEnabled && lhs.hasPresentedPlayback == rhs.hasPresentedPlayback
             && lhs.isLoadShedding == rhs.isLoadShedding && lhs.isPictureInPictureActive == rhs.isPictureInPictureActive
-            && lhs.settings == rhs.settings
+            && lhs.settings == rhs.settings && lhs.danmakuMaskInfo == rhs.danmakuMaskInfo
     }
 }
 
@@ -118,6 +121,7 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
         updateSnapshot {
             $0.isEnabled = renderSnapshot.isDanmakuEnabled
             $0.settings = renderSnapshot.effectiveSettings
+            $0.danmakuMaskInfo = renderSnapshot.dmMaskInfo
             $0.isPlaying = playerViewModel.isPlaying
             $0.playbackRate = playerViewModel.playbackRate.rawValue
             $0.hasPresentedPlayback = Self.canRenderDanmaku(for: playerViewModel)
@@ -144,6 +148,7 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
             $0.isPlaying = false
             $0.hasPresentedPlayback = false
             $0.isLoadShedding = false
+            $0.danmakuMaskInfo = nil
         }
     }
     func updateSnapshot(_ transform: (inout VideoDetailDanmakuOverlaySnapshot) -> Void) {
@@ -203,6 +208,7 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
             self.updateSnapshot {
                 $0.isEnabled = renderSnapshot.isDanmakuEnabled
                 $0.settings = renderSnapshot.effectiveSettings
+                $0.danmakuMaskInfo = renderSnapshot.dmMaskInfo
             }
             let becameVisible = !wasVisible && self.isEffectivelyVisible
             let revisionChanged = self.sourceItemsRevision != renderSnapshot.itemsRevision
@@ -325,7 +331,8 @@ private struct VideoDetailDanmakuOverlayBody: View {
             bottomInset: (usesLandscapePlaybackChrome ? 84 : 54) + max(0, additionalBottomInset),
             isLayoutTransitioning: isLayoutTransitioning, playbackClock: clock, onPlaybackTime: onPlaybackTime,
             clockMode: .avPlayer, syncPlayer: playerViewModel.danmakuSyncPlayer, logicalCanvasSize: logicalCanvasSize,
-            videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: true
+            videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: true,
+            danmakuMaskInfo: stressOverlay == nil ? snapshot.danmakuMaskInfo : nil
         ).frame(maxWidth: .infinity, maxHeight: .infinity).clipped().onAppear {
             state.setUsesLandscapePlaybackChrome(usesLandscapePlaybackChrome)
             PlaybackHitchMonitor.shared.updateDanmakuContext(itemCount: snapshot.items.count, isEnabled: visible)
@@ -483,6 +490,14 @@ struct DanmakuSettingsUnifiedContent: View {
                     danmakuDivider(style: style)
                     Toggle("海量弹幕（轨道满时仍显示）", isOn: kitBinding(\.allowsDanmakuOverlap)).padding(.horizontal, 14).padding(
                         .vertical, 11)
+                    danmakuDivider(style: style)
+                    Toggle("智能防挡人像", isOn: kitBinding(\.enablesSmartMask)).accessibilityIdentifier(
+                        "ui.danmakuKit.settings.smartMask"
+                    ).padding(.horizontal, 14).padding(.vertical, 11)
+                    danmakuDivider(style: style)
+                    Toggle("合并重复弹幕", isOn: kitBinding(\.mergesDuplicateDanmaku)).accessibilityIdentifier(
+                        "ui.danmakuKit.settings.mergeDuplicates"
+                    ).padding(.horizontal, 14).padding(.vertical, 11)
                 }
             }
             danmakuCard(style: style) {
@@ -587,7 +602,9 @@ struct DanmakuSettingsUnifiedContent: View {
                     if kit.enablesFloating {
                         Text("前方高能！这段太帅了 🔥").font(.system(size: fontSize, weight: weight)).foregroundStyle(
                             .white.opacity(kit.opacity))
-                        Text("2333333 梦回开篇").font(.system(size: fontSize, weight: weight)).foregroundStyle(
+                        Text(kit.mergesDuplicateDanmaku ? "2333333 梦回开篇 ×6" : "2333333 梦回开篇").font(
+                            .system(size: fontSize, weight: weight)
+                        ).foregroundStyle(
                             (kit.blocksColorful ? Color.white : Color(red: 1.0, green: 0.84, blue: 0.04)).opacity(
                                 kit.opacity)
                         ).padding(.leading, 44)
