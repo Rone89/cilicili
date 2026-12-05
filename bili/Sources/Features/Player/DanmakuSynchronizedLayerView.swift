@@ -320,6 +320,10 @@ enum DanmakuSharedTextGlyphCache {
     }
 }
 
+private final class DanmakuVSyncRateVoteProxy: NSObject {
+    @objc func handleVSyncRateVote(_: CADisplayLink) {}
+}
+
 @MainActor final class DanmakuSynchronizedLayerView: UIView {
     private enum DanmakuSyncMode: Equatable { case scroll, top, bottom }
     private enum ItemSchedulingOutcome { case placed, skipped, busy }
@@ -359,12 +363,15 @@ enum DanmakuSharedTextGlyphCache {
     private static let maximumUrgentSyncRasterizationsPerTick = 2
     private static let maximumUrgentPassDuration: CFTimeInterval = 0.0035
     private static let maximumUrgentBackfillPrewarmCount = 56
-    private static let maximumPrewarmWindowItemsFloor = 96
-    private static let maximumPrewarmWindowItemsCeiling = 140
+    private static let maximumPrewarmWindowItemsFloor = 64
+    private static let maximumPrewarmWindowItemsCeiling = 80
     private static let minimumRollingStartInterval: Double = 0.01
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
     private static let playerClockDriftDeadband: Double = 0.20
+    private static let playerClockSlewReleaseThreshold: Double = 0.03
+    private static let playerClockMaxSlewFraction: Double = 0.04
+    private static let playerClockMinSlewFraction: Double = 0.015
     private static let recycleGrace: Double = 0.2
     private static let lateEntryGrace: Double = 3
     private static let maximumPooledLayers = 96
@@ -400,7 +407,11 @@ enum DanmakuSharedTextGlyphCache {
     private var playerAnchorHostTime: CFTimeInterval = 0
     private var playerClockIsPlaying = false
     private var playerClockRate: Double = 1
+    private var playerClockEffectiveRate: Double = 1
     private var hasPlayerTimeAnchor = false
+    private var vsyncRateVoteLink: CADisplayLink?
+    private var isAppInBackground = false
+    private var lastAppliedEffectiveLoadShedding = false
     private var standaloneClockLayer: CALayer?
     private var standaloneSchedulerTimer: Timer?
     private var standaloneAnchorLogicalTime: Double = 0
@@ -437,7 +448,7 @@ enum DanmakuSharedTextGlyphCache {
     private var pacingContinuationTask: Task<Void, Never>?
     private var isTransitioning = false
     private(set) var isLoadSheddingValue = false
-    private let textCache = DanmakuBoundedGlyphCache(totalCostLimit: 64 * 1024 * 1024, countLimit: 640)
+    private let textCache = DanmakuBoundedGlyphCache(totalCostLimit: 72 * 1024 * 1024, countLimit: 640)
     private var activeTimelineLayer: CALayer? { playerClockLayer ?? standaloneClockLayer }
     var cachedEmoteImageProvider: (URL) -> UIImage? = { BiliEmoteImageStore.shared.cachedImage(for: $0) }
     var loadEmoteImageHandler: (URL) async -> UIImage? = { await BiliEmoteImageStore.shared.image(for: $0) }
@@ -448,6 +459,11 @@ enum DanmakuSharedTextGlyphCache {
     private(set) var debugPlayerClockReanchorCount = 0
     var debugPlayerClockSnapshotProvider: (() -> (mediaTime: Double, isAdvancing: Bool, rate: Double))?
     var debugDisplayMaximumFPSOverride: Int?
+    var debugIsVSyncRateVoterActive: Bool { vsyncRateVoteLink.map { !$0.isPaused } ?? false }
+    var debugVSyncRateVoterFrameRateRange: CAFrameRateRange? { vsyncRateVoteLink?.preferredFrameRateRange }
+    var debugFirstStaticAnimationFrameRateRange: CAFrameRateRange? {
+        activeEntries.lazy.compactMap { $0.layer.animation(forKey: "danmaku.sync.visibility")?.preferredFrameRateRange }.first
+    }
     var debugIsSmartMaskApplied: Bool { containerLayer?.mask != nil }
     var debugContainerLayerForMaskTest: CALayer? { containerLayer }
     var debugSmartMaskOuterBarCount: Int { maskOuterBars.count }
@@ -566,10 +582,12 @@ enum DanmakuSharedTextGlyphCache {
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.isAppInBackground = true
                 self?.textCache.removeAllObjects()
                 self?.layerPool.removeAll(keepingCapacity: false)
                 self?.maskLoader.clearCache()
                 self?.updateSmartMaskActivity()
+                self?.updateVSyncRateVoterState()
             }
         }
         foregroundObserver = NotificationCenter.default.addObserver(
@@ -593,6 +611,7 @@ enum DanmakuSharedTextGlyphCache {
             syncSmartMaskConfiguration()
             updateSmartMaskActivity()
         }
+        updateVSyncRateVoterState()
     }
     private var resolvedDisplayScale: CGFloat {
         if let scale = window?.windowScene?.screen.scale, scale > 0 { return scale }
@@ -634,6 +653,9 @@ enum DanmakuSharedTextGlyphCache {
         self.lastAppliedMaxVisibleCount = nextMaxVisibleCount
         self.lastAppliedFilterPolicy = nextFilterPolicy
         self.lastAppliedMergeDuplicates = nextMergeDuplicates
+        let previousEffectiveLoadShedding = lastAppliedEffectiveLoadShedding
+        let nextEffectiveLoadShedding = isEffectiveLoadShedding(for: configuration)
+        lastAppliedEffectiveLoadShedding = nextEffectiveLoadShedding
         isLoadSheddingValue = configuration.isLoadShedding
         let parameters = resolveLayoutParameters(for: configuration)
         let parametersChanged = parameters != previousParameters
@@ -651,6 +673,7 @@ enum DanmakuSharedTextGlyphCache {
             restartSchedulingAtPlaybackTime()
             updateRenderingActivity()
             updateSmartMaskActivity()
+            updateVSyncRateVoterState()
             return }
         let didStandaloneTimeJump = syncStandaloneClock(
             currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
@@ -723,9 +746,15 @@ enum DanmakuSharedTextGlyphCache {
                     configuration: configuration)
             }
         } else if activeTimelineLayer == nil { updateRenderingActivity() }
+        if previousEffectiveLoadShedding != nextEffectiveLoadShedding, !activeEntries.isEmpty,
+            isRenderingActive, activeTimelineLayer != nil
+        {
+            refreshActiveAnimationFrameRateRanges(for: configuration)
+        }
         updateRenderingActivity()
         syncSmartMaskConfiguration()
         updateSmartMaskActivity()
+        updateVSyncRateVoterState()
     }
     private func pruneExpiredHistoryIfNeeded(currentTime: Double) {
         guard rawSortedItems.count > 400, currentTime > 25 else { return }
@@ -926,6 +955,7 @@ enum DanmakuSharedTextGlyphCache {
             syncSmartMaskConfiguration()
             updateSmartMaskActivity()
         }
+        updateVSyncRateVoterState()
     }
     func setLayoutTransitioning(_ transitioning: Bool) {
         guard isTransitioning != transitioning else { return }
@@ -1031,6 +1061,7 @@ enum DanmakuSharedTextGlyphCache {
             installStandaloneClockLayerIfNeeded()
             if standaloneClockLayer != nil { addStandaloneSchedulerIfNeeded() }
         }
+        updateVSyncRateVoterState()
     }
     private func teardownRendering() {
         pacingContinuationTask?.cancel()
@@ -1040,6 +1071,7 @@ enum DanmakuSharedTextGlyphCache {
         for task in activePrewarmTasks.values { task.cancel() }
         activePrewarmTasks.removeAll()
         inFlightPrewarmKeys.removeAll()
+        teardownVSyncRateVoter()
         teardownPlayerClockLayer()
         teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
@@ -1126,6 +1158,7 @@ enum DanmakuSharedTextGlyphCache {
             standalonePlaybackRate = sanitizedRate
             hasStandaloneTimeAnchor = true
             applyStandaloneClockLayerTiming()
+            updateVSyncRateVoterState()
             return false
         }
         let previousLogical = currentStandaloneLogicalTime(at: nowHost)
@@ -1144,6 +1177,7 @@ enum DanmakuSharedTextGlyphCache {
             standaloneIsPlaying = isPlaying
             standalonePlaybackRate = sanitizedRate
             applyStandaloneClockLayerTiming()
+            updateVSyncRateVoterState()
         }
         return isDiscontinuousJump
     }
@@ -1221,7 +1255,13 @@ enum DanmakuSharedTextGlyphCache {
     private func currentPlayerLogicalTime(at hostTime: CFTimeInterval) -> Double {
         guard hasPlayerTimeAnchor else { return resolvedPlayerSnapshot().mediaTime }
         guard playerClockIsPlaying else { return max(0, playerAnchorLogicalTime) }
-        return max(0, playerAnchorLogicalTime + max(0, hostTime - playerAnchorHostTime) * playerClockRate)
+        return max(0, playerAnchorLogicalTime + max(0, hostTime - playerAnchorHostTime) * playerClockEffectiveRate)
+    }
+    private static func slewedClockRate(baseRate: Double, drift: Double) -> Double {
+        let clampedBase = max(0.1, baseRate)
+        let fraction = min(playerClockMaxSlewFraction, max(playerClockMinSlewFraction, abs(drift) * 0.08))
+        let factor = drift >= 0 ? (1.0 + fraction) : (1.0 - fraction)
+        return max(0.1, clampedBase * factor)
     }
     @discardableResult
     private func syncPlayerClock(explicitMediaTime: Double? = nil, forceReanchor: Bool = false) -> Bool {
@@ -1235,10 +1275,12 @@ enum DanmakuSharedTextGlyphCache {
             playerAnchorHostTime = nowHost
             playerClockIsPlaying = snapshot.isAdvancing
             playerClockRate = snapshot.rate
+            playerClockEffectiveRate = snapshot.rate
             hasPlayerTimeAnchor = true
             applyMonotonicClockTiming(
                 to: clockLayer, logicalNow: mediaTime, isPlaying: snapshot.isAdvancing, rate: snapshot.rate,
                 hostNow: nowHost)
+            updateVSyncRateVoterState()
             return false
         }
         let previousLogical = currentPlayerLogicalTime(at: nowHost)
@@ -1246,25 +1288,48 @@ enum DanmakuSharedTextGlyphCache {
         let rateChanged = snapshot.isAdvancing && abs(playerClockRate - snapshot.rate) > 0.001
         let drift = mediaTime - previousLogical
         let isDiscontinuousJump = hasDiscontinuousTimeJump(from: previousLogical, to: mediaTime)
+        let isCurrentlySlewing = snapshot.isAdvancing && abs(playerClockEffectiveRate - snapshot.rate) > 0.0005
+        let slewReachedTarget = isCurrentlySlewing && (
+            (playerClockEffectiveRate > snapshot.rate && drift <= Self.playerClockSlewReleaseThreshold)
+                || (playerClockEffectiveRate < snapshot.rate && drift >= -Self.playerClockSlewReleaseThreshold))
         if !forceReanchor && !isDiscontinuousJump && !playingChanged && !rateChanged {
-            if snapshot.isAdvancing && abs(drift) <= Self.playerClockDriftDeadband { return false }
-            if !snapshot.isAdvancing && abs(drift) <= 0.02 { return false }
+            if snapshot.isAdvancing {
+                if !isCurrentlySlewing && abs(drift) <= Self.playerClockDriftDeadband { return false }
+                if isCurrentlySlewing && !slewReachedTarget {
+                    let targetRate = Self.slewedClockRate(baseRate: snapshot.rate, drift: drift)
+                    if abs(targetRate - playerClockEffectiveRate) < 0.004 { return false }
+                }
+            } else if abs(drift) <= 0.02 {
+                return false
+            }
         }
         let nextLogical: Double
-        if isDiscontinuousJump || forceReanchor || !snapshot.isAdvancing || abs(drift) > Self.playerClockDriftDeadband {
+        let nextEffectiveRate: Double
+        if isDiscontinuousJump || forceReanchor || !snapshot.isAdvancing {
             nextLogical = mediaTime
+            nextEffectiveRate = snapshot.rate
+        } else if abs(drift) > Self.playerClockDriftDeadband
+            || (isCurrentlySlewing && !slewReachedTarget && abs(drift) > Self.playerClockSlewReleaseThreshold)
+        {
+            nextLogical = previousLogical
+            nextEffectiveRate = Self.slewedClockRate(baseRate: snapshot.rate, drift: drift)
         } else {
-            nextLogical = abs(drift) <= 0.08 ? previousLogical : mediaTime
+            nextLogical = (playingChanged || rateChanged)
+                ? (abs(drift) <= 0.08 ? previousLogical : mediaTime)
+                : previousLogical
+            nextEffectiveRate = snapshot.rate
         }
         playerAnchorLogicalTime = nextLogical
         playerAnchorHostTime = nowHost
         playerClockIsPlaying = snapshot.isAdvancing
         playerClockRate = snapshot.rate
+        playerClockEffectiveRate = nextEffectiveRate
         debugPlayerClockReanchorCount &+= 1
         applyMonotonicClockTiming(
-            to: clockLayer, logicalNow: nextLogical, isPlaying: snapshot.isAdvancing, rate: snapshot.rate,
+            to: clockLayer, logicalNow: nextLogical, isPlaying: snapshot.isAdvancing, rate: nextEffectiveRate,
             hostNow: nowHost)
         updateSmartMaskActivity()
+        updateVSyncRateVoterState()
         return isDiscontinuousJump
     }
     private func handlePlayerMotionStateChanged() {
@@ -1274,10 +1339,15 @@ enum DanmakuSharedTextGlyphCache {
         }
     }
     private func handleWillEnterForeground() {
-        guard isRenderingActive else { return }
+        isAppInBackground = false
+        guard isRenderingActive else {
+            updateVSyncRateVoterState()
+            return
+        }
         if clockMode == .avPlayer, playerClockLayer != nil {
             _ = syncPlayerClock(forceReanchor: true)
         }
+        updateVSyncRateVoterState()
     }
     private func addStandaloneSchedulerIfNeeded() {
         guard standaloneSchedulerTimer == nil else { return }
@@ -1320,6 +1390,7 @@ enum DanmakuSharedTextGlyphCache {
         attachedPlayerItem = nil
         hasPlayerTimeAnchor = false
         playerClockIsPlaying = false
+        playerClockEffectiveRate = 1
         playerClockLayer?.removeFromSuperlayer()
         playerClockLayer = nil
         if standaloneClockLayer == nil { containerLayer = nil }
@@ -1403,6 +1474,7 @@ enum DanmakuSharedTextGlyphCache {
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         updateSmartMaskActivity()
+        updateVSyncRateVoterState()
     }
     private func positionCursor(at now: Double) { cursor = lowerBound(of: now - Self.schedulingLookAhead) }
     private func scheduleItems(
@@ -1505,6 +1577,7 @@ enum DanmakuSharedTextGlyphCache {
             after: horizon, through: currentTime + Self.prewarmLookAhead,
             currentTime: currentTime, configuration: configuration, maximumActiveCount: maximumActiveCount)
         updateSmartMaskActivity()
+        updateVSyncRateVoterState()
     }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
@@ -1678,7 +1751,71 @@ enum DanmakuSharedTextGlyphCache {
         case .top, .bottom:
             let staticX = alignedStaticCenterX(bulletWidth: bulletSize.width, contentFrame: parameters.contentFrame)
             layer.position = CGPoint(x: staticX, y: track.y)
+            let existing = layer.animation(forKey: "danmaku.sync.visibility") as? CAKeyframeAnimation
+            if existing?.preferredFrameRateRange != frameRateRanges.staticAnchored {
+                let visibility = CAKeyframeAnimation(keyPath: "opacity")
+                visibility.values = [0, 1, 1, 0]
+                visibility.keyTimes = [0, 0.001, 0.999, 1]
+                visibility.calculationMode = .linear
+                configureAnimation(
+                    visibility, beginTime: startTime, duration: duration, timingFunction: nil,
+                    frameRateRange: frameRateRanges.staticAnchored)
+                layer.add(visibility, forKey: "danmaku.sync.visibility")
+            }
         }
+    }
+    private func isEffectiveLoadShedding(for configuration: DanmakuOverlayConfiguration) -> Bool {
+        configuration.isLoadShedding && configuration.playbackRate <= 1.15
+    }
+    private var shouldRunHighRefreshVSyncVoter: Bool {
+        guard isRenderingActive, !isAppInBackground, let configuration else { return false }
+        let isAdvancing = (clockMode == .avPlayer) ? playerClockIsPlaying : standaloneIsPlaying
+        guard isAdvancing else { return false }
+        guard activeEntries.contains(where: { $0.mode == .scroll }) else { return false }
+        let environment = PlaybackEnvironment.current
+        guard !environment.isLowPowerModeEnabled, !environment.isThermallyConstrained else { return false }
+        guard !isEffectiveLoadShedding(for: configuration) else { return false }
+        let displayMax = debugDisplayMaximumFPSOverride ?? window?.windowScene?.screen.maximumFramesPerSecond ?? 60
+        return displayMax >= 90
+    }
+    private func updateVSyncRateVoterState() {
+        if shouldRunHighRefreshVSyncVoter {
+            let displayMax = debugDisplayMaximumFPSOverride ?? window?.windowScene?.screen.maximumFramesPerSecond ?? 60
+            let targetFPS = Float(min(max(displayMax, 60), 120))
+            let range = CAFrameRateRange(minimum: targetFPS, maximum: targetFPS, preferred: targetFPS)
+            if let existing = vsyncRateVoteLink {
+                if existing.preferredFrameRateRange != range { existing.preferredFrameRateRange = range }
+                if existing.isPaused { existing.isPaused = false }
+            } else {
+                let link = CADisplayLink(
+                    target: DanmakuVSyncRateVoteProxy(),
+                    selector: #selector(DanmakuVSyncRateVoteProxy.handleVSyncRateVote(_:)))
+                link.preferredFrameRateRange = range
+                link.add(to: .main, forMode: .common)
+                vsyncRateVoteLink = link
+            }
+        } else if vsyncRateVoteLink?.isPaused == false {
+            vsyncRateVoteLink?.isPaused = true
+        }
+    }
+    private func teardownVSyncRateVoter() {
+        vsyncRateVoteLink?.invalidate()
+        vsyncRateVoteLink = nil
+    }
+    private func refreshActiveAnimationFrameRateRanges(for configuration: DanmakuOverlayConfiguration) {
+        guard !activeEntries.isEmpty else { return }
+        let frameRateRanges = resolvedFrameRateRanges(for: configuration)
+        let parameters = layoutParameters ?? resolveLayoutParameters(for: configuration)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for entry in activeEntries {
+            let duration = max(0.001, entry.endTime - entry.startTime)
+            remapAnimations(
+                on: entry.layer, bulletSize: entry.size, mode: entry.mode, lane: entry.lane,
+                parameters: parameters, frameRateRanges: frameRateRanges, startTime: entry.startTime,
+                duration: duration)
+        }
+        CATransaction.commit()
     }
     private func resolvedFrameRateRanges(for configuration: DanmakuOverlayConfiguration)
         -> (scrolling: CAFrameRateRange, staticAnchored: CAFrameRateRange)
@@ -1686,15 +1823,16 @@ enum DanmakuSharedTextGlyphCache {
         let environment = PlaybackEnvironment.current
         let displayMax = debugDisplayMaximumFPSOverride ?? window?.windowScene?.screen.maximumFramesPerSecond ?? 60
         let isCompactInlineViewport = viewportWidth <= 500 && bounds.height > 0 && bounds.height <= 360
+        let effectiveLoadShedding = isEffectiveLoadShedding(for: configuration)
         let scrolling = DanmakuFrameRatePolicy.scrollingFrameRateRange(
             displayMaximum: displayMax,
-            isLoadShedding: configuration.isLoadShedding,
+            isLoadShedding: effectiveLoadShedding,
             isLowPowerMode: environment.isLowPowerModeEnabled,
             isThermallyConstrained: environment.isThermallyConstrained,
             isCompactInlineViewport: isCompactInlineViewport)
         let staticAnchored = DanmakuFrameRatePolicy.staticFrameRateRange(
             displayMaximum: displayMax,
-            isLoadShedding: configuration.isLoadShedding,
+            isLoadShedding: effectiveLoadShedding,
             isLowPowerMode: environment.isLowPowerModeEnabled,
             isThermallyConstrained: environment.isThermallyConstrained)
         return (scrolling, staticAnchored)
@@ -1731,6 +1869,7 @@ enum DanmakuSharedTextGlyphCache {
         if writeIndex < activeEntries.count {
             activeEntries.removeSubrange(writeIndex...)
             updateSmartMaskActivity()
+            updateVSyncRateVoterState()
         }
     }
     private func recycleAllActiveLayers() {
@@ -1745,6 +1884,7 @@ enum DanmakuSharedTextGlyphCache {
         lastRemappedParameters = nil
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, layoutParameters?.scrollLaneCount ?? 14))
         updateSmartMaskActivity()
+        updateVSyncRateVoterState()
     }
     private func recycleLayer(_ layer: DanmakuSyncBulletLayer) {
         layer.prepareForReuse(detachFromSuperlayer: true)
@@ -1821,6 +1961,7 @@ enum DanmakuSharedTextGlyphCache {
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         updateSmartMaskActivity()
+        updateVSyncRateVoterState()
     }
     // MARK: - Smart Person Mask (Cloud 15Hz / On-Device Vision 10Hz)
     private func syncSmartMaskConfiguration() {
@@ -1843,7 +1984,7 @@ enum DanmakuSharedTextGlyphCache {
         guard !activeEntries.isEmpty else { return .disabled }
         let environment = PlaybackEnvironment.current
         guard !environment.isThermallyConstrained, !environment.isLowPowerModeEnabled else { return .disabled }
-        let isSeekingOrBufferingLoadShedding = configuration.isLoadShedding && configuration.playbackRate <= 1.15
+        let isSeekingOrBufferingLoadShedding = isEffectiveLoadShedding(for: configuration)
         if configuration.danmakuMaskInfo?.normalizedURL != nil, !maskLoader.hasFailedPermanently {
             return .cloud
         }
@@ -1977,10 +2118,10 @@ enum DanmakuSharedTextGlyphCache {
             bitmap = newBitmap
         }
 
-        let displayScale = resolvedDisplayScale
-        host.contentsScale = displayScale
-        shape.contentsScale = displayScale
-        bitmap.contentsScale = displayScale
+        let maskContentsScale: CGFloat = 1
+        host.contentsScale = maskContentsScale
+        shape.contentsScale = maskContentsScale
+        bitmap.contentsScale = maskContentsScale
 
         let pictureRect = DanmakuVideoViewport.aspectFit(in: bounds, aspectRatio: configuration?.videoAspectRatio)
         CATransaction.begin()
@@ -2060,6 +2201,7 @@ enum DanmakuSharedTextGlyphCache {
             positionCursor(at: now)
             scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         }
+        updateVSyncRateVoterState()
     }
     private func rebuildAllocatorIfNeeded(parameters: SyncLayoutParameters) {
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))
@@ -2265,7 +2407,7 @@ enum DanmakuSharedTextGlyphCache {
             width: width, settings: settings, rate: configuration.playbackRate,
             loadShedding: configuration.isLoadShedding)
         let prewarmWindowBudget = min(
-            max(resolvedMaxActive + 48, Self.maximumPrewarmWindowItemsFloor),
+            max(resolvedMaxActive + 24, Self.maximumPrewarmWindowItemsFloor),
             Self.maximumPrewarmWindowItemsCeiling)
         var upcomingAccountedCount = 0
         var scanIndex = max(cursor, lowerBound(of: max(0, resolvedCurrentTime)))
@@ -2274,9 +2416,7 @@ enum DanmakuSharedTextGlyphCache {
         {
             let upcomingItem = sortedItems[scanIndex]
             scanIndex += 1
-            if !materializedAheadIds.contains(upcomingItem.id),
-                DanmakuRenderPolicy.supports(upcomingItem, settings: settings)
-            {
+            if DanmakuRenderPolicy.supports(upcomingItem, settings: settings) {
                 upcomingAccountedCount += 1
             }
         }

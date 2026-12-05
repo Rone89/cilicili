@@ -494,17 +494,13 @@ enum DanmakuFrameRatePolicy {
         displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool,
         isCompactInlineViewport: Bool = false
     ) -> CAFrameRateRange {
+        _ = isCompactInlineViewport
         let basePreferred = preferredFramesPerSecond(
             displayMaximum: displayMaximum, isLoadShedding: isLoadShedding,
             isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained)
         if isLoadShedding || isLowPowerMode || isThermallyConstrained {
             let capped = Float(min(basePreferred, 30))
             return CAFrameRateRange(minimum: capped, maximum: capped, preferred: capped)
-        }
-        if isCompactInlineViewport {
-            let compactPreferred = Float(min(basePreferred, 60))
-            return CAFrameRateRange(
-                minimum: min(compactPreferred, 60), maximum: compactPreferred, preferred: compactPreferred)
         }
         let preferred = Float(basePreferred)
         let minimum: Float = preferred >= 120 ? 120 : min(preferred, 60)
@@ -513,10 +509,15 @@ enum DanmakuFrameRatePolicy {
     static func staticFrameRateRange(
         displayMaximum: Int, isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
     ) -> CAFrameRateRange {
-        let preferred = Float(min(preferredFramesPerSecond(
+        let basePreferred = preferredFramesPerSecond(
             displayMaximum: displayMaximum, isLoadShedding: isLoadShedding,
-            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained), 60))
-        return CAFrameRateRange(minimum: min(preferred, 30), maximum: preferred, preferred: preferred)
+            isLowPowerMode: isLowPowerMode, isThermallyConstrained: isThermallyConstrained)
+        if isLoadShedding || isLowPowerMode || isThermallyConstrained {
+            let capped = Float(min(basePreferred, 30))
+            return CAFrameRateRange(minimum: capped, maximum: capped, preferred: capped)
+        }
+        let preferred = Float(basePreferred)
+        return CAFrameRateRange(minimum: min(preferred, 60), maximum: preferred, preferred: preferred)
     }
 }
 

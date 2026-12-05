@@ -168,7 +168,7 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
             && !playerViewModel.isPictureInPictureActive
     }
     static func loadSheddingState(for playerViewModel: PlayerStateViewModel) -> Bool {
-        playerViewModel.isUserSeeking || playerViewModel.isBuffering || playerViewModel.playbackRate.rawValue > 1.15
+        playerViewModel.isUserSeeking || playerViewModel.isBuffering
     }
     private func binarySearchIndex(strict: Bool, time: TimeInterval) -> Int {
         var lower = 0

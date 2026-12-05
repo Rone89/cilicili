@@ -7191,3 +7191,18 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 430，共享 `Xcode-27` 缓存）**：新增 [testIncrementalTailMergeMatchesFullDuplicateMergeExactly](biliTests/DanmakuSmartMaskAndMergeTests.swift) 与 [testPortraitHighBusyBacklogStillPrewarmsImminentFutureLanesAndPreservesHorizonOnWindowSlide](biliTests/DanmakuSynchronizedLayerTests.swift)，运行 `DanmakuSynchronizedLayerTests`（50/50）、`DanmakuSmartMaskAndMergeTests`（11/11）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **67/67 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机 Release 构建（Build 431）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 431`，包 SHA-256 `752e742aa16efee48f0c08f8a2fc85396a070597dbbd4602853201a39d981ee6`）；因 `RCe2027` 当前处于休眠/离线状态（`CoreDeviceError 4016`）未能推送安装，唤醒后执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 即可免重编安装。
 - **待真机验收**：唤醒 `RCe2027` 安装 Build 431 后，分别在横屏与竖屏 1080P+ 下复测 `BV1GJ411x7h7` 3 分钟稳定性巡检。
+
+## 2026-12-05 消除横屏/倍速/小窗滚动弹幕抽搐：零提交 120Hz VRR 投票、平滑时钟纠偏与预热上限对齐（Build 435）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `1012d456`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (434)`，Release 产物版本 `2.0.1 (435)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **问题定位**：
+  1. **平时观看缺少零提交 120Hz VRR 投票**：巡检模式靠诊断 `CADisplayLink` 稳住了 120Hz，普通观看全屏仅靠 `CABasicAnimation.preferredFrameRateRange` 面对 `AVPlayerLayer` 视频直通仍会被系统 VRR 降档/抢拍，且静态弹幕（`30...60Hz`）与滚屏弹幕（`120...120Hz`）范围无交集。
+  2. **倍速与小窗主动降档**：`loadSheddingState(for:)` 对 `> 1.15x` 倍速触发降载，将弹幕帧率砍到 `30Hz`；`scrollingFrameRateRange` 对竖屏小窗限制 `60Hz`。
+  3. **时钟硬跳变与遮罩 GPU 带宽**：`±200ms` 漂移超限时直接硬改 `beginTime`；智能防挡遮罩按 `@3x` 渲染放大 GPU 离屏带宽。此外修正 Build 431 预热上限 `140` 导致超长弹幕 `771KB/条` 超过 `64MB` LRU 自驱逐的问题。
+- **已实现**：
+  1. **解除倍速 30Hz 与竖屏小窗 60Hz 降档（[VideoDetailDanmakuOverlayAndSettings.swift](bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift)、[DanmakuOverlayView.swift](bili/Sources/Features/Player/DanmakuOverlayView.swift)）**：`loadSheddingState` 仅保留 Seek 与缓冲；`scrollingFrameRateRange` 解除小窗 60Hz 封顶，`staticFrameRateRange` 调整为 `60...120Hz`（降载/受限为 `30Hz`）。
+  2. **零提交按需 120Hz VRR 投票 + 平滑时钟速率纠偏 + 1x 防挡遮罩 + 72MB/80 条预热对齐（[DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift)）**：新增无子图层、空回调的 `DanmakuVSyncRateVoteProxy` `CADisplayLink`（仅 120Hz 屏播放态有滚动弹幕且非暂停/空屏/降载/温控时激活）；中度时钟漂移改用 `±1.5%–4%` 速率微调零位置跳变收敛；降载切换实时刷新在屏动画帧率范围；智能防挡遮罩 `contentsScale` 降为 `1`；实例 `textCache` 扩至 `72MB` 并对齐预热窗口上限 `64...80` 条。
+- **已验证（本地模拟器与 Release 构建）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 434，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：更新帧率策略、平滑纠偏与 VRR 投票断言并消除滑窗批次数竞态，运行 `DanmakuSynchronizedLayerTests`（50/50）、`DanmakuSmartMaskAndMergeTests`（11/11）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **67/67 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机 Release 构建（Build 435）**：`./scripts/install_device.sh` 编译通过（`** BUILD SUCCEEDED **`）且签名校验通过（`SHA-256: 6a3c7ddce58999cb13a674ec76e4b22a9ae927727ed2ce2da08123805e5195c0`）；推送阶段因设备连接中断（`CoreDeviceError 3002` / `IXRemoteErrorDomain error 6`）未完成安装，连接唤醒后可执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 免重编安装。
+- **待真机验收**：唤醒连接 `RCe2027` 安装 Build 435 后，对比验证横屏 1x 普通观看、竖屏小窗、1.5x/2x 倍速以及开启/关闭「智能防挡人像」下的滚动顺滑度与温控表现。

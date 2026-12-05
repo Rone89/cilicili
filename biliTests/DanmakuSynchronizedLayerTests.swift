@@ -921,17 +921,27 @@ import XCTest
         XCTAssertEqual(scroll120.minimum, 120)
         XCTAssertEqual(scroll120.preferred, 120)
         XCTAssertEqual(scroll120.maximum, 120)
-        let scrollCompact60 = DanmakuFrameRatePolicy.scrollingFrameRateRange(
+        let scrollCompact = DanmakuFrameRatePolicy.scrollingFrameRateRange(
             displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false,
             isCompactInlineViewport: true)
-        XCTAssertEqual(scrollCompact60.minimum, 60)
-        XCTAssertEqual(scrollCompact60.preferred, 60)
-        XCTAssertEqual(scrollCompact60.maximum, 60)
+        XCTAssertEqual(scrollCompact.minimum, 120)
+        XCTAssertEqual(scrollCompact.preferred, 120)
+        XCTAssertEqual(scrollCompact.maximum, 120)
         let scrollLoadShed = DanmakuFrameRatePolicy.scrollingFrameRateRange(
             displayMaximum: 120, isLoadShedding: true, isLowPowerMode: false, isThermallyConstrained: false)
         XCTAssertEqual(scrollLoadShed.minimum, 30)
         XCTAssertEqual(scrollLoadShed.preferred, 30)
         XCTAssertEqual(scrollLoadShed.maximum, 30)
+        let static120 = DanmakuFrameRatePolicy.staticFrameRateRange(
+            displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false)
+        XCTAssertEqual(static120.minimum, 60)
+        XCTAssertEqual(static120.preferred, 120)
+        XCTAssertEqual(static120.maximum, 120)
+        let staticLoadShed = DanmakuFrameRatePolicy.staticFrameRateRange(
+            displayMaximum: 120, isLoadShedding: true, isLowPowerMode: false, isThermallyConstrained: false)
+        XCTAssertEqual(staticLoadShed.minimum, 30)
+        XCTAssertEqual(staticLoadShed.preferred, 30)
+        XCTAssertEqual(staticLoadShed.maximum, 30)
     }
     func testVideoViewportAspectFitScrollingCanvasAndFullscreenInsets() {
         let letterboxBounds = CGRect(x: 12, y: 24, width: 500, height: 900)
@@ -1368,11 +1378,21 @@ import XCTest
         view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
         XCTAssertEqual(clockLayer.speed, 2.0, accuracy: 0.001)
 
-        // 超过 200ms 死区的累计漂移（0.32s）：平滑重锚定但不清场重同步
+        // 超过 200ms 死区的累计漂移（0.32s）：平滑速率追赶（零位置跳变、不清场重同步）
         let reanchorBeforeDrift = view.debugPlayerClockReanchorCount
-        snapshot.mediaTime = view.debugResolvedPlaybackTime + 0.32
+        let logicalBeforeDrift = view.debugResolvedPlaybackTime
+        snapshot.mediaTime = logicalBeforeDrift + 0.32
         view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
         XCTAssertGreaterThan(view.debugPlayerClockReanchorCount, reanchorBeforeDrift)
+        XCTAssertEqual(view.debugResyncCount, resyncBaseline)
+        XCTAssertLessThan(abs(view.debugResolvedPlaybackTime - logicalBeforeDrift), 0.05, "中度漂移应平滑速率追赶，不得瞬间跳变位置")
+        XCTAssertGreaterThan(clockLayer.speed, 2.01)
+        XCTAssertLessThanOrEqual(clockLayer.speed, 2.10)
+
+        // 漂移收敛回到阈值内：平滑恢复 2.0x 原速
+        snapshot.mediaTime = view.debugResolvedPlaybackTime + 0.01
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertEqual(clockLayer.speed, 2.0, accuracy: 0.001)
         XCTAssertEqual(view.debugResyncCount, resyncBaseline)
 
         // 大跨度 Seek（+4.0s）：触发全量重同步
@@ -1387,8 +1407,9 @@ import XCTest
             window.isHidden = true
             window.rootViewController = nil
         }
+        var clockSnapshot = (mediaTime: 0.0, isAdvancing: true, rate: 1.0)
         view.debugDisplayMaximumFPSOverride = 120
-        view.debugPlayerClockSnapshotProvider = { (mediaTime: 0.0, isAdvancing: true, rate: 1.0) }
+        view.debugPlayerClockSnapshotProvider = { clockSnapshot }
 
         let scrollItem = DanmakuItem(id: "strict-120", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏严格高刷")
         view.apply(configuration: DanmakuOverlayConfiguration(
@@ -1400,33 +1421,78 @@ import XCTest
         XCTAssertEqual(
             view.debugFirstScrollAnimationFrameRateRange,
             CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
+        XCTAssertTrue(view.debugIsVSyncRateVoterActive, "横屏 1x 滚动弹幕飞行期间应激活零提交 VRR 投票器")
+        XCTAssertEqual(
+            view.debugVSyncRateVoterFrameRateRange,
+            CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
 
-        // 切至紧凑竖屏内联小窗（<=500x360）自动重映射为 60Hz
+        // 切至紧凑竖屏内联小窗（<=500x360）仍保持 120Hz 与 VRR 投票
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 220)
         view.layoutIfNeeded()
         XCTAssertEqual(
             view.debugFirstScrollAnimationFrameRateRange,
-            CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
+            CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
+        XCTAssertTrue(view.debugIsVSyncRateVoterActive)
 
-        // 切回横屏恢复严格 120Hz
+        // 切回横屏并开启 2.0x 倍速（即便旧调用方传入 isLoadShedding=true）仍保持 120Hz
         view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
         view.layoutIfNeeded()
+        clockSnapshot = (mediaTime: 0.5, isAdvancing: true, rate: 2.0)
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [scrollItem], itemsRevision: 1, currentTime: 0.5, isPlaying: true, playbackRate: 2.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: true,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
         XCTAssertEqual(
             view.debugFirstScrollAnimationFrameRateRange,
             CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
+        XCTAssertTrue(view.debugIsVSyncRateVoterActive)
 
-        // 降载模式新入场弹幕降为 30Hz
+        // 1.0x 真实降载模式（Seek/缓冲）：在屏与新入场弹幕降为 30Hz 且暂停 VRR 投票；退出降载后立即恢复 120Hz
+        clockSnapshot = (mediaTime: 15.0, isAdvancing: true, rate: 1.0)
         view.debugScheduleForTesting(at: 15.0)
         let loadShedItem = DanmakuItem(id: "shed-30", time: 15.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "降载弹幕")
         view.apply(configuration: DanmakuOverlayConfiguration(
             items: [scrollItem, loadShedItem], itemsRevision: 2, currentTime: 15.0, isPlaying: true, playbackRate: 1.0,
             isEnabled: true, hasPresentedPlayback: true, isLoadShedding: true,
             settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
-        view.debugPlayerClockSnapshotProvider = { (mediaTime: 15.0, isAdvancing: true, rate: 1.0) }
         view.debugScheduleForTesting(at: 15.0)
         XCTAssertEqual(
             view.debugFirstScrollAnimationFrameRateRange,
             CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30))
+        XCTAssertFalse(view.debugIsVSyncRateVoterActive)
+
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [scrollItem, loadShedItem], itemsRevision: 2, currentTime: 15.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        XCTAssertEqual(
+            view.debugFirstScrollAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
+        XCTAssertTrue(view.debugIsVSyncRateVoterActive)
+
+        // 暂停时停止 VRR 投票
+        clockSnapshot = (mediaTime: 15.0, isAdvancing: false, rate: 1.0)
+        view.synchronizePlaybackTime(15.0, force: false)
+        XCTAssertFalse(view.debugIsVSyncRateVoterActive)
+
+        // 推进至弹幕结束后空屏停止 VRR 投票
+        clockSnapshot = (mediaTime: 30.0, isAdvancing: true, rate: 1.0)
+        view.synchronizePlaybackTime(30.0, force: false)
+        view.debugScheduleForTesting(at: 30.0)
+        XCTAssertFalse(view.debugIsVSyncRateVoterActive)
+
+        // 仅顶部静止弹幕时使用 60...120Hz 范围且不激活滚动 VRR 投票器
+        let topStaticItem = DanmakuItem(id: "static-top", time: 35.2, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "顶部静止弹幕")
+        clockSnapshot = (mediaTime: 35.0, isAdvancing: true, rate: 1.0)
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [topStaticItem], itemsRevision: 3, currentTime: 35.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
+        view.debugScheduleForTesting(at: 35.0)
+        XCTAssertEqual(
+            view.debugFirstStaticAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120))
+        XCTAssertFalse(view.debugIsVSyncRateVoterActive)
     }
     func testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick() async throws {
         DanmakuSharedTextGlyphCache.removeAll()
@@ -1547,7 +1613,7 @@ import XCTest
         view.debugTickSchedulerForTesting(at: 1.8)
 
         let deadline = ContinuousClock.now + .seconds(2)
-        while !view.debugIsTextCached(for: futureLanes[0], settings: settings), ContinuousClock.now < deadline {
+        while !view.debugIsTextCached(for: futureLanes[14], settings: settings), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(25))
         }
         try await Task.sleep(for: .milliseconds(120))
@@ -1558,7 +1624,7 @@ import XCTest
         }
 
         // Simulate 16s sliding window shift appending tail far beyond prewarm horizon (t=32s)
-        let prewarmCountBeforeSlide = view.debugBackgroundPrewarmRasterizationCount
+        let dispatchedBatchesBeforeSlide = view.debugDispatchedPrewarmBatchCount
         let tail = (0..<20).map { idx in
             DanmakuItem(
                 id: "slide-tail-\(idx)", time: 32.0 + Double(idx) * 0.1, mode: 1, fontSize: 25,
@@ -1571,8 +1637,8 @@ import XCTest
             topInset: 0, bottomInset: 0, itemsAreSortedUnique: true))
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertEqual(
-            view.debugBackgroundPrewarmRasterizationCount, prewarmCountBeforeSlide,
-            "16 秒滑窗仅追加远端尾段时不应重置预热游标导致重复预热")
+            view.debugDispatchedPrewarmBatchCount, dispatchedBatchesBeforeSlide,
+            "16 秒滑窗仅追加远端尾段时不应重置预热游标导致重复派发预热")
     }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width
