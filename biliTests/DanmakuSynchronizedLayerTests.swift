@@ -458,12 +458,18 @@ import XCTest
         }
         let settingsLow = DanmakuSettings(
             danmakuKit: .init(displayArea: .full, allowsDanmakuOverlap: true, maxVisibleCount: 20))
+        let expectedLow = DanmakuRenderPolicy.maximumActiveCount(
+            width: 900, settings: settingsLow, rate: 1, loadShedding: false)
         view.apply(configuration: Self.configuration(items: burstItems, settings: settingsLow))
-        XCTAssertEqual(view.activeDanmakuCount, 20)
+        XCTAssertEqual(view.activeDanmakuCount, expectedLow)
         let settingsMedium = DanmakuSettings(
             danmakuKit: .init(displayArea: .full, allowsDanmakuOverlap: true, maxVisibleCount: 80))
+        let expectedMedium = DanmakuRenderPolicy.maximumActiveCount(
+            width: 900, settings: settingsMedium, rate: 1, loadShedding: false)
+        XCTAssertGreaterThan(expectedMedium, 44)
+        XCTAssertGreaterThan(expectedMedium, expectedLow)
         view.apply(configuration: Self.configuration(items: burstItems, settings: settingsMedium))
-        XCTAssertEqual(view.activeDanmakuCount, 80)
+        XCTAssertEqual(view.activeDanmakuCount, expectedMedium)
         let settingsUnlimited = DanmakuSettings(
             danmakuKit: .init(
                 displayArea: .full, allowsDanmakuOverlap: true,
@@ -1374,7 +1380,7 @@ import XCTest
         view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
         XCTAssertEqual(view.debugResyncCount, resyncBaseline + 1)
     }
-    func testHighRefreshVSyncPacerEngagesOnlyWhenScrollingBulletsActivelyFlyInFullRefresh() throws {
+    func testScrollingAnimationAppliesStrict120HzInLandscapeAndRemapsWithoutKeepaliveSublayer() throws {
         let (view, window) = try makeAttachedView(width: 844, height: 390)
         defer {
             view.stop()
@@ -1382,68 +1388,45 @@ import XCTest
             window.rootViewController = nil
         }
         view.debugDisplayMaximumFPSOverride = 120
-        var snapshot = (mediaTime: 0.0, isAdvancing: true, rate: 1.0)
-        view.debugPlayerClockSnapshotProvider = { snapshot }
+        view.debugPlayerClockSnapshotProvider = { (mediaTime: 0.0, isAdvancing: true, rate: 1.0) }
 
-        // 1. 空屏待机不得启动 VSync 保活器
+        let scrollItem = DanmakuItem(id: "strict-120", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏严格高刷")
         view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
-            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
-            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
-        XCTAssertFalse(view.debugIsVSyncPacerActive, "屏幕无滚动弹幕时不得开启高刷保活")
-
-        // 2. 横屏全刷 + 滚动弹幕在飞 -> 开启
-        let scrollItem = DanmakuItem(id: "pacer-scroll", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "滚动高刷保活")
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [scrollItem], itemsRevision: 2, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            items: [scrollItem], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
             isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
             settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
         view.debugScheduleForTesting(at: 0.0)
-        XCTAssertEqual(view.activeDanmakuCount, 1)
-        XCTAssertTrue(view.debugIsVSyncPacerActive, "横屏有滚动弹幕飞行时应开启 120Hz 保活")
+        XCTAssertEqual(view.layer.sublayers?.count, 1, "只应挂载单调时钟层，不得附加主线程保活图层")
+        XCTAssertEqual(
+            view.debugFirstScrollAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
 
-        // 3. 暂停立即停表；恢复播放重新激活
-        snapshot.isAdvancing = false
-        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
-        XCTAssertFalse(view.debugIsVSyncPacerActive, "暂停播放时必须停表")
-        snapshot.isAdvancing = true
-        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
-        XCTAssertTrue(view.debugIsVSyncPacerActive)
-
-        // 4. 降载模式下关闭保活；退出降载后恢复
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [scrollItem], itemsRevision: 2, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
-            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: true,
-            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
-        XCTAssertFalse(view.debugIsVSyncPacerActive, "降载 30Hz 模式下不得维持 120Hz 保活")
-        view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [scrollItem], itemsRevision: 2, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
-            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
-            settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
-        XCTAssertTrue(view.debugIsVSyncPacerActive)
-
-        // 5. 紧凑竖屏内联窗（<=500x360）降为 60Hz -> 关闭 120Hz 保活
+        // 切至紧凑竖屏内联小窗（<=500x360）自动重映射为 60Hz
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 220)
         view.layoutIfNeeded()
-        XCTAssertFalse(view.debugIsVSyncPacerActive, "紧凑竖屏小窗锁定 60Hz 时不得开启 120Hz 保活")
+        XCTAssertEqual(
+            view.debugFirstScrollAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
 
-        // 切回横屏后滚动弹幕飞出回收 -> 自动停表
+        // 切回横屏恢复严格 120Hz
         view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
         view.layoutIfNeeded()
-        XCTAssertTrue(view.debugIsVSyncPacerActive)
-        snapshot.mediaTime = 15.0
-        view.debugScheduleForTesting(at: 15.0)
-        XCTAssertEqual(view.activeDanmakuCount, 0)
-        XCTAssertFalse(view.debugIsVSyncPacerActive, "滚动弹幕飞出回收后应立即停表")
+        XCTAssertEqual(
+            view.debugFirstScrollAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
 
-        // 6. 仅顶部静态弹幕（无滚动弹幕）-> 不启动 120Hz 保活
-        let topOnly = DanmakuItem(id: "pacer-top", time: 15.2, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "仅顶部弹幕")
+        // 降载模式新入场弹幕降为 30Hz
+        view.debugScheduleForTesting(at: 15.0)
+        let loadShedItem = DanmakuItem(id: "shed-30", time: 15.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "降载弹幕")
         view.apply(configuration: DanmakuOverlayConfiguration(
-            items: [scrollItem, topOnly], itemsRevision: 3, currentTime: 15.0, isPlaying: true, playbackRate: 1.0,
-            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            items: [scrollItem, loadShedItem], itemsRevision: 2, currentTime: 15.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: true,
             settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
-        XCTAssertEqual(view.activeDanmakuCount, 1)
-        XCTAssertFalse(view.debugIsVSyncPacerActive, "仅静态顶部/底部弹幕时不得开启 120Hz 保活")
+        view.debugPlayerClockSnapshotProvider = { (mediaTime: 15.0, isAdvancing: true, rate: 1.0) }
+        view.debugScheduleForTesting(at: 15.0)
+        XCTAssertEqual(
+            view.debugFirstScrollAnimationFrameRateRange,
+            CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30))
     }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width

@@ -214,14 +214,6 @@ enum DanmakuSharedTextGlyphCache {
     }
 }
 
-private final class DanmakuVSyncDisplayLinkProxy: NSObject {
-    weak var owner: DanmakuSynchronizedLayerView?
-    init(owner: DanmakuSynchronizedLayerView) { self.owner = owner }
-    @objc func step(_ link: CADisplayLink) {
-        MainActor.assumeIsolated { owner?.handleVSyncPacerTick(link) }
-    }
-}
-
 @MainActor final class DanmakuSynchronizedLayerView: UIView {
     private enum DanmakuSyncMode: Equatable { case scroll, top, bottom }
     private enum ItemSchedulingOutcome { case placed, skipped, busy }
@@ -297,9 +289,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
     private var playerClockIsPlaying = false
     private var playerClockRate: Double = 1
     private var hasPlayerTimeAnchor = false
-    private var vsyncPacerLink: CADisplayLink?
-    private var vsyncKeepaliveLayer: CALayer?
-    private var vsyncKeepalivePhase = false
     private var standaloneClockLayer: CALayer?
     private var standaloneSchedulerTimer: Timer?
     private var standaloneAnchorLogicalTime: Double = 0
@@ -334,7 +323,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
     private(set) var debugPlayerClockReanchorCount = 0
     var debugPlayerClockSnapshotProvider: (() -> (mediaTime: Double, isAdvancing: Bool, rate: Double))?
     var debugDisplayMaximumFPSOverride: Int?
-    var debugIsVSyncPacerActive: Bool { vsyncPacerLink.map { !$0.isPaused } ?? false }
     var debugResolvedPlaybackTime: Double { resolvedPlaybackTime() }
     var activeDanmakuCount: Int { activeEntries.count }
     var pooledLayerCount: Int { layerPool.count }
@@ -399,6 +387,9 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
     var debugFirstScrollAnimationBeginTime: Double? {
         activeEntries.lazy.compactMap { $0.layer.animation(forKey: "danmaku.sync.scroll")?.beginTime }.first
     }
+    var debugFirstScrollAnimationFrameRateRange: CAFrameRateRange? {
+        activeEntries.lazy.compactMap { $0.layer.animation(forKey: "danmaku.sync.scroll")?.preferredFrameRateRange }.first
+    }
     var debugScrollAnimationBeginTimes: [Double] {
         activeEntries.compactMap { $0.layer.animation(forKey: "danmaku.sync.scroll")?.beginTime }.sorted()
     }
@@ -436,7 +427,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
             MainActor.assumeIsolated {
                 self?.textCache.removeAllObjects()
                 self?.layerPool.removeAll(keepingCapacity: false)
-                self?.updateVSyncPacerState()
             }
         }
         foregroundObserver = NotificationCenter.default.addObserver(
@@ -794,7 +784,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
                 return }
             installPlayerClockLayerIfNeeded(for: player.currentItem)
             if playerClockLayer != nil, timeObserver == nil { addScheduler(to: player) }
-            updateVSyncPacerState()
         case .standalone: removeTimeObserverIfNeeded()
             teardownPlayerClockLayer()
             if let configuration, !hasStandaloneTimeAnchor {
@@ -803,7 +792,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
             }
             installStandaloneClockLayerIfNeeded()
             if standaloneClockLayer != nil { addStandaloneSchedulerIfNeeded() }
-            updateVSyncPacerState()
         }
     }
     private func teardownRendering() {
@@ -818,7 +806,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
         removeStandaloneSchedulerIfNeeded()
-        teardownVSyncPacer()
         lastObservedPlaybackTime = nil
     }
     private func installContainerLayer(on timelineLayer: CALayer, actions: [String: CAAction]) {
@@ -862,7 +849,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
             MainActor.assumeIsolated { self?.handlePlayerMotionStateChanged() }
         }
         restartSchedulingAtPlaybackTime()
-        updateVSyncPacerState()
     }
     private func installStandaloneClockLayerIfNeeded() {
         guard standaloneClockLayer == nil else { return }
@@ -884,7 +870,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         standaloneClockLayer?.removeFromSuperlayer()
         standaloneClockLayer = nil
         if playerClockLayer == nil { containerLayer = nil }
-        updateVSyncPacerState()
     }
     @discardableResult private func syncStandaloneClock(
         currentTime rawTime: TimeInterval, isPlaying: Bool, playbackRate: Double, forceResync: Bool = false) -> Bool {
@@ -917,7 +902,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
             standaloneIsPlaying = isPlaying
             standalonePlaybackRate = sanitizedRate
             applyStandaloneClockLayerTiming()
-            updateVSyncPacerState()
         }
         return isDiscontinuousJump
     }
@@ -1013,7 +997,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
             applyMonotonicClockTiming(
                 to: clockLayer, logicalNow: mediaTime, isPlaying: snapshot.isAdvancing, rate: snapshot.rate,
                 hostNow: nowHost)
-            updateVSyncPacerState()
             return false
         }
         let previousLogical = currentPlayerLogicalTime(at: nowHost)
@@ -1039,14 +1022,10 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         applyMonotonicClockTiming(
             to: clockLayer, logicalNow: nextLogical, isPlaying: snapshot.isAdvancing, rate: snapshot.rate,
             hostNow: nowHost)
-        updateVSyncPacerState()
         return isDiscontinuousJump
     }
     private func handlePlayerMotionStateChanged() {
-        guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else {
-            updateVSyncPacerState()
-            return
-        }
+        guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else { return }
         if syncPlayerClock() {
             resynchronizePresentation(at: resolvedPlaybackTime())
         }
@@ -1056,61 +1035,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         if clockMode == .avPlayer, playerClockLayer != nil {
             _ = syncPlayerClock(forceReanchor: true)
         }
-        updateVSyncPacerState()
-    }
-    private var shouldRunHighRefreshVSyncPacer: Bool {
-        guard isRenderingActive, activeTimelineLayer != nil, window != nil, let configuration else { return false }
-        let isAdvancing = (clockMode == .standalone) ? standaloneIsPlaying : playerClockIsPlaying
-        guard isAdvancing else { return false }
-        guard activeEntries.contains(where: { $0.mode == .scroll }) else { return false }
-        return (resolvedFrameRateRanges(for: configuration).scrolling.preferred ?? 0) >= 120
-    }
-    private func updateVSyncPacerState() {
-        if shouldRunHighRefreshVSyncPacer {
-            let keepalive: CALayer
-            if let existing = vsyncKeepaliveLayer {
-                keepalive = existing
-            } else {
-                let created = CALayer()
-                created.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-                created.backgroundColor = UIColor.white.withAlphaComponent(0.004).cgColor
-                created.allowsGroupOpacity = false
-                created.isOpaque = false
-                created.actions = [
-                    "opacity": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull(),
-                ]
-                layer.addSublayer(created)
-                vsyncKeepaliveLayer = created
-                keepalive = created
-            }
-            if keepalive.isHidden { keepalive.isHidden = false }
-            if vsyncPacerLink == nil {
-                let link = CADisplayLink(
-                    target: DanmakuVSyncDisplayLinkProxy(owner: self),
-                    selector: #selector(DanmakuVSyncDisplayLinkProxy.step(_:)))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
-                link.add(to: .main, forMode: .common)
-                vsyncPacerLink = link
-            }
-            if vsyncPacerLink?.isPaused == true { vsyncPacerLink?.isPaused = false }
-        } else {
-            if vsyncPacerLink?.isPaused == false { vsyncPacerLink?.isPaused = true }
-            if let keepalive = vsyncKeepaliveLayer, !keepalive.isHidden { keepalive.isHidden = true }
-        }
-    }
-    private func teardownVSyncPacer() {
-        vsyncPacerLink?.invalidate()
-        vsyncPacerLink = nil
-        vsyncKeepaliveLayer?.removeFromSuperlayer()
-        vsyncKeepaliveLayer = nil
-    }
-    fileprivate func handleVSyncPacerTick(_ link: CADisplayLink) {
-        guard shouldRunHighRefreshVSyncPacer, let keepalive = vsyncKeepaliveLayer else {
-            updateVSyncPacerState()
-            return
-        }
-        vsyncKeepalivePhase.toggle()
-        keepalive.opacity = vsyncKeepalivePhase ? 0.01 : 0.015
     }
     private func addStandaloneSchedulerIfNeeded() {
         guard standaloneSchedulerTimer == nil else { return }
@@ -1156,7 +1080,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         playerClockLayer?.removeFromSuperlayer()
         playerClockLayer = nil
         if standaloneClockLayer == nil { containerLayer = nil }
-        updateVSyncPacerState()
     }
     private func removeTimeObserverIfNeeded() {
         if let timeObserver, let observerPlayer = timeObserverPlayer { observerPlayer.removeTimeObserver(timeObserver) }
@@ -1232,7 +1155,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         recycleAllActiveLayers()
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
-        updateVSyncPacerState()
     }
     private func positionCursor(at now: Double) { cursor = lowerBound(of: now - Self.schedulingLookAhead) }
     private func scheduleItems(through horizon: Double, currentTime: Double, respectSpeculativeBudget: Bool = false) {
@@ -1297,7 +1219,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         prewarmUpcomingTextCache(
             after: horizon, through: currentTime + Self.prewarmLookAhead,
             currentTime: currentTime, configuration: configuration)
-        updateVSyncPacerState()
     }
     private func scheduleItem(
         _ item: DanmakuItem, parameters: SyncLayoutParameters, configuration: DanmakuOverlayConfiguration,
@@ -1523,8 +1444,7 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         }
         if writeIndex < activeEntries.count {
             activeEntries.removeSubrange(writeIndex...)
-            updateVSyncPacerState()
-        }
+            }
     }
     private func recycleAllActiveLayers() {
         pacingContinuationTask?.cancel()
@@ -1537,7 +1457,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         debugLastPassBusyCount = 0
         lastRemappedParameters = nil
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, layoutParameters?.scrollLaneCount ?? 14))
-        updateVSyncPacerState()
     }
     private func recycleLayer(_ layer: DanmakuSyncBulletLayer) {
         layer.prepareForReuse(detachFromSuperlayer: true)
@@ -1613,7 +1532,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
         }
         positionCursor(at: now)
         scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
-        updateVSyncPacerState()
     }
     private func resolveLayoutParameters(for configuration: DanmakuOverlayConfiguration) -> SyncLayoutParameters {
         let settings = configuration.settings.normalized
@@ -1647,7 +1565,6 @@ private final class DanmakuVSyncDisplayLinkProxy: NSObject {
             positionCursor(at: now)
             scheduleItems(through: now + Self.schedulingLookAhead, currentTime: now)
         }
-        updateVSyncPacerState()
     }
     private func rebuildAllocatorIfNeeded(parameters: SyncLayoutParameters) {
         laneAllocator = DanmakuSyncLaneAllocator(laneCount: max(1, parameters.scrollLaneCount))

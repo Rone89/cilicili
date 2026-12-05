@@ -7113,3 +7113,18 @@
   - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 415，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：更新 `scrolling120.minimum == 120` 校验并新增 `testPlayerMonotonicClockIgnoresSteadyStateJitterAndSyncsPauseRateDriftAndSeek`、`testHighRefreshVSyncPacerEngagesOnlyWhenScrollingBulletsActivelyFlyInFullRefresh`，运行 `DanmakuSynchronizedLayerTests`（48/48）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **54/54 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
   - **真机安装（Build 416）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 416`，包 SHA-256 `930a13d94a016ef9a711ea767136db3e56d9e670bf6ec973844d69db87795782`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`）。
 - **待真机验收**：请用户在 `RCe2027` 上播放 1080P+ 横屏视频并肉眼追踪滚动弹幕，确认“微微抽搐”感是否彻底消除及 3 分钟巡检结果。
+
+## 2026-12-05 保留单调 VSync 时钟与严格 120Hz 动画请求，移除主线程保活提交（Build 419）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `639e1dd5`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (418)`，真机安装版本 `2.0.1 (419)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **Build 416 真机对照验收与反馈（`BV1SVkHzwEPF` · `1080P+` · `iPhone19,7` / `iOS 27.3`）**：
+  - 用户肉眼确认滚动弹幕**“已明显顺滑 / 抽搐感基本消除”**；
+  - 竖屏（紧凑小窗未开启保活）3 分钟巡检 **`PASS`**（`119.0 fps`、`nominal` 温控、弹幕关联卡顿 `0`、命中率 `100%`）；
+  - 横屏（开启了每帧 `keepalive.opacity` 保活提交）出现反压：`micro` 由 Build 411 的 `57` 增至 `149`、`major` 增至 `14`、`hitch = 13.46‰`，温控升至 `fair` 并在末尾空屏段也触发系统 `71.7ms` 掉帧（`FAIL`）。
+- **已实现**：
+  1. **移除主线程 120Hz 保活提交**：在 [DanmakuSynchronizedLayerView.swift](bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift) 删除 `DanmakuVSyncDisplayLinkProxy`、`vsyncPacerLink`、`vsyncKeepaliveLayer`、`updateVSyncPacerState` 与 `handleVSyncPacerTick`，彻底消除每秒 120 次主线程 → `RenderServer` `CATransaction` IPC 提交及连带发热，恢复 `CABasicAnimation` 零主线程提交运行。
+  2. **完整保留消除抽搐的核心优化**：保留锚定播放器状态的单调 `CACurrentMediaTime()` 时钟层（`playerClockLayer` + `±200ms` 死区）、[DanmakuOverlayView.swift](bili/Sources/Features/Player/DanmakuOverlayView.swift) 横屏全刷严格 `120...120Hz` `preferredFrameRateRange`、以及 `DanmakuSyncBulletLayer` 边缘抗锯齿。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 418，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）**：新增 `testScrollingAnimationAppliesStrict120HzInLandscapeAndRemapsWithoutKeepaliveSublayer` 并校准 `testLiveMaxVisibleCountUpdateScalesBurstAdmissionBeyondLegacyFortyFourCap` 对照 `DanmakuRenderPolicy.maximumActiveCount` 动态预期，运行 `DanmakuSynchronizedLayerTests`（48/48）与 `DanmakuStabilityDiagnosticsTests`（6/6），共计 **54/54 全部通过，0 失败**（`** TEST SUCCEEDED **`）。
+  - **真机安装（Build 419）**：使用共享 `Xcode-27` 缓存编译 `Release-iphoneos`（`BUILD SUCCEEDED`，`CFBundleVersion = 419`，包 SHA-256 `d3f1141277c54160db5c9a93f574c201fe63da36b4e63cd8ebb4e6933e18b54e`），通过 [scripts/install_device.sh](scripts/install_device.sh) 签名并安装至 `RCe2027`（`00008160-001C311028434036`，`app.bamboo2779.brussels691`；设备当前锁屏致自动拉起提示 `Locked`，解锁后即可打开）。
+- **待真机验收**：请在 `RCe2027` 上解锁复测 Build 419 的横屏 3 分钟巡检，确认恢复 `PASS`、微掉帧回落、温控回稳且保持顺滑观感。
