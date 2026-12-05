@@ -554,10 +554,10 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                         }
                     }
                     if candidateFolders.isEmpty { Text("没有其他收藏夹，请先创建一个收藏夹").foregroundStyle(.secondary) }
-                }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).navigationTitle("选择目标收藏夹").toolbar {
-                    Button("取消") { transferAction = nil }
+                }.appNativeSheetRootChrome(title: "选择目标收藏夹") {
+                    transferAction = nil
                 }
-            }.softTopScrollEdgeContainer()
+            }.softTopScrollEdgeContainer().appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
         }.alert(
             "管理结果",
             isPresented: Binding(
@@ -1086,29 +1086,30 @@ private struct FavoriteFolderEditor: View {
                 TextField("名称", text: $title)
                 TextField("简介", text: $intro, axis: .vertical).lineLimit(3...6)
                 Toggle("私密收藏夹", isOn: $isPrivate)
-            }.navigationTitle(folder == nil ? "创建收藏夹" : "编辑收藏夹").toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(controller.isBusy) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        Task {
-                            guard let accountContext else { return }
-                            let ok = await controller.mutate(purpose: .interaction) { _ in
-                                try await controller.api.saveFavoriteFolder(
-                                    folder: loadedFolder, title: title, intro: intro, isPrivate: isPrivate,
-                                    context: accountContext)
-                            }
-                            if ok {
-                                await reload()
-                                dismiss()
-                            } else {
-                                error = controller.message
-                                controller.message = nil
-                            }
+            }.appNativeSheetRootChrome(title: folder == nil ? "创建收藏夹" : "编辑收藏夹") {
+                dismiss()
+            } trailing: {
+                Button("保存") {
+                    Task {
+                        guard let accountContext else { return }
+                        let ok = await controller.mutate(purpose: .interaction) { _ in
+                            try await controller.api.saveFavoriteFolder(
+                                folder: loadedFolder, title: title, intro: intro, isPrivate: isPrivate,
+                                context: accountContext)
                         }
-                    }.disabled(
-                        loading || controller.isBusy || accountContext == nil
-                            || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if ok {
+                            await reload()
+                            dismiss()
+                        } else {
+                            error = controller.message
+                            controller.message = nil
+                        }
+                    }
                 }
+                .buttonStyle(.glassProminent)
+                .disabled(
+                    loading || controller.isBusy || accountContext == nil
+                        || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.task {
                 do {
                     let context = try await controller.api.libraryManagementContext(purpose: .interaction)
@@ -1129,7 +1130,9 @@ private struct FavoriteFolderEditor: View {
                 }
                 loading = false
             }
-        }.interactiveDismissDisabled(controller.isBusy).onChange(of: sessionStore.interactionAccountCredentialVersion) {
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+            .interactiveDismissDisabled(controller.isBusy)
+            .onChange(of: sessionStore.interactionAccountCredentialVersion) {
             _, _ in dismiss()
         }
     }
@@ -1160,9 +1163,10 @@ private struct FavoriteFolderSortSheet: View {
                     else { return }
                     ordered = next
                 }
-            }.environment(\.editMode, .constant(.active)).disabled(controller.isBusy).navigationTitle("收藏夹排序").toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(controller.isBusy) }
-                ToolbarItem(placement: .confirmationAction) {
+            }.environment(\.editMode, .constant(.active)).disabled(controller.isBusy)
+                .appNativeSheetRootChrome(title: "收藏夹排序") {
+                    dismiss()
+                } trailing: {
                     Button("保存") {
                         Task {
                             guard let context else { return }
@@ -1177,15 +1181,18 @@ private struct FavoriteFolderSortSheet: View {
                                 controller.message = nil
                             }
                         }
-                    }.disabled(context == nil || controller.isBusy)
-                }
-            }.task {
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(context == nil || controller.isBusy)
+                }.task {
                 ordered = folders
                 do { context = try await controller.api.libraryManagementContext(purpose: .interaction) } catch {
                     self.error = error.localizedDescription
                 }
             }
-        }.interactiveDismissDisabled(controller.isBusy).onChange(of: sessionStore.interactionAccountCredentialVersion) {
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+            .interactiveDismissDisabled(controller.isBusy)
+            .onChange(of: sessionStore.interactionAccountCredentialVersion) {
             _, _ in dismiss()
         }
     }

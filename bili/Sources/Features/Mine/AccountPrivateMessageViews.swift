@@ -614,7 +614,7 @@ struct AccountPrivateMessageConversationView: View {
                         AccountPrivateMessageEmotePicker(emotes: Array(viewModel.inlineEmotes.values)) { token in
                             draft.append(token)
                             focus.wrappedValue = true
-                        }.presentationDetents([.medium, .large])
+                        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
                     }
                 }.presentationBackground(.clear).photosPicker(
                     isPresented: $showsPhotoPicker, selection: $selectedPhoto, matching: .images)
@@ -644,7 +644,7 @@ struct AccountPrivateMessageConversationView: View {
                 }
             }.sheet(item: $reportingMessage) { message in
                 AccountPrivateMessageReportSheet(message: message, viewModel: viewModel).softTopScrollEdgeContainer()
-                    .presentationDetents([.medium, .large])
+                    .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
             }.confirmationDialog(
                 "撤回这条私信？",
                 isPresented: Binding(get: { pendingWithdrawal != nil }, set: { if !$0 { pendingWithdrawal = nil } }),
@@ -1030,15 +1030,16 @@ private struct AccountPrivateMessageReportSheet: View {
                         Label(errorMessage, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
                     }
                 }
-            }.hiddenInlineNavigationTitle().toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(isSubmitting) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        if isSubmitting { ProgressView().controlSize(.small) } else { Text("提交") }
-                    }.disabled(!canSubmit || isSubmitting)
+            }.appNativeSheetRootChrome(title: "举报私信") {
+                dismiss()
+            } trailing: {
+                Button {
+                    Task { await submit() }
+                } label: {
+                    if isSubmitting { ProgressView().controlSize(.small) } else { Text("提交") }
                 }
+                .buttonStyle(.glassProminent)
+                .disabled(!canSubmit || isSubmitting)
             }
         }.interactiveDismissDisabled(isSubmitting)
     }
@@ -1110,8 +1111,8 @@ private struct AccountPrivateMessageEmotePicker: View {
                         }.padding(16)
                     }
                 }
-            }.hiddenInlineNavigationTitle().toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+            }.appNativeSheetRootChrome(title: "选择表情") {
+                dismiss()
             }
         }
     }

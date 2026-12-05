@@ -96,6 +96,7 @@ struct LiveRoomShellContentView: View {
             var width, height, topSafeAreaInset, bottomSafeAreaInset, trailingChromeClearance, playerHeight: CGFloat
         }
         @Published private(set) var layout: Layout
+        @Published private(set) var videoSheetContext: AppVideoSheetContext = .defaultCompact
         let chatTimelineState: LiveRoomChatTimelineState
         var layoutWidth: CGFloat { layout.width }
         var layoutHeight: CGFloat { layout.height }
@@ -111,6 +112,11 @@ struct LiveRoomShellContentView: View {
             self.chatTimelineState = LiveRoomChatTimelineState(store: chatStore, rotationState: rotationState)
         }
         func setChatUpdatesDeferred(_ deferred: Bool) { chatTimelineState.setUpdatesDeferred(deferred) }
+        func updateVideoSheetContext(_ context: AppVideoSheetContext) {
+            if videoSheetContext != context {
+                videoSheetContext = context
+            }
+        }
         func update(
             layoutWidth: CGFloat, layoutHeight: CGFloat, topSafeAreaInset: CGFloat, bottomSafeAreaInset: CGFloat,
             trailingChromeClearance: CGFloat = 0, playerHeight: CGFloat) {
@@ -297,10 +303,10 @@ private struct LiveRoomPortraitLayoutView: View {
                 bottomSafeAreaInset: 0, trailingChromeClearance: state.trailingChromeClearance,
                 usesDarkForeground: false,
                 onEnableDanmaku: { viewModel.setDanmakuEnabled(true) }).padding(.bottom, state.bottomSafeAreaInset)
-        }.background(liveRoomGroupedBackground).ignoresSafeArea().sheet(isPresented: $showsRoomInfo) {
-            LiveRoomInfoSheet(viewModel: viewModel).softTopScrollEdgeContainer().presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
+        }.background(liveRoomGroupedBackground).ignoresSafeArea()
+            .appAdaptiveVideoSheet(isPresented: $showsRoomInfo, context: state.videoSheetContext, kind: .mediumOrLarge) {
+                LiveRoomInfoSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+            }
     }
 }
 
@@ -377,8 +383,8 @@ private struct LiveRoomInfoSheet: View {
                     if let area = viewModel.areaText { detailRow("分区", value: area) }
                     if let liveTime = viewModel.liveTimeText { detailRow("开播时间", value: liveTime) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }.navigationTitle("直播简介").toolbarTitleDisplayMode(.inline).toolbar {
-                VideoDetailDoneToolbar(finish: { dismiss() })
+            }.appNativeSheetRootChrome(title: "直播简介") {
+                dismiss()
             }
         }
     }
@@ -446,28 +452,17 @@ struct LiveRoomPortraitPlaybackSettings: View {
                         }
                     }
                 }
-            }.listStyle(.insetGrouped).listSectionSpacing(12).navigationTitle("播放设置")
-                .navigationBarTitleDisplayMode(.inline).toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: { dismiss() }) {
-                            Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
-                        }.accessibilityLabel("关闭")
-                    }
+            }.listStyle(.insetGrouped).listSectionSpacing(12)
+                .appNativeSheetRootChrome(title: "播放设置") {
+                    dismiss()
                 }.navigationDestination(for: LiveRoomPortraitMoreDestination.self) { _ in
-                    ScrollView {
-                        DanmakuSettingsUnifiedContent(
-                            isDanmakuEnabled: viewModel.isDanmakuEnabled, settings: viewModel.danmakuSettings,
-                            hidesDanmakuInPortrait: Binding(get: { viewModel.danmakuSettings.hidesInPortrait },
-                                set: viewModel.setDanmakuHidesInPortrait),
-                            style: .sheet, toggleDanmaku: viewModel.toggleDanmaku,
-                            updateSettings: viewModel.updateDanmakuSettings
-                        ).padding(.horizontal, 16).padding(.vertical, 12)
-                    }.navigationTitle("弹幕设置").navigationBarTitleDisplayMode(.inline)
+                    LiveRoomPortraitDanmakuSubpage(viewModel: viewModel)
                 }
         }.nativeTopNavigationChrome()
             .modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 56))
             .sheet(isPresented: $showsDiagnostics) {
                 LivePlaybackDiagnosticsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+                    .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
             }
     }
     private var danmakuSummary: String {
@@ -623,8 +618,33 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
                 .padding(.vertical, 12).padding(.trailing, 12).environment(\.colorScheme, .dark)
         }.sheet(isPresented: $showsDanmakuStyle) {
             LiveDanmakuSettingsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+                .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
         }.sheet(isPresented: $showsDiagnostics) {
             LivePlaybackDiagnosticsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+                .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+        }
+    }
+}
+
+private struct LiveRoomPortraitDanmakuSubpage: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var viewModel: LiveRoomViewModel
+
+    var body: some View {
+        ScrollView {
+            DanmakuSettingsUnifiedContent(
+                isDanmakuEnabled: viewModel.isDanmakuEnabled,
+                settings: viewModel.danmakuSettings,
+                hidesDanmakuInPortrait: Binding(
+                    get: { viewModel.danmakuSettings.hidesInPortrait },
+                    set: viewModel.setDanmakuHidesInPortrait
+                ),
+                style: .sheet,
+                toggleDanmaku: viewModel.toggleDanmaku,
+                updateSettings: viewModel.updateDanmakuSettings
+            ).padding(.horizontal, 16).padding(.vertical, 12)
+        }.appNativeSheetSubpageChrome(title: "弹幕设置") {
+            dismiss()
         }
     }
 }

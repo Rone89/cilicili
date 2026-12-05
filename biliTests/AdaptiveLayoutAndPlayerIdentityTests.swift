@@ -817,34 +817,79 @@ import XCTest
         XCTAssertEqual(viewModel.replies(for: rootComment).map(\.rpid), [2002])
     }
     func testVideoDetailSheetHeightPolicyStaysBelowVideoAcrossAspectRatiosAndPreservesDynamicFallback() {
-        // iPhone 18 Pro Max portrait (440x956, top 62, bottom 34), 16:9 video (playerHeight=248 -> bottom=310)
+        // iPhone 18 Pro Max portrait (440x956), 16:9 video (playerHeight=248 -> bottom=310):
+        // 956 - 310 - 6 = 640 (no duplicate bottomSafeAreaInset subtraction)
         let phone16x9 = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
-            containerHeight: 956, playerBottomY: 310, bottomSafeAreaInset: 34)
-        XCTAssertEqual(phone16x9, 612)
-        // 4:3 video on same phone (playerHeight=330 -> bottom=392): shorter than 70% so it never covers video
+            containerHeight: 956, playerBottomY: 310, bottomSafeAreaInset: 34, videoAspectRatio: 16.0 / 9.0)
+        XCTAssertEqual(phone16x9, 640)
+        // 4:3 video on same phone (playerHeight=330 -> bottom=392): 956 - 392 - 6 = 558
         let phone4x3 = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
-            containerHeight: 956, playerBottomY: 392, bottomSafeAreaInset: 34)
-        XCTAssertEqual(phone4x3, 530)
+            containerHeight: 956, playerBottomY: 392, bottomSafeAreaInset: 34, videoAspectRatio: 4.0 / 3.0)
+        XCTAssertEqual(phone4x3, 558)
         XCTAssertLessThan(phone4x3 ?? .greatestFiniteMagnitude, 956 * 0.7)
-        // Vertical 9:16 video (playerHeight=621 -> bottom=683): strictly below video
+        // Vertical 9:16 video (videoAspectRatio < 0.9) is exempt from below-video restriction
         let phoneVertical = VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
-            containerHeight: 956, playerBottomY: 683, bottomSafeAreaInset: 34)
-        XCTAssertEqual(phoneVertical, 239)
+            containerHeight: 956, playerBottomY: 683, bottomSafeAreaInset: 34, videoAspectRatio: 9.0 / 16.0)
+        XCTAssertNil(phoneVertical)
         // Dynamic page (videoDetailMaxHeight == nil) defaults to 72% with .large expansion
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
                 limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: nil
             ).detents, [.fraction(CommentInteractionSettings.limitedSheetDetentFraction), .large])
-        // Video detail page uses the computed below-video height plus .large
+        // Video detail page below horizontal/4:3 video stays capped without .large expansion
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
                 limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: phone4x3
-            ).detents, [.height(530), .large])
+            ).detents, [.height(558)])
         // Disabling height limit restores [.medium, .large]
         XCTAssertEqual(
             CommentSheetPresentationPolicy.detents(
                 limitsMaxHeight: false, verticalSizeClass: .regular, videoDetailMaxHeight: phone4x3
             ).detents, [.medium, .large])
+    }
+
+    func testAppSheetSizingPolicyPortraitExemptionAndWideModes() {
+        XCTAssertNil(
+            AppSheetSizingPolicy.belowVideoDetentHeight(
+                containerHeight: 956, playerBottomY: 683, videoAspectRatio: 9.0 / 16.0))
+        XCTAssertEqual(
+            AppSheetSizingPolicy.belowVideoDetentHeight(
+                containerHeight: 956, playerBottomY: 310, videoAspectRatio: 1.0), 640)
+
+        // iPad / Duo unfolded portrait: horizontal video -> .popover, portrait video -> .sheet
+        XCTAssertEqual(
+            AppSheetSizingPolicy.resolveVideoSheetPresentation(
+                adaptiveMode: .compactStacked,
+                horizontalSizeClassIsRegular: true,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: false,
+                videoAspectRatio: 16.0 / 9.0
+            ), .popover)
+        XCTAssertEqual(
+            AppSheetSizingPolicy.resolveVideoSheetPresentation(
+                adaptiveMode: .compactStacked,
+                horizontalSizeClassIsRegular: true,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: false,
+                videoAspectRatio: 9.0 / 16.0
+            ), .sheet)
+
+        // Two-column split -> .inspector
+        XCTAssertEqual(
+            AppSheetSizingPolicy.resolveVideoSheetPresentation(
+                adaptiveMode: .twoColumnSplit,
+                horizontalSizeClassIsRegular: true,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: false,
+                videoAspectRatio: 16.0 / 9.0
+            ), .inspector)
+
+        let popoverWidth = AppSheetSizingPolicy.widePopoverWidth(containerWidth: 820)
+        XCTAssertGreaterThanOrEqual(popoverWidth, 380)
+        XCTAssertLessThanOrEqual(popoverWidth, 480)
+        let inspectorWidth = AppSheetSizingPolicy.inspectorWidth(containerWidth: 1180)
+        XCTAssertGreaterThanOrEqual(inspectorWidth, 340)
+        XCTAssertLessThanOrEqual(inspectorWidth, 440)
     }
     func testDuoFoldedContentHorizontalBoundsConstrainsDisplayToLeft16By9Strip() {
         // iPhone Duo folded cover display (466x678pt) with ~84pt trailing vertical chrome rail:
@@ -1060,20 +1105,24 @@ import XCTest
         container.didMove(toParent: host)
         container.view.layoutIfNeeded()
         XCTAssertFalse(container.view.isUserInteractionEnabled, "无内嵌弹窗时容器视图应关闭交互，避免拦截底层简介与评论滚动")
-        overlay.utilitySheet = VideoDetailSplitUtilitySheetPayload(content: AnyView(Text("Test Sheet")), onDismiss: {})
+        let ownerID = ObjectIdentifier(container)
+        overlay.presentInlineComposer(
+            ownerID: ownerID,
+            targetID: "inline-probe",
+            content: AnyView(Text("Test Inline Composer")),
+            onDismiss: {}
+        )
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(container.hasVisibleOverlay)
         XCTAssertTrue(container.view.isUserInteractionEnabled)
         XCTAssertEqual(visibilityEvents, [true])
         XCTAssertEqual(container.view.subviews.count, 1)
-        // Dismiss immediately releases the presenter reference; container interaction
-        // must turn off right away and completion teardown must remove containerView.
-        overlay.utilitySheet = nil
-        try await Task.sleep(for: .milliseconds(500))
+        overlay.dismissInlineComposerIfOwned(by: ownerID)
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(container.hasVisibleOverlay)
-        XCTAssertFalse(container.view.isUserInteractionEnabled, "关闭内嵌弹窗后容器视图必须立即停止接收触摸，保证简介与评论均可滑动")
+        XCTAssertFalse(container.view.isUserInteractionEnabled, "关闭内嵌输入框后容器视图必须立即停止接收触摸，保证简介与评论均可滑动")
         XCTAssertEqual(visibilityEvents, [true, false])
-        XCTAssertTrue(container.view.subviews.isEmpty, "关闭内嵌弹窗后必须彻底移除透明容器视图，否则会持续拦截底层评论区滚动事件")
+        XCTAssertTrue(container.view.subviews.isEmpty, "关闭内嵌输入框后必须彻底移除容器视图，否则会持续拦截底层评论区滚动事件")
     }
     @MainActor func testVideoDetailContainerNotifiesOuterBottomToolbarHiddenForUnfoldedPortraitInlineOverlay() throws {
         let dependencies = AppDependencies()
@@ -1134,11 +1183,6 @@ import XCTest
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true),
             "Modal sheets keep `.toolbarBackground(.hidden, for: .navigationBar)` uniformly while relying on `.soft` for top progressive blur"
-        )
-        XCTAssertGreaterThanOrEqual(
-            VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding,
-            VideoDetailSplitSheetHeaderMetrics.grabberAreaHeight,
-            "Floating split-sheet headers must clear the grabber hit region when scroll content extends to the top edge"
         )
     }
     private func makeLocalTestVideo() async throws -> URL {
@@ -1300,7 +1344,7 @@ import XCTest
         inlineQualityHost.didMove(toParent: destinationVC)
         destinationVC.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
-        XCTAssertFalse(containsNavigationController(in: inlineQualityHost))
+        XCTAssertTrue(containsNavigationController(in: inlineQualityHost))
         XCTAssertEqual(navController.viewControllers.count, 2)
         inlineQualityHost.willMove(toParent: nil)
         inlineQualityHost.view.removeFromSuperview()
@@ -1315,7 +1359,7 @@ import XCTest
         inlineSubtitleHost.didMove(toParent: destinationVC)
         destinationVC.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
-        XCTAssertFalse(containsNavigationController(in: inlineSubtitleHost))
+        XCTAssertTrue(containsNavigationController(in: inlineSubtitleHost))
         XCTAssertEqual(navController.viewControllers.count, 2)
         inlineSubtitleHost.willMove(toParent: nil)
         inlineSubtitleHost.view.removeFromSuperview()

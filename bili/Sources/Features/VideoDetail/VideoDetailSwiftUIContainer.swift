@@ -416,13 +416,14 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private(set) var isTwoColumnSplitActive = false
     private(set) var inlineSheetHeightFraction: CGFloat = 0.94
     private(set) var stackedBelowPlayerSheetMaxHeight: CGFloat?
+    private(set) var videoSheetContext: AppVideoSheetContext = .defaultCompact
     private var lastHorizontalSizeClass: UserInterfaceSizeClass?
     private var hasActiveInlineOverlay = false
     private var lastAdaptiveMode: VideoDetailAdaptiveMode = .compactStacked
     private var lastUsesFullscreenLayout = false
     private var lastUsesDuoFoldedHorizontalBounds = false
     private var lastHidesBottomToolbarForInlineOverlay = false
-    var onSplitContentGeometryChange: ((CGRect, Bool, CGFloat, CGFloat?) -> Void)?
+    var onSplitContentGeometryChange: ((CGRect, Bool, CGFloat, CGFloat?, AppVideoSheetContext) -> Void)?
     var onInlineOverlayBottomToolbarHiddenChange: ((Bool) -> Void)?
     var onStatusBarCoveredBySheetChange: ((Bool) -> Void)?
     var onPausedCollapsedToolbarVisibilityChange: ((Bool) -> Void)?
@@ -654,12 +655,18 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 contentFrame: layout.contentFrame, coverOffset: min(pausedContentCoverState.coverOffset, maxCover),
                 visibleTopY: visibleTopY)
         #endif
-        let nextStackedBelowPlayerHeight: CGFloat? =
-            if layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout {
-                VideoDetailSheetHeightPolicy.belowVideoDetentHeight(
-                    containerHeight: layout.contentFrame.maxY, playerBottomY: layout.playerFrame.maxY,
-                    bottomSafeAreaInset: rootSafeAreaInsets.bottom)
-            } else { nil }
+        let nextVideoSheetContext = AppVideoSheetContext(
+            adaptiveMode: layout.adaptiveMode,
+            horizontalSizeClassIsRegular: lastHorizontalSizeClass == .regular,
+            usesDuoFoldedHorizontalBounds: layout.usesDuoFoldedHorizontalBounds,
+            usesFullscreenLayout: layout.usesFullscreenLayout,
+            containerWidth: max(layout.contentFrame.maxX, layout.playerFrame.maxX),
+            containerHeight: layout.contentFrame.maxY,
+            playerBottomY: layout.playerFrame.maxY,
+            playerCenterX: layout.playerFrame.midX,
+            videoAspectRatio: videoAspectRatio
+        )
+        let nextStackedBelowPlayerHeight = nextVideoSheetContext.belowVideoDetentHeight
         let nextInlineFrame: CGRect
         let nextInlineActive: Bool
         let nextInlineHeightFraction: CGFloat
@@ -667,15 +674,6 @@ struct VideoRotationFrameReportFloatingWindow: View {
             nextInlineFrame = layout.contentFrame
             nextInlineActive = true
             nextInlineHeightFraction = 0.94
-        } else if layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout,
-            lastHorizontalSizeClass == .regular || layout.usesDuoFoldedHorizontalBounds
-        {
-            let belowY = layout.playerFrame.maxY
-            let belowHeight = max(layout.contentFrame.maxY - belowY, 0)
-            nextInlineFrame = CGRect(
-                x: layout.contentFrame.minX, y: belowY, width: layout.contentFrame.width, height: belowHeight)
-            nextInlineActive = belowHeight >= 160
-            nextInlineHeightFraction = 1.0
         } else {
             nextInlineFrame = .zero
             nextInlineActive = false
@@ -685,13 +683,16 @@ struct VideoRotationFrameReportFloatingWindow: View {
             splitContentFrame != nextInlineFrame || isTwoColumnSplitActive != nextInlineActive
             || abs(inlineSheetHeightFraction - nextInlineHeightFraction) > 0.005
             || stackedBelowPlayerSheetMaxHeight != nextStackedBelowPlayerHeight
+            || videoSheetContext != nextVideoSheetContext
         if geometryChanged {
             splitContentFrame = nextInlineFrame
             isTwoColumnSplitActive = nextInlineActive
             inlineSheetHeightFraction = nextInlineHeightFraction
             stackedBelowPlayerSheetMaxHeight = nextStackedBelowPlayerHeight
+            videoSheetContext = nextVideoSheetContext
             onSplitContentGeometryChange?(
-                nextInlineFrame, nextInlineActive, nextInlineHeightFraction, nextStackedBelowPlayerHeight)
+                nextInlineFrame, nextInlineActive, nextInlineHeightFraction,
+                nextStackedBelowPlayerHeight, nextVideoSheetContext)
         }
         lastAdaptiveMode = layout.adaptiveMode
         lastUsesFullscreenLayout = layout.usesFullscreenLayout
@@ -902,6 +903,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             self.videoAspectRatio = ratio
             self.currentPlayerHeight = nil
             self.pausedPlayerHeight = nil
+            self.refreshVideoSheetContextForAspectRatioChange()
         }.store(in: &cancellables)
         viewModel.$selectedCID.dropFirst().receive(on: RunLoop.main).sink { [weak contentUpdateGate] _ in
             contentUpdateGate?.receiveUpdate()
@@ -937,6 +939,29 @@ struct VideoRotationFrameReportFloatingWindow: View {
         videoAspectRatio = ratio
         currentPlayerHeight = nil
         pausedPlayerHeight = nil
+        refreshVideoSheetContextForAspectRatioChange()
+    }
+
+    private func refreshVideoSheetContextForAspectRatioChange() {
+        let nextContext = AppVideoSheetContext(
+            adaptiveMode: videoSheetContext.adaptiveMode,
+            horizontalSizeClassIsRegular: videoSheetContext.horizontalSizeClassIsRegular,
+            usesDuoFoldedHorizontalBounds: videoSheetContext.usesDuoFoldedHorizontalBounds,
+            usesFullscreenLayout: videoSheetContext.usesFullscreenLayout,
+            containerWidth: videoSheetContext.containerWidth,
+            containerHeight: videoSheetContext.containerHeight,
+            playerBottomY: videoSheetContext.playerBottomY,
+            playerCenterX: videoSheetContext.playerCenterX,
+            videoAspectRatio: videoAspectRatio
+        )
+        let nextStackedHeight = nextContext.belowVideoDetentHeight
+        if videoSheetContext != nextContext || stackedBelowPlayerSheetMaxHeight != nextStackedHeight {
+            videoSheetContext = nextContext
+            stackedBelowPlayerSheetMaxHeight = nextStackedHeight
+            onSplitContentGeometryChange?(
+                splitContentFrame, isTwoColumnSplitActive, inlineSheetHeightFraction,
+                nextStackedHeight, nextContext)
+        }
     }
     private func bindPlaybackState(to player: PlayerStateViewModel?) {
         playbackStateCancellables.removeAll()
@@ -1564,10 +1589,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
         view.addSubview(splitSheetContainer.view)
         splitSheetContainer.didMove(toParent: self)
         splitColumnOverlay.updateStackedBelowPlayerSheetMaxHeight(contentModel.stackedBelowPlayerSheetMaxHeight)
+        splitColumnOverlay.updateVideoSheetContext(contentModel.videoSheetContext)
         contentModel.onSplitContentGeometryChange = {
-            [weak self] frame, isSplitActive, heightFraction, stackedMaxHeight in
+            [weak self] frame, isSplitActive, heightFraction, stackedMaxHeight, sheetContext in
             guard let self else { return }
             self.splitColumnOverlay.updateStackedBelowPlayerSheetMaxHeight(stackedMaxHeight)
+            self.splitColumnOverlay.updateVideoSheetContext(sheetContext)
             self.splitSheetContainer.updateGeometry(
                 frame: frame, isSplitActive: isSplitActive, sheetHeightFraction: heightFraction)
         }

@@ -2365,7 +2365,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         }.sheet(isPresented: $isVideoListenQueuePresented) {
             NavigationStack {
                 SurfaceOnlyVideoListenQueuePage(
-                    detailViewModel: detailViewModel, closeSheet: { isVideoListenQueuePresented = false })
+                    detailViewModel: detailViewModel, closeSheet: { isVideoListenQueuePresented = false }
+                ).appNativeSheetRootChrome(title: "播放队列") {
+                    isVideoListenQueuePresented = false
+                }
             }.videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
         }
     }

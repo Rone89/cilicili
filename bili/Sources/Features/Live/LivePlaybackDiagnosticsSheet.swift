@@ -68,17 +68,16 @@ import UIKit
                     }
                 }
                 Section("弹幕") { LivePlaybackDiagnosticsDanmakuRows(store: viewModel.liveDanmakuRenderStore) }
-            }.navigationTitle("直播播放诊断").toolbarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        UIPasteboard.general.string = LivePlaybackDiagnosticsTextBuilder(
-                                viewModel: viewModel, performanceSession: performanceSession).text
-                        didCopyDiagnostics = true
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                    }.accessibilityLabel("复制直播播放诊断")
-                }
+            }.appNativeSheetRootChrome(title: "直播播放诊断") {
+                dismiss()
+            } trailing: {
+                Button {
+                    UIPasteboard.general.string = LivePlaybackDiagnosticsTextBuilder(
+                            viewModel: viewModel, performanceSession: performanceSession).text
+                    didCopyDiagnostics = true
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }.accessibilityLabel("复制直播播放诊断")
             }
         }
     }

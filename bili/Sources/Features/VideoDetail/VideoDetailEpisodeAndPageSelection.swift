@@ -130,38 +130,19 @@ struct VideoDetailCompactSelectionSheet: View {
     private var displayedItems: [VideoDetailCompactSelectionItem] { isReverseOrder ? items.reversed() : items }
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
-        Group {
-            if splitSheetDismiss != nil {
-                selectionScrollView.scrollContentBackground(.hidden).background(.clear).frame(
-                    maxWidth: .infinity, maxHeight: .infinity
-                ).safeAreaInset(edge: .top, spacing: 0) { inlineSplitHeader }.softTopScrollEdgeContainer().background(
-                    .clear)
-            } else {
-                let policy = VideoDetailSheetHeightPolicy.compactSelectionDetents(
-                    itemCount: items.count,
-                    belowVideoMaxHeight: belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight,
-                    containerHeight: UIScreen.main.bounds.height)
-                NavigationStack {
-                    selectionScrollView.hiddenInlineNavigationTitle().nativeTopScrollEdgeEffect()
-                        .scrollContentBackground(.hidden).background(.clear).toolbar {
-                            ToolbarItem(placement: .topBarLeading) { closeToolbarButton }
-                            ToolbarItem(placement: .topBarTrailing) { reverseOrderToolbarButton }
-                        }
-                }.softTopScrollEdgeContainer().presentationDetents(policy.detents).presentationContentInteraction(
-                    .scrolls
-                ).presentationDragIndicator(.visible).presentationBackground(.clear)
-            }
-        }.accessibilityIdentifier("video.detail.pageSheet")
-    }
-    private var inlineSplitHeader: some View {
-        HStack(spacing: 12) {
-            closeToolbarButton.frame(width: 36, height: 36).glassEffect(.regular.interactive(), in: .circle)
-            Text(sectionTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).frame(
-                maxWidth: .infinity)
-            reverseOrderToolbarButton.frame(width: 36, height: 36).glassEffect(.regular.interactive(), in: .circle)
-        }.padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding).padding(
-            .top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding
-        ).padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
+        NavigationStack {
+            selectionScrollView
+                .scrollContentBackground(.hidden)
+                .appNativeSheetRootChrome(
+                    title: sectionTitle,
+                    closeAccessibilityIdentifier: "video.detail.pageSheet.close"
+                ) {
+                    closeSheet()
+                } trailing: {
+                    reverseOrderToolbarButton
+                }
+        }
+        .accessibilityIdentifier("video.detail.pageSheet")
     }
     private var selectionScrollView: some View {
         ScrollView {
@@ -247,12 +228,14 @@ struct VideoDetailCompactSelectionSheet: View {
 
 private struct VideoDetailCompactEntryWithSheet: View {
     @Environment(\.videoDetailSplitColumnOverlay) private var splitOverlay
+    @Environment(\.appVideoSheetContext) private var videoSheetContext
     let sectionTitle, sheetTitle, countUnit: String
     let items: [VideoDetailCompactSelectionItem]
     let accessibilityIdentifier: String
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
     @State private var isSheetPresented = false
     var body: some View {
+        let context = splitOverlay?.videoSheetContext ?? videoSheetContext
         VideoDetailCompactEntryButton(
             sectionTitle: sectionTitle, countUnit: countUnit, items: items,
             accessibilityIdentifier: accessibilityIdentifier,
@@ -267,7 +250,7 @@ private struct VideoDetailCompactEntryWithSheet: View {
                         isSheetPresented = shouldShow
                     }
                 })
-        ).sheet(isPresented: $isSheetPresented) {
+        ).appAdaptiveVideoSheet(isPresented: $isSheetPresented, context: context, kind: .mediumOrLarge) {
             VideoDetailCompactSelectionSheet(sectionTitle: sheetTitle, items: items, selectItem: selectItem)
         }
     }

@@ -31,20 +31,6 @@ struct NativeLoadingIndicator: View {
     var body: some View { DelayedLoadingContent { ProgressView().progressViewStyle(.circular) } }
 }
 
-struct VideoDetailDoneToolbar: ToolbarContent {
-    let finish: () -> Void
-    let accessibilityIdentifier: String
-    init(finish: @escaping () -> Void, accessibilityIdentifier: String = "") {
-        self.finish = finish
-        self.accessibilityIdentifier = accessibilityIdentifier
-    }
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("完成", action: finish).accessibilityIdentifier(accessibilityIdentifier)
-        }
-    }
-}
-
 struct VideoDetailStatusBarBackdrop: View {
     let isHidden: Bool
     var body: some View {
@@ -368,42 +354,40 @@ struct VideoDetailCoinSheetHost: View {
     private var availableCoinCounts: [Int] { remainingCoinCount > 0 ? Array(1...remainingCoinCount) : [] }
     var body: some View {
         NavigationStack {
-            VStack(spacing: 8) {
-                Text("已投 \(viewModel.interactionState.coinCount) / 2 枚 · \(shouldLike ? "投币时同时点赞" : "投币，不点赞")").font(
-                    .subheadline
-                ).foregroundStyle(.secondary)
-                Picker("投币数量", selection: $selectedCoinCount) {
-                    ForEach(availableCoinCounts, id: \.self) { Text("\($0) 枚").tag($0) }
-                }.pickerStyle(.wheel).labelsHidden().frame(height: 150).clipped().disabled(
-                    isSubmitting || availableCoinCounts.isEmpty)
-                if let message = viewModel.interactionMessage, !message.isEmpty {
-                    Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).lineLimit(2)
-                }
-                Button(action: submit) {
-                    Group {
-                        if isSubmitting {
-                            ProgressView()
-                        } else {
-                            Label("投 \(selectedCoinCount) 枚", systemImage: "bitcoinsign.circle")
-                        }
-                    }.frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).tint(appTintColor).controlSize(.large).disabled(
-                    isSubmitting || availableCoinCounts.isEmpty)
-            }.padding(.horizontal, 24).padding(.bottom, 18).navigationTitle("投币").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { dismiss() }.foregroundStyle(.primary).disabled(isSubmitting)
+            ScrollView {
+                VStack(spacing: 8) {
+                    Text("已投 \(viewModel.interactionState.coinCount) / 2 枚 · \(shouldLike ? "投币时同时点赞" : "投币，不点赞")").font(
+                        .subheadline
+                    ).foregroundStyle(.secondary)
+                    Picker("投币数量", selection: $selectedCoinCount) {
+                        ForEach(availableCoinCounts, id: \.self) { Text("\($0) 枚").tag($0) }
+                    }.pickerStyle(.wheel).labelsHidden().frame(height: 150).clipped().disabled(
+                        isSubmitting || availableCoinCounts.isEmpty)
+                    if let message = viewModel.interactionMessage, !message.isEmpty {
+                        Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).lineLimit(2)
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            shouldLike.toggle()
-                        } label: {
-                            Image(systemName: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup").foregroundStyle(
-                                shouldLike ? .primary : .secondary)
-                        }.tint(.primary).disabled(isSubmitting).accessibilityLabel(shouldLike ? "投币同时点赞：开" : "投币同时点赞：关")
-                    }
+                    Button(action: submit) {
+                        Group {
+                            if isSubmitting {
+                                ProgressView()
+                            } else {
+                                Label("投 \(selectedCoinCount) 枚", systemImage: "bitcoinsign.circle")
+                            }
+                        }.frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).tint(appTintColor).controlSize(.large).disabled(
+                        isSubmitting || availableCoinCounts.isEmpty)
+                }.padding(.horizontal, 24).padding(.vertical, 12)
+            }
+                .appNativeSheetRootChrome(title: "投币") {
+                    dismiss()
+                } trailing: {
+                    Button {
+                        shouldLike.toggle()
+                    } label: {
+                        Image(systemName: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    }.disabled(isSubmitting).accessibilityLabel(shouldLike ? "投币同时点赞：开" : "投币同时点赞：关")
                 }
-        }.presentationDetents([.height(330)]).presentationDragIndicator(.visible).interactiveDismissDisabled(
+        }.interactiveDismissDisabled(
             isSubmitting
         ).onAppear {
             viewModel.interactionMessage = nil
@@ -477,70 +461,251 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 -> Void
         )?
     func body(content: Content) -> some View {
-        let maxHeight = splitColumnOverlay.stackedBelowPlayerSheetMaxHeight
-        content.sheet(item: sheetRouteBinding) { activeRoute in
-            switch activeRoute {
-            case .commentThread(let presentation):
-                let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-                let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
-                viewModel.makeCommentRepliesSheet(
-                    presentation: presentation, submitReply: submitReply,
-                    submitReplyWithMetadata: submitReplyWithMetadata
-                ).environment(\.videoDetailStandardHorizontalInset, libraryStore.standardPageHorizontalInset)
-                    .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight).environment(
-                        \.commentContentOwnerMID, viewModel.detail.owner?.mid
-                    ).commentLikeTarget(
-                        oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer
-                    ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
-                        \.commentModerationContext, viewModel.makeCommentModerationContext())
-            case .moreControls(let presentation):
-                SurfaceOnlyMoreControlsSheet(
-                    detailViewModel: viewModel, viewModel: presentation.playerViewModel,
-                    qualityStore: viewModel.playbackRenderStore.qualityControlStore,
-                    selectPlayVariant: { viewModel.selectPlayVariant($0) },
-                    onToggleDanmaku: { viewModel.toggleDanmaku() }, close: { sheetRouteBinding.wrappedValue = nil }
-                ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+        let sheetContext = splitColumnOverlay.videoSheetContext
+        let maxHeight = sheetContext.belowVideoDetentHeight
+        let usesInspector = sheetContext.wideMode == .inspector
+
+        content
+            .environment(\.appVideoSheetContext, sheetContext)
+            .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+            .inspector(isPresented: usesInspector ? inspectorPresentedBinding : .constant(false)) {
+                inspectorActiveContent(maxHeight: maxHeight)
+                    .inspectorColumnWidth(min: 340, ideal: sheetContext.inspectorWidth, max: 440)
             }
-        }.sheet(isPresented: isShowingFavoriteFolders) {
-            FavoriteFolderSelectionSheet(
-                store: viewModel.favoriteFolderRenderStore,
-                loadFavoriteFolders: { [weak viewModel] in
-                    await viewModel?.loadFavoriteFoldersForCurrentVideo(forceRefresh: $0)
-                },
-                saveFavoriteFolders: { [weak viewModel] in await viewModel?.setFavoriteFolders(selectedIDs: $0) ?? false
-                }
-            ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
-        }.sheet(isPresented: isShowingCoinPicker) {
-            VideoDetailCoinSheetHost(viewModel: viewModel).softTopScrollEdgeContainer()
-        }.sheet(isPresented: isShowingDanmakuSettings) {
-            DanmakuSettingsSheet(
-                store: viewModel.danmakuSettingsRenderStore,
-                toggleDanmaku: { [weak viewModel] in viewModel?.toggleDanmaku() },
-                updateDanmakuSettings: { [weak viewModel] in viewModel?.updateDanmakuSettings($0) }
-            ).videoDetailBelowPlayerSheetDetents(fallback: [.medium]).environment(
-                \.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
-        }.sheet(isPresented: isShowingNetworkDiagnostics) {
-            PlaybackNetworkDiagnosticsSheet(
-                diagnosticsStore: viewModel.networkDiagnosticsRenderStore, relatedStore: viewModel.relatedRenderStore,
-                libraryStore: libraryStore
-            ).softTopScrollEdgeContainer()
-        }.onChange(of: viewModel.isShowingSubtitleSelection) { _, isShowing in
-            syncUtilitySheet(
-                isShowing: isShowing, localFlag: $isShowingSubtitleSelection,
-                resetModelFlag: { viewModel.isShowingSubtitleSelection = false }
-            ) { AnyView(subtitleSheet(close: $0)) }
-        }.sheet(isPresented: $isShowingSubtitleSelection, onDismiss: { viewModel.isShowingSubtitleSelection = false }) {
-            subtitleSheet(close: { isShowingSubtitleSelection = false }).environment(
-                \.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
-        }.onChange(of: viewModel.isShowingQualitySelection) { _, isShowing in
-            syncUtilitySheet(
-                isShowing: isShowing, localFlag: $isShowingQualitySelection,
-                resetModelFlag: { viewModel.isShowingQualitySelection = false }
-            ) { AnyView(qualitySheet(close: $0)) }
-        }.sheet(isPresented: $isShowingQualitySelection, onDismiss: { viewModel.isShowingQualitySelection = false }) {
-            qualitySheet(close: { isShowingQualitySelection = false }).environment(
-                \.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+            .appAdaptiveVideoSheet(
+                item: sheetRouteBinding,
+                context: sheetContext,
+                kind: .mediumOrLarge,
+                handlesInspector: false
+            ) { activeRoute in
+                routeSheetContent(activeRoute, maxHeight: maxHeight)
+            }
+            .appAdaptiveVideoSheet(
+                isPresented: isShowingFavoriteFolders,
+                context: sheetContext,
+                kind: .mediumOrLarge,
+                handlesInspector: false
+            ) {
+                favoriteFoldersSheetContent(maxHeight: maxHeight)
+            }
+            .appAdaptiveVideoSheet(
+                isPresented: isShowingCoinPicker,
+                context: sheetContext,
+                kind: .shortContent,
+                handlesInspector: false
+            ) {
+                VideoDetailCoinSheetHost(viewModel: viewModel).softTopScrollEdgeContainer()
+            }
+            .appAdaptiveVideoSheet(
+                isPresented: isShowingDanmakuSettings,
+                context: sheetContext,
+                kind: .mediumOrLarge,
+                handlesInspector: false
+            ) {
+                danmakuSettingsSheetContent(maxHeight: maxHeight)
+            }
+            .appAdaptiveVideoSheet(
+                isPresented: isShowingNetworkDiagnostics,
+                context: sheetContext,
+                kind: .mediumOrLarge,
+                handlesInspector: false
+            ) {
+                PlaybackNetworkDiagnosticsSheet(
+                    diagnosticsStore: viewModel.networkDiagnosticsRenderStore,
+                    relatedStore: viewModel.relatedRenderStore,
+                    libraryStore: libraryStore
+                ).softTopScrollEdgeContainer()
+            }
+            .onChange(of: viewModel.isShowingSubtitleSelection) { _, isShowing in
+                syncUtilitySheet(
+                    isShowing: isShowing, localFlag: $isShowingSubtitleSelection,
+                    resetModelFlag: { viewModel.isShowingSubtitleSelection = false }
+                ) { AnyView(subtitleSheet(close: $0)) }
+            }
+            .appAdaptiveVideoSheet(
+                isPresented: $isShowingSubtitleSelection,
+                context: sheetContext,
+                kind: .shortContent,
+                handlesInspector: false
+            ) {
+                subtitleSheet(close: {
+                    isShowingSubtitleSelection = false
+                    viewModel.isShowingSubtitleSelection = false
+                }).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+            }
+            .onChange(of: $isShowingSubtitleSelection.wrappedValue) { _, newValue in
+                if !newValue { viewModel.isShowingSubtitleSelection = false }
+            }
+            .onChange(of: viewModel.isShowingQualitySelection) { _, isShowing in
+                syncUtilitySheet(
+                    isShowing: isShowing, localFlag: $isShowingQualitySelection,
+                    resetModelFlag: { viewModel.isShowingQualitySelection = false }
+                ) { AnyView(qualitySheet(close: $0)) }
+            }
+            .appAdaptiveVideoSheet(
+                isPresented: $isShowingQualitySelection,
+                context: sheetContext,
+                kind: .shortContent,
+                handlesInspector: false
+            ) {
+                qualitySheet(close: {
+                    isShowingQualitySelection = false
+                    viewModel.isShowingQualitySelection = false
+                }).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+            }
+            .onChange(of: $isShowingQualitySelection.wrappedValue) { _, newValue in
+                if !newValue { viewModel.isShowingQualitySelection = false }
+            }
+    }
+
+    private var inspectorPresentedBinding: Binding<Bool> {
+        Binding(
+            get: {
+                splitColumnOverlay.commentDialogSheet != nil
+                    || splitColumnOverlay.selectionSheet != nil
+                    || splitColumnOverlay.utilitySheet != nil
+                    || route.wrappedValue != nil
+                    || isShowingFavoriteFolders.wrappedValue
+                    || isShowingCoinPicker.wrappedValue
+                    || isShowingDanmakuSettings.wrappedValue
+                    || isShowingNetworkDiagnostics.wrappedValue
+            },
+            set: { isPresented in
+                guard !isPresented else { return }
+                dismissAllInspectorSheets()
+            }
+        )
+    }
+
+    private func dismissAllInspectorSheets() {
+        splitColumnOverlay.commentDialogSheet = nil
+        splitColumnOverlay.selectionSheet = nil
+        if let utility = splitColumnOverlay.utilitySheet {
+            splitColumnOverlay.utilitySheet = nil
+            utility.onDismiss()
         }
+        if let current = route.wrappedValue {
+            switch current {
+            case .commentThread: viewModel.clearDeepLinkCommentThreadAnchor()
+            case .moreControls(let p): p.finish()
+            }
+            route.wrappedValue = nil
+        }
+        isShowingFavoriteFolders.wrappedValue = false
+        isShowingCoinPicker.wrappedValue = false
+        isShowingDanmakuSettings.wrappedValue = false
+        isShowingNetworkDiagnostics.wrappedValue = false
+        viewModel.isShowingSubtitleSelection = false
+        viewModel.isShowingQualitySelection = false
+    }
+
+    @ViewBuilder
+    private func inspectorActiveContent(maxHeight: CGFloat?) -> some View {
+        if let dialog = splitColumnOverlay.commentDialogSheet {
+            CommentDialogSheet(
+                rootComment: dialog.rootComment,
+                focusReply: dialog.focusReply,
+                store: dialog.store,
+                loadDialog: dialog.loadDialog,
+                reloadDialog: dialog.reloadDialog,
+                loadMoreDialog: dialog.loadMoreDialog,
+                composerExtras: dialog.composerExtras ?? viewModel.makeRichCommentComposerExtras(),
+                submitReply: dialog.submitReply,
+                submitReplyWithMetadata: dialog.submitReplyWithMetadata
+            ).environment(\.videoDetailSplitSheetDismiss) {
+                splitColumnOverlay.commentDialogSheet = nil
+            }
+        } else if let selection = splitColumnOverlay.selectionSheet {
+            VideoDetailCompactSelectionSheet(
+                sectionTitle: selection.sectionTitle,
+                items: selection.items,
+                selectItem: selection.selectItem
+            ).environment(\.videoDetailSplitSheetDismiss) {
+                splitColumnOverlay.selectionSheet = nil
+            }
+        } else if let utility = splitColumnOverlay.utilitySheet {
+            utility.content.environment(\.videoDetailSplitSheetDismiss) {
+                let current = splitColumnOverlay.utilitySheet
+                splitColumnOverlay.utilitySheet = nil
+                current?.onDismiss()
+            }
+        } else if let activeRoute = route.wrappedValue {
+            routeSheetContent(activeRoute, maxHeight: maxHeight)
+                .environment(\.videoDetailSplitSheetDismiss) {
+                    if case .moreControls(let p) = activeRoute { p.finish() }
+                    if case .commentThread = activeRoute { viewModel.clearDeepLinkCommentThreadAnchor() }
+                    route.wrappedValue = nil
+                }
+        } else if isShowingFavoriteFolders.wrappedValue {
+            favoriteFoldersSheetContent(maxHeight: maxHeight)
+                .environment(\.videoDetailSplitSheetDismiss) {
+                    isShowingFavoriteFolders.wrappedValue = false
+                }
+        } else if isShowingCoinPicker.wrappedValue {
+            VideoDetailCoinSheetHost(viewModel: viewModel)
+                .softTopScrollEdgeContainer()
+                .environment(\.videoDetailSplitSheetDismiss) {
+                    isShowingCoinPicker.wrappedValue = false
+                }
+        } else if isShowingDanmakuSettings.wrappedValue {
+            danmakuSettingsSheetContent(maxHeight: maxHeight)
+                .environment(\.videoDetailSplitSheetDismiss) {
+                    isShowingDanmakuSettings.wrappedValue = false
+                }
+        } else if isShowingNetworkDiagnostics.wrappedValue {
+            PlaybackNetworkDiagnosticsSheet(
+                diagnosticsStore: viewModel.networkDiagnosticsRenderStore,
+                relatedStore: viewModel.relatedRenderStore,
+                libraryStore: libraryStore
+            ).softTopScrollEdgeContainer().environment(\.videoDetailSplitSheetDismiss) {
+                isShowingNetworkDiagnostics.wrappedValue = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routeSheetContent(_ activeRoute: VideoDetailSheetRoute, maxHeight: CGFloat?) -> some View {
+        switch activeRoute {
+        case .commentThread(let presentation):
+            let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+            let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+            viewModel.makeCommentRepliesSheet(
+                presentation: presentation, submitReply: submitReply,
+                submitReplyWithMetadata: submitReplyWithMetadata
+            ).environment(\.videoDetailStandardHorizontalInset, libraryStore.standardPageHorizontalInset)
+                .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight).environment(
+                    \.commentContentOwnerMID, viewModel.detail.owner?.mid
+                ).commentLikeTarget(
+                    oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer
+                ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
+                    \.commentModerationContext, viewModel.makeCommentModerationContext())
+        case .moreControls(let presentation):
+            SurfaceOnlyMoreControlsSheet(
+                detailViewModel: viewModel, viewModel: presentation.playerViewModel,
+                qualityStore: viewModel.playbackRenderStore.qualityControlStore,
+                selectPlayVariant: { viewModel.selectPlayVariant($0) },
+                onToggleDanmaku: { viewModel.toggleDanmaku() }, close: { route.wrappedValue = nil }
+            ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+        }
+    }
+
+    private func favoriteFoldersSheetContent(maxHeight: CGFloat?) -> some View {
+        FavoriteFolderSelectionSheet(
+            store: viewModel.favoriteFolderRenderStore,
+            loadFavoriteFolders: { [weak viewModel] in
+                await viewModel?.loadFavoriteFoldersForCurrentVideo(forceRefresh: $0)
+            },
+            saveFavoriteFolders: { [weak viewModel] in await viewModel?.setFavoriteFolders(selectedIDs: $0) ?? false }
+        ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+    }
+
+    private func danmakuSettingsSheetContent(maxHeight: CGFloat?) -> some View {
+        DanmakuSettingsSheet(
+            store: viewModel.danmakuSettingsRenderStore,
+            toggleDanmaku: { [weak viewModel] in viewModel?.toggleDanmaku() },
+            updateDanmakuSettings: { [weak viewModel] in viewModel?.updateDanmakuSettings($0) }
+        ).videoDetailBelowPlayerSheetDetents(fallback: [.medium]).environment(
+            \.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
     }
     private func subtitleSheet(close: @escaping () -> Void) -> some View {
         VideoDetailSubtitleSelectionSheet(

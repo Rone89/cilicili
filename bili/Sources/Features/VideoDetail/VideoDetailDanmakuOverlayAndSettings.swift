@@ -631,9 +631,11 @@ struct DanmakuSettingsSheet: View {
                     hidesDanmakuInPortrait: store.hidesInPortraitBinding(updateSettings: updateDanmakuSettings),
                     style: .sheet, toggleDanmaku: toggleDanmaku, updateSettings: updateDanmakuSettings
                 ).padding(.horizontal, 16).padding(.vertical, 12)
-            }.navigationTitle("弹幕设置").navigationBarTitleDisplayMode(.inline).toolbar {
-                VideoDetailDoneToolbar(
-                    finish: { dismiss() }, accessibilityIdentifier: "ui.videoDetail.sheet.danmakuSettings.done")
+            }.appNativeSheetRootChrome(
+                title: "弹幕设置",
+                closeAccessibilityIdentifier: "ui.videoDetail.sheet.danmakuSettings.done"
+            ) {
+                dismiss()
             }
         }.accessibilityIdentifier("ui.videoDetail.sheet.danmakuSettings")
     }

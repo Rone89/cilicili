@@ -380,12 +380,22 @@ private struct BiliPlayerMoreControlsSheet: View {
                             set: { libraryStore.setPlayerControlEdgeScrimEnabled($0) })
                     ) { Label("播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled") }
                 }
-            }.foregroundStyle(.primary).scrollContentBackground(.hidden).listRowBackground(Color.clear)
-                .listStyle(.plain)
+            }.foregroundStyle(.primary)
+                .listStyle(.insetGrouped)
                 .navigationTitle(showsRateChoices ? "倍速" : (configuration.replacesStandardMoreControls ? "更多设置" : "播放设置"))
                 .navigationBarTitleDisplayMode(.inline)
-        }.nativeTopNavigationChrome().background { BiliPlayerGlassSheetBackground() }.presentationDetents([.medium])
-            .presentationDragIndicator(.visible).presentationBackground(.clear)
+                .nativeBottomScrollEdgeBlur()
+                .toolbar {
+                    ToolbarItem(placement: .bottomBar) {
+                        if showsRateChoices {
+                            AppSheetBackButton { showsRateChoices = false }
+                        } else {
+                            AppSheetCloseButton { dismiss() }
+                        }
+                    }
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                }
+        }.nativeTopNavigationChrome().appNativeNonVideoSheetSizing(kind: .shortContent, wideSizing: .form)
     }
     private var decodeTitle: String {
         let diagnostics = viewModel.engineDiagnostics

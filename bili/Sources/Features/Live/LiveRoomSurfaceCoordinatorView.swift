@@ -224,8 +224,10 @@ private struct LiveRoomSurfaceRoot: View {
         ).id(ObjectIdentifier(state.playerViewModel)).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.clear).ignoresSafeArea().sheet(isPresented: $viewModel.isShowingLivePlaybackDiagnostics) {
                 LivePlaybackDiagnosticsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+                    .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
             }.sheet(isPresented: $viewModel.isShowingLiveDanmakuSettings) {
                 LiveDanmakuSettingsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
+                    .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
             }
     }
 }

@@ -52,10 +52,6 @@ extension View {
     }
 }
 
-struct BiliPlayerGlassSheetBackground: View {
-    var body: some View { Rectangle().fill(Color.clear).biliRegularGlassEffect(interactive: false, in: Rectangle()) }
-}
-
 private struct BiliPlayerClearGlassModifier<GlassShape: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let interactive: Bool

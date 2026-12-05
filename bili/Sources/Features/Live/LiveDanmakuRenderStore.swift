@@ -286,8 +286,8 @@ struct LiveDanmakuSettingsSheet: View {
                         get: { viewModel.danmakuSettings.hidesInPortrait }, set: viewModel.setDanmakuHidesInPortrait),
                     style: .sheet, toggleDanmaku: viewModel.toggleDanmaku,
                     updateSettings: viewModel.updateDanmakuSettings).padding(.horizontal, 16).padding(.vertical, 12)
-            }.navigationTitle("弹幕设置").toolbarTitleDisplayMode(.inline).toolbar {
-                VideoDetailDoneToolbar(finish: { dismiss() })
+            }.appNativeSheetRootChrome(title: "弹幕设置") {
+                dismiss()
             }
         }
     }

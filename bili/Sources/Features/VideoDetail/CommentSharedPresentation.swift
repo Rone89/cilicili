@@ -627,60 +627,61 @@ private struct CommentFreeCopySheet: View {
     @State private var keywordDraft = ""
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("可长按拖动选区精准复制片段，或直接添加到评论过滤词。").font(.footnote).foregroundStyle(.secondary)
-                SelectableCommentTextView(text: text, selectedText: $selectedText).frame(minHeight: 140, maxHeight: 260)
-                    .padding(12).background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(
-                            Color(.secondarySystemGroupedBackground)))
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("加入评论屏蔽词").font(.subheadline.weight(.semibold))
-                    HStack(spacing: 8) {
-                        TextField("输入关键词或 /正则表达式/", text: $keywordDraft).textFieldStyle(.roundedBorder)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button("加入屏蔽") {
-                            let candidate = resolvedKeywordCandidate
-                            guard !candidate.isEmpty else { return }
-                            libraryStore.addBlockedCommentKeyword(candidate)
-                            Haptics.success()
-                            onToast("已加入评论屏蔽词：\(candidate)")
-                            dismiss()
-                        }.buttonStyle(.borderedProminent).tint(appTintColor).disabled(resolvedKeywordCandidate.isEmpty)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("可长按拖动选区精准复制片段，或直接添加到评论过滤词。").font(.footnote).foregroundStyle(.secondary)
+                    SelectableCommentTextView(text: text, selectedText: $selectedText).frame(minHeight: 140, maxHeight: 260)
+                        .padding(12).background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(
+                                Color(.secondarySystemGroupedBackground)))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("加入评论屏蔽词").font(.subheadline.weight(.semibold))
+                        HStack(spacing: 8) {
+                            TextField("输入关键词或 /正则表达式/", text: $keywordDraft).textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            Button("加入屏蔽") {
+                                let candidate = resolvedKeywordCandidate
+                                guard !candidate.isEmpty else { return }
+                                libraryStore.addBlockedCommentKeyword(candidate)
+                                Haptics.success()
+                                onToast("已加入评论屏蔽词：\(candidate)")
+                                dismiss()
+                            }.buttonStyle(.borderedProminent).tint(appTintColor).disabled(resolvedKeywordCandidate.isEmpty)
+                        }
+                        if !trimmedSelectedText.isEmpty {
+                            Button {
+                                keywordDraft = trimmedSelectedText
+                            } label: {
+                                Label("填入当前选中文字：「\(trimmedSelectedText)」", systemImage: "text.cursor").font(.caption)
+                                    .lineLimit(1)
+                            }.buttonStyle(.borderless).tint(appTintColor)
+                        }
                     }
-                    if !trimmedSelectedText.isEmpty {
+                    HStack(spacing: 12) {
+                        if !trimmedSelectedText.isEmpty {
+                            Button {
+                                CommentCopyAction.copy(trimmedSelectedText)
+                                Haptics.success()
+                                onToast("已复制选中内容")
+                                dismiss()
+                            } label: {
+                                Label("复制选中", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+                            }.buttonStyle(.bordered)
+                        }
                         Button {
-                            keywordDraft = trimmedSelectedText
-                        } label: {
-                            Label("填入当前选中文字：「\(trimmedSelectedText)」", systemImage: "text.cursor").font(.caption)
-                                .lineLimit(1)
-                        }.buttonStyle(.borderless).tint(appTintColor)
-                    }
-                }
-                HStack(spacing: 12) {
-                    if !trimmedSelectedText.isEmpty {
-                        Button {
-                            CommentCopyAction.copy(trimmedSelectedText)
+                            CommentCopyAction.copy(text)
                             Haptics.success()
-                            onToast("已复制选中内容")
+                            onToast("已复制全文")
                             dismiss()
                         } label: {
-                            Label("复制选中", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+                            Label("复制全文", systemImage: "doc.on.doc.fill").frame(maxWidth: .infinity)
                         }.buttonStyle(.bordered)
                     }
-                    Button {
-                        CommentCopyAction.copy(text)
-                        Haptics.success()
-                        onToast("已复制全文")
-                        dismiss()
-                    } label: {
-                        Label("复制全文", systemImage: "doc.on.doc.fill").frame(maxWidth: .infinity)
-                    }.buttonStyle(.bordered)
-                }
-                Spacer(minLength: 0)
-            }.padding(16).navigationTitle("自由选择与过滤").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+                }.padding(16)
+            }.appNativeSheetRootChrome(title: "自由选择与过滤") {
+                dismiss()
             }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
     private var trimmedSelectedText: String { selectedText.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var resolvedKeywordCandidate: String {
@@ -764,13 +765,14 @@ private struct CommentReportSheet: View {
                 }
                 Section { Toggle("举报后同时拉黑该用户", isOn: $addToBlacklist) }
                 if let errorMessage { Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) } }
-            }.navigationTitle("举报评论").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(isSubmitting ? "提交中..." : "提交") { submit() }.disabled(!canSubmit || isSubmitting)
+            }.navigationTitle("举报评论").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
+                .nativeBottomScrollEdgeBlur().toolbar {
+                    ToolbarItem(placement: .topBarLeading) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(isSubmitting ? "提交中..." : "提交") { submit() }.disabled(!canSubmit || isSubmitting)
+                    }
                 }
-            }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
     private var canSubmit: Bool {
         guard let selectedReason else { return false }
@@ -801,60 +803,31 @@ private struct CommentOwnerProfileRoute: Identifiable {
     var id: Int { owner.mid }
 }
 
-private struct CommentSplitFloatingHeader: View {
-    let refreshAccessibilityLabel: String
-    let onBack: () -> Void
-    let onRefresh: () -> Void
-    var body: some View {
-        HStack {
-            headerCircleButton(systemName: "chevron.left", size: 16, label: "返回", action: onBack)
-            Spacer()
-            headerCircleButton(
-                systemName: "arrow.clockwise", size: 15, label: refreshAccessibilityLabel, action: onRefresh)
-        }.padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding).padding(
-            .top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding
-        ).padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
-    }
-    private func headerCircleButton(systemName: String, size: CGFloat, label: String, action: @escaping () -> Void)
-        -> some View
-    {
-        Button(action: action) {
-            Image(systemName: systemName).font(.system(size: size, weight: .semibold)).foregroundStyle(.primary).frame(
-                width: 36, height: 36
-            ).contentShape(Circle())
-        }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle).accessibilityLabel(label)
-    }
-}
-
 struct CommentOwnerProfileNavigationContainer<Content: View>: View {
     @Environment(\.commentSheetToolbarConfiguration) private var toolbarConfiguration
-    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @Environment(\.openAppURLAction) private var openAppURL
     @State private var profileRoute: CommentOwnerProfileRoute?
     @ViewBuilder let content: () -> Content
     init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
     var body: some View {
-        Group {
-            if splitSheetDismiss != nil {
-                commentContent.commentSplitSheetContainer(
-                    refreshLabel: "刷新评论", onBack: toolbarConfiguration.onDismiss,
-                    onRefresh: toolbarConfiguration.onRefresh)
-            } else {
-                NavigationStack {
-                    commentContent.toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("返回", systemImage: "chevron.left", action: toolbarConfiguration.onDismiss)
-                                .tint(.primary).accessibilityLabel("返回")
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh).tint(
-                                .primary
-                            ).accessibilityLabel("刷新评论")
-                        }
+        NavigationStack {
+            commentContent
+                .navigationBarTitleDisplayMode(.inline)
+                .nativeBottomScrollEdgeBlur()
+                .toolbar {
+                    ToolbarItem(placement: .bottomBar) {
+                        AppSheetCloseButton(action: toolbarConfiguration.onDismiss, accessibilityLabel: "返回")
                     }
-                }.toolbar(.visible, for: .navigationBar)
-            }
-        }.commentOwnerProfileSheet(route: $profileRoute)
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh)
+                            .tint(.primary)
+                            .accessibilityLabel("刷新评论")
+                    }
+                }
+        }
+        .toolbar(.visible, for: .navigationBar)
+        .commentOwnerProfileSheet(route: $profileRoute)
     }
     private var commentContent: some View {
         content().commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL)
@@ -865,7 +838,6 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
 }
 
 struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View, DestinationContent: View>: View {
-    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @Environment(\.openAppURLAction) private var openAppURL
     @Binding var path: [Destination]
     let onDismiss: () -> Void
@@ -875,53 +847,45 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
     @ViewBuilder let destinationContent: (Destination) -> DestinationContent
     @State private var profileRoute: CommentOwnerProfileRoute?
     var body: some View {
-        Group {
-            if splitSheetDismiss != nil {
-                Group {
-                    if let activeDestination = path.last {
-                        wrappedContent(destinationContent(activeDestination))
-                    } else {
-                        wrappedContent(rootContent())
+        NavigationStack(path: $path) {
+            wrappedContent(rootContent())
+                .navigationBarTitleDisplayMode(.inline)
+                .nativeBottomScrollEdgeBlur()
+                .toolbar {
+                    ToolbarItem(placement: .bottomBar) {
+                        AppSheetCloseButton(action: onDismiss, accessibilityLabel: "返回")
                     }
-                }.commentSplitSheetContainer(
-                    refreshLabel: path.isEmpty ? "刷新评论" : "刷新对话",
-                    onBack: {
-                        if !path.isEmpty {
-                            withAnimation(.smooth(duration: 0.22)) { _ = path.popLast() }
-                        } else {
-                            onDismiss()
-                        }
-                    },
-                    onRefresh: {
-                        if let activeDestination = path.last {
-                            onRefreshDestination(activeDestination)
-                        } else {
-                            onRefreshRoot()
-                        }
-                    })
-            } else {
-                NavigationStack(path: $path) {
-                    wrappedContent(rootContent()).toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("返回", systemImage: "chevron.left", action: onDismiss).tint(.primary)
-                                .accessibilityLabel("返回")
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot).tint(.primary)
-                                .accessibilityLabel("刷新评论")
-                        }
-                    }.navigationDestination(for: Destination.self) { destination in
-                        wrappedContent(destinationContent(destination)).toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot)
+                            .tint(.primary)
+                            .accessibilityLabel("刷新评论")
+                    }
+                }
+                .navigationDestination(for: Destination.self) { destination in
+                    wrappedContent(destinationContent(destination))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .navigationBarBackButtonHidden(true)
+                        .nativeBottomScrollEdgeBlur()
+                        .toolbar {
+                            ToolbarItem(placement: .bottomBar) {
+                                AppSheetBackButton {
+                                    if !path.isEmpty { _ = path.popLast() }
+                                }
+                            }
+                            ToolbarSpacer(.flexible, placement: .bottomBar)
+                            ToolbarItem(placement: .bottomBar) {
                                 Button("刷新", systemImage: "arrow.clockwise") {
                                     onRefreshDestination(destination)
-                                }.tint(.primary).accessibilityLabel("刷新对话")
+                                }
+                                .tint(.primary)
+                                .accessibilityLabel("刷新对话")
                             }
                         }
-                    }
-                }.toolbar(.visible, for: .navigationBar)
-            }
-        }.commentOwnerProfileSheet(route: $profileRoute)
+                }
+        }
+        .toolbar(.visible, for: .navigationBar)
+        .commentOwnerProfileSheet(route: $profileRoute)
     }
     private func wrappedContent<Page: View>(_ page: Page) -> some View {
         page.commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL)
@@ -1669,8 +1633,8 @@ struct CommentEmotePreviewSheet: View {
                     }
                 }.padding(.horizontal, 20)
                 Spacer(minLength: 0)
-            }.navigationTitle("表情预览").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }.appNativeSheetRootChrome(title: "表情预览") {
+                dismiss()
             }.task(id: item.id) {
                 let targetURL = item.animatedURL ?? item.imageURL
                 if let image = await RemoteImageCache.shared.load(url: targetURL, scale: 3, targetPixelSize: 264) {
@@ -1679,7 +1643,7 @@ struct CommentEmotePreviewSheet: View {
                     loadedImage = BiliEmoteImageStore.shared.cachedImage(for: item.imageURL)
                 }
             }
-        }.presentationDetents([.height(290), .medium]).presentationDragIndicator(.visible)
+        }.appNativeNonVideoSheetSizing(kind: .shortContent, wideSizing: .form)
     }
 }
 
@@ -1734,37 +1698,42 @@ struct CommentShareCardSheet: View {
                     cardContent(displayColorScheme: colorScheme).shadow(color: .black.opacity(0.08), radius: 14, y: 6)
                         .padding(.horizontal, 16).padding(.top, 12)
                 }
-            }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle(
-                payload.comments.count > 1 ? "保存对话链卡片" : "保存评论卡片"
-            ).navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showsFooterQR.toggle()
-                    } label: {
-                        Image(systemName: showsFooterQR ? "qrcode" : "qrcode.viewfinder")
-                    }.accessibilityLabel(showsFooterQR ? "隐藏二维码与来源" : "显示二维码与来源")
-                }
-            }.safeAreaInset(edge: .bottom) {
-                HStack(spacing: 12) {
-                    Button {
-                        Task { await exportCardImage(isShare: true) }
-                    } label: {
-                        Label("分享", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
-                    }.buttonStyle(.bordered).disabled(isExporting)
-                    Button {
-                        Task { await exportCardImage(isShare: false) }
-                    } label: {
-                        Label(isExporting ? "生成中..." : "保存到相册", systemImage: "square.and.arrow.down").frame(
-                            maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).tint(appTintColor).disabled(isExporting)
-                }.padding(.horizontal, 16).padding(.vertical, 12).background(.ultraThinMaterial)
-            }.sheet(
+            }.background(Color(uiColor: .systemGroupedBackground))
+                .navigationTitle(payload.comments.count > 1 ? "保存对话链卡片" : "保存评论卡片")
+                .navigationBarTitleDisplayMode(.inline)
+                .nativeBottomScrollEdgeBlur()
+                .toolbar {
+                    ToolbarItem(placement: .bottomBar) {
+                        AppSheetCloseButton { dismiss() }
+                    }
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button {
+                            showsFooterQR.toggle()
+                        } label: {
+                            Image(systemName: showsFooterQR ? "qrcode" : "qrcode.viewfinder")
+                        }.accessibilityLabel(showsFooterQR ? "隐藏二维码与来源" : "显示二维码与来源")
+                        Button {
+                            Task { await exportCardImage(isShare: true) }
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }.disabled(isExporting).accessibilityLabel("分享")
+                        Button {
+                            Task { await exportCardImage(isShare: false) }
+                        } label: {
+                            if isExporting {
+                                ProgressView()
+                            } else {
+                                Text("保存")
+                            }
+                        }.buttonStyle(.glassProminent).disabled(isExporting).accessibilityLabel("保存到相册")
+                    }
+                }.sheet(
                 isPresented: Binding(get: { shareActivityItems != nil }, set: { if !$0 { shareActivityItems = nil } })
             ) { if let shareActivityItems { CommentActivityShareSheet(items: shareActivityItems) } }.task {
                 await preloadAvatars()
             }
-        }
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
     private func cardContent(displayColorScheme: ColorScheme) -> some View {
         let cardBg = displayColorScheme == .dark ? Color(uiColor: .secondarySystemGroupedBackground) : Color.white
@@ -2056,16 +2025,15 @@ enum VideoDetailSheetHeightPolicy {
     static let narrowFallbackFraction: CGFloat = 0.56
     static let largeDetentMergeThreshold: CGFloat = 85
     static let compactSelectionMinHeight: CGFloat = 230
-    static func belowVideoDetentHeight(containerHeight: CGFloat, playerBottomY: CGFloat, bottomSafeAreaInset: CGFloat)
-        -> CGFloat?
-    {
-        guard containerHeight.isFinite, playerBottomY.isFinite, containerHeight > 0 else { return nil }
-        let belowVideo = containerHeight - max(playerBottomY, 0)
-        guard belowVideo > 0 else { return nil }
-        let clearance = max(bottomSafeAreaInset, 12)
-        let adjusted = (belowVideo - clearance).rounded(.down)
-        if adjusted >= 160 { return adjusted }
-        return max(min(belowVideo.rounded(.down), 160), 120)
+    static func belowVideoDetentHeight(
+        containerHeight: CGFloat, playerBottomY: CGFloat, bottomSafeAreaInset _: CGFloat,
+        videoAspectRatio: CGFloat? = nil
+    ) -> CGFloat? {
+        AppSheetSizingPolicy.belowVideoDetentHeight(
+            containerHeight: containerHeight,
+            playerBottomY: playerBottomY,
+            videoAspectRatio: videoAspectRatio
+        )
     }
     static func compactSelectionDetents(itemCount: Int, belowVideoMaxHeight: CGFloat?, containerHeight: CGFloat) -> (
         detents: Set<PresentationDetent>, initial: PresentationDetent
@@ -2079,7 +2047,9 @@ enum VideoDetailSheetHeightPolicy {
         let initialDetent = PresentationDetent.height(fitted)
         let needsScrollMore = contentHeight > fitted + 20
         let hasRoomForLarge = (containerHeight - fitted) >= largeDetentMergeThreshold
-        if needsScrollMore && hasRoomForLarge { return ([initialDetent, .large], initialDetent) }
+        if belowVideoMaxHeight == nil && needsScrollMore && hasRoomForLarge {
+            return ([initialDetent, .large], initialDetent)
+        }
         return ([initialDetent], initialDetent)
     }
 }
@@ -2102,9 +2072,6 @@ enum CommentSheetPresentationPolicy {
                 let initialDetent: PresentationDetent =
                     isNarrow
                     ? .fraction(VideoDetailSheetHeightPolicy.narrowFallbackFraction) : .height(videoDetailMaxHeight)
-                let hasRoomForLarge =
-                    (containerHeight - initialHeight) >= VideoDetailSheetHeightPolicy.largeDetentMergeThreshold
-                if hasRoomForLarge { return ([initialDetent, .large], initialDetent) }
                 return ([initialDetent], initialDetent)
             }
             let fraction =
@@ -2126,6 +2093,8 @@ private struct CommentSheetPresentation: ViewModifier {
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
     @Environment(\.videoDetailBelowPlayerSheetMaxHeight) private var videoDetailBelowPlayerSheetMaxHeight
+    @Environment(\.appVideoSheetContext) private var videoSheetContext
+    @Environment(\.appAdaptiveVideoSheetManagedDetents) private var managedDetents
     @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey) private var limitsSheetMaxHeight =
         CommentInteractionSettings.defaultLimitsSheetMaxHeight
     @State private var selectedDetent: PresentationDetent = .medium
@@ -2134,23 +2103,28 @@ private struct CommentSheetPresentation: ViewModifier {
     let onRefresh: () -> Void
     func body(content: Content) -> some View {
         let contentColorScheme = appContentColorScheme ?? inheritedColorScheme
-        let resolvedVideoDetailMaxHeight =
-            videoDetailBelowPlayerSheetMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight
+        let resolvedVideoDetailMaxHeight = videoSheetContext.isPortraitVideo
+            ? nil
+            : (videoDetailBelowPlayerSheetMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight)
         let shouldLimitHeight =
             (resolvedVideoDetailMaxHeight != nil || horizontalSizeClass != .regular)
             && CommentSheetPresentationPolicy.shouldLimitHeight(
                 limitsMaxHeight: limitsSheetMaxHeight, verticalSizeClass: verticalSizeClass)
-        if splitSheetDismiss != nil {
-            content.softTopScrollEdgeContainer().environment(\.colorScheme, contentColorScheme).environment(
+        if splitSheetDismiss != nil || managedDetents || videoSheetContext.wideMode != .sheet {
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
+                \.colorScheme, contentColorScheme
+            ).environment(
                 \.commentSheetToolbarConfiguration,
                 CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         } else {
-            content.softTopScrollEdgeContainer().environment(\.colorScheme, contentColorScheme).preferredColorScheme(
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
+                \.colorScheme, contentColorScheme
+            ).preferredColorScheme(
                 contentColorScheme
             ).commentSheetHeightDetents(
                 limitsHeight: shouldLimitHeight, videoDetailMaxHeight: resolvedVideoDetailMaxHeight,
                 sheetLevel: sheetLevel, selectedDetent: $selectedDetent
-            ).presentationDragIndicator(.visible).environment(
+            ).presentationDragIndicator(.visible).presentationSizing(.form).environment(
                 \.commentSheetToolbarConfiguration,
                 CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         }
@@ -2160,27 +2134,26 @@ private struct CommentSheetPresentation: ViewModifier {
 private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
     @Environment(\.videoDetailBelowPlayerSheetMaxHeight) private var belowPlayerMaxHeight
     @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
+    @Environment(\.appVideoSheetContext) private var videoSheetContext
+    @Environment(\.appAdaptiveVideoSheetManagedDetents) private var managedDetents
     let fallback: Set<PresentationDetent>
     func body(content: Content) -> some View {
-        if let maxHeight = belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight, maxHeight > 0 {
-            content.softTopScrollEdgeContainer().presentationDetents([.height(maxHeight)])
-                .presentationContentInteraction(.scrolls)
+        if managedDetents || videoSheetContext.wideMode != .sheet {
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur()
+        } else if !videoSheetContext.isPortraitVideo,
+                  let maxHeight = belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight,
+                  maxHeight > 0
+        {
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().presentationDetents([.height(maxHeight)])
+                .presentationContentInteraction(.scrolls).presentationSizing(.form)
         } else {
-            content.softTopScrollEdgeContainer().presentationDetents(fallback)
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().presentationDetents(fallback)
+                .presentationSizing(.form)
         }
     }
 }
 
 extension View {
-    fileprivate func commentSplitSheetContainer(
-        refreshLabel: String, onBack: @escaping () -> Void, onRefresh: @escaping () -> Void
-    ) -> some View {
-        scrollContentBackground(.hidden).background(.clear).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                CommentSplitFloatingHeader(
-                    refreshAccessibilityLabel: refreshLabel, onBack: onBack, onRefresh: onRefresh)
-            }.scrollEdgeEffectStyle(.soft, for: .top).background(.clear)
-    }
     fileprivate func commentChildRouteEnvironment(
         openProfile: @escaping (VideoOwner) -> Void, fallbackOpenURL: ((URL) -> Void)?
     ) -> some View {
@@ -2195,14 +2168,15 @@ extension View {
                 UploaderView(owner: item.owner, horizontalInset: 20).environment(\.openVideoOwnerRouteAction, nil)
                     .environment(\.openVideoAction, nil).environment(\.openLiveRoomAction, nil).environment(
                         \.openPgcSeasonRouteAction, nil
-                    ).videoDestinations().toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭", systemImage: "xmark") { route.wrappedValue = nil }.tint(.primary)
-                                .accessibilityIdentifier("comment.profile.close")
-                        }
+                    ).videoDestinations().appNativeSheetRootChrome(
+                        title: item.owner.name,
+                        closeAccessibilityIdentifier: "comment.profile.close"
+                    ) {
+                        route.wrappedValue = nil
                     }
-            }.softTopScrollEdgeContainer().presentationDetents([.large]).presentationDragIndicator(.visible)
-                .accessibilityIdentifier("comment.profile.sheet")
+            }.softTopScrollEdgeContainer().appNativeNonVideoSheetSizing(
+                kind: .detailContent, wideSizing: .page
+            ).accessibilityIdentifier("comment.profile.sheet")
         }
     }
     @ViewBuilder func commentCopyContextMenu(text: String?, title: String) -> some View {

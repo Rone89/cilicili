@@ -1109,25 +1109,23 @@ struct SurfaceOnlyMoreControlsSheet: View {
                         }
                     }
                 }
-            }.listStyle(.insetGrouped).listSectionSpacing(12).navigationTitle("播放设置").navigationBarTitleDisplayMode(
-                .inline
-            ).toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: closeSheet) { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)) }
-                        .accessibilityLabel("关闭")
-                }
-            }.navigationDestination(for: SurfaceOnlySettingsSubpage.self) { subpage($0) }.navigationDestination(
+            }.listStyle(.insetGrouped).listSectionSpacing(12)
+                .appNativeSheetRootChrome(title: "播放设置") {
+                    closeSheet()
+                }.navigationDestination(for: SurfaceOnlySettingsSubpage.self) { subpage($0) }.navigationDestination(
                 item: $destination
             ) { subpage($0) }
         }.nativeTopNavigationChrome().playbackSettingsToastOverlay(message: $toastMessage, topPadding: 56)
             .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
     }
     private func subpage(_ target: SurfaceOnlySettingsSubpage) -> some View {
-        surfaceOnlySettingsSubpageView(
-            target, usesLandscapePanel: false, detailViewModel: detailViewModel, viewModel: viewModel,
-            libraryStore: libraryStore, qualityStore: qualityStore, selectPlayVariant: selectPlayVariant,
-            onToggleDanmaku: onToggleDanmaku, closeSheet: closeSheet
-        )
+        SurfaceOnlySettingsSubpageBottomBackContainer {
+            surfaceOnlySettingsSubpageView(
+                target, usesLandscapePanel: false, detailViewModel: detailViewModel, viewModel: viewModel,
+                libraryStore: libraryStore, qualityStore: qualityStore, selectPlayVariant: selectPlayVariant,
+                onToggleDanmaku: onToggleDanmaku, closeSheet: closeSheet
+            )
+        }
     }
     private func portraitRow(
         _ destination: SurfaceOnlySettingsSubpage, title: String, systemImage: String, value: String, tintsPrimary: Bool
@@ -1143,6 +1141,22 @@ struct SurfaceOnlyMoreControlsSheet: View {
                 Text(value).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+private struct SurfaceOnlySettingsSubpageBottomBackContainer<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        content()
+            .navigationBarBackButtonHidden(true)
+            .nativeBottomScrollEdgeBlur()
+            .toolbar {
+                ToolbarItem(placement: .bottomBar) {
+                    AppSheetBackButton { dismiss() }
+                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+            }
     }
 }
 

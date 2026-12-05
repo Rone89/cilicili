@@ -1113,7 +1113,8 @@ struct RichCommentComposerView: View {
         }.padding(14).frame(maxWidth: .infinity).biliGlassEffect(
             interactive: true, in: .rect(cornerRadius: 24, style: .continuous)
         ).padding(.horizontal, horizontalPadding).padding(.vertical, 12).presentationBackground(Color.clear)
-            .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).interactiveDismissDisabled(
+            .nativeBottomScrollEdgeBlur().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+            .presentationSizing(.form).interactiveDismissDisabled(
                 isSubmitting
             ).task {
                 if draft.replyTarget == nil { draft.replyTarget = target.authorName == nil ? nil : target }
@@ -1442,11 +1443,12 @@ private struct RichCommentMentionPickerSheet: View {
                         }
                     }
                 }
-            }.navigationTitle("@提及用户").navigationBarTitleDisplayMode(.inline).searchable(
+            }.navigationTitle("@提及用户").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
+                .nativeBottomScrollEdgeBlur().searchable(
                 text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索用户名"
             ).toolbar { ToolbarItem(placement: .topBarTrailing) { Button("取消") { dismiss() } } }.task(id: trimmedQuery)
             { await performSearch() }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
     private func userRow(name: String, avatarURL: URL?, subtitle: String?, trailingLabel: String?) -> some View {
         HStack(spacing: 10) {

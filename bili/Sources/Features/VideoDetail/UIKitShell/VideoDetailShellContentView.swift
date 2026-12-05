@@ -1166,11 +1166,17 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
     @Published var commentDialogSheet: VideoDetailSplitCommentDialogPayload?
     @Published var utilitySheet: VideoDetailSplitUtilitySheetPayload?
     @Published var inlineComposer: VideoDetailSplitInlineComposerPayload?
+    @Published private(set) var videoSheetContext: AppVideoSheetContext = .defaultCompact
     private(set) var stackedBelowPlayerSheetMaxHeight: CGFloat?
     var hasActiveOverlay: Bool {
         selectionSheet != nil || commentDialogSheet != nil || utilitySheet != nil || inlineComposer != nil
     }
     func updateStackedBelowPlayerSheetMaxHeight(_ height: CGFloat?) { stackedBelowPlayerSheetMaxHeight = height }
+    func updateVideoSheetContext(_ context: AppVideoSheetContext) {
+        if videoSheetContext != context {
+            videoSheetContext = context
+        }
+    }
     func setSplitColumnMode(_ active: Bool) {
         guard isSplitColumnMode != active else { return }
         isSplitColumnMode = active
@@ -1212,19 +1218,12 @@ extension EnvironmentValues {
     private let submitReply: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
     private let onDismissCommentThreadRoute: () -> Void
     private var cancellables = Set<AnyCancellable>()
-    private var selectionSheetPresenter, commentThreadPresenter, commentDialogPresenter: SplitLiquidGlassSheetPresenter?
-    private var utilitySheetPresenter: SplitLiquidGlassSheetPresenter?
     private var inlineComposerHost: UIHostingController<AnyView>?
-    private var activeSelectionID, activeCommentThreadID, activeCommentDialogID, activeUtilitySheetID: UUID?
     private var activeInlineComposerTargetID: String?
     private var currentCommentThreadPresentation: VideoDetailCommentThreadSheetPresentation?
-    private var currentSheetHeightFraction: CGFloat = 0.94
     private var lastReportedOverlayVisible = false
     var onOverlayVisibilityChange: ((Bool) -> Void)?
-    private var allPresenters: [SplitLiquidGlassSheetPresenter?] {
-        [selectionSheetPresenter, commentThreadPresenter, commentDialogPresenter, utilitySheetPresenter]
-    }
-    var hasVisibleOverlay: Bool { allPresenters.contains { $0 != nil } || inlineComposerHost != nil }
+    var hasVisibleOverlay: Bool { inlineComposerHost != nil }
     private func notifyOverlayVisibilityIfNeeded() {
         let visible = hasVisibleOverlay
         viewIfLoaded?.isUserInteractionEnabled = visible
@@ -1259,37 +1258,22 @@ extension EnvironmentValues {
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let bounds = view.bounds
-        for presenter in allPresenters { presenter?.layout(in: bounds) }
-        inlineComposerHost?.view.frame = bounds
+        inlineComposerHost?.view.frame = view.bounds
     }
-    func updateGeometry(frame: CGRect, isSplitActive: Bool, sheetHeightFraction: CGFloat = 0.94) {
-        let fractionChanged = abs(currentSheetHeightFraction - sheetHeightFraction) > 0.005
-        currentSheetHeightFraction = sheetHeightFraction
-        if view.frame != frame || fractionChanged {
+    func updateGeometry(frame: CGRect, isSplitActive: Bool, sheetHeightFraction _: CGFloat = 0.94) {
+        if view.frame != frame {
             view.frame = frame
-            for presenter in allPresenters { presenter?.updateHeightFraction(sheetHeightFraction) }
             view.setNeedsLayout()
         }
         view.isHidden = !isSplitActive
         overlay.setSplitColumnMode(isSplitActive)
-        syncCommentThreadIfNeeded()
     }
     func updateCommentThreadPresentation(_ presentation: VideoDetailCommentThreadSheetPresentation?) {
         currentCommentThreadPresentation = presentation
-        syncCommentThreadIfNeeded()
     }
     private func bindOverlayState() {
-        overlay.$selectionSheet.receive(on: RunLoop.main).sink { [weak self] in self?.syncSelectionSheet($0) }.store(
-            in: &cancellables)
-        overlay.$commentDialogSheet.receive(on: RunLoop.main).sink { [weak self] in self?.syncCommentDialog($0) }.store(
-            in: &cancellables)
-        overlay.$utilitySheet.receive(on: RunLoop.main).sink { [weak self] in self?.syncUtilitySheet($0) }.store(
-            in: &cancellables)
         overlay.$inlineComposer.receive(on: RunLoop.main).sink { [weak self] in self?.syncInlineComposer($0) }.store(
             in: &cancellables)
-        overlay.$isSplitColumnMode.receive(on: RunLoop.main).sink { [weak self] _ in self?.syncCommentThreadIfNeeded() }
-            .store(in: &cancellables)
     }
     private var videoReferer: String {
         let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1311,94 +1295,6 @@ extension EnvironmentValues {
                 ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
                     \.commentModerationContext, viewModel.makeCommentModerationContext()
                 ).softTopScrollEdgeContainer())
-    }
-    private func syncSheetPresenter(
-        id: UUID?,
-        activeID: ReferenceWritableKeyPath<VideoDetailSplitColumnSheetContainerController, UUID?>,
-        presenter: ReferenceWritableKeyPath<
-            VideoDetailSplitColumnSheetContainerController, SplitLiquidGlassSheetPresenter?
-        >,
-        build: () -> (root: AnyView, onDismiss: () -> Void)
-    ) {
-        guard overlay.isSplitColumnMode, let id else {
-            self[keyPath: activeID] = nil
-            self[keyPath: presenter]?.dismiss(animated: true)
-            self[keyPath: presenter] = nil
-            notifyOverlayVisibilityIfNeeded()
-            return
-        }
-        guard id != self[keyPath: activeID] else { return }
-        self[keyPath: activeID] = id
-        self[keyPath: presenter]?.dismiss(animated: false)
-        let built = build()
-        let nextPresenter = SplitLiquidGlassSheetPresenter(
-            parent: self, rootView: built.root, heightFraction: currentSheetHeightFraction,
-            extendsContentUnderGrabber: true, onDismissRequest: built.onDismiss)
-        self[keyPath: presenter] = nextPresenter
-        nextPresenter.present(in: view, animated: true)
-        reorderOverlayLayers()
-    }
-    private func syncSelectionSheet(_ payload: VideoDetailSplitSelectionSheetPayload?) {
-        syncSheetPresenter(id: payload?.id, activeID: \.activeSelectionID, presenter: \.selectionSheetPresenter) {
-            let onDismiss: () -> Void = { [weak self] in self?.overlay.selectionSheet = nil }
-            let root = wrappedEnvironment(
-                VideoDetailCompactSelectionSheet(
-                    sectionTitle: payload!.sectionTitle, items: payload!.items, selectItem: payload!.selectItem),
-                onDismiss: onDismiss)
-            return (root, onDismiss)
-        }
-    }
-    private func syncCommentThreadIfNeeded() {
-        let presentation = currentCommentThreadPresentation
-        syncSheetPresenter(id: presentation?.id, activeID: \.activeCommentThreadID, presenter: \.commentThreadPresenter)
-        {
-            let presentation = presentation!
-            let onDismiss: () -> Void = { [weak self] in
-                guard let self else { return }
-                self.overlay.commentDialogSheet = nil
-                self.viewModel.clearDeepLinkCommentThreadAnchor()
-                self.onDismissCommentThreadRoute()
-            }
-            let submitWithMetadata:
-                (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata)
-                    async throws -> Void = { [weak viewModel] target, message, pictures, metadata in
-                        guard let viewModel else { throw CancellationError() }
-                        try await viewModel.submitCommentDraft(
-                            target: target, message: message, pictures: pictures, metadata: metadata)
-                    }
-            let inner = wrappedEnvironment(
-                viewModel.makeCommentRepliesSheet(
-                    presentation: presentation, submitReply: submitReply, submitReplyWithMetadata: submitWithMetadata),
-                onDismiss: onDismiss)
-            return (inner, onDismiss)
-        }
-    }
-    private func syncCommentDialog(_ payload: VideoDetailSplitCommentDialogPayload?) {
-        syncSheetPresenter(id: payload?.id, activeID: \.activeCommentDialogID, presenter: \.commentDialogPresenter) {
-            let payload = payload!
-            let onDismiss: () -> Void = { [weak self] in self?.overlay.commentDialogSheet = nil }
-            let root = wrappedEnvironment(
-                CommentDialogSheet(
-                    rootComment: payload.rootComment, focusReply: payload.focusReply, store: payload.store,
-                    loadDialog: payload.loadDialog, reloadDialog: payload.reloadDialog,
-                    loadMoreDialog: payload.loadMoreDialog,
-                    composerExtras: payload.composerExtras ?? viewModel.makeRichCommentComposerExtras(),
-                    submitReply: payload.submitReply, submitReplyWithMetadata: payload.submitReplyWithMetadata),
-                onDismiss: onDismiss)
-            return (root, onDismiss)
-        }
-    }
-    private func syncUtilitySheet(_ payload: VideoDetailSplitUtilitySheetPayload?) {
-        syncSheetPresenter(id: payload?.id, activeID: \.activeUtilitySheetID, presenter: \.utilitySheetPresenter) {
-            let payload = payload!
-            let onDismiss: () -> Void = { [weak self] in
-                guard let self else { return }
-                let current = self.overlay.utilitySheet
-                self.overlay.utilitySheet = nil
-                current?.onDismiss()
-            }
-            return (wrappedEnvironment(payload.content, onDismiss: onDismiss), onDismiss)
-        }
     }
     private func syncInlineComposer(_ payload: VideoDetailSplitInlineComposerPayload?) {
         guard overlay.isSplitColumnMode, let payload else {
@@ -1433,9 +1329,6 @@ extension EnvironmentValues {
         notifyOverlayVisibilityIfNeeded()
     }
     private func reorderOverlayLayers() {
-        for presenter in allPresenters {
-            if let container = presenter?.containerView { view.bringSubviewToFront(container) }
-        }
         if let composerView = inlineComposerHost?.view { view.bringSubviewToFront(composerView) }
         notifyOverlayVisibilityIfNeeded()
     }
@@ -1446,178 +1339,5 @@ private final class PassthroughSplitOverlayView: UIView {
         guard !isHidden, alpha > 0.01, !subviews.isEmpty else { return nil }
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
-    }
-}
-
-nonisolated enum VideoDetailSplitSheetHeaderMetrics {
-    static let grabberAreaHeight: CGFloat = 22
-    static let standardHostingTopOffset: CGFloat = 18
-    static let floatingHeaderTopPadding: CGFloat = 22
-    static let floatingHeaderBottomPadding: CGFloat = 8
-    static let floatingHeaderHorizontalPadding: CGFloat = 14
-}
-
-@MainActor private final class SplitLiquidGlassSheetPresenter: NSObject, UIGestureRecognizerDelegate {
-    private weak var parent: UIViewController?
-    private var heightFraction: CGFloat
-    private let extendsContentUnderGrabber: Bool
-    private let onDismissRequest: () -> Void
-    let containerView = UIView()
-    private let backdropView = UIView()
-    private let shadowWrapperView = UIView()
-    private let glassView: UIVisualEffectView
-    private let grabberHandleView = UIView()
-    private let grabberPillView = UIView()
-    private let hostingController: UIHostingController<AnyView>
-    private var activeAnimator: UIViewPropertyAnimator?
-    private var isDismissing = false
-    private var cardHeight: CGFloat = 320
-    init(
-        parent: UIViewController, rootView: AnyView, heightFraction: CGFloat, extendsContentUnderGrabber: Bool = false,
-        onDismissRequest: @escaping () -> Void
-    ) {
-        self.parent = parent
-        self.heightFraction = heightFraction
-        self.extendsContentUnderGrabber = extendsContentUnderGrabber
-        self.onDismissRequest = onDismissRequest
-        self.hostingController = UIHostingController(rootView: rootView)
-        let glassEffect = UIGlassEffect(style: .regular)
-        glassEffect.isInteractive = false
-        self.glassView = UIVisualEffectView(effect: glassEffect)
-        super.init()
-        configureViews()
-    }
-    private func configureViews() {
-        containerView.backgroundColor = .clear
-        containerView.accessibilityIdentifier = "video.detail.splitSheet"
-        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.24)
-        backdropView.alpha = 0
-        backdropView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleBackdropTap)))
-        containerView.addSubview(backdropView)
-        shadowWrapperView.backgroundColor = .clear
-        shadowWrapperView.layer.shadowColor = UIColor.black.cgColor
-        shadowWrapperView.layer.shadowOpacity = 0.20
-        shadowWrapperView.layer.shadowRadius = 22
-        shadowWrapperView.layer.shadowOffset = CGSize(width: 0, height: -4)
-        containerView.addSubview(shadowWrapperView)
-        glassView.clipsToBounds = true
-        glassView.layer.cornerRadius = 28
-        glassView.layer.cornerCurve = .continuous
-        glassView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        shadowWrapperView.addSubview(glassView)
-        hostingController.view.backgroundColor = .clear
-        hostingController.safeAreaRegions = []
-        glassView.contentView.addSubview(hostingController.view)
-        grabberHandleView.backgroundColor = .clear
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.delegate = self
-        grabberHandleView.addGestureRecognizer(pan)
-        glassView.contentView.addSubview(grabberHandleView)
-        grabberPillView.backgroundColor = UIColor.label.withAlphaComponent(0.26)
-        grabberPillView.layer.cornerRadius = 2.5
-        grabberPillView.isUserInteractionEnabled = false
-        grabberHandleView.addSubview(grabberPillView)
-    }
-    func present(in hostView: UIView, animated: Bool) {
-        guard let parent else { return }
-        parent.addChild(hostingController)
-        containerView.frame = hostView.bounds
-        hostView.addSubview(containerView)
-        hostingController.didMove(toParent: parent)
-        layout(in: hostView.bounds)
-        if animated {
-            shadowWrapperView.transform = CGAffineTransform(translationX: 0, y: cardHeight + 24)
-            backdropView.alpha = 0
-            let animator = UIViewPropertyAnimator(duration: 0.36, dampingRatio: 0.88) { [weak self] in
-                guard let self else { return }
-                self.shadowWrapperView.transform = .identity
-                self.backdropView.alpha = 1
-            }
-            activeAnimator = animator
-            animator.startAnimation()
-        } else {
-            shadowWrapperView.transform = .identity
-            backdropView.alpha = 1
-        }
-    }
-    func updateHeightFraction(_ fraction: CGFloat) { heightFraction = fraction }
-    func layout(in bounds: CGRect) {
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        containerView.frame = bounds
-        let topMargin: CGFloat = heightFraction >= 0.99 ? 0 : 12
-        let maxAvailable = max(bounds.height - topMargin, 0)
-        let targetHeight = (bounds.height * heightFraction).rounded()
-        cardHeight = min(maxAvailable, max(min(220, maxAvailable), targetHeight))
-        let topY = max(0, bounds.height - cardHeight)
-        backdropView.frame = bounds
-        let previousTransform = shadowWrapperView.transform
-        shadowWrapperView.transform = .identity
-        shadowWrapperView.frame = CGRect(x: 0, y: topY, width: bounds.width, height: cardHeight)
-        glassView.frame = shadowWrapperView.bounds
-        grabberHandleView.frame = CGRect(
-            x: 0, y: 0, width: bounds.width, height: VideoDetailSplitSheetHeaderMetrics.grabberAreaHeight)
-        grabberPillView.frame = CGRect(x: (bounds.width - 36) * 0.5, y: 8, width: 36, height: 5)
-        let hostingTopY: CGFloat =
-            extendsContentUnderGrabber ? 0 : VideoDetailSplitSheetHeaderMetrics.standardHostingTopOffset
-        hostingController.view.frame = CGRect(
-            x: 0, y: hostingTopY, width: bounds.width, height: max(0, cardHeight - hostingTopY))
-        shadowWrapperView.transform = previousTransform
-    }
-    func dismiss(animated: Bool) {
-        guard !isDismissing else { return }
-        isDismissing = true
-        for v in [containerView, backdropView, shadowWrapperView, glassView] { v.isUserInteractionEnabled = false }
-        activeAnimator?.stopAnimation(true)
-        activeAnimator = nil
-        let container = containerView
-        let host = hostingController
-        let shadowWrapper = shadowWrapperView
-        let backdrop = backdropView
-        let teardown: () -> Void = {
-            host.willMove(toParent: nil)
-            container.removeFromSuperview()
-            host.removeFromParent()
-        }
-        guard animated else {
-            teardown()
-            return
-        }
-        let targetOffset = cardHeight + 32
-        UIView.animate(
-            withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: 0,
-            options: [.beginFromCurrentState, .allowUserInteraction]
-        ) {
-            shadowWrapper.transform = CGAffineTransform(translationX: 0, y: targetOffset)
-            backdrop.alpha = 0
-        } completion: { _ in
-            teardown()
-        }
-    }
-    @objc private func handleBackdropTap() { onDismissRequest() }
-    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
-        let translationY = max(0, gesture.translation(in: containerView).y)
-        let velocityY = gesture.velocity(in: containerView).y
-        switch gesture.state {
-        case .began:
-            activeAnimator?.stopAnimation(true)
-            activeAnimator = nil
-        case .changed:
-            shadowWrapperView.transform = CGAffineTransform(translationX: 0, y: translationY)
-            let progress = min(1, translationY / max(cardHeight, 1))
-            backdropView.alpha = max(0.15, 1 - progress * 0.85)
-        case .ended, .cancelled:
-            if translationY > 96 || velocityY > 650 {
-                onDismissRequest()
-            } else {
-                let animator = UIViewPropertyAnimator(duration: 0.28, dampingRatio: 0.86) { [weak self] in
-                    guard let self else { return }
-                    self.shadowWrapperView.transform = .identity
-                    self.backdropView.alpha = 1
-                }
-                activeAnimator = animator
-                animator.startAnimation()
-            }
-        default: break
-        }
     }
 }

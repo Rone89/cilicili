@@ -7256,3 +7256,21 @@
   - **UI 自动化验证（iPhone 18 Pro Max / iOS 27.0，Build 441）**：`DynamicDetailFlowUITests/testImageTextDynamicOpensNativeDetail` **通过（0 failures）**，确认 `dynamic.detail.composer.comment`、`dynamic.detail.composer.like` 与 `dynamic.detail.composer.share` 均直接可见、未被折叠。
   - **真机安装（Build 442）**：`./scripts/install_device.sh` 编译 `Release-iphoneos` 通过（`** BUILD SUCCEEDED **`），签名校验通过（`2.0.1 (442)`，`SHA-256: c89c351e9f01f953f71226aa09de6fa645885e58c5d4ad394d4dbafcf1ed94ac`），已成功安装至真机 `00008160-001C311028434036`（`app.bamboo2779.brussels691`；因设备处于锁屏状态，自动拉起步骤报 `Locked`，解锁后直接打开即可）。
 - **待真机验证**：请在 `RCe2027` 上解锁打开 Build 442，实测确认：1) 弹幕设置页已无端侧 AI 兜底开关且默认帧率为 `60 fps`；2) 视频页打开「弹幕设置」等弹窗时左下角不再被返回按钮遮挡；3) 动态与专栏详情页右下角点赞和分享处于同一个液态玻璃容器中。
+
+## 2026-12-06 全站原生弹窗重构：底部液态玻璃工具栏、视频不遮挡与竖屏视频豁免（Build 444）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，代码基线 `0e2de01d`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），单元测试版本 `2.0.1 (443)`，真机安装版本 `2.0.1 (444)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **全站统一原生弹窗策略与组件（[AppNativeSheetPresentation.swift](bili/Sources/DesignSystem/AppNativeSheetPresentation.swift)）**：新增 `AppVideoSheetContext`、`AppSheetSizingPolicy`、`AppSheetCloseButton`、`AppSheetBackButton` 及 `appNativeSheetRootChrome` / `appNativeSheetSubpageChrome` / `appNativeNonVideoSheetSizing` / `appAdaptiveVideoSheet` 修饰符。修复 `belowVideoDetentHeight` 重复减去 `bottomSafeAreaInset` 的高度浪费，并加入**竖屏视频（`videoAspectRatio < 0.9`）豁免限制**。
+  2. **纯原生底部工具栏 + `.soft` 渐隐（零自绘）**：全站弹窗根页与子页全面迁至 `ToolbarItem(placement: .bottomBar)` + `.scrollEdgeEffectStyle(.soft, for: .bottom)` + `.buttonStyle(.glassProminent)`，顶部仅保留居中标题与系统抓手；仅 `DynamicUPSelectionSheet`、`RichCommentMentionPickerSheet`、`CommentReportSheet` 3 个带 `.searchable`/重度输入弹窗保留顶部栏。
+  3. **多设备形态与零自绘分栏弹窗**：
+     - iPhone 竖屏 / Duo 外屏横屏视频下方使用不覆盖视频的 `.sheet`；
+     - iPad / Duo 展开竖屏下横屏视频使用锚定视频下沿的原生 `.popover`（`380–480pt`），竖屏视频豁免走标准 `.sheet`；
+     - iPad / Duo 横屏分栏（`twoColumnSplit`）全部视频弹窗统一迁移至原生 `.inspector`（`340–440pt`），彻底删除自绘 `SplitLiquidGlassSheetPresenter`、`VideoDetailSplitSheetHeaderMetrics`、`CommentSplitFloatingHeader`、`VideoDetailDoneToolbar` 与 `BiliPlayerGlassSheetBackground`；
+     - 非视频宽屏弹窗（动态、专栏、收藏夹、消息、私信、登录、网页）统一应用 `.presentationSizing(.form)` / `.presentationSizing(.page)`。
+  4. **直播间接入**：[LiveRoomShellViewController.swift](bili/Sources/Features/Live/LiveRoomShellViewController.swift)、[LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift)、[LiveRoomShellContentView.swift](bili/Sources/Features/Live/LiveRoomShellContentView.swift) 等同步接入 `AppVideoSheetContext` 与原生自适应弹窗。
+- **已验证（本地模拟器与真机安装）**：
+  - **单元测试（iPhone 18 Pro Max / iOS 27.0，Build 443，共享 `Xcode-27` 缓存）**：更新 [AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift) 并新增 `testAppSheetSizingPolicyPortraitExemptionAndWideModes`，运行 `AdaptiveLayoutAndPlayerIdentityTests`、`DanmakuSmartMaskAndMergeTests` 与 `DanmakuSynchronizedLayerTests`（跳过既有无关 flaky `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`），**全部通过（`** TEST SUCCEEDED **`）**。
+  - **UI 自动化验证（iPhone 18 Pro Max / iOS 27.0，Build 443）**：`DynamicDetailFlowUITests/testImageTextDynamicOpensNativeDetail` **通过（0 failures，`** TEST SUCCEEDED **`）**。
+  - **真机安装（Build 444）**：`./scripts/install_device.sh` 编译 `Release-iphoneos` 通过（`** BUILD SUCCEEDED **`），签名校验通过（`2.0.1 (444)`，`SHA-256: 03700a3253aaa911e40ee303f34fb29f99f683fc9ced311a33137a326acb37ca`），已成功安装并拉起至真机 `00008160-001C311028434036`（`app.bamboo2779.brussels691`）。
+- **待真机交互验收**：请在 `RCe2027` 上打开 Build 444 实测：1) 各模块弹窗底部液态玻璃工具栏与 `.soft` 渐隐效果；2) 横屏/4:3 视频与直播间打开弹窗时不遮挡视频画面；3) 竖屏视频打开弹窗时保持全画幅且弹窗高度不受下方裁剪限制；4) `.searchable` 3 个例外弹窗顶部栏交互正常。

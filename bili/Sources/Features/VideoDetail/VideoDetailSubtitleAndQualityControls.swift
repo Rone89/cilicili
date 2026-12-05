@@ -322,29 +322,9 @@ private struct VideoDetailSplitOrModalSheetContainer<Content: View>: View {
     @ViewBuilder let content: (@escaping () -> Void) -> Content
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { close() } }
     var body: some View {
-        if splitSheetDismiss != nil {
-            content(closeSheet).scrollContentBackground(.hidden).background(.clear).frame(
-                maxWidth: .infinity, maxHeight: .infinity
-            ).safeAreaInset(edge: .top, spacing: 0) {
-                ZStack {
-                    Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1).accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier(titleAccessibilityIdentifier)
-                    HStack {
-                        Spacer(minLength: 0)
-                        Button("完成", action: closeSheet).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                            .padding(.horizontal, 14).frame(height: 36).contentShape(Capsule()).buttonStyle(.plain)
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                    }
-                }.padding(.horizontal, VideoDetailSplitSheetHeaderMetrics.floatingHeaderHorizontalPadding).padding(
-                    .top, VideoDetailSplitSheetHeaderMetrics.floatingHeaderTopPadding
-                ).padding(.bottom, VideoDetailSplitSheetHeaderMetrics.floatingHeaderBottomPadding)
-            }.softTopScrollEdgeContainer().background(.clear)
-        } else {
-            NavigationStack {
-                content(closeSheet).navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("完成", action: closeSheet) }
-                }
-            }
+        NavigationStack {
+            content(closeSheet)
+                .appNativeSheetRootChrome(title: title, onClose: closeSheet)
         }
     }
 }

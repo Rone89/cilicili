@@ -275,8 +275,9 @@ private struct ArticleDetailView: View {
                     commentsViewModel.makeCommentModerationContext(
                         contentOwnerMID: detail.authorMID, referer: resolvedReferer,
                         onToast: { commentActionCoordinator.showToast($0) })
-                ).commentLikeTarget(oid: resolvedOID, type: resolvedType, referer: resolvedReferer).presentationDetents(
-                    [.medium, .large]).presentationDragIndicator(.visible)
+                ).commentLikeTarget(oid: resolvedOID, type: resolvedType, referer: resolvedReferer)
+                    .nativeBottomScrollEdgeBlur().presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible).presentationSizing(.form)
             }
     }
     private var composerExtras: RichCommentComposerExtras {

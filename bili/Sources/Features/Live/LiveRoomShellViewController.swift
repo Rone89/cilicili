@@ -9,7 +9,9 @@ import UIKit
     private let dependencies: AppDependencies
     private let onSystemChromeVisibilityChange: (Bool) -> Void
     private let onOpenAnchorProfile: (VideoOwner) -> Void
+    private let onVideoSheetContextChange: (AppVideoSheetContext) -> Void
     private let usesTransparentNavigationBar: Bool
+    private var lastPublishedVideoSheetContext: AppVideoSheetContext?
     private let navigationBarTouchPassthrough = PlaybackNavigationBarTouchPassthrough()
     private let playerContainer = UIView()
     private let contentState: LiveRoomShellContentView.State
@@ -64,13 +66,15 @@ import UIKit
             })
     }()
     init(viewModel: LiveRoomViewModel, dependencies: AppDependencies, usesTransparentNavigationBar: Bool,
-        onSystemChromeVisibilityChange: @escaping (Bool) -> Void, onOpenAnchorProfile: @escaping (VideoOwner) -> Void) {
+        onSystemChromeVisibilityChange: @escaping (Bool) -> Void, onOpenAnchorProfile: @escaping (VideoOwner) -> Void,
+        onVideoSheetContextChange: @escaping (AppVideoSheetContext) -> Void = { _ in }) {
         let contentState = LiveRoomShellContentView.State(
             chatStore: viewModel.liveDanmakuRenderStore, rotationState: viewModel.liveRotationSurfaceAlignmentState)
         self.viewModel = viewModel
         self.dependencies = dependencies
         self.onSystemChromeVisibilityChange = onSystemChromeVisibilityChange
         self.onOpenAnchorProfile = onOpenAnchorProfile
+        self.onVideoSheetContextChange = onVideoSheetContextChange
         self.usesTransparentNavigationBar = usesTransparentNavigationBar
         self.contentState = contentState
         self.backdropHost = UIHostingController(rootView: LiveRoomVisualBackdrop())
@@ -352,6 +356,24 @@ import UIKit
                 bottomSafeAreaInset: usesFullscreenLayout ? 0 : safeAreaBottom,
                 trailingChromeClearance: trailingChromeClearance,
                 playerHeight: !usesFullscreenLayout ? playerContainer.bounds.height : 0)
+            let nextSheetContext = AppVideoSheetContext(
+                adaptiveMode: usesFullscreenLayout ? .fullscreen : .compactStacked,
+                horizontalSizeClassIsRegular: traitCollection.horizontalSizeClass == .regular,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: usesFullscreenLayout,
+                containerWidth: bounds.width,
+                containerHeight: bounds.height,
+                playerBottomY: usesFullscreenLayout ? 0 : playerContainer.frame.maxY,
+                playerCenterX: usesFullscreenLayout ? bounds.midX : playerContainer.frame.midX,
+                videoAspectRatio: actualVideoAspectRatio ?? surfaceVideoAspectRatio
+            )
+            contentState.updateVideoSheetContext(nextSheetContext)
+            if lastPublishedVideoSheetContext != nextSheetContext {
+                lastPublishedVideoSheetContext = nextSheetContext
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVideoSheetContextChange(nextSheetContext)
+                }
+            }
         }
         loadingHost.view.frame = playerContainer.bounds
         updateSurfaceLayout(usesLandscapeChrome: usesLandscapeLiveFullscreen(forLandscape: landscape))

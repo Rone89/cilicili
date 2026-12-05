@@ -376,14 +376,15 @@ struct DynamicUPSelector: View {
                         searchText = $0
                         model.updateSearchQuery($0)
                     }), prompt: "搜索全部已关注 UP 主"
-            ).navigationTitle("选择 UP 主").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-            }.task { await model.loadInitial() }.task(id: model.searchQuery) {
+            ).navigationTitle("选择 UP 主").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
+                .nativeBottomScrollEdgeBlur().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                }.task { await model.loadInitial() }.task(id: model.searchQuery) {
                 guard !model.searchQuery.isEmpty else { return }
                 guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
                 await model.loadSearch()
             }
-        }.presentationDetents([.large])
+        }.appNativeNonVideoSheetSizing(kind: .detailContent, wideSizing: .form)
     }
 }
 

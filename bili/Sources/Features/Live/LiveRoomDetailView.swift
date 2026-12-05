@@ -13,6 +13,7 @@ struct LiveRoomDetailView: View {
     @State private var hidesSystemChrome = false
     @State private var isShowingPortraitPlaybackSettings = false
     @State private var usesVerticalRightRail = false
+    @State private var videoSheetContext: AppVideoSheetContext = .defaultCompact
     var body: some View {
         let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
         PlaybackDetailPageHost(
@@ -22,7 +23,10 @@ struct LiveRoomDetailView: View {
             PlaybackDetailLoadedStatePage(holder.viewModel, performanceContext: .live(seedRoom)) { viewModel in
                 LiveRoomShellRepresentable(
                     viewModel: viewModel, usesTransparentNavigationBar: usesTransparentNavigationBar,
-                    hidesSystemChrome: $hidesSystemChrome).ignoresSafeArea()
+                    hidesSystemChrome: $hidesSystemChrome,
+                    onVideoSheetContextChange: { nextContext in
+                        if videoSheetContext != nextContext { videoSheetContext = nextContext }
+                    }).ignoresSafeArea()
             } initialContent: {
                 LiveRoomInitialPlaceholder(room: seedRoom).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea(.container, edges: .trailing)
@@ -69,16 +73,20 @@ struct LiveRoomDetailView: View {
                 if let viewModel = holder.viewModel, viewModel.isShowingPortraitPlaybackSettings != isShowing {
                     viewModel.isShowingPortraitPlaybackSettings = isShowing
                 }
-            }.sheet(isPresented: $isShowingPortraitPlaybackSettings, onDismiss: {
+                if !isShowing {
                     guard let viewModel = holder.viewModel, viewModel.pendingInAppMiniPlayerAfterSettingsDismiss else {
-                        return }
+                        return
+                    }
                     viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = false
                     viewModel.requestInAppMiniPlayer()
-                }) {
+                }
+            }.appAdaptiveVideoSheet(
+                isPresented: $isShowingPortraitPlaybackSettings,
+                context: videoSheetContext,
+                kind: .mediumOrLarge
+            ) {
                 if let viewModel = holder.viewModel {
                     LiveRoomPortraitPlaybackSettings(viewModel: viewModel).softTopScrollEdgeContainer()
-                        .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large])
-                            .presentationDragIndicator(.visible)
                 }
             }.background {
                 LiveRoomNavigationExitObserver(onConfirmedNavigationExit: {
@@ -128,6 +136,7 @@ struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
     @ObservedObject var viewModel: LiveRoomViewModel
     let usesTransparentNavigationBar: Bool
     @Binding var hidesSystemChrome: Bool
+    var onVideoSheetContextChange: (AppVideoSheetContext) -> Void = { _ in }
     func makeUIViewController(context _: Context) -> LiveRoomShellViewController {
         let chromeVisibility = $hidesSystemChrome
         return LiveRoomShellViewController(viewModel: viewModel, dependencies: dependencies,
@@ -137,7 +146,8 @@ struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
                 if let openVideoOwnerRoute {
                     openVideoOwnerRoute(owner)
                 } else { navigationHistory?.path.wrappedValue.append(owner) }
-            })
+            },
+            onVideoSheetContextChange: onVideoSheetContextChange)
     }
     func updateUIViewController(_: LiveRoomShellViewController, context _: Context) {}
     static func dismantleUIViewController(_ controller: LiveRoomShellViewController, coordinator _: Void) {

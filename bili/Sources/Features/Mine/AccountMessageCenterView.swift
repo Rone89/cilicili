@@ -423,16 +423,23 @@ private struct AccountMessageCommentThreadSheet: View {
         NavigationStack {
             content.environment(\.openVideoOwnerRouteAction, nil).environment(\.openVideoAction, nil).environment(
                 \.openLiveRoomAction, nil
-            ).environment(\.openPgcSeasonRouteAction, nil).videoDestinations().hiddenInlineNavigationTitle().toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("关闭") { dismiss() } }
-                if let originalURL = target.originalURL {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        AppLinkButton(url: originalURL) { Image(systemName: "arrow.up.right.square") }
-                            .accessibilityLabel("查看\(target.contentTitle)")
+            ).environment(\.openPgcSeasonRouteAction, nil).videoDestinations()
+                .navigationTitle("")
+                .navigationBarTitleDisplayMode(.inline)
+                .nativeBottomScrollEdgeBlur()
+                .toolbar {
+                    ToolbarItem(placement: .bottomBar) {
+                        AppSheetCloseButton { dismiss() }
+                    }
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                    if let originalURL = target.originalURL {
+                        ToolbarItem(placement: .bottomBar) {
+                            AppLinkButton(url: originalURL) { Image(systemName: "arrow.up.right.square") }
+                                .accessibilityLabel("查看\(target.contentTitle)")
+                        }
                     }
                 }
-            }
-        }.task(id: target.id) { await load() }
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form).task(id: target.id) { await load() }
     }
     @ViewBuilder private var content: some View {
         if let thread {
@@ -502,10 +509,11 @@ private struct AccountMessageUnavailableView: View {
                 if let originalURL = target.originalURL {
                     Button("在网页中尝试打开") { browserItem = InAppBrowserItem(url: originalURL) }
                 }
-            }.hiddenInlineNavigationTitle().toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("关闭") { dismiss() } }
+            }.appNativeSheetRootChrome(title: target.title) {
+                dismiss()
             }
-        }.sheet(item: $browserItem) { item in InAppBrowserView(url: item.url).ignoresSafeArea() }
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+            .sheet(item: $browserItem) { item in InAppBrowserView(url: item.url).ignoresSafeArea().presentationSizing(.page) }
     }
 }
 
@@ -740,9 +748,12 @@ struct AccountMessageDiagnosticsView: View {
             ScrollView {
                 Text(store.report).appTypography(.diagnostic, fallback: .system(.caption, design: .monospaced))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }.hiddenInlineNavigationTitle().toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("关闭") { dismiss() } }
-                ToolbarItemGroup(placement: .topBarTrailing) {
+            }.navigationTitle("消息诊断").navigationBarTitleDisplayMode(.inline).nativeBottomScrollEdgeBlur().toolbar {
+                ToolbarItem(placement: .bottomBar) {
+                    AppSheetCloseButton { dismiss() }
+                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItemGroup(placement: .bottomBar) {
                     Button {
                         store.reset()
                     } label: {
@@ -756,6 +767,6 @@ struct AccountMessageDiagnosticsView: View {
                     }.accessibilityLabel("复制诊断")
                 }
             }
-        }
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
 }

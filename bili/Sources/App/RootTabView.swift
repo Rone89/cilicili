@@ -162,7 +162,9 @@ struct RootTabView: View {
                     videoContentColorScheme = nil
                     usesVideoStatusBarContrast = false
                 }
-            }.sheet(item: $inAppBrowserItem) { item in InAppBrowserView(url: item.url).ignoresSafeArea() }.environment(
+            }.sheet(item: $inAppBrowserItem) { item in
+                InAppBrowserView(url: item.url).ignoresSafeArea().presentationSizing(.page)
+            }.environment(
                 \.appContentColorScheme,
                 runtimeSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
             ).onAppear {

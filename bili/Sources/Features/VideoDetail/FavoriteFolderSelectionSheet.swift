@@ -25,19 +25,16 @@ struct FavoriteFolderSelectionSheet: View {
     @State private var saveTaskToken: UUID?
     var body: some View {
         NavigationStack {
-            Form { folderFormContent }.nativeBottomScrollEdgeBlur().navigationTitle("选择收藏夹")
-                .navigationBarTitleDisplayMode(.inline).toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") {
-                            cancelPendingTasks()
-                            dismiss()
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("保存", action: saveSelection).disabled(
-                            store.favoriteFolderState.isLoading || store.isMutatingInteraction)
-                    }
-                }.task {
+            Form { folderFormContent }
+                .appNativeSheetRootChrome(title: "选择收藏夹") {
+                    cancelPendingTasks()
+                    dismiss()
+                } trailing: {
+                    Button("保存", action: saveSelection)
+                        .buttonStyle(.glassProminent)
+                        .disabled(store.favoriteFolderState.isLoading || store.isMutatingInteraction)
+                }
+                .task {
                     await loadFavoriteFolders(false)
                     guard !Task.isCancelled else { return }
                     initializeSelectionIfNeeded(force: false)

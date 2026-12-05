@@ -313,8 +313,8 @@ struct PlaybackNetworkDiagnosticsSheet: View {
                     diagnosticRow("保守播放策略", env.shouldPreferConservativePlayback ? "启用" : "未启用")
                 }
                 probeSection
-            }.navigationTitle("网络诊断").navigationBarTitleDisplayMode(.inline).toolbar {
-                VideoDetailDoneToolbar(finish: { dismiss() })
+            }.appNativeSheetRootChrome(title: "网络诊断") {
+                dismiss()
             }.task {
                 playbackURLPreferenceSnapshots = PlaybackURLPreferenceStore.shared.rankedSnapshots(limit: 8)
                 await refreshHLSBridgeSources()

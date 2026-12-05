@@ -162,10 +162,10 @@ struct BiliWebLoginView: View {
             BiliWebLoginWebView(usesIsolatedSession: usesIsolatedSession) { cookies in
                 onLoginCookies(cookies)
                 dismiss()
-            }.hiddenInlineNavigationTitle().toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }.appNativeSheetRootChrome(title: "网页登录") {
+                dismiss()
             }
-        }
+        }.appNativeNonVideoSheetSizing(kind: .detailContent, wideSizing: .page)
     }
 }
 
@@ -342,10 +342,10 @@ struct QRCodeLoginView: View {
             VStack(spacing: 22) {
                 QRCodeLoginContent(state: viewModel.qrLoginState) { Task { await viewModel.startQRCodeLogin() } }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(24).background(Color(.systemBackground))
-                .hiddenInlineNavigationTitle().toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                .appNativeSheetRootChrome(title: "扫码登录") {
+                    dismiss()
                 }
-        }.task { await viewModel.startQRCodeLogin() }.onChange(of: viewModel.qrLoginState) { _, state in
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form).task { await viewModel.startQRCodeLogin() }.onChange(of: viewModel.qrLoginState) { _, state in
             guard case .succeeded = state else { return }
             dismissTask?.cancel()
             dismissTask = Task { @MainActor in
@@ -400,10 +400,10 @@ struct SMSLoginView: View {
                         }
                     }.disabled(!canLogin)
                 }
-            }.navigationTitle("短信验证码登录").toolbarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }.appNativeSheetRootChrome(title: "短信验证码登录") {
+                dismiss()
             }
-        }.onDisappear { cooldownTask?.cancel() }
+        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form).onDisappear { cooldownTask?.cancel() }
     }
     private var normalizedPhone: String { phone.filter(\.isNumber) }
     private var normalizedCode: String { code.filter(\.isNumber) }
