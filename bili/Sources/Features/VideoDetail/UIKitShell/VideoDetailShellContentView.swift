@@ -1312,6 +1312,8 @@ extension EnvironmentValues {
             ).environment(
                 \.commentInlineReplyExpandThreshold, dependencies.libraryStore.commentInlineReplyExpandThreshold
             ).environment(\.videoDetailSplitColumnOverlay, overlay).environment(
+                \.appVideoSheetContext, overlay.videoSheetContext
+            ).environment(
                 \.videoDetailSplitSheetDismiss, onDismiss
             ).environment(\.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset)
                 .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid).commentLikeTarget(

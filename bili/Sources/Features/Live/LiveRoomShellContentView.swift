@@ -304,6 +304,7 @@ private struct LiveRoomPortraitLayoutView: View {
                 usesDarkForeground: false,
                 onEnableDanmaku: { viewModel.setDanmakuEnabled(true) }).padding(.bottom, state.bottomSafeAreaInset)
         }.background(liveRoomGroupedBackground).ignoresSafeArea()
+            .environment(\.appVideoSheetContext, state.videoSheetContext)
             .appAdaptiveVideoSheet(isPresented: $showsRoomInfo, context: state.videoSheetContext, kind: .mediumOrLarge) {
                 LiveRoomInfoSheet(viewModel: viewModel).softTopScrollEdgeContainer()
             }

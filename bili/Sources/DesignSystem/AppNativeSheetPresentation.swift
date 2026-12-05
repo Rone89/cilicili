@@ -55,6 +55,15 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
         )
     }
 
+    /// 竖屏视频以 bottom sheet 展示时的最大高度占比（不超过屏幕高度的 65%）。
+    /// 横屏双栏 `.inspector` 模式不受此限制。
+    var portraitVideoSheetMaxFraction: CGFloat? {
+        guard isPortraitVideo, wideMode == .sheet else {
+            return nil
+        }
+        return AppSheetSizingPolicy.portraitVideoSheetMaxFraction
+    }
+
     var wideMode: AppSheetWideMode {
         AppSheetSizingPolicy.resolveVideoSheetPresentation(
             adaptiveMode: adaptiveMode,
@@ -89,12 +98,14 @@ extension EnvironmentValues {
 
 nonisolated enum AppSheetSizingPolicy {
     static let portraitVideoAspectThreshold: CGFloat = 0.9
+    static let portraitVideoSheetMaxFraction: CGFloat = 0.65
     static let minimumBelowVideoSheetHeight: CGFloat = 180
     static let minimumRemainingHeightAboveSheet: CGFloat = 200
     static let belowVideoGap: CGFloat = 26
 
     /// 计算不遮挡视频画面的最大弹窗高度。
-    /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）时返回 `nil`，豁免高度限制以保持竖屏视频全画幅展示。
+    /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）时返回 `nil`，豁免「不覆盖视频区域」限制，
+    ///   改由 `portraitVideoSheetMaxFraction` 限制最高不超过屏幕高度的 65%。
     ///   同时不再重复减去 `bottomSafeAreaInset`，因为 SwiftUI `.presentationDetents([.height(...)])` 的测量已贴合屏幕底边。
     static func belowVideoDetentHeight(
         containerHeight: CGFloat,
@@ -166,7 +177,8 @@ nonisolated enum AppSheetSizingPolicy {
     static func resolveDetents(
         kind: AppSheetPresentationKind,
         belowVideoHeight: CGFloat?,
-        shortContentFraction: CGFloat = 0.42
+        shortContentFraction: CGFloat = 0.42,
+        maxFraction: CGFloat? = nil
     ) -> Set<PresentationDetent> {
         if let belowVideoHeight {
             switch kind {
@@ -181,6 +193,25 @@ nonisolated enum AppSheetSizingPolicy {
                 return [.height(belowVideoHeight)]
             case .mediumOrLarge, .detailContent:
                 return [.height(belowVideoHeight)]
+            }
+        }
+
+        if let maxFraction, maxFraction.isFinite, maxFraction > 0, maxFraction < 1 {
+            switch kind {
+            case .shortContent:
+                let clampedShort = min(shortContentFraction, maxFraction)
+                if maxFraction >= 0.50 {
+                    if clampedShort < 0.50 {
+                        return [.fraction(clampedShort), .medium]
+                    }
+                    return [.fraction(clampedShort)]
+                }
+                if maxFraction - clampedShort >= 0.08 {
+                    return [.fraction(clampedShort), .fraction(maxFraction)]
+                }
+                return [.fraction(maxFraction)]
+            case .mediumOrLarge, .detailContent:
+                return [.fraction(maxFraction)]
             }
         }
 
@@ -330,15 +361,19 @@ private struct AppNativeSheetSubpageBackOnlyChromeModifier: ViewModifier {
 }
 
 private struct AppNativeNonVideoSheetSizingModifier: ViewModifier {
+    @Environment(\.appVideoSheetContext) private var videoSheetContext
+    @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
     let kind: AppSheetPresentationKind
     let wideSizing: AppNonVideoWideSizing
     let shortContentFraction: CGFloat
 
     func body(content: Content) -> some View {
+        let activeContext = splitColumnOverlay?.videoSheetContext ?? videoSheetContext
         let detents = AppSheetSizingPolicy.resolveDetents(
             kind: kind,
             belowVideoHeight: nil,
-            shortContentFraction: shortContentFraction
+            shortContentFraction: shortContentFraction,
+            maxFraction: activeContext.portraitVideoSheetMaxFraction
         )
         let styled = content
             .softTopScrollEdgeContainer()
@@ -365,12 +400,19 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
 
     func body(content: Content) -> some View {
         let belowHeight = context.belowVideoDetentHeight
+        let portraitMaxFraction = context.portraitVideoSheetMaxFraction
         let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
             kind: kind,
             belowVideoHeight: belowHeight,
-            shortContentFraction: shortContentFraction
+            shortContentFraction: shortContentFraction,
+            maxFraction: portraitMaxFraction
         )
-        let interactionDetent = belowHeight.map { PresentationDetent.height($0) }
+        let interactionDetent: PresentationDetent? =
+            belowHeight.map { .height($0) }
+            ?? portraitMaxFraction.flatMap { fraction in
+                let maxDetent = PresentationDetent.fraction(fraction)
+                return detents.contains(maxDetent) ? maxDetent : .medium
+            }
 
         switch context.wideMode {
         case .inspector:
@@ -442,12 +484,19 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
 
     func body(content: Content) -> some View {
         let belowHeight = context.belowVideoDetentHeight
+        let portraitMaxFraction = context.portraitVideoSheetMaxFraction
         let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
             kind: kind,
             belowVideoHeight: belowHeight,
-            shortContentFraction: shortContentFraction
+            shortContentFraction: shortContentFraction,
+            maxFraction: portraitMaxFraction
         )
-        let interactionDetent = belowHeight.map { PresentationDetent.height($0) }
+        let interactionDetent: PresentationDetent? =
+            belowHeight.map { .height($0) }
+            ?? portraitMaxFraction.flatMap { fraction in
+                let maxDetent = PresentationDetent.fraction(fraction)
+                return detents.contains(maxDetent) ? maxDetent : .medium
+            }
 
         switch context.wideMode {
         case .inspector:

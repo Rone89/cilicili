@@ -661,7 +661,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             usesDuoFoldedHorizontalBounds: layout.usesDuoFoldedHorizontalBounds,
             usesFullscreenLayout: layout.usesFullscreenLayout,
             containerWidth: max(layout.contentFrame.maxX, layout.playerFrame.maxX),
-            containerHeight: layout.contentFrame.maxY,
+            containerHeight: layout.usesFullscreenLayout ? layout.playerFrame.maxY : layout.contentFrame.maxY,
             playerBottomY: layout.playerFrame.maxY,
             playerCenterX: layout.playerFrame.midX,
             videoAspectRatio: videoAspectRatio
@@ -1433,6 +1433,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 }
             }
         }.environment(\.videoDetailSplitColumnOverlay, splitColumnOverlay).environment(
+            \.appVideoSheetContext, splitColumnOverlay.videoSheetContext
+        ).environment(
             \.navigationHistoryContext, model.navigationHistory
         ).environment(\.navigationHistoryBackAction, model.navigationHistory != nil ? onNavigateBack : nil).environment(
             \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)

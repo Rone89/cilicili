@@ -62,7 +62,8 @@ struct LiveRoomDetailView: View {
                 }
                 ToolbarItem(placement: .bottomBar) { LiveRoomMoreMenu(viewModel: viewModel) }
             }
-        }.toolbarBackground(.automatic, for: .bottomBar)
+        }.environment(\.appVideoSheetContext, videoSheetContext)
+            .toolbarBackground(.automatic, for: .bottomBar)
             .toolbarVisibility(hidesSystemChrome ? .hidden : .visible, for: .bottomBar)
             .toolbarVisibility(usesTransparentNavigationBar && !hidesSystemChrome ? .visible : .hidden,
                 for: .navigationBar)

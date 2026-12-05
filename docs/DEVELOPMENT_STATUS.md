@@ -7317,3 +7317,18 @@
 - **已验证（模拟器构建、测试与安装启动）**：
   - **iPhone Duo（iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）**：`xcodebuild build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`），已安装 `Debug-iphonesimulator/bili.app` 并拉起 `cc.bili`（PID `77254`）。
   - **UI 回归测试（iPhone 18 Pro Max / iOS 27.0，Build 449）**：`xcodebuild test-without-building -only-testing:biliUITests/DynamicDetailFlowUITests/testImageTextDynamicOpensNativeDetail` 通过（`** TEST EXECUTE SUCCEEDED **`）。
+
+## 2026-12-06 竖屏视频播放页弹窗最高不超过屏幕高度 65%（Build 450）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `c2845fba`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本 `2.0.1 (450)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **保留竖屏视频「不覆盖视频区域」豁免并增加 65% 上限（[AppNativeSheetPresentation.swift](bili/Sources/DesignSystem/AppNativeSheetPresentation.swift)）**：
+     - `AppSheetSizingPolicy.belowVideoDetentHeight` 对竖屏视频（`videoAspectRatio < 0.9`）继续返回 `nil`；新增 `portraitVideoSheetMaxFraction = 0.65` 与 `AppVideoSheetContext.portraitVideoSheetMaxFraction`（仅在 `isPortraitVideo && wideMode == .sheet` 时返回 `0.65`，双栏 `.inspector` 不受限制）。
+     - 扩展 `AppSheetSizingPolicy.resolveDetents(..., maxFraction:)`，`.mediumOrLarge` / `.detailContent` 限制为 `[.fraction(0.65)]`，`.shortContent` 限制不超过 `0.65`；`AppAdaptiveVideoSheetPresentedModifier`、`AppAdaptiveVideoSheetItemModifier` 与 `AppNativeNonVideoSheetSizingModifier` 统一接入。
+  2. **评论与视频下方弹窗同步受控（[CommentSharedPresentation.swift](bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift)）**：
+     - `CommentSheetPresentationPolicy.detents`、`CommentSheetPresentation`（评论回复/查看对话）与 `VideoDetailBelowPlayerSheetDetentsModifier`（弹幕设置/播放队列/收藏夹等）在竖屏视频 `sheet` 模式下均限制最高不超过 `.fraction(0.65)`（其中原单档 `.medium` 保留 `.medium`）。
+  3. **补全上下文注入与全屏高度（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift)、[LiveRoomShellContentView.swift](bili/Sources/Features/Live/LiveRoomShellContentView.swift)）**：
+     - 补全 `\.appVideoSheetContext` 环境值注入，并修正全屏模式下 `containerHeight` 取 `layout.playerFrame.maxY`。
+- **已验证（本地模拟器单元测试）**：
+  - 在 `iPhone 18 Pro Max (iOS 27.0)` 模拟器（Build 450，共享 `Xcode-27` 缓存）运行更新后的 `AdaptiveLayoutAndPlayerIdentityTests/testAppSheetSizingPolicyPortraitExemptionAndWideModes`、`AdaptiveLayoutAndPlayerIdentityTests/testVideoDetailBelowPlayerSheetHeightMatchesCurrentPlayerBottom` 与 `PlaybackDetailSharedLayoutTests`，全部通过（`** TEST SUCCEEDED **`）。
+- **待真机验收**：在竖屏视频播放页（含竖屏全屏）打开评论回复、弹幕设置、选集、播放队列、直播设置等弹窗时，弹窗允许覆盖下方视频区域，但最高不超过屏幕高度的 65%。

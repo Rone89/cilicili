@@ -890,6 +890,76 @@ import XCTest
         let inspectorWidth = AppSheetSizingPolicy.inspectorWidth(containerWidth: 1180)
         XCTAssertGreaterThanOrEqual(inspectorWidth, 340)
         XCTAssertLessThanOrEqual(inspectorWidth, 440)
+
+        XCTAssertEqual(AppSheetSizingPolicy.portraitVideoSheetMaxFraction, 0.65, accuracy: 0.0001)
+        let portraitCompact = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 440,
+            containerHeight: 956,
+            playerBottomY: 683,
+            playerCenterX: 220,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        XCTAssertNil(portraitCompact.belowVideoDetentHeight)
+        XCTAssertEqual(portraitCompact.portraitVideoSheetMaxFraction, 0.65)
+
+        let portraitFullscreen = AppVideoSheetContext(
+            adaptiveMode: .fullscreen,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: true,
+            containerWidth: 440,
+            containerHeight: 956,
+            playerBottomY: 956,
+            playerCenterX: 220,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        XCTAssertNil(portraitFullscreen.belowVideoDetentHeight)
+        XCTAssertEqual(portraitFullscreen.portraitVideoSheetMaxFraction, 0.65)
+
+        let portraitSplit = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 1180,
+            containerHeight: 820,
+            playerBottomY: 700,
+            playerCenterX: 390,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        XCTAssertEqual(portraitSplit.wideMode, .inspector)
+        XCTAssertNil(portraitSplit.portraitVideoSheetMaxFraction)
+        XCTAssertNil(AppVideoSheetContext.defaultCompact.portraitVideoSheetMaxFraction)
+
+        XCTAssertEqual(
+            AppSheetSizingPolicy.resolveDetents(kind: .mediumOrLarge, belowVideoHeight: nil, maxFraction: 0.65),
+            [.fraction(0.65)]
+        )
+        XCTAssertEqual(
+            AppSheetSizingPolicy.resolveDetents(kind: .detailContent, belowVideoHeight: nil, maxFraction: 0.65),
+            [.fraction(0.65)]
+        )
+        XCTAssertEqual(
+            AppSheetSizingPolicy.resolveDetents(kind: .shortContent, belowVideoHeight: nil, maxFraction: 0.65),
+            [.fraction(0.42), .medium]
+        )
+        XCTAssertEqual(
+            AppSheetSizingPolicy.resolveDetents(
+                kind: .shortContent, belowVideoHeight: nil, shortContentFraction: 0.80, maxFraction: 0.65
+            ),
+            [.fraction(0.65)]
+        )
+        let cappedCommentPolicy = CommentSheetPresentationPolicy.detents(
+            limitsMaxHeight: false,
+            verticalSizeClass: .regular,
+            portraitVideoMaxFraction: 0.65
+        )
+        XCTAssertEqual(cappedCommentPolicy.detents, [.fraction(0.65)])
+        XCTAssertEqual(cappedCommentPolicy.initial, .fraction(0.65))
     }
     func testDuoFoldedContentHorizontalBoundsConstrainsDisplayToLeft16By9Strip() {
         // iPhone Duo folded cover display (466x678pt) with ~84pt trailing vertical chrome rail:
