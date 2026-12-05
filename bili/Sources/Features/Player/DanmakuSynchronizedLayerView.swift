@@ -364,6 +364,10 @@ enum DanmakuSharedTextGlyphCache {
     private static let minimumRollingStartInterval: Double = 0.01
     private static let seekResyncThreshold: Double = 1.25
     private static let backwardSeekResyncThreshold: Double = 0.35
+    private static let playerClockDriftDeadband: Double = 0.20
+    private static let playerClockSlewReleaseThreshold: Double = 0.03
+    private static let playerClockMaxSlewFraction: Double = 0.04
+    private static let playerClockMinSlewFraction: Double = 0.015
     private static let recycleGrace: Double = 0.2
     private static let lateEntryGrace: Double = 3
     private static let maximumPooledLayers = 96
@@ -381,18 +385,28 @@ enum DanmakuSharedTextGlyphCache {
     private weak var playbackPlayer: AVPlayer?
     private weak var attachedPlayerItem: AVPlayerItem?
     private var currentItemObservation: NSKeyValueObservation?
+    private var playerTimeControlObservation: NSKeyValueObservation?
+    private var playerRateObservation: NSKeyValueObservation?
     private var timeObserver: Any?
     private weak var timeObserverPlayer: AVPlayer?
     private var timeJumpObserver: NSObjectProtocol?
+    private var playbackStalledObserver: NSObjectProtocol?
     private var memoryWarningObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
     private var activePrewarmTasks: [UUID: Task<Void, Never>] = [:]
     private var inFlightPrewarmKeys: Set<String> = []
     private let backgroundPrewarmCountLock = OSAllocatedUnfairLock(initialState: 0)
     private var activeEmoteLoadTasks: [URL: Task<Void, Never>] = [:]
     private var incompleteCacheKeysByURL: [URL: Set<String>] = [:]
     private var failedEmoteCooldownByURL: [URL: ContinuousClock.Instant] = [:]
-    private var synchronizedLayer: AVSynchronizedLayer?
+    private var playerClockLayer: CALayer?
+    private var playerAnchorLogicalTime: Double = 0
+    private var playerAnchorHostTime: CFTimeInterval = 0
+    private var playerClockIsPlaying = false
+    private var playerClockRate: Double = 1
+    private var playerClockEffectiveRate: Double = 1
+    private var hasPlayerTimeAnchor = false
     private var standaloneClockLayer: CALayer?
     private var standaloneSchedulerTimer: Timer?
     private var standaloneAnchorLogicalTime: Double = 0
@@ -430,13 +444,15 @@ enum DanmakuSharedTextGlyphCache {
     private var isTransitioning = false
     private(set) var isLoadSheddingValue = false
     private let textCache = DanmakuBoundedGlyphCache(totalCostLimit: 96 * 1024 * 1024, countLimit: 640)
-    private var activeTimelineLayer: CALayer? { synchronizedLayer ?? standaloneClockLayer }
+    private var activeTimelineLayer: CALayer? { playerClockLayer ?? standaloneClockLayer }
     var cachedEmoteImageProvider: (URL) -> UIImage? = { BiliEmoteImageStore.shared.cachedImage(for: $0) }
     var loadEmoteImageHandler: (URL) async -> UIImage? = { await BiliEmoteImageStore.shared.image(for: $0) }
-    var isSyncLayerInstalled: Bool { synchronizedLayer != nil }
+    var isSyncLayerInstalled: Bool { playerClockLayer != nil }
     var isStandaloneClockInstalled: Bool { standaloneClockLayer != nil }
     var debugStandaloneClockLayer: CALayer? { standaloneClockLayer }
-    var debugSynchronizedLayer: AVSynchronizedLayer? { synchronizedLayer }
+    var debugPlayerClockLayer: CALayer? { playerClockLayer }
+    private(set) var debugPlayerClockReanchorCount = 0
+    var debugPlayerClockEffectiveRate: Double { playerClockEffectiveRate }
     var debugPlayerClockSnapshotProvider: (() -> (mediaTime: Double, isAdvancing: Bool, rate: Double))?
     var debugDisplayMaximumFPSOverride: Int?
     var debugFirstStaticAnimationFrameRateRange: CAFrameRateRange? {
@@ -566,6 +582,13 @@ enum DanmakuSharedTextGlyphCache {
                 self?.updateSmartMaskActivity()
             }
         }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleWillEnterForeground()
+            }
+        }
     }
     required init?(coder: NSCoder) { nil }
     override func didMoveToWindow() {
@@ -592,9 +615,15 @@ enum DanmakuSharedTextGlyphCache {
             memoryWarningObserver = nil
             if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
             backgroundObserver = nil
+            if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+            foregroundObserver = nil
             cancelEmoteLoads()
             currentItemObservation?.invalidate()
             currentItemObservation = nil
+            playerTimeControlObservation?.invalidate()
+            playerTimeControlObservation = nil
+            playerRateObservation?.invalidate()
+            playerRateObservation = nil
             teardownRendering()
             maskLoader.reset()
             visionMaskGenerator.reset()
@@ -639,9 +668,11 @@ enum DanmakuSharedTextGlyphCache {
             updateRenderingActivity()
             updateSmartMaskActivity()
             return }
-        let didTimeJump = syncStandaloneClock(
+        let didStandaloneTimeJump = syncStandaloneClock(
             currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
             playbackRate: configuration.playbackRate)
+        let didPlayerTimeJump = (clockMode == .avPlayer && playerClockLayer != nil) ? syncPlayerClock() : false
+        let didTimeJump = didStandaloneTimeJump || didPlayerTimeJump
         let itemsChanged: Bool
         if lastAppliedItemsRevision == configuration.itemsRevision {
             itemsChanged = false
@@ -719,8 +750,8 @@ enum DanmakuSharedTextGlyphCache {
         updateSmartMaskActivity()
     }
     private func pruneExpiredHistoryIfNeeded(currentTime: Double) {
-        guard rawSortedItems.count > 400, currentTime > 25 else { return }
-        let cutoff = currentTime - 18
+        guard rawSortedItems.count > 400, currentTime > 30 else { return }
+        let cutoff = currentTime - 24
         guard let first = rawSortedItems.first, first.time < cutoff else { return }
         var low = 0
         var high = rawSortedItems.count
@@ -891,14 +922,15 @@ enum DanmakuSharedTextGlyphCache {
     }
     func synchronizePlaybackTime(_ time: TimeInterval, force: Bool) {
         switch clockMode {
-        case .avPlayer: guard synchronizedLayer != nil else { return }
-            let snapshotTime = resolvedPlaybackTime()
+        case .avPlayer: guard playerClockLayer != nil else { return }
+            let snapshotTime = resolvedPlayerSnapshot().mediaTime
             let sanitized = time.isFinite ? max(0, time) : snapshotTime
             let targetTime = abs(snapshotTime - sanitized) <= 0.5 ? snapshotTime : sanitized
-            let previous = lastObservedPlaybackTime ?? snapshotTime
-            if force || hasDiscontinuousTimeJump(from: previous, to: targetTime) {
-                resynchronizePresentation(at: targetTime)
-            }
+            let previousLogical = resolvedPlaybackTime()
+            let isJump = hasDiscontinuousTimeJump(from: previousLogical, to: targetTime)
+            let jumpedFromSync = syncPlayerClock(
+                explicitMediaTime: (force || isJump) ? targetTime : snapshotTime, forceReanchor: force || isJump)
+            if force || isJump || jumpedFromSync { resynchronizePresentation(at: resolvedPlaybackTime()) }
         case .standalone:
             let didJump = syncStandaloneClock(
                 currentTime: time, isPlaying: standaloneIsPlaying, playbackRate: standalonePlaybackRate,
@@ -939,6 +971,10 @@ enum DanmakuSharedTextGlyphCache {
         if clockMode == .avPlayer { teardownRendering() }
         currentItemObservation?.invalidate()
         currentItemObservation = nil
+        playerTimeControlObservation?.invalidate()
+        playerTimeControlObservation = nil
+        playerRateObservation?.invalidate()
+        playerRateObservation = nil
         playbackPlayer = player
         updateRenderingActivity()
         syncSmartMaskConfiguration()
@@ -949,14 +985,42 @@ enum DanmakuSharedTextGlyphCache {
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
                     guard let self, self.isRenderingActive, self.clockMode == .avPlayer, self.playbackPlayer === observedPlayer else { return }
-                    self.installSynchronizedLayerIfNeeded(for: observedPlayer.currentItem)
-                    if self.synchronizedLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
+                    self.installPlayerClockLayerIfNeeded(for: observedPlayer.currentItem)
+                    if self.playerClockLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
                 }
             } else {
                 Task { @MainActor [weak self] in
                     guard let self, self.isRenderingActive, self.clockMode == .avPlayer, self.playbackPlayer === observedPlayer else { return }
-                    self.installSynchronizedLayerIfNeeded(for: observedPlayer.currentItem)
-                    if self.synchronizedLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
+                    self.installPlayerClockLayerIfNeeded(for: observedPlayer.currentItem)
+                    if self.playerClockLayer != nil, self.timeObserver == nil { self.addScheduler(to: observedPlayer) }
+                }
+            }
+        }
+        playerTimeControlObservation = player.observe(\.timeControlStatus, options: [.new]) {
+            [weak self] observedPlayer, _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    guard let self, self.playbackPlayer === observedPlayer else { return }
+                    self.handlePlayerMotionStateChanged()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self, self.playbackPlayer === observedPlayer else { return }
+                    self.handlePlayerMotionStateChanged()
+                }
+            }
+        }
+        playerRateObservation = player.observe(\.rate, options: [.new]) {
+            [weak self] observedPlayer, _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    guard let self, self.playbackPlayer === observedPlayer else { return }
+                    self.handlePlayerMotionStateChanged()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self, self.playbackPlayer === observedPlayer else { return }
+                    self.handlePlayerMotionStateChanged()
                 }
             }
         }
@@ -977,11 +1041,11 @@ enum DanmakuSharedTextGlyphCache {
             guard let player = playbackPlayer else {
                 teardownRendering()
                 return }
-            installSynchronizedLayerIfNeeded(for: player.currentItem)
-            if synchronizedLayer != nil, timeObserver == nil { addScheduler(to: player) }
+            installPlayerClockLayerIfNeeded(for: player.currentItem)
+            if playerClockLayer != nil, timeObserver == nil { addScheduler(to: player) }
             syncSmartMaskConfiguration()
         case .standalone: removeTimeObserverIfNeeded()
-            teardownSynchronizedLayer()
+            teardownPlayerClockLayer()
             if let configuration, !hasStandaloneTimeAnchor {
                 syncStandaloneClock(currentTime: configuration.currentTime, isPlaying: configuration.isPlaying,
                     playbackRate: configuration.playbackRate)
@@ -998,7 +1062,7 @@ enum DanmakuSharedTextGlyphCache {
         for task in activePrewarmTasks.values { task.cancel() }
         activePrewarmTasks.removeAll()
         inFlightPrewarmKeys.removeAll()
-        teardownSynchronizedLayer()
+        teardownPlayerClockLayer()
         teardownStandaloneClockLayer()
         removeTimeObserverIfNeeded()
         removeStandaloneSchedulerIfNeeded()
@@ -1022,23 +1086,31 @@ enum DanmakuSharedTextGlyphCache {
         layer.addSublayer(timelineLayer)
         containerLayer = container
     }
-    private func installSynchronizedLayerIfNeeded(for item: AVPlayerItem?) {
-        if let existing = synchronizedLayer, existing.playerItem === item { return }
-        teardownSynchronizedLayer()
+    private func installPlayerClockLayerIfNeeded(for item: AVPlayerItem?) {
+        if playerClockLayer != nil, attachedPlayerItem === item { return }
+        teardownPlayerClockLayer()
         guard let item else { return }
         attachedPlayerItem = item
         let nullActions: [String: CAAction] = [
             "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "opacity": NSNull(), "sublayers": NSNull(),
             "masksToBounds": NSNull(), "speed": NSNull(), "timeOffset": NSNull(), "beginTime": NSNull(),
         ]
-        let syncLayer = AVSynchronizedLayer(playerItem: item)
-        installContainerLayer(on: syncLayer, actions: nullActions)
-        synchronizedLayer = syncLayer
-        PlayerMetricsLog.logger.info("danmakuSync AVSynchronizedLayer installed")
+        let clockLayer = CALayer()
+        clockLayer.fillMode = .both
+        installContainerLayer(on: clockLayer, actions: nullActions)
+        playerClockLayer = clockLayer
+        hasPlayerTimeAnchor = false
+        _ = syncPlayerClock(forceReanchor: true)
+        PlayerMetricsLog.logger.info("danmakuSync monotonic player clock installed")
         timeJumpObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemTimeJumped, object: item, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.handleTimeJumpNotification() }
+        }
+        playbackStalledObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handlePlayerMotionStateChanged() }
         }
         restartSchedulingAtPlaybackTime()
     }
@@ -1061,7 +1133,7 @@ enum DanmakuSharedTextGlyphCache {
         for pooled in layerPool { pooled.prepareForReuse(detachFromSuperlayer: true) }
         standaloneClockLayer?.removeFromSuperlayer()
         standaloneClockLayer = nil
-        if synchronizedLayer == nil { containerLayer = nil }
+        if playerClockLayer == nil { containerLayer = nil }
     }
     @discardableResult private func syncStandaloneClock(
         currentTime rawTime: TimeInterval, isPlaying: Bool, playbackRate: Double, forceResync: Bool = false) -> Bool {
@@ -1138,17 +1210,126 @@ enum DanmakuSharedTextGlyphCache {
         }
         CATransaction.commit()
     }
-    private var isPlaybackAdvancing: Bool {
-        switch clockMode {
-        case .standalone:
-            return standaloneIsPlaying
-        case .avPlayer:
-            if let provider = debugPlayerClockSnapshotProvider {
-                return provider().isAdvancing
-            }
-            guard let player = playbackPlayer else { return false }
-            return player.timeControlStatus == .playing && player.rate > 0.001
+    private func resolvedPlayerSnapshot() -> (mediaTime: Double, isAdvancing: Bool, rate: Double) {
+        if let provider = debugPlayerClockSnapshotProvider {
+            let sample = provider()
+            let sanitizedTime = sample.mediaTime.isFinite ? max(0, sample.mediaTime) : 0
+            let sanitizedRate = sample.rate.isFinite ? max(0.1, sample.rate) : 1
+            return (sanitizedTime, sample.isAdvancing, sanitizedRate)
         }
+        let mediaTime: Double = {
+            if let timebase = attachedPlayerItem?.timebase {
+                let sec = CMTimebaseGetTime(timebase).seconds
+                if sec.isFinite { return max(0, sec) }
+            }
+            if let sec = playbackPlayer?.currentTime().seconds, sec.isFinite { return max(0, sec) }
+            return 0
+        }()
+        guard let player = playbackPlayer, let item = attachedPlayerItem,
+            player.timeControlStatus == .playing, player.rate > 0.001
+        else {
+            let configuredRate = configuration?.playbackRate ?? 1
+            let fallbackRate = (configuredRate.isFinite && configuredRate > 0.05) ? configuredRate : 1
+            return (mediaTime, false, fallbackRate)
+        }
+        if let timebase = item.timebase {
+            let timebaseRate = CMTimebaseGetRate(timebase)
+            if timebaseRate.isFinite, timebaseRate <= 0.001 {
+                return (mediaTime, false, Double(player.rate))
+            }
+        }
+        return (mediaTime, true, Double(player.rate))
+    }
+    private func currentPlayerLogicalTime(at hostTime: CFTimeInterval) -> Double {
+        guard hasPlayerTimeAnchor else { return resolvedPlayerSnapshot().mediaTime }
+        guard playerClockIsPlaying else { return max(0, playerAnchorLogicalTime) }
+        return max(0, playerAnchorLogicalTime + max(0, hostTime - playerAnchorHostTime) * playerClockEffectiveRate)
+    }
+    private static func slewedClockRate(baseRate: Double, drift: Double) -> Double {
+        let clampedBase = max(0.1, baseRate)
+        let fraction = min(playerClockMaxSlewFraction, max(playerClockMinSlewFraction, abs(drift) * 0.08))
+        let factor = drift >= 0 ? (1.0 + fraction) : (1.0 - fraction)
+        return max(0.1, clampedBase * factor)
+    }
+    @discardableResult
+    private func syncPlayerClock(explicitMediaTime: Double? = nil, forceReanchor: Bool = false) -> Bool {
+        guard clockMode == .avPlayer, let clockLayer = playerClockLayer else { return false }
+        let snapshot = resolvedPlayerSnapshot()
+        let rawMedia = explicitMediaTime ?? snapshot.mediaTime
+        let mediaTime = rawMedia.isFinite ? max(0, rawMedia) : 0
+        let nowHost = CACurrentMediaTime()
+        if !hasPlayerTimeAnchor {
+            playerAnchorLogicalTime = mediaTime
+            playerAnchorHostTime = nowHost
+            playerClockIsPlaying = snapshot.isAdvancing
+            playerClockRate = snapshot.rate
+            playerClockEffectiveRate = snapshot.rate
+            hasPlayerTimeAnchor = true
+            applyMonotonicClockTiming(
+                to: clockLayer, logicalNow: mediaTime, isPlaying: snapshot.isAdvancing, rate: snapshot.rate,
+                hostNow: nowHost)
+            return false
+        }
+        let previousLogical = currentPlayerLogicalTime(at: nowHost)
+        let playingChanged = playerClockIsPlaying != snapshot.isAdvancing
+        let rateChanged = snapshot.isAdvancing && abs(playerClockRate - snapshot.rate) > 0.001
+        let drift = mediaTime - previousLogical
+        let isDiscontinuousJump = hasDiscontinuousTimeJump(from: previousLogical, to: mediaTime)
+        let isCurrentlySlewing = snapshot.isAdvancing && abs(playerClockEffectiveRate - snapshot.rate) > 0.0005
+        let slewReachedTarget = isCurrentlySlewing && (
+            (playerClockEffectiveRate > snapshot.rate && drift <= Self.playerClockSlewReleaseThreshold)
+                || (playerClockEffectiveRate < snapshot.rate && drift >= -Self.playerClockSlewReleaseThreshold))
+        if !forceReanchor && !isDiscontinuousJump && !playingChanged && !rateChanged {
+            if snapshot.isAdvancing {
+                if !isCurrentlySlewing && abs(drift) <= Self.playerClockDriftDeadband { return false }
+                if isCurrentlySlewing && !slewReachedTarget {
+                    let targetRate = Self.slewedClockRate(baseRate: snapshot.rate, drift: drift)
+                    if abs(targetRate - playerClockEffectiveRate) < 0.004 { return false }
+                }
+            } else if abs(drift) <= 0.02 {
+                return false
+            }
+        }
+        let nextLogical: Double
+        let nextEffectiveRate: Double
+        if isDiscontinuousJump || forceReanchor || !snapshot.isAdvancing {
+            nextLogical = mediaTime
+            nextEffectiveRate = snapshot.rate
+        } else if abs(drift) > Self.playerClockDriftDeadband
+            || (isCurrentlySlewing && !slewReachedTarget && abs(drift) > Self.playerClockSlewReleaseThreshold)
+        {
+            nextLogical = previousLogical
+            nextEffectiveRate = Self.slewedClockRate(baseRate: snapshot.rate, drift: drift)
+        } else {
+            nextLogical = (playingChanged || rateChanged)
+                ? (abs(drift) <= 0.08 ? previousLogical : mediaTime)
+                : previousLogical
+            nextEffectiveRate = snapshot.rate
+        }
+        playerAnchorLogicalTime = nextLogical
+        playerAnchorHostTime = nowHost
+        playerClockIsPlaying = snapshot.isAdvancing
+        playerClockRate = snapshot.rate
+        playerClockEffectiveRate = nextEffectiveRate
+        debugPlayerClockReanchorCount &+= 1
+        applyMonotonicClockTiming(
+            to: clockLayer, logicalNow: nextLogical, isPlaying: snapshot.isAdvancing, rate: nextEffectiveRate,
+            hostNow: nowHost)
+        updateSmartMaskActivity()
+        return isDiscontinuousJump
+    }
+    private func handlePlayerMotionStateChanged() {
+        guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else { return }
+        if syncPlayerClock() {
+            resynchronizePresentation(at: resolvedPlaybackTime())
+        }
+    }
+    private func handleWillEnterForeground() {
+        guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else { return }
+        _ = syncPlayerClock(forceReanchor: true)
+    }
+    private var isPlaybackAdvancing: Bool {
+        clockMode == .standalone ? standaloneIsPlaying : playerClockIsPlaying
     }
     private func addStandaloneSchedulerIfNeeded() {
         guard standaloneSchedulerTimer == nil else { return }
@@ -1166,24 +1347,34 @@ enum DanmakuSharedTextGlyphCache {
         standaloneSchedulerTimer = nil
     }
     private func handleTimeJumpNotification() {
-        guard isRenderingActive, synchronizedLayer != nil else { return }
-        let mediaNow = resolvedPlaybackTime()
-        let previous = lastObservedPlaybackTime ?? mediaNow
-        guard hasDiscontinuousTimeJump(from: previous, to: mediaNow) else { return }
+        guard isRenderingActive, playerClockLayer != nil else { return }
+        let mediaNow = resolvedPlayerSnapshot().mediaTime
+        let previous = lastObservedPlaybackTime ?? resolvedPlaybackTime()
+        guard hasDiscontinuousTimeJump(from: previous, to: mediaNow) else {
+            _ = syncPlayerClock(explicitMediaTime: mediaNow)
+            return
+        }
+        _ = syncPlayerClock(explicitMediaTime: mediaNow, forceReanchor: true)
         resynchronizePresentation(at: mediaNow)
     }
     private func hasDiscontinuousTimeJump(from previous: Double, to current: Double) -> Bool {
         current + Self.backwardSeekResyncThreshold < previous || current - previous > Self.seekResyncThreshold
     }
-    private func teardownSynchronizedLayer() {
-        guard synchronizedLayer != nil || attachedPlayerItem != nil || timeJumpObserver != nil else { return }
+    private func teardownPlayerClockLayer() {
+        guard playerClockLayer != nil || attachedPlayerItem != nil || timeJumpObserver != nil
+            || playbackStalledObserver != nil else { return }
         recycleAllActiveLayers()
         for pooled in layerPool { pooled.prepareForReuse(detachFromSuperlayer: true) }
         timeJumpObserver.map { NotificationCenter.default.removeObserver($0) }
         timeJumpObserver = nil
+        playbackStalledObserver.map { NotificationCenter.default.removeObserver($0) }
+        playbackStalledObserver = nil
         attachedPlayerItem = nil
-        synchronizedLayer?.removeFromSuperlayer()
-        synchronizedLayer = nil
+        hasPlayerTimeAnchor = false
+        playerClockIsPlaying = false
+        playerClockEffectiveRate = 1
+        playerClockLayer?.removeFromSuperlayer()
+        playerClockLayer = nil
         if standaloneClockLayer == nil { containerLayer = nil }
     }
     private func removeTimeObserverIfNeeded() {
@@ -1203,8 +1394,12 @@ enum DanmakuSharedTextGlyphCache {
         }
     }
     private func handlePlayerPeriodicTick(mediaSeconds: Double) {
-        guard isRenderingActive, clockMode == .avPlayer, synchronizedLayer != nil else { return }
-        handleSchedulerTick(at: mediaSeconds)
+        guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else { return }
+        if syncPlayerClock(explicitMediaTime: mediaSeconds) {
+            resynchronizePresentation(at: resolvedPlaybackTime())
+            return
+        }
+        handleSchedulerTick(at: resolvedPlaybackTime())
     }
     private func handleSchedulerTick(at now: Double) {
         guard isRenderingActive, activeTimelineLayer != nil else { return }
@@ -1967,16 +2162,10 @@ enum DanmakuSharedTextGlyphCache {
     private func resolvedPlaybackTime() -> Double {
         switch clockMode {
         case .avPlayer:
-            if let provider = debugPlayerClockSnapshotProvider {
-                let t = provider().mediaTime
-                return t.isFinite ? max(0, t) : 0
+            if hasPlayerTimeAnchor && (playerClockIsPlaying || debugPlayerClockSnapshotProvider != nil) {
+                return currentPlayerLogicalTime(at: CACurrentMediaTime())
             }
-            if let tb = attachedPlayerItem?.timebase {
-                let sec = CMTimebaseGetTime(tb).seconds
-                if sec.isFinite { return max(0, sec) }
-            }
-            if let sec = playbackPlayer?.currentTime().seconds, sec.isFinite { return max(0, sec) }
-            return 0
+            return resolvedPlayerSnapshot().mediaTime
         case .standalone: return currentStandaloneLogicalTime(at: CACurrentMediaTime())
         }
     }
@@ -2330,9 +2519,6 @@ enum DanmakuSharedTextGlyphCache {
         ]
         return CGGradient(colorsSpace: sharedColorSpace, colors: gradientColors as CFArray, locations: [0.0, 0.52, 1.0])
     }()
-    private nonisolated static func plainTextHaloBlur(for font: UIFont) -> CGFloat {
-        min(max(font.pointSize * 0.085, 1.5), 2.2)
-    }
     fileprivate nonisolated static func buildTextGlyph(
         item: DanmakuItem, viewportWidth: CGFloat, fontWeight: DanmakuFontWeightOption, fontScale: Double,
         scale: CGFloat, cachedEmotes: [URL: DanmakuEmoteBitmap], placeholderProvider: ((CGFloat) -> UIImage)? = nil
@@ -2344,10 +2530,8 @@ enum DanmakuSharedTextGlyphCache {
             red: CGFloat((item.color >> 16) & 0xFF) / 255, green: CGFloat((item.color >> 8) & 0xFF) / 255,
             blue: CGFloat(item.color & 0xFF) / 255, alpha: 1)
         if item.inlineEmotes.isEmpty {
-            let haloBlur = plainTextHaloBlur(for: font)
-            let haloInset = ceil(haloBlur * 1.8) + 1
-            let plainHorizontalPadding: CGFloat = max(item.isSelfSent ? 18 : 8, haloInset * 2)
-            let plainVerticalPadding: CGFloat = max(item.isSelfSent ? 12 : 8, haloInset * 2)
+            let plainHorizontalPadding: CGFloat = item.isSelfSent ? 16 : 6
+            let plainVerticalPadding: CGFloat = item.isSelfSent ? 10 : 6
             let cgImage = rasterizePlainTextCoreText(
                 text: item.text, font: font, color: color, scale: scale,
                 horizontalPadding: plainHorizontalPadding, verticalPadding: plainVerticalPadding,
@@ -2460,22 +2644,27 @@ enum DanmakuSharedTextGlyphCache {
         let originX = ((horizontalPadding * 0.5) * resolvedScale).rounded() / resolvedScale
         let rawBaselineY = max((clampedSize.height - (ascent + descent)) * 0.5, 0) + descent
         let baselineY = (rawBaselineY * resolvedScale).rounded() / resolvedScale
-        let haloBlur = plainTextHaloBlur(for: font)
-        let haloColor: UIColor = {
+        let outerStrokeWidth = min(max(font.pointSize * 0.145, 2.4), 3.4)
+        let innerStrokeWidth = min(max(font.pointSize * 0.08, 1.3), 1.8)
+        let baseHaloColor: UIColor = {
             guard !isVIPGradientColorful else { return UIColor.black }
             var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
             color.getRed(&r, green: &g, blue: &b, alpha: nil)
             let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            return luminance < 0.15 ? UIColor.white.withAlphaComponent(0.9) : UIColor.black
+            return luminance < 0.15 ? UIColor.white : UIColor.black
         }()
         cgContext.saveGState()
-        cgContext.setShadow(offset: .zero, blur: haloBlur, color: haloColor.cgColor)
-        cgContext.setTextDrawingMode(.fill)
-        cgContext.setFillColor(haloColor.cgColor)
-        for _ in 0..<2 {
-            cgContext.textPosition = CGPoint(x: originX, y: baselineY)
-            CTLineDraw(line, cgContext)
-        }
+        cgContext.setTextDrawingMode(.stroke)
+        cgContext.setLineJoin(.round)
+        cgContext.setLineCap(.round)
+        cgContext.setLineWidth(outerStrokeWidth)
+        cgContext.setStrokeColor(baseHaloColor.withAlphaComponent(0.32).cgColor)
+        cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+        CTLineDraw(line, cgContext)
+        cgContext.setLineWidth(innerStrokeWidth)
+        cgContext.setStrokeColor(baseHaloColor.withAlphaComponent(0.84).cgColor)
+        cgContext.textPosition = CGPoint(x: originX, y: baselineY)
+        CTLineDraw(line, cgContext)
         cgContext.restoreGState()
         if isVIPGradientColorful, let gradient = sharedVIPGradient {
             cgContext.saveGState()

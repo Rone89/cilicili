@@ -1981,11 +1981,11 @@ struct VideoDetailFullscreenBatteryStatus: View {
                 self?.syncNativeDanmakuLayoutContext()
             }
         }.store(in: &cancellables)
-        state.$videoAspectRatio.removeDuplicates().sink { [weak self] _ in
-            self?.syncNativeDanmakuLayoutContext()
+        state.$videoAspectRatio.removeDuplicates().sink { [weak self] aspectRatio in
+            self?.syncNativeDanmakuLayoutContext(videoAspectRatioOverride: aspectRatio)
         }.store(in: &cancellables)
-        state.$danmakuCanvasSize.removeDuplicates().sink { [weak self] _ in
-            self?.syncNativeDanmakuLayoutContext()
+        state.$danmakuCanvasSize.removeDuplicates().sink { [weak self] canvasSize in
+            self?.syncNativeDanmakuLayoutContext(danmakuCanvasSizeOverride: .some(canvasSize))
         }.store(in: &cancellables)
         overlayState.$snapshot
             .map { $0.playbackContentMode == .audioOnly }
@@ -1995,7 +1995,11 @@ struct VideoDetailFullscreenBatteryStatus: View {
             }.store(in: &cancellables)
         syncNativeDanmakuLayoutContext()
     }
-    private func syncNativeDanmakuLayoutContext(isAudioOnlyOverride: Bool? = nil) {
+    private func syncNativeDanmakuLayoutContext(
+        videoAspectRatioOverride: CGFloat? = nil,
+        danmakuCanvasSizeOverride: CGSize?? = nil,
+        isAudioOnlyOverride: Bool? = nil
+    ) {
         let isAudioOnly = isAudioOnlyOverride ?? (overlayState.snapshot.playbackContentMode == .audioOnly)
         let usesLandscapeChrome: Bool = {
             if rotationCoordinator.prewarmLandscape != nil {
@@ -2012,8 +2016,8 @@ struct VideoDetailFullscreenBatteryStatus: View {
             usesLandscapePlaybackChrome: usesLandscapeChrome,
             isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen,
             isFullscreenActive: isFullscreenActive,
-            logicalCanvasSize: state.danmakuCanvasSize,
-            videoAspectRatio: state.videoAspectRatio,
+            logicalCanvasSize: danmakuCanvasSizeOverride ?? state.danmakuCanvasSize,
+            videoAspectRatio: videoAspectRatioOverride ?? state.videoAspectRatio,
             isLayoutTransitioning: rotationCoordinator.isSystemRotationTransitioning,
             isAudioOnlyPlayback: isAudioOnly)
     }

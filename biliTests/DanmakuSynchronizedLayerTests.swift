@@ -1357,27 +1357,48 @@ import XCTest
         var snapshot = (mediaTime: 10.0, isAdvancing: true, rate: 1.0)
         view.debugPlayerClockSnapshotProvider = { snapshot }
         let items = [
-            DanmakuItem(id: "mono-1", time: 10.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "原生同步层稳态测试"),
+            DanmakuItem(id: "mono-1", time: 10.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "单调时钟稳态测试"),
         ]
         view.apply(configuration: DanmakuOverlayConfiguration(
             items: items, itemsRevision: 1, currentTime: 10.0, isPlaying: true, playbackRate: 1.0,
             isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
             settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
-        let syncLayer = try XCTUnwrap(view.debugSynchronizedLayer)
+        let clockLayer = try XCTUnwrap(view.debugPlayerClockLayer)
         XCTAssertTrue(view.isSyncLayerInstalled)
-        XCTAssertNotNil(syncLayer.playerItem)
+        XCTAssertEqual(clockLayer.speed, 1.0, accuracy: 0.001)
         XCTAssertEqual(view.activeDanmakuCount, 1)
 
-        // 模拟稳态播放下 ±25ms / ±60ms 媒体时钟抖动：不得触发清场重同步
+        // 模拟稳态播放下 ±25ms / ±60ms 媒体时钟抖动：不得重锚定、不得重同步、速率保持 1.0
+        let reanchorBaseline = view.debugPlayerClockReanchorCount
         let resyncBaseline = view.debugResyncCount
         let logicalAtStart = view.debugResolvedPlaybackTime
         snapshot.mediaTime = logicalAtStart + 0.025
         view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
         snapshot.mediaTime = logicalAtStart - 0.060
         view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertEqual(view.debugPlayerClockReanchorCount, reanchorBaseline)
+        XCTAssertEqual(view.debugResyncCount, resyncBaseline)
+        XCTAssertEqual(view.debugPlayerClockEffectiveRate, 1.0, accuracy: 0.001)
+
+        // 中等漂移（+0.26s）应通过 1.015x–1.04x 平滑追赶，而非硬跳变或清场重同步
+        snapshot.mediaTime = view.debugResolvedPlaybackTime + 0.26
+        view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
+        XCTAssertGreaterThan(view.debugPlayerClockEffectiveRate, 1.01)
+        XCTAssertLessThanOrEqual(view.debugPlayerClockEffectiveRate, 1.041)
         XCTAssertEqual(view.debugResyncCount, resyncBaseline)
 
-        // 大跨度 Seek（+4.0s）：触发全量重同步
+        // 暂停应立即冻结时钟图层 speed == 0
+        snapshot.isAdvancing = false
+        view.synchronizePlaybackTime(view.debugResolvedPlaybackTime, force: false)
+        XCTAssertEqual(clockLayer.speed, 0, accuracy: 0.001)
+
+        // 倍速切换（2.0x）应立即体现到时钟图层 speed == 2.0
+        snapshot.isAdvancing = true
+        snapshot.rate = 2.0
+        view.synchronizePlaybackTime(view.debugResolvedPlaybackTime, force: false)
+        XCTAssertEqual(clockLayer.speed, 2.0, accuracy: 0.001)
+
+        // 大跨度 Seek（+4.0s）：触发全量重同步并立即重锚定
         snapshot.mediaTime = view.debugResolvedPlaybackTime + 4.0
         view.synchronizePlaybackTime(snapshot.mediaTime, force: false)
         XCTAssertEqual(view.debugResyncCount, resyncBaseline + 1)
@@ -1393,15 +1414,15 @@ import XCTest
         view.debugDisplayMaximumFPSOverride = 120
         view.debugPlayerClockSnapshotProvider = { clockSnapshot }
 
-        let scrollItem = DanmakuItem(id: "strict-120", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏原生高刷")
+        let scrollItem = DanmakuItem(id: "strict-120", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏单调高刷")
         let staticItem = DanmakuItem(id: "static-120", time: 0.3, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "顶部统一高刷")
         view.apply(configuration: DanmakuOverlayConfiguration(
             items: [scrollItem, staticItem], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
             isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
             settings: DanmakuSettings(hidesInPortrait: false), topInset: 0, bottomInset: 0))
         view.debugScheduleForTesting(at: 0.0)
-        XCTAssertEqual(view.layer.sublayers?.count, 1, "只应挂载 AVSynchronizedLayer，不得附加主线程保活或 CADisplayLink 图层")
-        XCTAssertNotNil(view.debugSynchronizedLayer)
+        XCTAssertEqual(view.layer.sublayers?.count, 1, "只应挂载单调时钟图层，不得附加主线程保活或 CADisplayLink 图层")
+        XCTAssertNotNil(view.debugPlayerClockLayer)
         XCTAssertEqual(
             view.debugFirstScrollAnimationFrameRateRange,
             CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
@@ -1506,6 +1527,51 @@ import XCTest
             logicalCanvasSize: nil, videoAspectRatio: 16.0 / 9.0, isLayoutTransitioning: false,
             isAudioOnlyPlayback: false)
         XCTAssertFalse(controller.containerView.isHidden)
+    }
+    func testNativeDanmakuOverlayStateAndControllerHandlePublishedWillSetWithoutStaleLoadSheddingOrWindowLag() {
+        let store = VideoDetailDanmakuRenderStore()
+        let items = (0..<160).map { idx in
+            DanmakuItem(
+                id: "willset-\(idx)", time: Double(idx) * 0.5, mode: 1, fontSize: 25,
+                color: 0xFFFFFF, text: "滑窗与降载同步_\(idx)")
+        }
+        var snapshot = VideoDetailDanmakuRenderSnapshot()
+        snapshot.items = items
+        snapshot.itemsRevision = 1
+        snapshot.isDanmakuEnabled = true
+        snapshot.effectiveSettings = DanmakuSettings(hidesInPortrait: false)
+        store.update(snapshot)
+
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "willSet regression", referer: "https://www.bilibili.com",
+            engine: AVPlayerHLSBridgeEngine())
+        player.isBuffering = true
+
+        let controller = VideoDetailNativeDanmakuController()
+        defer { controller.stop() }
+        controller.bind(store: store, playerViewModel: player) { _, _ in }
+        controller.updateLayoutContext(
+            usesLandscapePlaybackChrome: true, isPortraitFullscreen: false, isFullscreenActive: true,
+            logicalCanvasSize: CGSize(width: 844, height: 390), videoAspectRatio: 16.0 / 9.0,
+            isLayoutTransitioning: false, isAudioOnlyPlayback: false)
+
+        XCTAssertTrue(controller.debugOverlaySnapshot.isLoadShedding)
+        XCTAssertEqual(controller.debugAppliedLoadShedding, true)
+
+        // 1. 缓冲结束时 isBuffering true -> false：不得因 Combine @Published willSet 读取旧值而卡在 30Hz 降载
+        player.isBuffering = false
+        XCTAssertFalse(controller.debugOverlaySnapshot.isLoadShedding, "overlayState 不应被 willSet 锁死在降载态")
+        XCTAssertEqual(controller.debugAppliedLoadShedding, false, "nativeController 必须在同一次发射立即解除降载")
+
+        // 2. 跨过 16 秒窗口桶（0 -> 15.8 -> 16.2）：窗口切片与 controller 应用 revision 必须同拍推进，无 16s/32s 滞后
+        let initialRevision = controller.debugAppliedItemsRevision
+        player.playbackClock.update(time: 15.8, duration: 120, force: true)
+        XCTAssertEqual(controller.debugAppliedItemsRevision, initialRevision)
+        player.playbackClock.update(time: 16.2, duration: 120, force: true)
+        XCTAssertNotEqual(controller.debugOverlaySnapshot.itemsRevision, initialRevision)
+        XCTAssertEqual(
+            controller.debugAppliedItemsRevision, controller.debugOverlaySnapshot.itemsRevision,
+            "nativeController 必须在跨过 16s 桶的同一次发射立即应用新窗口")
     }
     func testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick() async throws {
         DanmakuSharedTextGlyphCache.removeAll()

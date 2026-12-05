@@ -234,13 +234,15 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
     }
     private func bindPlaybackClock(playerViewModel: PlayerStateViewModel) {
         let interval = windowRecenterInterval
-        playerViewModel.playbackClock.$currentTime.map { Int(max(0, $0) / max(interval, 1)) }.removeDuplicates().sink {
-            [weak self, weak playerViewModel] _ in
-            guard let self, self.isEffectivelyVisible, let playerViewModel, !playerViewModel.isTerminated else {
-                return
-            }
-            self.updateWindow(around: playerViewModel.playbackClock.currentTime, force: false)
-        }.store(in: &cancellables)
+        playerViewModel.playbackClock.$currentTime
+            .map { (bucket: Int(max(0, $0) / max(interval, 1)), time: $0) }
+            .removeDuplicates { $0.bucket == $1.bucket }
+            .sink { [weak self, weak playerViewModel] sample in
+                guard let self, self.isEffectivelyVisible, let playerViewModel, !playerViewModel.isTerminated else {
+                    return
+                }
+                self.updateWindow(around: sample.time, force: false)
+            }.store(in: &cancellables)
     }
     private func bindPlaybackFlags(playerViewModel: PlayerStateViewModel) {
         playerViewModel.$isPlaying.removeDuplicates().sink { [weak self, weak playerViewModel] isPlaying in
@@ -253,7 +255,8 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
             let wasVisible = self.isEffectivelyVisible
             self.updateSnapshot {
                 $0.isPictureInPictureActive = isPiPActive
-                $0.hasPresentedPlayback = Self.canRenderDanmaku(for: playerViewModel)
+                $0.hasPresentedPlayback = playerViewModel.hasPresentedPlayback
+                    && playerViewModel.isCurrentPlaybackSurfaceReadyForDisplay && !isPiPActive
             }
             if !wasVisible, self.isEffectivelyVisible {
                 self.updateWindow(around: playerViewModel.playbackClock.currentTime, force: true)
@@ -263,25 +266,25 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
     private func bindLoadSheddingState(playerViewModel: PlayerStateViewModel) {
         playerViewModel.$playbackRate.removeDuplicates().sink { [weak self, weak playerViewModel] rate in
             guard let self, playerViewModel?.isTerminated != true else { return }
-            self.updateSnapshot {
-                $0.playbackRate = rate.rawValue
-                if let playerViewModel { $0.isLoadShedding = Self.loadSheddingState(for: playerViewModel) }
-            }
+            self.updateSnapshot { $0.playbackRate = rate.rawValue }
         }.store(in: &cancellables)
         Publishers.CombineLatest(
             playerViewModel.$hasPresentedPlayback, playerViewModel.$isCurrentPlaybackSurfaceReadyForDisplay
         ).removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }.sink {
             [weak self, weak playerViewModel] hasPresented, ready in
-            guard playerViewModel?.isTerminated != true else { return }
-            self?.updateSnapshot { $0.hasPresentedPlayback = hasPresented && ready }
+            guard let self, playerViewModel?.isTerminated != true else { return }
+            self.updateSnapshot {
+                $0.hasPresentedPlayback = hasPresented && ready && !self.snapshot.isPictureInPictureActive
+            }
         }.store(in: &cancellables)
         Publishers.CombineLatest(playerViewModel.$isBuffering, playerViewModel.$isUserSeeking).removeDuplicates {
             $0.0 == $1.0 && $0.1 == $1.1
-        }.sink { [weak self, weak playerViewModel] _, _ in
+        }.sink { [weak self, weak playerViewModel] isBuffering, isUserSeeking in
             guard let self, let playerViewModel, !playerViewModel.isTerminated else { return }
             let prev = self.snapshot.isLoadShedding
-            self.updateSnapshot { $0.isLoadShedding = Self.loadSheddingState(for: playerViewModel) }
-            if prev != self.snapshot.isLoadShedding {
+            let next = isBuffering || isUserSeeking
+            self.updateSnapshot { $0.isLoadShedding = next }
+            if prev != next {
                 self.updateWindow(around: playerViewModel.playbackClock.currentTime, force: true)
             }
         }.store(in: &cancellables)
@@ -448,17 +451,20 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
     private var videoAspectRatio: CGFloat = 16.0 / 9.0
     private var isLayoutTransitioning = false
     private(set) var isAudioOnlyPlayback = false
+    var debugOverlaySnapshot: VideoDetailDanmakuOverlaySnapshot { overlayState.snapshot }
+    var debugAppliedItemsRevision: Int? { lastAppliedSignature?.itemsRevision }
+    var debugAppliedLoadShedding: Bool? { lastAppliedSignature?.isLoadShedding }
 
     init() {
         containerView.rendererHostView.setClockMode(.avPlayer)
         containerView.onBoundsSizeChanged = { [weak self] in
             self?.applyCurrentConfigurationIfNeeded()
         }
-        overlayState.$snapshot.dropFirst().sink { [weak self] _ in
-            self?.applyCurrentConfigurationIfNeeded()
+        overlayState.$snapshot.dropFirst().sink { [weak self] snapshot in
+            self?.applyCurrentConfigurationIfNeeded(snapshotOverride: snapshot)
         }.store(in: &cancellables)
-        DanmakuStabilityStressStore.shared.$activeOverlay.dropFirst().sink { [weak self] _ in
-            self?.applyCurrentConfigurationIfNeeded()
+        DanmakuStabilityStressStore.shared.$activeOverlay.dropFirst().sink { [weak self] activeOverlay in
+            self?.applyCurrentConfigurationIfNeeded(stressOverlayOverride: .some(activeOverlay))
         }.store(in: &cancellables)
     }
 
@@ -553,9 +559,12 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
         lastReportedPlaybackSecond = nil
     }
 
-    private func applyCurrentConfigurationIfNeeded() {
-        let snapshot = overlayState.snapshot
-        let stressOverlay = DanmakuStabilityStressStore.shared.activeOverlay
+    private func applyCurrentConfigurationIfNeeded(
+        snapshotOverride: VideoDetailDanmakuOverlaySnapshot? = nil,
+        stressOverlayOverride: DanmakuStabilityStressStore.OverlayPayload?? = nil
+    ) {
+        let snapshot = snapshotOverride ?? overlayState.snapshot
+        let stressOverlay = stressOverlayOverride ?? DanmakuStabilityStressStore.shared.activeOverlay
         let effectiveItems = stressOverlay?.items ?? snapshot.items
         let effectiveRevision = stressOverlay?.revision ?? snapshot.itemsRevision
         let effectiveSettings = stressOverlay?.settings ?? snapshot.settings
