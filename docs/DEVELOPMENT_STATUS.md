@@ -7426,3 +7426,7 @@
   - `VideoFullscreenPresentationTests`：13/13 全部通过（`** TEST SUCCEEDED **`）。
   - `PlaybackDetailSharedLayoutTests`：55/55 全部通过（`** TEST SUCCEEDED **`）。
 - **待真机确认**：Build `469` 尚未编译安装到真机；待推真机验证浅色/深色模式下横竖屏按钮及重力旋转进出全屏时状态栏平滑淡入淡出无闪烁。
+
+### 本轮更新（2026-12-06：Build 470 真机安装并拉起）
+- **版本递增与签名安装**：将 `bili.xcodeproj/project.pbxproj` 全部 6 个 target 配置递增至 `2.0.1 (470)`，在工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40` 执行 `./scripts/install_device.sh` 完成 `Release-iphoneos` 编译与签名校验（`app.bamboo2779.brussels691`，Team `G933USCY46`，SHA-256 `a710bdeb6ca1e9c456eeb05ae706a7d125f4f8ce373ed5737c9d7b08ea5fa4f8`），并已安装至真机 `00008160-001C311028434036` 且成功拉起（`Launched application with app.bamboo2779.brussels691 bundle identifier.`）。
+- **待真机确认**：在真机 Build `470` 中测试浅色/深色模式下按钮全屏与重力旋转进出全屏，确认状态栏平滑淡入淡出无黑白或二次闪烁。
