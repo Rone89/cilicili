@@ -139,6 +139,8 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         var phase: Phase
         var revision: UInt64
         var releasesWhenTargetIsReached = false
+        var locksSupportedOrientations = false
+        var didRetryWithLockedOrientations = false
     }
 
     private var leases: [ObjectIdentifier: LeaseState] = [:]
@@ -162,7 +164,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         case .interactive:
             return .allButUpsideDown
         case .entering(let target), .restoring(let target):
-            return Self.mask(for: target) ?? .allButUpsideDown
+            return lease.locksSupportedOrientations ? (Self.mask(for: target) ?? .allButUpsideDown) : .allButUpsideDown
         }
     }
 
@@ -176,6 +178,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     ) -> Bool {
         guard let scene else { return false }
         let sceneID = ObjectIdentifier(scene)
+        let beforeMask = AppOrientationLock.resolvedSupportedOrientations(for: scene)
         cancelReleaseTimeout(for: sceneID)
         nextRevision &+= 1
         let lease = LeaseState(
@@ -184,11 +187,13 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             scene: scene,
             entryOrientation: entry,
             phase: .entering(target: target),
-            revision: nextRevision
+            revision: nextRevision,
+            locksSupportedOrientations: false,
+            didRetryWithLockedOrientations: false
         )
         leases[sceneID] = lease
         refreshDeviceOrientationObservation()
-        invalidateSupportedOrientations(in: scene)
+        invalidateSupportedOrientationsIfMaskChanged(in: scene, previousMask: beforeMask)
         if currentInterfaceOrientation(in: scene) != target {
             requestGeometryUpdate(for: lease, onRejected: onRejected)
         }
@@ -203,6 +208,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     ) {
         guard let scene else { return }
         let sceneID = ObjectIdentifier(scene)
+        let beforeMask = AppOrientationLock.resolvedSupportedOrientations(for: scene)
         cancelReleaseTimeout(for: sceneID)
         nextRevision &+= 1
         leases[sceneID] = LeaseState(
@@ -211,15 +217,18 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             scene: scene,
             entryOrientation: entry,
             phase: .interactive(current: current),
-            revision: nextRevision
+            revision: nextRevision,
+            locksSupportedOrientations: false,
+            didRetryWithLockedOrientations: false
         )
         pendingGeometryRequestRevision.removeValue(forKey: sceneID)
         refreshDeviceOrientationObservation()
-        invalidateSupportedOrientations(in: scene)
+        invalidateSupportedOrientationsIfMaskChanged(in: scene, previousMask: beforeMask)
     }
 
     func beginInteractiveRotation(ownerID: ObjectIdentifier) {
         guard let sceneID = sceneID(for: ownerID), var lease = leases[sceneID], let scene = lease.scene else { return }
+        let beforeMask = AppOrientationLock.resolvedSupportedOrientations(for: scene)
         let current = currentInterfaceOrientation(in: scene) ?? {
             switch lease.phase {
             case .entering(let target), .interactive(let target), .restoring(let target):
@@ -228,31 +237,64 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         }()
         lease.phase = .interactive(current: current)
         lease.releasesWhenTargetIsReached = false
+        lease.locksSupportedOrientations = false
+        lease.didRetryWithLockedOrientations = false
         nextRevision &+= 1
         lease.revision = nextRevision
         leases[sceneID] = lease
         pendingGeometryRequestRevision.removeValue(forKey: sceneID)
         refreshDeviceOrientationObservation()
-        invalidateSupportedOrientations(in: scene)
+        invalidateSupportedOrientationsIfMaskChanged(in: scene, previousMask: beforeMask)
     }
 
     @discardableResult
     func beginRestoringExitOrientation(
         ownerID: ObjectIdentifier,
+        fallbackEntry: UIInterfaceOrientation = .portrait,
+        fallbackScene: UIWindowScene? = nil,
+        forcesPortrait: Bool = false,
+        locksSupportedOrientations: Bool = false,
         onRejected: (@MainActor () -> Void)? = nil
     ) -> UIInterfaceOrientation? {
-        guard let sceneID = sceneID(for: ownerID), var lease = leases[sceneID], let scene = lease.scene else {
+        let resolvedScene: UIWindowScene
+        let resolvedSceneID: ObjectIdentifier
+        var lease: LeaseState
+        if let existingSceneID = sceneID(for: ownerID),
+           let existingLease = leases[existingSceneID],
+           let existingScene = existingLease.scene
+        {
+            resolvedSceneID = existingSceneID
+            resolvedScene = existingScene
+            lease = existingLease
+        } else if let fallbackScene {
+            resolvedScene = fallbackScene
+            resolvedSceneID = ObjectIdentifier(fallbackScene)
+            cancelReleaseTimeout(for: resolvedSceneID)
+            lease = LeaseState(
+                ownerID: ownerID,
+                sceneID: resolvedSceneID,
+                scene: fallbackScene,
+                entryOrientation: forcesPortrait ? .portrait : fallbackEntry,
+                phase: .restoring(target: forcesPortrait ? .portrait : fallbackEntry),
+                revision: nextRevision
+            )
+        } else {
             return nil
         }
-        let current = currentInterfaceOrientation(in: scene)
-        let target = Self.exitOrientation(entry: lease.entryOrientation, fullscreen: current)
+
+        let beforeMask = AppOrientationLock.resolvedSupportedOrientations(for: resolvedScene)
+        let current = currentInterfaceOrientation(in: resolvedScene)
+        let effectiveEntry = forcesPortrait ? .portrait : lease.entryOrientation
+        let target = Self.exitOrientation(entry: effectiveEntry, fullscreen: current)
         lease.phase = .restoring(target: target)
         lease.releasesWhenTargetIsReached = false
+        lease.locksSupportedOrientations = locksSupportedOrientations
+        lease.didRetryWithLockedOrientations = locksSupportedOrientations
         nextRevision &+= 1
         lease.revision = nextRevision
-        leases[sceneID] = lease
+        leases[resolvedSceneID] = lease
         refreshDeviceOrientationObservation()
-        invalidateSupportedOrientations(in: scene)
+        invalidateSupportedOrientationsIfMaskChanged(in: resolvedScene, previousMask: beforeMask)
         if current != target {
             requestGeometryUpdate(for: lease, onRejected: onRejected)
         }
@@ -301,12 +343,14 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     }
 
     func release(ownerID: ObjectIdentifier) {
-        guard let sceneID = sceneID(for: ownerID), let removed = leases.removeValue(forKey: sceneID) else { return }
+        guard let sceneID = sceneID(for: ownerID), let removed = leases[sceneID] else { return }
+        let beforeMask = removed.scene.map { AppOrientationLock.resolvedSupportedOrientations(for: $0) }
+        leases.removeValue(forKey: sceneID)
         cancelReleaseTimeout(for: sceneID)
         pendingGeometryRequestRevision.removeValue(forKey: sceneID)
         refreshDeviceOrientationObservation()
-        if let scene = removed.scene {
-            invalidateSupportedOrientations(in: scene)
+        if let scene = removed.scene, let beforeMask {
+            invalidateSupportedOrientationsIfMaskChanged(in: scene, previousMask: beforeMask)
         }
     }
 
@@ -320,6 +364,15 @@ nonisolated enum VideoFullscreenTransitionGeometry {
 
     private func currentInterfaceOrientation(in scene: UIWindowScene) -> UIInterfaceOrientation? {
         scene.effectiveGeometry.interfaceOrientation
+    }
+
+    private func invalidateSupportedOrientationsIfMaskChanged(
+        in scene: UIWindowScene,
+        previousMask: UIInterfaceOrientationMask
+    ) {
+        let nextMask = AppOrientationLock.resolvedSupportedOrientations(for: scene)
+        guard previousMask != nextMask else { return }
+        invalidateSupportedOrientations(in: scene)
     }
 
     private func invalidateSupportedOrientations(in scene: UIWindowScene) {
@@ -352,6 +405,26 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             Task { @MainActor [weak self] in
                 guard let self, self.leases[sceneID]?.revision == revision else { return }
                 self.pendingGeometryRequestRevision.removeValue(forKey: sceneID)
+                if var activeLease = self.leases[sceneID],
+                   !activeLease.didRetryWithLockedOrientations,
+                   let activeScene = activeLease.scene,
+                   self.currentInterfaceOrientation(in: activeScene) != target
+                {
+                    switch activeLease.phase {
+                    case .entering, .restoring:
+                        let beforeMask = AppOrientationLock.resolvedSupportedOrientations(for: activeScene)
+                        activeLease.locksSupportedOrientations = true
+                        activeLease.didRetryWithLockedOrientations = true
+                        self.nextRevision &+= 1
+                        activeLease.revision = self.nextRevision
+                        self.leases[sceneID] = activeLease
+                        self.invalidateSupportedOrientationsIfMaskChanged(in: activeScene, previousMask: beforeMask)
+                        self.requestGeometryUpdate(for: activeLease, onRejected: onRejected)
+                        return
+                    case .interactive:
+                        break
+                    }
+                }
                 if self.leases[sceneID]?.releasesWhenTargetIsReached == true {
                     self.release(ownerID: ownerID)
                 }
@@ -506,6 +579,31 @@ nonisolated enum VideoFullscreenTransitionGeometry {
 
     private var leaseOwnerID: ObjectIdentifier { ObjectIdentifier(self) }
 
+    private var requiresPortraitExit: Bool {
+        !AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(
+            for: mountedHostView?.window ?? bridgeController?.view.window
+        )
+    }
+
+    nonisolated static func resolvedEntryOrientation(
+        sceneOrientation: UIInterfaceOrientation,
+        allowsUnrestrictedRootOrientation: Bool
+    ) -> UIInterfaceOrientation {
+        guard allowsUnrestrictedRootOrientation else { return .portrait }
+        return sceneOrientation == .unknown ? .portrait : sceneOrientation
+    }
+
+    nonisolated static func shouldAnimateDirectExitToInline(
+        currentOrientation: UIInterfaceOrientation?,
+        targetOrientation: UIInterfaceOrientation?,
+        requiresPortraitExit: Bool
+    ) -> Bool {
+        guard let currentOrientation, let targetOrientation else { return false }
+        if requiresPortraitExit && !targetOrientation.isPortrait { return false }
+        if requiresPortraitExit && currentOrientation.isLandscape { return false }
+        return currentOrientation == targetOrientation
+    }
+
     var isActive: Bool { mode != .inactive }
 
     var isTransitioning: Bool {
@@ -560,13 +658,15 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         else { return }
         guard mountStageAndLoanContent(surfaceHost: surfaceHost, in: hostView) else { return }
 
-        entryOrientation = windowScene.effectiveGeometry.interfaceOrientation
-        if entryOrientation == .unknown { entryOrientation = .portrait }
+        let currentOrientation = windowScene.effectiveGeometry.interfaceOrientation
+        entryOrientation = Self.resolvedEntryOrientation(
+            sceneOrientation: currentOrientation,
+            allowsUnrestrictedRootOrientation: AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: hostView.window)
+        )
 
         surfaceHost.setTransitionChromeHidden(true, animated: true, duration: 0.10)
         mode = .enteringLandscape
 
-        let currentOrientation = windowScene.effectiveGeometry.interfaceOrientation
         if currentOrientation == target {
             rotationCoordinator.reconcileStableState(isLandscape: true, isPortraitFullscreen: false)
             VideoFullscreenOrientationLease.shared.enterInteractiveImmediately(
@@ -606,13 +706,17 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         guard mountStageAndLoanContent(surfaceHost: surfaceHost, in: hostView) else { return }
 
         let sceneOrientation = hostView.window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait
-        entryOrientation = sceneOrientation.isPortrait ? sceneOrientation : .portrait
+        entryOrientation = Self.resolvedEntryOrientation(
+            sceneOrientation: sceneOrientation,
+            allowsUnrestrictedRootOrientation: AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: hostView.window)
+        )
         mode = .enteringLandscape
         surfaceHost.setTransitionChromeHidden(true, animated: true, duration: 0.08)
         animateRotationTransition(to: size, isEntering: true, with: coordinator) { [weak self] in
-            guard let self, self.mode == .enteringLandscape else { return }
-            let current = self.mountedHostView?.window?.windowScene?.effectiveGeometry.interfaceOrientation
-                ?? .landscapeRight
+            guard let self, self.mode == .activeLandscape else { return }
+            let liveOrientation = self.mountedHostView?.window?.windowScene?.effectiveGeometry.interfaceOrientation
+            let current: UIInterfaceOrientation =
+                (liveOrientation?.isLandscape == true) ? liveOrientation! : .landscapeRight
             VideoFullscreenOrientationLease.shared.enterInteractiveImmediately(
                 ownerID: self.leaseOwnerID,
                 current: current,
@@ -682,27 +786,39 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     func exitFullscreen() {
         switch mode {
         case .activeLandscape, .enteringLandscape:
+            isInteractiveDragging = false
             entryWatchdogTask?.cancel()
             entryWatchdogTask = nil
             mode = .exitingLandscape
             surfaceHost?.setTransitionChromeHidden(true, animated: true, duration: 0.10)
             let scene = mountedHostView?.window?.windowScene
+            let forcesPortrait = requiresPortraitExit
             let target = VideoFullscreenOrientationLease.shared.beginRestoringExitOrientation(
-                ownerID: leaseOwnerID
+                ownerID: leaseOwnerID,
+                fallbackEntry: forcesPortrait ? .portrait : entryOrientation,
+                fallbackScene: scene,
+                forcesPortrait: forcesPortrait
             ) { [weak self] in
-                self?.forceAbortAndRestore()
+                self?.handleExitOrientationRejected()
             }
-            if let scene, target == nil || scene.effectiveGeometry.interfaceOrientation == target {
+            let currentOrientation = scene?.effectiveGeometry.interfaceOrientation
+            if Self.shouldAnimateDirectExitToInline(
+                currentOrientation: currentOrientation,
+                targetOrientation: target,
+                requiresPortraitExit: forcesPortrait
+            ) {
                 animateDirectExitToInline()
             } else if target == nil {
-                forceAbortAndRestore()
+                handleExitOrientationRejected()
             } else {
-                scheduleExitWatchdog()
+                scheduleExitWatchdog(didEscalateLock: false)
             }
         case .activeInPlace(let isPortraitVideo):
+            isInteractiveDragging = false
             mode = .exitingInPlace
             animateInPlaceExitToInline(wasPortraitVideo: isPortraitVideo)
         case .enteringInPlace(let isPortraitVideo):
+            isInteractiveDragging = false
             activePropertyAnimator?.stopAnimation(true)
             activePropertyAnimator = nil
             mode = .exitingInPlace
@@ -721,6 +837,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         to size: CGSize,
         with coordinator: UIViewControllerTransitionCoordinator
     ) {
+        isInteractiveDragging = false
         entryWatchdogTask?.cancel()
         entryWatchdogTask = nil
         exitWatchdogTask?.cancel()
@@ -753,12 +870,16 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                     self.stageView.layoutIfNeeded()
                 }, completion: { [weak self] _ in
                     guard let self, self.mode == .exitingLandscape else { return }
+                    let forcesPortrait = self.requiresPortraitExit
                     _ = VideoFullscreenOrientationLease.shared.beginRestoringExitOrientation(
-                        ownerID: self.leaseOwnerID
+                        ownerID: self.leaseOwnerID,
+                        fallbackEntry: forcesPortrait ? .portrait : self.entryOrientation,
+                        fallbackScene: self.mountedHostView?.window?.windowScene,
+                        forcesPortrait: forcesPortrait
                     ) { [weak self] in
-                        self?.forceAbortAndRestore()
+                        self?.handleExitOrientationRejected()
                     }
-                    self.scheduleExitWatchdog()
+                    self.scheduleExitWatchdog(didEscalateLock: false)
                 })
             } else {
                 animateRotationTransition(to: size, isEntering: false, with: coordinator)
@@ -1079,6 +1200,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     }
 
     private func completeExitToInline() {
+        isInteractiveDragging = false
         entryWatchdogTask?.cancel()
         entryWatchdogTask = nil
         exitWatchdogTask?.cancel()
@@ -1093,6 +1215,40 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         surfaceHost = nil
         mode = .inactive
         onImmersiveChanged(false)
+    }
+
+    private func handleExitOrientationRejected() {
+        exitWatchdogTask?.cancel()
+        exitWatchdogTask = nil
+        guard mode == .exitingLandscape else { return }
+        let scene = mountedHostView?.window?.windowScene
+        let current = scene?.effectiveGeometry.interfaceOrientation
+        if current?.isPortrait == true || (!requiresPortraitExit && current != nil) {
+            VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: leaseOwnerID)
+            rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
+            completeExitToInline()
+            return
+        }
+        let activeOrientation: UIInterfaceOrientation =
+            (current?.isLandscape == true) ? current! : .landscapeRight
+        VideoFullscreenOrientationLease.shared.enterInteractiveImmediately(
+            ownerID: leaseOwnerID,
+            current: activeOrientation,
+            entry: requiresPortraitExit ? .portrait : entryOrientation,
+            scene: scene
+        )
+        UIView.animate(
+            withDuration: 0.24,
+            delay: 0,
+            options: [.beginFromCurrentState, .allowUserInteraction]
+        ) { [weak self] in
+            guard let self else { return }
+            self.stageClipView.transform = .identity
+            self.stageClipView.layer.cornerRadius = 0
+            self.backdropView.alpha = 1
+        }
+        mode = .activeLandscape
+        surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.16)
     }
 
     private func rollbackFailedEntry() {
@@ -1132,14 +1288,33 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         }
     }
 
-    private func scheduleExitWatchdog() {
+    private func scheduleExitWatchdog(didEscalateLock: Bool = false) {
         exitWatchdogTask?.cancel()
         exitWatchdogTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: didEscalateLock ? .seconds(0.9) : .seconds(1.2))
             guard !Task.isCancelled, let self, self.mode == .exitingLandscape else { return }
-            VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: self.leaseOwnerID)
-            self.rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
-            self.completeExitToInline()
+            let scene = self.mountedHostView?.window?.windowScene
+            let current = scene?.effectiveGeometry.interfaceOrientation
+            if current?.isPortrait == true || !self.requiresPortraitExit {
+                VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: self.leaseOwnerID)
+                self.rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
+                self.completeExitToInline()
+                return
+            }
+            if !didEscalateLock {
+                _ = VideoFullscreenOrientationLease.shared.beginRestoringExitOrientation(
+                    ownerID: self.leaseOwnerID,
+                    fallbackEntry: .portrait,
+                    fallbackScene: scene,
+                    forcesPortrait: true,
+                    locksSupportedOrientations: true
+                ) { [weak self] in
+                    self?.handleExitOrientationRejected()
+                }
+                self.scheduleExitWatchdog(didEscalateLock: true)
+            } else {
+                self.handleExitOrientationRejected()
+            }
         }
     }
 

@@ -669,6 +669,193 @@ import XCTest
         stageRootView.removeFromSuperview()
     }
 
+    func testPhysicalRotationEntryAcquiresOrientationLeaseAndRestoresPortraitOnExit() async throws {
+        let mediaURL = try await makeLocalTestVideo()
+        defer { try? FileManager.default.removeItem(at: mediaURL) }
+
+        let engine = AVPlayerHLSBridgeEngine()
+        let player = PlayerStateViewModel(
+            videoURL: mediaURL,
+            audioURL: nil,
+            title: "Physical rotation lease probe",
+            referer: "https://www.bilibili.com",
+            engine: engine
+        )
+        try await engine.prepare(
+            source: PlayerStreamSource(
+                metricsID: UUID().uuidString,
+                videoURL: mediaURL,
+                audioURL: nil,
+                videoStream: nil,
+                audioStream: nil,
+                alternateVideoRenditions: [],
+                referer: "https://www.bilibili.com",
+                httpHeaders: [:],
+                title: "Physical rotation lease probe",
+                durationHint: 10,
+                isLiveStream: false,
+                isLiveHLS: false,
+                liveHLSFormat: nil,
+                resumeTime: 0,
+                dynamicRange: .sdr,
+                cdnPreference: .automatic
+            )
+        )
+
+        let dependencies = AppDependencies()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                #"{"bvid":"BV1PHYSROT1","aid":1004,"cid":2005,"title":"Physical rotation lease probe","duration":10,"dimension":{"width":1920,"height":1080}}"#
+                    .utf8)
+        )
+        let detailVM = VideoDetailViewModel(
+            seedVideo: video,
+            api: dependencies.api,
+            libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore,
+            sponsorBlockService: dependencies.sponsorBlockService
+        )
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        let coordinator = PlaybackRotationCoordinator()
+        let host = VideoDetailShellSurfaceHost(
+            playerViewModel: player,
+            detailViewModel: detailVM,
+            dependencies: dependencies,
+            runtimeSettings: runtimeSettings,
+            rotationCoordinator: coordinator,
+            onShowMoreControls: { $0() },
+            onDismissMoreControls: {},
+            onRequestFullscreen: {},
+            onExitFullscreen: {},
+            onToggleDanmaku: {},
+            onShowDanmakuSettings: {}
+        )
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let contentVC = UIViewController()
+        contentVC.loadViewIfNeeded()
+        let nav = UINavigationController(rootViewController: contentVC)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+
+        host.frame = CGRect(x: 0, y: 0, width: 402, height: 226)
+        contentVC.view.addSubview(host)
+        host.attach(to: contentVC)
+        host.refreshLayoutImmediately()
+        try await Task.sleep(for: .milliseconds(80))
+
+        let stage = VideoFullscreenStageController(
+            bridgeController: contentVC,
+            rotationCoordinator: coordinator,
+            libraryStore: dependencies.libraryStore,
+            onImmersiveChanged: { _ in },
+            onStageActiveChanged: { _ in },
+            expectedPortraitInlineFrameProvider: { _, _ in CGRect(x: 0, y: 0, width: 402, height: 226) }
+        )
+        defer {
+            stage.forceAbortAndRestore()
+            host.tearDown()
+            window.isHidden = true
+            window.rootViewController = nil
+            player.stop()
+        }
+
+        let completingCoordinator = CompletingTransitionCoordinator()
+        stage.handlePhysicalRotationToLandscape(
+            surfaceHost: host,
+            to: CGSize(width: 874, height: 402),
+            with: completingCoordinator
+        )
+
+        XCTAssertTrue(stage.isActive)
+        XCTAssertFalse(stage.isTransitioning)
+        guard case .interactive = VideoFullscreenOrientationLease.shared.phase(for: scene) else {
+            return XCTFail("Expected VideoFullscreenOrientationLease to be .interactive after physical rotation entry, got \(String(describing: VideoFullscreenOrientationLease.shared.phase(for: scene)))")
+        }
+    }
+
+    func testBeginRestoringExitOrientationSynthesizesLeaseWhenMissing() throws {
+        final class OwnerToken {}
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let token = OwnerToken()
+        let ownerID = ObjectIdentifier(token)
+        defer { VideoFullscreenOrientationLease.shared.release(ownerID: ownerID) }
+
+        let target = VideoFullscreenOrientationLease.shared.beginRestoringExitOrientation(
+            ownerID: ownerID,
+            fallbackEntry: .portrait,
+            fallbackScene: scene,
+            forcesPortrait: true
+        )
+        XCTAssertEqual(target, .portrait)
+        XCTAssertEqual(VideoFullscreenOrientationLease.shared.phase(for: scene), .restoring(target: .portrait))
+        XCTAssertEqual(VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: scene), .allButUpsideDown)
+
+        let lockedTarget = VideoFullscreenOrientationLease.shared.beginRestoringExitOrientation(
+            ownerID: ownerID,
+            fallbackEntry: .portrait,
+            fallbackScene: scene,
+            forcesPortrait: true,
+            locksSupportedOrientations: true
+        )
+        XCTAssertEqual(lockedTarget, .portrait)
+        XCTAssertEqual(VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: scene), .portrait)
+    }
+
+    func testEntryAndDirectExitPoliciesNeverKeepCompactPhoneInLandscape() {
+        XCTAssertEqual(
+            VideoFullscreenStageController.resolvedEntryOrientation(
+                sceneOrientation: .landscapeRight,
+                allowsUnrestrictedRootOrientation: false
+            ),
+            .portrait
+        )
+        XCTAssertEqual(
+            VideoFullscreenStageController.resolvedEntryOrientation(
+                sceneOrientation: .landscapeRight,
+                allowsUnrestrictedRootOrientation: true
+            ),
+            .landscapeRight
+        )
+        XCTAssertFalse(
+            VideoFullscreenStageController.shouldAnimateDirectExitToInline(
+                currentOrientation: .landscapeRight,
+                targetOrientation: nil,
+                requiresPortraitExit: true
+            )
+        )
+        XCTAssertFalse(
+            VideoFullscreenStageController.shouldAnimateDirectExitToInline(
+                currentOrientation: .landscapeRight,
+                targetOrientation: .portrait,
+                requiresPortraitExit: true
+            )
+        )
+        XCTAssertFalse(
+            VideoFullscreenStageController.shouldAnimateDirectExitToInline(
+                currentOrientation: .landscapeRight,
+                targetOrientation: .landscapeRight,
+                requiresPortraitExit: true
+            )
+        )
+        XCTAssertTrue(
+            VideoFullscreenStageController.shouldAnimateDirectExitToInline(
+                currentOrientation: .portrait,
+                targetOrientation: .portrait,
+                requiresPortraitExit: true
+            )
+        )
+        XCTAssertTrue(
+            VideoFullscreenStageController.shouldAnimateDirectExitToInline(
+                currentOrientation: .landscapeRight,
+                targetOrientation: .landscapeRight,
+                requiresPortraitExit: false
+            )
+        )
+    }
+
     private func findAVPlayerViewController(in view: UIView) -> AVPlayerViewController? {
         for subview in view.subviews {
             if let controller = subview.next as? AVPlayerViewController { return controller }
@@ -731,6 +918,42 @@ private final class NoopTransitionCoordinator: NSObject, UIViewControllerTransit
     func animateAlongsideTransition(in _: UIView?,
                                     animation _: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
                                     completion _: ((UIViewControllerTransitionCoordinatorContext) -> Void)?) -> Bool { true }
+    func notifyWhenInteractionEnds(_ _: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ _: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
+}
+
+private final class CompletingTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
+    var isAnimated: Bool { true }
+    var presentationStyle: UIModalPresentationStyle { .none }
+    var initiallyInteractive: Bool { false }
+    var isInterruptible: Bool { false }
+    var isInteractive: Bool { false }
+    var isCancelled: Bool { false }
+    var transitionDuration: TimeInterval { 0.25 }
+    var percentComplete: CGFloat { 1 }
+    var completionVelocity: CGFloat { 1 }
+    var completionCurve: UIView.AnimationCurve { .easeInOut }
+    var containerView: UIView { UIView() }
+    var targetTransform: CGAffineTransform { .identity }
+    func viewController(forKey _: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey _: UITransitionContextViewKey) -> UIView? { nil }
+    func animate(
+        alongsideTransition animation: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool {
+        animation?(self)
+        completion?(self)
+        return true
+    }
+    func animateAlongsideTransition(
+        in _: UIView?,
+        animation: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool {
+        animation?(self)
+        completion?(self)
+        return true
+    }
     func notifyWhenInteractionEnds(_ _: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
     func notifyWhenInteractionChanges(_ _: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
 }

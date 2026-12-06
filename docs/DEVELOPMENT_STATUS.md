@@ -7394,3 +7394,16 @@
 ### 本轮更新（2026-12-06：Build 466 真机安装）
 - **版本递增与签名安装**：将 `bili.xcodeproj/project.pbxproj` 全部 6 个 target 配置递增至 `2.0.1 (466)`，在工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40` 执行 `./scripts/install_device.sh` 完成 `Release-iphoneos` 编译与签名校验（`app.bamboo2779.brussels691`，Team `G933USCY46`，SHA-256 `400ea658eeaaf59e7bb2046a60653cbd29e2ec22b7ffaea84dc216e6cde25158`），并已安装到真机 `00008160-001C311028434036`（`App installed`）；自动拉起阶段因设备锁屏返回 `Locked`（解锁后手动打开即可）。
 - **待真机确认**：在真机解锁启动 Build `466` 后，连续多次使用三区中间手势快速进出全屏，确认不再出现黑屏与「加载播放地址」提示。
+
+### 本轮更新（2026-12-06：修复重力旋转入全屏后三区手势退出未转回竖屏，Build 467）
+- **根因定位**：
+  - `VideoFullscreenStageController.handlePhysicalRotationToLandscape` 的 `onEntered` 回调在 `animateRotationTransition` 已将 `mode` 设为 `.activeLandscape` 之后才执行，但回调首行却检查 `guard self.mode == .enteringLandscape`，导致 `VideoFullscreenOrientationLease` 从未建立；后续通过三区手势调用 `exitFullscreen()` 时 `beginRestoringExitOrientation` 返回 `nil`，触发了原地动画 `animateDirectExitToInline()` 而未请求转回竖屏。
+- **已实现改动**（`VideoFullscreenPresentation.swift`、`VideoFullscreenPresentationTests.swift`，Build `2.0.1 (467)`）：
+  - 修复 `handlePhysicalRotationToLandscape` 的 `onEntered` 判断为 `guard self.mode == .activeLandscape`，确保重力横屏进入全屏后立即建立 `.interactive` 方向租约。
+  - 加固 `VideoFullscreenOrientationLease`：`beginRestoringExitOrientation` 支持在缺省租约时兜底合成 `.restoring(target:)`，支持 `forcesPortrait` 强制紧凑机型回竖屏；默认保持 `.allButUpsideDown` 避免 `release` 时立即回弹横屏，仅在系统拒绝或看门狗超时时升级锁定目标方向重试，并在 `resolvedSupportedOrientations` 实际变化时才触发刷新。
+  - 加固 `VideoFullscreenStageController`：`shouldAnimateDirectExitToInline` 禁止紧凑机型在横屏状态下直接原地回退；`handleExitOrientationRejected()` 在系统拒绝退出且仍横屏时恢复回 `.activeLandscape`，不拆解成异常的横屏内联页；并在退出与旋转过渡时重置 `isInteractiveDragging = false`。
+  - 在 `VideoFullscreenPresentationTests.swift` 新增 `CompletingTransitionCoordinator` 与 3 项回归测试（覆盖物理旋转获取方向租约、缺省租约合成恢复及紧凑机型入口/退出策略）。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器）：
+  - `VideoFullscreenPresentationTests`：11/11 全部通过（`** TEST SUCCEEDED **`）。
+  - 另在合跑批次中，`PlayerDoubleTapGesturePolicyTests`（3/3）与 `SystemBackGestureDelegateLeaseTests`（2/2）通过，`NativeFullscreenOrientationLeaseTests/testCustomClearGlassControlsInheritHostAppearanceUnderLightThemeHost` 存在无关失败（已单独重跑 `VideoFullscreenPresentationTests` 干净通过）。
+- **待真机确认**：Build `467` 尚未编译安装到真机；待推真机后验证重力横屏进入全屏后再使用三区手势向下退出时能平滑转回竖屏详情页。
