@@ -409,6 +409,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     @Published private(set) var retainsChromeDuringBareSurfaceTransition = false
     @Published private(set) var isFullscreenStageActive = false
     weak var activeSurfaceHost: VideoDetailShellSurfaceHost?
+    var onActiveSurfaceHostDismantled: ((VideoDetailShellSurfaceHost) -> Void)?
     private(set) var pausedContentCoverState = VideoDetailPausedContentCoverState()
     private(set) var isStatusBarCoveredBySheet = false
     private(set) var isPausedCollapsedToolbarVisible = false
@@ -674,12 +675,13 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 || layout.contentFrame.width > layout.contentFrame.height
                 || videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold)
         let effectiveSheetUsesFullscreen = layout.usesFullscreenLayout || isCompactFullscreenStageSheet
+        let containerWidth = max(layout.contentFrame.maxX, layout.playerFrame.maxX)
         let nextVideoSheetContext = AppVideoSheetContext(
             adaptiveMode: layout.adaptiveMode,
-            horizontalSizeClassIsRegular: lastHorizontalSizeClass == .regular,
+            horizontalSizeClassIsRegular: lastHorizontalSizeClass == .regular && containerWidth >= 560,
             usesDuoFoldedHorizontalBounds: layout.usesDuoFoldedHorizontalBounds,
             usesFullscreenLayout: effectiveSheetUsesFullscreen,
-            containerWidth: max(layout.contentFrame.maxX, layout.playerFrame.maxX),
+            containerWidth: containerWidth,
             containerHeight: effectiveSheetUsesFullscreen ? layout.playerFrame.maxY : layout.contentFrame.maxY,
             playerBottomY: layout.playerFrame.maxY,
             playerCenterX: layout.playerFrame.midX,
@@ -1283,6 +1285,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
                     onSurfaceHostChanged: { host in
                         model.activeSurfaceHost = host
                         host?.onSurfaceHostDismantled = { [weak model] in
+                            if let host {
+                                model?.onActiveSurfaceHostDismantled?(host)
+                            }
                             if model?.activeSurfaceHost === host {
                                 model?.activeSurfaceHost = nil
                             }
@@ -1976,6 +1981,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             usesTransparentNavigationBar: usesTransparentNavigationBar, onNavigateBack: onNavigateBack)
         super.init(nibName: nil, bundle: nil)
         contentController.rotationDelegate = self
+        contentController.contentModel.onActiveSurfaceHostDismantled = { [weak self] host in
+            self?.fullscreenStage.handleSurfaceHostDismantled(host)
+        }
         contentController.contentModel.onStatusBarCoveredBySheetChange = { [weak self] isCovered in
             self?.updateStatusBarCoveredBySheet(isCovered)
         }

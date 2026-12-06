@@ -414,60 +414,63 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
                 return detents.contains(maxDetent) ? maxDetent : .medium
             }
 
-        switch context.wideMode {
-        case .inspector:
-            if handlesInspector {
-                content
-                    .inspector(isPresented: $isPresented) {
-                        sheetContent()
-                            .softTopScrollEdgeContainer()
-                            .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                            .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
-                    }
-            } else {
-                content
-            }
-        case .popover:
-            let anchorX = max(context.playerCenterX, 1)
-            let anchorY = max(context.playerBottomY, 1)
-            let maxPopoverHeight = AppSheetSizingPolicy.widePopoverMaxHeight(
-                containerHeight: context.containerHeight,
-                playerBottomY: context.playerBottomY
-            )
-            content
-                .popover(
-                    isPresented: $isPresented,
-                    attachmentAnchor: .rect(.rect(CGRect(x: anchorX, y: anchorY, width: 1, height: 1))),
-                    arrowEdge: .top
-                ) {
-                    sheetContent()
-                        .softTopScrollEdgeContainer()
-                        .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .frame(width: context.popoverWidth)
-                        .frame(maxHeight: maxPopoverHeight)
-                        .presentationCompactAdaptation(.none)
-                }
-        case .sheet:
-            content
-                .sheet(isPresented: $isPresented) {
-                    let base = sheetContent()
-                        .softTopScrollEdgeContainer()
-                        .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .presentationDetents(detents)
-                        .presentationDragIndicator(.visible)
-                        .modifier(
-                            AppSheetBackgroundInteractionModifier(
-                                enabled: allowBackgroundInteraction,
-                                availableDetents: detents,
-                                upThroughDetent: interactionDetent
-                            )
+        let sheetIsPresented = Binding<Bool>(
+            get: { context.wideMode == .sheet && isPresented },
+            set: { newValue in if !newValue { isPresented = false } }
+        )
+        let popoverIsPresented = Binding<Bool>(
+            get: { context.wideMode == .popover && isPresented },
+            set: { newValue in if !newValue { isPresented = false } }
+        )
+        let anchorX = max(context.playerCenterX, 1)
+        let anchorY = max(context.playerBottomY, 1)
+        let maxPopoverHeight = AppSheetSizingPolicy.widePopoverMaxHeight(
+            containerHeight: context.containerHeight,
+            playerBottomY: context.playerBottomY
+        )
+
+        let base = content
+            .sheet(isPresented: sheetIsPresented) {
+                let sheetBody = sheetContent()
+                    .softTopScrollEdgeContainer()
+                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                    .presentationDetents(detents)
+                    .presentationDragIndicator(.visible)
+                    .modifier(
+                        AppSheetBackgroundInteractionModifier(
+                            enabled: allowBackgroundInteraction,
+                            availableDetents: detents,
+                            upThroughDetent: interactionDetent
                         )
-                    if context.horizontalSizeClassIsRegular {
-                        base.presentationSizing(.form)
-                    } else {
-                        base
-                    }
+                    )
+                if context.horizontalSizeClassIsRegular {
+                    sheetBody.presentationSizing(.form)
+                } else {
+                    sheetBody
                 }
+            }
+            .popover(
+                isPresented: popoverIsPresented,
+                attachmentAnchor: .rect(.rect(CGRect(x: anchorX, y: anchorY, width: 1, height: 1))),
+                arrowEdge: .top
+            ) {
+                sheetContent()
+                    .softTopScrollEdgeContainer()
+                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                    .frame(width: context.popoverWidth)
+                    .frame(maxHeight: maxPopoverHeight)
+                    .presentationCompactAdaptation(.none)
+            }
+
+        if handlesInspector, context.wideMode == .inspector {
+            base.inspector(isPresented: $isPresented) {
+                sheetContent()
+                    .softTopScrollEdgeContainer()
+                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                    .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
+            }
+        } else {
+            base
         }
     }
 }
@@ -498,68 +501,69 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
                 return detents.contains(maxDetent) ? maxDetent : .medium
             }
 
-        switch context.wideMode {
-        case .inspector:
-            if handlesInspector {
-                let isPresented = Binding<Bool>(
-                    get: { item != nil },
-                    set: { newValue in
-                        if !newValue { item = nil }
-                    }
-                )
-                content
-                    .inspector(isPresented: isPresented) {
-                        if let current = item {
-                            sheetContent(current)
-                                .softTopScrollEdgeContainer()
-                                .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                                .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
-                        }
-                    }
-            } else {
-                content
+        let sheetItem = Binding<Item?>(
+            get: { context.wideMode == .sheet ? item : nil },
+            set: { newValue in if newValue == nil { item = nil } }
+        )
+        let popoverItem = Binding<Item?>(
+            get: { context.wideMode == .popover ? item : nil },
+            set: { newValue in if newValue == nil { item = nil } }
+        )
+        let anchorX = max(context.playerCenterX, 1)
+        let anchorY = max(context.playerBottomY, 1)
+        let maxPopoverHeight = AppSheetSizingPolicy.widePopoverMaxHeight(
+            containerHeight: context.containerHeight,
+            playerBottomY: context.playerBottomY
+        )
+
+        let base = content
+            .sheet(item: sheetItem) { current in
+                let sheetBody = sheetContent(current)
+                    .softTopScrollEdgeContainer()
+                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                    .presentationDetents(detents)
+                    .presentationDragIndicator(.visible)
+                    .modifier(
+                        AppSheetBackgroundInteractionModifier(
+                            enabled: allowBackgroundInteraction,
+                            availableDetents: detents,
+                            upThroughDetent: interactionDetent
+                        )
+                    )
+                if context.horizontalSizeClassIsRegular {
+                    sheetBody.presentationSizing(.form)
+                } else {
+                    sheetBody
+                }
             }
-        case .popover:
-            let anchorX = max(context.playerCenterX, 1)
-            let anchorY = max(context.playerBottomY, 1)
-            let maxPopoverHeight = AppSheetSizingPolicy.widePopoverMaxHeight(
-                containerHeight: context.containerHeight,
-                playerBottomY: context.playerBottomY
+            .popover(
+                item: popoverItem,
+                attachmentAnchor: .rect(.rect(CGRect(x: anchorX, y: anchorY, width: 1, height: 1))),
+                arrowEdge: .top
+            ) { current in
+                sheetContent(current)
+                    .softTopScrollEdgeContainer()
+                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                    .frame(width: context.popoverWidth)
+                    .frame(maxHeight: maxPopoverHeight)
+                    .presentationCompactAdaptation(.none)
+            }
+
+        if handlesInspector, context.wideMode == .inspector {
+            let isPresented = Binding<Bool>(
+                get: { item != nil },
+                set: { newValue in if !newValue { item = nil } }
             )
-            content
-                .popover(
-                    item: $item,
-                    attachmentAnchor: .rect(.rect(CGRect(x: anchorX, y: anchorY, width: 1, height: 1))),
-                    arrowEdge: .top
-                ) { current in
+            base.inspector(isPresented: isPresented) {
+                if let current = item {
                     sheetContent(current)
                         .softTopScrollEdgeContainer()
                         .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .frame(width: context.popoverWidth)
-                        .frame(maxHeight: maxPopoverHeight)
-                        .presentationCompactAdaptation(.none)
+                        .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
                 }
-        case .sheet:
-            content
-                .sheet(item: $item) { current in
-                    let base = sheetContent(current)
-                        .softTopScrollEdgeContainer()
-                        .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .presentationDetents(detents)
-                        .presentationDragIndicator(.visible)
-                        .modifier(
-                            AppSheetBackgroundInteractionModifier(
-                                enabled: allowBackgroundInteraction,
-                                availableDetents: detents,
-                                upThroughDetent: interactionDetent
-                            )
-                        )
-                    if context.horizontalSizeClassIsRegular {
-                        base.presentationSizing(.form)
-                    } else {
-                        base
-                    }
-                }
+            }
+        } else {
+            base
         }
     }
 }

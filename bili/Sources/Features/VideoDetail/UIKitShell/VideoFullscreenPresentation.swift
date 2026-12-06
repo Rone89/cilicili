@@ -665,8 +665,12 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             self.stageView.center = targetCenter
             self.stageView.transform = .identity
         }
-        animator.addCompletion { [weak self] _ in
-            guard let self, case .enteringInPlace(let portrait) = self.mode else { return }
+        animator.addCompletion { [weak self, weak animator] position in
+            guard let self,
+                  position == .end,
+                  self.activePropertyAnimator === animator,
+                  case .enteringInPlace(let portrait) = self.mode
+            else { return }
             self.activePropertyAnimator = nil
             self.mode = .activeInPlace(isPortraitVideo: portrait)
             self.surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.18)
@@ -708,6 +712,11 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         }
     }
 
+    func handleSurfaceHostDismantled(_ host: VideoDetailShellSurfaceHost) {
+        guard surfaceHost === host, mode != .inactive else { return }
+        forceAbortAndRestore()
+    }
+
     func handleViewWillTransition(
         to size: CGSize,
         with coordinator: UIViewControllerTransitionCoordinator
@@ -716,15 +725,44 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         entryWatchdogTask = nil
         exitWatchdogTask?.cancel()
         exitWatchdogTask = nil
+        activePropertyAnimator?.stopAnimation(true)
+        activePropertyAnimator = nil
 
         switch mode {
         case .enteringLandscape:
+            guard size.width > size.height else {
+                scheduleEntryWatchdog()
+                return
+            }
             animateRotationTransition(to: size, isEntering: true, with: coordinator) { [weak self] in
                 guard let self else { return }
                 VideoFullscreenOrientationLease.shared.beginInteractiveRotation(ownerID: self.leaseOwnerID)
             }
         case .exitingLandscape:
-            animateRotationTransition(to: size, isEntering: false, with: coordinator)
+            if size.width > size.height {
+                coordinator.animate(alongsideTransition: { [weak self] _ in
+                    guard let self else { return }
+                    let targetBounds = CGRect(origin: .zero, size: size)
+                    self.stageRootView.frame = targetBounds
+                    self.backdropView.frame = targetBounds
+                    self.stageClipView.transform = .identity
+                    self.stageClipView.frame = targetBounds
+                    self.stageView.transform = .identity
+                    self.stageView.frame = targetBounds
+                    self.layoutLoanedContent(in: targetBounds)
+                    self.stageView.layoutIfNeeded()
+                }, completion: { [weak self] _ in
+                    guard let self, self.mode == .exitingLandscape else { return }
+                    _ = VideoFullscreenOrientationLease.shared.beginRestoringExitOrientation(
+                        ownerID: self.leaseOwnerID
+                    ) { [weak self] in
+                        self?.forceAbortAndRestore()
+                    }
+                    self.scheduleExitWatchdog()
+                })
+            } else {
+                animateRotationTransition(to: size, isEntering: false, with: coordinator)
+            }
         case .activeLandscape:
             if size.width > size.height {
                 coordinator.animate(alongsideTransition: { [weak self] _ in
@@ -841,8 +879,12 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             self.stageView.center = targetCenter
             self.stageView.transform = .identity
         }
-        animator.addCompletion { [weak self] _ in
-            guard let self, self.mode == .enteringLandscape else { return }
+        animator.addCompletion { [weak self, weak animator] position in
+            guard let self,
+                  position == .end,
+                  self.activePropertyAnimator === animator,
+                  self.mode == .enteringLandscape
+            else { return }
             self.activePropertyAnimator = nil
             self.mode = .activeLandscape
             self.surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.18)
@@ -898,6 +940,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                     self.forceAbortAndRestore()
                     return
                 }
+                guard self.mode == .enteringLandscape else { return }
                 self.mode = .activeLandscape
                 onEntered?()
                 self.surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.18)
@@ -944,6 +987,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                     self.surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.16)
                     return
                 }
+                guard self.mode == .exitingLandscape else { return }
                 VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: self.leaseOwnerID)
                 self.completeExitToInline()
             })
@@ -975,8 +1019,12 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             self.stageView.center = CGPoint(x: targetInlineRect.width / 2, y: targetInlineRect.height / 2)
             self.stageView.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
-        animator.addCompletion { [weak self] _ in
-            guard let self else { return }
+        animator.addCompletion { [weak self, weak animator] position in
+            guard let self,
+                  position == .end,
+                  self.activePropertyAnimator === animator,
+                  self.mode == .exitingLandscape
+            else { return }
             self.activePropertyAnimator = nil
             VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: self.leaseOwnerID)
             self.rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
@@ -1012,8 +1060,12 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             self.stageView.center = CGPoint(x: targetInlineRect.width / 2, y: targetInlineRect.height / 2)
             self.stageView.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
-        animator.addCompletion { [weak self] _ in
-            guard let self else { return }
+        animator.addCompletion { [weak self, weak animator] position in
+            guard let self,
+                  position == .end,
+                  self.activePropertyAnimator === animator,
+                  self.mode == .exitingInPlace
+            else { return }
             self.activePropertyAnimator = nil
             if wasPortraitVideo {
                 self.rotationCoordinator.setPortraitFullscreen(false)

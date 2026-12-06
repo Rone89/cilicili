@@ -7373,3 +7373,20 @@
 - **iPhone Duo 模拟器（Build `2.0.1 (462)`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）**：`Debug` 编译通过（`** BUILD SUCCEEDED **`），已安装 `Debug-iphonesimulator/bili.app` 并成功拉起 `cc.bili`（PID `30894`）。
 - **真机安装（Build `2.0.1 (463)`，设备 `00008160-001C311028434036`）**：`./scripts/install_device.sh` 编译 `Release-iphoneos` 通过（`** BUILD SUCCEEDED **`），签名校验通过（`2.0.1 (463)`，Bundle ID `app.bamboo2779.brussels691`，`SHA-256: 8186b1be2d75b9bfac54a8841c94ae9b46515ba8dc93a2835ce8af0572bc50c7`），已成功安装到真机（设备处于锁屏状态未自动拉起，解锁后直接打开即可）。
 - **待真机交互验收**：请在真机解锁打开 Build 463 实测：1) 竖屏视频在物理横持旋转时保持竖屏锁定，不进入横屏全屏；2) 横屏/竖屏全屏时从顶部下拉通知中心、控制中心首滑直接响应，不再触发亮度、音量或三区手势。
+
+## 2026-12-06 修复多次三区手势进出全屏黑屏与播放重置（Build 465）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `1a76c47e`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本 `2.0.1 (465)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **消除 `wideMode` 切换触发详情桥接重建（[AppNativeSheetPresentation.swift](bili/Sources/DesignSystem/AppNativeSheetPresentation.swift)）**：将 `AppAdaptiveVideoSheetPresentedModifier` 与 `AppAdaptiveVideoSheetItemModifier` 由 `switch context.wideMode` 包裹 `content` 改为无条件挂载结构恒定的 `.sheet` 与 `.popover`（仅通过绑定值门控展示），同时保留仅在 `.inspector` 下挂载 `.inspector(...)` 的防闪退策略，彻底避免全屏退出瞬间因 `wideMode` 瞬变触发 `VideoDetailShellRepresentable` 拆卸与 `stopPlaybackForDeallocation()` 清空播放状态。
+  2. **宽度门控与宿主拆卸联动（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：`AppVideoSheetContext.horizontalSizeClassIsRegular` 增加 `containerWidth >= 560` 保护防止窄屏竖屏帧误判；接通 `onActiveSurfaceHostDismantled` 通知 `fullscreenStage.handleSurfaceHostDismantled`。
+  3. **快速进出全屏状态机与宿主视图加固（[VideoFullscreenPresentation.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoFullscreenPresentation.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）**：`handleViewWillTransition` 中止过期动画器并拦截退出/进入阶段晚到的反方向尺寸回调；所有 `UIViewPropertyAnimator` 回调校验 `position == .end && self.activePropertyAnimator === animator` 与当前 `mode`；`loanContentContainerForFullscreenStage` 与 `reclaimContentContainerFromFullscreenStage` 清理残留图层动画并强制保持容器可见。
+- **已验证（本地模拟器单元与 UI 回归）**：
+  - 在 `iPhone 18 Pro Max (iOS 27.0)` 模拟器（Build `465`，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）通过 **118 项单元测试 + 1 项 UI 回归**：
+    - `VideoFullscreenPresentationTests`（8/8，含新增 `testAdaptiveVideoSheetWideModeTogglePreservesHostedControllerIdentity` 与 10 轮 `testRepeatedLoanAndReclaimCyclesPreserveVisiblePlayerWithoutDetach`）；
+    - `NativeFullscreenOrientationLeaseTests`（12/12）；
+    - `PlaybackDetailSharedLayoutTests`（55/55）；
+    - `PlayerSurfaceVerticalAdjustmentPolicyTests`（13/13）；
+    - `AdaptiveLayoutAndPlayerIdentityTests`（30/30，跳过已知无关 flaky `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`）；
+    - `VideoDetailFlowUITests/testVideoDetailCommentsOpenReplySheetWithoutCrashing`（1/1，`** TEST EXECUTE SUCCEEDED **`）。
+- **待真机确认**：Build `465` 尚未编译安装到真机 / Duo 模拟器；待推真机连续多次使用三区中间手势快速进出全屏，确认不再出现黑屏与「加载播放地址」提示。

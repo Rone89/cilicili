@@ -1747,14 +1747,21 @@ struct VideoDetailFullscreenBatteryStatus: View {
     func loanContentContainerForFullscreenStage() -> UIView? {
         guard !isTornDown, !isTransferredToSystemMiniPlayer else { return nil }
         isContentLoanedToFullscreenStage = true
+        playerContentContainerView.layer.removeAllAnimations()
         playerContentContainerView.transform = .identity
+        playerContentContainerView.isHidden = false
+        playerContentContainerView.alpha = 1
         return playerContentContainerView
     }
     func reclaimContentContainerFromFullscreenStage() {
         guard isContentLoanedToFullscreenStage else { return }
         isContentLoanedToFullscreenStage = false
         UIView.performWithoutAnimation {
+            playerContentContainerView.layer.removeAllAnimations()
             playerContentContainerView.transform = .identity
+            playerContentContainerView.isHidden = false
+            playerContentContainerView.alpha = 1
+            playerClipContainerView.isHidden = false
             if playerContentContainerView.superview !== playerClipContainerView {
                 playerClipContainerView.insertSubview(playerContentContainerView, belowSubview: playerFadeCoverView)
             }

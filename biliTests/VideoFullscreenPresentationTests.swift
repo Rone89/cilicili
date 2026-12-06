@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import SwiftUI
 import UIKit
 import XCTest
@@ -450,6 +451,221 @@ import XCTest
         XCTAssertTrue(loaned.window === window)
         XCTAssertEqual(nav.children.count, 1)
         XCTAssertTrue(playerVC.parent === contentVC)
+        stageRootView.removeFromSuperview()
+    }
+
+    func testAdaptiveVideoSheetWideModeTogglePreservesHostedControllerIdentity() async throws {
+        @MainActor final class SheetContextHolder: ObservableObject {
+            @Published var context = AppVideoSheetContext(
+                adaptiveMode: .compactStacked,
+                horizontalSizeClassIsRegular: false,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: false,
+                containerWidth: 440,
+                containerHeight: 956,
+                playerBottomY: 310,
+                playerCenterX: 220,
+                videoAspectRatio: 16.0 / 9.0
+            )
+        }
+        struct ProbeItem: Identifiable { let id = UUID() }
+        final class Counter {
+            var makeCount = 0
+            var dismantleCount = 0
+        }
+        struct ProbeRepresentable: UIViewControllerRepresentable {
+            let counter: Counter
+            func makeCoordinator() -> Counter { counter }
+            func makeUIViewController(context _: Context) -> UIViewController {
+                counter.makeCount += 1
+                return UIViewController()
+            }
+            func updateUIViewController(_: UIViewController, context _: Context) {}
+            static func dismantleUIViewController(_: UIViewController, coordinator: Counter) {
+                coordinator.dismantleCount += 1
+            }
+        }
+        struct ProbeHostView: View {
+            @ObservedObject var holder: SheetContextHolder
+            let counter: Counter
+            var body: some View {
+                ProbeRepresentable(counter: counter)
+                    .appAdaptiveVideoSheet(
+                        isPresented: .constant(false),
+                        context: holder.context,
+                        kind: .mediumOrLarge,
+                        handlesInspector: false
+                    ) {
+                        EmptyView()
+                    }
+                    .appAdaptiveVideoSheet(
+                        item: .constant(nil as ProbeItem?),
+                        context: holder.context,
+                        kind: .mediumOrLarge,
+                        handlesInspector: false
+                    ) { _ in
+                        EmptyView()
+                    }
+            }
+        }
+
+        let holder = SheetContextHolder()
+        let counter = Counter()
+        let hosting = UIHostingController(rootView: ProbeHostView(holder: holder, counter: counter))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = hosting
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(counter.makeCount, 1)
+        XCTAssertEqual(counter.dismantleCount, 0)
+
+        let sheetContext = holder.context
+        let popoverContext = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 956,
+            containerHeight: 440,
+            playerBottomY: 440,
+            playerCenterX: 478,
+            videoAspectRatio: 16.0 / 9.0
+        )
+        XCTAssertEqual(sheetContext.wideMode, .sheet)
+        XCTAssertEqual(popoverContext.wideMode, .popover)
+
+        for index in 0..<10 {
+            holder.context = (index % 2 == 0) ? popoverContext : sheetContext
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        XCTAssertEqual(counter.makeCount, 1)
+        XCTAssertEqual(counter.dismantleCount, 0)
+    }
+
+    func testRepeatedLoanAndReclaimCyclesPreserveVisiblePlayerWithoutDetach() async throws {
+        let mediaURL = try await makeLocalTestVideo()
+        defer { try? FileManager.default.removeItem(at: mediaURL) }
+
+        let engine = AVPlayerHLSBridgeEngine()
+        let player = PlayerStateViewModel(
+            videoURL: mediaURL,
+            audioURL: nil,
+            title: "Cycle loan probe",
+            referer: "https://www.bilibili.com",
+            engine: engine
+        )
+        try await engine.prepare(
+            source: PlayerStreamSource(
+                metricsID: UUID().uuidString,
+                videoURL: mediaURL,
+                audioURL: nil,
+                videoStream: nil,
+                audioStream: nil,
+                alternateVideoRenditions: [],
+                referer: "https://www.bilibili.com",
+                httpHeaders: [:],
+                title: "Cycle loan probe",
+                durationHint: 10,
+                isLiveStream: false,
+                isLiveHLS: false,
+                liveHLSFormat: nil,
+                resumeTime: 0,
+                dynamicRange: .sdr,
+                cdnPreference: .automatic
+            )
+        )
+
+        var detaches = 0
+        player.onVideoDetailPlaybackDiagnosticSurfaceEvent = { event in
+            if case .detached = event { detaches += 1 }
+        }
+
+        let dependencies = AppDependencies()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                #"{"bvid":"BV1TESTCYCLE","aid":1003,"cid":2004,"title":"Cycle loan probe","duration":10,"dimension":{"width":1920,"height":1080}}"#
+                    .utf8)
+        )
+        let detailVM = VideoDetailViewModel(
+            seedVideo: video,
+            api: dependencies.api,
+            libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore,
+            sponsorBlockService: dependencies.sponsorBlockService
+        )
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        let coordinator = PlaybackRotationCoordinator()
+        let host = VideoDetailShellSurfaceHost(
+            playerViewModel: player,
+            detailViewModel: detailVM,
+            dependencies: dependencies,
+            runtimeSettings: runtimeSettings,
+            rotationCoordinator: coordinator,
+            onShowMoreControls: { $0() },
+            onDismissMoreControls: {},
+            onRequestFullscreen: {},
+            onExitFullscreen: {},
+            onToggleDanmaku: {},
+            onShowDanmakuSettings: {}
+        )
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let contentVC = UIViewController()
+        contentVC.loadViewIfNeeded()
+        let nav = UINavigationController(rootViewController: contentVC)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        defer {
+            host.tearDown()
+            window.isHidden = true
+            window.rootViewController = nil
+            player.stop()
+        }
+
+        host.frame = CGRect(x: 0, y: 0, width: 402, height: 226)
+        contentVC.view.addSubview(host)
+        host.attach(to: contentVC)
+        host.refreshLayoutImmediately()
+        try await Task.sleep(for: .milliseconds(120))
+
+        let initialPlayerID = try XCTUnwrap(player.debugAVPlayerIdentity)
+        let initialItemID = try XCTUnwrap(player.debugAVPlayerItemIdentity)
+        let detachesBefore = detaches
+
+        let stageRootView = UIView(frame: CGRect(x: 0, y: 0, width: 874, height: 402))
+        let stageView = UIView(frame: stageRootView.bounds)
+        stageRootView.addSubview(stageView)
+        nav.view.addSubview(stageRootView)
+
+        for _ in 0..<10 {
+            let loaned = try XCTUnwrap(host.loanContentContainerForFullscreenStage())
+            stageView.addSubview(loaned)
+            XCTAssertTrue(loaned.window === window)
+            XCTAssertFalse(loaned.isHidden)
+            XCTAssertEqual(loaned.alpha, 1, accuracy: 0.001)
+            loaned.frame = stageView.bounds
+            loaned.layoutIfNeeded()
+
+            host.reclaimContentContainerFromFullscreenStage()
+            XCTAssertTrue(loaned.window === window)
+            XCTAssertFalse(loaned.isHidden)
+            XCTAssertEqual(loaned.alpha, 1, accuracy: 0.001)
+            XCTAssertTrue(loaned.isDescendant(of: host))
+            XCTAssertEqual(nav.children.count, 1)
+        }
+
+        XCTAssertEqual(detaches, detachesBefore)
+        XCTAssertEqual(player.debugAVPlayerIdentity, initialPlayerID)
+        XCTAssertEqual(player.debugAVPlayerItemIdentity, initialItemID)
         stageRootView.removeFromSuperview()
     }
 
