@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -182,5 +183,50 @@ import XCTest
         XCTAssertTrue(player.wantsAutoplay)
         XCTAssertEqual(engine.backgroundPauseCallCount, 0)
         XCTAssertFalse(player.isAwaitingAppBackgroundSurfaceRecovery)
+    }
+
+    func testTransientInactiveRecoverySkipsForcedRebindOnHealthySurfaceAndRebindsUnhealthySurface() {
+        XCTAssertFalse(BiliPlayerLifecycleHostPolicy.shouldHoldRecoverySnapshot(for: .inactive))
+        XCTAssertTrue(BiliPlayerLifecycleHostPolicy.shouldHoldRecoverySnapshot(for: .background))
+        XCTAssertFalse(
+            BiliPlayerLifecycleHostPolicy.requiresFullForegroundRecovery(
+                didEnterBackgroundSinceLastActive: false,
+                hasPendingAppBackgroundRecovery: false
+            )
+        )
+        XCTAssertTrue(
+            BiliPlayerLifecycleHostPolicy.requiresFullForegroundRecovery(
+                didEnterBackgroundSinceLastActive: true,
+                hasPendingAppBackgroundRecovery: false
+            )
+        )
+        XCTAssertTrue(
+            BiliPlayerLifecycleHostPolicy.requiresFullForegroundRecovery(
+                didEnterBackgroundSinceLastActive: false,
+                hasPendingAppBackgroundRecovery: true
+            )
+        )
+
+        let coordinator = ActivePlaybackCoordinator.shared
+        coordinator.stopActivePlayback()
+        defer { coordinator.stopActivePlayback() }
+        let engine = PlayerLifecycleEngineSpy(isPlaying: true)
+        engine.isCurrentVideoSurfaceHealthyForDisplay = true
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "控制中心短暂失活恢复测试", referer: "https://www.bilibili.com", engine: engine)
+        let surface = VideoSurfaceContainerView()
+        player.attachSurface(surface, prefersNativePlaybackControls: false)
+        coordinator.activate(player)
+        player.setPlaybackIntent(true)
+        engine.onFirstFrame?(8)
+
+        player.recoverPlaybackAfterTransientInactive()
+        XCTAssertEqual(engine.recoverSurfaceCallCount, 0)
+        XCTAssertEqual(engine.recoverSurfaceForSeekResumeCallCount, 0)
+
+        engine.isCurrentVideoSurfaceHealthyForDisplay = false
+        player.recoverPlaybackAfterTransientInactive()
+        XCTAssertEqual(engine.recoverSurfaceCallCount, 0)
+        XCTAssertEqual(engine.recoverSurfaceForSeekResumeCallCount, 1)
     }
 }

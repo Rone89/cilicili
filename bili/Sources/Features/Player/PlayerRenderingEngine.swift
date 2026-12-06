@@ -228,6 +228,8 @@ struct PlayerQualityControlItem: Identifiable {
         var debugPlayerIdentity: ObjectIdentifier? { get }
         var debugPlayerItemIdentity: ObjectIdentifier? { get }
     #endif
+    var isVideoSurfaceSuspendedForBackgroundPlayback: Bool { get }
+    var isCurrentVideoSurfaceHealthyForDisplay: Bool { get }
     func attachSurface(_ surface: UIView)
     func detachSurface(_ surface: UIView)
     func refreshSurfaceLayout()
@@ -281,6 +283,8 @@ struct PlayerQualityControlItem: Identifiable {
 }
 
 extension PlayerRenderingEngine {
+    var isVideoSurfaceSuspendedForBackgroundPlayback: Bool { false }
+    var isCurrentVideoSurfaceHealthyForDisplay: Bool { true }
     func recoveryBufferSnapshot() -> PlayerPlaybackSnapshot? { nil }
     var danmakuSyncPlayer: AVPlayer? { nil }
     #if DEBUG

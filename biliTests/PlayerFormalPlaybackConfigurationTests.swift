@@ -1719,6 +1719,8 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
 @MainActor final class PlayerLifecycleEngineSpy: PlayerRenderingEngine {
     var hasMedia = true
     var needsMediaRecovery = false
+    var isVideoSurfaceSuspendedForBackgroundPlayback = false
+    var isCurrentVideoSurfaceHealthyForDisplay = true
     var playbackErrorMessage: String?
     var lastFailureReason: HLSBridgeFailureReason?
     var supportsPictureInPicture = false

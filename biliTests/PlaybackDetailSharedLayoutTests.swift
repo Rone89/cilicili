@@ -1410,6 +1410,47 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertEqual(model.playerFrame.height, expectedStandard, accuracy: 0.5)
         XCTAssertEqual(model.contentState.sheetDriver.sheetTopY, expectedStandard, accuracy: 0.5)
     }
+    @MainActor func testPausingInLandscapeFullscreenAndReturningToPortraitPreservesStandardInlinePlayerHeight() throws {
+        let dependencies = AppDependencies()
+        let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1920, height: 1080)
+        defer { model.viewModel.stopPlaybackForNavigation() }
+        let coordinator = model.rotationCoordinator
+        coordinator.activate(isLandscape: false)
+
+        let portraitSize = CGSize(width: 430, height: 932)
+        let expectedInlineHeight = VideoDetailShellLayout.standardPlayerHeight(forWidth: portraitSize.width)
+        model.updatePlaybackActivityForTesting(true)
+        let initialLayout = model.layout(
+            in: portraitSize, safeAreaTop: 62, safeAreaBottom: 34, horizontalSizeClass: .compact,
+            rotationCoordinator: coordinator)
+        model.synchronize(layout: initialLayout)
+        XCTAssertEqual(initialLayout.playerFrame.height, expectedInlineHeight, accuracy: 0.5)
+
+        // Enter landscape fullscreen and pause playback there.
+        model.setFullscreenStageActive(true)
+        coordinator.reconcileStableState(isLandscape: true)
+        let landscapeSize = CGSize(width: 932, height: 430)
+        let landscapeLayout = model.layout(
+            in: landscapeSize, safeAreaTop: 0, safeAreaBottom: 21, horizontalSizeClass: .compact,
+            rotationCoordinator: coordinator)
+        model.synchronize(layout: landscapeLayout)
+        XCTAssertEqual(landscapeLayout.playerFrame.height, 430, accuracy: 0.5)
+
+        model.updatePlaybackActivityForTesting(false)
+
+        // Return to portrait while still paused: content must align flush with portrait inline player height (~242pt),
+        // not retain the 430pt landscape height.
+        model.prepareForInPlaceFullscreenPortraitExit()
+        coordinator.reconcileStableState(isLandscape: false)
+        model.setFullscreenStageActive(false)
+        let portraitPausedLayout = model.layout(
+            in: portraitSize, safeAreaTop: 62, safeAreaBottom: 34, horizontalSizeClass: .compact,
+            rotationCoordinator: coordinator)
+        model.synchronize(layout: portraitPausedLayout)
+        XCTAssertEqual(portraitPausedLayout.playerFrame.height, expectedInlineHeight, accuracy: 0.5)
+        XCTAssertEqual(model.contentState.sheetDriver.configuration.restingTopY, expectedInlineHeight, accuracy: 0.5)
+        XCTAssertEqual(model.contentVisibleTopY(for: portraitPausedLayout), expectedInlineHeight, accuracy: 0.5)
+    }
     private func makeVideo(bvid: String, seasonID: Int, episodeID: Int) -> VideoItem {
         VideoItem(
             bvid: bvid, aid: nil, title: "测试番剧", pic: nil, desc: nil, duration: nil, pubdate: nil, owner: nil,

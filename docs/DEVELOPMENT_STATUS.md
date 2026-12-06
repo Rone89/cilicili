@@ -7430,3 +7430,17 @@
 ### 本轮更新（2026-12-06：Build 470 真机安装并拉起）
 - **版本递增与签名安装**：将 `bili.xcodeproj/project.pbxproj` 全部 6 个 target 配置递增至 `2.0.1 (470)`，在工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40` 执行 `./scripts/install_device.sh` 完成 `Release-iphoneos` 编译与签名校验（`app.bamboo2779.brussels691`，Team `G933USCY46`，SHA-256 `a710bdeb6ca1e9c456eeb05ae706a7d125f4f8ce373ed5737c9d7b08ea5fa4f8`），并已安装至真机 `00008160-001C311028434036` 且成功拉起（`Launched application with app.bamboo2779.brussels691 bundle identifier.`）。
 - **待真机确认**：在真机 Build `470` 中测试浅色/深色模式下按钮全屏与重力旋转进出全屏，确认状态栏平滑淡入淡出无黑白或二次闪烁。
+
+### 本轮更新（2026-12-06：修复下拉控制中心画面卡顿与全屏暂停回竖屏内容下移，Build 471）
+- **根因定位**：
+  - 下拉控制中心 / 通知中心仅触发 `.active -> .inactive -> .active`（未进 `.background`）：`BiliPlayerLifecycleHost` 在 `.inactive` 盖上了静态冻结快照，且 `.active` 时无条件执行 `recoverPlaybackAfterAppResume()` -> `AVPlayerHLSBridgeEngine.recoverSurface(forcingControllerRebind: true)`（强行 `player = nil` 重建画布并等待稳态释放快照），导致活视频画面短暂卡顿。
+  - 全屏状态下暂停时，`VideoDetailSwiftUIContainerModel.updatePlaybackActivity(false)` 仍捕获了横屏全屏高度（约 430pt）存入 `pausedPlayerHeight`，且全屏舞台退出回竖屏未触发 `resetPortraitEmbeddedGeometry()`，导致竖屏详情页下方出现约 188pt 空白区域并整体下移。
+- **已实现改动**（`PlayerRenderingEngine.swift`、`AVPlayerHLSBridgeEngine.swift`、`PlayerStateViewModel.swift`、`BiliPlayerLifecycleHost.swift`、`VideoDetailSwiftUIContainer.swift`、`ActivePlaybackCoordinatorTests.swift`、`PlayerFormalPlaybackConfigurationTests.swift`、`PlaybackDetailSharedLayoutTests.swift`，Build `2.0.1 (471)`）：
+  - `BiliPlayerLifecycleHostModifier` 追踪 `didEnterBackgroundSinceLastActive`：`.inactive` 仅终止倍速手势、不再盖冻结帧；未进后台的 `.active` 仅当 `hasPendingAppBackgroundRecovery` 或画布健康检查失败时才执行非强制恢复（`recoverPlaybackAfterTransientInactive` -> `recoverSurfaceForSeekResume`），真正退后台（`.background`）则完整保留既有快照与重绑恢复链路。
+  - `VideoDetailSwiftUIContainerModel` 仅在紧凑竖屏非全屏态记录 `pausedPlayerHeight` 并以 `expandedPlayerHeight` 为上限，在 `setFullscreenStageActive` 进出及竖屏退出过渡前调用 `resetPortraitEmbeddedGeometry()` 清空 `pausedPlayerHeight` 且避免全屏期污染 `lastCompactStageBoundsSize`。
+  - 新增 `testTransientInactiveRecoverySkipsForcedRebindOnHealthySurfaceAndRebindsUnhealthySurface` 与 `testPausingInLandscapeFullscreenAndReturningToPortraitPreservesStandardInlinePlayerHeight`。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器）：
+  - `ActivePlaybackCoordinatorTests`：9/9 全部通过（`** TEST SUCCEEDED **`）。
+  - `PlaybackDetailSharedLayoutTests`：56/56 全部通过（`** TEST SUCCEEDED **`）。
+  - `VideoFullscreenPresentationTests`：13/13 全部通过（`** TEST SUCCEEDED **`）。
+- **待真机确认**：Build `471` 尚未编译安装到真机；待推真机验证播放时下拉并收起控制中心/通知中心画面流畅不卡顿，以及横屏全屏暂停后返回竖屏详情页内容紧贴播放器无下移空白。

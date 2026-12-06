@@ -1149,6 +1149,36 @@ enum PlayerScrubInteractionSource: String, Sendable {
         if codec.contains("av01") { return "av1" }
         return nil
     }
+    var hasPendingAppBackgroundRecovery: Bool {
+        isAwaitingAppBackgroundSurfaceRecovery || isPlaybackStoppedForAppBackground
+            || shouldResumePlaybackAfterAppBackground || isPictureInPictureActive
+            || engine.isVideoSurfaceSuspendedForBackgroundPlayback || engine.needsMediaRecovery
+    }
+
+    func recoverPlaybackAfterTransientInactive() {
+        guard !isTerminated, ActivePlaybackCoordinator.shared.isActive(self) else { return }
+        if timeObserver == nil { startTimeObserver() }
+        if engine.isVideoSurfaceSuspendedForBackgroundPlayback {
+            engine.restoreVideoSurfaceAfterBackgroundPlayback()
+            if surfaceView != nil { refreshSurfaceLayout() }
+        } else if surfaceView != nil, !engine.isCurrentVideoSurfaceHealthyForDisplay {
+            engine.recoverSurfaceForSeekResume()
+            refreshSurfaceLayout()
+        }
+        guard errorMessage == nil else { return }
+        if engine.needsMediaRecovery {
+            rebuildMediaAfterPlaybackInterruption()
+            return
+        }
+        guard engine.hasMedia else {
+            if wantsAutoplay { prepareMediaAndPlay() }
+            return
+        }
+        if wantsAutoplay, !isPlaying {
+            startPreparedPlayback()
+        }
+    }
+
     func recoverPlaybackAfterAppResume() {
         guard !isTerminated else { return }
         guard ActivePlaybackCoordinator.shared.isActive(self) else { return }

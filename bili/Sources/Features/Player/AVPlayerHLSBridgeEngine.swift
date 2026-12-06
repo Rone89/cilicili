@@ -87,7 +87,18 @@ import UIKit
     private var isTemporaryAudioSuppressed = false
     private var isPictureInPictureEnabled = false
     private var allowsAutomaticPictureInPictureFromInline = true
-    private var isVideoSurfaceSuspendedForBackgroundPlayback = false
+    private(set) var isVideoSurfaceSuspendedForBackgroundPlayback = false
+
+    var isCurrentVideoSurfaceHealthyForDisplay: Bool {
+        guard !isStopped, !isVideoSurfaceSuspendedForBackgroundPlayback else { return false }
+        if let playerViewController {
+            return playerViewController.player === player && playerViewController.isReadyForDisplay
+        }
+        if let playerLayer {
+            return playerLayer.player === player && playerLayer.isReadyForDisplay
+        }
+        return surfaceView == nil
+    }
     private var contentOverlay: AnyView?
     private var contentOverlayHostingController: UIHostingController<AnyView>?
     private weak var contentOverlayContainerView: UIView?

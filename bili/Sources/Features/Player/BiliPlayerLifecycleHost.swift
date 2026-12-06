@@ -393,7 +393,7 @@ struct PlayerPlaybackProgressContext {
 struct BiliPlayerLifecycleActions {
     let onAppear: () -> Void
     let onPlayerChanged: () -> Void
-    let onScenePhaseChanged: (ScenePhase) -> Void
+    let onScenePhaseChanged: (ScenePhase, Bool) -> Void
     let onDisappear: () -> Void
     let onFullscreenActiveChanged: () -> Void
     let onPresentationChanged: () -> Void
@@ -405,6 +405,7 @@ struct BiliPlayerLifecycleActions {
 private struct BiliPlayerLifecycleHostModifier: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @State private var lastDeliveredScenePhase: ScenePhase?
+    @State private var didEnterBackgroundSinceLastActive = false
     let isFullscreenActive: Bool
     let presentation: BiliPlayerPresentation
     let isLayoutTransitioning, isSecondaryControlsPresented, isPictureInPictureEnabled: Bool
@@ -413,8 +414,9 @@ private struct BiliPlayerLifecycleHostModifier: ViewModifier {
         content.onAppear {
             let phase = currentApplicationScenePhase
             lastDeliveredScenePhase = phase
+            if phase == .background { didEnterBackgroundSinceLastActive = true }
             actions.onAppear()
-            if phase != .active { actions.onScenePhaseChanged(phase) }
+            if phase != .active { actions.onScenePhaseChanged(phase, phase == .background) }
         }.onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             deliver(.inactive)
         }.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -442,7 +444,19 @@ private struct BiliPlayerLifecycleHostModifier: ViewModifier {
     private func deliver(_ phase: ScenePhase) {
         guard lastDeliveredScenePhase != phase else { return }
         lastDeliveredScenePhase = phase
-        actions.onScenePhaseChanged(phase)
+        switch phase {
+        case .background:
+            didEnterBackgroundSinceLastActive = true
+            actions.onScenePhaseChanged(.background, true)
+        case .active:
+            let cameFromBackground = didEnterBackgroundSinceLastActive
+            didEnterBackgroundSinceLastActive = false
+            actions.onScenePhaseChanged(.active, cameFromBackground)
+        case .inactive:
+            actions.onScenePhaseChanged(.inactive, didEnterBackgroundSinceLastActive)
+        @unknown default:
+            actions.onScenePhaseChanged(phase, didEnterBackgroundSinceLastActive)
+        }
     }
     private var currentApplicationScenePhase: ScenePhase {
         switch UIApplication.shared.applicationState {
@@ -457,6 +471,15 @@ private struct BiliPlayerLifecycleHostModifier: ViewModifier {
     static func shouldDeliverBackgroundScenePhase(applicationState: UIApplication.State, hasForegroundKeyWindow: Bool
     ) -> Bool {
         !(applicationState == .active && hasForegroundKeyWindow)
+    }
+    nonisolated static func shouldHoldRecoverySnapshot(for phase: ScenePhase) -> Bool {
+        phase == .background
+    }
+    nonisolated static func requiresFullForegroundRecovery(
+        didEnterBackgroundSinceLastActive: Bool,
+        hasPendingAppBackgroundRecovery: Bool
+    ) -> Bool {
+        didEnterBackgroundSinceLastActive || hasPendingAppBackgroundRecovery
     }
 }
 
@@ -575,16 +598,35 @@ struct BiliPlayerViewRuntimeContextBuilder {
         if !isPictureInPictureEnabled { viewModel.stopPictureInPictureIfNeeded() }
         viewModel.setVideoGravity(videoGravity)
     }
-    private func handleScenePhaseChange(_ phase: ScenePhase) {
+    private func handleScenePhaseChange(_ phase: ScenePhase, cameFromBackground: Bool) {
         guard !viewModel.isTerminated else {
             speedBoostActions.end(reason: .terminated)
-            return }
+            return
+        }
         switch phase {
-        case .active: if allowsPlaybackActivation { handleActivePlaybackRecovery() }
-        case .inactive: speedBoostActions.end(reason: .systemInterrupted)
-            holdAppBackgroundRecoverySnapshotIfPossible()
-        case .background: speedBoostActions.end(reason: .background)
-            if viewModel.pauseForAppBackground() { holdAppBackgroundRecoverySnapshotIfPossible() }
+        case .active:
+            guard allowsPlaybackActivation else { return }
+            if BiliPlayerLifecycleHostPolicy.requiresFullForegroundRecovery(
+                didEnterBackgroundSinceLastActive: cameFromBackground,
+                hasPendingAppBackgroundRecovery: viewModel.hasPendingAppBackgroundRecovery
+            ) {
+                handleActivePlaybackRecovery()
+            } else {
+                appBackgroundRecoverySnapshotModel.release(immediate: true)
+                viewModel.recoverPlaybackAfterTransientInactive()
+            }
+        case .inactive:
+            speedBoostActions.end(reason: .systemInterrupted)
+        case .background:
+            speedBoostActions.end(reason: .background)
+            let shouldSnapshotBeforeBackgroundSuspend =
+                viewModel.shouldContinuePlaybackInBackgroundForLifecycle && !viewModel.isPictureInPictureActive
+            if shouldSnapshotBeforeBackgroundSuspend {
+                holdAppBackgroundRecoverySnapshotIfPossible()
+            }
+            if viewModel.pauseForAppBackground() {
+                holdAppBackgroundRecoverySnapshotIfPossible()
+            }
             Task { await VideoPreloadCenter.shared.cancelAll() }
             playbackProgressCoordinator.saveProgressInBackground(
                 currentTime: viewModel.currentTime, context: progressContext)

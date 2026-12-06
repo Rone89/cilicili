@@ -541,10 +541,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         setContentUpdatesDeferred(false)
     }
     private func resetPortraitEmbeddedGeometry() {
-        resetPausedContentCover(updatesLayout: false)
         currentPlayerHeight = nil
         pausedPlayerHeight = nil
         interactiveScrollOffset = 0
+        resetPausedContentCover(updatesLayout: false)
         if let lastEmbeddedSafeAreaInsets { applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets) }
     }
     func beginSystemRotation(toLandscape: Bool) {
@@ -557,6 +557,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
     func setFullscreenStageActive(_ active: Bool) {
         guard isFullscreenStageActive != active else { return }
         isFullscreenStageActive = active
+        if active {
+            pausedPlayerHeight = nil
+            resetPausedContentCover(updatesLayout: false)
+        } else {
+            resetPortraitEmbeddedGeometry()
+        }
     }
     func recoverStableLayout() {
         isBareSurfaceTransitionActive = false
@@ -610,7 +616,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
             isFullscreenActive: effectiveIsLandscape || effectiveIsPortraitFullscreen,
             adaptiveEnabled: true)
         let effectiveCompactBounds = size
-        if targetMode == .compactStacked { lastCompactStageBoundsSize = effectiveCompactBounds }
+        let isFullscreenLayoutActive = effectiveIsLandscape || effectiveIsPortraitFullscreen || isFullscreenStageActive
+        if targetMode == .compactStacked, !isFullscreenLayoutActive { lastCompactStageBoundsSize = effectiveCompactBounds }
         let effectivePlayerHeight: CGFloat?
         if targetMode == .compactStacked {
             if isPlaybackActiveForLayout {
@@ -619,8 +626,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
                     ? interactivePlayerHeight(forOffset: interactiveScrollOffset, bounds: effectiveCompactBounds)
                     : currentPlayerHeight
             } else {
-                effectivePlayerHeight =
-                    pausedPlayerHeight ?? currentPlayerHeight ?? expandedPlayerHeight(bounds: effectiveCompactBounds)
+                let maxExpandedHeight = expandedPlayerHeight(bounds: effectiveCompactBounds)
+                let clampedPausedHeight = pausedPlayerHeight.map { min($0, maxExpandedHeight) }
+                effectivePlayerHeight = clampedPausedHeight ?? currentPlayerHeight ?? maxExpandedHeight
             }
         } else {
             effectivePlayerHeight = currentPlayerHeight
@@ -1104,7 +1112,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             return VideoDetailContentSheetConfiguration()
         }
         if !isPlaybackActiveSnapshot {
-            let resting = pausedPlayerHeight ?? layout.playerFrame.height
+            let maxResting = layout.contentTopInset ?? layout.playerFrame.height
+            let rawResting = pausedPlayerHeight ?? layout.playerFrame.height
+            let resting = maxResting > 0 ? min(rawResting, maxResting) : rawResting
             return makeCompactSheetConfig(
                 resting: resting, minimum: min(resting, collapsedNavigationBarHeight), width: layout.contentFrame.width,
                 isPausedCoverMode: true)
@@ -1120,11 +1130,18 @@ struct VideoRotationFrameReportFloatingWindow: View {
         pausedContentCoverState.reset()
         updateStatusBarCoveredBySheet(false)
         updatePausedCollapsedToolbarVisible(false)
-        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout
+        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout && !isFullscreenStageActive
         let isPausedCompact = !isPlaybackActiveSnapshot && isCompact
+        let fallbackExpanded =
+            compactStageBoundsSize.width > 0 ? expandedPlayerHeight(bounds: compactStageBoundsSize) : playerFrame.height
+        let baseResting =
+            fallbackExpanded > 0
+            ? min(playerFrame.height > 0 ? playerFrame.height : fallbackExpanded, fallbackExpanded)
+            : playerFrame.height
+        let resting = pausedPlayerHeight.map { fallbackExpanded > 0 ? min($0, fallbackExpanded) : $0 } ?? baseResting
         let config = makeCompactSheetConfig(
-            resting: playerFrame.height,
-            minimum: isPausedCompact ? min(playerFrame.height, collapsedNavigationBarHeight) : playerFrame.height,
+            resting: resting,
+            minimum: isPausedCompact ? min(resting, collapsedNavigationBarHeight) : resting,
             width: contentFrame.width, isPausedCoverMode: isPausedCompact, isCompact: isCompact)
         contentState.sheetDriver.updateConfiguration(config, targetOuterOffset: 0)
         #if DEBUG
@@ -1172,15 +1189,22 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let activeOffset = max(
             scrollOffsets[activeContentTab] ?? interactiveScrollOffsets[activeContentTab] ?? lastScrollOffset, 0)
         if wasInteractive { lastScrollOffset = interactiveScrollOffset }
-        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout
+        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout && !isFullscreenStageActive
         if !isActive {
             contentState.sheetDriver.cancelActiveAnimation()
             updateStatusBarCoveredBySheet(false)
             updatePausedCollapsedToolbarVisible(false)
-            if playerFrame.height > 0 {
-                pausedPlayerHeight = playerFrame.height
-            } else if let currentPlayerHeight {
-                pausedPlayerHeight = currentPlayerHeight
+            if isCompact {
+                let maxExpanded =
+                    compactStageBoundsSize.width > 0
+                    ? expandedPlayerHeight(bounds: compactStageBoundsSize) : playerFrame.height
+                if playerFrame.height > 0 {
+                    pausedPlayerHeight = maxExpanded > 0 ? min(playerFrame.height, maxExpanded) : playerFrame.height
+                } else if let currentPlayerHeight {
+                    pausedPlayerHeight = maxExpanded > 0 ? min(currentPlayerHeight, maxExpanded) : currentPlayerHeight
+                }
+            } else {
+                pausedPlayerHeight = nil
             }
             pausedContentCoverState.handlePlaybackPaused()
             isPlaybackActiveSnapshot = false
@@ -2424,6 +2448,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
     {
         super.viewWillTransition(to: size, with: transitionCoordinator)
         if fullscreenStage.isActive {
+            if size.width <= size.height {
+                contentController.prepareForInPlaceFullscreenPortraitExit()
+            }
             let wasHidden = prefersStatusBarHidden
             isInsideViewWillTransition = true
             fullscreenStage.handleViewWillTransition(to: size, with: transitionCoordinator)
