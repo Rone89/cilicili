@@ -7502,3 +7502,13 @@
   - `CommentPhaseTwoEnhancementTests`：12/12 全部通过（`** TEST SUCCEEDED **`，含 HTML 404 主备切换、TTL 缓存、连通性测速、本地 4 源融合与零误杀、`PlayerStateViewModel` 增量更新）。
   - `DynamicDetailNavigationTests` 既有空降契约测试：3/3 全部通过（`** TEST SUCCEEDED **`：`testSponsorBlockRetriesNetworkFailureThenReturnsSegments`、`testSponsorBlockStopsAfterThreeNetworkFailures`、`testSponsorBlock404IsConfirmedEmptyWithoutRetry`）。
 - **待真机确认**：Build `476` 尚未编译安装到真机；待推真机实测 `bsb.prts.cc` 远程空降及混合模式下章节/评论/弹幕/字幕补全跳过效果。
+
+### 本轮更新（2026-12-06：更新 GitHub SUPPORT.md 微信收款码与文档优化）
+- **已实现改动**（`assets/wechat-support.jpg`、`SUPPORT.md`、`README.md`、`.gitignore`）：
+  - 新增微信收款码图片 `assets/wechat-support.jpg`（`754×1024` JPEG，`83845` 字节），并在 `.gitignore` 补充 `!assets/wechat-support.jpg` 放行规则。
+  - 优化 `SUPPORT.md` 文档结构与视觉排版：以居中并排表格展示微信支付（`width="280"`）与支付宝（`width="254"`）双收款码，补充手机长按识别提示、非赞助支持方式（Star / Issue / PR / 分享与 Telegram）、更清晰的开源自愿与非商业承诺说明，以及可折叠英文说明（`<details>`）。
+  - 同步更新 `README.md` 末尾入口文案为「查看支持方式与微信 / 支付宝收款码」。
+- **已验证结果**：
+  - 通过 GitHub Git Data API 将上述 4 个文件以单次原子提交推送至远端 `Rone89/cilicili` `main` 分支（提交 `c6e6de35b71ddc8fdded8cc78a14588b40fd7841`，含 `[skip ci]`），未触碰本地 `/Users/rayc/Desktop/ccswift`，未推送 `refactor/code-slim-40`，未改动项目版本号或执行 Xcode 编译。
+  - 线上核验 `SUPPORT.md` 与本地字节完全一致，`assets/wechat-support.jpg` 大小（`83845` 字节）与 SHA 一致。
+- **待确认**：可按需在 GitHub 网页或手机端预览 `SUPPORT.md` 双码渲染效果。
