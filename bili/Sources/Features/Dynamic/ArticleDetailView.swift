@@ -244,7 +244,7 @@ private struct ArticleDetailView: View {
                 commentsViewModel.setFilterPolicy(libraryStore.commentFilterPolicy)
                 await commentsViewModel.loadInitial()
             }.onChange(of: libraryStore.commentFilterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
-            .refreshable { await commentsViewModel.reload() }.sheet(item: $replySheetPresentation) { presentation in
+            .refreshable { await commentsViewModel.reload() }.appFullWidthCommentSheet(item: $replySheetPresentation) { presentation in
                 DynamicCommentRepliesSheet(
                     rootComment: presentation.rootComment, replyStore: commentsViewModel.replyStore, api: api,
                     initialReplyID: presentation.initialReplyID, initialDialogReply: presentation.initialDialogReply,
@@ -265,8 +265,6 @@ private struct ArticleDetailView: View {
                         contentOwnerMID: detail.authorMID, referer: resolvedReferer,
                         onToast: { commentActionCoordinator.showToast($0) })
                 ).commentLikeTarget(oid: resolvedOID, type: resolvedType, referer: resolvedReferer)
-                    .nativeBottomScrollEdgeBlur().presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible).presentationSizing(.form)
             }
     }
     private var composerExtras: RichCommentComposerExtras {

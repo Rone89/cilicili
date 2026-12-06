@@ -1345,6 +1345,28 @@ import XCTest
         XCTAssertFalse(compactThinNavbar.usesInlineTopChrome)
         XCTAssertEqual(compactThinNavbar.titleOffsetY, -32)
         XCTAssertEqual(compactThinNavbar.extraTopSafeAreaPadding, 0)
+        // Hidden search tab with top `.searchable` drawer below navigation bar:
+        // lift title into top navigation bar row alongside trailing buttons instead of overlapping the search field.
+        let hiddenSearchWithDrawer = RootFloatingFeedTitleLayout.resolve(
+            containerSize: CGSize(width: 440, height: 956),
+            safeAreaInsets: EdgeInsets(top: 168, leading: 0, bottom: 34, trailing: 0),
+            windowBoundsSize: CGSize(width: 440, height: 956),
+            windowSafeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
+            hasAttachedTopSearchBar: true)
+        XCTAssertFalse(hiddenSearchWithDrawer.usesInlineTopChrome)
+        XCTAssertEqual(hiddenSearchWithDrawer.titleOffsetY, -102)
+        XCTAssertEqual(hiddenSearchWithDrawer.extraTopSafeAreaPadding, 0)
+        // Hidden search tab when search is collapsed into a compact top toolbar button (no drawer):
+        // keep standard -50pt offset.
+        let hiddenSearchCompactButton = RootFloatingFeedTitleLayout.resolve(
+            containerSize: CGSize(width: 440, height: 956),
+            safeAreaInsets: EdgeInsets(top: 116, leading: 0, bottom: 34, trailing: 0),
+            windowBoundsSize: CGSize(width: 440, height: 956),
+            windowSafeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
+            hasAttachedTopSearchBar: true)
+        XCTAssertFalse(hiddenSearchCompactButton.usesInlineTopChrome)
+        XCTAssertEqual(hiddenSearchCompactButton.titleOffsetY, -50)
+        XCTAssertEqual(hiddenSearchCompactButton.extraTopSafeAreaPadding, 0)
     }
     func testDuoCoverDisplayLocksRootOrientationToPortraitAndAllowsPlaybackLandscape() throws {
         defer { AppOrientationLock.update(to: .portrait, in: nil) }

@@ -538,11 +538,96 @@ import XCTest
             playerCenterX: 478,
             videoAspectRatio: 16.0 / 9.0
         )
+        let inspectorContext = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 951,
+            containerHeight: 669,
+            playerBottomY: 495,
+            playerCenterX: 285.5,
+            videoAspectRatio: 16.0 / 9.0
+        )
         XCTAssertEqual(sheetContext.wideMode, .sheet)
         XCTAssertEqual(popoverContext.wideMode, .popover)
+        XCTAssertEqual(inspectorContext.wideMode, .inspector)
 
-        for index in 0..<10 {
-            holder.context = (index % 2 == 0) ? popoverContext : sheetContext
+        let cycle = [popoverContext, inspectorContext, sheetContext]
+        for index in 0..<12 {
+            holder.context = cycle[index % cycle.count]
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        XCTAssertEqual(counter.makeCount, 1)
+        XCTAssertEqual(counter.dismantleCount, 0)
+    }
+
+    func testAdaptiveVideoSheetWithInspectorEnabledPreservesIdentityAcrossWideModeChanges() async throws {
+        final class SheetContextHolder: ObservableObject {
+            @Published var context: AppVideoSheetContext = .defaultCompact
+        }
+        final class Counter {
+            var makeCount = 0
+            var dismantleCount = 0
+        }
+        struct ProbeRepresentable: UIViewControllerRepresentable {
+            let counter: Counter
+            func makeCoordinator() -> Counter { counter }
+            func makeUIViewController(context _: Context) -> UIViewController {
+                counter.makeCount += 1
+                return UIViewController()
+            }
+            func updateUIViewController(_: UIViewController, context _: Context) {}
+            static func dismantleUIViewController(_: UIViewController, coordinator: Counter) {
+                coordinator.dismantleCount += 1
+            }
+        }
+        struct ProbeHostView: View {
+            @ObservedObject var holder: SheetContextHolder
+            let counter: Counter
+            var body: some View {
+                ProbeRepresentable(counter: counter)
+                    .appAdaptiveVideoSheet(
+                        isPresented: .constant(false),
+                        context: holder.context,
+                        kind: .mediumOrLarge,
+                        handlesInspector: true
+                    ) {
+                        EmptyView()
+                    }
+            }
+        }
+
+        let holder = SheetContextHolder()
+        let counter = Counter()
+        let hosting = UIHostingController(rootView: ProbeHostView(holder: holder, counter: counter))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = hosting
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(counter.makeCount, 1)
+        XCTAssertEqual(counter.dismantleCount, 0)
+
+        let inspectorContext = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 951,
+            containerHeight: 669,
+            playerBottomY: 495,
+            playerCenterX: 285.5,
+            videoAspectRatio: 16.0 / 9.0
+        )
+        for index in 0..<8 {
+            holder.context = (index % 2 == 0) ? inspectorContext : .defaultCompact
             try await Task.sleep(for: .milliseconds(30))
         }
 

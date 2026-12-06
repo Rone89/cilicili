@@ -200,7 +200,7 @@ struct DynamicCommentsSheet: View {
             of: runtimeSettings.filterPolicy
         ) { _, policy in viewModel.setFilterPolicy(policy) }.commentSheetPresentation(
             onDismiss: { dismiss() }, onRefresh: { Task { await viewModel.reload() } }
-        ).sheet(item: $replySheetPresentation) { presentation in
+        ).appFullWidthCommentSheet(item: $replySheetPresentation) { presentation in
             DynamicCommentRepliesSheet(
                 rootComment: presentation.rootComment, replyStore: viewModel.replyStore, api: dependencies.api,
                 initialReplyID: presentation.initialReplyID, initialDialogReply: presentation.initialDialogReply,

@@ -257,6 +257,166 @@ import XCTest
             }
         }
     }
+    func testDuoInnerLandscapeVideoDetailPushStaysPresentedAndRestoresTabBarOnReturn() async throws {
+        final class Driver: ObservableObject {
+            @Published var path = NavigationPath()
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                TabView {
+                    Tab("首页", systemImage: "house") {
+                        NavigationStack(path: $driver.path) {
+                            ScrollView { Text("Home Root").frame(height: 1200) }
+                                .environment(\.isRootTabContent, true)
+                                .adaptiveDuoFullscreenChrome(
+                                    isHidden: false, statusBarHidden: true, persistentOverlaysHidden: true
+                                )
+                                .videoDestinations(usesTransparentNavigationBar: true, navigationBarColorScheme: .dark)
+                        }
+                        .coordinatesRootTabBarTransitions(
+                            isDetailPresented: !driver.path.isEmpty, hidesRootTabBar: false)
+                        .navigationHistoryStack(path: $driver.path, rootTitle: "首页")
+                        .nativeBottomScrollEdgeBlur()
+                    }
+                    Tab("动态", systemImage: "sparkles") { Text("Dynamic") }
+                }
+                .tabViewStyle(.tabBarOnly)
+                .tabBarMinimizeBehavior(.onScrollDown)
+                .environment(\.isDuoUnfoldedInnerDisplay, true)
+                .environment(\.isDuoFoldedCoverDisplay, false)
+                .environment(\.disablesDuoVerticalBar, false)
+                .environment(\.isDuoVerticalBarSupported, true)
+                .adaptiveDuoFullscreenChrome(isHidden: false, statusBarHidden: true, persistentOverlaysHidden: true)
+            }
+        }
+        func findNav(in vc: UIViewController?) -> UINavigationController? {
+            guard let vc else { return nil }
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children { if let found = findNav(in: child) { return found } }
+            return nil
+        }
+
+        let deps = AppDependencies()
+        let driver = Driver()
+        let view = Host(driver: driver)
+            .environmentObject(deps).environmentObject(deps.sessionStore)
+            .environmentObject(deps.libraryStore).environmentObject(deps.homeRecommendDiagnosticsStore)
+        let window = try makeHostedWindow(rootView: view)
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 2.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(tbc.isTabBarHidden)
+        let nav = try XCTUnwrap(findNav(in: tbc.selectedViewController))
+        XCTAssertEqual(nav.viewControllers.count, 1)
+
+        let seedVideo = RootTabView.seedVideo(bvid: "BV1GJ411x7h7")
+        withAnimation(.smooth(duration: 0.30)) { driver.path.append(seedVideo) }
+        await waitUntil(timeout: 2.0) { nav.viewControllers.count == 2 && tbc.isTabBarHidden }
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(nav.viewControllers.count, 2, "进入视频详情页后不得立即自动退回首页")
+        XCTAssertEqual(driver.path.count, 1)
+        XCTAssertTrue(tbc.isTabBarHidden)
+
+        withAnimation(.smooth(duration: 0.30)) { driver.path.removeLast() }
+        await waitUntil(timeout: 2.5) { nav.viewControllers.count == 1 && !tbc.isTabBarHidden }
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        XCTAssertFalse(tbc.isTabBarHidden, "返回首页后必须恢复右侧/底部 TabBar 可见性")
+    }
+    func testFullWidthSelectionSheetMatchesContainerWidthOnRegularDisplay() async throws {
+        final class Driver: ObservableObject {
+            @Published var isPresented = false
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let context: AppVideoSheetContext
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(isPresented: $driver.isPresented, context: context, kind: .mediumOrLarge) {
+                        VideoDetailCompactSelectionSheet(
+                            sectionTitle: "全部分P",
+                            items: [
+                                VideoDetailCompactSelectionItem(
+                                    id: 1, displayTitle: "P1 测试分P", numberLabel: "P1",
+                                    durationText: "03:00", badgeText: nil, coverURLString: nil,
+                                    isSelected: true, isSelectable: true, selectVideo: nil
+                                )
+                            ],
+                            selectItem: { _ in }
+                        )
+                    }
+            }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        let context = AppVideoSheetContext(
+            adaptiveMode: bounds.width > bounds.height && bounds.width >= 700 ? .twoColumnSplit : .compactStacked,
+            horizontalSizeClassIsRegular: bounds.width >= 560,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: bounds.width,
+            containerHeight: bounds.height,
+            playerBottomY: 320,
+            playerCenterX: bounds.width / 2,
+            videoAspectRatio: 16.0 / 9.0
+        )
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver, context: context))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        driver.isPresented = true
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let presented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let presentedWidth = presented.view.bounds.width
+        let containerWidth = window.bounds.width
+        print("[FullWidthSheetDiag] window=\(window.bounds) presentedFrame=\(presented.view.frame) sheet=\(String(describing: presented.sheetPresentationController))")
+        XCTAssertEqual(
+            presentedWidth, containerWidth, accuracy: 2.0,
+            "宽屏/Duo 弹窗宽度 \(presentedWidth) 应与屏幕宽度 \(containerWidth) 一致"
+        )
+    }
+    func testFullWidthCommentSheetMatchesContainerWidthOnRegularDisplay() async throws {
+        struct Item: Identifiable { let id = "comment-1" }
+        final class Driver: ObservableObject {
+            @Published var item: Item?
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthCommentSheet(item: $driver.item) { _ in
+                        NavigationStack {
+                            Text("评论列表内容")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .appNativeSheetRootChrome(title: "评论") {
+                                    driver.item = nil
+                                }
+                        }
+                        .commentSheetPresentation()
+                    }
+            }
+        }
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        driver.item = Item()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let presented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let presentedWidth = presented.view.bounds.width
+        let containerWidth = window.bounds.width
+        XCTAssertEqual(
+            presentedWidth, containerWidth, accuracy: 2.0,
+            "宽屏/Duo 评论弹窗宽度 \(presentedWidth) 应与屏幕宽度 \(containerWidth) 一致"
+        )
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

@@ -202,7 +202,7 @@ struct DynamicFeedCard: View {
                     onShowComments: { commentsTarget = item }, onOpenDetail: openDetailAction(for: display),
                     onOpenOriginalDetail: openOriginalDetailAction, showsActionBar: showsActionBar, article: article)
             }
-        }.sheet(item: $commentsTarget) { DynamicCommentsSheet(item: $0, api: api) }
+        }.appFullWidthCommentSheet(item: $commentsTarget) { DynamicCommentsSheet(item: $0, api: api) }
     }
     private func openDetailAction(for display: DynamicFeedCardDisplayModel) -> (() -> Void)? {
         guard allowsDetailNavigation, let detailNavigationPath, display.supportsDetailNavigation else { return nil }
@@ -491,7 +491,7 @@ private struct DynamicDetailView: View {
                 commentsViewModel.setFilterPolicy(libraryStore.commentFilterPolicy)
                 await commentsViewModel.loadInitial()
             }.onChange(of: libraryStore.commentFilterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
-            .sheet(item: $replySheetPresentation) { presentation in
+            .appFullWidthCommentSheet(item: $replySheetPresentation) { presentation in
                 DynamicCommentRepliesSheet(
                     rootComment: presentation.rootComment, replyStore: commentsViewModel.replyStore, api: api,
                     initialReplyID: presentation.initialReplyID, initialDialogReply: presentation.initialDialogReply,

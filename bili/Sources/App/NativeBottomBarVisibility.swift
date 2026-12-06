@@ -132,10 +132,13 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             self.hidesRootTabBar = hidesRootTabBar
             let shouldHide = isDetailPresented || hidesRootTabBar
             if !shouldHide, viewIfLoaded?.window != nil, let navigationController = selectedNavigationController(),
-                navigationController.transitionCoordinator != nil
+                let coordinator = navigationController.transitionCoordinator
             {
                 reconcileTask?.cancel()
                 setRootTabBarHidden(false, animated: true)
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.reconcile(animated: false)
+                }
                 return
             }
             reconcileSoon()
@@ -202,10 +205,18 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             }
         }
         private func enforceHiddenTabBarIfNeeded() {
-            guard !isRevealingForPopTransition, isDetailPresented || hidesRootTabBar, viewIfLoaded?.window != nil,
+            guard !isRevealingForPopTransition, viewIfLoaded?.window != nil,
                 let tabBarController = enclosingTabBarController()
             else { return }
-            if !tabBarController.isTabBarHidden { tabBarController.setTabBarHidden(true, animated: false) }
+            if isDetailPresented || hidesRootTabBar {
+                if !tabBarController.isTabBarHidden { tabBarController.setTabBarHidden(true, animated: false) }
+            } else if tabBarController.isTabBarHidden,
+                let navigationController = selectedNavigationController(),
+                navigationController.transitionCoordinator == nil,
+                navigationController.viewControllers.count <= 1
+            {
+                tabBarController.setTabBarHidden(false, animated: false)
+            }
         }
         private func isDescendant(of ancestor: UIViewController) -> Bool {
             var current: UIViewController? = self

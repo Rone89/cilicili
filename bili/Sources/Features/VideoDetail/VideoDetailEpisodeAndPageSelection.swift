@@ -238,18 +238,8 @@ private struct VideoDetailCompactEntryWithSheet: View {
         VideoDetailCompactEntryButton(
             sectionTitle: sectionTitle, countUnit: countUnit, items: items,
             accessibilityIdentifier: accessibilityIdentifier,
-            showsSheet: Binding(
-                get: { isSheetPresented },
-                set: { shouldShow in
-                    if shouldShow, let splitOverlay, splitOverlay.isSplitColumnMode {
-                        splitOverlay.selectionSheet = VideoDetailSplitSelectionSheetPayload(
-                            sectionTitle: sheetTitle, items: items, selectItem: selectItem)
-                        isSheetPresented = false
-                    } else {
-                        isSheetPresented = shouldShow
-                    }
-                })
-        ).appAdaptiveVideoSheet(isPresented: $isSheetPresented, context: context, kind: .mediumOrLarge) {
+            showsSheet: $isSheetPresented
+        ).appFullWidthVideoSheet(isPresented: $isSheetPresented, context: context, kind: .mediumOrLarge) {
             VideoDetailCompactSelectionSheet(sectionTitle: sheetTitle, items: items, selectItem: selectItem)
         }
     }

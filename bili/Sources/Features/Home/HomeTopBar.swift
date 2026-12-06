@@ -138,14 +138,25 @@ nonisolated struct RootFloatingFeedTitlePlacement: Equatable, Sendable {
 
 nonisolated enum RootFloatingFeedTitleLayout {
     static let navigationBarTitleOffsetY: CGFloat = -50
+    static let navigationBarWithSearchDrawerMinHeight: CGFloat = 74
     static let inlineTitleOffsetY: CGFloat = 0
     static let inlineTopSafeAreaPadding: CGFloat = 48
     static let minimumNavigationBarTopSafeArea: CGFloat = 54
     static let minimumTopEdgeMargin: CGFloat = 4
     static func resolve(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
-        windowSafeAreaInsets: EdgeInsets? = nil, usesDuoVerticalBar: Bool = false
+        windowSafeAreaInsets: EdgeInsets? = nil, usesDuoVerticalBar: Bool = false,
+        hasAttachedTopSearchBar: Bool = false
     ) -> RootFloatingFeedTitlePlacement {
+        if hasAttachedTopSearchBar, let windowSafeAreaInsets {
+            let windowTopInset = max(windowSafeAreaInsets.top, 0)
+            let navigationBarHeight = max(safeAreaInsets.top - windowTopInset, 0)
+            if navigationBarHeight > navigationBarWithSearchDrawerMinHeight {
+                let titleOffsetY = -max(navigationBarHeight - minimumTopEdgeMargin, -navigationBarTitleOffsetY)
+                return RootFloatingFeedTitlePlacement(
+                    usesInlineTopChrome: false, titleOffsetY: titleOffsetY, extraTopSafeAreaPadding: 0)
+            }
+        }
         let isVerticalTrailingRail =
             usesDuoVerticalBar
             || AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
@@ -177,19 +188,25 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
     let state: FeedChromeTitleState
     let accessibilityID: String
     let isEnabled: Bool
+    let hasAttachedTopSearchBar: Bool
     @State private var placement: RootFloatingFeedTitlePlacement
-    init(title: String, state: FeedChromeTitleState, accessibilityID: String, isEnabled: Bool) {
+    init(
+        title: String, state: FeedChromeTitleState, accessibilityID: String, isEnabled: Bool,
+        hasAttachedTopSearchBar: Bool = false
+    ) {
         self.title = title
         self.state = state
         self.accessibilityID = accessibilityID
         self.isEnabled = isEnabled
+        self.hasAttachedTopSearchBar = hasAttachedTopSearchBar
         if let window = UIApplication.shared.playbackDetailForegroundKeyWindow {
             let i = window.safeAreaInsets
             let windowInsets = EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
             _placement = State(
                 initialValue: RootFloatingFeedTitleLayout.resolve(
                     containerSize: window.bounds.size, safeAreaInsets: windowInsets,
-                    windowBoundsSize: window.bounds.size, windowSafeAreaInsets: windowInsets))
+                    windowBoundsSize: window.bounds.size, windowSafeAreaInsets: windowInsets,
+                    hasAttachedTopSearchBar: hasAttachedTopSearchBar))
         } else {
             _placement = State(
                 initialValue: RootFloatingFeedTitlePlacement(
@@ -198,7 +215,9 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         }
     }
     private var effectivePlacement: RootFloatingFeedTitlePlacement {
-        if usesDuoVerticalBar {
+        if usesDuoVerticalBar,
+            !(hasAttachedTopSearchBar && placement.titleOffsetY < RootFloatingFeedTitleLayout.navigationBarTitleOffsetY)
+        {
             return RootFloatingFeedTitlePlacement(
                 usesInlineTopChrome: true, titleOffsetY: RootFloatingFeedTitleLayout.inlineTitleOffsetY,
                 extraTopSafeAreaPadding: RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding)
@@ -208,6 +227,7 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
     func body(content: Content) -> some View {
         let activePlacement = effectivePlacement
         let activeVerticalBar = usesDuoVerticalBar
+        let attachedTopSearchBar = hasAttachedTopSearchBar
         content.safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
             for: RootFloatingFeedTitlePlacement.self
         ) { proxy in
@@ -218,7 +238,8 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
             }
             return RootFloatingFeedTitleLayout.resolve(
                 containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, windowBoundsSize: window?.bounds.size,
-                windowSafeAreaInsets: windowInsets, usesDuoVerticalBar: activeVerticalBar)
+                windowSafeAreaInsets: windowInsets, usesDuoVerticalBar: activeVerticalBar,
+                hasAttachedTopSearchBar: attachedTopSearchBar)
         } action: { next in
             if next != placement {
                 placement = next
@@ -240,11 +261,13 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
 
 extension View {
     @ViewBuilder func rootFloatingFeedTitle(
-        _ title: String, state: FeedChromeTitleState, accessibilityID: String, isEnabled: Bool = true
+        _ title: String, state: FeedChromeTitleState, accessibilityID: String, isEnabled: Bool = true,
+        hasAttachedTopSearchBar: Bool = false
     ) -> some View {
         modifier(
             RootFloatingFeedTitleModifier(
-                title: title, state: state, accessibilityID: accessibilityID, isEnabled: isEnabled))
+                title: title, state: state, accessibilityID: accessibilityID, isEnabled: isEnabled,
+                hasAttachedTopSearchBar: hasAttachedTopSearchBar))
     }
 }
 

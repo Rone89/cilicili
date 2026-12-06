@@ -30,8 +30,10 @@ struct SearchView: View {
         self.onSubmit = onSubmit
     }
     var body: some View {
+        let showsFloatingTitle = isRootTabContent && (usesTabBarSearchIntegration || !isSearching)
         let base = searchContent.rootFloatingFeedTitle(
-            AppTab.search.title, state: titleState, accessibilityID: "search.feed.title", isEnabled: isRootTabContent
+            AppTab.search.title, state: titleState, accessibilityID: "search.feed.title", isEnabled: showsFloatingTitle,
+            hasAttachedTopSearchBar: !usesTabBarSearchIntegration
         ).toolbar {
             if isRootTabContent, let viewModel = holder.viewModel {
                 ToolbarItem(placement: .topBarTrailing) {

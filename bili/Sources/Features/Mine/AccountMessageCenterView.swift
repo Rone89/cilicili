@@ -411,17 +411,6 @@ private struct AccountMessageFeedRow: View {
     }
 }
 
-private enum AccountMessageRoutePresentation: Identifiable {
-    case comment(AccountMessageCommentTarget)
-    case unavailable(AccountMessageUnavailableTarget)
-    var id: String {
-        switch self {
-        case .comment(let target): "comment-\(target.id)"
-        case .unavailable(let target): "unavailable-\(target.id)"
-        }
-    }
-}
-
 private struct AccountMessageRouteButton<Label: View>: View {
     let item: AccountMessageItem
     @ObservedObject var viewModel: AccountMessageCenterViewModel
@@ -429,7 +418,8 @@ private struct AccountMessageRouteButton<Label: View>: View {
     @Environment(\.openAppURLAction) private var openAppURL
     @Environment(\.openURL) private var openURL
     @State private var isResolving = false
-    @State private var presentation: AccountMessageRoutePresentation?
+    @State private var commentTarget: AccountMessageCommentTarget?
+    @State private var unavailableTarget: AccountMessageUnavailableTarget?
     var body: some View {
         Button {
             guard !isResolving else { return }
@@ -440,20 +430,18 @@ private struct AccountMessageRouteButton<Label: View>: View {
                 isResolving = false
                 switch resolution {
                 case .open(let url): if let openAppURL { openAppURL(url) } else { openURL(url) }
-                case .comment(let target): presentation = .comment(target)
-                case .unavailable(let target): presentation = .unavailable(target)
+                case .comment(let target): commentTarget = target
+                case .unavailable(let target): unavailableTarget = target
                 }
             }
         } label: {
             label().overlay(alignment: .topTrailing) {
                 if isResolving { ProgressView().controlSize(.small).padding(4) }
             }
-        }.buttonStyle(.plain).disabled(isResolving).sheet(item: $presentation) { presentation in
-            switch presentation {
-            case .comment(let target):
-                AccountMessageCommentThreadSheet(target: target, viewModel: viewModel).softTopScrollEdgeContainer()
-            case .unavailable(let target): AccountMessageUnavailableView(target: target).softTopScrollEdgeContainer()
-            }
+        }.buttonStyle(.plain).disabled(isResolving).appFullWidthCommentSheet(item: $commentTarget) { target in
+            AccountMessageCommentThreadSheet(target: target, viewModel: viewModel).softTopScrollEdgeContainer()
+        }.sheet(item: $unavailableTarget) { target in
+            AccountMessageUnavailableView(target: target).softTopScrollEdgeContainer()
         }
     }
 }
@@ -486,7 +474,7 @@ private struct AccountMessageCommentThreadSheet: View {
                         }
                     }
                 }
-        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form).task(id: target.id) { await load() }
+        }.commentSheetPresentation().task(id: target.id) { await load() }
     }
     @ViewBuilder private var content: some View {
         if let thread {

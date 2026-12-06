@@ -470,13 +470,48 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
 
         applySplitInspectorIfNeeded(base, usesInspector: usesInspector, sheetContext: sheetContext, maxHeight: maxHeight)
+            .appFullWidthVideoSheet(
+                item: commentThreadRouteBinding,
+                context: sheetContext,
+                kind: .mediumOrLarge
+            ) { presentation in
+                commentThreadSheetContent(presentation, maxHeight: maxHeight)
+            }
+            .appFullWidthVideoSheet(
+                item: $splitColumnOverlay.commentDialogSheet,
+                context: sheetContext,
+                kind: .mediumOrLarge
+            ) { dialog in
+                CommentDialogSheet(
+                    rootComment: dialog.rootComment,
+                    focusReply: dialog.focusReply,
+                    store: dialog.store,
+                    loadDialog: dialog.loadDialog,
+                    reloadDialog: dialog.reloadDialog,
+                    loadMoreDialog: dialog.loadMoreDialog,
+                    composerExtras: dialog.composerExtras ?? viewModel.makeRichCommentComposerExtras(),
+                    submitReply: dialog.submitReply,
+                    submitReplyWithMetadata: dialog.submitReplyWithMetadata
+                )
+            }
+            .appFullWidthVideoSheet(
+                item: $splitColumnOverlay.selectionSheet,
+                context: sheetContext,
+                kind: .mediumOrLarge
+            ) { selection in
+                VideoDetailCompactSelectionSheet(
+                    sectionTitle: selection.sectionTitle,
+                    items: selection.items,
+                    selectItem: selection.selectItem
+                )
+            }
             .appAdaptiveVideoSheet(
-                item: sheetRouteBinding,
+                item: moreControlsRouteBinding,
                 context: sheetContext,
                 kind: .mediumOrLarge,
                 handlesInspector: false
-            ) { activeRoute in
-                routeSheetContent(activeRoute, maxHeight: maxHeight)
+            ) { presentation in
+                moreControlsSheetContent(presentation, maxHeight: maxHeight)
             }
             .appAdaptiveVideoSheet(
                 isPresented: isShowingFavoriteFolders,
@@ -556,30 +591,31 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             }
     }
 
-    @ViewBuilder
     private func applySplitInspectorIfNeeded<Base: View>(
         _ base: Base,
         usesInspector: Bool,
         sheetContext: AppVideoSheetContext,
         maxHeight: CGFloat?
     ) -> some View {
-        if usesInspector {
-            base.inspector(isPresented: inspectorPresentedBinding) {
-                inspectorActiveContent(maxHeight: maxHeight)
-                    .inspectorColumnWidth(min: 340, ideal: sheetContext.inspectorWidth, max: 440)
-            }
-        } else {
-            base
+        let isInspectorPresented = Binding<Bool>(
+            get: { usesInspector && inspectorPresentedBinding.wrappedValue },
+            set: { newValue in if !newValue { dismissAllInspectorSheets() } }
+        )
+        return base.inspector(isPresented: isInspectorPresented) {
+            inspectorActiveContent(maxHeight: maxHeight)
+                .inspectorColumnWidth(min: 340, ideal: sheetContext.inspectorWidth, max: 440)
         }
     }
 
     private var inspectorPresentedBinding: Binding<Bool> {
         Binding(
             get: {
-                splitColumnOverlay.commentDialogSheet != nil
-                    || splitColumnOverlay.selectionSheet != nil
-                    || splitColumnOverlay.utilitySheet != nil
-                    || route.wrappedValue != nil
+                let showsMoreControls: Bool = {
+                    if case .moreControls = route.wrappedValue { return true }
+                    return false
+                }()
+                return splitColumnOverlay.utilitySheet != nil
+                    || showsMoreControls
                     || isShowingFavoriteFolders.wrappedValue
                     || isShowingCoinPicker.wrappedValue
                     || isShowingDanmakuSettings.wrappedValue
@@ -593,17 +629,12 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     }
 
     private func dismissAllInspectorSheets() {
-        splitColumnOverlay.commentDialogSheet = nil
-        splitColumnOverlay.selectionSheet = nil
         if let utility = splitColumnOverlay.utilitySheet {
             splitColumnOverlay.utilitySheet = nil
             utility.onDismiss()
         }
-        if let current = route.wrappedValue {
-            switch current {
-            case .commentThread: viewModel.clearDeepLinkCommentThreadAnchor()
-            case .moreControls(let p): p.finish()
-            }
+        if case .moreControls(let p) = route.wrappedValue {
+            p.finish()
             route.wrappedValue = nil
         }
         isShowingFavoriteFolders.wrappedValue = false
@@ -616,39 +647,16 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
 
     @ViewBuilder
     private func inspectorActiveContent(maxHeight: CGFloat?) -> some View {
-        if let dialog = splitColumnOverlay.commentDialogSheet {
-            CommentDialogSheet(
-                rootComment: dialog.rootComment,
-                focusReply: dialog.focusReply,
-                store: dialog.store,
-                loadDialog: dialog.loadDialog,
-                reloadDialog: dialog.reloadDialog,
-                loadMoreDialog: dialog.loadMoreDialog,
-                composerExtras: dialog.composerExtras ?? viewModel.makeRichCommentComposerExtras(),
-                submitReply: dialog.submitReply,
-                submitReplyWithMetadata: dialog.submitReplyWithMetadata
-            ).environment(\.videoDetailSplitSheetDismiss) {
-                splitColumnOverlay.commentDialogSheet = nil
-            }
-        } else if let selection = splitColumnOverlay.selectionSheet {
-            VideoDetailCompactSelectionSheet(
-                sectionTitle: selection.sectionTitle,
-                items: selection.items,
-                selectItem: selection.selectItem
-            ).environment(\.videoDetailSplitSheetDismiss) {
-                splitColumnOverlay.selectionSheet = nil
-            }
-        } else if let utility = splitColumnOverlay.utilitySheet {
+        if let utility = splitColumnOverlay.utilitySheet {
             utility.content.environment(\.videoDetailSplitSheetDismiss) {
                 let current = splitColumnOverlay.utilitySheet
                 splitColumnOverlay.utilitySheet = nil
                 current?.onDismiss()
             }
-        } else if let activeRoute = route.wrappedValue {
-            routeSheetContent(activeRoute, maxHeight: maxHeight)
+        } else if case .moreControls(let presentation) = route.wrappedValue {
+            moreControlsSheetContent(presentation, maxHeight: maxHeight)
                 .environment(\.videoDetailSplitSheetDismiss) {
-                    if case .moreControls(let p) = activeRoute { p.finish() }
-                    if case .commentThread = activeRoute { viewModel.clearDeepLinkCommentThreadAnchor() }
+                    presentation.finish()
                     route.wrappedValue = nil
                 }
         } else if isShowingFavoriteFolders.wrappedValue {
@@ -678,30 +686,32 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
         }
     }
 
-    @ViewBuilder
-    private func routeSheetContent(_ activeRoute: VideoDetailSheetRoute, maxHeight: CGFloat?) -> some View {
-        switch activeRoute {
-        case .commentThread(let presentation):
-            let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-            let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
-            viewModel.makeCommentRepliesSheet(
-                presentation: presentation, submitReply: submitReply,
-                submitReplyWithMetadata: submitReplyWithMetadata
-            ).environment(\.videoDetailStandardHorizontalInset, libraryStore.standardPageHorizontalInset)
-                .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight).environment(
-                    \.commentContentOwnerMID, viewModel.detail.owner?.mid
-                ).commentLikeTarget(
-                    oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer
-                ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
-                    \.commentModerationContext, viewModel.makeCommentModerationContext())
-        case .moreControls(let presentation):
-            SurfaceOnlyMoreControlsSheet(
-                detailViewModel: viewModel, viewModel: presentation.playerViewModel,
-                qualityStore: viewModel.playbackRenderStore.qualityControlStore,
-                selectPlayVariant: { viewModel.selectPlayVariant($0) },
-                onToggleDanmaku: { viewModel.toggleDanmaku() }, close: { route.wrappedValue = nil }
-            ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
-        }
+    private func commentThreadSheetContent(
+        _ presentation: VideoDetailCommentThreadSheetPresentation, maxHeight: CGFloat?
+    ) -> some View {
+        let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+        return viewModel.makeCommentRepliesSheet(
+            presentation: presentation, submitReply: submitReply,
+            submitReplyWithMetadata: submitReplyWithMetadata
+        ).environment(\.videoDetailStandardHorizontalInset, libraryStore.standardPageHorizontalInset)
+            .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight).environment(
+                \.commentContentOwnerMID, viewModel.detail.owner?.mid
+            ).commentLikeTarget(
+                oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer
+            ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
+                \.commentModerationContext, viewModel.makeCommentModerationContext())
+    }
+
+    private func moreControlsSheetContent(
+        _ presentation: VideoDetailMoreControlsSheetPresentation, maxHeight: CGFloat?
+    ) -> some View {
+        SurfaceOnlyMoreControlsSheet(
+            detailViewModel: viewModel, viewModel: presentation.playerViewModel,
+            qualityStore: viewModel.playbackRenderStore.qualityControlStore,
+            selectPlayVariant: { viewModel.selectPlayVariant($0) },
+            onToggleDanmaku: { viewModel.toggleDanmaku() }, close: { route.wrappedValue = nil }
+        ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
     }
 
     private func favoriteFoldersSheetContent(maxHeight: CGFloat?) -> some View {
@@ -752,24 +762,45 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             localFlag.wrappedValue = isShowing
         }
     }
-    private var sheetRouteBinding: Binding<VideoDetailSheetRoute?> {
+    private var commentThreadRouteBinding: Binding<VideoDetailCommentThreadSheetPresentation?> {
         Binding(
             get: {
-                let current = route.wrappedValue
-                if splitColumnOverlay.isSplitColumnMode, case .commentThread = current { return nil }
-                return current
+                guard case .commentThread(let presentation) = route.wrappedValue else { return nil }
+                return presentation
             },
-            set: { nextRoute in
-                let current = route.wrappedValue
-                if splitColumnOverlay.isSplitColumnMode, case .commentThread = current, nextRoute == nil { return }
-                guard current?.id != nextRoute?.id else { return }
-                if let current {
-                    switch current {
-                    case .commentThread: viewModel.clearDeepLinkCommentThreadAnchor()
-                    case .moreControls(let p): p.finish()
-                    }
+            set: { nextPresentation in
+                guard case .commentThread(let current) = route.wrappedValue else {
+                    if let nextPresentation { route.wrappedValue = .commentThread(nextPresentation) }
+                    return
                 }
-                route.wrappedValue = nextRoute
+                if let nextPresentation {
+                    guard current.id != nextPresentation.id else { return }
+                    route.wrappedValue = .commentThread(nextPresentation)
+                } else {
+                    viewModel.clearDeepLinkCommentThreadAnchor()
+                    route.wrappedValue = nil
+                }
+            })
+    }
+    private var moreControlsRouteBinding: Binding<VideoDetailMoreControlsSheetPresentation?> {
+        Binding(
+            get: {
+                guard case .moreControls(let presentation) = route.wrappedValue else { return nil }
+                return presentation
+            },
+            set: { nextPresentation in
+                guard case .moreControls(let current) = route.wrappedValue else {
+                    if let nextPresentation { route.wrappedValue = .moreControls(nextPresentation) }
+                    return
+                }
+                if let nextPresentation {
+                    guard current.id != nextPresentation.id else { return }
+                    current.finish()
+                    route.wrappedValue = .moreControls(nextPresentation)
+                } else {
+                    current.finish()
+                    route.wrappedValue = nil
+                }
             })
     }
 }

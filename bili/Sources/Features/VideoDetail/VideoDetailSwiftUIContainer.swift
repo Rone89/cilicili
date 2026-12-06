@@ -440,6 +440,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
     #endif
     @Published private(set) var navigationHistory: NavigationHistoryContext?
     @Published private(set) var usesVerticalRailInTwoColumnSplit = false
+    private var pendingUsesVerticalRailInTwoColumnSplit: Bool?
+    private var isVerticalRailUpdateScheduled = false
     @Published var rootSafeAreaInsets = UIEdgeInsets.zero
     private(set) var lastEmbeddedSafeAreaInsets: UIEdgeInsets?
     private(set) var interactiveScrollOffset: CGFloat = 0
@@ -736,11 +738,24 @@ struct VideoRotationFrameReportFloatingWindow: View {
         contentState.topInset = contentTopInset
     }
     func updateUsesVerticalRailInTwoColumnSplit(_ enabled: Bool) {
-        guard usesVerticalRailInTwoColumnSplit != enabled else { return }
-        usesVerticalRailInTwoColumnSplit = enabled
-        if lastAdaptiveMode == .twoColumnSplit {
-            let targetBottomInset = enabled ? rootSafeAreaInsets.bottom : max(rootSafeAreaInsets.bottom, 20)
-            if abs(contentState.bottomInset - targetBottomInset) > 0.5 { contentState.bottomInset = targetBottomInset }
+        let current = pendingUsesVerticalRailInTwoColumnSplit ?? usesVerticalRailInTwoColumnSplit
+        guard current != enabled else { return }
+        pendingUsesVerticalRailInTwoColumnSplit = enabled
+        guard !isVerticalRailUpdateScheduled else { return }
+        isVerticalRailUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isVerticalRailUpdateScheduled = false
+            guard let latest = self.pendingUsesVerticalRailInTwoColumnSplit else { return }
+            self.pendingUsesVerticalRailInTwoColumnSplit = nil
+            guard self.usesVerticalRailInTwoColumnSplit != latest else { return }
+            self.usesVerticalRailInTwoColumnSplit = latest
+            if self.lastAdaptiveMode == .twoColumnSplit {
+                let targetBottomInset = latest ? self.rootSafeAreaInsets.bottom : max(self.rootSafeAreaInsets.bottom, 20)
+                if abs(self.contentState.bottomInset - targetBottomInset) > 0.5 {
+                    self.contentState.bottomInset = targetBottomInset
+                }
+            }
         }
     }
     func setHasActiveInlineOverlay(_ active: Bool) {
@@ -1649,7 +1664,6 @@ struct VideoRotationFrameReportFloatingWindow: View {
         view.addSubview(splitSheetContainer.view)
         splitSheetContainer.didMove(toParent: self)
         splitColumnOverlay.updateStackedBelowPlayerSheetMaxHeight(contentModel.stackedBelowPlayerSheetMaxHeight)
-        splitColumnOverlay.updateVideoSheetContext(contentModel.videoSheetContext)
         contentModel.onSplitContentGeometryChange = {
             [weak self] frame, isSplitActive, heightFraction, stackedMaxHeight, sheetContext in
             guard let self else { return }

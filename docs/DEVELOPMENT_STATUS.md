@@ -7578,3 +7578,26 @@
   - 已先将 `origin/main`（`c6e6de35`）无冲突并入 `refactor/code-slim-40`，再快进同步至本地 `main` 并推送 `origin/main`。
 - **发版构建与产物**：
   - 通过 `Scripts/build-release-unsigned-ipa.sh`（复用共享 `Xcode-27` 缓存）构建 `Release` 未签名设备 IPA（`bili-release-unsigned.ipa` + `bili-release-unsigned.ipa.sha256`，Bundle ID `com.rayc.cilicili`），并创建 GitHub Release `v2.0.2` 附完整中文更新说明与校验值。
+
+
+### 本轮更新（2026-12-07：2.0.3 worktree 修复 Duo 进视频退回与右侧栏消失、隐藏搜索 Tab 标题重叠、iPad/Duo 评论回复分P全宽弹窗，Build 507）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基线 `main` `52fd8404`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步升级为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 507`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **修复 iPhone Duo 进入视频详情立即退回首页且右侧 TabBar 消失**（`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailShellContentView.swift`、`NativeBottomBarVisibility.swift`）：
+     - 根因：`VideoDetailView.applySplitInspectorIfNeeded` 条件分支 `if usesInspector { base.inspector(...) } else { base }` 在 Duo 展开横屏布局切换 `wideMode` 时改变子树结构身份，触发 `VideoDetailRotationBridgeViewController` 重建；重建的 `viewDidLoad()` 又把 `splitColumnOverlay.videoSheetContext` 重置为 `.defaultCompact`，导致 `usesInspector` 来回震荡并反复销毁重建详情壳层，伴随视图更新期同步 `@Published` 写入与 `NavigationRequestObserver` 异常，最终打断压栈退回首页并使 `UITabBarController.isTabBarHidden` 残留在 `true`。
+     - 修复：将 `applySplitInspectorIfNeeded` 改为始终挂载 `.inspector(isPresented: ...)` 并通过 binding 门控显示（保持恒定结构身份）；移除 `VideoDetailSwiftUIContainerViewController.viewDidLoad()` 对 `videoSheetContext` 的重置；将 `setSplitColumnMode`、`updateUsesVerticalRailInTwoColumnSplit` 及 `onSystemChromeVisibilityChange` 的同步状态发布改为异步合并投递；同步加固 `NativeRootTabBarTransitionSource` 在转场协调器结束及根栈空闲态下的 `setTabBarHidden(false, animated: false)` 恢复收敛（仍由 `NativeRootTabBarTransitionSource` 独占管理，未使用 `.toolbarVisibility(.hidden, for: .tabBar)`）。
+  2. **修复底部 Tab 隐藏搜索时进入搜索页标题与搜索栏重叠**（`HomeTopBar.swift`、`SearchView.swift`）：
+     - 根因：隐藏搜索 Tab（`usesTabBarSearchIntegration == false`）后，`SearchView` 通过顶部 `.searchable(placement: .automatic)` 在导航栏下方挂载独立搜索框抽屉，使 `proxy.safeAreaInsets.top` 从 `~116pt` 增至 `~168pt`；原 `RootFloatingFeedTitleLayout` 固定偏移 `-50pt` 导致浮层标题「搜索」落在 `y = 118pt`，正好压在 `搜索视频` 输入框（`y = 116..158pt`）上。
+     - 修复：`RootFloatingFeedTitleLayout.resolve` 与 `.rootFloatingFeedTitle(...)` 新增 `hasAttachedTopSearchBar` 支持，当顶部导航栏高度（`safeAreaInsets.top - windowTopInset`）超过 `74pt` 时自动将「搜索」抬升至导航栏首行（`y = windowTopInset + 4pt`，与右上角筛选/切换按钮平齐）；在 `SearchView` 传入 `hasAttachedTopSearchBar: !usesTabBarSearchIntegration`，且激活搜索态时隐藏浮层标题避免与展开输入框冲突。
+  3. **统一 iPad 与 iPhone Duo 的评论、回复/查看对话、分P/合集/分集弹窗宽度为全屏宽**（`AppNativeSheetPresentation.swift`、`VideoDetailView.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`CommentSharedPresentation.swift`、`DynamicFeedCard.swift`、`DynamicComments.swift`、`ArticleDetailView.swift`、`AccountMessageCenterView.swift`）：
+     - 根因：iOS 27 `_UIFormSheetPresentationController` 在 regular 宽屏及 Duo 折叠/展开态都会对原生 `.sheet` 强行限宽/留边距（Duo 展开横屏 `951pt` 被锁在 `653pt`，Duo 折叠外屏 `466pt` 被缩为 `450pt`），且双栏下评论回复与分P此前分流到 `.inspector` / `.popover`。
+     - 修复：新增 `AppSheetSizingPolicy.usesFullWidthBottomSheetCover` 与 `AppFullWidthBottomSheetShell`（`.fullScreenCover` + `.presentationBackground(.clear)` 底部吸附全屏宽圆角弹窗壳层，支持拖拽抓手切换中/高档及下滑/遮罩关闭、首帧高度安全钳制、安全区透传与底部双栏覆盖层环境变量隔离），并保持普通 iPhone 竖屏沿用原生 `.sheet`；将视频评论回复/查看对话、分P/合集/分集、动态/专栏评论与回复、消息中心评论串全部接入 `.appFullWidthVideoSheet` / `.appFullWidthCommentSheet`，并同步修复 `AppAdaptiveVideoSheet*` 的 `.inspector` 身份稳定性。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (507)`）：
+  - **iPhone Duo（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）**：
+    - 单元测试 11/11 全部通过（0 失败，且已消除首帧负高度警告）：`RootTabBarVisibilityTests` 8/8（含新增 `testDuoInnerLandscapeVideoDetailPushStaysPresentedAndRestoresTabBarOnReturn`、`testFullWidthSelectionSheetMatchesContainerWidthOnRegularDisplay`、`testFullWidthCommentSheetMatchesContainerWidthOnRegularDisplay`，实测 `presentedFrame.width == window.bounds.width == 466.0`）、`AdaptiveLayoutAndPlayerIdentityTests` 2/2（含隐藏搜索抽屉偏移单测）、`VideoFullscreenPresentationTests/testAdaptiveVideoSheetWithInspectorEnabledPreservesIdentityAcrossWideModeChanges` 1/1。
+    - Build `507` 已安装并启动到 Duo 模拟器（`cc.bili`）；Build `506` 实机态截屏核验 Duo 首页右侧栏完整、进入视频详情页稳定驻留（零 `Publishing`/`NavigationRequestObserver`/自动退回）及动态回复全宽弹窗宽度/圆角/右侧竖栏避让正常。
+  - **iPhone 18 Pro Max（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）**：
+    - 单元测试 27/27 全部通过（`RootTabBarVisibilityTests` 8/8、`AdaptiveLayoutAndPlayerIdentityTests` 定向 2/2、`VideoFullscreenPresentationTests` 17/17）。
+    - UI 回归：`DynamicRepliesPaginationUITests` 2/2 通过；隐藏搜索页录屏帧与无障碍树精确验证「搜索」标题位于 `y = 66.0..106.7`（与右上角按钮 `y = 66.0` 平齐），下方 `搜索视频` 位于 `y = 116.0..158.0`，零重叠（注：旧 `SearchTopBarUITests` 因 iOS 27 现已直接渲染 `SearchField` 而非放大镜按钮未通过；`VideoDetailPageSelectorUITests` 3 项因测试环境 mock 详情停留在加载态未通过，与本次改动无关）。
+- **待真机 / 多形态实测确认**：
+  - 尚未安装到真机 iPhone 或真机 iPad；待用户在 Duo 展开内屏横/竖屏、Duo 折叠外屏、真机 iPhone（隐藏搜索 Tab）及 iPad 上实测交互手感与回复输入框弹出效果。

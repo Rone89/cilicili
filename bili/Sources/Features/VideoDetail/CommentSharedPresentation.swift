@@ -2132,7 +2132,7 @@ private struct CommentSheetPresentation: ViewModifier {
             (resolvedVideoDetailMaxHeight != nil || horizontalSizeClass != .regular)
             && CommentSheetPresentationPolicy.shouldLimitHeight(
                 limitsMaxHeight: limitsSheetMaxHeight, verticalSizeClass: verticalSizeClass)
-        if splitSheetDismiss != nil || managedDetents || activeVideoSheetContext.wideMode != .sheet {
+        if splitSheetDismiss != nil || managedDetents {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
                 \.colorScheme, contentColorScheme
             ).preferredColorScheme(contentColorScheme).environment(
@@ -2147,7 +2147,7 @@ private struct CommentSheetPresentation: ViewModifier {
                 limitsHeight: shouldLimitHeight, videoDetailMaxHeight: resolvedVideoDetailMaxHeight,
                 portraitVideoMaxFraction: portraitVideoMaxFraction,
                 sheetLevel: sheetLevel, selectedDetent: $selectedDetent
-            ).presentationDragIndicator(.visible).presentationSizing(.form).environment(
+            ).presentationDragIndicator(.visible).appFullWidthSheetPresentation().environment(
                 \.commentSheetToolbarConfiguration,
                 CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         }
