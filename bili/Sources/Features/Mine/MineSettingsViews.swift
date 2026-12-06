@@ -265,19 +265,13 @@ struct MineDisplaySettingsSection: View {
             MineSettingsToggle(
                 "滚动时最小化 TabBar", info: "关闭后底部 TabBar 会始终保持完整高度。", get: { libraryStore.minimizesTabBarOnScroll },
                 set: { libraryStore.setMinimizesTabBarOnScroll($0) })
-            DisclosureGroup {
-                ForEach(AppTab.defaultVisibleTabs) { tab in
-                    Toggle(
-                        tab.title,
-                        isOn: Binding(
-                            get: { libraryStore.visibleRootTabs.contains(tab) },
-                            set: { libraryStore.setRootTab(tab, isVisible: $0) })
-                    ).disabled(!tab.canHideFromRootTabBar).accessibilityIdentifier("settings.rootTabs.\(tab.rawValue)")
-                }
-                Button("恢复全部显示") { libraryStore.resetVisibleRootTabs() }
+            NavigationLink {
+                RootTabSettingsView(libraryStore: libraryStore).bottomBarBackButton()
             } label: {
-                MineSettingsLabel("底部 Tab 显示", info: "首页始终显示。用右上角的切换菜单可以打开隐藏页面，也可以切回首页。")
-            }
+                let tabs = libraryStore.visibleRootTabs
+                let summary = "\(tabs.map(\.title).joined(separator: "、"))（\(tabs.count)/\(AppTab.maxVisibleTabCount)）"
+                PlainSettingsNavigationRow(title: "底部 Tab 显示", subtitle: summary)
+            }.accessibilityIdentifier("settings.rootTabs.entry")
             MineSettingsToggle(
                 "强制 120Hz 滚动", info: "在支持高刷新率的 iPhone 上锁定 120Hz 滚动，可能增加耗电。",
                 get: { libraryStore.force120HzScrollingEnabled },
@@ -301,6 +295,84 @@ struct MineDisplaySettingsSection: View {
                 ForEach(DuoBarAxisPreference.allCases) { axis in Text(axis.title).tag(axis) }
             }.accessibilityIdentifier("settings.display.duoInnerBarAxis")
         }
+    }
+}
+
+struct RootTabSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @Environment(\.editMode) private var editMode
+    private var visibleTabs: [AppTab] { libraryStore.visibleRootTabs }
+    private var reorderableVisibleTabs: [AppTab] { visibleTabs.filter(\.canReorderInRootTabBar) }
+    private var hiddenTabs: [AppTab] { AppTab.configurableTabs.filter { !visibleTabs.contains($0) } }
+    private var isAtTabLimit: Bool { visibleTabs.count >= AppTab.maxVisibleTabCount }
+    private var isEditing: Bool { editMode?.wrappedValue.isEditing == true }
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    SwiftUI.Label(AppTab.home.settingsTitle, systemImage: AppTab.home.systemImage)
+                    Spacer(minLength: 8)
+                    Text("固定首位").font(.caption).foregroundStyle(.secondary)
+                }.accessibilityIdentifier("settings.rootTabs.home")
+                ForEach(reorderableVisibleTabs) { tab in
+                    if isEditing {
+                        SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
+                            .accessibilityIdentifier("settings.rootTabs.row.\(tab.rawValue)")
+                    } else {
+                        Toggle(isOn: visibilityBinding(tab)) {
+                            SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
+                        }.accessibilityIdentifier("settings.rootTabs.\(tab.rawValue)")
+                    }
+                }.onMove(perform: libraryStore.moveReorderableRootTabs)
+                if visibleTabs.contains(.search) {
+                    if isEditing {
+                        HStack(spacing: 12) {
+                            SwiftUI.Label(AppTab.search.settingsTitle, systemImage: AppTab.search.systemImage)
+                            Spacer(minLength: 8)
+                            Text("右侧独立搜索").font(.caption).foregroundStyle(.secondary)
+                        }.accessibilityIdentifier("settings.rootTabs.row.search")
+                    } else {
+                        Toggle(isOn: visibilityBinding(.search)) {
+                            SwiftUI.Label(AppTab.search.settingsTitle, systemImage: AppTab.search.systemImage)
+                        }.accessibilityIdentifier("settings.rootTabs.search")
+                    }
+                }
+            } header: {
+                MineSettingsSectionHeader(
+                    "已显示（\(visibleTabs.count)/\(AppTab.maxVisibleTabCount)）",
+                    info: "底部 TabBar 最多显示 \(AppTab.maxVisibleTabCount) 个页面。首页固定在首位；点右上角「编辑」可拖动调整中间页面的顺序；搜索开启时固定在右侧独立搜索位。"
+                )
+            }
+            if !hiddenTabs.isEmpty {
+                Section {
+                    ForEach(hiddenTabs) { tab in
+                        Toggle(isOn: visibilityBinding(tab)) {
+                            SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
+                        }.disabled(isAtTabLimit).accessibilityIdentifier("settings.rootTabs.\(tab.rawValue)")
+                    }
+                } header: {
+                    MineSettingsSectionHeader(
+                        "可添加的一级页面",
+                        info: isAtTabLimit
+                            ? "已达到底部 TabBar 最多 \(AppTab.maxVisibleTabCount) 个页面的上限，请先关闭上方任意页面后再开启新页面。"
+                            : "开启后会添加到下方 TabBar；未加入 TabBar 的账号收藏、消息、稍后再看与观看记录仍可从「我的」进入。"
+                    )
+                }
+            }
+            Section {
+                Button("恢复默认") { libraryStore.resetVisibleRootTabs() }
+                    .accessibilityIdentifier("settings.rootTabs.reset")
+            }
+        }.labelStyle(.titleAndIcon).mineSettingsFormChrome(tint: libraryStore.appTintColor)
+            .navigationHistoryTitle("底部 Tab 显示").toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    EditButton().disabled(reorderableVisibleTabs.count < 2)
+                        .accessibilityIdentifier("settings.rootTabs.edit")
+                }
+            }
+    }
+    private func visibilityBinding(_ tab: AppTab) -> Binding<Bool> {
+        Binding(get: { visibleTabs.contains(tab) }, set: { libraryStore.setRootTab(tab, isVisible: $0) })
     }
 }
 

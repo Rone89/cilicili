@@ -810,6 +810,66 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         defaults.set(["unknown"], forKey: "cc.bili.display.visibleRootTabs.v1")
         XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, AppTab.defaultVisibleTabs)
     }
+    @MainActor func testRootTabOptionalPagesRespectFiveTabLimitAndCustomOrder() {
+        let defaults = makeUserDefaults()
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.visibleRootTabs, [.home, .dynamic, .mine, .search])
+
+        store.setRootTab(.favorites, isVisible: true)
+        XCTAssertEqual(store.visibleRootTabs, [.home, .dynamic, .favorites, .mine, .search])
+
+        // At 5-tab maximum, enabling another optional page is rejected.
+        store.setRootTab(.messages, isVisible: true)
+        store.setRootTab(.watchLater, isVisible: true)
+        store.setRootTab(.history, isVisible: true)
+        XCTAssertEqual(store.visibleRootTabs, [.home, .dynamic, .favorites, .mine, .search])
+
+        // Replacing one tab and reordering middle tabs persists across reload.
+        store.setRootTab(.dynamic, isVisible: false)
+        store.setRootTab(.watchLater, isVisible: true)
+        XCTAssertEqual(store.visibleRootTabs, [.home, .favorites, .watchLater, .mine, .search])
+
+        store.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        XCTAssertEqual(store.visibleRootTabs, [.home, .mine, .favorites, .watchLater, .search])
+        XCTAssertEqual(
+            LibraryStore(userDefaults: defaults).visibleRootTabs,
+            [.home, .mine, .favorites, .watchLater, .search])
+
+        // Without search, up to 4 middle tabs (5 total) are allowed and a 6th is rejected.
+        store.setRootTab(.search, isVisible: false)
+        store.setRootTab(.history, isVisible: true)
+        XCTAssertEqual(store.visibleRootTabs, [.home, .mine, .favorites, .watchLater, .history])
+        store.setRootTab(.messages, isVisible: true)
+        XCTAssertEqual(store.visibleRootTabs, [.home, .mine, .favorites, .watchLater, .history])
+    }
+    @MainActor func testRootTabNormalizationCapsAtFiveHiddenMenuAndBackupRoundTrip() throws {
+        XCTAssertEqual(
+            AppTab.normalizedVisibleTabs([.home, .watchLater, .favorites, .messages, .history, .mine, .search]),
+            [.home, .watchLater, .favorites, .messages, .search])
+        XCTAssertEqual(
+            AppTab.normalizedVisibleTabs([.watchLater, .favorites, .messages, .history, .mine, .dynamic]),
+            [.home, .watchLater, .favorites, .messages, .history])
+        XCTAssertEqual(AppTab.hiddenDefaultRootPages(visibleTabs: AppTab.defaultVisibleTabs), [])
+        XCTAssertEqual(
+            AppTab.hiddenDefaultRootPages(visibleTabs: [.home, .favorites, .messages, .watchLater, .history]),
+            [.dynamic, .mine, .search])
+
+        let sourceDefaults = makeUserDefaults()
+        let sourceStore = LibraryStore(userDefaults: sourceDefaults)
+        sourceStore.setRootTab(.dynamic, isVisible: false)
+        sourceStore.setRootTab(.mine, isVisible: false)
+        sourceStore.setRootTab(.favorites, isVisible: true)
+        sourceStore.setRootTab(.messages, isVisible: true)
+        sourceStore.setRootTab(.watchLater, isVisible: true)
+        sourceStore.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        let expected: [AppTab] = [.home, .watchLater, .favorites, .messages, .search]
+        XCTAssertEqual(sourceStore.visibleRootTabs, expected)
+
+        let data = try SettingsBackupService.encodeJSON(SettingsBackupService.exportArchive(from: sourceDefaults))
+        let targetDefaults = makeUserDefaults()
+        try SettingsBackupService.importArchive(try SettingsBackupService.decodeJSON(data), into: targetDefaults)
+        XCTAssertEqual(LibraryStore(userDefaults: targetDefaults).visibleRootTabs, expected)
+    }
     @MainActor func testDolbyVisionQualityUsesAutomaticCodecNegotiation() {
         XCTAssertTrue(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 125))
         XCTAssertTrue(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 126))

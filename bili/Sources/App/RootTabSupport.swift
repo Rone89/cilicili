@@ -4,32 +4,71 @@ import SwiftUI
 import UIKit
 
 enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
-    case home, dynamic, live, mine, search
+    case home, dynamic, favorites, messages, watchLater, history, live, mine, search
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: "首页"
         case .dynamic: "动态"
+        case .favorites: "收藏"
+        case .messages: "消息"
+        case .watchLater: "稍后再看"
+        case .history: "历史"
         case .live: "直播"
         case .mine: "我的"
         case .search: "搜索"
+        }
+    }
+    var settingsTitle: String {
+        switch self {
+        case .favorites: "账号收藏"
+        case .history: "观看记录"
+        default: title
         }
     }
     var systemImage: String {
         switch self {
         case .home: "house"
         case .dynamic: "sparkles"
+        case .favorites: "star"
+        case .messages: "bell"
+        case .watchLater: "clock.badge.checkmark"
+        case .history: "clock.arrow.circlepath"
         case .live: "play.tv"
         case .mine: "person.crop.circle"
         case .search: "magnifyingglass"
         }
     }
+    static let maxVisibleTabCount = 5
     var canHideFromRootTabBar: Bool { self != .home && participatesInRootTabVisibilitySettings }
+    var canReorderInRootTabBar: Bool { self != .home && self != .search && participatesInRootTabVisibilitySettings }
     var participatesInRootTabVisibilitySettings: Bool { self != .live }
     static let defaultVisibleTabs: [AppTab] = [.home, .dynamic, .mine, .search]
+    static let configurableTabs: [AppTab] = [
+        .home, .dynamic, .favorites, .messages, .watchLater, .history, .mine, .search,
+    ]
+    static func hiddenDefaultRootPages(visibleTabs: [AppTab]) -> [AppTab] {
+        defaultVisibleTabs.filter { $0.canHideFromRootTabBar && !visibleTabs.contains($0) }
+    }
     static func normalizedVisibleTabs(_ tabs: [AppTab]) -> [AppTab] {
-        let visible = Set(tabs)
-        return tabs.isEmpty ? defaultVisibleTabs : defaultVisibleTabs.filter { $0 == .home || visible.contains($0) }
+        let filtered = tabs.filter(\.participatesInRootTabVisibilitySettings)
+        guard !filtered.isEmpty else { return defaultVisibleTabs }
+        var middle: [AppTab] = []
+        var seenMiddle: Set<AppTab> = []
+        var includesSearch = false
+        for tab in filtered {
+            if tab == .home { continue }
+            if tab == .search {
+                includesSearch = true
+                continue
+            }
+            if seenMiddle.insert(tab).inserted { middle.append(tab) }
+        }
+        let maxMiddleCount = max(0, maxVisibleTabCount - 1 - (includesSearch ? 1 : 0))
+        var result: [AppTab] = [.home]
+        result.append(contentsOf: middle.prefix(maxMiddleCount))
+        if includesSearch { result.append(.search) }
+        return result
     }
 }
 
@@ -217,6 +256,7 @@ struct RootMineNavigationDestination: View {
     private var managesOwnBottomBar: Bool { route == .history || route == .favorites || route == .watchLater }
     var body: some View {
         Group { if route.isSettingsRoute { destinationContent.labelStyle(.titleOnly) } else { destinationContent } }
+            .environment(\.isRootTabContent, false)
             .toolbarVisibility(.visible, for: .navigationBar).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .bottomBarBackButton(isEnabled: !managesOwnBottomBar)
@@ -313,9 +353,14 @@ private struct DuoInnerFullscreenDestinationWrapper<Content: View>: View {
 }
 
 enum RootTab: String, Hashable {
-    case home, search, dynamic, live, mine
+    case home, search, dynamic, favorites, messages, watchLater, history, live, mine
     init?(argumentValue: String) {
-        guard let tab = RootTab(rawValue: argumentValue.lowercased()) else { return nil }
+        let normalized = argumentValue.lowercased()
+        if normalized == "watchlater" {
+            self = .watchLater
+            return
+        }
+        guard let tab = RootTab(rawValue: normalized) else { return nil }
         self = tab
     }
     var appTab: AppTab {
@@ -323,6 +368,10 @@ enum RootTab: String, Hashable {
         case .home: .home
         case .search: .search
         case .dynamic: .dynamic
+        case .favorites: .favorites
+        case .messages: .messages
+        case .watchLater: .watchLater
+        case .history: .history
         case .live: .live
         case .mine: .mine
         }
@@ -382,7 +431,7 @@ extension RootTabView {
     }
     var isShowingHiddenRootPage: Bool { openedHiddenRootPage && !displayedRootTabs.contains(selectedTab) }
     var hiddenRootPages: [AppTab] {
-        AppTab.defaultVisibleTabs.filter { $0.canHideFromRootTabBar && !visibleRootTabs.contains($0) }
+        AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs)
     }
     var visibleRootTabs: [AppTab] { runtimeSettings.visibleRootTabs }
     var displayedRootTabs: [AppTab] {

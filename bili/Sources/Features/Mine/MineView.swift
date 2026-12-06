@@ -115,7 +115,9 @@ private enum LoginSheet: Identifiable, Hashable {
 @MainActor final class MineViewModelHolder: ObservableObject {
     @Published var viewModel: MineViewModel?
     @Published var accountMessageViewModel: AccountMessageCenterViewModel?
+    @Published private(set) var totalUnreadMessageCount = 0
     private var cancellable: AnyCancellable?
+    private var messageUnreadCancellable: AnyCancellable?
     private var lastSnapshot: MineRenderSnapshot?
     func configure(api: BiliAPIClient, sessionStore: SessionStore, accountMessageService: AccountMessageService) {
         if viewModel == nil {
@@ -133,8 +135,15 @@ private enum LoginSheet: Identifiable, Hashable {
             }
         }
         if accountMessageViewModel == nil {
-            accountMessageViewModel = AccountMessageCenterViewModel(
+            let messageViewModel = AccountMessageCenterViewModel(
                 service: accountMessageService, sessionStore: sessionStore)
+            accountMessageViewModel = messageViewModel
+            totalUnreadMessageCount = messageViewModel.unreadSummary.total + messageViewModel.privateMessageUnreadCount
+            messageUnreadCancellable = Publishers.CombineLatest(
+                messageViewModel.$unreadSummary, messageViewModel.$privateMessageUnreadCount
+            ).map { $0.total + $1 }.removeDuplicates().sink { [weak self] count in
+                self?.totalUnreadMessageCount = count
+            }
         }
     }
 }

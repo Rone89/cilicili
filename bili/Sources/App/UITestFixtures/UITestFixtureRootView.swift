@@ -1046,6 +1046,10 @@ struct UITestFixtureRootView: View {
                 DynamicFeedScrollContent(
                     api: api, viewModel: dynamic, isLoggedIn: true, contentWidth: 360, horizontalInset: 20,
                     layoutMode: FixtureSupport.hasArg("--test-dynamic-waterfall") ? .waterfall : .uniformGrid)
+            case .favorites: AccountLibraryListPage(kind: .favorites, viewModel: mine)
+            case .messages: AccountMessageCenterView(viewModel: messages)
+            case .watchLater: AccountLibraryListPage(kind: .watchLater, viewModel: mine)
+            case .history: AccountLibraryListPage(kind: .history, viewModel: mine)
             case .live: LiveFeedView(viewModel: live)
             case .search:
                 SearchContentView(viewModel: search, showsHotSearches: false, accessoryStore: searchAccessory)
@@ -1730,7 +1734,7 @@ private struct UITestDynamicDetailFixtureView: View {
     }
     @ViewBuilder private func rootTabContent(for tab: AppTab) -> some View {
         switch tab {
-        case .home, .live, .mine: Color.clear
+        case .home, .favorites, .messages, .watchLater, .history, .live, .mine: Color.clear
         case .dynamic: dynamicFeed
         case .search:
             ScrollView {

@@ -7512,3 +7512,14 @@
   - 通过 GitHub Git Data API 将上述 4 个文件以单次原子提交推送至远端 `Rone89/cilicili` `main` 分支（提交 `c6e6de35b71ddc8fdded8cc78a14588b40fd7841`，含 `[skip ci]`），未触碰本地 `/Users/rayc/Desktop/ccswift`，未推送 `refactor/code-slim-40`，未改动项目版本号或执行 Xcode 编译。
   - 线上核验 `SUPPORT.md` 与本地字节完全一致，`assets/wechat-support.jpg` 大小（`83845` 字节）与 SHA 一致。
 - **待确认**：可按需在 GitHub 网页或手机端预览 `SUPPORT.md` 双码渲染效果。
+
+### 本轮更新（2026-12-06：扩展底部一级 Tab 可选项、5 个上限与拖拽排序，Build 480）
+- **已实现改动**（Build `2.0.1 (480)`，`RootTabSupport.swift`、`RootTabView.swift`、`LibraryStore.swift`、`HomeView.swift`、`MineView.swift`、`AccountLibraryManagement.swift`、`AccountMessageCenterView.swift`、`MineSettingsViews.swift`、`UITestFixtureRootView.swift`、`PlayerFormalPlaybackConfigurationTests.swift`、`RootTabScrollUITests.swift`、`bili.xcodeproj/project.pbxproj`）：
+  - **新增 4 个可选一级页面**：在 `AppTab` 中新增 `favorites`（收藏 / 账号收藏）、`messages`（消息，带原生未读数角标）、`watchLater`（稍后再看）、`history`（历史 / 观看记录）；默认显示保持原 4 个 Tab（`首页、动态、我的、搜索`），严格限制底部 TabBar 最多显示 `5` 个页面（含右侧独立搜索位）。
+  - **独立设置页与拖拽排序**：将「我的 → 外观与显示 → 底部 Tab 显示」升级为独立 `RootTabSettingsView`，展示 `已显示（N/5）` 与 `可添加的一级页面`，首页固定首位、搜索开启时保持右侧独立搜索位，点右上角「编辑」可拖拽调整中间 Tab 顺序；满 5 个时禁用新增开关并提示，支持设置备份导入/导出。
+  - **首页隐藏菜单保持简洁**：`AppTab.hiddenDefaultRootPages(visibleTabs:)` 仅在首页右上角菜单中列出被隐藏的默认一级页（动态 / 我的 / 搜索），未加入 TabBar 的新增页面仍从「我的」进入。
+  - **根页面视觉与导航适配**：收藏、稍后再看、观看记录与消息中心接入各自独立 `NavigationPath`；在根 Tab 模式下使用统一根浮动大标题与二次点击回顶，隐藏二级页自带底部返回栏（稍后再看多选管理移至顶部导航栏），并将收藏夹详情与消息子页切换为值路由（`FavoriteFolderRoute`、`AccountMessageCenterRoute`），使 `NativeRootTabBarTransitionSource` 正常隐藏与恢复底部 TabBar，同时保持原二级入口及 UI 测试夹具兼容。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器，共享 `Xcode-27` 缓存，Build `480`）：
+  - 单元测试 30/30 全部通过（`** TEST SUCCEEDED **`）：`PlayerFormalPlaybackConfigurationTests` 底部 Tab 相关 5/5（含新增 5 个上限、拖拽排序持久化、隐藏默认页过滤与设置备份导入导出）、`RootTabBarVisibilityTests`、`FormalStartupFeatureTests`、`SettingsBackupTests`。
+  - UI 回归测试 2/2 全部通过（`** TEST EXECUTE SUCCEEDED **`）：`RootTabScrollUITests.testEnablingTabFromStandaloneHomePreservesSettingsScroll` 与 `testHiddenMineSwitchKeepsVisibleTabsAndHomeButtonStillReturns`。
+- **待真机确认**：Build `480` 尚未编译安装到真机；待推真机实测 5 个 Tab 视觉间距、拖拽重排后底栏即时生效、消息 Tab 未读红点、以及从收藏/消息根 Tab 进入二级页再返回时的底栏过渡动画。

@@ -15,6 +15,13 @@ enum AccountLibraryKind: Hashable, Identifiable {
         }
     }
     var title: String { meta.title }
+    var accessibilityKey: String {
+        switch self {
+        case .history: "history"
+        case .favorites: "favorites"
+        case .watchLater: "watchLater"
+        }
+    }
     var systemImage: String { meta.icon }
     var timestampTitle: String { meta.timestamp }
     var emptyTitle: String { meta.empty }
@@ -475,6 +482,23 @@ struct AccountLibraryManagedVideoRow: View {
     }
 }
 
+struct FavoriteFolderRoute: Hashable { let folder: FavoriteFolder }
+
+private struct AccountLibraryTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+
+private struct AccountLibraryNavigationChromeModifier: ViewModifier {
+    let isRootTabContent: Bool
+    func body(content: Content) -> some View {
+        if isRootTabContent {
+            content.navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbarVisibility(.visible, for: .navigationBar)
+        } else {
+            content.hiddenInlineNavigationTitle()
+        }
+    }
+}
+
 struct AccountLibraryVideoManagementModifier: ViewModifier {
     @ObservedObject var controller: AccountLibraryManagementController
     let enabled: Bool
@@ -484,49 +508,12 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
     @Binding var selection: Set<String>
     @Binding var editMode: EditMode
     let reload: () async -> Void
+    var isRootTab = false
     @State private var confirmsRemoval = false
     @State private var transferAction: LibraryVideoManagementAction?
     func body(content: Content) -> some View {
         let candidateFolders = folders.filter { $0.id != source?.id }
-        content.environment(\.editMode, $editMode).nativeBottomScrollEdgeBlur().nativeBottomScrollEdgeBlurVisibility(
-            isHidden: false
-        ).bottomBarBackButton(showsToolbar: false).toolbar {
-            ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
-            if enabled && editMode.isEditing {
-                ToolbarSpacer(.fixed, placement: .bottomBar)
-            } else {
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-            }
-            if enabled {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if controller.isBusy {
-                        ProgressView()
-                    } else {
-                        Button(editMode.isEditing ? "完成" : "选择") { editMode = editMode.isEditing ? .inactive : .active }
-                            .disabled(entries.isEmpty).accessibilityIdentifier("library.manage.select")
-                    }
-                }
-                if editMode.isEditing {
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button(selection.count == selectableIDs.count ? "取消全选" : "全选") {
-                            selection = selection.count == selectableIDs.count ? [] : selectableIDs
-                        }.accessibilityIdentifier("library.manage.selectAll")
-                        Spacer()
-                        if source != nil {
-                            Button("复制", systemImage: "doc.on.doc") { transferAction = .copy(0) }.disabled(
-                                selection.isEmpty
-                            ).accessibilityIdentifier("library.manage.copy")
-                            Button("移动", systemImage: "folder") { transferAction = .move(0) }.disabled(
-                                selection.isEmpty
-                            ).accessibilityIdentifier("library.manage.move")
-                        }
-                        Button("移除", systemImage: "trash", role: .destructive) { confirmsRemoval = true }.disabled(
-                            selection.isEmpty
-                        ).accessibilityIdentifier("library.manage.remove")
-                    }
-                }
-            }
-        }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar).disabled(controller.isBusy).overlay {
+        managedBase(content).disabled(controller.isBusy).overlay {
             if enabled, let progress = controller.batchProgress {
                 VStack(spacing: 12) {
                     Text(progress.stage).font(.headline).accessibilityIdentifier("library.manage.progress.stage")
@@ -589,6 +576,75 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
             selection = []
         }
     }
+    @ViewBuilder private func managedBase(_ content: Content) -> some View {
+        if isRootTab {
+            content.environment(\.editMode, $editMode).toolbar {
+                if enabled {
+                    if editMode.isEditing {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button(selection.count == selectableIDs.count ? "取消全选" : "全选") {
+                                selection = selection.count == selectableIDs.count ? [] : selectableIDs
+                            }.accessibilityIdentifier("library.manage.selectAll")
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("移除", systemImage: "trash", role: .destructive) { confirmsRemoval = true }
+                                .disabled(selection.isEmpty).accessibilityIdentifier("library.manage.remove")
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if controller.isBusy {
+                            ProgressView()
+                        } else {
+                            Button(editMode.isEditing ? "完成" : "选择") {
+                                editMode = editMode.isEditing ? .inactive : .active
+                            }.disabled(entries.isEmpty).accessibilityIdentifier("library.manage.select")
+                        }
+                    }
+                }
+            }
+        } else {
+            content.environment(\.editMode, $editMode).nativeBottomScrollEdgeBlur().nativeBottomScrollEdgeBlurVisibility(
+                isHidden: false
+            ).bottomBarBackButton(showsToolbar: false).toolbar {
+                ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
+                if enabled && editMode.isEditing {
+                    ToolbarSpacer(.fixed, placement: .bottomBar)
+                } else {
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                }
+                if enabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if controller.isBusy {
+                            ProgressView()
+                        } else {
+                            Button(editMode.isEditing ? "完成" : "选择") {
+                                editMode = editMode.isEditing ? .inactive : .active
+                            }.disabled(entries.isEmpty).accessibilityIdentifier("library.manage.select")
+                        }
+                    }
+                    if editMode.isEditing {
+                        ToolbarItemGroup(placement: .bottomBar) {
+                            Button(selection.count == selectableIDs.count ? "取消全选" : "全选") {
+                                selection = selection.count == selectableIDs.count ? [] : selectableIDs
+                            }.accessibilityIdentifier("library.manage.selectAll")
+                            Spacer()
+                            if source != nil {
+                                Button("复制", systemImage: "doc.on.doc") { transferAction = .copy(0) }.disabled(
+                                    selection.isEmpty
+                                ).accessibilityIdentifier("library.manage.copy")
+                                Button("移动", systemImage: "folder") { transferAction = .move(0) }.disabled(
+                                    selection.isEmpty
+                                ).accessibilityIdentifier("library.manage.move")
+                            }
+                            Button("移除", systemImage: "trash", role: .destructive) { confirmsRemoval = true }.disabled(
+                                selection.isEmpty
+                            ).accessibilityIdentifier("library.manage.remove")
+                        }
+                    }
+                }
+            }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar)
+        }
+    }
     private var selectableIDs: Set<String> { Set(entries.filter { ($0.aid ?? 0) > 0 }.map(\.id)) }
     private func clearSelectionState() {
         selection = []
@@ -610,6 +666,8 @@ struct AccountLibraryListPage: View {
     @ObservedObject var viewModel: MineViewModel
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(\.isRootTabContent) private var isRootTabContent
+    @StateObject private var titleState = FeedChromeTitleState()
     @State private var selectedIDs = Set<String>()
     @State private var editMode: EditMode = .inactive
     @State private var confirmsClear = false
@@ -671,15 +729,33 @@ struct AccountLibraryListPage: View {
         }.modifier(
             AccountLibraryVideoManagementModifier(
                 controller: viewModel.libraryManagement, enabled: managementEnabled, entries: visibleItems, source: nil,
-                folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode, reload: reload)
+                folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode, reload: reload,
+                isRootTab: isRootTabContent)
         ).modifier(
             FavoriteFolderManagementModifier(
                 viewModel: viewModel, controller: viewModel.libraryManagement,
                 enabled: kind == .favorites && sessionStore.isLoggedIn)
         ).onChange(of: searchText) { _, _ in selectedIDs = [] }.onChange(of: sortOrder) { _, _ in selectedIDs = [] }
-            .onChange(of: viewingFilter) { _, _ in selectedIDs = [] }.nativeTopScrollEdgeEffect()
+            .onChange(of: viewingFilter) { _, _ in selectedIDs = [] }
+            .contentMargins(.top, isRootTabContent ? 0 : nil, for: .scrollContent)
+            .formScrollsToTopOnRootTabReselection()
+            .onScrollGeometryChange(for: AccountLibraryTitleScrollSample.self) { geometry in
+                AccountLibraryTitleScrollSample(
+                    sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
+            } action: { _, sample in
+                if isRootTabContent {
+                    titleState.update(
+                        scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
+                }
+            }
+            .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: !isRootTabContent)
             .scrollDismissesKeyboard(.interactively).standardPageHorizontalContentMargins()
-            .hiddenInlineNavigationTitle().confirmationDialog(
+            .rootFloatingFeedTitle(
+                kind.title, state: titleState, accessibilityID: "library.\(kind.accessibilityKey).title",
+                isEnabled: isRootTabContent
+            )
+            .modifier(AccountLibraryNavigationChromeModifier(isRootTabContent: isRootTabContent))
+            .confirmationDialog(
                 "清空稍后再看？", isPresented: $confirmsClear, titleVisibility: .visible
             ) {
                 Button("清空全部", role: .destructive) {
@@ -945,6 +1021,7 @@ struct FavoriteFolderContentPage: View {
 struct FavoriteFolderManagementContent: View {
     @ObservedObject var viewModel: MineViewModel
     @ObservedObject var controller: AccountLibraryManagementController
+    @Environment(\.isRootTabContent) private var isRootTabContent
     @Environment(\.favoriteFolderManagementActions) private var actions
     private var accountMID: Int? { controller.api.requestSnapshot(purpose: .interaction).currentUserMID }
     var body: some View {
@@ -952,10 +1029,18 @@ struct FavoriteFolderManagementContent: View {
             if viewModel.favoriteFolders.isEmpty { LibraryEmptyRow(title: "还没有收藏夹", systemImage: "folder") }
             ForEach(viewModel.favoriteFolders) { folder in
                 let editable = folder.canManage(accountMID: accountMID) && !folder.isDefaultFolder
-                NavigationLink {
-                    FavoriteFolderContentPage(folder: folder, viewModel: viewModel)
-                } label: {
-                    FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
+                Group {
+                    if isRootTabContent {
+                        NavigationLink(value: FavoriteFolderRoute(folder: folder)) {
+                            FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
+                        }
+                    } else {
+                        NavigationLink {
+                            FavoriteFolderContentPage(folder: folder, viewModel: viewModel)
+                        } label: {
+                            FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
+                        }
+                    }
                 }.contextMenu {
                     if editable {
                         Button("编辑收藏夹", systemImage: "pencil") { actions?.edit(folder) }

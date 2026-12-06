@@ -1,48 +1,84 @@
 import SwiftUI
 import UIKit
 
+enum AccountMessageCenterRoute: Hashable {
+    case privateMessages
+    case inbox
+    case category(AccountMessageCategory)
+    case followers
+    var navigationTitle: String {
+        switch self {
+        case .privateMessages: "私信"
+        case .inbox: "全部通知"
+        case .category(let category): category.title
+        case .followers: "新增粉丝"
+        }
+    }
+    @ViewBuilder @MainActor func destinationView(viewModel: AccountMessageCenterViewModel) -> some View {
+        switch self {
+        case .privateMessages: AccountPrivateMessageSessionsView(viewModel: viewModel).bottomBarBackButton()
+        case .inbox: AccountMessageInboxView(viewModel: viewModel).bottomBarBackButton()
+        case .category(let category): AccountMessageFeedView(category: category, viewModel: viewModel).bottomBarBackButton()
+        case .followers: AccountMessageFollowersView(viewModel: viewModel).bottomBarBackButton()
+        }
+    }
+}
+
+private struct AccountMessageTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+
 struct AccountMessageCenterView: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(\.isRootTabContent) private var isRootTabContent
+    @StateObject private var titleState = FeedChromeTitleState()
     @State private var showsDiagnostics = false
     var body: some View {
         List {
             if sessionStore.isLoggedIn {
                 Section {
-                    NavigationLink {
-                        AccountPrivateMessageSessionsView(viewModel: viewModel).bottomBarBackButton()
-                    } label: {
+                    messageDestinationLink(.privateMessages) {
                         AccountMessageCategoryRow(
                             title: "私信", systemImage: "bubble.left.and.bubble.right",
                             unreadText: viewModel.privateMessageUnreadBadgeText)
                     }
-                    NavigationLink {
-                        AccountMessageInboxView(viewModel: viewModel).bottomBarBackButton()
-                    } label: {
+                    messageDestinationLink(.inbox) {
                         AccountMessageCategoryRow(
                             title: "全部通知", systemImage: "tray.full", unreadText: viewModel.unreadSummary.badgeText())
                     }
                     ForEach(AccountMessageCategory.allCases) { category in
-                        NavigationLink {
-                            AccountMessageFeedView(category: category, viewModel: viewModel).bottomBarBackButton()
-                        } label: {
+                        messageDestinationLink(.category(category)) {
                             AccountMessageCategoryRow(
                                 title: category.title, systemImage: category.systemImage,
                                 unreadText: viewModel.unreadBadgeText(for: category))
                         }
                     }
-                    NavigationLink {
-                        AccountMessageFollowersView(viewModel: viewModel).bottomBarBackButton()
-                    } label: {
+                    messageDestinationLink(.followers) {
                         AccountMessageCategoryRow(title: "新增粉丝", systemImage: "person.badge.plus", unreadText: nil)
                     }
                 }
             } else {
                 Section { LibraryEmptyRow(title: "登录后可查看账号消息", systemImage: "person.crop.circle") }
             }
-        }.navigationTitle("通知").toolbarTitleDisplayMode(.inline).standardPageHorizontalContentMargins()
-            .toolbarBackground(.hidden, for: .navigationBar).nativeTopScrollEdgeEffect().toolbar {
+        }.navigationTitle(isRootTabContent ? "" : "通知").toolbarTitleDisplayMode(.inline)
+            .contentMargins(.top, isRootTabContent ? 0 : nil, for: .scrollContent)
+            .standardPageHorizontalContentMargins().formScrollsToTopOnRootTabReselection()
+            .onScrollGeometryChange(for: AccountMessageTitleScrollSample.self) { geometry in
+                AccountMessageTitleScrollSample(
+                    sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
+            } action: { _, sample in
+                if isRootTabContent {
+                    titleState.update(
+                        scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
+                }
+            }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarVisibility(.visible, for: .navigationBar)
+            .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: !isRootTabContent)
+            .rootFloatingFeedTitle(
+                AppTab.messages.title, state: titleState, accessibilityID: "messages.feed.title",
+                isEnabled: isRootTabContent
+            ).toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         Task { await viewModel.markAllNotificationsRead() }
@@ -71,6 +107,15 @@ struct AccountMessageCenterView: View {
             }.refreshable { await viewModel.refreshUnread(force: true) }.sheet(isPresented: $showsDiagnostics) {
                 AccountMessageDiagnosticsView(store: viewModel.diagnosticsStore).softTopScrollEdgeContainer()
             }.accountMessageActionAlert(viewModel: viewModel)
+    }
+    @ViewBuilder private func messageDestinationLink<Label: View>(
+        _ route: AccountMessageCenterRoute, @ViewBuilder label: () -> Label
+    ) -> some View {
+        if isRootTabContent {
+            NavigationLink(value: route, label: label)
+        } else {
+            NavigationLink { route.destinationView(viewModel: viewModel) } label: { label() }
+        }
     }
 }
 

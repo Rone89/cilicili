@@ -30,6 +30,10 @@ struct RootTabView: View {
     @State var homeNavigationPath = NavigationPath()
     @State var searchNavigationPath = NavigationPath()
     @State var dynamicNavigationPath = NavigationPath()
+    @State var favoritesNavigationPath = NavigationPath()
+    @State var messagesNavigationPath = NavigationPath()
+    @State var watchLaterNavigationPath = NavigationPath()
+    @State var historyNavigationPath = NavigationPath()
     @State var liveNavigationPath = NavigationPath()
     @State var mineNavigationPath = NavigationPath()
     @State var rootSearchQueryBuffer = ""
@@ -236,8 +240,13 @@ struct RootTabView: View {
                 rootTabSlot(.home)
             } else {
                 TabView(selection: tabSelection) {
-                    ForEach([AppTab.home, .dynamic, .live, .mine].filter(displayedRootTabs.contains)) { tab in
-                        Tab(tab.title, systemImage: tab.systemImage, value: tab) { rootTabSlot(tab) }
+                    ForEach(displayedRootTabs.filter { $0 != .search }) { tab in
+                        if tab == .messages {
+                            Tab(tab.title, systemImage: tab.systemImage, value: tab) { rootTabSlot(tab) }.badge(
+                                dependencies.sessionStore.isLoggedIn ? mineViewModelHolder.totalUnreadMessageCount : 0)
+                        } else {
+                            Tab(tab.title, systemImage: tab.systemImage, value: tab) { rootTabSlot(tab) }
+                        }
                     }
                     if displayedRootTabs.contains(.search) {
                         Tab(value: AppTab.search, role: .search) {
@@ -270,6 +279,30 @@ struct RootTabView: View {
             ).toolbarColorScheme(
                 navigationBarColorScheme, for: .navigationBar
             ).navigationHistoryTitle(route.navigationDisplayTitle)
+        }.navigationDestination(for: FavoriteFolderRoute.self) { route in
+            Group {
+                if let viewModel = mineViewModelHolder.viewModel {
+                    FavoriteFolderContentPage(folder: route.folder, viewModel: viewModel)
+                } else {
+                    ProgressView().bottomBarBackButton()
+                }
+            }.environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
+                isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+                persistentOverlaysHidden: isDuoInnerFullscreenActive
+            ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
+                route.folder.displayTitle)
+        }.navigationDestination(for: AccountMessageCenterRoute.self) { route in
+            Group {
+                if let viewModel = mineViewModelHolder.accountMessageViewModel {
+                    route.destinationView(viewModel: viewModel)
+                } else {
+                    ProgressView().bottomBarBackButton()
+                }
+            }.environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
+                isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+                persistentOverlaysHidden: isDuoInnerFullscreenActive
+            ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
+                route.navigationTitle)
         }.videoDestinations(
             usesTransparentNavigationBar: usesTransparentPlaybackNavigationBar,
             navigationBarColorScheme: navigationBarColorScheme
@@ -285,7 +318,7 @@ struct RootTabView: View {
             : (isDuoFoldedCoverActive ? rootSettings.duoOuterBarAxis.disablesVerticalBar : false)
         let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         let usesTransparentPlaybackNavigationBar =
-            [.home, .mine, .search, .live].contains(tab)
+            [.home, .mine, .search, .live, .favorites, .messages, .watchLater, .history].contains(tab)
             || (tab == .dynamic && (rootSettings.visibleDynamicFeedKinds.count > 1 || showsPageSwitcher))
         let navigationBarColorScheme =
             rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
@@ -409,6 +442,10 @@ struct RootTabView: View {
                     }
             }
         case .dynamic: DynamicView()
+        case .favorites: rootAccountLibraryTabContent(kind: .favorites)
+        case .messages: rootAccountMessagesTabContent()
+        case .watchLater: rootAccountLibraryTabContent(kind: .watchLater)
+        case .history: rootAccountLibraryTabContent(kind: .history)
         case .live: LiveView()
         case .mine:
             MineView(
@@ -420,6 +457,28 @@ struct RootTabView: View {
                 searchText: rootSearchQueryBinding, isSearchFocused: $isRootSearchFocused,
                 activationRequestID: rootSearchActivationRequestID,
                 usesTabBarSearchIntegration: displayedRootTabs.contains(.search), onSubmit: submitRootSearch)
+        }
+    }
+    @ViewBuilder private func rootAccountLibraryTabContent(kind: AccountLibraryKind) -> some View {
+        if let viewModel = mineViewModelHolder.viewModel {
+            AccountLibraryListPage(kind: kind, viewModel: viewModel)
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).task {
+                mineViewModelHolder.configure(
+                    api: dependencies.api, sessionStore: dependencies.sessionStore,
+                    accountMessageService: dependencies.accountMessageService)
+            }
+        }
+    }
+    @ViewBuilder private func rootAccountMessagesTabContent() -> some View {
+        if let viewModel = mineViewModelHolder.accountMessageViewModel {
+            AccountMessageCenterView(viewModel: viewModel)
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).task {
+                mineViewModelHolder.configure(
+                    api: dependencies.api, sessionStore: dependencies.sessionStore,
+                    accountMessageService: dependencies.accountMessageService)
+            }
         }
     }
     private func cancelMediaWarmupsIfEnvironmentConstrained() {
@@ -463,6 +522,10 @@ struct RootTabView: View {
         case .home: $homeNavigationPath
         case .search: $searchNavigationPath
         case .dynamic: $dynamicNavigationPath
+        case .favorites: $favoritesNavigationPath
+        case .messages: $messagesNavigationPath
+        case .watchLater: $watchLaterNavigationPath
+        case .history: $historyNavigationPath
         case .live: $liveNavigationPath
         case .mine: $mineNavigationPath
         }

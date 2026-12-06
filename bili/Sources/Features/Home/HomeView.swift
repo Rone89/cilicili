@@ -101,7 +101,7 @@ struct HomeView: View {
             ).toolbar {
                 HomeTopBar(
                     selection: showsLiveFeed ? .live : .feed(viewModel.mode), titleState: titleState,
-                    hiddenTabs: AppTab.allCases.filter { $0.canHideFromRootTabBar && !visibleRootTabs.contains($0) },
+                    hiddenTabs: AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs),
                     actions: topBarActions, liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,
                     usesDuoVerticalBar: usesDuoVerticalBar,
                     onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage)

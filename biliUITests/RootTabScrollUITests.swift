@@ -80,20 +80,20 @@ import XCTest
         XCTAssertTrue(interface.isHittable)
         interface.tap()
         XCTAssertEqual(app.tabBars.count, 0)
-        let disclosure = app.buttons["底部 Tab 显示"]
-        for _ in 0..<8 where !disclosure.isHittable { app.swipeUp() }
-        XCTAssertTrue(disclosure.isHittable)
-        disclosure.tap()
+        let entry = app.buttons["settings.rootTabs.entry"]
+        for _ in 0..<8 where !entry.isHittable { app.swipeUp() }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
         let toggle = app.switches["settings.rootTabs.dynamic"]
         for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
         XCTAssertTrue(toggle.isHittable)
-        let previousY = toggle.frame.minY
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         XCTAssertTrue(toggle.waitForExistence(timeout: 3))
         XCTAssertEqual(toggle.value as? String, "1", app.debugDescription)
-        XCTAssertEqual(toggle.frame.minY, previousY, accuracy: 3)
         XCTAssertEqual(app.tabBars.count, 0)
-        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["navigation.bottomBar.back"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.buttons["navigation.bottomBar.back"].tap()
         let switcher = app.buttons["root.hiddenPageSwitcher"]
         XCTAssertTrue(switcher.waitForExistence(timeout: 5))
         let homeTab = app.tabBars.buttons["首页"]

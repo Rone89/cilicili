@@ -1288,22 +1288,35 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         RefreshRateManager.shared.setForce120HzEnabled(isEnabled)
     }
     func setRootTab(_ tab: AppTab, isVisible: Bool) {
-        guard tab.canHideFromRootTabBar, isVisible || !visibleRootTabs.contains(tab) || visibleRootTabs.count > 1 else {
-            return
-        }
+        guard tab.canHideFromRootTabBar else { return }
         var tabs = visibleRootTabs
         if isVisible {
-            if !tabs.contains(tab) {
-                let defaultIndex = AppTab.defaultVisibleTabs.firstIndex(of: tab) ?? tabs.count
-                let insertionIndex = tabs.firstIndex {
-                    (AppTab.defaultVisibleTabs.firstIndex(of: $0) ?? .max) > defaultIndex
-                } ?? tabs.count
-                tabs.insert(tab, at: insertionIndex)
+            guard !tabs.contains(tab), tabs.count < AppTab.maxVisibleTabCount else { return }
+            if tab == .search {
+                tabs.append(.search)
+            } else {
+                let canonicalOrder = AppTab.configurableTabs
+                let targetIndex = canonicalOrder.firstIndex(of: tab) ?? canonicalOrder.count
+                let searchIndex = tabs.firstIndex(of: .search) ?? tabs.count
+                let predecessorIndex = tabs[..<searchIndex].lastIndex { existing in
+                    existing != .search && (canonicalOrder.firstIndex(of: existing) ?? .max) < targetIndex
+                }
+                let insertionIndex = min(searchIndex, (predecessorIndex ?? 0) + 1)
+                tabs.insert(tab, at: max(1, insertionIndex))
             }
         } else {
+            guard tabs.contains(tab), tabs.count > 1 else { return }
             tabs.removeAll { $0 == tab }
         }
         setVisibleRootTabs(tabs)
+    }
+    func moveReorderableRootTabs(fromOffsets: IndexSet, toOffset: Int) {
+        var middle = visibleRootTabs.filter(\.canReorderInRootTabBar)
+        middle.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        var updated: [AppTab] = [.home]
+        updated.append(contentsOf: middle)
+        if visibleRootTabs.contains(.search) { updated.append(.search) }
+        setVisibleRootTabs(updated)
     }
     func resetVisibleRootTabs() { setVisibleRootTabs(AppTab.defaultVisibleTabs) }
     private func setVisibleRootTabs(_ tabs: [AppTab]) {
