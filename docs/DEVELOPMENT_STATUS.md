@@ -7350,3 +7350,9 @@
     - `VideoDetailSurfaceHostTests` 4 项表面/旋转核心用例（`testProductionSurfaceAcrossTwentyGeometryCycles`、`testShellHostReconcilesShiftedAndInlineResidueBoundsInLandscapeFullscreen`、`testShellHostReconcilesSwappedFullscreenBoundsOnlyAfterTransition`、`testDirectSurfaceRebindAndIdempotentTeardown`）。
   - 另注：`VideoDetailSurfaceHostTests` 中其余 4 项与本轮改动无关的既有历史失败用例（`testPausedHeaderFadeCoverTracksSlidingPlayerBoundsAndResolvesLightPageColorScheme`、`testQualityTransitionFrameCoversRebindAndTracksGeometry`、`testQualityTransitionReleaseIgnoresStaleFirstFrameDuringRapidReplacement`、`testPortraitFullscreenConstrainsControlsAndDanmakuToCenteredNineSixteenArea`）保持基线现状。
 - **待真机确认**：真机 120fps 旋转缩放动画流畅度、下拉跟手退出手感（顶部热区/三区中区与左亮度右音量防误触）、物理横持进出全屏、竖屏视频原地缩放全屏、iPad/Duo 双栏原地放大全屏，以及全屏舞台激活期间弹窗与弹幕输入框表现。
+
+## 2026-12-06 真机编译签名安装（Build 460）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `a94686c0`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本 `2.0.1 (460)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **真机安装**：执行 `./scripts/install_device.sh` 编译 `Release-iphoneos` 通过（`** BUILD SUCCEEDED **`），重签校验通过（`2.0.1 (460)`，Bundle ID `app.bamboo2779.brussels691`，`SHA-256: 8591a6d9c664ba5123dd15447e9f59f3f082cecf54eddc4aec86428b8d65fb26`），已安装至真机 `00008160-001C311028434036` 并成功拉起应用。
+- **待真机交互验收**：请在真机上实测：1) 全屏按钮点击与物理横持旋转的 120fps 缩放+旋转无缝衔接与零黑屏闪断；2) 横屏/竖屏全屏下顶部 `88pt` 及中间 `1/3` 区域（开启三区手势时）下拉跟手退出，且左侧亮度/右侧音量调节无手势冲突；3) 竖屏视频原地放大全屏与退出回落；4) 全屏期间打开设置弹窗或弹幕输入框无模态阻塞。
