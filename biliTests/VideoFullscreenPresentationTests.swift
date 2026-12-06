@@ -188,6 +188,7 @@ import XCTest
         bridge.loadViewIfNeeded()
 
         XCTAssertEqual(bridge.supportedInterfaceOrientations, .portrait)
+        XCTAssertEqual(bridge.preferredStatusBarUpdateAnimation, .fade)
         XCTAssertEqual(bridge.preferredScreenEdgesDeferringSystemGestures, [])
 
         // Simulate physical rotation attempt to landscape: portrait video must refuse entering landscape fullscreen.
@@ -852,6 +853,71 @@ import XCTest
                 currentOrientation: .landscapeRight,
                 targetOrientation: .landscapeRight,
                 requiresPortraitExit: false
+            )
+        )
+    }
+
+    func testStatusBarBridgePreservesLightContentNavigationBarStyleAcrossFullscreenToggle() {
+        let controller = StatusBarStyleBridge.Controller(
+            style: .lightContent,
+            isHidden: false,
+            disablesVerticalBar: false,
+            hidesHomeIndicator: false
+        )
+        let nav = UINavigationController(rootViewController: controller)
+        nav.loadViewIfNeeded()
+        controller.loadViewIfNeeded()
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+
+        XCTAssertEqual(controller.preferredStatusBarUpdateAnimation, .fade)
+        XCTAssertEqual(nav.navigationBar.barStyle, .black)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .dark)
+
+        controller.update(
+            style: .lightContent,
+            isHidden: true,
+            disablesVerticalBar: true,
+            hidesHomeIndicator: true
+        )
+        XCTAssertEqual(nav.navigationBar.barStyle, .black)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .dark)
+
+        controller.update(
+            style: .lightContent,
+            isHidden: false,
+            disablesVerticalBar: false,
+            hidesHomeIndicator: false
+        )
+        XCTAssertEqual(nav.navigationBar.barStyle, .black)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .dark)
+
+        controller.update(
+            style: .default,
+            isHidden: false,
+            disablesVerticalBar: false,
+            hidesHomeIndicator: false
+        )
+        XCTAssertEqual(nav.navigationBar.barStyle, .default)
+    }
+
+    func testPlaybackDetailSystemChromePropagatesStatusBarPreferenceOnlyForDuoDisplays() {
+        XCTAssertFalse(
+            PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(
+                isDuoInnerDisplay: false,
+                isDuoFoldedCover: false
+            )
+        )
+        XCTAssertTrue(
+            PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(
+                isDuoInnerDisplay: true,
+                isDuoFoldedCover: false
+            )
+        )
+        XCTAssertTrue(
+            PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(
+                isDuoInnerDisplay: false,
+                isDuoFoldedCover: true
             )
         )
     }

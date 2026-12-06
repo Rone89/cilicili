@@ -1917,6 +1917,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private var didPrepareForDismantle = false
     private var didRegisterNavigationStopCompletion = false
     private var isImmersivePlayback = false
+    private var isInsideViewWillTransition = false
+    private var lastObservedStatusBarHidden: Bool?
     private var isStatusBarCoveredBySheet = false
     private var isPausedCollapsedToolbarVisible = false
     private var didAdjustNavigationHostTopSafeArea = false
@@ -2056,6 +2058,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override var preferredStatusBarStyle: UIStatusBarStyle {
         isStatusBarCoveredBySheet && !isImmersivePlayback ? .default : .lightContent
     }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     private func updateStatusBarCoveredBySheet(_ isCovered: Bool) {
         guard isStatusBarCoveredBySheet != isCovered else { return }
         isStatusBarCoveredBySheet = isCovered
@@ -2189,11 +2192,17 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
-        setNeedsStatusBarAppearanceUpdate()
+        guard !fullscreenStage.isTransitioning, !rotationCoordinator.isTransitioning else { return }
+        let currentHidden = prefersStatusBarHidden
+        if lastObservedStatusBarHidden != currentHidden {
+            lastObservedStatusBarHidden = currentHidden
+            setNeedsStatusBarAppearanceUpdate()
+        }
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isViewActive = true
+        lastObservedStatusBarHidden = prefersStatusBarHidden
         setNeedsStatusBarAppearanceUpdate()
         didRegisterNavigationStopCompletion = false
         contentController.viewModel.clearExitingVideoDetailRoute()
@@ -2415,11 +2424,17 @@ struct VideoRotationFrameReportFloatingWindow: View {
     {
         super.viewWillTransition(to: size, with: transitionCoordinator)
         if fullscreenStage.isActive {
+            let wasHidden = prefersStatusBarHidden
+            isInsideViewWillTransition = true
             fullscreenStage.handleViewWillTransition(to: size, with: transitionCoordinator)
+            isInsideViewWillTransition = false
+            let statusBarChanged = prefersStatusBarHidden != wasHidden
+            lastObservedStatusBarHidden = prefersStatusBarHidden
             transitionCoordinator.animate(alongsideTransition: { [weak self] _ in
-                self?.setNeedsStatusBarAppearanceUpdate()
-                self?.setNeedsUpdateOfHomeIndicatorAutoHidden()
-                self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                guard let self else { return }
+                if statusBarChanged { self.setNeedsStatusBarAppearanceUpdate() }
+                self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                self.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
             })
             return
         }
@@ -2444,15 +2459,21 @@ struct VideoRotationFrameReportFloatingWindow: View {
            let surfaceHost = contentController.contentModel.activeSurfaceHost
         {
             contentController.dismissPlayerMoreControls()
+            let wasHidden = prefersStatusBarHidden
+            isInsideViewWillTransition = true
             fullscreenStage.handlePhysicalRotationToLandscape(
                 surfaceHost: surfaceHost,
                 to: size,
                 with: transitionCoordinator
             )
+            isInsideViewWillTransition = false
+            let statusBarChanged = prefersStatusBarHidden != wasHidden
+            lastObservedStatusBarHidden = prefersStatusBarHidden
             transitionCoordinator.animate(alongsideTransition: { [weak self] _ in
-                self?.setNeedsStatusBarAppearanceUpdate()
-                self?.setNeedsUpdateOfHomeIndicatorAutoHidden()
-                self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                guard let self else { return }
+                if statusBarChanged { self.setNeedsStatusBarAppearanceUpdate() }
+                self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                self.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
             })
             return
         }
@@ -2475,7 +2496,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
         if toLandscape != rotationCoordinator.isLandscape {
             rotationCoordinator.beginSystemTransition(toLandscape: toLandscape)
         }
+        let wasHidden = prefersStatusBarHidden
+        isInsideViewWillTransition = true
         setImmersivePlayback(shouldUseImmersiveChrome(for: size, isLandscapeFullscreen: toLandscape))
+        isInsideViewWillTransition = false
+        let statusBarChanged = prefersStatusBarHidden != wasHidden
+        lastObservedStatusBarHidden = prefersStatusBarHidden
         if toLandscape != rotationCoordinator.isLandscape || rotationCoordinator.isTransitioning {
             contentController.beginSystemRotation(toLandscape: toLandscape)
             contentController.markRotationStarted(toLandscape: toLandscape)
@@ -2485,7 +2511,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         if toLandscape || rotationCoordinator.isInPlaceFullscreen { contentController.dismissPlayerMoreControls() }
         transitionCoordinator.animate(
             alongsideTransition: { [weak self] _ in
-                self?.setNeedsStatusBarAppearanceUpdate()
+                if statusBarChanged { self?.setNeedsStatusBarAppearanceUpdate() }
                 self?.setNeedsUpdateOfHomeIndicatorAutoHidden()
                 self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
                 self?.contentController.view.layoutIfNeeded()
@@ -2669,8 +2695,17 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private func setImmersivePlayback(_ active: Bool) {
         guard isImmersivePlayback != active else { return }
         isImmersivePlayback = active
+        lastObservedStatusBarHidden = prefersStatusBarHidden
         onSystemChromeVisibilityChange(active)
-        setNeedsStatusBarAppearanceUpdate()
+        if !isInsideViewWillTransition {
+            UIView.animate(
+                withDuration: active ? 0.12 : 0.18,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction]
+            ) {
+                self.setNeedsStatusBarAppearanceUpdate()
+            }
+        }
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }

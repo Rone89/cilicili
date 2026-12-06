@@ -7411,3 +7411,18 @@
 ### 本轮更新（2026-12-06：Build 468 真机安装并拉起）
 - **版本递增与签名安装**：将 `bili.xcodeproj/project.pbxproj` 全部 6 个 target 配置递增至 `2.0.1 (468)`，在工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40` 执行 `./scripts/install_device.sh` 完成 `Release-iphoneos` 编译与签名校验（`app.bamboo2779.brussels691`，Team `G933USCY46`，SHA-256 `47a8831a53ccb8a8effe409f5c5b251ebf9263ef641d455ba66349b5e1804d04`），并已安装至真机 `00008160-001C311028434036` 且成功拉起（`Launched application with app.bamboo2779.brussels691 bundle identifier.`）。
 - **待真机确认**：在真机 Build `468` 中验证重力旋转进入横屏全屏后再使用三区手势向下退出全屏，确认能够平滑转回竖屏详情页，且连续多次快速进出全屏无黑屏或布局错位。
+
+### 本轮更新（2026-12-06：消除横竖屏旋转时状态栏闪烁，Build 469）
+- **根因定位**：
+  - `PlaybackDetailSystemChrome` 在非 Duo 机型上也通过 `PlaybackDetailStatusBarHiddenPreferenceKey` 向 `RootTabView` 延迟 1–2 帧回传隐藏状态，导致 `RootTabView` 滞后重绘并动态挂载/卸载 `StatusBarStyleBridge(style: .default)`，与详情页产生双重闪烁。
+  - `StatusBarStyleBridge.Controller` 在 `isHidden = true` 时撤掉了 `navigationBar.barStyle = .black` / `.dark`，致使进入/退出全屏瞬间浅色模式下状态栏文字黑白闪烁。
+  - `VideoDetailRotationBridgeViewController` 在 `viewWillTransition`、`setImmersivePlayback` 与 `viewSafeAreaInsetsDidChange` 中同步/异步重复触发多次无动画 `setNeedsStatusBarAppearanceUpdate()`，且未显式声明 `.fade` 过渡动画。
+- **已实现改动**（`PlaybackDetailShell.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoFullscreenPresentationTests.swift`，Build `2.0.1 (469)`）：
+  - 新增 `PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot`，仅在 Duo 内屏或外屏时向 `RootTabView` 传播状态栏隐藏偏好，保留 Duo 兼容同时消除普通机型两帧滞后重绘；移除 `PlaybackDetailPageHost` 死监听。
+  - `StatusBarStyleBridge.Controller` 在 `isChromeActive && style == .lightContent` 时持续保持 `.black` / `.dark` 导航栏样式不因 `isHidden` 切换而被还原；`requestChromeUpdate` 区分状态栏/HomeIndicator/VerticalBar 变更并沿用 `transitionCoordinator` 或平滑动画，声明 `preferredStatusBarUpdateAnimation == .fade`。
+  - `VideoDetailRotationBridgeViewController` 声明 `preferredStatusBarUpdateAnimation == .fade`，在 `viewWillTransition` 内通过 `isInsideViewWillTransition` 合并并仅在 `prefersStatusBarHidden` 实际变化时随 `alongsideTransition` 刷新，在 `viewSafeAreaInsetsDidChange` 增加过渡期守卫避免多余抖动。
+  - 新增 2 项状态栏回归测试与 `.fade` 动画断言。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器）：
+  - `VideoFullscreenPresentationTests`：13/13 全部通过（`** TEST SUCCEEDED **`）。
+  - `PlaybackDetailSharedLayoutTests`：55/55 全部通过（`** TEST SUCCEEDED **`）。
+- **待真机确认**：Build `469` 尚未编译安装到真机；待推真机验证浅色/深色模式下横竖屏按钮及重力旋转进出全屏时状态栏平滑淡入淡出无闪烁。
