@@ -518,7 +518,12 @@ struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
-            reconcile()
+            reconcile(deferZeroDuringTransition: true)
+            if let coordinator = activeTransitionCoordinator {
+                coordinator.animate(
+                    alongsideTransition: { [weak self] _ in self?.reconcile(deferZeroDuringTransition: true) },
+                    completion: { [weak self] _ in self?.reconcile(deferZeroDuringTransition: false) })
+            }
         }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
@@ -550,6 +555,10 @@ struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
                 reconcile()
             }
         }
+        private var activeTransitionCoordinator: UIViewControllerTransitionCoordinator? {
+            transitionCoordinator ?? adjustedHost?.transitionCoordinator ?? navigationChildHost()?.transitionCoordinator
+                ?? navigationController?.transitionCoordinator
+        }
         private func navigationChildHost() -> UIViewController? {
             var cursor: UIViewController? = self
             while let current = cursor {
@@ -558,16 +567,28 @@ struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
             }
             return nil
         }
-        private func reconcile() {
-            guard isActive, view.window != nil, let host = navigationChildHost() else {
+        private func reconcile(deferZeroDuringTransition: Bool = false) {
+            guard isActive else {
                 restoreIfNeeded()
                 return
             }
+            guard let host = navigationChildHost() else {
+                restoreIfNeeded()
+                return
+            }
+            // Keep the host's trailing safe area neutralization intact while covered off-window by a pushed detail page;
+            // deactivation happens when `isActive` turns false, the controller leaves its parent, or dismantling runs.
+            guard view.window != nil else { return }
             if let previousHost = adjustedHost, previousHost !== host {
                 DuoCoverTrailingSafeAreaCoordinator.deactivate(token: ObjectIdentifier(self), host: previousHost)
                 adjustedHost = nil
             }
             let parentRight = max(host.parent?.view.safeAreaInsets.right ?? 0, view.window?.safeAreaInsets.right ?? 0)
+            if deferZeroDuringTransition, parentRight <= 0.5, host.additionalSafeAreaInsets.right < -0.5,
+                let coordinator = activeTransitionCoordinator, !coordinator.isCancelled
+            {
+                return
+            }
             DuoCoverTrailingSafeAreaCoordinator.activate(
                 token: ObjectIdentifier(self), host: host, parentSafeAreaRight: parentRight)
             adjustedHost = host

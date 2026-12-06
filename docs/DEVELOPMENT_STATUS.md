@@ -7552,3 +7552,21 @@
   - `BiliReplyMainListCodecTests` 8/8 全部通过（`** TEST SUCCEEDED **`，含新增 `testCommentListFooterDisplayStateMutuallyExcludesFoldCardAndNoMore`）。
   - 已将 `Build 484` 安装并拉起到 `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器供直接验证。
 - **待实测确认**：在 Duo 模拟器及真机上打开带折叠评论的视频/动态，滑到评论底部确认不再同时出现「查看更多评论」与「没有更多评论了」，且点击展开后可正常加载并最终切为「没有更多评论了」。
+
+
+### 本轮更新（2026-12-06：修复 iPhone Duo 展开内屏横屏右侧竖栏从二级页返回「我的」页后内容上移，Build 502）
+- **定位根因与已实现改动**（Build `2.0.1 (502)`，`HomeTopBar.swift`、`AdaptiveLayoutPolicy.swift`、`AdaptiveLayoutAndPlayerIdentityTests.swift`、`RootTabBarVisibilityTests.swift`、`bili.xcodeproj/project.pbxproj`）：
+  1. **修复展开内屏横屏右侧竖栏下 `RootFloatingFeedTitleLayout` 误判**：
+     - 在 iPhone Duo 展开内屏横屏（`951×669`）+ 右侧竖栏模式下，系统把 `84pt` 的右侧竖栏安全区挂在 `UINavigationController.view` 上，而 `window.safeAreaInsets.right == 0`。当 `MineView` 挂载的 `DuoCoverTrailingSafeAreaNeutralizer` 将 `rootVC.additionalSafeAreaInsets.right` 设为 `-84` 后，`proxy.safeAreaInsets.trailing` 也变为 `0`，导致原先仅检查 `proxy.safeAreaInsets` 与 `window.safeAreaInsets` 的 `RootFloatingFeedTitleLayout.resolve` 误判 `isVerticalTrailingRail == false`，丢失顶部 `extraTopSafeAreaPadding = 48pt`（标题贴顶至 `y = 4pt`，首行搜索框掉至 `y = 24pt`）。
+     - 在 `RootFloatingFeedTitleLayout.resolve` 增加 `usesDuoVerticalBar: Bool = false` 参数，并在 `RootFloatingFeedTitleModifier` 直接读取 `@Environment(\.usesDuoVerticalBar)`，确保开启右侧竖栏时首帧与返回全程稳定保留 `extraTopSafeAreaPadding = 48pt`、`titleOffsetY = 0`（对「我的」及其他根 Tab 同步生效）。
+  2. **修复 `DuoCoverTrailingSafeAreaNeutralizer` 在二级页覆盖脱窗与返回过渡帧闪回 `0`**：
+     - 之前 `reconcile()` 在 `view.window == nil`（被二级页压栈覆盖脱窗）时会误调用 `restoreIfNeeded()` 清零 `rootVC.additionalSafeAreaInsets.right`，导致返回动画期间（`POP 50–500ms`）`rootSafe.right` 先变为 `84pt`（`firstCellY = 72pt`），动画结束触发 `viewDidAppear`（`550ms`）后再切回 `-84` 并引发 48pt 向上跳变（`72 → 24pt`）与 84pt 宽度闪跳。
+     - 改为当 `isActive && navigationChildHost() != nil` 且仅因脱窗 `view.window == nil` 时保留既有中和态；并在 `viewWillAppear` 协同 `transitionCoordinator`（`alongsideTransition` + `completion`）同步保持/收敛，消除过渡期间闪回 `0`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `502`）：
+  - **iPhone Duo（iOS `27.1`，展开内屏横屏 `951×669` + 右侧竖栏，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）**：
+    - `RootTabBarVisibilityTests` 5/5 全部通过（含新增 `testDuoInnerLandscapeMineSecondaryReturnKeepsTopInsetAndTrailingNeutralizationSteady`，逐帧验证推入/返回全程 `firstCellY = 72.00pt`、`cv.adjustedContentInset.top = 72pt`、`rootVC.additionalSafeAreaInsets.right = -84pt` 零跳动）。
+    - `AdaptiveLayoutAndPlayerIdentityTests` 布局与 Duo 安全区用例全部通过（32/33，含新增 `usesDuoVerticalBar` 中和态回归与脱窗保活断言；1 项无关历史异步评论取消时序用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败）。
+    - 已将签名版 `Build 502` 安装并拉起到 `iPhone Duo`（`cc.bili`，PID `3231`），展开内屏横屏实拍确认「我的」标题位于 `y = 24pt`、搜索框位于 `y = 72pt`，布局对齐正常。
+  - **iPhone 18 Pro Max（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）**：
+    - `RootTabBarVisibilityTests` 5/5 全部通过；`AdaptiveLayoutAndPlayerIdentityTests` 32/33（同一无关评论时序用例失败）。
+- **待实测确认**：在 Duo 模拟器展开内屏横屏（右侧竖栏）下连续从「我的」进入多个二级页再返回，确认已无上移和宽度跳动；后续真机发版时随本分支一并合入。

@@ -1328,6 +1328,17 @@ import XCTest
         XCTAssertTrue(duoInnerLandscapeVertical.usesInlineTopChrome)
         XCTAssertEqual(duoInnerLandscapeVertical.titleOffsetY, 0)
         XCTAssertEqual(duoInnerLandscapeVertical.extraTopSafeAreaPadding, 48)
+        // Duo unfolded inner landscape with right vertical rail neutralized on root host AND zero window trailing inset:
+        // usesDuoVerticalBar must still preserve inline top chrome so content never jumps upward after pop.
+        let duoInnerLandscapeNeutralized = RootFloatingFeedTitleLayout.resolve(
+            containerSize: CGSize(width: 951, height: 669),
+            safeAreaInsets: EdgeInsets(top: 24, leading: 0, bottom: 34, trailing: 0),
+            windowBoundsSize: CGSize(width: 951, height: 669),
+            windowSafeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0),
+            usesDuoVerticalBar: true)
+        XCTAssertTrue(duoInnerLandscapeNeutralized.usesInlineTopChrome)
+        XCTAssertEqual(duoInnerLandscapeNeutralized.titleOffsetY, 0)
+        XCTAssertEqual(duoInnerLandscapeNeutralized.extraTopSafeAreaPadding, 48)
         let compactThinNavbar = RootFloatingFeedTitleLayout.resolve(
             containerSize: CGSize(width: 844, height: 390),
             safeAreaInsets: EdgeInsets(top: 36, leading: 0, bottom: 21, trailing: 0))
@@ -1543,9 +1554,13 @@ import XCTest
         XCTAssertEqual(host.additionalSafeAreaInsets.right, -84, accuracy: 0.1)
         XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 1)
 
-        // Simulating a push onto VideoDetailView covering `host` must NOT clear host's trailing inset mid-transition.
+        // Simulating a push onto VideoDetailView covering `host` (including off-window layout/safeArea updates)
+        // must NOT clear host's trailing inset mid-transition.
         neutralizer.viewWillDisappear(true)
         neutralizer.viewDidDisappear(true)
+        host.view.removeFromSuperview()
+        neutralizer.viewSafeAreaInsetsDidChange()
+        neutralizer.viewDidLayoutSubviews()
         XCTAssertEqual(host.additionalSafeAreaInsets.right, -84, accuracy: 0.1)
         XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 1)
 

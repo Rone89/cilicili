@@ -150,6 +150,113 @@ import XCTest
         XCTAssertEqual(tbc.tabBar.alpha, 1.0, accuracy: 0.01)
         XCTAssertEqual(tbc.tabBarMinimizeBehavior, .onScrollDown)
     }
+    func testDuoInnerLandscapeMineSecondaryReturnKeepsTopInsetAndTrailingNeutralizationSteady() async throws {
+        final class Driver: ObservableObject {
+            @Published var path = NavigationPath()
+            @Published var searchText = ""
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            @ObservedObject var holder: MineViewModelHolder
+            @EnvironmentObject var deps: AppDependencies
+            @FocusState var isMineSearchFocused: Bool
+            var body: some View {
+                TabView {
+                    Tab("首页", systemImage: "house") { Text("Home") }
+                    Tab("我的", systemImage: "person.crop.circle") {
+                        NavigationStack(path: $driver.path) {
+                            MineView(
+                                holder: holder, searchText: $driver.searchText, isSearchFocused: $isMineSearchFocused,
+                                hasBackButton: !driver.path.isEmpty,
+                                onOpenRoute: { route in withAnimation(.smooth(duration: 0.30)) { driver.path.append(route) } }
+                            )
+                            .environment(\.isRootTabContent, true)
+                            .adaptiveDuoFullscreenChrome(
+                                isHidden: false, statusBarHidden: true, persistentOverlaysHidden: true
+                            )
+                            .toolbarBackground(.hidden, for: .navigationBar)
+                            .navigationTitle("")
+                            .navigationHistoryTitle("我的")
+                            .toolbarTitleDisplayMode(.inline)
+                            .navigationDestination(for: MineOverlayRoute.self) { route in
+                                RootMineNavigationDestination(
+                                    route: route, holder: holder, libraryStore: deps.libraryStore,
+                                    sessionStore: deps.sessionStore, api: deps.api
+                                )
+                                .adaptiveDuoFullscreenChrome(
+                                    isHidden: false, statusBarHidden: true, persistentOverlaysHidden: true
+                                )
+                                .navigationHistoryTitle(route.navigationDisplayTitle)
+                            }
+                        }
+                        .coordinatesRootTabBarTransitions(
+                            isDetailPresented: !driver.path.isEmpty, hidesRootTabBar: false)
+                        .navigationHistoryStack(path: $driver.path, rootTitle: "我的")
+                        .nativeBottomScrollEdgeBlur()
+                    }
+                }
+                .tabViewStyle(.tabBarOnly)
+                .tabBarMinimizeBehavior(.onScrollDown)
+                .environment(\.isDuoUnfoldedInnerDisplay, true)
+                .environment(\.isDuoFoldedCoverDisplay, false)
+                .environment(\.disablesDuoVerticalBar, false)
+                .environment(\.isDuoVerticalBarSupported, true)
+                .adaptiveDuoFullscreenChrome(isHidden: false, statusBarHidden: true, persistentOverlaysHidden: true)
+                .background {
+                    StatusBarStyleBridge(
+                        style: .default, isHidden: true, disablesVerticalBar: false, hidesHomeIndicator: true
+                    ).frame(width: 0, height: 0).allowsHitTesting(false)
+                }
+            }
+        }
+        func findNav(in vc: UIViewController?) -> UINavigationController? {
+            guard let vc else { return nil }
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children { if let found = findNav(in: child) { return found } }
+            return nil
+        }
+        func findCollectionView(in view: UIView?) -> UICollectionView? {
+            guard let view else { return nil }
+            if let cv = view as? UICollectionView { return cv }
+            for sub in view.subviews { if let found = findCollectionView(in: sub) { return found } }
+            return nil
+        }
+        let deps = AppDependencies()
+        let holder = MineViewModelHolder()
+        holder.configure(api: deps.api, sessionStore: deps.sessionStore, accountMessageService: deps.accountMessageService)
+        let driver = Driver()
+        let view = Host(driver: driver, holder: holder)
+            .environmentObject(deps).environmentObject(deps.sessionStore)
+            .environmentObject(deps.libraryStore).environmentObject(deps.homeRecommendDiagnosticsStore)
+        let window = try makeHostedWindow(rootView: view)
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 2.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        tbc.selectedIndex = 1
+        try await Task.sleep(for: .milliseconds(700))
+        let nav = try XCTUnwrap(findNav(in: tbc.selectedViewController))
+        let rootVC = try XCTUnwrap(nav.viewControllers.first)
+        let cv = try XCTUnwrap(findCollectionView(in: rootVC.view))
+        let baselineTopInset = cv.adjustedContentInset.top
+        let baselineCellY = try XCTUnwrap(
+            cv.visibleCells.sorted { $0.frame.minY < $1.frame.minY }.first.map { $0.convert($0.bounds, to: window).minY }
+        )
+        let baselineAdditionalRight = rootVC.additionalSafeAreaInsets.right
+        XCTAssertGreaterThanOrEqual(baselineTopInset, RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding)
+
+        withAnimation(.smooth(duration: 0.30)) { driver.path.append(MineOverlayRoute.interfaceSettings) }
+        try await Task.sleep(for: .milliseconds(550))
+        withAnimation(.smooth(duration: 0.30)) { driver.path.removeLast() }
+
+        for _ in 0..<14 {
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(cv.adjustedContentInset.top, baselineTopInset, accuracy: 0.5)
+            XCTAssertEqual(rootVC.additionalSafeAreaInsets.right, baselineAdditionalRight, accuracy: 0.5)
+            if let firstCell = cv.visibleCells.sorted(by: { $0.frame.minY < $1.frame.minY }).first {
+                XCTAssertEqual(firstCell.convert(firstCell.bounds, to: window).minY, baselineCellY, accuracy: 0.5)
+            }
+        }
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

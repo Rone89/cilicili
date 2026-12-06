@@ -144,10 +144,11 @@ nonisolated enum RootFloatingFeedTitleLayout {
     static let minimumTopEdgeMargin: CGFloat = 4
     static func resolve(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
-        windowSafeAreaInsets: EdgeInsets? = nil
+        windowSafeAreaInsets: EdgeInsets? = nil, usesDuoVerticalBar: Bool = false
     ) -> RootFloatingFeedTitlePlacement {
         let isVerticalTrailingRail =
-            AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+            usesDuoVerticalBar
+            || AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                 containerSize: containerSize, safeAreaInsets: safeAreaInsets)
             || (windowBoundsSize.flatMap { windowSize in
                 windowSafeAreaInsets.map { windowInsets in
@@ -171,6 +172,7 @@ nonisolated enum RootFloatingFeedTitleLayout {
 
 private struct RootFloatingFeedTitleModifier: ViewModifier {
     @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let title: String
     let state: FeedChromeTitleState
     let accessibilityID: String
@@ -195,8 +197,18 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
                     extraTopSafeAreaPadding: 0))
         }
     }
+    private var effectivePlacement: RootFloatingFeedTitlePlacement {
+        if usesDuoVerticalBar {
+            return RootFloatingFeedTitlePlacement(
+                usesInlineTopChrome: true, titleOffsetY: RootFloatingFeedTitleLayout.inlineTitleOffsetY,
+                extraTopSafeAreaPadding: RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding)
+        }
+        return placement
+    }
     func body(content: Content) -> some View {
-        content.safeAreaPadding(.top, isEnabled ? placement.extraTopSafeAreaPadding : 0).onGeometryChange(
+        let activePlacement = effectivePlacement
+        let activeVerticalBar = usesDuoVerticalBar
+        content.safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
             for: RootFloatingFeedTitlePlacement.self
         ) { proxy in
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
@@ -206,7 +218,7 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
             }
             return RootFloatingFeedTitleLayout.resolve(
                 containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, windowBoundsSize: window?.bounds.size,
-                windowSafeAreaInsets: windowInsets)
+                windowSafeAreaInsets: windowInsets, usesDuoVerticalBar: activeVerticalBar)
         } action: { next in
             if next != placement {
                 placement = next
@@ -214,11 +226,13 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
             }
         }.onChange(of: disablesDuoVerticalBar) { _, _ in
             state.resetBaseline()
+        }.onChange(of: usesDuoVerticalBar) { _, _ in
+            state.resetBaseline()
         }.overlay(alignment: .topLeading) {
             if isEnabled {
                 FeedScrolledToolbarTitle(title: title, accessibilityID: accessibilityID, state: state).padding(
                     .leading, 20
-                ).offset(y: placement.titleOffsetY)
+                ).offset(y: activePlacement.titleOffsetY)
             }
         }
     }
