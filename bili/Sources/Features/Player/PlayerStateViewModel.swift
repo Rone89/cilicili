@@ -2742,14 +2742,21 @@ enum PlayerScrubInteractionSource: String, Sendable {
         engine.setTemporaryAudioSuppressed(true)
     }
     func setSponsorBlockSegments(_ segments: [SponsorBlockSegment], isEnabled: Bool,
+        preservesSkippedIDs: Bool = false,
         onSegmentSkipped: (@Sendable (SponsorBlockSkipEvent) async -> Void)? = nil) {
         sponsorBlockSegments = segments.filter(\.isSkippable).sorted { $0.startTime < $1.startTime }
         sponsorBlockEnabled = isEnabled
         self.onSponsorBlockSegmentSkipped = onSegmentSkipped
-        skippedSponsorBlockIDs.removeAll()
-        sponsorBlockReportedIDs.removeAll()
+        if !preservesSkippedIDs {
+            skippedSponsorBlockIDs.removeAll()
+            sponsorBlockReportedIDs.removeAll()
+        }
         sponsorBlockSearchIndex = 0
-        if activeSponsorBlockSegment != nil { activeSponsorBlockSegment = nil }
+        if !isEnabled || (activeSponsorBlockSegment.map { active in
+            !sponsorBlockSegments.contains(where: { $0.id == active.id })
+        } ?? false) {
+            activeSponsorBlockSegment = nil
+        }
         rescheduleTimeObserverIfNeeded()
     }
     func setSponsorBlockEnabled(_ isEnabled: Bool) {

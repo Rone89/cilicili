@@ -686,6 +686,10 @@ extension VideoDetailViewModel {
         detailLoadingToken = nil
         cancelSponsorBlockTask()
         sponsorBlockSegments = []
+        sponsorBlockRemoteSegments = []
+        sponsorBlockViewPoints = []
+        sponsorBlockLocalSubtitleCues = []
+        sponsorBlockSubtitleCueCID = nil
         sponsorBlockIdentity = nil
         renderStoreSyncTask?.cancel()
         renderStoreSyncTask = nil
@@ -911,14 +915,16 @@ extension VideoDetailViewModel {
     }
     func scheduleSponsorBlockSegmentsAfterFirstFrame() {
         guard !isPlaybackInvalidatedForNavigation else { return }
-        guard libraryStore.sponsorBlockEnabled, let cid = selectedCID else {
+        let config = libraryStore.sponsorBlockConfig
+        guard config.isEnabled, let cid = selectedCID else {
             resetSponsorBlockSegments()
             return
         }
         let bvid = detail.bvid
-        let identity = "\(bvid)-\(cid)"
+        let identity =
+            "\(bvid)-\(cid)-\(config.dataSourceMode.rawValue)-\(config.resolvedServerURL.absoluteString)-\(config.sortedEnabledCategoryRawValues.joined(separator: ","))"
         if sponsorBlockIdentity == identity {
-            applySponsorBlockSegmentsToPlayer()
+            recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: true)
             return
         }
         cancelSponsorBlockTask(advancesGeneration: false)
@@ -930,38 +936,132 @@ extension VideoDetailViewModel {
             let isStillCurrent = {
                 !Task.isCancelled && !self.isPlaybackInvalidatedForNavigation
                     && self.sponsorBlockGeneration == generation && self.selectedCID == cid
-                    && "\(self.detail.bvid)-\(cid)" == identity
+                    && "\(self.detail.bvid)-\(cid)" == "\(bvid)-\(cid)"
             }
             guard isStillCurrent(), await self.waitForFirstFrameOrFailure(), isStillCurrent() else { return }
-            do {
-                let segments = try await self.sponsorBlockService.fetchSkipSegments(bvid: bvid, cid: cid)
-                guard isStillCurrent() else { return }
+            if config.dataSourceMode != .remoteOnly {
+                self.recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: true)
+            }
+            if config.dataSourceMode == .localOnly {
                 self.sponsorBlockIdentity = identity
-                self.sponsorBlockSegments = segments
-                self.applySponsorBlockSegmentsToPlayer()
-            } catch {
-                guard isStillCurrent() else { return }
-                self.sponsorBlockIdentity = nil
-                self.sponsorBlockSegments = []
-                self.applySponsorBlockSegmentsToPlayer()
+                self.sponsorBlockRemoteSegments = []
+                self.recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: true)
+            } else {
+                do {
+                    let remote = try await self.sponsorBlockService.fetchSkipSegments(
+                        bvid: bvid, cid: cid, categories: config.sortedEnabledCategoryRawValues,
+                        serverURL: config.resolvedServerURL)
+                    guard isStillCurrent() else { return }
+                    self.sponsorBlockIdentity = identity
+                    self.sponsorBlockRemoteSegments = remote
+                    self.recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: true)
+                } catch {
+                    guard isStillCurrent() else { return }
+                    self.sponsorBlockIdentity = nil
+                    self.sponsorBlockRemoteSegments = []
+                    self.recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: true)
+                }
+            }
+            if config.dataSourceMode != .remoteOnly && config.localSubtitlesEnabled
+                && self.sponsorBlockRemoteSegments.isEmpty
+            {
+                self.scheduleLocalSponsorSubtitleFetchIfNeeded(cid: cid)
             }
         }
     }
     func resetSponsorBlockSegments() {
         cancelSponsorBlockTask()
         sponsorBlockSegments = []
+        sponsorBlockRemoteSegments = []
+        sponsorBlockViewPoints = []
+        sponsorBlockLocalSubtitleCues = []
+        sponsorBlockSubtitleCueCID = nil
         sponsorBlockIdentity = nil
         stablePlayerViewModel?.setSponsorBlockSegments([], isEnabled: false)
     }
-    func applySponsorBlockSegmentsToPlayer() {
+    func applySponsorBlockSegmentsToPlayer(preservesSkippedIDs: Bool = false) {
         guard !isPlaybackInvalidatedForNavigation else { return }
         stablePlayerViewModel?.setSponsorBlockSegments(
-            sponsorBlockSegments, isEnabled: libraryStore.sponsorBlockEnabled
-        ) { [sponsorBlockService] event in await sponsorBlockService.reportViewed(uuid: event.segment.uuid) }
+            sponsorBlockSegments, isEnabled: libraryStore.sponsorBlockEnabled,
+            preservesSkippedIDs: preservesSkippedIDs
+        ) { [sponsorBlockService] event in
+            guard event.segment.source == .remote else { return }
+            await sponsorBlockService.reportViewed(
+                uuid: event.segment.uuid, serverBaseURL: event.segment.remoteServerBaseURL)
+        }
     }
     func cancelSponsorBlockTask(advancesGeneration: Bool = true) {
         sponsorBlockTask?.cancel()
         sponsorBlockTask = nil
+        sponsorBlockSubtitleFetchTask?.cancel()
+        sponsorBlockSubtitleFetchTask = nil
         if advancesGeneration { sponsorBlockGeneration += 1 }
+    }
+    func updateSponsorBlockViewPoints(_ viewPoints: [VideoViewPoint], forCID cid: Int) {
+        guard selectedCID == cid else { return }
+        sponsorBlockViewPoints = viewPoints
+        refreshLocalSponsorBlockSegmentsIfNeeded()
+    }
+    func refreshLocalSponsorBlockSegmentsIfNeeded() {
+        guard !isPlaybackInvalidatedForNavigation else { return }
+        let config = libraryStore.sponsorBlockConfig
+        guard config.isEnabled, config.dataSourceMode != .remoteOnly else { return }
+        recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: true)
+    }
+    func recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: Bool) {
+        let config = libraryStore.sponsorBlockConfig
+        guard config.isEnabled else {
+            if !sponsorBlockSegments.isEmpty {
+                sponsorBlockSegments = []
+                applySponsorBlockSegmentsToPlayer(preservesSkippedIDs: false)
+            }
+            return
+        }
+        let remote = (config.dataSourceMode == .localOnly) ? [] : sponsorBlockRemoteSegments
+        let local: [SponsorBlockSegment]
+        if config.dataSourceMode == .remoteOnly {
+            local = []
+        } else {
+            let subtitleCues = subtitleRenderStore.primaryLoadedCuesForSponsorBlock
+                ?? (sponsorBlockSubtitleCueCID == selectedCID ? sponsorBlockLocalSubtitleCues : [])
+            let durationSec = Double(resolvedCommentTimestampDurationSeconds ?? detail.duration ?? 0)
+            let input = LocalSponsorDetectionInput(
+                viewPoints: sponsorBlockViewPoints, comments: comments, subtitleCues: subtitleCues,
+                danmakuItems: danmakuItems, videoDurationSeconds: durationSec,
+                enableChapters: config.localChaptersEnabled, enableComments: config.localCommentsEnabled,
+                enableSubtitles: config.localSubtitlesEnabled, enableDanmaku: config.localDanmakuEnabled)
+            local = LocalSponsorBlockDetector.detect(input: input)
+        }
+        let merged = LocalSponsorBlockDetector.mergeSegments(
+            remote: remote, local: local, enabledCategories: config.enabledCategories)
+        guard merged != sponsorBlockSegments || !preservesSkippedIDs else { return }
+        sponsorBlockSegments = merged
+        applySponsorBlockSegmentsToPlayer(preservesSkippedIDs: preservesSkippedIDs)
+    }
+    func scheduleLocalSponsorSubtitleFetchIfNeeded(cid: Int) {
+        guard !isPlaybackInvalidatedForNavigation, selectedCID == cid else { return }
+        let config = libraryStore.sponsorBlockConfig
+        guard config.isEnabled, config.dataSourceMode != .remoteOnly, config.localSubtitlesEnabled else { return }
+        guard sponsorBlockSubtitleCueCID != cid, subtitleRenderStore.primaryLoadedCuesForSponsorBlock == nil else { return }
+        guard let track = subtitleRenderStore.tracks.first(where: { !$0.lan.hasPrefix("ai-") && ($0.subtitleURLV2 != nil || $0.subtitleURL != nil) })
+            ?? subtitleRenderStore.tracks.first(where: { $0.subtitleURLV2 != nil || $0.subtitleURL != nil })
+        else { return }
+        let urlCandidates = [track.subtitleURLV2, track.subtitleURL].compactMap { $0 }.filter { !$0.isEmpty }
+        guard !urlCandidates.isEmpty else { return }
+        sponsorBlockSubtitleFetchTask?.cancel()
+        sponsorBlockSubtitleFetchTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            for rawURL in urlCandidates {
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid else { return }
+                if let cues = try? await self.api.fetchVideoSubtitleCues(subtitleURL: rawURL), !cues.isEmpty {
+                    guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.selectedCID == cid
+                    else { return }
+                    self.sponsorBlockSubtitleCueCID = cid
+                    self.sponsorBlockLocalSubtitleCues = cues
+                    self.refreshLocalSponsorBlockSegmentsIfNeeded()
+                    return
+                }
+            }
+        }
     }
 }

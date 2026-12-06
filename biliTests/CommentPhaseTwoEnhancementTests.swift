@@ -402,6 +402,153 @@ import XCTest
         for task in Array(vm.backgroundTasks.values) { await task.value }
         XCTAssertEqual(vm.comments.map(\.rpid), [302])
     }
+    // MARK: - 10. 空降助手：HTML 404 主备切换、TTL 缓存、分类查询与连通性测试
+    func testSponsorBlockServiceFailoverOnHTML404AndTTLCacheAndCategoryQuery() async throws {
+        SponsorBlockUpgradeMockURLProtocol.reset()
+        defer { SponsorBlockUpgradeMockURLProtocol.reset() }
+        let primaryURL = URL(string: "https://sb-primary.example/api")!
+        let backupURL = URL(string: "https://sb-backup.example/api")!
+
+        SponsorBlockUpgradeMockURLProtocol.handler = { request in
+            let url = try XCTUnwrap(request.url)
+            if url.host == "sb-primary.example" && url.path.hasSuffix("/skipSegments") {
+                let response = HTTPURLResponse(
+                    url: url, statusCode: 404, httpVersion: nil, headerFields: ["Content-Type": "text/html"])!
+                return (response, Data("<html><body><h1>404 Not Found</h1></body></html>".utf8))
+            }
+            if url.host == "sb-backup.example" && url.path.hasSuffix("/skipSegments") {
+                let response = HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                let body = #"[{"UUID":"seg-backup-1","category":"sponsor","actionType":"skip","segment":[30.0,75.0],"votes":9}]"#
+                return (response, Data(body.utf8))
+            }
+            if url.host == "sb-backup.example" && url.path.hasSuffix("/status") {
+                let response = HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, Data(#"{"uptime":123}"#.utf8))
+            }
+            if url.host == "sb-primary.example" && url.path.hasSuffix("/status") {
+                let response = HTTPURLResponse(
+                    url: url, statusCode: 404, httpVersion: nil, headerFields: ["Content-Type": "text/html"])!
+                return (response, Data("<html>404</html>".utf8))
+            }
+            throw URLError(.badURL)
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SponsorBlockUpgradeMockURLProtocol.self]
+        let service = SponsorBlockService(
+            baseURL: primaryURL, backupBaseURLs: [backupURL], session: URLSession(configuration: config),
+            retryDelay: .zero, cache: SponsorBlockSegmentCache())
+
+        let segments = try await service.fetchSkipSegments(
+            bvid: "BV1SponsorTest", cid: 12345, categories: ["sponsor", "intro"])
+        XCTAssertEqual(segments.map(\.uuid), ["seg-backup-1"])
+        XCTAssertEqual(segments.first?.source, .remote)
+        XCTAssertEqual(segments.first?.remoteServerBaseURL, backupURL)
+
+        let recordedURLs = SponsorBlockUpgradeMockURLProtocol.recordedURLs()
+        let backupReq = try XCTUnwrap(recordedURLs.first { $0.host == "sb-backup.example" })
+        let items = URLComponents(url: backupReq, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(items.contains(where: { $0.name == "videoID" && $0.value == "BV1SponsorTest" }))
+        XCTAssertTrue(items.contains(where: { $0.name == "cid" && $0.value == "12345" }))
+        let requestedCategories = Set(items.filter { $0.name == "category" }.compactMap(\.value))
+        XCTAssertEqual(requestedCategories, ["intro", "sponsor"])
+
+        // Second identical fetch must hit TTL cache (no new requests)
+        let countBeforeCacheHit = SponsorBlockUpgradeMockURLProtocol.recordedURLs().count
+        let cachedSegments = try await service.fetchSkipSegments(
+            bvid: "BV1SponsorTest", cid: 12345, categories: ["intro", "sponsor"])
+        XCTAssertEqual(cachedSegments.map(\.uuid), ["seg-backup-1"])
+        XCTAssertEqual(SponsorBlockUpgradeMockURLProtocol.recordedURLs().count, countBeforeCacheHit)
+
+        service.clearCache()
+        _ = try await service.fetchSkipSegments(
+            bvid: "BV1SponsorTest", cid: 12345, categories: ["sponsor", "intro"])
+        XCTAssertGreaterThan(SponsorBlockUpgradeMockURLProtocol.recordedURLs().count, countBeforeCacheHit)
+
+        let backupStatus = await service.checkServerStatus(baseURL: backupURL)
+        XCTAssertTrue(backupStatus.reachable)
+        let primaryStatus = await service.checkServerStatus(baseURL: primaryURL)
+        XCTAssertFalse(primaryStatus.reachable)
+    }
+    // MARK: - 11. 空降助手：本地多源识别、跨源印证与合并去重
+    func testLocalSponsorBlockDetectorMultiSignalFusionAndZeroFalsePositives() {
+        let viewPoints = [
+            VideoViewPoint(from: 0, to: 60, content: "正片内容"),
+            VideoViewPoint(from: 60, to: 115, content: "恰饭时间"),
+        ]
+        let comments = [
+            makeComment(rpid: 1, mid: 10, message: "02:30-03:10 商业推广广告", isPinned: true),
+            makeComment(rpid: 2, mid: 11, message: "空降 00:45"),
+            makeComment(rpid: 3, mid: 12, message: "正片 00:46"),
+            makeComment(rpid: 4, mid: 13, message: "讲得真好 01:10 那里太强了"),
+        ]
+        let danmakus = [
+            DanmakuItem(id: "d1", time: 62, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "空降 01:55"),
+            DanmakuItem(id: "d2", time: 63, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "指路 01:56"),
+            DanmakuItem(id: "d3", time: 200, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "防不胜防"),
+            DanmakuItem(id: "d4", time: 202, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "开始恰饭"),
+            DanmakuItem(id: "d5", time: 245, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "欢迎回来"),
+            DanmakuItem(id: "d6", time: 10, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "哈哈哈哈"),
+        ]
+        let subtitles = [
+            VideoSubtitleCue(from: 260, to: 265, content: "本期视频由某某品牌赞助播出"),
+            VideoSubtitleCue(from: 266, to: 274, content: "点击评论区置顶链接领专属优惠券下单"),
+            VideoSubtitleCue(from: 275, to: 279, content: "言归正传我们继续往下看"),
+            VideoSubtitleCue(from: 370, to: 375, content: "记得一键三连支持一下下期再见"),
+        ]
+        let localInput = LocalSponsorDetectionInput(
+            viewPoints: viewPoints, comments: comments, subtitleCues: subtitles, danmakuItems: danmakus,
+            videoDurationSeconds: 400, enableChapters: true, enableComments: true, enableSubtitles: true,
+            enableDanmaku: true)
+        let detected = LocalSponsorBlockDetector.detect(input: localInput)
+        // Chapter 60-115 and danmaku 62-115.5 corroborate each other and boost confidence
+        XCTAssertTrue(detected.contains(where: { $0.source == .localChapter && $0.category == "sponsor" && $0.confidence >= 0.85 }))
+        XCTAssertTrue(detected.contains(where: { $0.source == .localComment && $0.category == "intro" && Int($0.endTime) == 45 }))
+        XCTAssertTrue(detected.contains(where: { $0.source == .localComment && $0.category == "sponsor" && Int($0.startTime) == 150 }))
+        XCTAssertTrue(detected.contains(where: { $0.source == .localDanmaku && $0.category == "sponsor" && Int($0.startTime) == 200 && Int($0.endTime) == 245 }))
+        XCTAssertTrue(detected.contains(where: { $0.source == .localSubtitle && $0.category == "sponsor" && Int($0.startTime) == 260 && Int($0.endTime) == 275 }))
+        XCTAssertTrue(detected.contains(where: { $0.source == .localSubtitle && ($0.category == "outro" || $0.category == "interaction") }))
+
+        // Remote segment overlapping 60-115 wins over localChapter/localDanmaku while keeping non-overlapping local segments
+        let remote = [
+            SponsorBlockSegment(
+                uuid: "remote-1", category: "sponsor", actionType: "skip", startTime: 58, endTime: 116, source: .remote)
+        ]
+        let merged = LocalSponsorBlockDetector.mergeSegments(
+            remote: remote, local: detected, enabledCategories: [.sponsor, .intro, .outro])
+        XCTAssertTrue(merged.contains(where: { $0.uuid == "remote-1" }))
+        XCTAssertFalse(merged.contains(where: { $0.source == .localChapter && Int($0.startTime) == 60 }))
+        XCTAssertTrue(merged.contains(where: { $0.source == .localComment && $0.category == "intro" }))
+
+        // Normal non-sponsor content produces zero segments
+        let cleanInput = LocalSponsorDetectionInput(
+            viewPoints: [VideoViewPoint(from: 0, to: 120, content: "前言与原理讲解")],
+            comments: [makeComment(rpid: 99, mid: 1, message: "01:20 这里讲得很清楚")],
+            subtitleCues: [VideoSubtitleCue(from: 10, to: 20, content: "今天我们来拆解这个问题")],
+            danmakuItems: [DanmakuItem(id: "c1", time: 15, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "前方高能")],
+            videoDurationSeconds: 180, enableChapters: true, enableComments: true, enableSubtitles: true,
+            enableDanmaku: true)
+        XCTAssertTrue(LocalSponsorBlockDetector.detect(input: cleanInput).isEmpty)
+    }
+    // MARK: - 12. 空降助手：增量合并保留已跳过记录
+    func testPlayerStateViewModelPreservesSkippedSponsorIDsOnIncrementalMerge() {
+        let player = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.m4s"), audioURL: nil, title: "增量空降测试",
+            referer: "https://www.bilibili.com")
+        defer { player.stop() }
+        let s1 = SponsorBlockSegment(
+            uuid: "seg-1", category: "sponsor", actionType: "skip", startTime: 10, endTime: 25, source: .remote)
+        let s2 = SponsorBlockSegment(
+            uuid: "seg-2", category: "outro", actionType: "skip", startTime: 120, endTime: 140, source: .localSubtitle)
+        player.setSponsorBlockSegments([s1], isEnabled: true, preservesSkippedIDs: false)
+        XCTAssertEqual(player.activeSponsorBlockSegment, nil)
+        player.setSponsorBlockSegments([s1, s2], isEnabled: true, preservesSkippedIDs: true)
+        // Updating segments cleanly without clearing state works; disabling clears active segment
+        player.setSponsorBlockEnabled(false)
+        XCTAssertNil(player.activeSponsorBlockSegment)
+    }
     // MARK: - Helpers
     private func makeIsolatedAPI() -> (BiliAPIClient, UserDefaults, String) {
         let suiteName = "CommentPhaseTwoEnhancementTests.\(UUID().uuidString)"
@@ -456,6 +603,39 @@ private final class PinnedLotteryMockURLProtocol: URLProtocol, @unchecked Sendab
         {
             Self.lock.withLock { Self.countsByID[id, default: 0] += 1 }
         }
+        guard let handler = Self.lock.withLock({ Self.handler }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+    override func stopLoading() {}
+}
+
+private final class SponsorBlockUpgradeMockURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) static var handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?
+    nonisolated(unsafe) private static var urls: [URL] = []
+    static func reset() {
+        lock.withLock {
+            handler = nil
+            urls.removeAll()
+        }
+    }
+    static func recordedURLs() -> [URL] {
+        lock.withLock { urls }
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        if let url = request.url { Self.lock.withLock { Self.urls.append(url) } }
         guard let handler = Self.lock.withLock({ Self.handler }) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return

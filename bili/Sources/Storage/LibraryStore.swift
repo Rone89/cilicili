@@ -113,6 +113,14 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var danmakuSettings: DanmakuSettings = .default
     @Published private(set) var danmakuSendStyle: DanmakuSendStylePreference = .default
     @Published private(set) var sponsorBlockEnabled = defaultSponsorBlockEnabled
+    @Published private(set) var sponsorBlockDataSourceMode: SponsorBlockDataSourceMode = .hybrid
+    @Published private(set) var sponsorBlockServerURL = ""
+    @Published private(set) var sponsorBlockEnabledCategories: Set<SponsorBlockCategory> =
+        SponsorBlockCategory.defaultEnabledCategories
+    @Published private(set) var sponsorBlockLocalChaptersEnabled = true
+    @Published private(set) var sponsorBlockLocalCommentsEnabled = true
+    @Published private(set) var sponsorBlockLocalDanmakuEnabled = true
+    @Published private(set) var sponsorBlockLocalSubtitlesEnabled = true
     @Published private(set) var pictureInPictureEnabled = false
     @Published private(set) var autoPictureInPictureOnExitEnabled = false
     @Published private(set) var backgroundPlaybackEnabled = false
@@ -228,6 +236,13 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let danmakuSettingsKey = "cc.bili.playback.danmakuSettings.v1"
     private static let danmakuSendStyleKey = "cc.bili.playback.danmakuSendStyle.v1"
     private static let sponsorBlockEnabledKey = "cc.bili.playback.sponsorBlockEnabled.v1"
+    private static let sponsorBlockDataSourceModeKey = "cc.bili.playback.sponsorBlockDataSourceMode.v1"
+    private static let sponsorBlockServerURLKey = "cc.bili.playback.sponsorBlockServerURL.v1"
+    private static let sponsorBlockEnabledCategoriesKey = "cc.bili.playback.sponsorBlockEnabledCategories.v1"
+    private static let sponsorBlockLocalChaptersEnabledKey = "cc.bili.playback.sponsorBlockLocalChaptersEnabled.v1"
+    private static let sponsorBlockLocalCommentsEnabledKey = "cc.bili.playback.sponsorBlockLocalCommentsEnabled.v1"
+    private static let sponsorBlockLocalDanmakuEnabledKey = "cc.bili.playback.sponsorBlockLocalDanmakuEnabled.v1"
+    private static let sponsorBlockLocalSubtitlesEnabledKey = "cc.bili.playback.sponsorBlockLocalSubtitlesEnabled.v1"
     private static let pictureInPictureEnabledKey = "cc.bili.playback.pictureInPictureEnabled.v1"
     private static let autoPictureInPictureOnExitEnabledKey = "cc.bili.playback.autoPictureInPictureOnExitEnabled.v1"
     private static let backgroundPlaybackEnabledKey = "cc.bili.playback.backgroundPlaybackEnabled.v1"
@@ -575,6 +590,25 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         danmakuSendStyle = userDefaults.data(forKey: Self.danmakuSendStyleKey)
             .flatMap { try? JSONDecoder().decode(DanmakuSendStylePreference.self, from: $0).normalized } ?? .default
         sponsorBlockEnabled = readBool(Self.sponsorBlockEnabledKey, default: Self.defaultSponsorBlockEnabled)
+        sponsorBlockDataSourceMode = readRaw(Self.sponsorBlockDataSourceModeKey, default: .hybrid)
+        let storedServerURL = userDefaults.string(forKey: Self.sponsorBlockServerURLKey) ?? ""
+        if SponsorBlockServerPolicy.isCustomServerURL(storedServerURL),
+            let normalized = SponsorBlockServerPolicy.normalizeServerURL(storedServerURL)
+        {
+            sponsorBlockServerURL = normalized.absoluteString
+        } else {
+            sponsorBlockServerURL = ""
+            if !storedServerURL.isEmpty { userDefaults.removeObject(forKey: Self.sponsorBlockServerURLKey) }
+        }
+        if let rawCategories = userDefaults.stringArray(forKey: Self.sponsorBlockEnabledCategoriesKey) {
+            sponsorBlockEnabledCategories = Set(rawCategories.compactMap(SponsorBlockCategory.init(rawValue:)))
+        } else {
+            sponsorBlockEnabledCategories = SponsorBlockCategory.defaultEnabledCategories
+        }
+        sponsorBlockLocalChaptersEnabled = readBool(Self.sponsorBlockLocalChaptersEnabledKey, default: true)
+        sponsorBlockLocalCommentsEnabled = readBool(Self.sponsorBlockLocalCommentsEnabledKey, default: true)
+        sponsorBlockLocalDanmakuEnabled = readBool(Self.sponsorBlockLocalDanmakuEnabledKey, default: true)
+        sponsorBlockLocalSubtitlesEnabled = readBool(Self.sponsorBlockLocalSubtitlesEnabledKey, default: true)
         pictureInPictureEnabled = readBool(Self.pictureInPictureEnabledKey, default: false)
         autoPictureInPictureOnExitEnabled = readBool(Self.autoPictureInPictureOnExitEnabledKey, default: false)
         backgroundPlaybackEnabled = readBool(Self.backgroundPlaybackEnabledKey, default: false)
@@ -999,6 +1033,60 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     func setSponsorBlockEnabled(_ isEnabled: Bool) { store(\.sponsorBlockEnabled, isEnabled,
         key: Self.sponsorBlockEnabledKey) }
+    var sponsorBlockConfig: SponsorBlockConfig {
+        SponsorBlockConfig(
+            isEnabled: sponsorBlockEnabled, dataSourceMode: sponsorBlockDataSourceMode,
+            customServerURL: sponsorBlockServerURL, enabledCategories: sponsorBlockEnabledCategories,
+            localChaptersEnabled: sponsorBlockLocalChaptersEnabled,
+            localCommentsEnabled: sponsorBlockLocalCommentsEnabled,
+            localDanmakuEnabled: sponsorBlockLocalDanmakuEnabled,
+            localSubtitlesEnabled: sponsorBlockLocalSubtitlesEnabled)
+    }
+    func setSponsorBlockDataSourceMode(_ mode: SponsorBlockDataSourceMode) {
+        guard sponsorBlockDataSourceMode != mode else { return }
+        sponsorBlockDataSourceMode = mode
+        userDefaults.set(mode.rawValue, forKey: Self.sponsorBlockDataSourceModeKey)
+    }
+    func setSponsorBlockServerURL(_ rawURL: String) {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextValue: String
+        if trimmed.isEmpty {
+            nextValue = ""
+        } else if SponsorBlockServerPolicy.isCustomServerURL(trimmed),
+            let normalized = SponsorBlockServerPolicy.normalizeServerURL(trimmed)
+        {
+            nextValue = normalized.absoluteString
+        } else {
+            nextValue = ""
+        }
+        guard sponsorBlockServerURL != nextValue else { return }
+        sponsorBlockServerURL = nextValue
+        if nextValue.isEmpty {
+            userDefaults.removeObject(forKey: Self.sponsorBlockServerURLKey)
+        } else {
+            userDefaults.set(nextValue, forKey: Self.sponsorBlockServerURLKey)
+        }
+        SponsorBlockService.shared.clearCache()
+    }
+    func setSponsorBlockCategory(_ category: SponsorBlockCategory, isEnabled: Bool) {
+        var next = sponsorBlockEnabledCategories
+        if isEnabled { next.insert(category) } else { next.remove(category) }
+        guard next != sponsorBlockEnabledCategories else { return }
+        sponsorBlockEnabledCategories = next
+        userDefaults.set(next.map(\.rawValue).sorted(), forKey: Self.sponsorBlockEnabledCategoriesKey)
+    }
+    func setSponsorBlockLocalChaptersEnabled(_ isEnabled: Bool) {
+        store(\.sponsorBlockLocalChaptersEnabled, isEnabled, key: Self.sponsorBlockLocalChaptersEnabledKey)
+    }
+    func setSponsorBlockLocalCommentsEnabled(_ isEnabled: Bool) {
+        store(\.sponsorBlockLocalCommentsEnabled, isEnabled, key: Self.sponsorBlockLocalCommentsEnabledKey)
+    }
+    func setSponsorBlockLocalDanmakuEnabled(_ isEnabled: Bool) {
+        store(\.sponsorBlockLocalDanmakuEnabled, isEnabled, key: Self.sponsorBlockLocalDanmakuEnabledKey)
+    }
+    func setSponsorBlockLocalSubtitlesEnabled(_ isEnabled: Bool) {
+        store(\.sponsorBlockLocalSubtitlesEnabled, isEnabled, key: Self.sponsorBlockLocalSubtitlesEnabledKey)
+    }
     var allowsPictureInPictureController: Bool { pictureInPictureEnabled || autoPictureInPictureOnExitEnabled }
     func setPictureInPictureEnabled(_ isEnabled: Bool) { store(\.pictureInPictureEnabled, isEnabled,
         key: Self.pictureInPictureEnabledKey) }

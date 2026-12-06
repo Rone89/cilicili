@@ -1000,6 +1000,7 @@ extension VideoDetailViewModel {
         }
         if isInitialPage {
             schedulePinnedLotteryDynamicVerificationIfNeeded(for: addedComments, generation: commentPageLoadGeneration)
+            refreshLocalSponsorBlockSegmentsIfNeeded()
         }
     }
     func insertSubmittedComment(_ submitted: Comment, target: DynamicCommentComposerTarget) {

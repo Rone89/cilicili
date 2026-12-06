@@ -1144,7 +1144,140 @@ nonisolated private struct BiliListenerDetailItem {
 
 // MARK: - SponsorBlock Service
 
-struct SponsorBlockSegment: Identifiable, Codable, Equatable, Sendable {
+nonisolated enum SponsorBlockDataSourceMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case hybrid, remoteOnly, localOnly
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .hybrid: "混合模式（推荐）"
+        case .remoteOnly: "仅远程社区"
+        case .localOnly: "仅本地识别"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .hybrid: "优先社区片段，未覆盖区间由本地识别补全"
+        case .remoteOnly: "只从空降助手服务器获取社区片段"
+        case .localOnly: "不请求外部服务器，按章节/评论/弹幕/字幕识别"
+        }
+    }
+}
+
+nonisolated enum SponsorBlockCategory: String, CaseIterable, Codable, Identifiable, Sendable {
+    case sponsor, selfpromo, intro, outro, interaction, preview, filler
+    static let defaultEnabledCategories: Set<SponsorBlockCategory> = [
+        .sponsor, .selfpromo, .intro, .outro, .interaction, .preview,
+    ]
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .sponsor: "恰饭 / 商业推广"
+        case .selfpromo: "自我推广"
+        case .intro: "开场 / 片头动画"
+        case .outro: "片尾 / 鸣谢画面"
+        case .interaction: "一键三连 / 互动提醒"
+        case .preview: "预告 / 内容回顾"
+        case .filler: "离题 / 无关片段"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .sponsor: "付费赞助口播、商单推广片段"
+        case .selfpromo: "个人店铺、关注点赞引导、公众号等自我宣传"
+        case .intro: "无正片内容的开场动画或过场"
+        case .outro: "鸣谢名单、片尾黑屏或结束画面"
+        case .interaction: "求三连、点赞投币收藏等互动提示"
+        case .preview: "下期预告、本集精华前置或回顾"
+        case .filler: "与主题无关的闲聊或跑题片段"
+        }
+    }
+}
+
+nonisolated enum SponsorBlockSegmentSource: String, Codable, Equatable, Sendable {
+    case remote, localChapter, localComment, localDanmaku, localSubtitle
+    var priority: Int {
+        switch self {
+        case .remote: 80
+        case .localChapter: 70
+        case .localComment: 55
+        case .localDanmaku: 50
+        case .localSubtitle: 45
+        }
+    }
+    var displayLabel: String {
+        switch self {
+        case .remote: "社区"
+        case .localChapter: "章节"
+        case .localComment: "评论"
+        case .localDanmaku: "弹幕"
+        case .localSubtitle: "字幕"
+        }
+    }
+}
+
+nonisolated struct SponsorBlockConfig: Equatable, Sendable {
+    var isEnabled: Bool
+    var dataSourceMode: SponsorBlockDataSourceMode
+    var customServerURL: String
+    var enabledCategories: Set<SponsorBlockCategory>
+    var localChaptersEnabled, localCommentsEnabled, localDanmakuEnabled, localSubtitlesEnabled: Bool
+    var resolvedServerURL: URL { SponsorBlockServerPolicy.resolveServerURL(customServerURL) }
+    var usesCustomServer: Bool { SponsorBlockServerPolicy.isCustomServerURL(customServerURL) }
+    var sortedEnabledCategoryRawValues: [String] { enabledCategories.map(\.rawValue).sorted() }
+}
+
+nonisolated struct SponsorBlockServerStatus: Equatable, Sendable {
+    let reachable: Bool
+    let latencyMilliseconds: Int?
+    let message: String
+}
+
+nonisolated enum SponsorBlockServerPolicy {
+    static let defaultBaseURL = URL(string: "https://bsb.prts.cc/api")!
+    static let backupBaseURL = URL(string: "https://bsb.mugendaimewtype.com/api")!
+    private static let retiredServerURLs: Set<String> = ["https://bsbsb.top/api", "https://www.bsbsb.top/api"]
+
+    static func normalizeServerURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let withoutTrailingSlash = trimmed.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        guard var components = URLComponents(string: withoutTrailingSlash),
+            let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
+            let host = components.host, !host.isEmpty,
+            components.query == nil, components.fragment == nil, components.user == nil, components.password == nil
+        else { return nil }
+        let cleanedPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if cleanedPath.isEmpty { components.path = "/api" }
+        return components.url
+    }
+
+    static func resolveServerURL(_ raw: String?) -> URL {
+        if let raw, let normalized = normalizeServerURL(raw),
+            !retiredServerURLs.contains(normalized.absoluteString.lowercased())
+        {
+            return normalized
+        }
+        return defaultBaseURL
+    }
+
+    static func isCustomServerURL(_ raw: String?) -> Bool {
+        resolveServerURL(raw) != defaultBaseURL
+    }
+
+    static func endpointURL(baseURL: URL, endpoint: String) -> URL? {
+        let cleanEndpoint = endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return nil }
+        let existingPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if existingPath.isEmpty {
+            components.path = "/api/\(cleanEndpoint)"
+        } else {
+            components.path = "/\(existingPath)/\(cleanEndpoint)"
+        }
+        return components.url
+    }
+}
+
+nonisolated struct SponsorBlockSegment: Identifiable, Codable, Equatable, Sendable {
     private static let titles: [String: String] = ["sponsor": "赞助", "selfpromo": "推广", "interaction": "互动提醒",
         "intro": "开场", "outro": "片尾", "preview": "预览", "padding": "填充", "filler": "离题", "music_offtopic": "非音乐"]
     var id: String { uuid }
@@ -1152,17 +1285,36 @@ struct SponsorBlockSegment: Identifiable, Codable, Equatable, Sendable {
     let startTime, endTime: TimeInterval
     let videoDuration: TimeInterval?
     let votes: Int?
+    let source: SponsorBlockSegmentSource
+    let confidence: Double
+    let note: String?
+    let remoteServerBaseURL: URL?
+    init(uuid: String, category: String, actionType: String, startTime: TimeInterval, endTime: TimeInterval,
+        videoDuration: TimeInterval? = nil, votes: Int? = nil, source: SponsorBlockSegmentSource = .remote,
+        confidence: Double = 1.0, note: String? = nil, remoteServerBaseURL: URL? = nil) {
+        self.uuid = uuid
+        self.category = category
+        self.actionType = actionType
+        self.startTime = startTime
+        self.endTime = endTime
+        self.videoDuration = videoDuration
+        self.votes = votes
+        self.source = source
+        self.confidence = confidence
+        self.note = note
+        self.remoteServerBaseURL = remoteServerBaseURL
+    }
     var isSkippable: Bool { actionType.lowercased() == "skip" && endTime > startTime }
     var title: String { Self.titles[category.lowercased()] ?? "空降片段" }
 }
 
-struct SponsorBlockSkipEvent: Equatable, Sendable {
+nonisolated struct SponsorBlockSkipEvent: Equatable, Sendable {
     let segment: SponsorBlockSegment
     let fromTime: TimeInterval
     let skippedAt: Date
 }
 
-private struct SponsorBlockSegmentResponse: Decodable {
+private nonisolated struct SponsorBlockSegmentResponse: Decodable {
     let cid: String?
     let category: String
     let actionType: String?
@@ -1175,49 +1327,148 @@ private struct SponsorBlockSegmentResponse: Decodable {
     }
 }
 
-final class SponsorBlockService: @unchecked Sendable {
+nonisolated final class SponsorBlockSegmentCache: @unchecked Sendable {
+    static let shared = SponsorBlockSegmentCache()
+    private static let maxEntries = 64
+    private static let nonEmptyTTLSeconds: TimeInterval = 300
+    private static let emptyTTLSeconds: TimeInterval = 30
+    private struct Entry {
+        let segments: [SponsorBlockSegment]
+        let expiresAt: Date
+    }
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+    func get(key: String) -> [SponsorBlockSegment]? {
+        lock.withLock {
+            guard let entry = entries[key] else { return nil }
+            if entry.expiresAt > Date() { return entry.segments }
+            entries.removeValue(forKey: key)
+            return nil
+        }
+    }
+    func set(key: String, segments: [SponsorBlockSegment]) {
+        let ttl = segments.isEmpty ? Self.emptyTTLSeconds : Self.nonEmptyTTLSeconds
+        lock.withLock {
+            if entries.count >= Self.maxEntries { entries.removeAll(keepingCapacity: true) }
+            entries[key] = Entry(segments: segments, expiresAt: Date().addingTimeInterval(ttl))
+        }
+    }
+    func clear() {
+        lock.withLock { entries.removeAll() }
+    }
+}
+
+nonisolated final class SponsorBlockService: @unchecked Sendable {
+    static let shared = SponsorBlockService(cache: .shared)
     private let baseURL: URL
+    private let backupBaseURLs: [URL]
     private let session: URLSession
     private let retryDelay: Duration
-    init(baseURL: URL = URL(string: "https://www.bsbsb.top")!, session: URLSession = .shared,
-        retryDelay: Duration = .seconds(1)) {
+    private let cache: SponsorBlockSegmentCache
+    private static let appVersion: String =
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?.trimmedNil ?? "2.0.1"
+    init(baseURL: URL = SponsorBlockServerPolicy.defaultBaseURL, backupBaseURLs: [URL]? = nil,
+        session: URLSession = .shared, retryDelay: Duration = .seconds(1),
+        cache: SponsorBlockSegmentCache = SponsorBlockSegmentCache()) {
         self.baseURL = baseURL
+        self.backupBaseURLs = backupBaseURLs
+            ?? (baseURL == SponsorBlockServerPolicy.defaultBaseURL ? [SponsorBlockServerPolicy.backupBaseURL] : [])
         self.session = session
         self.retryDelay = retryDelay
+        self.cache = cache
     }
+    func clearCache() { cache.clear() }
     func fetchSkipSegments(bvid: String, cid: Int) async throws -> [SponsorBlockSegment] {
-        for attempt in 0..<3 {
-            try Task.checkCancellation()
-            do { return try await fetchSkipSegmentsOnce(bvid: bvid, cid: cid) } catch {
+        try await fetchSkipSegments(
+            bvid: bvid, cid: cid,
+            categories: SponsorBlockCategory.defaultEnabledCategories.map(\.rawValue).sorted(),
+            serverURL: nil, useCache: true)
+    }
+    func fetchSkipSegments(
+        bvid: String,
+        cid: Int,
+        categories: [String] = SponsorBlockCategory.defaultEnabledCategories.map(\.rawValue).sorted(),
+        serverURL: URL? = nil,
+        useCache: Bool = true
+    ) async throws -> [SponsorBlockSegment] {
+        let normalizedCategories = Array(Set(categories.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty })).sorted()
+        guard !normalizedCategories.isEmpty else { return [] }
+        let primaryServer = serverURL ?? baseURL
+        let cacheKey = "\(primaryServer.absoluteString)|\(bvid)|\(cid)|\(normalizedCategories.joined(separator: ","))"
+        if useCache, let cached = cache.get(key: cacheKey) { return cached }
+        let serverChain: [URL]
+        if primaryServer == SponsorBlockServerPolicy.defaultBaseURL {
+            let backups = backupBaseURLs.isEmpty ? [SponsorBlockServerPolicy.backupBaseURL] : backupBaseURLs
+            serverChain = [primaryServer] + backups.filter { $0 != primaryServer }
+        } else if serverURL == nil {
+            serverChain = [baseURL] + backupBaseURLs.filter { $0 != baseURL }
+        } else {
+            serverChain = [primaryServer]
+        }
+        var lastError: Error = URLError(.unknown)
+        for (index, server) in serverChain.enumerated() {
+            let isLastServer = index == serverChain.count - 1
+            let maxAttempts = (serverChain.count == 1) ? 3 : (isLastServer ? 2 : 2)
+            for attempt in 0..<maxAttempts {
                 try Task.checkCancellation()
-                let retryable: Bool
-                if let error = error as? URLError {
-                    retryable = error.code != .cancelled
-                } else if let apiError = error as? BiliAPIError, case .api(let code, _) = apiError {
-                    retryable = (500...599).contains(code)
-                } else { retryable = false }
-                guard retryable, attempt < 2 else { throw error }
-                try await Task.sleep(for: retryDelay)
+                do {
+                    let segments = try await fetchSkipSegmentsOnce(
+                        serverBaseURL: server, bvid: bvid, cid: cid, categories: normalizedCategories)
+                    if useCache { cache.set(key: cacheKey, segments: segments) }
+                    return segments
+                } catch {
+                    try Task.checkCancellation()
+                    lastError = error
+                    let shouldRetrySameServer: Bool
+                    let shouldFailover: Bool
+                    if let urlError = error as? URLError {
+                        let nonCancel = urlError.code != .cancelled
+                        shouldRetrySameServer = nonCancel
+                        shouldFailover = nonCancel
+                    } else if let apiError = error as? BiliAPIError, case .api(let code, _) = apiError {
+                        shouldRetrySameServer = (500...599).contains(code) && !(code == 502 && serverChain.count > 1)
+                        shouldFailover = (500...599).contains(code)
+                    } else if error is DecodingError {
+                        shouldRetrySameServer = false
+                        shouldFailover = serverChain.count > 1
+                    } else {
+                        shouldRetrySameServer = false
+                        shouldFailover = false
+                    }
+                    if shouldRetrySameServer, attempt + 1 < maxAttempts {
+                        if retryDelay > .zero { try await Task.sleep(for: retryDelay) }
+                        continue
+                    }
+                    if !isLastServer && shouldFailover { break }
+                    throw error
+                }
             }
         }
-        throw URLError(.unknown)
+        throw lastError
     }
-    private func fetchSkipSegmentsOnce(bvid: String, cid: Int) async throws -> [SponsorBlockSegment] {
-        guard
-            var components = URLComponents(
-                url: baseURL.appendingPathComponent("/api/skipSegments"), resolvingAgainstBaseURL: false)
+    private func fetchSkipSegmentsOnce(
+        serverBaseURL: URL, bvid: String, cid: Int, categories: [String]
+    ) async throws -> [SponsorBlockSegment] {
+        guard let endpoint = SponsorBlockServerPolicy.endpointURL(baseURL: serverBaseURL, endpoint: "skipSegments"),
+            var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
         else { throw BiliAPIError.invalidURL }
-        components.queryItems = [URLQueryItem(name: "videoID", value: bvid),
-            URLQueryItem(name: "cid", value: String(cid))]
+        var queryItems = [URLQueryItem(name: "videoID", value: bvid)]
+        if cid > 0 { queryItems.append(URLQueryItem(name: "cid", value: String(cid))) }
+        for category in categories { queryItems.append(URLQueryItem(name: "category", value: category)) }
+        components.queryItems = queryItems
         guard let url = components.url else { throw BiliAPIError.invalidURL }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 12
-        request.setValue("cc.bili", forHTTPHeaderField: "Origin")
-        request.setValue("cc.bili/1.0", forHTTPHeaderField: "X-Ext-Version")
-        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 6
+        applySponsorBlockHeaders(to: &request)
         let (data, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        if httpResponse.statusCode == 404 { return [] }
+        if httpResponse.statusCode == 404 {
+            if Self.isHTML404Response(httpResponse, data: data) {
+                throw BiliAPIError.api(code: 502, message: "空降服务器返回异常 404 页面")
+            }
+            return []
+        }
         guard (200...299).contains(httpResponse.statusCode) else {
             throw BiliAPIError.api(code: httpResponse.statusCode,
                 message: HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode))
@@ -1227,22 +1478,526 @@ final class SponsorBlockService: @unchecked Sendable {
                 r.segment[1] > r.segment[0]
             else { return nil }
             return SponsorBlockSegment(uuid: r.uuid, category: r.category, actionType: r.actionType ?? "skip",
-                startTime: r.segment[0], endTime: r.segment[1], videoDuration: r.videoDuration, votes: r.votes)
+                startTime: r.segment[0], endTime: r.segment[1], videoDuration: r.videoDuration, votes: r.votes,
+                source: .remote, confidence: 1.0, note: nil, remoteServerBaseURL: serverBaseURL)
         }.filter(\.isSkippable).sorted { $0.startTime < $1.startTime }
     }
-    func reportViewed(uuid: String) async {
-        guard
-            let url = URLComponents(
-                url: baseURL.appendingPathComponent("/api/viewedVideoSponsorTime"), resolvingAgainstBaseURL: false)?.url
+    func checkServerStatus(baseURL: URL) async -> SponsorBlockServerStatus {
+        let start = CFAbsoluteTimeGetCurrent()
+        for endpointName in ["status", "status/uptime"] {
+            guard let url = SponsorBlockServerPolicy.endpointURL(baseURL: baseURL, endpoint: endpointName) else {
+                return SponsorBlockServerStatus(reachable: false, latencyMilliseconds: nil, message: "服务器地址无效")
+            }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 5
+            applySponsorBlockHeaders(to: &request)
+            do {
+                let (data, response) = try await session.data(for: request)
+                let elapsedMs = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded()))
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    return SponsorBlockServerStatus(reachable: false, latencyMilliseconds: nil, message: "响应无效")
+                }
+                if httpResponse.statusCode == 404 {
+                    if Self.isHTML404Response(httpResponse, data: data) {
+                        return SponsorBlockServerStatus(
+                            reachable: false, latencyMilliseconds: elapsedMs, message: "服务器返回异常 404")
+                    }
+                    if endpointName == "status" { continue }
+                    return SponsorBlockServerStatus(reachable: false, latencyMilliseconds: elapsedMs, message: "HTTP 404")
+                }
+                if (200...299).contains(httpResponse.statusCode) && !Self.isHTML404Response(httpResponse, data: data) {
+                    return SponsorBlockServerStatus(
+                        reachable: true, latencyMilliseconds: elapsedMs, message: "连接正常（\(elapsedMs) ms）")
+                }
+                return SponsorBlockServerStatus(
+                    reachable: false, latencyMilliseconds: elapsedMs, message: "HTTP \(httpResponse.statusCode)")
+            } catch {
+                return SponsorBlockServerStatus(reachable: false, latencyMilliseconds: nil, message: "无法连接")
+            }
+        }
+        return SponsorBlockServerStatus(reachable: false, latencyMilliseconds: nil, message: "无法连接")
+    }
+    func reportViewed(uuid: String, serverBaseURL: URL? = nil) async {
+        let targetBase = serverBaseURL ?? baseURL
+        guard let url = SponsorBlockServerPolicy.endpointURL(baseURL: targetBase, endpoint: "viewedVideoSponsorTime")
         else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 8
-        request.setValue("cc.bili", forHTTPHeaderField: "Origin")
-        request.setValue("cc.bili/1.0", forHTTPHeaderField: "X-Ext-Version")
+        applySponsorBlockHeaders(to: &request)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         request.httpBody = try? JSONEncoder().encode(["UUID": uuid])
         _ = try? await session.data(for: request)
+    }
+    private func applySponsorBlockHeaders(to request: inout URLRequest) {
+        request.setValue("https://github.com/Rone89/cilicili", forHTTPHeaderField: "Origin")
+        request.setValue(Self.appVersion, forHTTPHeaderField: "x-ext-version")
+        request.setValue("cilicili/\(Self.appVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+    }
+    static func isHTML404Response(_ response: HTTPURLResponse, data: Data) -> Bool {
+        let contentType = response.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+        if contentType.contains("text/html") { return true }
+        guard !data.isEmpty else { return false }
+        let prefix = String(data: data.prefix(256), encoding: .utf8)?.lowercased() ?? ""
+        return prefix.contains("<html") || prefix.contains("<!doctype html")
+    }
+}
+
+// MARK: - Local Multi-Signal SponsorBlock Detector
+
+nonisolated struct LocalSponsorDetectionInput: Sendable {
+    let viewPoints: [VideoViewPoint]
+    let comments: [Comment]
+    let subtitleCues: [VideoSubtitleCue]
+    let danmakuItems: [DanmakuItem]
+    let videoDurationSeconds: Double
+    let enableChapters, enableComments, enableSubtitles, enableDanmaku: Bool
+}
+
+nonisolated enum LocalSponsorBlockDetector {
+    struct CommentJumpHint: Equatable, Sendable {
+        let targetSec: Double
+        let likes: Int
+        let isTop: Bool
+        let categoryHint: SponsorBlockCategory?
+        let snippet: String
+    }
+
+    private nonisolated static let timestampTokenRegex = try? NSRegularExpression(
+        pattern: #"(?<![\d:])(\d{1,3})[：:](\d{2})(?:[：:](\d{2}))?(?![\d:])"#)
+    private nonisolated static let rangeSeparatorRegex = try? NSRegularExpression(
+        pattern: #"(?<![\d:])(\d{1,3})[：:](\d{2})(?:[：:](\d{2}))?\s*(?:-|~|～|—|–|至|到|->|→)\s*(\d{1,3})[：:](\d{2})(?:[：:](\d{2}))?(?![\d:])"#)
+    private nonisolated static let sponsorLabelRegex = try? NSRegularExpression(
+        pattern: #"(?i)(恰饭|硬广|软广|商单|金主|赞助|商业推广|品牌合作|广告时间|推广时间|好物推荐|带货|sponsor|paid\s*promotion|ad\s*break)"#)
+    private nonisolated static let shortSponsorLabelRegex = try? NSRegularExpression(pattern: #"(?i)(广告|推广)"#)
+    private nonisolated static let introLabelRegex = try? NSRegularExpression(
+        pattern: #"(?i)(片头|片头动画|开场动画|开场白|前情提要|intro|opening|\bop\b)"#)
+    private nonisolated static let outroLabelRegex = try? NSRegularExpression(
+        pattern: #"(?i)(片尾|片尾动画|结束画面|鸣谢|致谢|尾声|outro|ending|\bed\b)"#)
+    private nonisolated static let interactionLabelRegex = try? NSRegularExpression(
+        pattern: #"(一键三连|求三连|求关注|求点赞|互动提醒|三连提示)"#)
+    private nonisolated static let previewLabelRegex = try? NSRegularExpression(
+        pattern: #"(下期预告|本集预告|前情回顾|内容回顾|精彩回顾)"#)
+    private nonisolated static let commentJumpKeywordRegex = try? NSRegularExpression(
+        pattern: #"(空降|指路|正片|跳过|恰饭|广告|商单|片头|片尾|回来)"#)
+    private nonisolated static let commentIntroContextRegex = try? NSRegularExpression(
+        pattern: #"(?i)(片头|op|开场|前戏|正片|废话|片头曲)"#)
+    private nonisolated static let commentSponsorContextRegex = try? NSRegularExpression(
+        pattern: #"(?i)(恰饭|广告|商单|推广|赞助|金主|硬广|软广)"#)
+    private nonisolated static let commentOutroContextRegex = try? NSRegularExpression(
+        pattern: #"(?i)(片尾|ed|鸣谢|三连|结尾)"#)
+    private nonisolated static let subtitleSponsorOpenerRegex = try? NSRegularExpression(
+        pattern: #"(本期视频由|本视频由|感谢.{0,12}(赞助|支持|金主|爸爸)|本[期集].{0,5}(商业合作|品牌合作)|本[期集]的赞助商|本[期集].{0,8}(由|为).{0,12}(赞助|冠名)|插播一条|先给大家安利|先向大家推荐|分享一个好物|来聊聊.{0,8}这款)"#)
+    private nonisolated static let subtitleSponsorBodyRegex = try? NSRegularExpression(
+        pattern: #"(评论区置顶|置顶链接|下方链接|点击链接|小程序|领券|优惠券|专属优惠|优惠码|专属链接|活动链接|折扣|限时|下单|旗舰店|补贴|好物|性价比|官网|京东|淘宝|天猫|拼多多)"#)
+    private nonisolated static let subtitleReturnRegex = try? NSRegularExpression(
+        pattern: #"(言归正传|回到正题|回归正题|回到(视频|本期|这期)主题|话不多说|下面正式开始|进入正题|继续正片|我们继续|接着说|接着往下)"#)
+    private nonisolated static let subtitleInteractionRegex = try? NSRegularExpression(
+        pattern: #"(一键三连|点赞投币收藏|点赞收藏|关注.{0,6}不迷路|记得点个关注|长按点赞)"#)
+    private nonisolated static let subtitleOutroRegex = try? NSRegularExpression(
+        pattern: #"(下期再见|我们下期|感谢大家.{0,4}观看|谢谢观看|拜拜|下期见)"#)
+    private nonisolated static let danmakuAdStartRegex = try? NSRegularExpression(
+        pattern: #"(恰饭|硬广|软广|商单|金主|广告时间|防不胜防|猝不及防|来了来了|开始恰饭)"#)
+    private nonisolated static let danmakuAdEndRegex = try? NSRegularExpression(
+        pattern: #"(欢迎回来|空降成功|感谢指路|恰完了|正片开始|广告结束)"#)
+    private nonisolated static let danmakuJumpHintRegex = try? NSRegularExpression(
+        pattern: #"(空降|指路|正片|回来|跳过|恰完)"#)
+
+    static func parseTimestampSeconds(first: String, second: String, third: String?) -> Double? {
+        guard let a = Int(first), let b = Int(second) else { return nil }
+        let c = (third?.isEmpty == false) ? Int(third!) : nil
+        if let c {
+            return (0...59).contains(b) && (0...59).contains(c) ? Double(a * 3600 + b * 60 + c) : nil
+        }
+        return (0...59).contains(b) ? Double(a * 60 + b) : nil
+    }
+
+    static func classifyLabel(
+        text: String, startSec: Double, durationSec: Double, strictShortKeywords: Bool = true
+    ) -> SponsorBlockCategory? {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return nil }
+        if matches(sponsorLabelRegex, in: normalized) { return .sponsor }
+        if !strictShortKeywords, matches(shortSponsorLabelRegex, in: normalized) { return .sponsor }
+        if strictShortKeywords, matches(shortSponsorLabelRegex, in: normalized), normalized.count <= 16 { return .sponsor }
+        if matches(interactionLabelRegex, in: normalized) { return .interaction }
+        if matches(previewLabelRegex, in: normalized) { return .preview }
+        let nearStart = durationSec <= 0 || startSec <= max(240, durationSec * 0.35)
+        if nearStart, matches(introLabelRegex, in: normalized) { return .intro }
+        let nearEnd = durationSec <= 0 || startSec >= durationSec * 0.55
+        if nearEnd, matches(outroLabelRegex, in: normalized) { return .outro }
+        return nil
+    }
+
+    static func detectFromViewPoints(_ viewPoints: [VideoViewPoint], duration: Double = 0) -> [SponsorBlockSegment] {
+        guard !viewPoints.isEmpty else { return [] }
+        let effectiveDuration = duration > 0 ? duration : (viewPoints.map(\.to).max() ?? 0)
+        return viewPoints.enumerated().compactMap { index, vp in
+            let start = max(0, vp.from)
+            let end = vp.to
+            guard end > start + 1 else { return nil }
+            guard let category = classifyLabel(
+                text: vp.content, startSec: start, durationSec: effectiveDuration, strictShortKeywords: true)
+            else { return nil }
+            let snippet = String(vp.content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(28))
+            return SponsorBlockSegment(
+                uuid: "local_chapter_\(index)_\(Int(vp.from))_\(Int(vp.to))", category: category.rawValue,
+                actionType: "skip", startTime: start, endTime: end, videoDuration: effectiveDuration, votes: 1,
+                source: .localChapter, confidence: 0.74, note: "章节: \(snippet)")
+        }
+    }
+
+    static func detectFromComments(
+        _ comments: [Comment], duration: Double = 0
+    ) -> (segments: [SponsorBlockSegment], jumpHints: [CommentJumpHint]) {
+        guard !comments.isEmpty else { return ([], []) }
+        var seenRPID = Set<Int>()
+        let uniqueComments = comments.filter { $0.rpid == 0 || seenRPID.insert($0.rpid).inserted }
+        var segments: [SponsorBlockSegment] = []
+        var singleHints: [CommentJumpHint] = []
+
+        for comment in uniqueComments {
+            guard let rawMessage = comment.content?.message?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !rawMessage.isEmpty
+            else { continue }
+            let isTop = comment.isPinned || comment.isUpLiked
+            let likes = comment.like ?? 0
+            let lines = rawMessage.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            for line in lines {
+                let hasKeyword = matches(commentJumpKeywordRegex, in: line)
+                let rangeMatches = allMatches(rangeSeparatorRegex, in: line)
+                if !hasKeyword && rangeMatches.isEmpty { continue }
+                if !rangeMatches.isEmpty {
+                    for match in rangeMatches {
+                        guard let startSec = parseTimestampMatch(match, in: line, startGroup: 1),
+                            let endSec = parseTimestampMatch(match, in: line, startGroup: 4),
+                            endSec > startSec + 3
+                        else { continue }
+                        if duration > 0 && endSec > duration + 2 { continue }
+                        let category: SponsorBlockCategory
+                        if let classified = classifyLabel(
+                            text: line, startSec: startSec, durationSec: duration, strictShortKeywords: false)
+                        {
+                            category = classified
+                        } else if matches(commentIntroContextRegex, in: line) && startSec <= 30 {
+                            category = .intro
+                        } else if matches(commentSponsorContextRegex, in: line) || line.contains("跳过") {
+                            category = .sponsor
+                        } else {
+                            continue
+                        }
+                        let clampedEnd = duration > 0 ? min(endSec, duration) : endSec
+                        let confidence = min(0.95, 0.84 + (isTop ? 0.08 : (likes >= 50 ? 0.05 : 0)))
+                        segments.append(SponsorBlockSegment(
+                            uuid: "local_comment_range_\(comment.rpid)_\(Int(startSec))_\(Int(clampedEnd))",
+                            category: category.rawValue, actionType: "skip", startTime: startSec, endTime: clampedEnd,
+                            videoDuration: duration, votes: max(1, likes), source: .localComment, confidence: confidence,
+                            note: "评论指路: \(String(line.prefix(28)))"))
+                    }
+                    continue
+                }
+                guard hasKeyword else { continue }
+                let tokens = allMatches(timestampTokenRegex, in: line)
+                guard tokens.count == 1, let token = tokens.first,
+                    let targetSec = parseTimestampMatch(token, in: line, startGroup: 1),
+                    targetSec >= 5
+                else { continue }
+                if duration > 0 && targetSec >= duration - 2 { continue }
+                let categoryHint: SponsorBlockCategory?
+                if matches(commentSponsorContextRegex, in: line) { categoryHint = .sponsor }
+                else if matches(commentIntroContextRegex, in: line) { categoryHint = .intro }
+                else if matches(commentOutroContextRegex, in: line) { categoryHint = .outro }
+                else { categoryHint = nil }
+                singleHints.append(CommentJumpHint(
+                    targetSec: targetSec, likes: likes, isTop: isTop, categoryHint: categoryHint,
+                    snippet: String(line.prefix(28))))
+            }
+        }
+
+        var hintClusters: [[CommentJumpHint]] = []
+        for hint in singleHints.sorted(by: { $0.targetSec < $1.targetSec }) {
+            if let idx = hintClusters.firstIndex(where: { abs($0[0].targetSec - hint.targetSec) <= 4 }) {
+                hintClusters[idx].append(hint)
+            } else {
+                hintClusters.append([hint])
+            }
+        }
+        for cluster in hintClusters {
+            guard let best = cluster.max(by: {
+                (($0.isTop ? 10_000 : 0) + $0.likes) < (($1.isTop ? 10_000 : 0) + $1.likes)
+            }) else { continue }
+            let targetSec = cluster.map(\.targetSec).reduce(0, +) / Double(cluster.count)
+            let hasConsensus = cluster.count >= 2 || best.isTop || best.likes >= 50
+            let earlyIntroWindow = targetSec <= 150 && (duration <= 0 || targetSec <= duration * 0.35)
+            guard hasConsensus && earlyIntroWindow
+                && (best.categoryHint == .intro || best.snippet.contains("正片") || best.snippet.contains("空降"))
+            else { continue }
+            let totalVotes = max(1, cluster.reduce(0) { $0 + max(1, $1.likes) })
+            segments.append(SponsorBlockSegment(
+                uuid: "local_comment_intro_\(Int(targetSec))",
+                category: (best.categoryHint ?? .intro).rawValue, actionType: "skip",
+                startTime: 0, endTime: targetSec, videoDuration: duration, votes: totalVotes,
+                source: .localComment, confidence: 0.85,
+                note: "评论空降(\(cluster.count)条): \(best.snippet)"))
+        }
+        return (segments, singleHints)
+    }
+
+    static func detectFromDanmaku(
+        _ items: [DanmakuItem], duration: Double = 0, commentJumpHints: [CommentJumpHint] = []
+    ) -> [SponsorBlockSegment] {
+        guard !items.isEmpty else { return [] }
+        let sorted = items.sorted { $0.time < $1.time }
+        struct JumpCue { let postSec, targetSec: Double; let text: String }
+        var jumpCues: [JumpCue] = []
+        for item in sorted {
+            guard matches(danmakuJumpHintRegex, in: item.text),
+                let m = firstMatch(timestampTokenRegex, in: item.text),
+                let targetSec = parseTimestampMatch(m, in: item.text, startGroup: 1)
+            else { continue }
+            let postSec = item.time
+            guard targetSec > postSec + 5 && targetSec - postSec <= 180 else { continue }
+            if duration > 0 && targetSec > duration + 1 { continue }
+            jumpCues.append(JumpCue(
+                postSec: postSec, targetSec: targetSec, text: item.text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        var targetClusters: [[JumpCue]] = []
+        for jc in jumpCues.sorted(by: { $0.targetSec < $1.targetSec }) {
+            if let idx = targetClusters.firstIndex(where: { abs($0[0].targetSec - jc.targetSec) <= 4 }) {
+                targetClusters[idx].append(jc)
+            } else {
+                targetClusters.append([jc])
+            }
+        }
+        let adStartTimes = sorted.filter { matches(danmakuAdStartRegex, in: $0.text) }.map(\.time)
+        let adEndTimes = sorted.filter { matches(danmakuAdEndRegex, in: $0.text) }.map(\.time)
+        var results: [SponsorBlockSegment] = []
+
+        for cluster in targetClusters {
+            let targetSec = cluster.map(\.targetSec).reduce(0, +) / Double(cluster.count)
+            let earliestPost = cluster.map(\.postSec).min() ?? targetSec
+            let matchedAdStart = adStartTimes.first { $0 >= targetSec - 165 && $0 <= earliestPost + 4 }
+            let startSec = min(earliestPost, matchedAdStart ?? earliestPost)
+            let hasSupport = cluster.count >= 2 || matchedAdStart != nil
+            guard hasSupport && targetSec - startSec >= 6 else { continue }
+            let isIntro = startSec <= 8 && targetSec <= 150
+                && cluster.contains { $0.text.contains("片头") || $0.text.localizedCaseInsensitiveContains("OP") }
+            let confidence: Double =
+                cluster.count >= 3 ? 0.88 : ((cluster.count >= 2 && matchedAdStart != nil) ? 0.86 : 0.76)
+            results.append(SponsorBlockSegment(
+                uuid: "local_danmaku_jump_\(Int(startSec))_\(Int(targetSec))",
+                category: (isIntro ? SponsorBlockCategory.intro : .sponsor).rawValue, actionType: "skip",
+                startTime: startSec, endTime: targetSec, videoDuration: duration, votes: cluster.count,
+                source: .localDanmaku, confidence: confidence,
+                note: "弹幕空降(\(cluster.count)条): \(String(cluster[0].text.prefix(24)))"))
+        }
+
+        var startClusters: [[Double]] = []
+        for t in adStartTimes {
+            if let idx = startClusters.firstIndex(where: { abs($0[0] - t) <= 10 }) {
+                startClusters[idx].append(t)
+            } else {
+                startClusters.append([t])
+            }
+        }
+        for sc in startClusters where sc.count >= 2 {
+            let startSec = sc[0]
+            let endFromDanmaku = adEndTimes.first { $0 >= startSec + 8 && $0 <= startSec + 160 }
+            let endFromComment = commentJumpHints.first { $0.targetSec >= startSec + 8 && $0.targetSec <= startSec + 160 }?
+                .targetSec
+            guard let endSec = endFromDanmaku ?? endFromComment else { continue }
+            if results.contains(where: { abs($0.startTime - startSec) <= 6 && abs($0.endTime - endSec) <= 6 }) { continue }
+            let crossValidated = endFromComment != nil
+            results.append(SponsorBlockSegment(
+                uuid: "local_danmaku_cluster_\(Int(startSec))_\(Int(endSec))",
+                category: SponsorBlockCategory.sponsor.rawValue, actionType: "skip",
+                startTime: startSec, endTime: endSec, videoDuration: duration, votes: sc.count,
+                source: .localDanmaku, confidence: crossValidated ? 0.86 : 0.74,
+                note: crossValidated ? "弹幕恰饭簇 + 评论指路" : "弹幕恰饭/欢迎回来簇"))
+        }
+        return results
+    }
+
+    static func detectFromSubtitles(_ cues: [VideoSubtitleCue], duration: Double = 0) -> [SponsorBlockSegment] {
+        guard !cues.isEmpty else { return [] }
+        let sorted = cues.sorted { $0.from < $1.from }
+        let effectiveDuration = duration > 0 ? duration : (sorted.last?.to ?? 0)
+        var results: [SponsorBlockSegment] = []
+        var i = 0
+        while i < sorted.count {
+            let cue = sorted[i]
+            let hasOpener = matches(subtitleSponsorOpenerRegex, in: cue.content)
+            let hasBody = matches(subtitleSponsorBodyRegex, in: cue.content)
+            if !hasOpener && !hasBody {
+                i += 1
+                continue
+            }
+            let startSec = max(0, cue.from)
+            var endSec = max(startSec, cue.to)
+            var lastPromoSec = endSec
+            var promoCount = 1
+            var explicitOpener = hasOpener
+            var returnedToTopic = false
+            var hasPromotionalFollowup = false
+            var nonPromoStreak = 0
+            var j = i + 1
+            while j < sorted.count {
+                let next = sorted[j]
+                let nextStart = next.from
+                let nextEnd = next.to
+                if nextStart - startSec > 165 { break }
+                if matches(subtitleReturnRegex, in: next.content) {
+                    endSec = nextStart
+                    returnedToTopic = true
+                    break
+                }
+                let nextOpener = matches(subtitleSponsorOpenerRegex, in: next.content)
+                let nextBody = matches(subtitleSponsorBodyRegex, in: next.content)
+                if nextOpener || nextBody {
+                    if nextOpener { explicitOpener = true }
+                    if nextBody { hasPromotionalFollowup = true }
+                    promoCount += 1
+                    nonPromoStreak = 0
+                    lastPromoSec = nextEnd
+                    endSec = nextEnd
+                } else {
+                    nonPromoStreak += 1
+                    if nextStart - lastPromoSec >= 12 || nonPromoStreak >= 4 {
+                        endSec = lastPromoSec
+                        break
+                    }
+                }
+                j += 1
+            }
+            let segmentDuration = endSec - startSec
+            let minDur: Double = (hasOpener && hasPromotionalFollowup && returnedToTopic) ? 4 : 8
+            if segmentDuration >= minDur && segmentDuration <= 165 && (explicitOpener || promoCount >= 2) {
+                results.append(SponsorBlockSegment(
+                    uuid: "local_subtitle_sponsor_\(Int(startSec))_\(Int(endSec))",
+                    category: SponsorBlockCategory.sponsor.rawValue, actionType: "skip",
+                    startTime: startSec, endTime: endSec, videoDuration: effectiveDuration, votes: promoCount,
+                    source: .localSubtitle, confidence: (explicitOpener && promoCount >= 2) ? 0.78 : 0.68,
+                    note: "字幕识别: \(String(cue.content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24)))"))
+                i = j
+                continue
+            }
+            i += 1
+        }
+        if effectiveDuration > 30 {
+            let tailThreshold = effectiveDuration * 0.75
+            let tailCues = sorted.filter { $0.from >= tailThreshold }
+            let interactionStart = tailCues.first { matches(subtitleInteractionRegex, in: $0.content) }
+            let outroStart = tailCues.first { matches(subtitleOutroRegex, in: $0.content) }
+            if let anchor = interactionStart ?? outroStart {
+                let startSec = anchor.from
+                let endSec = effectiveDuration
+                if endSec - startSec >= 4 && endSec - startSec <= 60 {
+                    let category: SponsorBlockCategory = (interactionStart != nil && outroStart == nil) ? .interaction : .outro
+                    results.append(SponsorBlockSegment(
+                        uuid: "local_subtitle_tail_\(Int(startSec))", category: category.rawValue, actionType: "skip",
+                        startTime: startSec, endTime: endSec, videoDuration: effectiveDuration, votes: 1,
+                        source: .localSubtitle, confidence: 0.72,
+                        note: "字幕结尾识别: \(String(anchor.content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24)))"))
+                }
+            }
+        }
+        return results
+    }
+
+    static func detect(input: LocalSponsorDetectionInput) -> [SponsorBlockSegment] {
+        let chapterSegments = input.enableChapters
+            ? detectFromViewPoints(input.viewPoints, duration: input.videoDurationSeconds) : []
+        let commentOutput: (segments: [SponsorBlockSegment], jumpHints: [CommentJumpHint]) = input.enableComments
+            ? detectFromComments(input.comments, duration: input.videoDurationSeconds) : ([], [])
+        let subtitleSegments = input.enableSubtitles
+            ? detectFromSubtitles(input.subtitleCues, duration: input.videoDurationSeconds) : []
+        let danmakuSegments = input.enableDanmaku
+            ? detectFromDanmaku(
+                input.danmakuItems, duration: input.videoDurationSeconds, commentJumpHints: commentOutput.jumpHints)
+            : []
+        let all = chapterSegments + commentOutput.segments + subtitleSegments + danmakuSegments
+        guard !all.isEmpty else { return [] }
+        return all.map { segment in
+            var sources: [String] = []
+            var seenSources = Set<SponsorBlockSegmentSource>()
+            for other in all where other.source != segment.source && other.category == segment.category {
+                let overlap = min(other.endTime, segment.endTime) - max(other.startTime, segment.startTime)
+                if overlap >= 5, seenSources.insert(other.source).inserted { sources.append(other.source.displayLabel) }
+            }
+            guard !sources.isEmpty else { return segment }
+            let note = [segment.note, "\(sources.joined(separator: "+"))印证"].compactMap { $0 }.joined(separator: " · ")
+            return SponsorBlockSegment(
+                uuid: segment.uuid, category: segment.category, actionType: segment.actionType,
+                startTime: segment.startTime, endTime: segment.endTime, videoDuration: segment.videoDuration,
+                votes: segment.votes, source: segment.source, confidence: min(0.95, segment.confidence + 0.12),
+                note: note, remoteServerBaseURL: segment.remoteServerBaseURL)
+        }
+    }
+
+    static func mergeSegments(
+        remote: [SponsorBlockSegment],
+        local: [SponsorBlockSegment],
+        enabledCategories: Set<SponsorBlockCategory>,
+        minimumLocalConfidence: Double = 0.72
+    ) -> [SponsorBlockSegment] {
+        func isCategoryEnabled(_ segment: SponsorBlockSegment) -> Bool {
+            guard let cat = SponsorBlockCategory(rawValue: segment.category.lowercased()) else { return true }
+            return enabledCategories.contains(cat)
+        }
+        let validRemote = remote.filter { $0.isSkippable && isCategoryEnabled($0) }
+        let validLocal = local.filter { $0.isSkippable && isCategoryEnabled($0) && $0.confidence >= minimumLocalConfidence }
+        let sortedCandidates = (validRemote + validLocal).sorted { lhs, rhs in
+            if lhs.source.priority != rhs.source.priority { return lhs.source.priority > rhs.source.priority }
+            if lhs.confidence != rhs.confidence { return lhs.confidence > rhs.confidence }
+            let lhsVotes = lhs.votes ?? 0
+            let rhsVotes = rhs.votes ?? 0
+            if lhsVotes != rhsVotes { return lhsVotes > rhsVotes }
+            return lhs.startTime < rhs.startTime
+        }
+        var accepted: [SponsorBlockSegment] = []
+        var seenUUIDs = Set<String>()
+        var seenBuckets = Set<String>()
+        for candidate in sortedCandidates {
+            let bucketKey = "\(candidate.category.lowercased())|\(Int(candidate.startTime.rounded()))|\(Int(candidate.endTime.rounded()))"
+            guard seenUUIDs.insert(candidate.uuid).inserted, seenBuckets.insert(bucketKey).inserted else { continue }
+            let candidateLen = candidate.endTime - candidate.startTime
+            let overlaps = accepted.contains { existing in
+                let overlap = min(existing.endTime, candidate.endTime) - max(existing.startTime, candidate.startTime)
+                guard overlap > 0 else { return false }
+                let existingLen = existing.endTime - existing.startTime
+                return overlap >= 5 || overlap >= min(existingLen, candidateLen) * 0.35
+            }
+            if !overlaps { accepted.append(candidate) }
+        }
+        return accepted.sorted { lhs, rhs in
+            if lhs.startTime != rhs.startTime { return lhs.startTime < rhs.startTime }
+            return lhs.endTime < rhs.endTime
+        }
+    }
+
+    private static func matches(_ regex: NSRegularExpression?, in text: String) -> Bool {
+        firstMatch(regex, in: text) != nil
+    }
+    private static func firstMatch(_ regex: NSRegularExpression?, in text: String) -> NSTextCheckingResult? {
+        guard let regex, !text.isEmpty else { return nil }
+        return regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+    }
+    private static func allMatches(_ regex: NSRegularExpression?, in text: String) -> [NSTextCheckingResult] {
+        guard let regex, !text.isEmpty else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+    }
+    private static func parseTimestampMatch(
+        _ match: NSTextCheckingResult, in text: String, startGroup: Int
+    ) -> Double? {
+        func groupText(_ index: Int) -> String? {
+            guard match.numberOfRanges > index, match.range(at: index).location != NSNotFound,
+                let range = Range(match.range(at: index), in: text)
+            else { return nil }
+            return String(text[range])
+        }
+        guard let first = groupText(startGroup), let second = groupText(startGroup + 1) else { return nil }
+        return parseTimestampSeconds(first: first, second: second, third: groupText(startGroup + 2))
     }
 }

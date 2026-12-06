@@ -163,8 +163,13 @@ struct MinePlaybackSettingsView: View {
     }
     private var userToolsSection: some View {
         Section("播放工具") {
-            MineSettingsToggle(
-                "空降助手", get: { libraryStore.sponsorBlockEnabled }, set: { libraryStore.setSponsorBlockEnabled($0) })
+            NavigationLink {
+                SponsorBlockSettingsView(libraryStore: libraryStore).bottomBarBackButton()
+            } label: {
+                PlainSettingsNavigationRow(
+                    title: "空降助手",
+                    subtitle: libraryStore.sponsorBlockEnabled ? libraryStore.sponsorBlockDataSourceMode.title : "已关闭")
+            }.accessibilityIdentifier("mine.playback.sponsorBlock")
             MineSettingsToggle(
                 "视频窗口底部进度条", get: { libraryStore.showsVideoDetailPinnedProgressBar },
                 set: { libraryStore.setShowsVideoDetailPinnedProgressBar($0) })
@@ -886,6 +891,169 @@ struct PlaybackPerformanceTestVideoView: View {
             PlayerMetricsLog.record(
                 .routeOpen, metricsID: testVideo.bvid, title: testVideo.title, message: "performanceTest coldStart")
             isReady = true
+        }
+    }
+}
+
+struct SponsorBlockSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @State private var customServerDraft = ""
+    @State private var serverInputMessage: String?
+    @State private var isTestingServer = false
+    @State private var serverStatus: SponsorBlockServerStatus?
+    @State private var cacheClearedMessage: String?
+
+    var body: some View {
+        Form {
+            Section {
+                MineSettingsToggle(
+                    "开启空降助手", info: "自动跳过视频中的恰饭、推广、片头、片尾或三连提醒片段。",
+                    get: { libraryStore.sponsorBlockEnabled }, set: { libraryStore.setSponsorBlockEnabled($0) }
+                ).accessibilityIdentifier("mine.sponsorBlock.enabled")
+                if libraryStore.sponsorBlockEnabled {
+                    MineSettingsMenuPicker(
+                        "数据源模式", get: { libraryStore.sponsorBlockDataSourceMode },
+                        set: { libraryStore.setSponsorBlockDataSourceMode($0) }
+                    ) {
+                        ForEach(SponsorBlockDataSourceMode.allCases) { mode in
+                            MineSettingsLabel(mode.title).tag(mode)
+                        }
+                    }
+                }
+            } footer: {
+                if libraryStore.sponsorBlockEnabled {
+                    Text(libraryStore.sponsorBlockDataSourceMode.subtitle)
+                }
+            }
+
+            if libraryStore.sponsorBlockEnabled && libraryStore.sponsorBlockDataSourceMode != .localOnly {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("当前主服务器")
+                        Text(libraryStore.sponsorBlockConfig.resolvedServerURL.absoluteString)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    TextField("自定义服务器地址（留空使用默认）", text: $customServerDraft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .submitLabel(.done)
+                        .onSubmit { saveCustomServerURL() }
+                    Button("保存服务器地址") { saveCustomServerURL() }
+                    if libraryStore.sponsorBlockConfig.usesCustomServer {
+                        Button("恢复默认服务器", role: .destructive) {
+                            customServerDraft = ""
+                            libraryStore.setSponsorBlockServerURL("")
+                            serverInputMessage = "已恢复默认服务器（bsb.prts.cc）"
+                            serverStatus = nil
+                        }
+                    }
+                    if let serverInputMessage {
+                        Text(serverInputMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        testServerConnectivity()
+                    } label: {
+                        HStack {
+                            MineSettingsLabel(isTestingServer ? "正在测试连通性..." : "测试服务器连通性")
+                            Spacer()
+                            if isTestingServer { ProgressView() }
+                        }
+                    }.disabled(isTestingServer)
+                    if let serverStatus {
+                        Text(serverStatus.message)
+                            .font(.footnote)
+                            .foregroundStyle(serverStatus.reachable ? .green : .red)
+                    }
+                    Button("清除片段缓存") {
+                        SponsorBlockService.shared.clearCache()
+                        cacheClearedMessage = "已清除本地空降片段缓存"
+                    }
+                    if let cacheClearedMessage {
+                        Text(cacheClearedMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    MineSettingsSectionHeader("远程社区服务器")
+                } footer: {
+                    Text("默认使用 bsb.prts.cc，异常时自动切换至备用服务器 bsb.mugendaimewtype.com。")
+                }
+            }
+
+            if libraryStore.sponsorBlockEnabled && libraryStore.sponsorBlockDataSourceMode != .remoteOnly {
+                Section {
+                    MineSettingsToggle(
+                        "视频章节 / 看点", get: { libraryStore.sponsorBlockLocalChaptersEnabled },
+                        set: { libraryStore.setSponsorBlockLocalChaptersEnabled($0) })
+                    MineSettingsToggle(
+                        "评论区空降指路", get: { libraryStore.sponsorBlockLocalCommentsEnabled },
+                        set: { libraryStore.setSponsorBlockLocalCommentsEnabled($0) })
+                    MineSettingsToggle(
+                        "弹幕空降信号", get: { libraryStore.sponsorBlockLocalDanmakuEnabled },
+                        set: { libraryStore.setSponsorBlockLocalDanmakuEnabled($0) })
+                    MineSettingsToggle(
+                        "字幕内容识别", get: { libraryStore.sponsorBlockLocalSubtitlesEnabled },
+                        set: { libraryStore.setSponsorBlockLocalSubtitlesEnabled($0) })
+                } header: {
+                    MineSettingsSectionHeader("本地智能识别")
+                } footer: {
+                    Text("当远程社区暂无数据或仅本地模式时，结合视频章节、高赞/置顶空降评论、弹幕与字幕自动识别并补全片段。")
+                }
+            }
+
+            if libraryStore.sponsorBlockEnabled {
+                Section {
+                    ForEach(SponsorBlockCategory.allCases) { category in
+                        MineSettingsToggle(
+                            category.title, info: category.subtitle,
+                            get: { libraryStore.sponsorBlockEnabledCategories.contains(category) },
+                            set: { libraryStore.setSponsorBlockCategory(category, isEnabled: $0) })
+                    }
+                } header: {
+                    MineSettingsSectionHeader("自动跳过的片段类别")
+                }
+            }
+        }
+        .navigationTitle("空降助手")
+        .mineSettingsFormChrome(tint: libraryStore.appTintColor)
+        .onAppear { customServerDraft = libraryStore.sponsorBlockServerURL }
+        .onChange(of: libraryStore.sponsorBlockServerURL) { _, next in customServerDraft = next }
+    }
+
+    private func saveCustomServerURL() {
+        let trimmed = customServerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            libraryStore.setSponsorBlockServerURL("")
+            serverInputMessage = "已恢复默认服务器（bsb.prts.cc）"
+            serverStatus = nil
+            return
+        }
+        guard let normalized = SponsorBlockServerPolicy.normalizeServerURL(trimmed) else {
+            serverInputMessage = "请输入有效的 http:// 或 https:// 服务器地址"
+            return
+        }
+        if !SponsorBlockServerPolicy.isCustomServerURL(normalized.absoluteString) {
+            customServerDraft = ""
+            libraryStore.setSponsorBlockServerURL("")
+            serverInputMessage = "已切换为默认服务器（bsb.prts.cc）"
+        } else {
+            customServerDraft = normalized.absoluteString
+            libraryStore.setSponsorBlockServerURL(normalized.absoluteString)
+            serverInputMessage = "已保存：\(normalized.absoluteString)"
+        }
+        serverStatus = nil
+    }
+
+    private func testServerConnectivity() {
+        isTestingServer = true
+        serverStatus = nil
+        let targetURL = libraryStore.sponsorBlockConfig.resolvedServerURL
+        Task {
+            let status = await SponsorBlockService.shared.checkServerStatus(baseURL: targetURL)
+            await MainActor.run {
+                serverStatus = status
+                isTestingServer = false
+            }
         }
     }
 }

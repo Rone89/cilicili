@@ -7491,3 +7491,14 @@
   - `BiliReplyMainListCodecTests`：7/7 全部通过（`** TEST SUCCEEDED **`，含 `upTop` 的 `prefix_icon` 解码与置顶抽奖识别；运行于 `RICH_TEXT_NODE_TYPE_LOTTERY` 字符串补充前，本次新增字串在 `CommentPhaseTwoEnhancementTests` 已覆盖）。
   - `DynamicDetailNavigationTests`：14/26 通过（其中评论过滤重载用例 `testFilterOffReloadsEvenWhenEveryCommentWasFiltered`、`testReplyFilterOffInvalidatesCachedStateAndReloadsFirstPage` 通过；12 项分页用例失败为既有问题：`DynamicCommentsURLProtocol` 未拦截 `grpc.biliapi.net` 导致真实 gRPC 请求失败回退，以及既有用例对 `finishCommentPageLoadWithoutSkip` 的断言与实现不一致）。
 - **待真机确认**：Build `475` 尚未编译安装到真机；待开启「我的 → 内容过滤 → 屏蔽置顶抽奖动态」后，在真实视频/动态评论区验证带蓝链置顶抽奖、纯动态链接置顶抽奖与正常置顶勘误的表现。
+
+### 本轮更新（2026-12-06：空降助手阶梯升级——主备服务器容灾、本地多源识别与独立设置页，Build 476）
+- **已实现改动**（Build `2.0.1 (476)`，参考 `jay3-yy/BiliPai`：`BiliAPIClient+VideoPlayback.swift`、`DanmakuService.swift`、`AppDependencies.swift`、`LibraryStore.swift`、`MinePlaybackSettingsView.swift`、`PlayerStateViewModel.swift`、`VideoDetailViewModel.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailSubtitleAndQualityControls.swift`、`VideoDetailCommentStoreAndActions.swift`、`VideoDetailDanmakuActions.swift`、`SettingsBackupTests.swift`、`CommentPhaseTwoEnhancementTests.swift`）：
+  - **远程主备源与容灾缓存**：将默认主服务器由已返回 HTML 404 的 `www.bsbsb.top` 迁移至 `https://bsb.prts.cc/api`，新增备用服务器 `https://bsb.mugendaimewtype.com/api` 与自动迁移策略（`SponsorBlockServerPolicy`）；支持传入多 `category` 参数、HTML 404 异常页面识别自动 failover、`/status` 连通性测速以及按 `(server, bvid, cid, categories)` 的内存 TTL 缓存（命中 5 分钟 / 空结果 30 秒）。
+  - **本地多信号智能识别（`LocalSponsorBlockDetector`）**：在 `/x/player/wbi/v2` 补充解码 `view_points` 章节看点，结合评论区空降指路/区间、弹幕空降/恰饭簇、以及字幕推广/回归正片/结尾互动线索进行本地识别与跨源印证加权，并与远程社区片段按优先级合并去重。
+  - **设置项、备份与播放器增量更新**：在「我的 → 播放设置 → 空降助手」新增独立设置页（`SponsorBlockSettingsView`），支持混合/仅远程/仅本地数据源模式、自定义服务器与测速、4 项本地信号开关及 7 类片段开关，全量接入 `LibraryStore` 与 `SettingsBackupService`；`PlayerStateViewModel.setSponsorBlockSegments(..., preservesSkippedIDs:)` 支持本地信号增量刷新时不重置已跳过记录，且仅 `.remote` 片段上报 `viewedVideoSponsorTime`。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器，共享 `Xcode-27` 缓存）：
+  - `SettingsBackupTests`：5/5 全部通过（`** TEST SUCCEEDED **`，含 `bsbsb.top` 自动迁移与全量空降设置备份还原）。
+  - `CommentPhaseTwoEnhancementTests`：12/12 全部通过（`** TEST SUCCEEDED **`，含 HTML 404 主备切换、TTL 缓存、连通性测速、本地 4 源融合与零误杀、`PlayerStateViewModel` 增量更新）。
+  - `DynamicDetailNavigationTests` 既有空降契约测试：3/3 全部通过（`** TEST SUCCEEDED **`：`testSponsorBlockRetriesNetworkFailureThenReturnsSegments`、`testSponsorBlockStopsAfterThreeNetworkFailures`、`testSponsorBlock404IsConfirmedEmptyWithoutRetry`）。
+- **待真机确认**：Build `476` 尚未编译安装到真机；待推真机实测 `bsb.prts.cc` 远程空降及混合模式下章节/评论/弹幕/字幕补全跳过效果。

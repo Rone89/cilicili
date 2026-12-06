@@ -320,8 +320,12 @@ extension UIApplication {
     var hlsRenditionPrebuildTask: Task<Void, Never>?
     var hlsRenditionPrebuildGeneration = 0
     var filterCancellable, sponsorBlockCancellable: AnyCancellable?
-    var sponsorBlockTask: Task<Void, Never>?
+    var sponsorBlockTask, sponsorBlockSubtitleFetchTask: Task<Void, Never>?
     var sponsorBlockSegments: [SponsorBlockSegment] = []
+    var sponsorBlockRemoteSegments: [SponsorBlockSegment] = []
+    var sponsorBlockViewPoints: [VideoViewPoint] = []
+    var sponsorBlockLocalSubtitleCues: [VideoSubtitleCue] = []
+    var sponsorBlockSubtitleCueCID: Int?
     var sponsorBlockIdentity: String?
     var sponsorBlockGeneration = 0
     var playbackTransitionPlayerViewModel: PlayerStateViewModel? { didSet { scheduleRenderStoreSync(.playerIdentity) } }
@@ -426,6 +430,7 @@ extension UIApplication {
         relatedArtworkPrefetchTask?.cancel()
         uploaderInteractionTask?.cancel()
         sponsorBlockTask?.cancel()
+        sponsorBlockSubtitleFetchTask?.cancel()
         danmakuTask?.cancel()
         danmakuStartupLoadTask?.cancel()
         danmakuSegmentTasks.values.forEach { $0.cancel() }
@@ -458,13 +463,24 @@ extension UIApplication {
             guard self?.isPlaybackInvalidatedForNavigation != true else { return }
             self?.refilterLoadedComments(policy: policy)
         }
-        sponsorBlockCancellable = libraryStore.$sponsorBlockEnabled.removeDuplicates().sink { [weak self] isEnabled in
-            guard self?.isPlaybackInvalidatedForNavigation != true else { return }
-            self?.stablePlayerViewModel?.setSponsorBlockEnabled(isEnabled)
-            if isEnabled {
-                self?.scheduleSponsorBlockSegmentsAfterFirstFrame()
+        let sbCore = Publishers.CombineLatest4(
+            libraryStore.$sponsorBlockEnabled, libraryStore.$sponsorBlockDataSourceMode,
+            libraryStore.$sponsorBlockServerURL, libraryStore.$sponsorBlockEnabledCategories)
+        let sbLocal = Publishers.CombineLatest4(
+            libraryStore.$sponsorBlockLocalChaptersEnabled, libraryStore.$sponsorBlockLocalCommentsEnabled,
+            libraryStore.$sponsorBlockLocalDanmakuEnabled, libraryStore.$sponsorBlockLocalSubtitlesEnabled)
+        sponsorBlockCancellable = Publishers.CombineLatest(sbCore, sbLocal).map { core, local in
+            SponsorBlockConfig(
+                isEnabled: core.0, dataSourceMode: core.1, customServerURL: core.2, enabledCategories: core.3,
+                localChaptersEnabled: local.0, localCommentsEnabled: local.1,
+                localDanmakuEnabled: local.2, localSubtitlesEnabled: local.3)
+        }.removeDuplicates().dropFirst().sink { [weak self] config in
+            guard let self, !self.isPlaybackInvalidatedForNavigation else { return }
+            self.stablePlayerViewModel?.setSponsorBlockEnabled(config.isEnabled)
+            if config.isEnabled {
+                self.scheduleSponsorBlockSegmentsAfterFirstFrame()
             } else {
-                self?.resetSponsorBlockSegments()
+                self.resetSponsorBlockSegments()
             }
         }
     }

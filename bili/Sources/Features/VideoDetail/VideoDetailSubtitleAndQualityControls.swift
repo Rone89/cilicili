@@ -75,6 +75,10 @@ enum VideoSubtitlePreference: String, CaseIterable, Identifiable, Sendable {
     }
     func setLoadErrorMessage(_ message: String?) { if loadErrorMessage != message { loadErrorMessage = message } }
     func cues(for lan: String) -> [VideoSubtitleCue]? { cuesByLan[lan] }
+    var primaryLoadedCuesForSponsorBlock: [VideoSubtitleCue]? {
+        if let selectedLan, let cues = cuesByLan[selectedLan], !cues.isEmpty { return cues }
+        return cuesByLan.values.first { !$0.isEmpty }
+    }
     func storeCues(_ cues: [VideoSubtitleCue], for lan: String) {
         let normalizedCues = cues.map { cue in
             guard cue.content.contains("\n") else { return cue }
@@ -140,6 +144,12 @@ extension VideoDetailViewModel {
             let tracks = supplemental.subtitles
             store.setTracks(tracks, forCID: cid)
             updateDanmakuMaskInfo(supplemental.dmMask, forCID: cid)
+            updateSponsorBlockViewPoints(supplemental.viewPoints, forCID: cid)
+            if libraryStore.sponsorBlockEnabled && libraryStore.sponsorBlockDataSourceMode != .remoteOnly
+                && libraryStore.sponsorBlockLocalSubtitlesEnabled && sponsorBlockRemoteSegments.isEmpty
+            {
+                scheduleLocalSponsorSubtitleFetchIfNeeded(cid: cid)
+            }
             subtitleLogger.info(
                 "tracks loaded: count=\(tracks.count) lans=\(tracks.map(\.lan), privacy: .public) dmMask=\(supplemental.dmMask?.normalizedURL != nil, privacy: .public)"
             )
@@ -202,6 +212,7 @@ extension VideoDetailViewModel {
                 return
             }
             store.storeCues(loaded, for: lan)
+            refreshLocalSponsorBlockSegmentsIfNeeded()
             if loaded.isEmpty { store.setLoadErrorMessage("该字幕轨内容为空") }
         } else {
             subtitleLogger.info("select lan=\(lan, privacy: .public) cached=true")

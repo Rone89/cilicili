@@ -569,6 +569,10 @@ extension VideoDetailViewModel {
         cancelHLSRenditionPrebuildTask()
         cancelSponsorBlockTask()
         sponsorBlockSegments = []
+        sponsorBlockRemoteSegments = []
+        sponsorBlockViewPoints = []
+        sponsorBlockLocalSubtitleCues = []
+        sponsorBlockSubtitleCueCID = nil
         sponsorBlockIdentity = nil
         playURLState = .idle
     }

@@ -39,7 +39,7 @@ import UIKit
             homeRecommendDiagnosticsStore: homeRecommendDiagnosticsStore)
         self.api = api
         self.accountMessageService = AccountMessageService(sessionStore: sessionStore, api: api)
-        self.sponsorBlockService = SponsorBlockService()
+        self.sponsorBlockService = SponsorBlockService.shared
         sessionStore.$playbackCredentialVersion.dropFirst().sink { [weak self] _ in
             HomeFeedSnapshotStorage.shared.clear()
             Task {

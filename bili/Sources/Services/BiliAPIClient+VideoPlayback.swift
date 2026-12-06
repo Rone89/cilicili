@@ -71,16 +71,46 @@ nonisolated struct VideoPlayerDanmakuMaskInfo: Decodable, Sendable, Equatable {
         return URL(string: absolute)
     }
 }
+nonisolated struct VideoViewPoint: Decodable, Sendable, Equatable {
+    let from, to: Double
+    let content: String
+    enum CodingKeys: String, CodingKey { case from, to, content }
+    init(from: Double, to: Double, content: String) {
+        self.from = from
+        self.to = to
+        self.content = content
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func decodeSeconds(_ key: CodingKeys) -> Double {
+            if let v = try? c.decodeIfPresent(Double.self, forKey: key) { return v }
+            if let v = try? c.decodeIfPresent(Int.self, forKey: key) { return Double(v) }
+            if let s = try? c.decodeIfPresent(String.self, forKey: key), let v = Double(s) { return v }
+            return 0
+        }
+        from = decodeSeconds(.from)
+        to = decodeSeconds(.to)
+        content = (try? c.decodeIfPresent(String.self, forKey: .content)) ?? ""
+    }
+}
 nonisolated struct VideoPlayerSupplementalInfo: Sendable, Equatable {
     let subtitles: [VideoSubtitleTrack]
     let dmMask: VideoPlayerDanmakuMaskInfo?
+    let viewPoints: [VideoViewPoint]
+    init(subtitles: [VideoSubtitleTrack], dmMask: VideoPlayerDanmakuMaskInfo?, viewPoints: [VideoViewPoint] = []) {
+        self.subtitles = subtitles
+        self.dmMask = dmMask
+        self.viewPoints = viewPoints
+    }
 }
 nonisolated struct VideoPlayerSubtitlePayload: Decodable, Sendable, Equatable {
     let subtitle: VideoPlayerSubtitleInfo?
     let dmMask: VideoPlayerDanmakuMaskInfo?
+    let viewPoints: [VideoViewPoint]?
     enum CodingKeys: String, CodingKey {
         case subtitle
         case dmMask = "dm_mask"
+        case viewPoints = "view_points"
     }
 }
 
@@ -405,7 +435,8 @@ extension BiliAPIClient {
         let response: BiliResponse<VideoPlayerSubtitlePayload> = try await get(
             base: baseURL, path: "/x/player/wbi/v2", query: signed, cookieHeader: context.cookieHeader)
         return VideoPlayerSupplementalInfo(
-            subtitles: response.payload?.subtitle?.subtitles ?? [], dmMask: response.payload?.dmMask)
+            subtitles: response.payload?.subtitle?.subtitles ?? [], dmMask: response.payload?.dmMask,
+            viewPoints: response.payload?.viewPoints ?? [])
     }
     func fetchVideoSubtitleTracks(aid: Int, cid: Int, bvid: String?) async throws -> [VideoSubtitleTrack] {
         try await fetchVideoPlayerSupplementalInfo(aid: aid, cid: cid, bvid: bvid).subtitles

@@ -110,4 +110,48 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(destStore.incognitoModeEnabled)
         XCTAssertEqual(destStore.blockedCommentKeywords, ["剧透"])
     }
+    @MainActor func testSponsorBlockServerMigrationAndExtendedSettingsBackupRoundTrip() throws {
+        XCTAssertEqual(
+            SponsorBlockServerPolicy.resolveServerURL("https://www.bsbsb.top"),
+            SponsorBlockServerPolicy.defaultBaseURL)
+        XCTAssertEqual(
+            SponsorBlockServerPolicy.resolveServerURL("https://bsbsb.top/api/"),
+            SponsorBlockServerPolicy.defaultBaseURL)
+        XCTAssertEqual(
+            SponsorBlockServerPolicy.normalizeServerURL("https://custom.sb.example")?.absoluteString,
+            "https://custom.sb.example/api")
+        XCTAssertNil(SponsorBlockServerPolicy.normalizeServerURL("ftp://invalid.example"))
+
+        let (sourceDefaults, sourceSuite) = makeIsolatedDefaults()
+        let (destDefaults, destSuite) = makeIsolatedDefaults()
+        defer {
+            sourceDefaults.removePersistentDomain(forName: sourceSuite)
+            destDefaults.removePersistentDomain(forName: destSuite)
+        }
+        sourceDefaults.set("https://www.bsbsb.top", forKey: "cc.bili.playback.sponsorBlockServerURL.v1")
+        let sourceStore = LibraryStore(userDefaults: sourceDefaults)
+        XCTAssertEqual(sourceStore.sponsorBlockServerURL, "")
+        XCTAssertEqual(sourceStore.sponsorBlockConfig.resolvedServerURL, SponsorBlockServerPolicy.defaultBaseURL)
+
+        sourceStore.setSponsorBlockDataSourceMode(.localOnly)
+        sourceStore.setSponsorBlockServerURL("https://my-sb.example.com")
+        sourceStore.setSponsorBlockCategory(.filler, isEnabled: true)
+        sourceStore.setSponsorBlockCategory(.intro, isEnabled: false)
+        sourceStore.setSponsorBlockLocalDanmakuEnabled(false)
+        sourceStore.setSponsorBlockLocalSubtitlesEnabled(false)
+
+        let archive = SettingsBackupService.exportArchive(from: sourceDefaults)
+        let destStore = LibraryStore(userDefaults: destDefaults)
+        try SettingsBackupService.importArchive(archive, into: destDefaults)
+        destStore.reloadPreferencesFromUserDefaults()
+
+        XCTAssertEqual(destStore.sponsorBlockDataSourceMode, .localOnly)
+        XCTAssertEqual(destStore.sponsorBlockServerURL, "https://my-sb.example.com/api")
+        XCTAssertTrue(destStore.sponsorBlockEnabledCategories.contains(.filler))
+        XCTAssertFalse(destStore.sponsorBlockEnabledCategories.contains(.intro))
+        XCTAssertTrue(destStore.sponsorBlockLocalChaptersEnabled)
+        XCTAssertTrue(destStore.sponsorBlockLocalCommentsEnabled)
+        XCTAssertFalse(destStore.sponsorBlockLocalDanmakuEnabled)
+        XCTAssertFalse(destStore.sponsorBlockLocalSubtitlesEnabled)
+    }
 }

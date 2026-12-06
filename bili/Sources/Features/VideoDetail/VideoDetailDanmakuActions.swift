@@ -131,6 +131,7 @@ extension VideoDetailViewModel {
         danmakuItems = items
         danmakuItemsRevision &+= 1
         syncDanmakuRenderStore()
+        refreshLocalSponsorBlockSegmentsIfNeeded()
     }
     func updateDanmakuMaskInfo(_ maskInfo: VideoPlayerDanmakuMaskInfo?, forCID cid: Int) {
         guard selectedCID == cid else { return }
