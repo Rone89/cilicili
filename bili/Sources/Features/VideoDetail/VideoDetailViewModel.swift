@@ -444,15 +444,16 @@ extension UIApplication {
         didCompleteInitialCommentLoad && comments.isEmpty && commentState == .loaded && !shouldShowEmptyCommentsState
     }
     private func configureLifecycleBindings() {
-        let goodsAndMentionFilter = Publishers.CombineLatest3(
-            libraryStore.$blocksGoodsComments, libraryStore.$blocksAtOnlyComments, libraryStore.$blockedCommentAtLimit)
+        let goodsAndMentionFilter = Publishers.CombineLatest4(
+            libraryStore.$blocksGoodsComments, libraryStore.$blocksPinnedLotteryComments,
+            libraryStore.$blocksAtOnlyComments, libraryStore.$blockedCommentAtLimit)
         let keywordAndBlacklistFilter = Publishers.CombineLatest(
             libraryStore.$blockedCommentKeywords, libraryStore.$blockedCommentAuthorMIDs)
         filterCancellable = Publishers.CombineLatest(goodsAndMentionFilter, keywordAndBlacklistFilter).map {
             left, right in
             BiliCommentFilterPolicy(
-                blocksGoodsComments: left.0, blocksAtOnlyComments: left.1, blockedAtMentionLimit: left.2,
-                blockedKeywords: right.0, blockedAuthorMIDs: right.1)
+                blocksGoodsComments: left.0, blocksPinnedLotteryComments: left.1, blocksAtOnlyComments: left.2,
+                blockedAtMentionLimit: left.3, blockedKeywords: right.0, blockedAuthorMIDs: right.1)
         }.removeDuplicates().dropFirst().sink { [weak self] policy in
             guard self?.isPlaybackInvalidatedForNavigation != true else { return }
             self?.refilterLoadedComments(policy: policy)

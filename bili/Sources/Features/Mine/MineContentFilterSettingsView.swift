@@ -17,6 +17,11 @@ struct MineContentFilterSettingsView: View {
                     "屏蔽带货评论", get: { libraryStore.blocksGoodsComments },
                     set: { libraryStore.setBlocksGoodsComments($0) })
                 MineSettingsToggle(
+                    "屏蔽置顶抽奖动态", info: "自动隐藏评论区置顶的抽奖动态评论，支持识别互动抽奖、预约抽奖和抽奖动态蓝链。",
+                    get: { libraryStore.blocksPinnedLotteryComments },
+                    set: { libraryStore.setBlocksPinnedLotteryComments($0) }
+                ).accessibilityIdentifier("mine.contentFilter.blocksPinnedLotteryComments")
+                MineSettingsToggle(
                     "屏蔽纯 @ 评论", get: { libraryStore.blocksAtOnlyComments },
                     set: { libraryStore.setBlocksAtOnlyComments($0) })
                 MineSettingsMenuPicker(

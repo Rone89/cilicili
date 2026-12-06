@@ -459,6 +459,7 @@ nonisolated enum BiliReplyMainListCodec {
         var vote: CommentVoteRef?
         var richNote: CommentRichNote?
         var hasGoodsMetadata = false
+        var hasLotteryMetadata = false
         func appendMention(_ mention: BiliMention?) {
             guard let mention else { return }
             let key = "\(mention.text.lowercased())|\(mention.mid ?? 0)"
@@ -491,6 +492,13 @@ nonisolated enum BiliReplyMainListCodec {
                         || (decodedURL?.pcURL.map(BiliContentFilter.isGoodsText) == true)
                         || (decodedURL?.appURLSchema.map(BiliContentFilter.isGoodsText) == true)
                     { hasGoodsMetadata = true }
+                    if decodedURL?.isWordSearch != true,
+                        BiliContentFilter.isLotteryMetadataText(urlKey)
+                            || (decodedURL?.title.map(BiliContentFilter.isLotteryMetadataText) == true)
+                            || (decodedURL?.prefixIcon.map(BiliContentFilter.isLotteryMetadataText) == true)
+                            || (decodedURL?.pcURL.map(BiliContentFilter.isLotteryMetadataText) == true)
+                            || (decodedURL?.appURLSchema.map(BiliContentFilter.isLotteryMetadataText) == true)
+                    { hasLotteryMetadata = true }
                     if let decodedURL { urlEntries[urlKey] = decodedURL.asDynamicJSONValue() }
                 }
             case (6, .lengthDelimited): vote = try decodeVote(bytes: reader.readLengthDelimited())
@@ -505,7 +513,7 @@ nonisolated enum BiliReplyMainListCodec {
         }
         return CommentContent(message: message, emotes: emotes, pictures: pictures,
             jumpURLs: urlEntries.isEmpty ? nil : .object(urlEntries), mentions: mentions, topics: topics, vote: vote,
-            richNote: richNote, hasGoodsMetadata: hasGoodsMetadata)
+            richNote: richNote, hasGoodsMetadata: hasGoodsMetadata, hasLotteryMetadata: hasLotteryMetadata)
     }
     private static func decodeTopic(title: String, bytes: [UInt8]) throws -> CommentTopic {
         var reader = BiliProtoReader(bytes: bytes)
@@ -602,11 +610,12 @@ nonisolated enum BiliReplyMainListCodec {
         return desc.isEmpty ? nil : CommentVoteOption(labelKind: labelKind, desc: desc, idx: idx, voteID: voteID)
     }
     private struct DecodedReplyURL {
-        let title, appURLSchema, pcURL: String?
+        let title, prefixIcon, appURLSchema, pcURL: String?
         let isGoods, isWordSearch: Bool
         func asDynamicJSONValue() -> DynamicJSONValue {
             var object: [String: DynamicJSONValue] = [:]
             if let title, !title.isEmpty { object["title"] = .string(title) }
+            if let prefixIcon, !prefixIcon.isEmpty { object["prefix_icon"] = .string(prefixIcon) }
             if let appURLSchema, !appURLSchema.isEmpty { object["app_url_schema"] = .string(appURLSchema) }
             if let pcURL, !pcURL.isEmpty { object["pc_url"] = .string(pcURL) }
             if isGoods { object["goods_cm_control"] = .number("1") }
@@ -616,13 +625,14 @@ nonisolated enum BiliReplyMainListCodec {
     }
     private static func decodeURL(_ bytes: [UInt8]) throws -> DecodedReplyURL {
         var reader = BiliProtoReader(bytes: bytes)
-        var title, appURLSchema, pcURL: String?
+        var title, prefixIcon, appURLSchema, pcURL: String?
         var isGoods = false
         var isWordSearch = false
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
             case (1, .lengthDelimited): title = try reader.readString()
+            case (3, .lengthDelimited): prefixIcon = try reader.readString()
             case (4, .lengthDelimited): appURLSchema = try reader.readString()
             case (10, .lengthDelimited):
                 var extra = BiliProtoReader(bytes: try reader.readLengthDelimited())
@@ -641,7 +651,8 @@ nonisolated enum BiliReplyMainListCodec {
             }
         }
         return DecodedReplyURL(
-            title: title, appURLSchema: appURLSchema, pcURL: pcURL, isGoods: isGoods, isWordSearch: isWordSearch)
+            title: title, prefixIcon: prefixIcon, appURLSchema: appURLSchema, pcURL: pcURL, isGoods: isGoods,
+            isWordSearch: isWordSearch)
     }
     private static func decodeEmote(_ bytes: [UInt8]) throws -> CommentEmote {
         var reader = BiliProtoReader(bytes: bytes)
@@ -1518,5 +1529,128 @@ extension BiliAPIClient {
             return
         }
         throw BiliAPIError.missingSESSDATA
+    }
+}
+
+private nonisolated final class PinnedLotteryDynamicVerdictCache: @unchecked Sendable {
+    static let shared = PinnedLotteryDynamicVerdictCache()
+    private static let maxEntries = 256
+    private let lock = NSLock()
+    private var verdictByDynamicID: [String: Bool] = [:]
+    private var verdictByShortURL: [String: Bool] = [:]
+    func dynamicVerdict(for id: String) -> Bool? {
+        lock.withLock { verdictByDynamicID[id] }
+    }
+    func setDynamicVerdict(_ verdict: Bool, for id: String) {
+        lock.withLock {
+            if verdictByDynamicID.count >= Self.maxEntries { verdictByDynamicID.removeAll(keepingCapacity: true) }
+            verdictByDynamicID[id] = verdict
+        }
+    }
+    func shortURLVerdict(for urlString: String) -> Bool? {
+        lock.withLock { verdictByShortURL[urlString] }
+    }
+    func setShortURLVerdict(_ verdict: Bool, for urlString: String) {
+        lock.withLock {
+            if verdictByShortURL.count >= Self.maxEntries { verdictByShortURL.removeAll(keepingCapacity: true) }
+            verdictByShortURL[urlString] = verdict
+        }
+    }
+    func reset() {
+        lock.withLock {
+            verdictByDynamicID.removeAll()
+            verdictByShortURL.removeAll()
+        }
+    }
+}
+
+extension BiliAPIClient {
+    nonisolated static func cachedPinnedLotteryDynamicVerdict(for comment: Comment) -> Bool? {
+        guard comment.isPinned else { return false }
+        let targets = comment.pinnedDynamicLinkTargets
+        guard targets.hasAnyCandidate else { return false }
+        let cache = PinnedLotteryDynamicVerdictCache.shared
+        let dynamicCandidates = Array(targets.dynamicIDs.prefix(2))
+        let shortCandidates = Array(targets.shortURLs.prefix(2))
+        if dynamicCandidates.contains(where: { cache.dynamicVerdict(for: $0) == true })
+            || shortCandidates.contains(where: { cache.shortURLVerdict(for: $0.absoluteString) == true })
+        { return true }
+        let allDynamicFalse = dynamicCandidates.allSatisfy { cache.dynamicVerdict(for: $0) == false }
+        let allShortFalse = shortCandidates.allSatisfy { cache.shortURLVerdict(for: $0.absoluteString) == false }
+        return (allDynamicFalse && allShortFalse) ? false : nil
+    }
+    #if DEBUG
+    nonisolated static func resetPinnedLotteryDynamicVerdictCacheForTesting() {
+        PinnedLotteryDynamicVerdictCache.shared.reset()
+    }
+    #endif
+    nonisolated func verifyPinnedCommentLinksToLotteryDynamic(
+        _ comment: Comment,
+        resolveShortURL: (@Sendable (URL) async -> URL?)? = nil
+    ) async -> Bool {
+        guard comment.isPinned else { return false }
+        if comment.containsPinnedLotteryDynamic { return true }
+        if let cached = Self.cachedPinnedLotteryDynamicVerdict(for: comment) { return cached }
+        let targets = comment.pinnedDynamicLinkTargets
+        guard targets.hasAnyCandidate else { return false }
+        let cache = PinnedLotteryDynamicVerdictCache.shared
+        func checkDynamicID(_ dynamicID: String) async -> Bool? {
+            if let cached = cache.dynamicVerdict(for: dynamicID) { return cached }
+            guard !Task.isCancelled else { return nil }
+            let item: DynamicFeedItem? = await withTaskGroup(of: DynamicFeedItem?.self) { group in
+                group.addTask { try? await self.fetchDynamicDetail(id: dynamicID) }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    return nil
+                }
+                guard let first = await group.next() else { return nil }
+                group.cancelAll()
+                return first
+            }
+            guard let item else { return nil }
+            let isLottery = item.containsLotteryPromotion
+            cache.setDynamicVerdict(isLottery, for: dynamicID)
+            return isLottery
+        }
+        for dynamicID in targets.dynamicIDs.prefix(2) {
+            if await checkDynamicID(dynamicID) == true { return true }
+        }
+        for shortURL in targets.shortURLs.prefix(2) {
+            let shortKey = shortURL.absoluteString
+            if let cachedShort = cache.shortURLVerdict(for: shortKey) {
+                if cachedShort { return true }
+                continue
+            }
+            guard !Task.isCancelled else { return false }
+            let resolved: URL?
+            if let resolveShortURL {
+                resolved = await resolveShortURL(shortURL)
+            } else {
+                resolved = await AppLinkRouter.resolveShortBiliRedirectURL(from: shortURL)
+            }
+            guard let resolved else { continue }
+            if BiliContentFilter.isLotteryMetadataText(resolved.absoluteString) {
+                cache.setShortURLVerdict(true, for: shortKey)
+                return true
+            }
+            let resolvedIDs = BiliContentFilter.extractDynamicIDs(from: resolved.absoluteString)
+            if resolvedIDs.isEmpty {
+                cache.setShortURLVerdict(false, for: shortKey)
+                continue
+            }
+            var allResolvedFalse = true
+            for dynamicID in resolvedIDs.prefix(2) {
+                if let verdict = await checkDynamicID(dynamicID) {
+                    if verdict {
+                        cache.setShortURLVerdict(true, for: shortKey)
+                        return true
+                    }
+                } else {
+                    allResolvedFalse = false
+                }
+            }
+            if allResolvedFalse { cache.setShortURLVerdict(false, for: shortKey) }
+        }
+        return false
     }
 }

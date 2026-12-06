@@ -91,6 +91,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var blocksAdDynamics = true
     @Published private(set) var blocksGoodsDynamics = true
     @Published private(set) var blocksGoodsComments = true
+    @Published private(set) var blocksPinnedLotteryComments = false
     @Published private(set) var blocksAtOnlyComments = false
     @Published private(set) var blockedCommentAtLimit = 0
     @Published private(set) var blockedCommentKeywords: [String] = []
@@ -206,6 +207,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let blocksAdDynamicsKey = "cc.bili.content.blocksAdDynamics.v1"
     private static let blocksGoodsDynamicsKey = "cc.bili.content.blocksGoodsDynamics.v1"
     private static let blocksGoodsCommentsKey = "cc.bili.content.blocksGoodsComments.v1"
+    private static let blocksPinnedLotteryCommentsKey = "cc.bili.content.blocksPinnedLotteryComments.v1"
     private static let blocksAtOnlyCommentsKey = "cc.bili.content.blocksAtOnlyComments.v1"
     private static let blockedCommentAtLimitKey = "cc.bili.content.blockedCommentAtLimit.v1"
     private static let blockedCommentKeywordsKey = "cc.bili.content.blockedCommentKeywords.v1"
@@ -535,6 +537,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         blocksAdDynamics = readBool(Self.blocksAdDynamicsKey, default: true)
         blocksGoodsDynamics = readBool(Self.blocksGoodsDynamicsKey, default: true)
         blocksGoodsComments = readBool(Self.blocksGoodsCommentsKey, default: true)
+        blocksPinnedLotteryComments = readBool(Self.blocksPinnedLotteryCommentsKey, default: false)
         blocksAtOnlyComments = readBool(Self.blocksAtOnlyCommentsKey, default: false)
         blockedCommentAtLimit = Self.normalizedRecommendFilterValue(
             userDefaults.object(forKey: Self.blockedCommentAtLimitKey) as? Int,
@@ -866,8 +869,12 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         key: Self.blocksGoodsDynamicsKey) }
     func setBlocksGoodsComments(_ isEnabled: Bool) { store(\.blocksGoodsComments, isEnabled,
         key: Self.blocksGoodsCommentsKey) }
+    func setBlocksPinnedLotteryComments(_ isEnabled: Bool) {
+        store(\.blocksPinnedLotteryComments, isEnabled, key: Self.blocksPinnedLotteryCommentsKey)
+    }
     var commentFilterPolicy: BiliCommentFilterPolicy {
-        BiliCommentFilterPolicy(blocksGoodsComments: blocksGoodsComments, blocksAtOnlyComments: blocksAtOnlyComments,
+        BiliCommentFilterPolicy(blocksGoodsComments: blocksGoodsComments,
+            blocksPinnedLotteryComments: blocksPinnedLotteryComments, blocksAtOnlyComments: blocksAtOnlyComments,
             blockedAtMentionLimit: blockedCommentAtLimit, blockedKeywords: blockedCommentKeywords,
             blockedAuthorMIDs: blockedCommentAuthorMIDs)
     }

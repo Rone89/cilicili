@@ -278,12 +278,14 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
 
 struct DynamicCommentsRuntimeSettingsSnapshot: Equatable {
     var blocksGoodsComments = true
+    var blocksPinnedLotteryComments = false
     var blocksAtOnlyComments = false
     var blockedAtMentionLimit = 0
     var blockedCommentKeywords: [String] = []
     var blockedCommentAuthorMIDs: Set<Int64> = []
     var filterPolicy: BiliCommentFilterPolicy {
-        BiliCommentFilterPolicy(blocksGoodsComments: blocksGoodsComments, blocksAtOnlyComments: blocksAtOnlyComments,
+        BiliCommentFilterPolicy(blocksGoodsComments: blocksGoodsComments,
+            blocksPinnedLotteryComments: blocksPinnedLotteryComments, blocksAtOnlyComments: blocksAtOnlyComments,
             blockedAtMentionLimit: blockedAtMentionLimit, blockedKeywords: blockedCommentKeywords,
             blockedAuthorMIDs: blockedCommentAuthorMIDs)
     }
@@ -295,6 +297,7 @@ struct DynamicCommentsRuntimeSettingsSnapshot: Equatable {
     init() {
         super.init(initial: DynamicCommentsRuntimeSettingsSnapshot()) { store in
             DynamicCommentsRuntimeSettingsSnapshot(blocksGoodsComments: store.blocksGoodsComments,
+                blocksPinnedLotteryComments: store.blocksPinnedLotteryComments,
                 blocksAtOnlyComments: store.blocksAtOnlyComments, blockedAtMentionLimit: store.blockedCommentAtLimit,
                 blockedCommentKeywords: store.blockedCommentKeywords,
                 blockedCommentAuthorMIDs: store.blockedCommentAuthorMIDs)

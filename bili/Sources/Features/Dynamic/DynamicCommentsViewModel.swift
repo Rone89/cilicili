@@ -218,7 +218,9 @@ extension Array where Element == Comment {
         self.init(
             commentOID: commentOID, commentType: commentType, api: api,
             filterPolicy: BiliCommentFilterPolicy(
-                blocksGoodsComments: blocksGoodsComments, blocksAtOnlyComments: base.blocksAtOnlyComments,
+                blocksGoodsComments: blocksGoodsComments,
+                blocksPinnedLotteryComments: base.blocksPinnedLotteryComments,
+                blocksAtOnlyComments: base.blocksAtOnlyComments,
                 blockedAtMentionLimit: base.blockedAtMentionLimit, blockedKeywords: base.blockedKeywords,
                 blockedAuthorMIDs: base.blockedAuthorMIDs))
     }
@@ -235,7 +237,9 @@ extension Array where Element == Comment {
     func setBlocksGoodsComments(_ isEnabled: Bool) {
         setFilterPolicy(
             BiliCommentFilterPolicy(
-                blocksGoodsComments: isEnabled, blocksAtOnlyComments: filterPolicy.blocksAtOnlyComments,
+                blocksGoodsComments: isEnabled,
+                blocksPinnedLotteryComments: filterPolicy.blocksPinnedLotteryComments,
+                blocksAtOnlyComments: filterPolicy.blocksAtOnlyComments,
                 blockedAtMentionLimit: filterPolicy.blockedAtMentionLimit,
                 blockedKeywords: filterPolicy.blockedKeywords, blockedAuthorMIDs: filterPolicy.blockedAuthorMIDs))
     }
@@ -658,7 +662,9 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
     func setBlocksGoodsComments(_ isEnabled: Bool) {
         setFilterPolicy(
             BiliCommentFilterPolicy(
-                blocksGoodsComments: isEnabled, blocksAtOnlyComments: filterPolicy.blocksAtOnlyComments,
+                blocksGoodsComments: isEnabled,
+                blocksPinnedLotteryComments: filterPolicy.blocksPinnedLotteryComments,
+                blocksAtOnlyComments: filterPolicy.blocksAtOnlyComments,
                 blockedAtMentionLimit: filterPolicy.blockedAtMentionLimit,
                 blockedKeywords: filterPolicy.blockedKeywords, blockedAuthorMIDs: filterPolicy.blockedAuthorMIDs))
     }
@@ -667,12 +673,41 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
         replyPreviewHydrator.reset()
         filterPolicy = policy
         replyStore.setFilterPolicy(policy)
-        comments = filterPolicy.filter(comments)
+        comments = applyCommentFilter(comments, policy: policy)
         loadGeneration &+= 1
         let generation = loadGeneration
         Task { @MainActor [weak self] in
             guard let self, self.loadGeneration == generation else { return }
             await self.reload()
+        }
+    }
+    private func applyCommentFilter(_ values: [Comment], policy: BiliCommentFilterPolicy) -> [Comment] {
+        let filtered = policy.filter(values)
+        guard policy.blocksPinnedLotteryComments else { return filtered }
+        return filtered.filter { comment in
+            !(comment.isPinned && BiliAPIClient.cachedPinnedLotteryDynamicVerdict(for: comment) == true)
+        }
+    }
+    private func hideCommentLocally(rpid: Int) {
+        comments = comments.compactMap { $0.id == rpid ? nil : $0.removingReplies(matching: rpid) }
+        replyStore.removeReplyLocally(rpid: rpid)
+    }
+    private func schedulePinnedLotteryDynamicVerificationIfNeeded(for candidates: [Comment], generation: Int) {
+        guard filterPolicy.blocksPinnedLotteryComments else { return }
+        let pending = candidates.filter { comment in
+            comment.isPinned && comment.pinnedDynamicLinkTargets.hasAnyCandidate
+                && BiliAPIClient.cachedPinnedLotteryDynamicVerdict(for: comment) == nil
+        }
+        guard !pending.isEmpty else { return }
+        for comment in pending {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let isLottery = await self.api.verifyPinnedCommentLinksToLotteryDynamic(comment)
+                guard !Task.isCancelled, self.loadGeneration == generation,
+                    self.filterPolicy.blocksPinnedLotteryComments, isLottery
+                else { return }
+                self.hideCommentLocally(rpid: comment.rpid)
+            }
         }
     }
     func removeCommentLocally(rpid: Int) {
@@ -793,13 +828,16 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
                 guard generation == loadGeneration else { return .superseded }
                 try Task.checkCancellation()
                 let pageComments = isInitialPage ? (page.topReplies ?? []) + (page.replies ?? []) : (page.replies ?? [])
-                let filteredPageComments = filterPolicy.filter(pageComments)
+                let filteredPageComments = applyCommentFilter(pageComments, policy: filterPolicy)
                 if replacesExistingComments {
                     if !filteredPageComments.isEmpty || comments.isEmpty {
                         comments = filteredPageComments.uniqueByCommentID()
                     }
                 } else {
                     appendUniqueComments(filteredPageComments)
+                }
+                if isInitialPage {
+                    schedulePinnedLotteryDynamicVerificationIfNeeded(for: filteredPageComments, generation: generation)
                 }
                 if let pageFoldCard = page.foldCard { foldCard = pageFoldCard } else if isInitialPage { foldCard = nil }
                 cursor = page.cursor?.effectiveNext ?? ""

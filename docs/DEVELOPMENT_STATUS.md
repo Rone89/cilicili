@@ -7479,3 +7479,15 @@
   - 在桌面创建独立 macOS 应用 `/Users/rayc/Desktop/安装cilicili到真机.app`（使用 `cilicili-icon.png` 生成 `AppIcon.icns`，内嵌 `install_latest_device.sh`，点击自动打开 Terminal 实时输出并在完成后弹出系统通知与提示音，可拖入程序坞）。
 - **已验证**：`Info.plist` (`plutil -lint` OK)、`.app` ad-hoc 签名 (`codesign --verify --deep --strict` OK)、脚本语法 (`zsh -n` OK)，以及仓库脚本与 `.app` 内脚本的 `--dry-run` 均正确选中 `refactor/code-slim-40` (`2.0.1 (473)` -> `474`) 且不污染仓库状态。
 - **待用户实机点击体验**：双击 `/Users/rayc/Desktop/安装cilicili到真机.app` 确认 Terminal 唤起与系统通知正常。
+
+### 本轮更新（2026-12-06：新增「屏蔽置顶抽奖动态」独立开关，Build 475）
+- **已实现改动**（Build `2.0.1 (475)`，`bili/Sources/Models/BiliModels.swift`、`AppLinkRouter.swift`、`BiliAPIClient+Comments.swift`、`LibraryStore.swift`、`SettingsBackupService.swift`、`MineContentFilterSettingsView.swift`、`VideoDetailViewModel.swift`、`VideoDetailCommentStoreAndActions.swift`、`DynamicCommentsViewModel.swift`、`CommentPhaseTwoEnhancementTests.swift`、`BiliReplyMainListCodecTests.swift`）：
+  - **独立开关与持久化备份**：在「我的 → 内容过滤」新增「屏蔽置顶抽奖动态」独立开关（`blocksPinnedLotteryComments`，默认关闭，Key `cc.bili.content.blocksPinnedLotteryComments.v1`），支持设置导入/导出备份，并实时联动视频详情页及动态/专栏评论区。
+  - **第一层同步识别（零额外请求，仅作用于 `isPinned == true`）**：识别结构化抽奖元数据（`jump_url` / `prefix_icon` / `card_labels` / `topics` 中的 `互动抽奖`、`upower_lottery`、`RICH_TEXT_NODE_TYPE_LOTTERY` 等，跳过 `is_word_search == true` 避免热词误伤）、动态/图文/短链配合抽奖语境，以及严格置顶抽奖文案。
+  - **第二层异步动态反查与缓存**：对只附带纯动态/`opus`/`b23.tv` 短链、未显式写明抽奖的置顶评论，后台调用 `fetchDynamicDetail`（短链先解析跳转）核实是否包含官方抽奖/充电抽奖/预约有礼节点（`DynamicFeedItem.containsLotteryPromotion`），命中后本地无感移除并按动态 ID / 短链缓存结果。
+  - **gRPC `prefix_icon` 解码**：在 `BiliReplyMainListCodec.decodeURL` 补齐 tag 3 (`prefix_icon`) 解析，并在 `decodeContent` 中同步提取抽奖蓝链元数据。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器，共享 `Xcode-27` 缓存）：
+  - `CommentPhaseTwoEnhancementTests`：9/9 全部通过（`** TEST SUCCEEDED **`，覆盖第一层精度与零误杀、设置备份持久化、动态抽奖节点识别、第二层异步反查缓存及 `VideoDetailViewModel` 端到端移除）。
+  - `BiliReplyMainListCodecTests`：7/7 全部通过（`** TEST SUCCEEDED **`，含 `upTop` 的 `prefix_icon` 解码与置顶抽奖识别；运行于 `RICH_TEXT_NODE_TYPE_LOTTERY` 字符串补充前，本次新增字串在 `CommentPhaseTwoEnhancementTests` 已覆盖）。
+  - `DynamicDetailNavigationTests`：14/26 通过（其中评论过滤重载用例 `testFilterOffReloadsEvenWhenEveryCommentWasFiltered`、`testReplyFilterOffInvalidatesCachedStateAndReloadsFirstPage` 通过；12 项分页用例失败为既有问题：`DynamicCommentsURLProtocol` 未拦截 `grpc.biliapi.net` 导致真实 gRPC 请求失败回退，以及既有用例对 `finishCommentPageLoadWithoutSkip` 的断言与实现不一致）。
+- **待真机确认**：Build `475` 尚未编译安装到真机；待开启「我的 → 内容过滤 → 屏蔽置顶抽奖动态」后，在真实视频/动态评论区验证带蓝链置顶抽奖、纯动态链接置顶抽奖与正常置顶勘误的表现。

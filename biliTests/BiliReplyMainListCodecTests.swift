@@ -308,6 +308,29 @@ final class BiliReplyMainListCodecTests: XCTestCase {
         XCTAssertEqual(decodedDetail.cursor?.effectiveNext, "detail-next-1")
         XCTAssertEqual(decodedDetail.cursor?.isEnd, false)
         XCTAssertEqual(decodedDetail.foldCard?.offset, "sub-fold-off")
+        // 2b. upTop preserves prefix_icon and detects pinned lottery dynamic
+        var upTopMain = BiliProtoWriter()
+        upTopMain.appendMessage(field: 4) { upTop in
+            upTop.appendVarint(field: 2, value: 9901)
+            upTop.appendMessage(field: 12) { content in
+                content.appendString(field: 1, value: "点这里查看置顶动态")
+                content.appendMessage(field: 5) { urlEntry in
+                    urlEntry.appendString(field: 1, value: "https://t.bilibili.com/987654321")
+                    urlEntry.appendMessage(field: 2) { url in
+                        url.appendString(field: 1, value: "互动抽奖")
+                        url.appendString(field: 3, value: "https://i0.hdslb.com/bfs/activity-plat/static/lottery/icon.png")
+                        url.appendString(field: 13, value: "https://t.bilibili.com/987654321")
+                    }
+                }
+            }
+        }
+        let upTopPage = try BiliReplyMainListCodec.decodePage(upTopMain.data)
+        let decodedTop = try XCTUnwrap(upTopPage.topReplies?.first)
+        XCTAssertTrue(decodedTop.isPinned)
+        XCTAssertTrue(decodedTop.containsPinnedLotteryDynamic)
+        let prefixIcon = decodedTop.content?.jumpURLs?.objectValueForDynamicParsing?["https://t.bilibili.com/987654321"]?
+            .objectValueForDynamicParsing?["prefix_icon"]?.textValueForDynamicParsing
+        XCTAssertEqual(prefixIcon, "https://i0.hdslb.com/bfs/activity-plat/static/lottery/icon.png")
         // 3. DialogListReq + DialogListReply
         let dialogReq = BiliReplyDialogListCodec.encodeRequest(
             oid: 100, type: 1, root: 200, dialog: 400, offset: "dlg-off")

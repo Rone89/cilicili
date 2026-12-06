@@ -205,6 +205,11 @@ nonisolated enum AppLinkRouter {
             forHTTPHeaderField: "User-Agent")
         return (try? await BiliURLSessionFactory.sharedRedirectResolutionSession.data(for: request))?.1.url
     }
+    static func isShortBiliURL(_ url: URL) -> Bool { isShortBiliHost(url.host) }
+    static func resolveShortBiliRedirectURL(from url: URL) async -> URL? {
+        guard isShortBiliHost(url.host) else { return nil }
+        return await resolvedRedirectURL(from: url)
+    }
     fileprivate static func isBiliHost(_ host: String?) -> Bool {
         guard let host = host?.lowercased() else { return false }
         return host == "bilibili.com" || host.hasSuffix(".bilibili.com")

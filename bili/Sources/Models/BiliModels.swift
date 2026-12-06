@@ -1822,6 +1822,29 @@ nonisolated struct Comment: Identifiable, Decodable, Hashable, Sendable {
     var containsGoodsPromotion: Bool {
         content?.containsGoodsPromotion == true || replies?.contains(where: \.containsGoodsPromotion) == true
     }
+    var pinnedDynamicLinkTargets: PinnedDynamicLinkTargets {
+        guard isPinned else { return PinnedDynamicLinkTargets(dynamicIDs: [], shortURLs: []) }
+        return BiliContentFilter.extractDynamicLinkTargets(from: content)
+    }
+    var containsPinnedLotteryDynamic: Bool {
+        guard isPinned else { return false }
+        if content?.containsLotteryMetadata == true { return true }
+        if cardLabels.contains(where: {
+            BiliContentFilter.isLotteryMetadataText($0.textContent)
+                || ($0.jumpURL.map(BiliContentFilter.isLotteryMetadataText) == true)
+        }) { return true }
+        let titles = BiliContentFilter.jumpURLTitles(in: content?.jumpURLs)
+        if titles.contains(where: BiliContentFilter.isLotteryMetadataText) { return true }
+        let targets = BiliContentFilter.extractDynamicLinkTargets(from: content)
+        let combinedText = ([content?.message] + titles.map(Optional.some))
+            .compactMap { $0?.trimmedNil }
+            .joined(separator: "\n")
+        if targets.hasAnyCandidate {
+            return !combinedText.isEmpty && BiliContentFilter.isPinnedLotteryLinkContextText(combinedText)
+        }
+        guard let message = content?.message?.trimmedNil else { return false }
+        return BiliContentFilter.isStrictPinnedLotteryText(message)
+    }
     enum CodingKeys: String, CodingKey {
         case rpid, member, content, like, ctime, replies, action, rootID = "root", parentID = "parent"
         case dialogID = "dialog", replyCount = "rcount", likeState = "like_state", isPinned = "is_pinned"
@@ -2015,13 +2038,15 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
     let vote: CommentVoteRef?
     let richNote: CommentRichNote?
     private let hasGoodsMetadata: Bool
+    private let hasLotteryMetadata: Bool
     enum CodingKeys: String, CodingKey {
         case message, emote, emotes, urls, pictures, pics, images, topics, vote, jumpURL = "jump_url"
         case jumpURLs = "jump_urls", richText = "rich_text"
     }
     init(message: String?, emotes: [String: CommentEmote] = [:], pictures: [DynamicImageItem] = [],
         jumpURLs: DynamicJSONValue? = nil, mentions: [BiliMention] = [], topics: [String: CommentTopic] = [:],
-        vote: CommentVoteRef? = nil, richNote: CommentRichNote? = nil, hasGoodsMetadata: Bool = false) {
+        vote: CommentVoteRef? = nil, richNote: CommentRichNote? = nil, hasGoodsMetadata: Bool = false,
+        hasLotteryMetadata: Bool = false) {
         self.message = message
         self.emotes = emotes
         self.pictures = pictures
@@ -2031,6 +2056,7 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
         self.vote = vote
         self.richNote = richNote
         self.hasGoodsMetadata = hasGoodsMetadata
+        self.hasLotteryMetadata = hasLotteryMetadata
     }
     init(from decoder: Decoder) throws {
         let raw = try? DynamicJSONValue(from: decoder)
@@ -2044,11 +2070,21 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
         vote = c.soft(.vote)
         richNote = (c.soft(.richText) as CommentWebRichText?)?.note
         hasGoodsMetadata = raw?.containsGoodsMetadata == true
+        hasLotteryMetadata = raw?.containsLotteryMetadata == true
     }
     func emote(for text: String) -> CommentEmote? { emotes[text] ?? emotes.values.first { $0.text == text } }
     var containsGoodsPromotion: Bool {
         hasGoodsMetadata || message.map(BiliContentFilter.isGoodsText) == true
             || jumpURLs?.containsGoodsMetadata == true
+    }
+    var containsLotteryMetadata: Bool {
+        hasLotteryMetadata
+            || jumpURLs?.containsLotteryMetadata == true
+            || topics.keys.contains(where: BiliContentFilter.isLotteryMetadataText)
+            || topics.values.contains {
+                BiliContentFilter.isLotteryMetadataText($0.title)
+                    || ($0.link.map(BiliContentFilter.isLotteryMetadataText) == true)
+            }
     }
 }
 
@@ -2646,22 +2682,159 @@ nonisolated private func uniqueDynamicImages(_ groups: [[DynamicImageItem]]) -> 
     }
 }
 
+nonisolated struct PinnedDynamicLinkTargets: Equatable, Sendable {
+    let dynamicIDs: [String]
+    let shortURLs: [URL]
+    var hasAnyCandidate: Bool { !dynamicIDs.isEmpty || !shortURLs.isEmpty }
+}
+
 enum BiliContentFilter {
     nonisolated static let goodsURLPrefix = "https://gaoneng.bilibili.com/tetris"
     nonisolated static let dynamicAdKeywords = ["领券", "满减", "美团", "清仓", "热卖", "闪购", "神券", "手淘", "淘宝", "推广", "下单", "转转",
         "按摩仪", "拼多多", "优惠券", "百亿补贴", "长按复制", "全网最低", "券后价格", "手机京东", "长按copy", "长按Fu制", "全网zui低"]
+    private nonisolated static let pinnedLotteryDrawCountRegex = try? NSRegularExpression(
+        pattern: #"(?:抽\s*(?:取|选|送)?|揪)\s*[0-9一二三四五六七八九十两俩几]+\s*(?:位|名|个|份|人)"#,
+        options: [.caseInsensitive])
+    private nonisolated static let pinnedLotteryActionContextRegex = try? NSRegularExpression(
+        pattern: #"(?:转发|评论|关注|点赞|三连|预约|点击).{0,12}(?:抽|开奖|中奖)"#,
+        options: [.caseInsensitive])
+    private nonisolated static let strictPinnedLotteryActionRegex = try? NSRegularExpression(
+        pattern: #"(?:评论区?|动态|转发|关注|三连|预约|点赞).{0,14}(?:抽奖|开奖|中奖)"#,
+        options: [.caseInsensitive])
+    private nonisolated static let strictPinnedLotteryResultRegex = try? NSRegularExpression(
+        pattern: #"(?:开奖|中奖).{0,12}(?:动态|评论|私信|公布|抽)"#,
+        options: [.caseInsensitive])
+    private nonisolated static let dynamicIDLinkRegex = try? NSRegularExpression(
+        pattern: #"(?i)(?:t\.bilibili\.com/|m\.bilibili\.com/dynamic/|(?:www\.)?bilibili\.com/opus/|bilibili://(?:opus/detail|following/detail|dynamic)/)(\d{6,})"#)
+    private nonisolated static let shortBiliLinkRegex = try? NSRegularExpression(
+        pattern: #"(?i)(?:https?:)?//(?:b23\.tv|bili2233\.cn|bili22\.cn|bili23\.cn|bili33\.cn)/[0-9A-Za-z_-]+"#)
     nonisolated static func isGoodsDynamicAdditionalType(_ type: String?) -> Bool {
         type?.uppercased().contains("ADDITIONAL_TYPE_GOODS") == true
+    }
+    nonisolated static func isLotteryDynamicAdditionalType(_ type: String?) -> Bool {
+        guard let upper = type?.uppercased() else { return false }
+        return upper.contains("ADDITIONAL_TYPE_LOTTERY") || upper.contains("ADDITIONAL_TYPE_UPOWER_LOTTERY")
     }
     nonisolated static func isGoodsKey(_ key: String) -> Bool {
         let lower = key.lowercased()
         return ["goods", "commodity", "commerce", "shopping", "shop", "mall"].contains(where: lower.contains)
+    }
+    nonisolated static func isLotteryKey(_ key: String) -> Bool {
+        key.lowercased().contains("lottery")
     }
     nonisolated static func isGoodsText(_ text: String) -> Bool {
         let lower = text.lowercased()
         return [goodsURLPrefix, "additional_type_goods", "desc_type_goods", "goods_cm_control", "goods_item_id",
             "goods_prefetched_cache", "gaoneng.bilibili.com/tetris", "mall.bilibili.com", "b23.tv/mall",
             "bilibili.com/mall", "会员购", "小黄车", "small_shop"].contains(where: lower.contains)
+    }
+    nonisolated static func isLotteryMetadataText(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return ["rich_text_node_type_lottery", "richtext_node_type_lottery", "additional_type_lottery",
+            "additional_type_upower_lottery", "upower_lottery", "lottery_svr", "/lottery/", "lottery_id=",
+            "bilibili://lottery", "gift_lottery", "dynamic_lottery", "互动抽奖", "预约抽奖", "充电抽奖",
+            "抽奖动态", "中奖名单", "抽奖结果", "预约有礼", "转发抽奖", "评论抽奖", "评论区抽奖", "动态抽奖"]
+            .contains(where: lower.contains)
+    }
+    nonisolated static func isPinnedLotteryLinkContextText(_ text: String) -> Bool {
+        if isLotteryMetadataText(text) { return true }
+        let keywords = ["抽奖", "开奖", "中奖", "奖品", "抽一位", "抽个", "转发抽", "评论抽", "关注抽", "三连抽",
+            "预约抽", "大抽奖"]
+        if keywords.contains(where: { text.range(of: $0, options: [.caseInsensitive, .widthInsensitive]) != nil }) {
+            return true
+        }
+        return matchesRegex(pinnedLotteryDrawCountRegex, in: text)
+            || matchesRegex(pinnedLotteryActionContextRegex, in: text)
+    }
+    nonisolated static func isStrictPinnedLotteryText(_ text: String) -> Bool {
+        if isLotteryMetadataText(text) { return true }
+        let keywords = ["参与抽奖", "抽奖活动", "已开奖", "来抽奖", "去抽奖"]
+        if keywords.contains(where: { text.range(of: $0, options: [.caseInsensitive, .widthInsensitive]) != nil }) {
+            return true
+        }
+        return matchesRegex(pinnedLotteryDrawCountRegex, in: text)
+            || matchesRegex(strictPinnedLotteryActionRegex, in: text)
+            || matchesRegex(strictPinnedLotteryResultRegex, in: text)
+    }
+    nonisolated static func extractDynamicIDs(from text: String) -> [String] {
+        guard let regex = dynamicIDLinkRegex, !text.isEmpty else { return [] }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        var seen = Set<String>()
+        var ids: [String] = []
+        for match in regex.matches(in: text, range: range) {
+            guard match.numberOfRanges > 1, let captureRange = Range(match.range(at: 1), in: text) else { continue }
+            let id = String(text[captureRange])
+            if seen.insert(id).inserted { ids.append(id) }
+        }
+        return ids
+    }
+    nonisolated static func extractDynamicLinkTargets(from content: CommentContent?) -> PinnedDynamicLinkTargets {
+        guard let content else { return PinnedDynamicLinkTargets(dynamicIDs: [], shortURLs: []) }
+        var rawStrings: [String] = []
+        if let message = content.message?.trimmedNil { rawStrings.append(message) }
+        collectJSONStrings(in: content.jumpURLs, into: &rawStrings)
+        var seenIDs = Set<String>()
+        var dynamicIDs: [String] = []
+        var seenShortURLs = Set<String>()
+        var shortURLs: [URL] = []
+        for text in rawStrings {
+            for id in extractDynamicIDs(from: text) where seenIDs.insert(id).inserted {
+                dynamicIDs.append(id)
+            }
+            if let regex = shortBiliLinkRegex {
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                for match in regex.matches(in: text, range: range) {
+                    guard let matchRange = Range(match.range, in: text) else { continue }
+                    let raw = String(text[matchRange])
+                    let normalized = raw.hasPrefix("//") ? "https:\(raw)" : raw
+                    if let url = URL(string: normalized), seenShortURLs.insert(url.absoluteString).inserted {
+                        shortURLs.append(url)
+                    }
+                }
+            }
+        }
+        return PinnedDynamicLinkTargets(dynamicIDs: dynamicIDs, shortURLs: shortURLs)
+    }
+    nonisolated static func jumpURLTitles(in value: DynamicJSONValue?) -> [String] {
+        var titles: [String] = []
+        collectJumpURLTitles(in: value, into: &titles)
+        return titles
+    }
+    private nonisolated static func matchesRegex(_ regex: NSRegularExpression?, in text: String) -> Bool {
+        guard let regex, !text.isEmpty else { return false }
+        return regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) != nil
+    }
+    private nonisolated static func collectJSONStrings(in value: DynamicJSONValue?, into result: inout [String]) {
+        guard let value else { return }
+        switch value {
+        case .string(let s), .number(let s):
+            if let trimmed = s.trimmedNil { result.append(trimmed) }
+        case .array(let values):
+            for child in values { collectJSONStrings(in: child, into: &result) }
+        case .object(let object):
+            if case .bool(true) = object["is_word_search"] { return }
+            for (key, child) in object {
+                if let trimmedKey = key.trimmedNil { result.append(trimmedKey) }
+                collectJSONStrings(in: child, into: &result)
+            }
+        case .bool, .null:
+            break
+        }
+    }
+    private nonisolated static func collectJumpURLTitles(in value: DynamicJSONValue?, into titles: inout [String]) {
+        guard let value else { return }
+        switch value {
+        case .array(let values):
+            for child in values { collectJumpURLTitles(in: child, into: &titles) }
+        case .object(let object):
+            if case .bool(true) = object["is_word_search"] { return }
+            for key in ["title", "orig_text"] {
+                if let text = object[key]?.textValueForDynamicParsing?.trimmedNil { titles.append(text) }
+            }
+            for child in object.values { collectJumpURLTitles(in: child, into: &titles) }
+        case .string, .number, .bool, .null:
+            break
+        }
     }
     nonisolated static func isDynamicAdCandidateType(_ type: String?) -> Bool {
         guard let upper = type?.uppercased() else { return false }
@@ -2674,13 +2847,15 @@ enum BiliContentFilter {
 }
 
 nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
-    let blocksGoodsComments, blocksAtOnlyComments: Bool
+    let blocksGoodsComments, blocksPinnedLotteryComments, blocksAtOnlyComments: Bool
     let blockedAtMentionLimit: Int
     let blockedKeywords: [String]
     let blockedAuthorMIDs: Set<Int64>
-    init(blocksGoodsComments: Bool = true, blocksAtOnlyComments: Bool = false, blockedAtMentionLimit: Int = 0,
+    init(blocksGoodsComments: Bool = true, blocksPinnedLotteryComments: Bool = false,
+        blocksAtOnlyComments: Bool = false, blockedAtMentionLimit: Int = 0,
         blockedKeywords: [String] = [], blockedAuthorMIDs: Set<Int64> = []) {
         self.blocksGoodsComments = blocksGoodsComments
+        self.blocksPinnedLotteryComments = blocksPinnedLotteryComments
         self.blocksAtOnlyComments = blocksAtOnlyComments
         self.blockedAtMentionLimit = max(0, blockedAtMentionLimit)
         self.blockedKeywords = blockedKeywords.compactMap(\.trimmedNil)
@@ -2690,6 +2865,7 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
         if let mid = comment.member?.mid?.trimmedNil.flatMap(Int64.init),
             blockedAuthorMIDs.contains(mid) { return true }
         if blocksGoodsComments, comment.containsGoodsPromotion { return true }
+        if blocksPinnedLotteryComments, comment.containsPinnedLotteryDynamic { return true }
         if blocksAtOnlyComments, Self.isAtOnlyComment(comment) { return true }
         if blockedAtMentionLimit > 0, (comment.content?.mentions.count ?? 0) >= blockedAtMentionLimit { return true }
         if !blockedKeywords.isEmpty, let message = comment.content?.message, !message.isEmpty,
@@ -2703,11 +2879,7 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
             guard let nested = comment.replies, !nested.isEmpty else { return comment }
             let filteredNested = nested.filter { !shouldHide($0) }
             guard filteredNested.count != nested.count else { return comment }
-            return Comment(
-                rpid: comment.rpid, rootID: comment.rootID, parentID: comment.parentID, dialogID: comment.dialogID,
-                member: comment.member, content: comment.content, like: comment.like, ctime: comment.ctime,
-                replies: filteredNested, replyCount: comment.replyCount, likeState: comment.likeState,
-                isPinned: comment.isPinned, isUpLiked: comment.isUpLiked, isUpReplied: comment.isUpReplied)
+            return comment.withReplies(filteredNested)
         }
     }
     private static let regexCacheLock = NSLock()
@@ -2966,6 +3138,19 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             }
         }
     }
+    var containsLotteryMetadata: Bool {
+        switch self {
+        case .string(let value), .number(let value): return BiliContentFilter.isLotteryMetadataText(value)
+        case .bool, .null: return false
+        case .array(let values): return values.contains(where: \.containsLotteryMetadata)
+        case .object(let object):
+            if case .bool(true) = object["is_word_search"] { return false }
+            return object.contains { key, value in
+                (BiliContentFilter.isLotteryKey(key) && value.isTruthyLotteryMetadataValue)
+                    || BiliContentFilter.isLotteryMetadataText(key) || value.containsLotteryMetadata
+            }
+        }
+    }
     var accountVideoEntries: [AccountVideoEntry] {
         switch self {
         case .array(let values): return values.compactMap(\.accountVideoEntry)
@@ -3088,6 +3273,23 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         case .bool: false
         case .array(let values): values.isEmpty
         case .object(let object): object.isEmpty
+        }
+    }
+    private var isTruthyLotteryMetadataValue: Bool {
+        switch self {
+        case .null:
+            return false
+        case .bool(let v):
+            return v
+        case .number(let s):
+            return (Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) > 0
+        case .string(let s):
+            guard let trimmed = s.trimmedNil?.lowercased() else { return false }
+            return !["0", "false", "no", "null", "none"].contains(trimmed)
+        case .array(let values):
+            return !values.isEmpty
+        case .object(let object):
+            return !object.isEmpty
         }
     }
     private static func pgcID(from text: String?, prefix: String) -> Int? {
@@ -3233,6 +3435,9 @@ nonisolated struct DynamicFeedItem: Identifiable, Decodable, Hashable, DynamicMo
     var containsGoodsPromotion: Bool {
         modules?.moduleDynamic?.containsGoodsPromotion == true || original?.containsGoodsPromotion == true
     }
+    var containsLotteryPromotion: Bool {
+        modules?.moduleDynamic?.containsLotteryPromotion == true || original?.containsLotteryPromotion == true
+    }
     var containsDynamicAdPromotion: Bool {
         (BiliContentFilter.isDynamicAdCandidateType(type) && modules?.moduleDynamic?.containsDynamicAdPromotion == true)
             || original?.containsDynamicAdPromotion == true
@@ -3314,6 +3519,7 @@ nonisolated struct DynamicOriginalItem: Identifiable, Decodable, Hashable, Dynam
             || archive != nil || live != nil || paidContent != nil || !imageItems.isEmpty
     }
     var containsGoodsPromotion: Bool { modules?.moduleDynamic?.containsGoodsPromotion == true }
+    var containsLotteryPromotion: Bool { modules?.moduleDynamic?.containsLotteryPromotion == true }
     var containsDynamicAdPromotion: Bool {
         BiliContentFilter.isDynamicAdCandidateType(type) && modules?.moduleDynamic?.containsDynamicAdPromotion == true
     }
@@ -3374,6 +3580,10 @@ nonisolated struct DynamicModuleDynamic: Decodable, Hashable {
         additional?.containsGoodsPromotion == true || desc?.containsGoodsPromotion == true
             || major?.containsGoodsPromotion == true
     }
+    var containsLotteryPromotion: Bool {
+        additional?.containsLotteryPromotion == true || desc?.containsLotteryMetadata == true
+            || major?.containsLotteryMetadata == true
+    }
     var containsDynamicAdPromotion: Bool {
         desc?.containsDynamicAdPromotion == true || major?.containsDynamicAdPromotion == true
     }
@@ -3384,6 +3594,7 @@ nonisolated struct DynamicText: Decodable, Hashable {
     let segments: [DynamicTextSegment]
     let imageItems: [DynamicImageItem]
     let containsGoodsPromotion: Bool
+    let containsLotteryMetadata: Bool
     var displayText: String? { firstNonBlankDynamicText([DynamicTextSegment.displayText(from: segments), text]) }
     init(from decoder: Decoder) throws {
         let raw = try DynamicJSONValue(from: decoder)
@@ -3391,6 +3602,7 @@ nonisolated struct DynamicText: Decodable, Hashable {
         segments = raw.dynamicTextSegments
         imageItems = raw.dynamicImageItems
         containsGoodsPromotion = raw.containsGoodsMetadata
+        containsLotteryMetadata = raw.containsLotteryMetadata
     }
     var containsDynamicAdPromotion: Bool { BiliContentFilter.isDynamicAdText(displayText) }
 }
@@ -3405,6 +3617,9 @@ nonisolated struct DynamicAdditional: Decodable, Hashable {
     }
     var containsGoodsPromotion: Bool {
         BiliContentFilter.isGoodsDynamicAdditionalType(type) || raw.containsGoodsMetadata
+    }
+    var containsLotteryPromotion: Bool {
+        BiliContentFilter.isLotteryDynamicAdditionalType(type) || raw.containsLotteryMetadata
     }
     var paidContent: DynamicPaidContent? { DynamicPaidContent(raw: raw, sourceKey: type, preferredKind: nil) }
     var diagnosticKeys: [String] { raw.objectValueForDynamicParsing?.keys.sorted() ?? [] }
@@ -3423,6 +3638,7 @@ nonisolated struct DynamicMajor: Decodable, Hashable {
     let fallbackSegments: [DynamicTextSegment]
     let fallbackImageItems: [DynamicImageItem]
     let diagnosticKeys: [String]
+    let containsLotteryMetadata: Bool
     var resolvedArchive: DynamicArchive? {
         (archive?.bvid?.isEmpty == false) ? archive : (fallbackArchive ?? archive)
     }
@@ -3455,6 +3671,7 @@ nonisolated struct DynamicMajor: Decodable, Hashable {
         fallbackSegments = raw.dynamicMajorFallbackTextSegments
         fallbackImageItems = raw.dynamicMajorFallbackImageItems
         diagnosticKeys = raw.objectValueForDynamicParsing?.keys.sorted() ?? []
+        containsLotteryMetadata = raw.containsLotteryMetadata
     }
 }
 

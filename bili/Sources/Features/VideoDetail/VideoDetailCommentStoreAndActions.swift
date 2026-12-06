@@ -576,12 +576,41 @@ extension VideoDetailViewModel {
         var seen = Set(comments.map(\.id))
         comments.append(contentsOf: more.filter { seen.insert($0.id).inserted })
     }
-    func filteredComments(_ values: [Comment]) -> [Comment] { libraryStore.commentFilterPolicy.filter(values) }
+    func filteredComments(_ values: [Comment]) -> [Comment] {
+        applyCommentFilter(values, policy: libraryStore.commentFilterPolicy)
+    }
     func refilterLoadedComments(policy: BiliCommentFilterPolicy) {
-        comments = policy.filter(comments)
-        replyThreads = replyThreads.mapValues { policy.filter($0) }
-        dialogThreads = dialogThreads.mapValues { policy.filter($0) }
+        comments = applyCommentFilter(comments, policy: policy)
+        replyThreads = replyThreads.mapValues { applyCommentFilter($0, policy: policy) }
+        dialogThreads = dialogThreads.mapValues { applyCommentFilter($0, policy: policy) }
         scheduleFilteredCommentsReload()
+    }
+    private func applyCommentFilter(_ values: [Comment], policy: BiliCommentFilterPolicy) -> [Comment] {
+        let filtered = policy.filter(values)
+        guard policy.blocksPinnedLotteryComments else { return filtered }
+        return filtered.filter { comment in
+            !(comment.isPinned && BiliAPIClient.cachedPinnedLotteryDynamicVerdict(for: comment) == true)
+        }
+    }
+    func schedulePinnedLotteryDynamicVerificationIfNeeded(for candidates: [Comment], generation: Int) {
+        guard libraryStore.blocksPinnedLotteryComments, !isPlaybackInvalidatedForNavigation else { return }
+        let pending = candidates.filter { comment in
+            comment.isPinned && comment.pinnedDynamicLinkTargets.hasAnyCandidate
+                && BiliAPIClient.cachedPinnedLotteryDynamicVerdict(for: comment) == nil
+        }
+        guard !pending.isEmpty else { return }
+        for comment in pending {
+            let task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let isLottery = await self.api.verifyPinnedCommentLinksToLotteryDynamic(comment)
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                    self.commentPageLoadGeneration == generation,
+                    self.libraryStore.blocksPinnedLotteryComments, isLottery
+                else { return }
+                self.removeCommentLocally(rpid: comment.rpid)
+            }
+            trackBackgroundTask(task)
+        }
     }
     func scheduleFilteredCommentsReload() {
         cancelCommentsLoadingTask()
@@ -968,6 +997,9 @@ extension VideoDetailViewModel {
             snapshot.didCompleteInitialLoad = nextDidCompleteInitial
             snapshot.state = .loaded
             snapshot.loadMoreState = .idle
+        }
+        if isInitialPage {
+            schedulePinnedLotteryDynamicVerificationIfNeeded(for: addedComments, generation: commentPageLoadGeneration)
         }
     }
     func insertSubmittedComment(_ submitted: Comment, target: DynamicCommentComposerTarget) {
