@@ -974,6 +974,25 @@ private struct VideoDetailCommentRowHostView: View {
     }
 }
 
+nonisolated enum CommentListFooterDisplayState: Equatable, Sendable {
+    case loadingMore
+    case loadMore
+    case loadingFolded
+    case expandFolded(String)
+    case noMore
+    static func resolve(
+        loadMoreState: LoadingState, hasMoreComments: Bool, foldCard: CommentFoldCard?, isLoadingFoldedComments: Bool
+    ) -> Self {
+        if loadMoreState.isLoading { return .loadingMore }
+        if hasMoreComments { return .loadMore }
+        if case .failed = loadMoreState { return .loadMore }
+        if let foldCard {
+            return isLoadingFoldedComments ? .loadingFolded : .expandFolded(foldCard.bottomText)
+        }
+        return .noMore
+    }
+}
+
 private struct CommentsTableFooterContent: View {
     let loadMoreState: LoadingState
     let hasMoreComments: Bool
@@ -982,30 +1001,28 @@ private struct CommentsTableFooterContent: View {
     let horizontalPadding: CGFloat
     let loadMore: () -> Void
     let loadFoldedComments: () -> Void
-    private var isFailed: Bool {
-        if case .failed = loadMoreState { return true }
-        return false
-    }
     var body: some View {
+        let displayState = CommentListFooterDisplayState.resolve(
+            loadMoreState: loadMoreState, hasMoreComments: hasMoreComments, foldCard: foldCard,
+            isLoadingFoldedComments: isLoadingFoldedComments)
         VStack(spacing: 4) {
-            if loadMoreState.isLoading {
+            switch displayState {
+            case .loadingMore:
                 InlineLoadingStateView(title: "正在加载评论")
-            } else if hasMoreComments || isFailed {
+            case .loadMore:
                 Text("继续下滑加载更多评论").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(
                     maxWidth: .infinity, minHeight: 44
                 ).padding(.vertical, 12).contentShape(Rectangle()).onTapGesture(perform: loadMore)
                     .accessibilityIdentifier("comments.loadMore")
-            } else {
-                if let foldCard {
-                    if isLoadingFoldedComments {
-                        InlineLoadingStateView(title: "正在展开折叠评论").padding(.vertical, 6)
-                    } else {
-                        Button(action: loadFoldedComments) {
-                            Label(foldCard.bottomText, systemImage: "chevron.down").font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity).padding(.vertical, 10)
-                        }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
-                    }
-                }
+            case .loadingFolded:
+                InlineLoadingStateView(title: "正在展开折叠评论").padding(.vertical, 10)
+            case .expandFolded(let title):
+                Button(action: loadFoldedComments) {
+                    Label(title, systemImage: "chevron.down").font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
+                    .accessibilityIdentifier("comments.expandFolded")
+            case .noMore:
                 Text("没有更多评论了").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }

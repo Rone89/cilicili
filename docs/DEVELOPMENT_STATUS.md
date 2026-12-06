@@ -7543,3 +7543,12 @@
 ### 本轮更新（2026-12-06：Build 483 安装并拉起到 iPhone Duo 模拟器）
 - **已验证部署**：将 `bili.xcodeproj/project.pbxproj` 全部 6 处配置递增至 `2.0.1 (483)`，复用共享缓存 `Xcode-27` 为 `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）编译 `Debug-iphonesimulator` 并完成安装与拉起（`cc.bili`，`2.0.1 (483)`，PID `85674`）。
 - **待用户在 Duo 模拟器实测**：验证底部 Tab 新增可选项（最多 5 个 + 拖拽排序）以及 iPhone Duo 外屏/展开内屏从收藏夹进入视频的流畅度。
+
+### 本轮更新（2026-12-06：修复评论区同时显示「查看更多评论」与「没有更多评论了」并安装 Build 484 到 Duo 模拟器）
+- **定位根因与已实现改动**（Build `2.0.1 (484)`，`VideoDetailCommentsTableViewHost.swift`、`VideoDetailCommentsSectionView.swift`、`DynamicComments.swift`、`VideoDetailCommentStoreAndActions.swift`、`DynamicCommentsViewModel.swift`、`BiliReplyMainListCodecTests.swift`、`bili.xcodeproj/project.pbxproj`）：
+  - **互斥状态机修复**：B 站常规评论分页结束（`hasMoreComments == false`）但返回折叠评论卡片 `foldCard`（其服务端文案常为「查看更多评论」）时，`CommentsTableFooterContent` 与 `DynamicCommentsFooter` 原先在同一个 `else` 块内无条件在 `if let foldCard` 下方渲染 `Text("没有更多评论了")`，导致两者同时出现。现抽取 `CommentListFooterDisplayState` 并将三处主评论页脚（视频 UITableView / SwiftUI 列表、动态评论列表）统一改为与 `foldCard` 互斥的 `else if let foldCard` / `else` 分支：存在可展开折叠评论时只显示展开按钮（展开中只显示加载态），全部展开清空 `foldCard` 后才显示「没有更多评论了」。
+  - **折叠评论续页支持**：`VideoDetailCommentStoreAndActions.loadFoldedComments()` 与 `DynamicCommentsViewModel.loadFoldedComments()` 在折叠接口返回非空 `nextOffset` 且有新评论时保留续页 `foldCard`，否则置空并自然过渡到「没有更多评论了」。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器，共享 `Xcode-27` 缓存，Build `484`）：
+  - `BiliReplyMainListCodecTests` 8/8 全部通过（`** TEST SUCCEEDED **`，含新增 `testCommentListFooterDisplayStateMutuallyExcludesFoldCardAndNoMore`）。
+  - 已将 `Build 484` 安装并拉起到 `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器供直接验证。
+- **待实测确认**：在 Duo 模拟器及真机上打开带折叠评论的视频/动态，滑到评论底部确认不再同时出现「查看更多评论」与「没有更多评论了」，且点击展开后可正常加载并最终切为「没有更多评论了」。

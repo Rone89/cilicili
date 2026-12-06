@@ -437,4 +437,27 @@ final class BiliReplyMainListCodecTests: XCTestCase {
         XCTAssertEqual(decodedDialog.cursor?.isEnd, true)
         XCTAssertNil(decodedDialog.cursor?.effectiveNext)
     }
+    func testCommentListFooterDisplayStateMutuallyExcludesFoldCardAndNoMore() {
+        let foldCard = CommentFoldCard(bottomText: "查看更多评论", pageSize: 20, offset: "fold-1")
+        XCTAssertEqual(
+            CommentListFooterDisplayState.resolve(
+                loadMoreState: .loading, hasMoreComments: false, foldCard: foldCard, isLoadingFoldedComments: false),
+            .loadingMore)
+        XCTAssertEqual(
+            CommentListFooterDisplayState.resolve(
+                loadMoreState: .loaded, hasMoreComments: true, foldCard: foldCard, isLoadingFoldedComments: false),
+            .loadMore)
+        XCTAssertEqual(
+            CommentListFooterDisplayState.resolve(
+                loadMoreState: .loaded, hasMoreComments: false, foldCard: foldCard, isLoadingFoldedComments: false),
+            .expandFolded("查看更多评论"))
+        XCTAssertEqual(
+            CommentListFooterDisplayState.resolve(
+                loadMoreState: .loaded, hasMoreComments: false, foldCard: foldCard, isLoadingFoldedComments: true),
+            .loadingFolded)
+        XCTAssertEqual(
+            CommentListFooterDisplayState.resolve(
+                loadMoreState: .loaded, hasMoreComments: false, foldCard: nil, isLoadingFoldedComments: false),
+            .noMore)
+    }
 }

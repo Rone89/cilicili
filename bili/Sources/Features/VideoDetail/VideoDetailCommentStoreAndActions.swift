@@ -913,8 +913,15 @@ extension VideoDetailViewModel {
             guard isCurrentCommentPageLoad(target: target, sort: sort, generation: generation), !Task.isCancelled else {
                 return
             }
-            appendUniqueComments(filteredComments(page.replies ?? []))
-            commentFoldCard = nil
+            let replies = filteredComments(page.replies ?? [])
+            appendUniqueComments(replies)
+            let nextFoldOffset = page.cursor?.nextOffset ?? ""
+            if page.cursor?.isEnd == false, !nextFoldOffset.isEmpty, !replies.isEmpty {
+                commentFoldCard = CommentFoldCard(
+                    bottomText: foldCard.bottomText, pageSize: foldCard.pageSize, offset: nextFoldOffset)
+            } else {
+                commentFoldCard = nil
+            }
             if let title = page.subjectControl?.title, !title.isEmpty {
                 transientFeedbackToast = VideoDetailTransientToast(message: title)
             }

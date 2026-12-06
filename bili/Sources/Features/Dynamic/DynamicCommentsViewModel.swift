@@ -779,8 +779,15 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
         do {
             let page = try await api.fetchFoldedComments(oid: oid, type: type, foldCard: foldCard)
             guard generation == loadGeneration, !Task.isCancelled else { return }
-            appendUniqueComments(filterPolicy.filter(page.replies ?? []))
-            self.foldCard = nil
+            let replies = filterPolicy.filter(page.replies ?? [])
+            appendUniqueComments(replies)
+            let nextFoldOffset = page.cursor?.nextOffset ?? ""
+            if page.cursor?.isEnd == false, !nextFoldOffset.isEmpty, !replies.isEmpty {
+                self.foldCard = CommentFoldCard(
+                    bottomText: foldCard.bottomText, pageSize: foldCard.pageSize, offset: nextFoldOffset)
+            } else {
+                self.foldCard = nil
+            }
         } catch { if !Task.isCancelled { loadMoreState = .failed(error.localizedDescription) } }
     }
     func registerSubmittedComment() { displayedReplyCount = max(0, (displayedReplyCount ?? comments.count) + 1) }

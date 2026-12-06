@@ -380,6 +380,16 @@ private struct CommentsSectionView: View {
                     .padding(.vertical, 12).contentShape(Rectangle()).onTapGesture(
                         perform: actions.loadMoreCommentsAction)
             ).accessibilityIdentifier("comments.loadMore")
+        } else if let foldCard = store.foldCard {
+            if store.isLoadingFoldedComments {
+                InlineLoadingStateView(title: "正在展开折叠评论").padding(.vertical, 10)
+            } else {
+                Button(action: actions.loadFoldedCommentsAction) {
+                    Label(foldCard.bottomText, systemImage: "chevron.down").font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
+                    .accessibilityIdentifier("comments.expandFolded")
+            }
         } else {
             Text("没有更多评论了").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(.vertical, 14)
         }
