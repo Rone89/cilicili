@@ -7390,3 +7390,7 @@
     - `AdaptiveLayoutAndPlayerIdentityTests`（30/30，跳过已知无关 flaky `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`）；
     - `VideoDetailFlowUITests/testVideoDetailCommentsOpenReplySheetWithoutCrashing`（1/1，`** TEST EXECUTE SUCCEEDED **`）。
 - **待真机确认**：Build `465` 尚未编译安装到真机 / Duo 模拟器；待推真机连续多次使用三区中间手势快速进出全屏，确认不再出现黑屏与「加载播放地址」提示。
+
+### 本轮更新（2026-12-06：Build 466 真机安装）
+- **版本递增与签名安装**：将 `bili.xcodeproj/project.pbxproj` 全部 6 个 target 配置递增至 `2.0.1 (466)`，在工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40` 执行 `./scripts/install_device.sh` 完成 `Release-iphoneos` 编译与签名校验（`app.bamboo2779.brussels691`，Team `G933USCY46`，SHA-256 `400ea658eeaaf59e7bb2046a60653cbd29e2ec22b7ffaea84dc216e6cde25158`），并已安装到真机 `00008160-001C311028434036`（`App installed`）；自动拉起阶段因设备锁屏返回 `Locked`（解锁后手动打开即可）。
+- **待真机确认**：在真机解锁启动 Build `466` 后，连续多次使用三区中间手势快速进出全屏，确认不再出现黑屏与「加载播放地址」提示。
