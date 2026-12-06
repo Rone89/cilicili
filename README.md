@@ -104,4 +104,4 @@ CiliCili 的源码可以免费阅读、使用和改造，但开发、调试和�
 
 Support is always optional. If CiliCili saves you a little time or makes watching videos more comfortable, a Star, an Issue, a share, or a small contribution all help keep the project moving.
 
-[查看支持方式与支付宝二维码](SUPPORT.md)
+[查看支持方式与微信 / 支付宝收款码](SUPPORT.md)
