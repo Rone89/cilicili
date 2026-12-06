@@ -7472,3 +7472,10 @@
   1. 浅色/深色模式下点击进入、按钮返回与侧滑返回（含中途取消侧滑）视频详情页及直播页时状态栏颜色平滑过渡无跳变；
   2. 按钮、三区手势及重力旋转进出横竖屏全屏时状态栏与导航栏平滑隐藏/恢复无闪烁；
   3. Build `471` 的下拉控制中心流畅度与全屏暂停返回竖屏对齐效果。
+
+### 本轮更新（2026-12-06：新增桌面一键签名安装最新版真机工具）
+- **已实现**：
+  - 在仓库新增 `Scripts/install_latest_device.sh`：自动扫描 `/Users/rayc/Desktop/ccswift` 主仓及所有 `git worktree list` 工作树，按最新活跃时间与构建号选出最新版本，自动递增 6 处 `CURRENT_PROJECT_VERSION`（支持 `--dry-run`、`--skip-build`、`--no-bump`），并调用目标工作树的 `scripts/install_device.sh` 使用 `~/Desktop/18pm证书` 完成编译、签名、安装与拉起。
+  - 在桌面创建独立 macOS 应用 `/Users/rayc/Desktop/安装cilicili到真机.app`（使用 `cilicili-icon.png` 生成 `AppIcon.icns`，内嵌 `install_latest_device.sh`，点击自动打开 Terminal 实时输出并在完成后弹出系统通知与提示音，可拖入程序坞）。
+- **已验证**：`Info.plist` (`plutil -lint` OK)、`.app` ad-hoc 签名 (`codesign --verify --deep --strict` OK)、脚本语法 (`zsh -n` OK)，以及仓库脚本与 `.app` 内脚本的 `--dry-run` 均正确选中 `refactor/code-slim-40` (`2.0.1 (473)` -> `474`) 且不污染仓库状态。
+- **待用户实机点击体验**：双击 `/Users/rayc/Desktop/安装cilicili到真机.app` 确认 Terminal 唤起与系统通知正常。
