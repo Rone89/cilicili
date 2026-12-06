@@ -1007,7 +1007,7 @@ struct VideoDetailView: View {
         PlaybackDetailPageHost(
             hidesSystemChrome: $hidesSystemChrome, background: showCollapsedBar ? VideoDetailTheme.background : .black,
             navigationBarBackgroundVisibility: showCollapsedBar ? .automatic : .hidden, hidesBackButton: true,
-            statusBarStyle: usesAdaptiveStatusBarStyle ? .default : .lightContent,
+            statusBarStyle: (usesAdaptiveStatusBarStyle && !hidesSystemChrome) ? .default : .lightContent,
             performanceContext: .video(seedVideo),
             lifecycleActions: PlaybackDetailPageLifecycleActions(
                 onAppear: {

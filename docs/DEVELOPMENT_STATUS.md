@@ -7444,3 +7444,24 @@
   - `PlaybackDetailSharedLayoutTests`：56/56 全部通过（`** TEST SUCCEEDED **`）。
   - `VideoFullscreenPresentationTests`：13/13 全部通过（`** TEST SUCCEEDED **`）。
 - **待真机确认**：Build `471` 尚未编译安装到真机；待推真机验证播放时下拉并收起控制中心/通知中心画面流畅不卡顿，以及横屏全屏暂停后返回竖屏详情页内容紧贴播放器无下移空白。
+
+### 本轮更新（2026-12-06：对齐 iBili 视频/直播进入退出与横竖屏状态栏效果，Build 472）
+- **根因定位（对照本地 `/Users/rayc/Desktop/ibili-review`）**：
+  - `AdaptiveLayoutPolicy.adaptiveDuoFullscreenChrome` 在 iOS 27 下调用了 `.statusBarHidden(false)`，强制覆盖了 iOS 横屏原生自动隐藏状态栏的行为，导致横屏旋转首帧状态栏先出现再消失。
+  - `PlaybackDetailPageHost` 过去依赖 `.onAppear` / `.onDisappear` 触发 `VideoDetailStatusBarContrastPreferenceKey` 翻转根 `RootTabView` 的 `.preferredColorScheme`，导致浅色模式下进入/退出（含侧滑返回）状态栏文字颜色滞后跳变，且多层视频页叠栈 push/pop 时 `StatusBarStyleBridge` 会互相还原 `navigationBar.barStyle`。
+  - `VideoFullscreenStageController` 横屏→竖屏退出直到 `completeExitToInline()` 才调用 `onImmersiveChanged(false)`，致使状态栏在旋转完成后才突兀弹出。
+  - `LiveRoomShellViewController` 直到旋转完成 100ms + 2 帧后才回传 `onSystemChromeVisibilityChange`，缺少 `preferredStatusBarUpdateAnimation == .fade`，`viewSafeAreaInsetsDidChange` 无条件触发状态栏刷新，且 `LiveRoomDetailView` 浅色模式下宿主背景与顶部安全区存在白底闪露风险。
+  - `AppOrientationLock.requestInterfaceUpdates` 在旋转前提前触发 `setNeedsStatusBarAppearanceUpdate()`，与 `viewWillTransition` 形成多次脉冲。
+- **已实现改动**（`AdaptiveLayoutPolicy.swift`、`AppOrientationLock.swift`、`PlaybackDetailShell.swift`、`VideoFullscreenPresentation.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailView.swift`、`LiveRoomDetailView.swift`、`LiveRoomShellViewController.swift`、`VideoFullscreenPresentationTests.swift`，Build `2.0.1 (472)`）：
+  - `AdaptiveLayoutPolicy.adaptiveDuoFullscreenChrome` 移除 `.statusBarHidden(effectiveStatusBarHidden)`，统一改用 `.toolbarVisibility(effectiveStatusBarHidden ? .hidden : .automatic, for: .statusBar)`（iOS 27.0+），让 iPhone 横屏恢复原生自动隐藏，Duo 内外屏与竖屏/原地全屏继续精准隐藏。
+  - `AppOrientationLock.requestInterfaceUpdates` 移除方向更新时的提前 `setNeedsStatusBarAppearanceUpdate()` 调用。
+  - `PlaybackDetailShell.swift` 新增 `PlaybackNavigationBarStyleCoordinator` 统一管理叠栈视频/直播页的 `navigationBar.barStyle` 与 `overrideUserInterfaceStyle` 所有权；`StatusBarStyleBridge.Controller` 在 `viewWillAppear` / `viewWillDisappear` 沿着 `activeTransitionCoordinator` 同步驱动 `onContrastActiveChange`（带 `isUpdatingFromSwiftUI` 异步兜底、交互式侧滑取消恢复、以及 `isStillTopOfNavigationStack` 弹窗覆盖保护），并拆分 `styleChanged` 与 `hiddenChanged` 避免旋转期间对祖先 VC 产生二次刷新脉冲。
+  - `VideoFullscreenPresentation.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailView.swift`：横屏→竖屏退出与原地缩回动画开始时同步调用 `onImmersiveChanged(false)`（取消时恢复 `true`），统一 `0.20s` 淡入淡出并去重多余的状态栏刷新，防止暂停折叠态进入全屏瞬间闪现 `.default` 样式。
+  - `LiveRoomDetailView.swift` 与 `LiveRoomShellViewController.swift`：宿主背景统一为 `.black` 并添加顶部 `statusBarBackdropView` 黑底遮罩，声明 `preferredStatusBarUpdateAnimation == .fade`，在 `viewWillTransition` 首帧通过 `transitionTargetLandscape` 同步上报 `reportSystemChromeHiddenIfNeeded()` 并支持交互取消回滚，在 `viewSafeAreaInsetsDidChange` 中去重状态栏刷新，增加 `#if DEBUG setVideoAspectRatioForTesting(_:)`。
+  - 在 `VideoFullscreenPresentationTests.swift` 新增 5 项回归测试（覆盖进退与侧滑取消对比度同步、叠栈导航栏所有权、弹窗覆盖保护、全屏舞台横退竖状态栏时序及直播间旋转首帧同步）。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器，共享 `Xcode-27` 缓存）：
+  - `VideoFullscreenPresentationTests`：18/18 全部通过（`** TEST SUCCEEDED **`）。
+  - `PlaybackDetailSharedLayoutTests`：56/56 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+  - `SystemMiniPlayerCoordinatorTests`：26/26 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+  - `AdaptiveLayoutAndPlayerIdentityTests`：30/31 通过；唯一失败为无关既有评论回复取消竞态用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`。
+- **待真机确认**：Build `472` 尚未编译安装到真机；待推真机验证浅色/深色模式下进入与退出（点击返回及侧滑返回）视频/直播页、以及按钮/手势/重力横竖屏切换时状态栏平滑无闪烁。

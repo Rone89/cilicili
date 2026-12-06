@@ -88,7 +88,6 @@ import UIKit
             var cursor: UIViewController? = controller
             while let current = cursor {
                 current.setNeedsUpdateOfSupportedInterfaceOrientations()
-                current.setNeedsStatusBarAppearanceUpdate()
                 current.setNeedsUpdateOfHomeIndicatorAutoHidden()
                 cursor = current.presentedViewController
             }

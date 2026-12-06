@@ -14,6 +14,7 @@ import UIKit
     private var lastPublishedVideoSheetContext: AppVideoSheetContext?
     private let navigationBarTouchPassthrough = PlaybackNavigationBarTouchPassthrough()
     private let playerContainer = UIView()
+    private let statusBarBackdropView = UIView()
     private let contentState: LiveRoomShellContentView.State
     private let backdropHost: UIHostingController<LiveRoomVisualBackdrop>
     private let contentHost: UIHostingController<LiveRoomShellContentView>
@@ -27,6 +28,8 @@ import UIKit
     private var rotationGeneration = 0
     private var rotationProbeGeneration = 0
     private var isSystemRotationTransitioning = false
+    private var transitionTargetLandscape: Bool?
+    private var lastObservedStatusBarHidden: Bool?
     private var lastRotationSurfaceLayoutSize: CGSize?
     private var isViewActive = false
     private weak var attachedNavigationController: UINavigationController?
@@ -99,6 +102,7 @@ import UIKit
                 containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
     }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     override var prefersHomeIndicatorAutoHidden: Bool { hidesSystemChrome }
     @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
         if hidesSystemChrome
@@ -118,6 +122,9 @@ import UIKit
         view.backgroundColor = .systemGroupedBackground
         view.addGestureRecognizer(verticalCollapsePanGesture)
         playerContainer.backgroundColor = .black
+        statusBarBackdropView.backgroundColor = .black
+        statusBarBackdropView.isUserInteractionEnabled = false
+        statusBarBackdropView.accessibilityElementsHidden = true
         backdropHost.view.backgroundColor = .systemGroupedBackground
         backdropHost.view.isOpaque = true
         backdropHost.view.isUserInteractionEnabled = false
@@ -130,6 +137,7 @@ import UIKit
             loadingHost.safeAreaRegions = []
         }
         mountChildHost(backdropHost, in: view)
+        view.addSubview(statusBarBackdropView)
         mountChildHost(contentHost, in: view)
         view.addSubview(playerContainer)
         mountChildHost(loadingHost, in: playerContainer)
@@ -201,12 +209,21 @@ import UIKit
     }
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        setNeedsStatusBarAppearanceUpdate()
+        guard !isSystemRotationTransitioning else { return }
+        let currentHidden = prefersStatusBarHidden
+        if lastObservedStatusBarHidden != currentHidden {
+            lastObservedStatusBarHidden = currentHidden
+            setNeedsStatusBarAppearanceUpdate()
+        }
     }
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         let toLandscape = size.width > size.height
         let targetUsesLandscapeFullscreen = usesLandscapeLiveFullscreen(forLandscape: toLandscape)
+        let wasStatusBarHidden = prefersStatusBarHidden
+        transitionTargetLandscape = toLandscape
+        let statusBarChanged = prefersStatusBarHidden != wasStatusBarHidden
+        lastObservedStatusBarHidden = prefersStatusBarHidden
         rotationGeneration &+= 1
         let generation = rotationGeneration
         cancelPendingRotationRecovery()
@@ -221,6 +238,7 @@ import UIKit
         contentHost.view.isUserInteractionEnabled = rotationPolicy.allowsContentHostInteraction(
             duringTransitionToLandscape: toLandscape)
         isSystemRotationTransitioning = true
+        reportSystemChromeHiddenIfNeeded()
         contentState.setChatUpdatesDeferred(true)
         viewModel.liveDanmakuRenderStore.setRenderedUpdatesDeferred(true)
         setBareSurfaceTransitionActive(true, retainsChromeTree: rotationPolicy.retainsChromeTree())
@@ -233,17 +251,31 @@ import UIKit
                 self.applyRotationSurfaceLayout(forBoundsSize: size)
                 self.playerContainer.layoutIfNeeded()
                 self.refreshSurfaceLayoutImmediately()
-                self.setNeedsStatusBarAppearanceUpdate()
+                if statusBarChanged { self.setNeedsStatusBarAppearanceUpdate() }
                 self.setNeedsUpdateOfHomeIndicatorAutoHidden()
                 if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
                 self.rotationFrameProbe.mark("系统动画布局完成")
-            }, completion: { [weak self] _ in
+            }, completion: { [weak self] context in
                 guard let self, self.rotationGeneration == generation else { return }
+                if context.isCancelled {
+                    self.transitionTargetLandscape = nil
+                    self.isSystemRotationTransitioning = false
+                    self.lastRotationSurfaceLayoutSize = nil
+                    let usesFullscreen = self.isLiveFullscreenActive
+                    self.contentHost.view.isHidden = usesFullscreen
+                    self.contentHost.view.isUserInteractionEnabled = !usesFullscreen
+                    self.setBareSurfaceTransitionActive(false)
+                    self.resumeDeferredLiveRenderUpdates()
+                    self.updatePlaybackSystemChrome()
+                    return
+                }
                 self.finishSystemRotation(toLandscape: toLandscape, generation: generation)
             })
     }
     private var isLandscape: Bool { view.bounds.width > view.bounds.height }
-    private var usesLandscapeLiveFullscreen: Bool { usesLandscapeLiveFullscreen(forLandscape: isLandscape) }
+    private var usesLandscapeLiveFullscreen: Bool {
+        usesLandscapeLiveFullscreen(forLandscape: transitionTargetLandscape ?? isLandscape)
+    }
     private var isLiveFullscreenActive: Bool { usesLandscapeLiveFullscreen || isPortraitFullscreen }
     private var hidesSystemChrome: Bool { isLiveFullscreenActive }
     private var isPortraitLiveVideo: Bool {
@@ -264,15 +296,22 @@ import UIKit
             if isLandscape { AppOrientationLock.requestGeometryUpdate(to: .portrait, in: scene) }
         } else { AppOrientationLock.update(to: .allButUpsideDown, in: scene) }
     }
-    private func updatePlaybackSystemChrome() {
-        setNeedsStatusBarAppearanceUpdate()
-        setNeedsUpdateOfHomeIndicatorAutoHidden()
-        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+    private func reportSystemChromeHiddenIfNeeded() {
         let isHidden = hidesSystemChrome
         if reportedSystemChromeHidden != isHidden {
             reportedSystemChromeHidden = isHidden
             onSystemChromeVisibilityChange(isHidden)
         }
+    }
+    private func updatePlaybackSystemChrome() {
+        let currentHidden = prefersStatusBarHidden
+        if lastObservedStatusBarHidden != currentHidden {
+            lastObservedStatusBarHidden = currentHidden
+            setNeedsStatusBarAppearanceUpdate()
+        }
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+        reportSystemChromeHiddenIfNeeded()
     }
     private func applyAppearanceMode(_ mode: AppAppearanceMode) {
         let style: UIUserInterfaceStyle = switch mode {
@@ -325,6 +364,12 @@ import UIKit
         applyLayout()
         updatePlaybackSystemChrome()
     }
+    #if DEBUG
+    func setVideoAspectRatioForTesting(_ aspectRatio: CGFloat) {
+        actualVideoAspectRatio = aspectRatio
+        surfaceVideoAspectRatio = aspectRatio
+    }
+    #endif
     private func applyLayout(forBoundsSize size: CGSize? = nil, publishesContentLayout: Bool = true) {
         let bounds = CGRect(origin: .zero, size: size ?? view.bounds.size)
         let landscape = bounds.width > bounds.height
@@ -333,6 +378,8 @@ import UIKit
         let safeAreaBottom = min(max(safeAreaInsets.bottom, 0), bounds.height)
         let usesFullscreenLayout = usesLandscapeLiveFullscreen(forLandscape: landscape) || isPortraitFullscreen
         backdropHost.view.frame = bounds
+        statusBarBackdropView.frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: safeAreaTop)
+        statusBarBackdropView.isHidden = usesFullscreenLayout || isDuoFoldedCoverDisplay || safeAreaTop <= 0.5
         if usesFullscreenLayout {
             contentHost.view.frame = bounds
             playerContainer.frame = bounds
@@ -493,13 +540,17 @@ import UIKit
         guard isPortraitFullscreen != active, !active || isPortraitLiveVideo else { return }
         isPortraitFullscreen = active
         playerSurfaceController.setPortraitFullscreen(active)
-        updatePlaybackSystemChrome()
+        reportSystemChromeHiddenIfNeeded()
+        let currentHidden = prefersStatusBarHidden
+        let statusBarChanged = lastObservedStatusBarHidden != currentHidden
+        lastObservedStatusBarHidden = currentHidden
         UIView.animate(
             withDuration: PlaybackDetailRotationTiming.portraitFullscreenDuration, delay: 0, options: [.curveEaseInOut]
         ) {
             self.applyLayout()
-            self.setNeedsStatusBarAppearanceUpdate()
+            if statusBarChanged { self.setNeedsStatusBarAppearanceUpdate() }
             self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
         }
     }
     private func startRotationFrameProbe(toLandscape: Bool, coordinator: UIViewControllerTransitionCoordinator) {
@@ -513,6 +564,7 @@ import UIKit
     }
     private func finishSystemRotation(toLandscape: Bool, generation: Int) {
         rotationFrameProbe.mark("系统完成：保持视频层与已挂载控件树")
+        transitionTargetLandscape = nil
         let targetUsesLandscapeFullscreen = usesLandscapeLiveFullscreen(forLandscape: toLandscape)
         let targetUsesFullscreenLayout = targetUsesLandscapeFullscreen || isPortraitFullscreen
         contentHost.view.isHidden = true
@@ -609,6 +661,7 @@ import UIKit
         contentState.setChatUpdatesDeferred(false)
     }
     private func cancelActiveRotationPresentationIfNeeded() {
+        transitionTargetLandscape = nil
         guard isSystemRotationTransitioning else { return }
         isSystemRotationTransitioning = false
         lastRotationSurfaceLayoutSize = nil

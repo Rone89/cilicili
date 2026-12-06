@@ -2226,8 +2226,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isViewActive = true
-        lastObservedStatusBarHidden = prefersStatusBarHidden
-        setNeedsStatusBarAppearanceUpdate()
+        let currentHidden = prefersStatusBarHidden
+        if lastObservedStatusBarHidden != currentHidden {
+            lastObservedStatusBarHidden = currentHidden
+            setNeedsStatusBarAppearanceUpdate()
+        }
         didRegisterNavigationStopCompletion = false
         contentController.viewModel.clearExitingVideoDetailRoute()
         rotationCoordinator.activate(
@@ -2556,7 +2559,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         self.shouldUseImmersiveChrome(
                             for: self.view.bounds.size, isLandscapeFullscreen: self.rotationCoordinator.layoutLandscape)
                     )
-                    self.setNeedsStatusBarAppearanceUpdate()
+                    let currentHidden = self.prefersStatusBarHidden
+                    if self.lastObservedStatusBarHidden != currentHidden {
+                        self.lastObservedStatusBarHidden = currentHidden
+                        self.setNeedsStatusBarAppearanceUpdate()
+                    }
                     self.setNeedsUpdateOfHomeIndicatorAutoHidden()
                     self.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
                 }
@@ -2726,7 +2733,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         onSystemChromeVisibilityChange(active)
         if !isInsideViewWillTransition {
             UIView.animate(
-                withDuration: active ? 0.12 : 0.18,
+                withDuration: 0.20,
                 delay: 0,
                 options: [.beginFromCurrentState, .allowUserInteraction]
             ) {
@@ -2797,7 +2804,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
             self.contentController.markRotationFinished(toLandscape: toLandscape, actualOrientation: actualOrientation)
             self.rotationWatchdogTask?.cancel()
             self.rotationWatchdogTask = nil
-            self.setNeedsStatusBarAppearanceUpdate()
+            let currentHidden = self.prefersStatusBarHidden
+            if self.lastObservedStatusBarHidden != currentHidden {
+                self.lastObservedStatusBarHidden = currentHidden
+                self.setNeedsStatusBarAppearanceUpdate()
+            }
             self.setNeedsUpdateOfHomeIndicatorAutoHidden()
         }
     }

@@ -1068,6 +1068,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             })
         } else {
             rotationCoordinator.beginSystemTransition(toLandscape: false)
+            onImmersiveChanged(false)
             let targetInlineRect: CGRect
             if abs(savedInlineFrameInHostView.width - size.width) <= 2,
                savedInlineFrameInHostView.height > 1
@@ -1105,6 +1106,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 )
                 if context.isCancelled {
                     self.mode = .activeLandscape
+                    self.onImmersiveChanged(true)
                     self.surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.16)
                     return
                 }
@@ -1120,6 +1122,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             forceAbortAndRestore()
             return
         }
+        onImmersiveChanged(false)
         let targetInlineRect = savedInlineFrameInHostView.width > 1
             ? savedInlineFrameInHostView
             : expectedPortraitInlineFrameProvider(hostView.bounds.size, hostView)
@@ -1161,6 +1164,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             return
         }
         surfaceHost.setTransitionChromeHidden(true, animated: true, duration: 0.10)
+        onImmersiveChanged(false)
         let targetInlineRect = savedInlineFrameInHostView.width > 1
             ? savedInlineFrameInHostView
             : expectedPortraitInlineFrameProvider(hostView.bounds.size, hostView)

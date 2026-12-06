@@ -17,7 +17,7 @@ struct LiveRoomDetailView: View {
     var body: some View {
         let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
         PlaybackDetailPageHost(
-            hidesSystemChrome: $hidesSystemChrome, background: VideoDetailTheme.background, hidesBackButton: true,
+            hidesSystemChrome: $hidesSystemChrome, background: .black, hidesBackButton: true,
             statusBarStyle: .lightContent, performanceContext: .live(seedRoom), lifecycleActions: pageLifecycleActions
         ) {
             PlaybackDetailLoadedStatePage(holder.viewModel, performanceContext: .live(seedRoom)) { viewModel in
@@ -164,7 +164,11 @@ struct LiveRoomInitialPlaceholder: View {
             title: room.title.nilIfEmpty ?? "正在进入直播间", subtitle: room.uname.nilIfEmpty ?? "准备直播信息"
         ).frame(maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(VideoDetailTheme.background)
-            .overlay(alignment: .top) { VideoDetailStatusBarBackdrop(isHidden: false) }
+            .overlay(alignment: .top) {
+                VideoDetailStatusBarBackdrop(
+                    isHidden: AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                        for: UIApplication.shared.playbackDetailForegroundKeyWindow))
+            }
     }
 }
 

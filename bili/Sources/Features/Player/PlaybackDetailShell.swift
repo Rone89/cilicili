@@ -45,6 +45,7 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
     @Environment(\.disablesDuoVerticalBar) private var envDisablesDuoVerticalBar
     let isHidden: Bool
     let statusBarStyle: UIStatusBarStyle
+    var onContrastActiveChange: ((Bool) -> Void)? = nil
     @State private var isDuoFoldedCover = false
     func body(content: Content) -> some View {
         let disablesVerticalBar = isHidden || envDisablesDuoVerticalBar
@@ -68,7 +69,7 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
             .background {
                 StatusBarStyleBridge(
                     style: statusBarStyle, isHidden: effectiveStatusBarHidden, disablesVerticalBar: disablesVerticalBar,
-                    hidesHomeIndicator: hidesOverlays
+                    hidesHomeIndicator: hidesOverlays, onContrastActiveChange: onContrastActiveChange
                 ).frame(width: 0, height: 0).allowsHitTesting(false)
             }
     }
@@ -92,8 +93,13 @@ extension View {
                 navigationBarColorScheme: navigationBarColorScheme,
                 navigationBarBackgroundVisibility: navigationBarBackgroundVisibility))
     }
-    func playbackDetailSystemChrome(isHidden: Bool, statusBarStyle: UIStatusBarStyle = .lightContent) -> some View {
-        modifier(PlaybackDetailSystemChrome(isHidden: isHidden, statusBarStyle: statusBarStyle))
+    func playbackDetailSystemChrome(
+        isHidden: Bool, statusBarStyle: UIStatusBarStyle = .lightContent,
+        onContrastActiveChange: ((Bool) -> Void)? = nil
+    ) -> some View {
+        modifier(
+            PlaybackDetailSystemChrome(
+                isHidden: isHidden, statusBarStyle: statusBarStyle, onContrastActiveChange: onContrastActiveChange))
     }
 }
 
@@ -152,37 +158,88 @@ extension UIWindow {
     var isPlaybackDetailPrimaryKeyWindow: Bool { isKeyWindow && !isHidden && alpha > 0 && !(self is PlayerHostWindow) }
 }
 
+@MainActor private final class PlaybackNavigationBarStyleCoordinator {
+    struct Entry {
+        weak var owner: StatusBarStyleBridge.Controller?
+        let savedBarStyle: UIBarStyle
+        let savedBarInterfaceStyle: UIUserInterfaceStyle
+    }
+
+    static let shared = PlaybackNavigationBarStyleCoordinator()
+    private var entries: [ObjectIdentifier: Entry] = [:]
+
+    func acquire(bar: UINavigationBar, owner: StatusBarStyleBridge.Controller) {
+        let id = ObjectIdentifier(bar)
+        let savedBarStyle: UIBarStyle
+        let savedBarInterfaceStyle: UIUserInterfaceStyle
+        if let existing = entries[id] {
+            savedBarStyle = existing.savedBarStyle
+            savedBarInterfaceStyle = existing.savedBarInterfaceStyle
+        } else {
+            savedBarStyle = bar.barStyle
+            savedBarInterfaceStyle = bar.overrideUserInterfaceStyle
+        }
+        entries[id] = Entry(
+            owner: owner,
+            savedBarStyle: savedBarStyle,
+            savedBarInterfaceStyle: savedBarInterfaceStyle
+        )
+        if bar.barStyle != .black { bar.barStyle = .black }
+        if bar.overrideUserInterfaceStyle != .dark { bar.overrideUserInterfaceStyle = .dark }
+    }
+
+    func release(bar: UINavigationBar, owner: StatusBarStyleBridge.Controller) {
+        let id = ObjectIdentifier(bar)
+        guard let existing = entries[id] else { return }
+        guard existing.owner === owner || existing.owner == nil else { return }
+        if bar.barStyle != existing.savedBarStyle { bar.barStyle = existing.savedBarStyle }
+        if bar.overrideUserInterfaceStyle != existing.savedBarInterfaceStyle {
+            bar.overrideUserInterfaceStyle = existing.savedBarInterfaceStyle
+        }
+        entries.removeValue(forKey: id)
+    }
+}
+
 struct StatusBarStyleBridge: UIViewControllerRepresentable {
     let style: UIStatusBarStyle
     let isHidden: Bool
     var disablesVerticalBar: Bool? = nil
     var hidesHomeIndicator: Bool? = nil
+    var onContrastActiveChange: ((Bool) -> Void)? = nil
     private var effectiveDisablesVerticalBar: Bool { disablesVerticalBar ?? isHidden }
     private var effectiveHidesHomeIndicator: Bool { hidesHomeIndicator ?? isHidden }
     func makeUIViewController(context _: Context) -> Controller {
         Controller(
             style: style, isHidden: isHidden, disablesVerticalBar: effectiveDisablesVerticalBar,
-            hidesHomeIndicator: effectiveHidesHomeIndicator)
+            hidesHomeIndicator: effectiveHidesHomeIndicator, onContrastActiveChange: onContrastActiveChange)
     }
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
-        uiViewController.update(
-            style: style, isHidden: isHidden, disablesVerticalBar: effectiveDisablesVerticalBar,
-            hidesHomeIndicator: effectiveHidesHomeIndicator)
+        uiViewController.onContrastActiveChange = onContrastActiveChange
+        uiViewController.performSwiftUIUpdate {
+            uiViewController.update(
+                style: style, isHidden: isHidden, disablesVerticalBar: effectiveDisablesVerticalBar,
+                hidesHomeIndicator: effectiveHidesHomeIndicator)
+        }
     }
     final class Controller: UIViewController {
         private(set) var style: UIStatusBarStyle
         private(set) var isHidden: Bool
         private(set) var disablesVerticalBar: Bool
         private(set) var hidesHomeIndicator: Bool
+        var onContrastActiveChange: ((Bool) -> Void)?
         private var isChromeActive = false
+        private var isUpdatingFromSwiftUI = false
+        private var lastReportedContrastActive: Bool?
         private weak var styledNavigationBar: UINavigationBar?
-        private var savedBarStyle: UIBarStyle?
-        private var savedBarInterfaceStyle: UIUserInterfaceStyle?
-        init(style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool, hidesHomeIndicator: Bool) {
+        init(
+            style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool, hidesHomeIndicator: Bool,
+            onContrastActiveChange: ((Bool) -> Void)? = nil
+        ) {
             self.style = style
             self.isHidden = isHidden
             self.disablesVerticalBar = disablesVerticalBar
             self.hidesHomeIndicator = hidesHomeIndicator
+            self.onContrastActiveChange = onContrastActiveChange
             super.init(nibName: nil, bundle: nil)
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
@@ -196,80 +253,191 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
         @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
             disablesVerticalBar ? .disabled : .automatic
         }
+        private var activeTransitionCoordinator: UIViewControllerTransitionCoordinator? {
+            if let transitionCoordinator { return transitionCoordinator }
+            var cursor = parent
+            while let controller = cursor {
+                if let coordinator = controller.transitionCoordinator { return coordinator }
+                if controller is UINavigationController || controller is UITabBarController { break }
+                cursor = controller.parent
+            }
+            return navigationController?.transitionCoordinator
+        }
+        private var isStillTopOfNavigationStack: Bool {
+            guard let nav = navigationController else { return false }
+            var cursor: UIViewController? = self
+            while let controller = cursor {
+                if controller.parent === nav {
+                    return nav.topViewController === controller
+                        && !controller.isMovingFromParent
+                        && !controller.isBeingDismissed
+                        && !nav.isBeingDismissed
+                }
+                if controller.parent is UINavigationController || controller.parent is UITabBarController { break }
+                cursor = controller.parent
+            }
+            return false
+        }
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
-            setChromeActive(true)
+            setChromeActive(true, coordinator: activeTransitionCoordinator)
         }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            setChromeActive(true)
+            if !isChromeActive {
+                setChromeActive(true, coordinator: nil)
+            }
         }
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            setChromeActive(false)
-            transitionCoordinator?.notifyWhenInteractionChanges { [weak self] context in
-                if context.isCancelled { self?.setChromeActive(true) }
+            guard !isStillTopOfNavigationStack else { return }
+            let coordinator = activeTransitionCoordinator
+            setChromeActive(false, coordinator: coordinator)
+            if let coordinator {
+                if coordinator.isInteractive {
+                    coordinator.notifyWhenInteractionChanges { [weak self] context in
+                        if context.isCancelled {
+                            self?.setChromeActive(true, coordinator: nil)
+                        }
+                    }
+                }
+                coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                    if context.isCancelled {
+                        self?.setChromeActive(true, coordinator: nil)
+                    }
+                }
             }
         }
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             if parent == nil {
-                setChromeActive(false)
-            } else if isChromeActive { setChromeActive(true) }
+                setChromeActive(false, coordinator: nil)
+            } else if isChromeActive {
+                if style == .lightContent {
+                    applyNavigationBarStyleIfNeeded()
+                } else {
+                    restoreNavigationBarStyle()
+                }
+            }
         }
         func update(style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool, hidesHomeIndicator: Bool) {
-            let statusBarChanged = self.style != style || self.isHidden != isHidden
+            let styleChanged = self.style != style
+            let hiddenChanged = self.isHidden != isHidden
             let homeIndicatorChanged = self.hidesHomeIndicator != hidesHomeIndicator
             let verticalBarChanged = self.disablesVerticalBar != disablesVerticalBar
             self.style = style
             self.isHidden = isHidden
             self.disablesVerticalBar = disablesVerticalBar
             self.hidesHomeIndicator = hidesHomeIndicator
+            reportContrastIfNeeded()
             if isChromeActive && style == .lightContent {
                 applyNavigationBarStyleIfNeeded()
-            } else { restoreNavigationBarStyle() }
-            if statusBarChanged || homeIndicatorChanged || verticalBarChanged {
+            } else {
+                restoreNavigationBarStyle()
+            }
+            let coordinator = activeTransitionCoordinator
+            if styleChanged {
                 requestChromeUpdate(
-                    statusBar: statusBarChanged,
+                    statusBar: true,
                     homeIndicator: homeIndicatorChanged,
-                    verticalBar: verticalBarChanged
+                    verticalBar: verticalBarChanged,
+                    coordinator: coordinator,
+                    includeAncestors: true
+                )
+            } else if hiddenChanged {
+                if coordinator == nil {
+                    requestChromeUpdate(
+                        statusBar: true,
+                        homeIndicator: homeIndicatorChanged,
+                        verticalBar: verticalBarChanged,
+                        coordinator: nil,
+                        includeAncestors: false
+                    )
+                } else if homeIndicatorChanged || verticalBarChanged {
+                    requestChromeUpdate(
+                        statusBar: false,
+                        homeIndicator: homeIndicatorChanged,
+                        verticalBar: verticalBarChanged,
+                        coordinator: coordinator,
+                        includeAncestors: true
+                    )
+                }
+            } else if homeIndicatorChanged || verticalBarChanged {
+                requestChromeUpdate(
+                    statusBar: false,
+                    homeIndicator: homeIndicatorChanged,
+                    verticalBar: verticalBarChanged,
+                    coordinator: coordinator,
+                    includeAncestors: true
                 )
             }
         }
-        private func setChromeActive(_ active: Bool) {
+        func performSwiftUIUpdate(_ body: () -> Void) {
+            isUpdatingFromSwiftUI = true
+            defer { isUpdatingFromSwiftUI = false }
+            body()
+        }
+        private func reportContrastIfNeeded() {
+            let active = isChromeActive && style == .lightContent
+            guard lastReportedContrastActive != active else { return }
+            lastReportedContrastActive = active
+            if isUpdatingFromSwiftUI {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.lastReportedContrastActive == active else { return }
+                    self.onContrastActiveChange?(active)
+                }
+            } else {
+                onContrastActiveChange?(active)
+            }
+        }
+        private func setChromeActive(_ active: Bool, coordinator: UIViewControllerTransitionCoordinator?) {
             isChromeActive = active
-            if active && style == .lightContent { applyNavigationBarStyleIfNeeded() } else { restoreNavigationBarStyle() }
-            requestChromeUpdate(statusBar: true, homeIndicator: true, verticalBar: true)
+            reportContrastIfNeeded()
+            if active && style == .lightContent {
+                applyNavigationBarStyleIfNeeded()
+            } else {
+                restoreNavigationBarStyle()
+            }
+            requestChromeUpdate(
+                statusBar: true,
+                homeIndicator: true,
+                verticalBar: true,
+                coordinator: coordinator,
+                includeAncestors: true
+            )
         }
         private func applyNavigationBarStyleIfNeeded() {
             guard isChromeActive, style == .lightContent, let bar = navigationController?.navigationBar else { return }
-            if styledNavigationBar !== bar {
-                restoreNavigationBarStyle()
-                styledNavigationBar = bar
-                savedBarStyle = bar.barStyle
-                savedBarInterfaceStyle = bar.overrideUserInterfaceStyle
+            if let currentBar = styledNavigationBar, currentBar !== bar {
+                PlaybackNavigationBarStyleCoordinator.shared.release(bar: currentBar, owner: self)
             }
-            if bar.barStyle != .black { bar.barStyle = .black }
-            if bar.overrideUserInterfaceStyle != .dark { bar.overrideUserInterfaceStyle = .dark }
+            styledNavigationBar = bar
+            PlaybackNavigationBarStyleCoordinator.shared.acquire(bar: bar, owner: self)
         }
         private func restoreNavigationBarStyle() {
             guard let bar = styledNavigationBar else { return }
-            if let savedBarStyle { bar.barStyle = savedBarStyle }
-            if let savedBarInterfaceStyle { bar.overrideUserInterfaceStyle = savedBarInterfaceStyle }
+            PlaybackNavigationBarStyleCoordinator.shared.release(bar: bar, owner: self)
             styledNavigationBar = nil
-            savedBarStyle = nil
-            savedBarInterfaceStyle = nil
         }
-        private func requestChromeUpdate(statusBar: Bool, homeIndicator: Bool, verticalBar: Bool) {
+        private func requestChromeUpdate(
+            statusBar: Bool,
+            homeIndicator: Bool,
+            verticalBar: Bool,
+            coordinator: UIViewControllerTransitionCoordinator?,
+            includeAncestors: Bool
+        ) {
             var controllers = [UIViewController]()
             var current: UIViewController? = self
             while let controller = current {
                 controllers.append(controller)
+                if !includeAncestors, controller === parent { break }
                 current = controller.parent
             }
-            if let navigationController { controllers.append(navigationController) }
-            if let tabBarController { controllers.append(tabBarController) }
-            if let root = view.window?.rootViewController { controllers.append(root) }
+            if includeAncestors {
+                if let navigationController { controllers.append(navigationController) }
+                if let tabBarController { controllers.append(tabBarController) }
+                if let root = view.window?.rootViewController { controllers.append(root) }
+            }
             var seen = Set<ObjectIdentifier>()
             let uniqueControllers = controllers.filter { seen.insert(ObjectIdentifier($0)).inserted }
             if statusBar {
@@ -278,13 +446,11 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
                         controller.setNeedsStatusBarAppearanceUpdate()
                     }
                 }
-                if let coordinator = transitionCoordinator ?? parent?.transitionCoordinator
-                    ?? navigationController?.transitionCoordinator
-                {
+                if let coordinator {
                     coordinator.animate(alongsideTransition: { _ in applyStatusBarUpdate() })
                 } else {
                     UIView.animate(
-                        withDuration: isHidden ? 0.12 : 0.18,
+                        withDuration: 0.20,
                         delay: 0,
                         options: [.beginFromCurrentState, .allowUserInteraction],
                         animations: applyStatusBarUpdate
@@ -454,17 +620,21 @@ struct PlaybackDetailPageHost<Content: View>: View {
             navigationBarVisibility: navigationBarVisibility, hidesBackButton: hidesBackButton,
             navigationBarColorScheme: statusBarStyle == .lightContent ? .dark : colorScheme,
             navigationBarBackgroundVisibility: navigationBarBackgroundVisibility).background(background)
-            .playbackDetailSystemChrome(isHidden: hidesSystemChrome, statusBarStyle: statusBarStyle).preference(
+            .playbackDetailSystemChrome(
+                isHidden: hidesSystemChrome,
+                statusBarStyle: statusBarStyle,
+                onContrastActiveChange: { active in
+                    if isStatusBarContrastActive != active { isStatusBarContrastActive = active }
+                }
+            ).preference(
                 key: VideoDetailStatusBarContrastPreferenceKey.self,
                 value: statusBarStyle == .lightContent && isStatusBarContrastActive).onAppear {
-                isStatusBarContrastActive = true
                 if let performanceContext {
                     PlaybackDetailPerformanceMonitor.shared.begin(performanceContext)
                     PlaybackDetailPerformanceMonitor.shared.mark(.pageAppeared, context: performanceContext)
                 }
                 lifecycleActions.handleAppear()
             }.onChange(of: scenePhase) { _, phase in lifecycleActions.handleScenePhaseChanged(phase) }.onDisappear {
-                isStatusBarContrastActive = false
                 lifecycleActions.handleDisappear()
                 if let performanceContext { PlaybackDetailPerformanceMonitor.shared.end(performanceContext) }
             }
